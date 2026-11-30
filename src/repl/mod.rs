@@ -33,36 +33,36 @@ const MENU_NAME: &str = "completion_menu";
 
 static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
     [
-        ReplCommand::new(".help", "Show this help guide", AssertState::pass()),
-        ReplCommand::new(".info", "Show system info", AssertState::pass()),
+        ReplCommand::new("/help", "Show this help guide", AssertState::pass()),
+        ReplCommand::new("/info", "Show system info", AssertState::pass()),
         ReplCommand::new(
-            ".edit config",
+            "/edit config",
             "Modify configuration file",
             AssertState::False(StateFlags::AGENT),
         ),
-        ReplCommand::new(".model", "Switch LLM model", AssertState::pass()),
+        ReplCommand::new("/model", "Switch LLM model", AssertState::pass()),
         ReplCommand::new(
-            ".prompt",
+            "/prompt",
             "Set a temporary role using a prompt",
             AssertState::False(StateFlags::SESSION | StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".role",
+            "/role",
             "Create or switch to a role",
             AssertState::False(StateFlags::SESSION | StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".info role",
+            "/info role",
             "Show role info",
             AssertState::True(StateFlags::ROLE),
         ),
         ReplCommand::new(
-            ".edit role",
+            "/edit role",
             "Modify current role",
             AssertState::TrueFalse(StateFlags::ROLE, StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".save role",
+            "/save role",
             "Save current role to file",
             AssertState::TrueFalse(
                 StateFlags::ROLE,
@@ -70,123 +70,123 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
             ),
         ),
         ReplCommand::new(
-            ".exit role",
+            "/exit role",
             "Exit active role",
             AssertState::TrueFalse(StateFlags::ROLE, StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".session",
+            "/session",
             "Start or switch to a session",
             AssertState::False(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".empty session",
+            "/empty session",
             "Clear session messages",
             AssertState::True(StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".compress session",
+            "/compress session",
             "Compress session messages",
             AssertState::True(StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".info session",
+            "/info session",
             "Show session info",
             AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".edit session",
+            "/edit session",
             "Modify current session",
             AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".save session",
+            "/save session",
             "Save current session to file",
             AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
         ReplCommand::new(
-            ".exit session",
+            "/exit session",
             "Exit active session",
             AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
-        ReplCommand::new(".agent", "Use an agent", AssertState::bare()),
+        ReplCommand::new("/agent", "Use an agent", AssertState::bare()),
         ReplCommand::new(
-            ".starter",
+            "/starter",
             "Use a conversation starter",
             AssertState::True(StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".edit agent-config",
+            "/edit agent-config",
             "Modify agent configuration file",
             AssertState::True(StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".info agent",
+            "/info agent",
             "Show agent info",
             AssertState::True(StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".exit agent",
+            "/exit agent",
             "Leave agent",
             AssertState::True(StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".rag",
+            "/rag",
             "Initialize or access RAG",
             AssertState::False(StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".edit rag-docs",
+            "/edit rag-docs",
             "Add or remove documents from an existing RAG",
             AssertState::TrueFalse(StateFlags::RAG, StateFlags::AGENT),
         ),
         ReplCommand::new(
-            ".rebuild rag",
+            "/rebuild rag",
             "Rebuild RAG for document changes",
             AssertState::True(StateFlags::RAG),
         ),
         ReplCommand::new(
-            ".sources rag",
+            "/sources rag",
             "Show citation sources used in last query",
             AssertState::True(StateFlags::RAG),
         ),
         ReplCommand::new(
-            ".info rag",
+            "/info rag",
             "Show RAG info",
             AssertState::True(StateFlags::RAG),
         ),
         ReplCommand::new(
-            ".exit rag",
+            "/exit rag",
             "Leave RAG",
             AssertState::TrueFalse(StateFlags::RAG, StateFlags::AGENT),
         ),
-        ReplCommand::new(".macro", "Execute a macro", AssertState::pass()),
+        ReplCommand::new("/macro", "Execute a macro", AssertState::pass()),
         ReplCommand::new(
-            ".file",
+            "/file",
             "Include files, directories, URLs or commands",
             AssertState::pass(),
         ),
         ReplCommand::new(
-            ".continue",
+            "/continue",
             "Continue previous response",
             AssertState::pass(),
         ),
         ReplCommand::new(
-            ".regenerate",
+            "/regenerate",
             "Regenerate last response",
             AssertState::pass(),
         ),
-        ReplCommand::new(".copy", "Copy last response", AssertState::pass()),
-        ReplCommand::new(".set", "Modify runtime settings", AssertState::pass()),
+        ReplCommand::new("/copy", "Copy last response", AssertState::pass()),
+        ReplCommand::new("/set", "Modify runtime settings", AssertState::pass()),
         ReplCommand::new(
-            ".delete",
+            "/delete",
             "Delete roles, sessions, RAGs, or agents",
             AssertState::pass(),
         ),
-        ReplCommand::new(".exit", "Exit REPL", AssertState::pass()),
+        ReplCommand::new("/exit", "Exit REPL", AssertState::pass()),
     ]
 });
-static COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(\.\S*)\s*").unwrap());
+static COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(/\S*)\s*").unwrap());
 static MULTILINE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^\s*:::\s*(.*)\s*:::\s*$").unwrap());
 
@@ -218,7 +218,7 @@ impl Repl {
         {
             print!(
                 r#"Welcome to {} {}
-Type ".help" for additional help.
+Type "/help" for additional help.
 "#,
                 env!("CARGO_CRATE_NAME"),
                 env!("CARGO_PKG_VERSION"),
@@ -247,7 +247,7 @@ Type ".help" for additional help.
                 }
                 Ok(Signal::CtrlC) => {
                     self.abort_signal.set_ctrlc();
-                    println!("(To exit, press Ctrl+D or enter \".exit\")\n");
+                    println!("(To exit, press Ctrl+D or enter \"/exit\")\n");
                 }
                 Ok(Signal::CtrlD) => {
                     self.abort_signal.set_ctrld();
@@ -383,10 +383,10 @@ pub async fn run_repl_command(
     }
     match parse_command(line) {
         Some((cmd, args)) => match cmd {
-            ".help" => {
+            "/help" => {
                 dump_repl_help();
             }
-            ".info" => match args {
+            "/info" => match args {
                 Some("role") => {
                     let info = config.read().role_info()?;
                     print!("{info}");
@@ -409,19 +409,19 @@ pub async fn run_repl_command(
                     print!("{output}");
                 }
             },
-            ".model" => match args {
+            "/model" => match args {
                 Some(name) => {
                     config.write().set_model(name)?;
                 }
-                None => println!("Usage: .model <name>"),
+                None => println!("Usage: /model <name>"),
             },
-            ".prompt" => match args {
+            "/prompt" => match args {
                 Some(text) => {
                     config.write().use_prompt(text)?;
                 }
-                None => println!("Usage: .prompt <text>..."),
+                None => println!("Usage: /prompt <text>..."),
             },
-            ".role" => match args {
+            "/role" => match args {
                 Some(args) => match args.split_once(['\n', ' ']) {
                     Some((name, text)) => {
                         let role = config.read().retrieve_role(name.trim())?;
@@ -438,18 +438,18 @@ pub async fn run_repl_command(
                 },
                 None => println!(
                     r#"Usage:
-    .role <name>                    # If the role exists, switch to it; otherwise, create a new role
-    .role <name> [text]...          # Temporarily switch to the role, send the text, and switch back"#
+    /role <name>                    # If the role exists, switch to it; otherwise, create a new role
+    /role <name> [text]...          # Temporarily switch to the role, send the text, and switch back"#
                 ),
             },
-            ".session" => {
+            "/session" => {
                 config.write().use_session(args)?;
                 Config::maybe_autoname_session(config.clone());
             }
-            ".rag" => {
+            "/rag" => {
                 Config::use_rag(config, args, abort_signal.clone()).await?;
             }
-            ".agent" => match split_first_arg(args) {
+            "/agent" => match split_first_arg(args) {
                 Some((agent_name, args)) => {
                     let (new_args, _) = split_args_text(args.unwrap_or_default(), cfg!(windows));
                     let (session_name, variable_pairs) = match new_args.first() {
@@ -475,10 +475,10 @@ pub async fn run_repl_command(
                     ret?;
                 }
                 None => {
-                    println!(r#"Usage: .agent <agent-name> [session-name] [key=value]..."#)
+                    println!(r#"Usage: /agent <agent-name> [session-name] [key=value]..."#)
                 }
             },
-            ".starter" => match args {
+            "/starter" => match args {
                 Some(id) => {
                     let mut text = None;
                     if let Some(agent) = config.read().agent.as_ref() {
@@ -504,7 +504,7 @@ pub async fn run_repl_command(
                     config.read().print_markdown(&banner)?;
                 }
             },
-            ".save" => match split_first_arg(args) {
+            "/save" => match split_first_arg(args) {
                 Some(("role", name)) => {
                     config.write().save_role(name)?;
                 }
@@ -512,10 +512,10 @@ pub async fn run_repl_command(
                     config.write().save_session(name)?;
                 }
                 _ => {
-                    println!(r#"Usage: .save <role|session> [name]"#)
+                    println!(r#"Usage: /save <role|session> [name]"#)
                 }
             },
-            ".edit" => {
+            "/edit" => {
                 if config.read().macro_flag {
                     bail!("Cannot perform this operation because you are in a macro")
                 }
@@ -536,11 +536,11 @@ pub async fn run_repl_command(
                         config.write().edit_agent_config()?;
                     }
                     _ => {
-                        println!(r#"Usage: .edit <config|role|session|rag-docs|agent-config>"#)
+                        println!(r#"Usage: /edit <config|role|session|rag-docs|agent-config>"#)
                     }
                 }
             }
-            ".compress" => match args {
+            "/compress" => match args {
                 Some("session") => {
                     abortable_run_with_spinner(
                         Config::compress_session(config),
@@ -551,35 +551,35 @@ pub async fn run_repl_command(
                     println!("✓ Successfully compressed the session.");
                 }
                 _ => {
-                    println!(r#"Usage: .compress session"#)
+                    println!(r#"Usage: /compress session"#)
                 }
             },
-            ".empty" => match args {
+            "/empty" => match args {
                 Some("session") => {
                     config.write().empty_session()?;
                 }
                 _ => {
-                    println!(r#"Usage: .empty session"#)
+                    println!(r#"Usage: /empty session"#)
                 }
             },
-            ".rebuild" => match args {
+            "/rebuild" => match args {
                 Some("rag") => {
                     Config::rebuild_rag(config, abort_signal.clone()).await?;
                 }
                 _ => {
-                    println!(r#"Usage: .rebuild rag"#)
+                    println!(r#"Usage: /rebuild rag"#)
                 }
             },
-            ".sources" => match args {
+            "/sources" => match args {
                 Some("rag") => {
                     let output = Config::rag_sources(config)?;
                     println!("{output}");
                 }
                 _ => {
-                    println!(r#"Usage: .sources rag"#)
+                    println!(r#"Usage: /sources rag"#)
                 }
             },
-            ".macro" => match split_first_arg(args) {
+            "/macro" => match split_first_arg(args) {
                 Some((name, extra)) => {
                     if !Config::has_macro(name) && extra.is_none() {
                         config.write().new_macro(name)?;
@@ -587,9 +587,9 @@ pub async fn run_repl_command(
                         macro_execute(config, name, extra, abort_signal.clone()).await?;
                     }
                 }
-                None => println!("Usage: .macro <name> <text>..."),
+                None => println!("Usage: /macro <name> <text>..."),
             },
-            ".file" => match args {
+            "/file" => match args {
                 Some(args) => {
                     let (files, text) = split_args_text(args, cfg!(windows));
                     let input = Input::from_files_with_spinner(
@@ -603,18 +603,18 @@ pub async fn run_repl_command(
                     ask(config, abort_signal.clone(), input, true).await?;
                 }
                 None => println!(
-                    r#"Usage: .file <file|dir|url|cmd|loader:resource|%%>... [-- <text>...]
+                    r#"Usage: /file <file|dir|url|cmd|loader:resource|%%>... [-- <text>...]
 
-.file /tmp/file.txt
-.file src/ Cargo.toml -- analyze
-.file https://example.com/file.txt -- summarize
-.file https://example.com/image.png -- recognize text
-.file `git diff` -- Generate git commit message
-.file jina:https://example.com
-.file %% -- translate last reply to english"#
+/file /tmp/file.txt
+/file src/ Cargo.toml -- analyze
+/file https://example.com/file.txt -- summarize
+/file https://example.com/image.png -- recognize text
+/file `git diff` -- Generate git commit message
+/file jina:https://example.com
+/file %% -- translate last reply to english"#
                 ),
             },
-            ".continue" => {
+            "/continue" => {
                 let LastMessage {
                     mut input, output, ..
                 } = match config
@@ -630,7 +630,7 @@ pub async fn run_repl_command(
                 input.set_continue_output(&output);
                 ask(config, abort_signal.clone(), input, true).await?;
             }
-            ".regenerate" => {
+            "/regenerate" => {
                 let LastMessage { mut input, .. } = match config
                     .read()
                     .last_message
@@ -644,23 +644,23 @@ pub async fn run_repl_command(
                 input.set_regenerate();
                 ask(config, abort_signal.clone(), input, true).await?;
             }
-            ".set" => match args {
+            "/set" => match args {
                 Some(args) => {
                     Config::update(config, args)?;
                 }
                 _ => {
-                    println!("Usage: .set <key> <value>...")
+                    println!("Usage: /set <key> <value>...")
                 }
             },
-            ".delete" => match args {
+            "/delete" => match args {
                 Some(args) => {
                     Config::delete(config, args)?;
                 }
                 _ => {
-                    println!("Usage: .delete <role|session|rag|macro|agent-data>")
+                    println!("Usage: /delete <role|session|rag|macro|agent-data>")
                 }
             },
-            ".copy" => {
+            "/copy" => {
                 let output = match config
                     .read()
                     .last_message
@@ -673,7 +673,7 @@ pub async fn run_repl_command(
                 };
                 set_text(&output).context("Failed to copy the last chat response")?;
             }
-            ".exit" => match args {
+            "/exit" => match args {
                 Some("role") => {
                     config.write().exit_role()?;
                 }
@@ -695,9 +695,9 @@ pub async fn run_repl_command(
                     return Ok(true);
                 }
             },
-            ".clear" => match args {
+            "/clear" => match args {
                 Some("messages") => {
-                    bail!("Use '.empty session' instead");
+                    bail!("Use '/empty session' instead");
                 }
                 _ => unknown_command()?,
             },
@@ -759,7 +759,7 @@ async fn ask(
 }
 
 fn unknown_command() -> Result<()> {
-    bail!(r#"Unknown command. Type ".help" for additional help."#);
+    bail!(r#"Unknown command. Type "/help" for additional help."#);
 }
 
 fn dump_repl_help() {
@@ -874,20 +874,20 @@ mod tests {
 
     #[test]
     fn test_process_command_line() {
-        assert_eq!(parse_command(" ."), Some((".", None)));
-        assert_eq!(parse_command(" .role"), Some((".role", None)));
-        assert_eq!(parse_command(" .role  "), Some((".role", None)));
+        assert_eq!(parse_command(" /"), Some(("/", None)));
+        assert_eq!(parse_command(" /role"), Some(("/role", None)));
+        assert_eq!(parse_command(" /role  "), Some(("/role", None)));
         assert_eq!(
-            parse_command(" .set dry_run true"),
-            Some((".set", Some("dry_run true")))
+            parse_command(" /set dry_run true"),
+            Some(("/set", Some("dry_run true")))
         );
         assert_eq!(
-            parse_command(" .set dry_run true  "),
-            Some((".set", Some("dry_run true")))
+            parse_command(" /set dry_run true  "),
+            Some(("/set", Some("dry_run true")))
         );
         assert_eq!(
-            parse_command(".prompt \nabc\n"),
-            Some((".prompt", Some("abc")))
+            parse_command("/prompt \nabc\n"),
+            Some(("/prompt", Some("abc")))
         );
     }
 

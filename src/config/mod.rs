@@ -643,7 +643,7 @@ impl Config {
     pub fn update(config: &GlobalConfig, data: &str) -> Result<()> {
         let parts: Vec<&str> = data.split_whitespace().collect();
         if parts.len() != 2 {
-            bail!("Usage: .set <key> <value>. If value is null, unset key.");
+            bail!("Usage: /set <key> <value>. If value is null, unset key.");
         }
         let key = parts[0];
         let value = parts[1];
@@ -1798,12 +1798,12 @@ impl Config {
         let filter = args.last().unwrap_or(&"");
         if args.len() == 1 {
             values = match cmd {
-                ".role" => map_completion_values(Self::list_roles(true)),
-                ".model" => list_models(self, ModelType::Chat)
+                "/role" => map_completion_values(Self::list_roles(true)),
+                "/model" => list_models(self, ModelType::Chat)
                     .into_iter()
                     .map(|v| (v.id(), Some(v.description())))
                     .collect(),
-                ".session" => {
+                "/session" => {
                     if args[0].starts_with("_/") {
                         map_completion_values(
                             self.list_autoname_sessions()
@@ -1816,10 +1816,10 @@ impl Config {
                         map_completion_values(self.list_sessions())
                     }
                 }
-                ".rag" => map_completion_values(Self::list_rags()),
-                ".agent" => map_completion_values(list_agents()),
-                ".macro" => map_completion_values(Self::list_macros()),
-                ".starter" => match &self.agent {
+                "/rag" => map_completion_values(Self::list_rags()),
+                "/agent" => map_completion_values(list_agents()),
+                "/macro" => map_completion_values(Self::list_macros()),
+                "/starter" => match &self.agent {
                     Some(agent) => agent
                         .conversation_staters()
                         .iter()
@@ -1828,7 +1828,7 @@ impl Config {
                         .collect(),
                     None => vec![],
                 },
-                ".set" => {
+                "/set" => {
                     let mut values = vec![
                         "temperature",
                         "top_p",
@@ -1850,12 +1850,12 @@ impl Config {
                         .map(|v| (format!("{v} "), None))
                         .collect()
                 }
-                ".delete" => {
+                "/delete" => {
                     map_completion_values(vec!["role", "session", "rag", "macro", "agent-data"])
                 }
                 _ => vec![],
             };
-        } else if cmd == ".set" && args.len() == 2 {
+        } else if cmd == "/set" && args.len() == 2 {
             let candidates = match args[0] {
                 "max_output_tokens" => match self.current_model().max_output_tokens() {
                     Some(v) => vec![v.to_string()],
@@ -1900,7 +1900,7 @@ impl Config {
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
-        } else if cmd == ".agent" {
+        } else if cmd == "/agent" {
             if args.len() == 2 {
                 let dir = Self::agent_data_dir(args[0]).join(SESSIONS_DIR_NAME);
                 values = list_file_names(dir, ".yaml")
