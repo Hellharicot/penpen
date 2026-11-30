@@ -108,7 +108,7 @@ impl MessageContent {
                 if !concated_text.is_empty() {
                     concated_text = format!(" -- {}", multiline_text(&concated_text))
                 }
-                format!(".file {}{}", files.join(" "), concated_text)
+                format!("/file {}{}", files.join(" "), concated_text)
             }
             MessageContent::ToolCalls(MessageContentToolCalls {
                 tool_results, text, ..

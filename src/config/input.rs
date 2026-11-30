@@ -324,7 +324,7 @@ impl Input {
         let (text, files) = &self.raw;
         let mut segments = files.to_vec();
         if !segments.is_empty() {
-            segments.insert(0, ".file".into());
+            segments.insert(0, "/file".into());
         }
         if !text.is_empty() {
             if !segments.is_empty() {
@@ -351,7 +351,7 @@ impl Input {
             .cloned()
             .map(|url| resolve_data_url(&self.data_urls, url))
             .collect();
-        format!(".file {}{}", files.join(" "), tail_text)
+        format!("/file {}{}", files.join(" "), tail_text)
     }
 
     pub fn message_content(&self) -> MessageContent {
