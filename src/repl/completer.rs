@@ -23,7 +23,22 @@ impl Completer for ReplCompleter {
         }
         let (cmd, cmd_start) = parts[0];
 
-        if !cmd.starts_with('/') {
+        if !cmd.starts_with(':') {
+            return suggestions;
+        }
+
+        if let Some(agent_prefix) = cmd.strip_prefix(":@") {
+            let agents = crate::config::list_agents()
+                .into_iter()
+                .filter(|name| name.starts_with(agent_prefix))
+                .map(|name| (format!(":@{name} "), ""))
+                .collect::<Vec<_>>();
+            let span = Span::new(cmd_start, pos);
+            suggestions.extend(
+                agents
+                    .into_iter()
+                    .map(|(value, description)| create_suggestion(&value, description, span)),
+            );
             return suggestions;
         }
 
@@ -147,17 +162,17 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 
 #[test]
 fn test_split_line() {
-    assert_eq!(split_line("/role coder"), vec![("/role", 0), ("coder", 6)],);
+    assert_eq!(split_line(":role coder"), vec![(":role", 0), ("coder", 6)],);
     assert_eq!(
-        split_line(" /role   coder"),
-        vec![("/role", 1), ("coder", 9)],
+        split_line(" :role   coder"),
+        vec![(":role", 1), ("coder", 9)],
     );
     assert_eq!(
-        split_line("/set highlight "),
-        vec![("/set", 0), ("highlight", 5), ("", 15)],
+        split_line(":set highlight "),
+        vec![(":set", 0), ("highlight", 5), ("", 15)],
     );
     assert_eq!(
-        split_line("/set highlight t"),
-        vec![("/set", 0), ("highlight", 5), ("t", 15)],
+        split_line(":set highlight t"),
+        vec![(":set", 0), ("highlight", 5), ("t", 15)],
     );
 }
