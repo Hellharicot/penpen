@@ -6,7 +6,7 @@ mod session;
 pub use self::agent::{complete_agent_variables, list_agents, Agent, AgentVariables};
 pub use self::input::Input;
 pub use self::role::{
-    Role, RoleLike, CODE_ROLE, CREATE_TITLE_ROLE, EXPLAIN_SHELL_ROLE, SHELL_ROLE,
+    Role, RoleLike,
 };
 use self::session::Session;
 
@@ -56,11 +56,10 @@ const ENV_FILE_NAME: &str = ".env";
 const MESSAGES_FILE_NAME: &str = "messages.md";
 const SESSIONS_DIR_NAME: &str = "sessions";
 const RAGS_DIR_NAME: &str = "rags";
-const FUNCTIONS_DIR_NAME: &str = "functions";
-const FUNCTIONS_FILE_NAME: &str = "functions.json";
-const FUNCTIONS_BIN_DIR_NAME: &str = "bin";
-const TOOLKITS_FILE_NAME: &str = "toolkits.json";
+const TOOLS_DIR_NAME: &str = "tools";
+const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
 const AGENTS_DIR_NAME: &str = "agents";
+const AGENT_CARD_FILE_NAME: &str = "agent_card.yaml";
 
 const CLIENTS_FIELD: &str = "clients";
 
@@ -353,7 +352,7 @@ impl Config {
                 Ok(value) => PathBuf::from(value),
                 Err(_) => Self::local_path(MESSAGES_FILE_NAME),
             },
-            Some(agent) => Self::agent_data_dir(agent.name()).join(MESSAGES_FILE_NAME),
+            Some(agent) => Self::local_path(SESSIONS_DIR_NAME).join(agent.name()).join(MESSAGES_FILE_NAME),
         }
     }
 
@@ -363,7 +362,7 @@ impl Config {
                 Ok(value) => PathBuf::from(value),
                 Err(_) => Self::local_path(SESSIONS_DIR_NAME),
             },
-            Some(agent) => Self::agent_data_dir(agent.name()).join(SESSIONS_DIR_NAME),
+            Some(agent) => Self::local_path(SESSIONS_DIR_NAME).join(agent.name()),
         }
     }
 
@@ -374,23 +373,15 @@ impl Config {
         }
     }
 
-    pub fn functions_dir() -> PathBuf {
-        match env::var(get_env_name("functions_dir")) {
+    pub fn tools_dir() -> PathBuf {
+        match env::var(get_env_name("tools_dir")) {
             Ok(value) => PathBuf::from(value),
-            Err(_) => Self::local_path(FUNCTIONS_DIR_NAME),
+            Err(_) => Self::local_path(TOOLS_DIR_NAME),
         }
     }
 
-    pub fn functions_file() -> PathBuf {
-        Self::functions_dir().join(FUNCTIONS_FILE_NAME)
-    }
-
-    pub fn functions_bin_dir() -> PathBuf {
-        Self::functions_dir().join(FUNCTIONS_BIN_DIR_NAME)
-    }
-
     pub fn toolkits_file() -> PathBuf {
-        Self::functions_dir().join(TOOLKITS_FILE_NAME)
+        Self::tools_dir().join(TOOLKITS_FILE_NAME)
     }
 
     pub fn session_file(&self, name: &str) -> PathBuf {
@@ -407,37 +398,37 @@ impl Config {
         }
     }
 
-    pub fn agents_data_dir() -> PathBuf {
-        Self::local_path(AGENTS_DIR_NAME)
+    pub fn agents_dir() -> PathBuf {
+        match env::var(get_env_name("agents_dir")) {
+            Ok(value) => PathBuf::from(value),
+            Err(_) => Self::local_path(AGENTS_DIR_NAME),
+        }
     }
 
-    pub fn agent_data_dir(name: &str) -> PathBuf {
-        match env::var(format!("{}_DATA_DIR", normalize_env_name(name))) {
+    pub fn agent_dir(name: &str) -> PathBuf {
+        match env::var(format!("{}_AGENT_DIR", normalize_env_name(name))) {
             Ok(value) => PathBuf::from(value),
-            Err(_) => Self::agents_data_dir().join(name),
+            Err(_) => Self::agents_dir().join(name),
         }
+    }
+
+    pub fn agent_card_file(name: &str) -> PathBuf {
+        Self::agent_dir(name).join(AGENT_CARD_FILE_NAME)
     }
 
     pub fn agent_config_file(name: &str) -> PathBuf {
         match env::var(format!("{}_CONFIG_FILE", normalize_env_name(name))) {
             Ok(value) => PathBuf::from(value),
-            Err(_) => Self::agent_data_dir(name).join(CONFIG_FILE_NAME),
+            Err(_) => Self::agent_dir(name).join(CONFIG_FILE_NAME),
         }
+    }
+
+    pub fn agent_tools_dir(name: &str) -> PathBuf {
+        Self::agent_dir(name).join(TOOLS_DIR_NAME)
     }
 
     pub fn agent_rag_file(agent_name: &str, rag_name: &str) -> PathBuf {
-        Self::agent_data_dir(agent_name).join(format!("{rag_name}.yaml"))
-    }
-
-    pub fn agents_functions_dir() -> PathBuf {
-        Self::functions_dir().join(AGENTS_DIR_NAME)
-    }
-
-    pub fn agent_functions_dir(name: &str) -> PathBuf {
-        match env::var(format!("{}_FUNCTIONS_DIR", normalize_env_name(name))) {
-            Ok(value) => PathBuf::from(value),
-            Err(_) => Self::agents_functions_dir().join(name),
-        }
+        Self::agent_dir(agent_name).join(format!("{rag_name}.yaml"))
     }
 
     pub fn models_override_file() -> PathBuf {
@@ -626,7 +617,8 @@ impl Config {
             ("sessions_dir", display_path(&self.sessions_dir())),
             ("rags_dir", display_path(&Self::rags_dir())),
             ("macros_dir", display_path(&Self::macros_dir())),
-            ("functions_dir", display_path(&Self::functions_dir())),
+            ("tools_dir", display_path(&Self::tools_dir())),
+            ("agents_dir", display_path(&Self::agents_dir())),
             ("messages_file", display_path(&self.messages_file())),
         ];
         if let Ok((_, Some(log_path))) = Self::log_config(self.working_mode.is_serve()) {
@@ -714,7 +706,7 @@ impl Config {
             "session" => (config.read().sessions_dir(), Some(".yaml")),
             "rag" => (Self::rags_dir(), Some(".yaml")),
             "macro" => (Self::macros_dir(), Some(".yaml")),
-            "agent-data" => (Self::agents_data_dir(), None),
+            "agent" => (Self::agents_dir(), None),
             _ => bail!("Unknown kind '{kind}'"),
         };
         let names = match read_dir(&dir) {
@@ -1349,13 +1341,7 @@ impl Config {
             Some(v) => v,
             None => bail!("No chat history"),
         };
-        let role = config.read().retrieve_role(CREATE_TITLE_ROLE)?;
-        let input = Input::from_str(config, &text, Some(role));
-        let text = input.fetch_chat_text().await?;
-        if let Some(session) = config.write().session.as_mut() {
-            session.set_autoname(&text);
-        }
-        Ok(())
+        bail!("Auto-naming is not available: builtin roles have been removed");
     }
 
     pub async fn use_rag(
@@ -1902,7 +1888,7 @@ impl Config {
             values = candidates.into_iter().map(|v| (v, None)).collect();
         } else if cmd == ":agent" {
             if args.len() == 2 {
-                let dir = Self::agent_data_dir(args[0]).join(SESSIONS_DIR_NAME);
+                let dir = Self::local_path(SESSIONS_DIR_NAME).join(args[0]);
                 values = list_file_names(dir, ".yaml")
                     .into_iter()
                     .map(|v| (v, None))
@@ -2499,7 +2485,7 @@ impl Config {
     }
 
     fn load_functions(&mut self) -> Result<()> {
-        self.functions = Functions::init(&Self::functions_file())?;
+        self.functions = Functions::init(&Self::tools_dir())?;
         self.toolkits = Toolkits::init(&Self::toolkits_file())?;
         Ok(())
     }
