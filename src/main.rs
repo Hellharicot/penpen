@@ -18,7 +18,7 @@ use crate::client::{
 };
 use crate::config::{
     ensure_parent_exists, list_agents, load_env_file, macro_execute, Config, GlobalConfig, Input,
-    WorkingMode, CODE_ROLE, EXPLAIN_SHELL_ROLE, SHELL_ROLE, TEMP_SESSION_NAME,
+    WorkingMode, TEMP_SESSION_NAME,
 };
 use crate::render::render_error;
 use crate::repl::Repl;
@@ -122,9 +122,9 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         } else if let Some(name) = &cli.role {
             config.write().use_role(name)?;
         } else if cli.execute {
-            config.write().use_role(SHELL_ROLE)?;
+            bail!("--execute requires a role: builtin roles have been removed");
         } else if cli.code {
-            config.write().use_role(CODE_ROLE)?;
+            bail!("--code requires a role: builtin roles have been removed");
         }
         if let Some(session) = &cli.session {
             config
@@ -289,27 +289,7 @@ async fn shell_execute(
                     return shell_execute(config, shell, input, abort_signal.clone()).await;
                 }
                 'd' => {
-                    let role = config.read().retrieve_role(EXPLAIN_SHELL_ROLE)?;
-                    let input = Input::from_str(config, &eval_str, Some(role));
-                    if input.stream() {
-                        call_chat_completions_streaming(
-                            &input,
-                            client.as_ref(),
-                            abort_signal.clone(),
-                        )
-                        .await?;
-                    } else {
-                        call_chat_completions(
-                            &input,
-                            true,
-                            false,
-                            client.as_ref(),
-                            abort_signal.clone(),
-                        )
-                        .await?;
-                    }
-                    println!();
-                    continue;
+                    bail!("Explain mode requires a role: builtin roles have been removed");
                 }
                 'c' => {
                     set_text(&eval_str)?;

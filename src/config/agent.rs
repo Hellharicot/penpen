@@ -1,4 +1,5 @@
 use super::*;
+use super::AGENT_CARD_FILE_NAME;
 
 use crate::{
     client::Model,
@@ -51,12 +52,12 @@ impl Agent {
         name: &str,
         abort_signal: AbortSignal,
     ) -> Result<Self> {
-        let functions_dir = Config::agent_functions_dir(name);
-        let definition_file_path = functions_dir.join("index.yaml");
+        let agent_dir = Config::agent_dir(name);
+        let definition_file_path = Config::agent_card_file(name);
         if !definition_file_path.exists() {
             bail!("Unknown agent `{name}`");
         }
-        let functions_file_path = functions_dir.join("functions.json");
+        let functions_file_path = agent_dir.join("tools").join("tools.yaml");
         let rag_path = Config::agent_rag_file(name, DEFAULT_AGENT_NAME);
         let config_path = Config::agent_config_file(name);
         let mut agent_config = if config_path.exists() {
@@ -115,7 +116,7 @@ impl Agent {
                     if is_url(path) {
                         document_paths.push(path.to_string());
                     } else {
-                        let new_path = safe_join_path(&functions_dir, path)
+                        let new_path = safe_join_path(&agent_dir, path)
                             .ok_or_else(|| anyhow!("Invalid document path: '{path}'"))?;
                         document_paths.push(new_path.display().to_string())
                     }
@@ -217,11 +218,11 @@ impl Agent {
         let mut definition = self.definition.clone();
         definition.instructions = self.interpolated_instructions();
         value["definition"] = json!(definition);
-        value["functions_dir"] = Config::agent_functions_dir(&self.name)
+        value["agent_dir"] = Config::agent_dir(&self.name)
             .display()
             .to_string()
             .into();
-        value["data_dir"] = Config::agent_data_dir(&self.name)
+        value["tools_dir"] = Config::agent_tools_dir(&self.name)
             .display()
             .to_string()
             .into();
@@ -550,11 +551,11 @@ pub struct AgentVariable {
 pub fn list_agents() -> Vec<String> {
     let mut agents = std::collections::BTreeSet::new();
 
-    let agents_dir = Config::functions_dir().join("agents");
+    let agents_dir = Config::agents_dir();
     if let Ok(entries) = std::fs::read_dir(agents_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() && path.join("index.yaml").is_file() {
+            if path.is_dir() && path.join(AGENT_CARD_FILE_NAME).is_file() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     agents.insert(name.to_string());
                 }
@@ -562,7 +563,7 @@ pub fn list_agents() -> Vec<String> {
         }
     }
 
-    let agents_file = Config::functions_dir().join("agents.txt");
+    let agents_file = Config::agents_dir().join("agents.txt");
     if let Ok(contents) = read_to_string(agents_file) {
         for line in contents.lines() {
             let name = line.trim();
@@ -576,7 +577,7 @@ pub fn list_agents() -> Vec<String> {
 }
 
 pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>)> {
-    let index_path = Config::agent_functions_dir(agent_name).join("index.yaml");
+    let index_path = Config::agent_card_file(agent_name);
     if !index_path.exists() {
         return vec![];
     }

@@ -100,19 +100,33 @@ pub struct Functions {
 }
 
 impl Functions {
-    pub fn init(declarations_path: &Path) -> Result<Self> {
-        let declarations: Vec<FunctionDeclaration> = if declarations_path.exists() {
-            let ctx = || {
-                format!(
-                    "Failed to load functions at {}",
-                    declarations_path.display()
-                )
-            };
-            let content = fs::read_to_string(declarations_path).with_context(ctx)?;
-            serde_json::from_str(&content).with_context(ctx)?
-        } else {
-            vec![]
-        };
+    pub fn init(tools_dir: &Path) -> Result<Self> {
+        let mut declarations: Vec<FunctionDeclaration> = vec![];
+        if tools_dir.is_dir() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(tools_dir)
+                .with_context(|| format!("Failed to read tools dir {}", tools_dir.display()))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.is_dir())
+                .collect();
+            entries.sort();
+            for tiroir in entries {
+                let mut files: Vec<PathBuf> = fs::read_dir(&tiroir)
+                    .with_context(|| format!("Failed to read toolkit dir {}", tiroir.display()))?
+                    .filter_map(|e| e.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().is_some_and(|ext| ext == "yaml"))
+                    .collect();
+                files.sort();
+                for file in files {
+                    let ctx = || format!("Failed to load tool declaration {}", file.display());
+                    let content = fs::read_to_string(&file).with_context(&ctx)?;
+                    let decl: FunctionDeclaration = serde_yaml::from_str(&content).with_context(ctx)?;
+                    if declarations.iter().any(|d| d.name == decl.name) {
+                        bail!("Duplicate tool declaration '{}' at {}", decl.name, file.display());
+                    }
+                    declarations.push(decl);
+                }
+            }
+        }
 
         Ok(Self { declarations })
     }
@@ -188,7 +202,7 @@ impl Toolkits {
         let map: IndexMap<String, Toolkit> = if path.exists() {
             let ctx = || format!("Failed to load toolkits at {}", path.display());
             let content = fs::read_to_string(path).with_context(ctx)?;
-            serde_json::from_str(&content).with_context(ctx)?
+            serde_yaml::from_str(&content).with_context(ctx)?
         } else {
             IndexMap::new()
         };
@@ -406,10 +420,29 @@ fn run_llm_function_with_config(
     config: Option<&GlobalConfig>,
 ) -> Result<(i32, Option<String>)> {
     let prompt = format!("Call {cmd_name} {}", cmd_args.join(" "));
+    let cmd_args: Vec<String> = cmd_args
+        .iter()
+        .flat_map(|a| {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(a) {
+                if let Some(obj) = v.as_object() {
+                    let mut out = vec![];
+                    for (k, val) in obj {
+                        out.push(format!("--{}", k.replace('_', "-")));
+                        out.push(match val {
+                            serde_json::Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        });
+                    }
+                    return out;
+                }
+            }
+            vec![a.clone()]
+        })
+        .collect();
 
     let mut bin_dirs: Vec<PathBuf> = vec![];
     if cmd_args.len() > 1 {
-        let dir = Config::agent_functions_dir(&cmd_name).join("bin");
+        let dir = Config::agent_tools_dir(&cmd_name);
         if dir.exists() {
             bin_dirs.push(dir);
         }
@@ -419,7 +452,14 @@ fn run_llm_function_with_config(
             bin_dirs.insert(0, exe_dir.to_path_buf());
         }
     }
-    bin_dirs.push(Config::functions_bin_dir());
+    if let Ok(entries) = fs::read_dir(Config::tools_dir()) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                bin_dirs.push(p);
+            }
+        }
+    }
     let current_path = std::env::var("PATH").context("No PATH environment variable")?;
     let prepend_path = bin_dirs
         .iter()
@@ -435,6 +475,8 @@ fn run_llm_function_with_config(
 
     #[cfg(windows)]
     let cmd_name = polyfill_cmd_name(&cmd_name, &bin_dirs);
+    #[cfg(not(windows))]
+    let cmd_name = resolve_cmd_path(&cmd_name, &bin_dirs);
     if *IS_STDOUT_TERMINAL {
         println!("{}", dimmed_text(&prompt));
     }
@@ -479,6 +521,22 @@ fn run_llm_function_with_config(
         let _ = fs::remove_file(&temp_file);
     };
     Ok((exit_code, output))
+}
+
+#[cfg(not(windows))]
+fn resolve_cmd_path<T: AsRef<Path>>(cmd_name: &str, bin_dirs: &[T]) -> String {
+    if cmd_name.contains('/') {
+        return cmd_name.to_string();
+    }
+    for dir in bin_dirs {
+        for candidate in [format!("{cmd_name}.sh"), cmd_name.to_string()] {
+            let path = dir.as_ref().join(&candidate);
+            if path.is_file() {
+                return path.display().to_string();
+            }
+        }
+    }
+    cmd_name.to_string()
 }
 
 #[cfg(windows)]

@@ -4,21 +4,11 @@ use crate::client::{Message, MessageContent, MessageRole, Model};
 
 use anyhow::Result;
 use fancy_regex::Regex;
-use rust_embed::Embed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::LazyLock;
 
-pub const SHELL_ROLE: &str = "%shell%";
-pub const EXPLAIN_SHELL_ROLE: &str = "%explain-shell%";
-pub const CODE_ROLE: &str = "%code%";
-pub const CREATE_TITLE_ROLE: &str = "%create-title%";
-
 pub const INPUT_PLACEHOLDER: &str = "__INPUT__";
-
-#[derive(Embed)]
-#[folder = "assets/roles/"]
-struct RolesAsset;
 
 static RE_METADATA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)-{3,}\s*(.*?)\s*-{3,}\s*(.*)").unwrap());
@@ -92,22 +82,15 @@ impl Role {
     }
 
     pub fn builtin(name: &str) -> Result<Self> {
-        let content = RolesAsset::get(&format!("{name}.md"))
-            .ok_or_else(|| anyhow!("Unknown role `{name}`"))?;
-        let content = unsafe { std::str::from_utf8_unchecked(&content.data) };
-        Ok(Role::new(name, content))
+        bail!("Unknown role `{name}`")
     }
 
     pub fn list_builtin_role_names() -> Vec<String> {
-        RolesAsset::iter()
-            .filter_map(|v| v.strip_suffix(".md").map(|v| v.to_string()))
-            .collect()
+        vec![]
     }
 
     pub fn list_builtin_roles() -> Vec<Self> {
-        RolesAsset::iter()
-            .filter_map(|v| Role::builtin(&v).ok())
-            .collect()
+        vec![]
     }
 
     pub fn has_args(&self) -> bool {
