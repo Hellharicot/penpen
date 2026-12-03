@@ -433,14 +433,6 @@ impl Session {
         self.autoname.as_ref().and_then(|v| v.name.as_deref())
     }
 
-    pub fn set_autoname(&mut self, value: &str) {
-        let name = value
-            .chars()
-            .map(|v| if v.is_alphanumeric() { v } else { '-' })
-            .collect();
-        self.autoname = Some(AutoName::new(name));
-    }
-
     pub fn exit(&mut self, session_dir: &Path, is_repl: bool) -> Result<()> {
         let mut save_session = self.save_session();
         if self.save_session_this_time {

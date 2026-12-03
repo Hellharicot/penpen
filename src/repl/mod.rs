@@ -8,8 +8,7 @@ use self::prompt::ReplPrompt;
 
 use crate::client::{call_chat_completions, call_chat_completions_streaming};
 use crate::config::{
-    macro_execute, AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage,
-    StateFlags,
+    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags,
 };
 use crate::render::render_error;
 use crate::utils::{
@@ -31,7 +30,7 @@ use std::{env, process};
 
 const MENU_NAME: &str = "completion_menu";
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 37]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
     [
         ReplCommand::new(":help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(":info", "Show system info", AssertState::pass()),
@@ -160,7 +159,6 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 37]> = LazyLock::new(|| {
             "Leave RAG",
             AssertState::TrueFalse(StateFlags::RAG, StateFlags::AGENT),
         ),
-        ReplCommand::new(":macro", "Execute a macro", AssertState::pass()),
         ReplCommand::new(
             ":file",
             "Include files, directories, URLs or commands",
@@ -498,9 +496,6 @@ pub async fn run_repl_command(
                 }
             },
             ":edit" => {
-                if config.read().macro_flag {
-                    bail!("Cannot perform this operation because you are in a macro")
-                }
                 match args {
                     Some("config") => {
                         config.read().edit_config()?;
@@ -560,16 +555,6 @@ pub async fn run_repl_command(
                 _ => {
                     println!(r#"Usage: :sources rag"#)
                 }
-            },
-            ":macro" => match split_first_arg(args) {
-                Some((name, extra)) => {
-                    if !Config::has_macro(name) && extra.is_none() {
-                        config.write().new_macro(name)?;
-                    } else {
-                        macro_execute(config, name, extra, abort_signal.clone()).await?;
-                    }
-                }
-                None => println!("Usage: :macro <name> <text>..."),
             },
             ":file" => match args {
                 Some(args) => {
@@ -639,7 +624,7 @@ pub async fn run_repl_command(
                     Config::delete(config, args)?;
                 }
                 _ => {
-                    println!("Usage: :delete <role|session|rag|macro|agent-data>")
+                    println!("Usage: :delete <role|session|rag|agent-data>")
                 }
             },
             ":copy" => {
@@ -694,9 +679,7 @@ pub async fn run_repl_command(
         ask(config, abort_signal.clone(), input, true).await?;
     }
 
-    if !config.read().macro_flag {
-        println!();
-    }
+    println!();
 
     Ok(false)
 }

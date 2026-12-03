@@ -17,8 +17,8 @@ use crate::client::{
     call_chat_completions, call_chat_completions_streaming, list_models, ModelType,
 };
 use crate::config::{
-    ensure_parent_exists, list_agents, load_env_file, macro_execute, Config, GlobalConfig, Input,
-    WorkingMode, TEMP_SESSION_NAME,
+    ensure_parent_exists, list_agents, load_env_file, Config, GlobalConfig, Input, WorkingMode,
+    TEMP_SESSION_NAME,
 };
 use crate::render::render_error;
 use crate::repl::Repl;
@@ -49,7 +49,6 @@ async fn main() -> Result<()> {
         || cli.list_roles
         || cli.list_agents
         || cli.list_rags
-        || cli.list_macros
         || cli.list_sessions;
     setup_logger(working_mode.is_serve())?;
     let config = Arc::new(RwLock::new(Config::init(working_mode, info_flag).await?));
@@ -89,11 +88,7 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         println!("{rags}");
         return Ok(());
     }
-    if cli.list_macros {
-        let macros = Config::list_macros().join("\n");
-        println!("{macros}");
-        return Ok(());
-    }
+
 
     if cli.dry_run {
         config.write().dry_run = true;
@@ -166,10 +161,6 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         if is_repl {
             return Ok(());
         }
-    }
-    if let Some(name) = &cli.macro_name {
-        macro_execute(&config, name, text.as_deref(), abort_signal.clone()).await?;
-        return Ok(());
     }
     if cli.execute && !is_repl {
         let input = create_input(&config, text, &cli.file, abort_signal.clone()).await?;
