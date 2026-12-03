@@ -57,7 +57,6 @@ impl Agent {
         if !definition_file_path.exists() {
             bail!("Unknown agent `{name}`");
         }
-        let functions_file_path = agent_dir.join("tools").join("tools.yaml");
         let rag_path = Config::agent_rag_file(name, DEFAULT_AGENT_NAME);
         let config_path = Config::agent_config_file(name);
         let mut agent_config = if config_path.exists() {
@@ -68,7 +67,7 @@ impl Agent {
         if agent_config.agent_prelude.is_none() {
             agent_config.agent_prelude = config.read().agent_prelude.clone();
         }
-        let mut definition = AgentDefinition::load(&definition_file_path)?;
+        let definition = AgentDefinition::load(&definition_file_path)?;
         if agent_config.use_tools.is_none()
             || (!config_path.exists() && definition.use_tools.is_some())
         {
@@ -76,13 +75,6 @@ impl Agent {
                 agent_config.use_tools = Some(use_tools.clone());
             }
         }
-        let functions = if functions_file_path.exists() {
-            Functions::init(&functions_file_path)?
-        } else {
-            Functions::default()
-        };
-        definition.replace_tools_placeholder(&functions);
-
         agent_config.load_envs(&definition.name);
 
         let model = {
@@ -139,7 +131,7 @@ impl Agent {
             session_variables: None,
             shared_dynamic_instructions: None,
             session_dynamic_instructions: None,
-            functions,
+            functions: Functions::default(),
             rag,
             model,
         })
@@ -517,25 +509,6 @@ impl AgentDefinition {
         )
     }
 
-    fn replace_tools_placeholder(&mut self, functions: &Functions) {
-        let tools_placeholder: &str = "{{__tools__}}";
-        if self.instructions.contains(tools_placeholder) {
-            let tools = functions
-                .declarations()
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let description = match v.description.split_once('\n') {
-                        Some((v, _)) => v,
-                        None => &v.description,
-                    };
-                    format!("{}. {}: {description}", i + 1, v.name)
-                })
-                .collect::<Vec<String>>()
-                .join("\n");
-            self.instructions = self.instructions.replace(tools_placeholder, &tools);
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

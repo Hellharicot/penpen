@@ -17,7 +17,6 @@ use crate::client::{
 use crate::function::{FunctionDeclaration, Functions, ToolResult, Toolkits};
 use crate::rag::Rag;
 use crate::render::{MarkdownRender, RenderOptions};
-use crate::repl::{run_repl_command, split_args_text};
 use crate::utils::*;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -51,7 +50,6 @@ const LIGHT_THEME: &[u8] = include_bytes!("../../assets/monokai-extended-light.t
 
 const CONFIG_FILE_NAME: &str = "config.yaml";
 const ROLES_DIR_NAME: &str = "roles";
-const MACROS_DIR_NAME: &str = "macros";
 const ENV_FILE_NAME: &str = ".env";
 const MESSAGES_FILE_NAME: &str = "messages.md";
 const SESSIONS_DIR_NAME: &str = "sessions";
@@ -114,7 +112,6 @@ pub struct Config {
     pub wrap_code: bool,
 
     pub function_calling: bool,
-    pub mapping_tools: IndexMap<String, String>,
     pub use_tools: Option<String>,
     #[serde(skip)]
     pub toolkits: Toolkits,
@@ -155,8 +152,6 @@ pub struct Config {
     pub clients: Vec<ClientConfig>,
 
     #[serde(skip)]
-    pub macro_flag: bool,
-    #[serde(skip)]
     pub info_flag: bool,
     #[serde(skip)]
     pub agent_variables: Option<AgentVariables>,
@@ -196,7 +191,6 @@ impl Default for Config {
             wrap_code: false,
 
             function_calling: true,
-            mapping_tools: Default::default(),
             use_tools: None,
             toolkits: Default::default(),
             active_toolkits: Default::default(),
@@ -232,7 +226,6 @@ impl Default for Config {
 
             clients: vec![],
 
-            macro_flag: false,
             info_flag: false,
             agent_variables: None,
 
@@ -326,17 +319,6 @@ impl Config {
 
     pub fn role_file(name: &str) -> PathBuf {
         Self::roles_dir().join(format!("{name}.md"))
-    }
-
-    pub fn macros_dir() -> PathBuf {
-        match env::var(get_env_name("macros_dir")) {
-            Ok(value) => PathBuf::from(value),
-            Err(_) => Self::local_path(MACROS_DIR_NAME),
-        }
-    }
-
-    pub fn macro_file(name: &str) -> PathBuf {
-        Self::macros_dir().join(format!("{name}.yaml"))
     }
 
     pub fn env_file() -> PathBuf {
@@ -616,7 +598,6 @@ impl Config {
             ("roles_dir", display_path(&Self::roles_dir())),
             ("sessions_dir", display_path(&self.sessions_dir())),
             ("rags_dir", display_path(&Self::rags_dir())),
-            ("macros_dir", display_path(&Self::macros_dir())),
             ("tools_dir", display_path(&Self::tools_dir())),
             ("agents_dir", display_path(&Self::agents_dir())),
             ("messages_file", display_path(&self.messages_file())),
@@ -705,7 +686,6 @@ impl Config {
             "role" => (Self::roles_dir(), Some(".md")),
             "session" => (config.read().sessions_dir(), Some(".yaml")),
             "rag" => (Self::rags_dir(), Some(".yaml")),
-            "macro" => (Self::macros_dir(), Some(".yaml")),
             "agent" => (Self::agents_dir(), None),
             _ => bail!("Unknown kind '{kind}'"),
         };
@@ -959,9 +939,6 @@ impl Config {
     }
 
     pub fn new_role(&mut self, name: &str) -> Result<()> {
-        if self.macro_flag {
-            bail!("No role");
-        }
         let ans = Confirm::new("Create a new role?")
             .with_default(true)
             .prompt()?;
@@ -1332,15 +1309,15 @@ impl Config {
     }
 
     pub async fn autoname_session(config: &GlobalConfig) -> Result<()> {
-        let text = match config
+        if config
             .read()
             .session
             .as_ref()
             .and_then(|v| v.chat_history_for_autonaming())
+            .is_none()
         {
-            Some(v) => v,
-            None => bail!("No chat history"),
-        };
+            bail!("No chat history");
+        }
         bail!("Auto-naming is not available: builtin roles have been removed");
     }
 
@@ -1511,13 +1488,9 @@ impl Config {
             config.write().exit_role()?;
         }
         let agent = Agent::init(config, agent_name, abort_signal).await?;
-        let session = session_name.map(|v| v.to_string()).or_else(|| {
-            if config.read().macro_flag {
-                None
-            } else {
-                agent.agent_prelude().map(|v| v.to_string())
-            }
-        });
+        let session = session_name
+            .map(|v| v.to_string())
+            .or_else(|| agent.agent_prelude().map(|v| v.to_string()));
         config.write().rag = agent.rag();
         config.write().agent = Some(agent);
         if let Some(session) = session {
@@ -1589,43 +1562,8 @@ impl Config {
         Ok(())
     }
 
-    pub fn list_macros() -> Vec<String> {
-        list_file_names(Self::macros_dir(), ".yaml")
-    }
-
-    pub fn load_macro(name: &str) -> Result<Macro> {
-        let path = Self::macro_file(name);
-        let err = || format!("Failed to load macro '{name}' at '{}'", path.display());
-        let content = read_to_string(&path).with_context(err)?;
-        let value: Macro = serde_yaml::from_str(&content).with_context(err)?;
-        Ok(value)
-    }
-
-    pub fn has_macro(name: &str) -> bool {
-        let names = Self::list_macros();
-        names.contains(&name.to_string())
-    }
-
-    pub fn new_macro(&mut self, name: &str) -> Result<()> {
-        if self.macro_flag {
-            bail!("No macro");
-        }
-        let ans = Confirm::new("Create a new macro?")
-            .with_default(true)
-            .prompt()?;
-        if ans {
-            let macro_path = Self::macro_file(name);
-            ensure_parent_exists(&macro_path)?;
-            let editor = self.editor()?;
-            edit_file(&editor, &macro_path)?;
-        } else {
-            bail!("No macro");
-        }
-        Ok(())
-    }
-
     pub fn apply_prelude(&mut self) -> Result<()> {
-        if self.macro_flag || !self.state().is_empty() {
+        if !self.state().is_empty() {
             return Ok(());
         }
         let prelude = match self.working_mode {
@@ -1682,14 +1620,7 @@ impl Config {
                 } else {
                     for item in use_tools.split(',') {
                         let item = item.trim();
-                        if let Some(values) = self.mapping_tools.get(item) {
-                            tool_names.extend(
-                                values
-                                    .split(',')
-                                    .map(|v| v.to_string())
-                                    .filter(|v| declaration_names.contains(v)),
-                            )
-                        } else if let Some(tk) = self.toolkits.get(item) {
+                        if let Some(tk) = self.toolkits.get(item) {
                             tool_names.extend(
                                 tk.tools
                                     .iter()
@@ -1804,7 +1735,6 @@ impl Config {
                 }
                 ":rag" => map_completion_values(Self::list_rags()),
                 ":agent" => map_completion_values(list_agents()),
-                ":macro" => map_completion_values(Self::list_macros()),
                 ":starter" => match &self.agent {
                     Some(agent) => agent
                         .conversation_staters()
@@ -1837,7 +1767,7 @@ impl Config {
                         .collect()
                 }
                 ":delete" => {
-                    map_completion_values(vec!["role", "session", "rag", "macro", "agent-data"])
+                    map_completion_values(vec!["role", "session", "rag", "agent-data"])
                 }
                 _ => vec![],
             };
@@ -1863,7 +1793,6 @@ impl Config {
                         values.push("all".to_string());
                     }
                     values.extend(self.functions.declarations().iter().map(|v| v.name.clone()));
-                    values.extend(self.mapping_tools.keys().map(|v| v.to_string()));
                     values
                         .into_iter()
                         .filter(|v| !ignores.contains(v.as_str()))
@@ -2387,11 +2316,6 @@ impl Config {
         if let Some(Some(v)) = read_env_bool(&get_env_name("function_calling")) {
             self.function_calling = v;
         }
-        if let Ok(v) = env::var(get_env_name("mapping_tools")) {
-            if let Ok(v) = serde_json::from_str(&v) {
-                self.mapping_tools = v;
-            }
-        }
         if let Some(v) = read_env_value::<String>(&get_env_name("use_tools")) {
             self.use_tools = v;
         }
@@ -2560,106 +2484,6 @@ impl WorkingMode {
     pub fn is_serve(&self) -> bool {
         *self == WorkingMode::Serve
     }
-}
-
-#[async_recursion::async_recursion]
-pub async fn macro_execute(
-    config: &GlobalConfig,
-    name: &str,
-    args: Option<&str>,
-    abort_signal: AbortSignal,
-) -> Result<()> {
-    let macro_value = Config::load_macro(name)?;
-    let (mut new_args, text) = split_args_text(args.unwrap_or_default(), cfg!(windows));
-    if !text.is_empty() {
-        new_args.push(text.to_string());
-    }
-    let variables = macro_value
-        .resolve_variables(&new_args)
-        .map_err(|err| anyhow!("{err}. Usage: {}", macro_value.usage(name)))?;
-    let role = config.read().extract_role();
-    let mut config = config.read().clone();
-    config.temperature = role.temperature();
-    config.top_p = role.top_p();
-    config.use_tools = role.use_tools().clone();
-    config.macro_flag = true;
-    config.model = role.model().clone();
-    config.role = None;
-    config.session = None;
-    config.rag = None;
-    config.agent = None;
-    config.discontinuous_last_message();
-    let config = Arc::new(RwLock::new(config));
-    config.write().macro_flag = true;
-    for step in &macro_value.steps {
-        let command = Macro::interpolate_command(step, &variables);
-        println!(">> {}", multiline_text(&command));
-        run_repl_command(&config, abort_signal.clone(), &command).await?;
-    }
-    Ok(())
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Macro {
-    #[serde(default)]
-    pub variables: Vec<MacroVariable>,
-    pub steps: Vec<String>,
-}
-
-impl Macro {
-    pub fn resolve_variables(&self, args: &[String]) -> Result<IndexMap<String, String>> {
-        let mut output = IndexMap::new();
-        for (i, variable) in self.variables.iter().enumerate() {
-            let value = if variable.rest && i == self.variables.len() - 1 {
-                if args.len() > i {
-                    Some(args[i..].join(" "))
-                } else {
-                    variable.default.clone()
-                }
-            } else {
-                args.get(i)
-                    .map(|v| v.to_string())
-                    .or_else(|| variable.default.clone())
-            };
-            let value =
-                value.ok_or_else(|| anyhow!("Missing value for variable '{}'", variable.name))?;
-            output.insert(variable.name.clone(), value);
-        }
-        Ok(output)
-    }
-
-    pub fn usage(&self, name: &str) -> String {
-        let mut parts = vec![name.to_string()];
-        for (i, variable) in self.variables.iter().enumerate() {
-            let part = match (
-                variable.rest && i == self.variables.len() - 1,
-                variable.default.is_some(),
-            ) {
-                (true, true) => format!("[{}]...", variable.name),
-                (true, false) => format!("<{}>...", variable.name),
-                (false, true) => format!("[{}]", variable.name),
-                (false, false) => format!("<{}>", variable.name),
-            };
-            parts.push(part);
-        }
-        parts.join(" ")
-    }
-
-    pub fn interpolate_command(command: &str, variables: &IndexMap<String, String>) -> String {
-        let mut output = command.to_string();
-        for (key, value) in variables {
-            output = output.replace(&format!("{{{{{key}}}}}"), value);
-        }
-        output
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct MacroVariable {
-    pub name: String,
-    #[serde(default)]
-    pub rest: bool,
-    pub default: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
