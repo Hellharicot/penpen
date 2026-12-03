@@ -36,9 +36,6 @@ pub struct Cli {
     /// Rebuild the RAG to sync document changes
     #[clap(long)]
     pub rebuild_rag: bool,
-    /// Execute a macro
-    #[clap(long = "macro", value_name = "MACRO")]
-    pub macro_name: Option<String>,
     /// Serve the LLM API and WebAPP
     #[clap(long, value_name = "ADDRESS")]
     pub serve: Option<Option<String>>,
@@ -78,9 +75,6 @@ pub struct Cli {
     /// List all RAGs
     #[clap(long)]
     pub list_rags: bool,
-    /// List all macros
-    #[clap(long)]
-    pub list_macros: bool,
     /// Input text
     #[clap(trailing_var_arg = true)]
     text: Vec<String>,
@@ -103,25 +97,11 @@ impl Cli {
                 }
             }
             false => {
-                if self.macro_name.is_some() {
-                    let text = self
-                        .text
-                        .iter()
-                        .map(|v| shell_words::quote(v))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    if stdin_text.is_empty() {
-                        Ok(Some(text))
-                    } else {
-                        Ok(Some(format!("{text} -- {stdin_text}")))
-                    }
+                let text = self.text.join(" ");
+                if stdin_text.is_empty() {
+                    Ok(Some(text))
                 } else {
-                    let text = self.text.join(" ");
-                    if stdin_text.is_empty() {
-                        Ok(Some(text))
-                    } else {
-                        Ok(Some(format!("{text}\n{stdin_text}")))
-                    }
+                    Ok(Some(format!("{text}\n{stdin_text}")))
                 }
             }
         }
