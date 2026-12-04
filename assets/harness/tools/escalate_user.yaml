@@ -1,0 +1,14 @@
+name: escalate_user
+description: Escalade une décision ou un blocage vers l'utilisateur humain (question ouverte, choix requis).
+parameters:
+  type: object
+  properties:
+    message:
+      type: string
+      description: Message d'escalade présenté à l'utilisateur.
+    question:
+      type: string
+      description: Question précise soumise à l'utilisateur.
+  required:
+    - message
+    - question

@@ -2,6 +2,18 @@ mod cli;
 mod client;
 mod config;
 mod function;
+mod harness;
+mod harness_assets;
+mod harness_blackboard;
+mod harness_delegate;
+mod harness_state;
+mod harness_integration;
+mod harness_oracle;
+mod harness_close;
+mod harness_control;
+mod harness_phases;
+mod harness_repl;
+mod harness_routing;
 mod rag;
 mod render;
 mod repl;
@@ -36,13 +48,6 @@ async fn main() -> Result<()> {
     load_env_file()?;
     let cli = Cli::parse();
     let text = cli.text()?;
-    let working_mode = if cli.serve.is_some() {
-        WorkingMode::Serve
-    } else if text.is_none() && cli.file.is_empty() {
-        WorkingMode::Repl
-    } else {
-        WorkingMode::Cmd
-    };
     let info_flag = cli.info
         || cli.sync_models
         || cli.list_models
@@ -50,6 +55,20 @@ async fn main() -> Result<()> {
         || cli.list_agents
         || cli.list_rags
         || cli.list_sessions;
+    if cli.dev && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag) {
+        bail!("--dev is only available when starting the REPL (no one-shot text, files, --serve or info flags)");
+    }
+    let working_mode = if cli.serve.is_some() {
+        WorkingMode::Serve
+    } else if text.is_none() && cli.file.is_empty() {
+        if cli.dev {
+            WorkingMode::Dev
+        } else {
+            WorkingMode::Repl
+        }
+    } else {
+        WorkingMode::Cmd
+    };
     setup_logger(working_mode.is_serve())?;
     let config = Arc::new(RwLock::new(Config::init(working_mode, info_flag).await?));
     if let Err(err) = run(config, cli, text).await {
@@ -155,7 +174,8 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
     if let Some(addr) = cli.serve {
         return serve::run(config, addr).await;
     }
-    let is_repl = config.read().working_mode.is_repl();
+    let mode = config.read().working_mode;
+    let is_repl = mode.is_repl() || mode.is_dev();
     if cli.rebuild_rag {
         Config::rebuild_rag(&config, abort_signal.clone()).await?;
         if is_repl {
@@ -224,6 +244,9 @@ async fn start_directive(
 }
 
 async fn start_interactive(config: &GlobalConfig) -> Result<()> {
+    if config.read().working_mode.is_dev() {
+        crate::harness::enter_dev_mode(config).await?;
+    }
     let mut repl: Repl = Repl::init(config)?;
     repl.run().await
 }

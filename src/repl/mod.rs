@@ -8,7 +8,7 @@ use self::prompt::ReplPrompt;
 
 use crate::client::{call_chat_completions, call_chat_completions_streaming};
 use crate::config::{
-    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags,
+    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags, WorkingMode,
 };
 use crate::render::render_error;
 use crate::utils::{
@@ -30,7 +30,7 @@ use std::{env, process};
 
 const MENU_NAME: &str = "completion_menu";
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
     [
         ReplCommand::new(":help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(":info", "Show system info", AssertState::pass()),
@@ -48,7 +48,7 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
         ReplCommand::new(
             ":role",
             "Create or switch to a role",
-            AssertState::False(StateFlags::SESSION | StateFlags::AGENT),
+            AssertState::False(StateFlags::SESSION | StateFlags::AGENT | StateFlags::DEV),
         ),
         ReplCommand::new(
             ":info role",
@@ -76,7 +76,7 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
         ReplCommand::new(
             ":session",
             "Start or switch to a session",
-            AssertState::False(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
+            AssertState::False(StateFlags::SESSION_EMPTY | StateFlags::SESSION | StateFlags::DEV),
         ),
         ReplCommand::new(
             ":empty session",
@@ -101,14 +101,21 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
         ReplCommand::new(
             ":save session",
             "Save current session to file",
-            AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
+            AssertState::TrueFalse(
+                StateFlags::SESSION_EMPTY | StateFlags::SESSION,
+                StateFlags::DEV,
+            ),
         ),
         ReplCommand::new(
             ":exit session",
             "Exit active session",
             AssertState::True(StateFlags::SESSION_EMPTY | StateFlags::SESSION),
         ),
-        ReplCommand::new(":agent", "Use an agent", AssertState::bare()),
+        ReplCommand::new(
+            ":agent",
+            "Use an agent",
+            AssertState::False(StateFlags::DEV),
+        ),
         ReplCommand::new(
             ":starter",
             "Use a conversation starter",
@@ -183,6 +190,51 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 36]> = LazyLock::new(|| {
         ),
         ReplCommand::new(":exit", "Exit REPL", AssertState::pass()),
         ReplCommand::new(":q", "Exit REPL", AssertState::pass()),
+        ReplCommand::new(
+            ":dev",
+            "Switch to DEV mode (orchestration harness)",
+            AssertState::False(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":chat",
+            "Switch back to CHAT mode",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":specs",
+            "Phase 1: (re)start Spec on the blackboard",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":audit",
+            "Phase 2: lock specs.md and start Audit",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":plan",
+            "Phase 3: start Plan on the blackboard",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":exec",
+            "Phase 4: approve plan.md and start execution",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":review",
+            "Phase 5: start Review on the blackboard",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":next",
+            "Advance to the next phase (blocks if current phase not finished)",
+            AssertState::True(StateFlags::DEV),
+        ),
+        ReplCommand::new(
+            ":reload",
+            "Reload the harness from an archive",
+            AssertState::pass(),
+        ),
     ]
 });
 static COMMAND_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(:\S*)\s*").unwrap());
@@ -247,8 +299,16 @@ Type ":help" for additional help.
                     }
                 }
                 Ok(Signal::CtrlC) => {
-                    self.abort_signal.set_ctrlc();
-                    println!("(To exit, press Ctrl+D or enter \":exit\")\n");
+                    // Étape 33 : CTRL+C global en mode DEV annule l'appel LLM /
+                    // outil / sous-agent en cours via l'AbortSignal partagé et
+                    // rend la main au REPL sans quitter.
+                    if self.config.read().working_mode.is_dev() {
+                        crate::harness_routing::trigger_global_abort(&self.abort_signal);
+                        println!("(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n");
+                    } else {
+                        self.abort_signal.set_ctrlc();
+                        println!("(To exit, press Ctrl+D or enter \":exit\")\n");
+                    }
                 }
                 Ok(Signal::CtrlD) => {
                     self.abort_signal.set_ctrld();
@@ -383,6 +443,19 @@ pub async fn run_repl_command(
         }
     }
     if let Some((cmd, args)) = parse_command(line) {
+        let state = config.read().state();
+        let full_cmd = match args.and_then(|a| a.split_once(' ')) {
+            Some((first, _)) => format!("{cmd} {first}"),
+            None => cmd.to_string(),
+        };
+        if let Some(repl_cmd) = REPL_COMMANDS
+            .iter()
+            .find(|c| c.name == cmd || c.name == full_cmd)
+        {
+            if !repl_cmd.is_valid(state) {
+                bail!("Command '{cmd}' is not available in DEV mode");
+            }
+        }
         match cmd {
             ":help" => {
                 dump_repl_help();
@@ -489,6 +562,9 @@ pub async fn run_repl_command(
                     config.write().save_role(name)?;
                 }
                 Some(("session", name)) => {
+                    if config.read().working_mode.is_dev() {
+                        bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
+                    }
                     config.write().save_session(name)?;
                 }
                 _ => {
@@ -640,6 +716,131 @@ pub async fn run_repl_command(
                 };
                 set_text(&output).context("Failed to copy the last chat response")?;
             }
+            ":dev" => {
+                crate::harness::enter_dev_mode(config).await?;
+                // Correction C6 : démarrage autonome du pilote — aucun
+                // prompt manuel, on injecte directement le kickoff Phase 1.
+                if config.read().working_mode.is_dev() {
+                    // Reprise : la phase courante est déduite de state.yaml
+                    // (table de vérité) pour choisir le pilote et le kickoff.
+                    let dir = crate::harness::project_harness_dir()?;
+                    let phase = crate::harness_state::current_phase(&dir)?;
+                    let pilot = phase.pilot();
+                    if pilot.is_empty() {
+                        println!("✓ Mode DEV actif. {} — aucun pilote actif.", phase.as_str());
+                    } else {
+                        let kickoff_phase = match phase {
+                            crate::harness_state::Phase::Phase1Spec => "specs",
+                            crate::harness_state::Phase::Phase2Audit => "audit",
+                            crate::harness_state::Phase::Phase3Plan => "plan",
+                            crate::harness_state::Phase::Phase4Exec => "exec",
+                            crate::harness_state::Phase::Phase5Review => "review",
+                            crate::harness_state::Phase::EndOfPipeline => "specs",
+                        };
+                        if phase != crate::harness_state::Phase::Phase1Spec {
+                            println!("✓ Mode DEV actif. Reprise {} — pilote {}.", phase.as_str(), pilot);
+                        }
+                        crate::harness::set_dev_pilot(config, pilot);
+                        crate::harness_repl::start_pilot_session(
+                            config,
+                            abort_signal.clone(),
+                            pilot,
+                            crate::harness::phase_kickoff(kickoff_phase),
+                        )
+                        .await?;
+                    }
+                }
+            }
+            ":chat" => {
+                let usage = config.read().harness_usage.clone();
+                config.write().set_working_mode(WorkingMode::Repl)?;
+                println!(
+                    "✓ Switched back to CHAT mode. Usage harnais DEV : {:.1}k/{:.1}k tok ~${:.3}",
+                    usage.input_tokens as f64 / 1000.0,
+                    usage.output_tokens as f64 / 1000.0,
+                    usage.cost_usd
+                );
+            }
+            ":specs" | ":audit" | ":plan" | ":exec" | ":review" => {
+                let phase = &cmd[1..];
+                // Étape 45 : `:specs` demande une confirmation `y/N` (défaut
+                // Non) si la Phase 4 a déjà produit des commits sur `penpen`.
+                if phase == "specs" {
+                    let dir = crate::harness::project_harness_dir()?;
+                    if crate::harness::penpen_has_phase4_commits(&dir)? {
+                        match crate::utils::confirm(
+                            "La branche `penpen` contient déjà des commits de la Phase 4. Réappliquer `:specs` ?",
+                            false,
+                        ) {
+                            Some(true) => {}
+                            _ => bail!("`:specs` annulé — aucun verrou modifié."),
+                        }
+                    }
+                }
+                // C39 : guard `:plan` sans audit.md -> prompt y/N « sauter l'audit ? ».
+                if phase == "plan" {
+                    let dir = crate::harness::project_harness_dir()?;
+                    if !dir.join("audit.md").exists() {
+                        match crate::utils::confirm("Aucun `audit.md` — sauter l'audit ?", false) {
+                            Some(true) => {
+                                crate::harness_state::update_state_typed(
+                                    &dir,
+                                    "audit.md",
+                                    &[("verdict", "GO"), ("gate", "APPROVED")],
+                                )?;
+                                println!("✓ Audit sauté — `audit.md` verdict GO + gate APPROVED.");
+                            }
+                            _ => bail!("`:plan` annulé — lancez d'abord `:audit`."),
+                        }
+                    }
+                }
+                // C40 : guards `:exec`.
+                if phase == "exec" {
+                    let dir = crate::harness::project_harness_dir()?;
+                    if !dir.join("specs.md").exists() {
+                        bail!("⚠ Phase 4 requiert `specs.md` + `plan.md` — aucun `specs.md` trouvé. Lancez d'abord `%specifier%` (`:specs`).");
+                    }
+                    if !dir.join("plan.md").exists() {
+                        bail!("⚠ `plan.md` manquant — lancez d'abord `%planner%` (`:plan`).");
+                    }
+                    let plan_status = crate::harness_state::simple_state(&dir, "plan.md")?
+                        .status
+                        .unwrap_or(crate::harness_state::Status::Draft);
+                    if plan_status != crate::harness_state::Status::Approved {
+                        bail!("⚠ `plan.md` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.", plan_status.as_str());
+                    }
+                }
+                crate::harness::apply_phase_command(phase)?;
+                // Étape 40 : purge complète de la RAM à chaque transition de
+                // phase — l'historique pilote est détruit, la reprise se fait
+                // uniquement depuis le Blackboard.
+                crate::harness_routing::purge_ram(config)?;
+                // Étape 34 : démarrage autonome — le kickoff est injecté
+                // immédiatement comme premier message utilisateur du pilote.
+                let start = crate::harness_phases::start_phase_pilot(phase)?;
+                // Étape 47 : le prompt reflète le pilote de la phase courante.
+                crate::harness::set_dev_pilot(config, start.pilot);
+                // C11 : `:exec` démarre directement la boucle Phase 4.
+                if phase == "exec" {
+                    crate::harness_repl::run_phase4_loop(config, abort_signal.clone()).await?;
+                } else {
+                    crate::harness_repl::start_pilot_session(
+                        config,
+                        abort_signal.clone(),
+                        start.pilot,
+                        start.kickoff,
+                    )
+                    .await?;
+                }
+                // C37 : plus de transition automatique après une commande de
+                // phase — l'avancement se fait manuellement via `:next`.
+            }
+            ":next" => {
+                crate::harness_repl::next_phase(config, abort_signal.clone()).await?;
+            }
+            ":reload" => {
+                crate::harness::reload_archive(config, args).await?;
+            }
             ":exit" | ":q" => match args {
                 Some("role") => {
                     config.write().exit_role()?;
@@ -673,6 +874,21 @@ pub async fn run_repl_command(
                 use_agent(config, abort_signal.clone(), agent_name, args).await?;
             }
             _ => unknown_command()?,
+        }
+    } else if config.read().working_mode.is_dev() {
+        // Étape 32 + 41 : si une exécution harnais est en cours, le message
+        // saisi est mis en file d'attente (injecté au retour du sous-agent).
+        if crate::harness_repl::queue_message_while_running(line) {
+            // message en file d'attente, rien d'autre à faire
+        } else {
+            // Étape 31 + 41 : en mode DEV, tout message libre est routé vers
+            // le pilote de la phase courante (fin de pipeline -> :specs, Q6)
+            // et envoyé dans une vraie session RAM pilote.
+            match crate::harness_repl::route_and_run_free_message(config, abort_signal.clone(), line).await {
+                Ok(()) => {}
+                Err(err) => render_error(err),
+            }
+            // C37 : plus de transition automatique après un message libre.
         }
     } else {
         let input = Input::from_str(config, line, None);
@@ -732,6 +948,9 @@ async fn use_agent(
     agent_name: &str,
     args: Option<&str>,
 ) -> Result<()> {
+    if crate::config::is_reserved_agent_name(agent_name) {
+        bail!("`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé.");
+    }
     let (new_args, _) = split_args_text(args.unwrap_or_default(), cfg!(windows));
     let (session_name, variable_pairs) = match new_args.first() {
         Some(name) if name.contains('=') => (None, new_args.as_slice()),
@@ -898,6 +1117,65 @@ mod tests {
         assert_eq!(caps.get(1).unwrap().as_str(), "lead");
         assert!(AGENT_RE.captures("@lead").unwrap().is_none());
         assert!(AGENT_RE.captures("hello").unwrap().is_none());
+    }
+
+    #[test]
+    fn test_dev_mode_command_filtering() {
+        let dev = StateFlags::DEV;
+        let chat = StateFlags::empty();
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        // Commandes retirées en mode DEV
+        for name in [":agent", ":role", ":session"] {
+            assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
+            assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+        }
+        // :save session requiert une session active en CHAT, refusé en DEV
+        assert!(!find(":save session").is_valid(dev));
+        assert!(find(":save session").is_valid(StateFlags::SESSION));
+        // Commandes conservées en mode DEV
+        for name in [
+            ":help",
+            ":info",
+            ":edit config",
+            ":model",
+            ":file",
+            ":continue",
+            ":regenerate",
+            ":copy",
+            ":set",
+            ":delete",
+            ":exit",
+            ":q",
+        ] {
+            assert!(find(name).is_valid(dev), "{name} doit rester dispo en DEV");
+            assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+        }
+    }
+
+    #[test]
+    fn test_mode_switch_commands_availability() {
+        let dev = StateFlags::DEV;
+        let chat = StateFlags::empty();
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        // :dev disponible en CHAT, refusé en DEV ; :chat disponible en DEV, refusé en CHAT
+        assert!(find(":dev").is_valid(chat), ":dev doit être dispo en CHAT");
+        assert!(!find(":dev").is_valid(dev), ":dev doit être refusé en DEV");
+        assert!(find(":chat").is_valid(dev), ":chat doit être dispo en DEV");
+        assert!(!find(":chat").is_valid(chat), ":chat doit être refusé en CHAT");
+    }
+
+    #[test]
+    fn test_harness_phase_commands_require_dev() {
+        let dev = StateFlags::DEV;
+        let chat = StateFlags::empty();
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        for name in [":specs", ":audit", ":plan", ":exec", ":review", ":next"] {
+            assert!(find(name).is_valid(dev), "{name} doit être dispo en DEV");
+            assert!(!find(name).is_valid(chat), "{name} doit être refusé en CHAT");
+        }
+        // :reload disponible dans les deux modes (sélecteur d'archives).
+        assert!(find(":reload").is_valid(dev));
+        assert!(find(":reload").is_valid(chat));
     }
 
     #[test]

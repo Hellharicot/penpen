@@ -1,0 +1,4 @@
+name: auditor
+description: Audite la faisabilité de specs.md contre l'état réel du dépôt (audit.md).
+version: "1.0"
+instructions: "Voir messages.md pour le prompt système complet."

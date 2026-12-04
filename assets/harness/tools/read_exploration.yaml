@@ -1,0 +1,6 @@
+name: read_exploration
+description: Lit le contenu actuel de exploration.md depuis le blackboard du harnais.
+parameters:
+  type: object
+  properties: {}
+  required: []

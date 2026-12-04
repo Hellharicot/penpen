@@ -1,5 +1,6 @@
 # ---- llm ----
-model: openai:gpt-4o             # Specify the LLM to use
+chat_model: openai:gpt-4o        # Specify the LLM to use in CHAT mode
+dev_model: null                  # Optional LLM for DEV mode (harness). If null, falls back to chat_model
 temperature: null                # Set default temperature parameter (0, 1)
 top_p: null                      # Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
 
@@ -74,9 +75,14 @@ highlight: true                  # Controls syntax highlighting
 light_theme: false               # Activates a light color theme when true. env: PENPEN_LIGHT_THEME
 # Custom REPL left/right prompts, see https://github.com/hellharicot/penpen/wiki/Custom-REPL-Prompt for more details
 left_prompt:
-  '{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+  '{?mode.dev [DEV] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+  # Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
 right_prompt:
   '{color.purple}{?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}{color.reset}'
+
+# ---- harness (DEV mode) ----
+oracle_timeout_secs: 600             # Max timeout (seconds) for the run_oracle harness tool
+max_tool_output_chars: 12000        # Max characters kept per tool output (truncation limit)
 
 # ---- misc ----
 serve_addr: 127.0.0.1:8000                  # Server listening address 

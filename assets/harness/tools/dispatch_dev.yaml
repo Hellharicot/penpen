@@ -1,0 +1,14 @@
+name: dispatch_dev
+description: Dispatche une tâche atomique T-x du plan.md à l'agent %dev% (session temporaire par tâche) et retourne son rapport.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Identifiant de la tâche (ex. T-1) dans plan.md.
+    instructions:
+      type: string
+      description: Instructions précises pour le dev (contexte, fichiers ciblés, contraintes).
+  required:
+    - task_id
+    - instructions

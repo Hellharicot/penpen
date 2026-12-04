@@ -1,0 +1,10 @@
+name: ask_explorer
+description: Délègue une question d'exploration à l'agent %explorer% (session temporaire par tâche) et retourne sa réponse.
+parameters:
+  type: object
+  properties:
+    question:
+      type: string
+      description: Question ou mission d'exploration à confier à %explorer%.
+  required:
+    - question

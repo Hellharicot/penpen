@@ -1,0 +1,10 @@
+name: ask_fixer
+description: Délègue un diagnostic de blocage Phase 4 à l'agent %fixer% (session temporaire par tâche) et retourne son correctif (fix.md).
+parameters:
+  type: object
+  properties:
+    question:
+      type: string
+      description: Contexte du blocage (error_tail, tâche T-x concernée, historique des échecs) à confier à %fixer%.
+  required:
+    - question

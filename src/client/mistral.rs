@@ -597,6 +597,40 @@ mod tests {
     }
 
     #[test]
+    fn assistant_toolcalls_without_text_is_valid() {
+        // Bug C8 : un message assistant ToolCalls avec tool_results non vide et
+        // texte vide doit produire `tool_calls: [...]` non vide et AUCUN content,
+        // sinon l'API Mistral rejette le message ("must have either content or
+        // tool_calls, but not none").
+        let call = ToolCall {
+            id: Some("call00001".into()),
+            name: "read_spec".into(),
+            arguments: json!({"path": "BACKLOG.md"}),
+        };
+        let messages = vec![
+            Message::new(MessageRole::System, MessageContent::Text("sys".into())),
+            Message::new(MessageRole::User, MessageContent::Text("go".into())),
+            Message::new(
+                MessageRole::Assistant,
+                MessageContent::ToolCalls(MessageContentToolCalls::new(
+                    vec![ToolResult::new(call, json!({"content": "..."}))],
+                    String::new(),
+                )),
+            ),
+        ];
+        let body = mistral_build_chat_completions_body(data(messages, true), &model());
+        let assistant = &body["messages"][2];
+        assert_eq!(assistant["role"], "assistant");
+        assert!(
+            assistant.get("content").is_none(),
+            "pas de content quand le texte est vide"
+        );
+        let calls = assistant["tool_calls"].as_array().unwrap();
+        assert_eq!(calls.len(), 1, "tool_calls ne doit jamais être vide ici");
+        assert_eq!(calls[0]["function"]["name"], "read_spec");
+    }
+
+    #[test]
     fn test_extract_chat_completion() {
         let data = json!({
             "id": "chatcmpl_1",

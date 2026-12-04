@@ -1,0 +1,6 @@
+name: finish_execution
+description: Termine la phase d'exécution (toutes les tâches T-x du plan traitées).
+parameters:
+  type: object
+  properties: {}
+  required: []

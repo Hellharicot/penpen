@@ -1,0 +1,13 @@
+name: finish_audit
+description: Termine la phase d'audit en rendant le verdict final (GO | BLOCKED).
+parameters:
+  type: object
+  properties:
+    verdict:
+      type: string
+      enum:
+        - GO
+        - BLOCKED
+      description: Verdict final de l'audit.
+  required:
+    - verdict

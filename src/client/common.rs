@@ -405,6 +405,19 @@ pub async fn create_openai_compatible_client_config(
     Ok(Some((model, clients)))
 }
 
+/// Appelle `chat_completions` non-streaming avec un `ChatCompletionsData`
+/// pré-construit (utilisé par les sous-sessions du harnais, étape 30).
+pub async fn chat_completions_with_data(
+    client: &dyn Client,
+    data: ChatCompletionsData,
+) -> Result<ChatCompletionsOutput> {
+    let reqwest = client.build_client()?;
+    client
+        .chat_completions_inner(&reqwest, data)
+        .await
+        .with_context(|| "Failed to call chat-completions api")
+}
+
 pub async fn call_chat_completions(
     input: &Input,
     print: bool,
@@ -415,7 +428,7 @@ pub async fn call_chat_completions(
     let ret = abortable_run_with_spinner(
         client.chat_completions(input.clone()),
         "Generating",
-        abort_signal,
+        abort_signal.clone(),
     )
     .await;
 
@@ -445,7 +458,7 @@ pub async fn call_chat_completions(
                     client.global_config().read().print_markdown(&text)?;
                 }
             }
-            Ok((text, eval_tool_calls(client.global_config(), tool_calls)?))
+            Ok((text, eval_tool_calls(client.global_config(), tool_calls, Some(abort_signal.clone())).await?))
         }
         Err(err) => Err(err),
     }
@@ -484,7 +497,7 @@ pub async fn call_chat_completions_streaming(
             if !text.is_empty() && !text.ends_with('\n') {
                 println!();
             }
-            Ok((text, eval_tool_calls(client.global_config(), tool_calls)?))
+            Ok((text, eval_tool_calls(client.global_config(), tool_calls, Some(abort_signal.clone())).await?))
         }
         Err(err) => {
             if !text.is_empty() {

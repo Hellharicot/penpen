@@ -1,0 +1,13 @@
+name: finish_review
+description: Termine la phase de review en rendant le verdict final (APPROVED | REJECTED).
+parameters:
+  type: object
+  properties:
+    verdict:
+      type: string
+      enum:
+        - APPROVED
+        - REJECTED
+      description: Verdict final de la review.
+  required:
+    - verdict

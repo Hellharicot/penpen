@@ -33,9 +33,14 @@ pub struct Agent {
 impl Agent {
     #[cfg(test)]
     pub fn mock() -> Self {
+        Self::mock_with_config(AgentConfig::default())
+    }
+
+    #[cfg(test)]
+    pub fn mock_with_config(config: AgentConfig) -> Self {
         Self {
             name: "mock".to_string(),
-            config: AgentConfig::default(),
+            config,
             definition: AgentDefinition::default(),
             shared_variables: IndexMap::new(),
             session_variables: None,
@@ -88,7 +93,7 @@ impl Agent {
                     if agent_config.top_p.is_none() {
                         agent_config.top_p = config.top_p;
                     }
-                    config.current_model().clone()
+                    resolve_default_agent_model(&config, name)?
                 }
             }
         };
@@ -287,6 +292,15 @@ impl Agent {
         &self.config.variables
     }
 
+    pub fn stream(&self) -> Option<bool> {
+        self.config.stream
+    }
+
+    #[cfg(test)]
+    pub fn set_stream(&mut self, value: Option<bool>) {
+        self.config.stream = value;
+    }
+
     pub fn shared_variables(&self) -> &AgentVariables {
         &self.shared_variables
     }
@@ -397,6 +411,8 @@ pub struct AgentConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub use_tools: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_prelude: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
@@ -435,6 +451,9 @@ impl AgentConfig {
         }
         if let Some(v) = read_env_value::<String>(&with_prefix("use_tools")) {
             self.use_tools = v;
+        }
+        if let Some(Some(v)) = read_env_bool(&with_prefix("stream")) {
+            self.stream = Some(v);
         }
         if let Some(v) = read_env_value::<String>(&with_prefix("agent_prelude")) {
             self.agent_prelude = v;
@@ -521,32 +540,103 @@ pub struct AgentVariable {
     pub value: String,
 }
 
-pub fn list_agents() -> Vec<String> {
+/// Modèle par défaut d'un agent sans `model` explicite (étape 13) : un agent harnais
+/// `%role%` (nom réservé) utilise `dev_model` (fallback `chat_model`, décision Q2) ;
+/// un agent libre conserve le modèle courant.
+fn resolve_default_agent_model(config: &Config, name: &str) -> Result<Model> {
+    if harness_role(name).is_some() {
+        let dev_model_id = config.dev_model_id().to_string();
+        Model::retrieve_model(config, &dev_model_id, ModelType::Chat)
+    } else {
+        Ok(config.current_model().clone())
+    }
+}
+
+/// Vrai si le nom est un espace de noms réservé au harnais (`%role%`).
+pub fn is_reserved_agent_name(name: &str) -> bool {
+    harness_role(name).is_some()
+}
+
+fn list_agents_from(agents_dir: &Path) -> Vec<String> {
     let mut agents = std::collections::BTreeSet::new();
 
-    let agents_dir = Config::agents_dir();
     if let Ok(entries) = std::fs::read_dir(agents_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() && path.join(AGENT_CARD_FILE_NAME).is_file() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    agents.insert(name.to_string());
+                    // Les noms `%...%` sont réservés au harnais : non listables (étape 12).
+                    if !is_reserved_agent_name(name) {
+                        agents.insert(name.to_string());
+                    }
                 }
             }
         }
     }
 
-    let agents_file = Config::agents_dir().join("agents.txt");
+    let agents_file = agents_dir.join("agents.txt");
     if let Ok(contents) = read_to_string(agents_file) {
         for line in contents.lines() {
             let name = line.trim();
-            if !name.is_empty() {
+            if !name.is_empty() && !is_reserved_agent_name(name) {
                 agents.insert(name.to_string());
             }
         }
     }
 
     agents.into_iter().collect()
+}
+
+pub fn list_agents() -> Vec<String> {
+    list_agents_from(&Config::agents_dir())
+}
+
+/// Extrait le rôle d'un nom d'agent harnais de la forme `%role%`.
+/// Retourne `None` si le nom n'est pas un espace de noms réservé bien formé.
+pub fn harness_role(name: &str) -> Option<&str> {
+    name.strip_prefix('%')
+        .and_then(|s| s.strip_suffix('%'))
+        .filter(|role| !role.is_empty() && !role.contains('%'))
+}
+
+/// Source résolue d'un agent harnais `%role%`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HarnessAgentSource {
+    /// Surcharge utilisateur depuis `~/.config/penpen/agents/%role%/` (prioritaire).
+    UserOverride,
+    /// Assets embarqués dans le binaire (`assets/harness`, décision Q4).
+    Embedded,
+}
+
+/// Résout un agent harnais `%role%` contre un répertoire d'agents donné :
+/// surcharge utilisateur prioritaire, sinon fallback sur les assets embarqués.
+/// Retourne `(source, agent_card, messages)` ou `None` si le rôle est inconnu.
+pub fn resolve_harness_agent_with(
+    agents_dir: &Path,
+    name: &str,
+) -> Option<(HarnessAgentSource, String, String)> {
+    let role = harness_role(name)?;
+    let card_path = agents_dir.join(name).join(AGENT_CARD_FILE_NAME);
+    if card_path.is_file() {
+        let card = read_to_string(&card_path).ok()?;
+        let messages_path = agents_dir.join(name).join(MESSAGES_FILE_NAME);
+        let messages = read_to_string(&messages_path).unwrap_or_default();
+        Some((HarnessAgentSource::UserOverride, card, messages))
+    } else {
+        let card = crate::harness_assets::agent_card(role)?;
+        let messages = crate::harness_assets::agent_messages(role)?;
+        Some((
+            HarnessAgentSource::Embedded,
+            card.to_string(),
+            messages.to_string(),
+        ))
+    }
+}
+
+/// Résout un agent harnais `%role%` : surcharge `~/.config/penpen/agents/%role%/`
+/// prioritaire, fallback sur les assets embarqués (étape 11).
+pub fn resolve_harness_agent(name: &str) -> Option<(HarnessAgentSource, String, String)> {
+    resolve_harness_agent_with(&Config::agents_dir(), name)
 }
 
 pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>)> {
@@ -568,4 +658,131 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
             (format!("{}=", v.name), Some(description))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod harness_resolution_tests {
+    use super::*;
+    use crate::harness_assets::HARNESS_ROLES;
+
+    #[test]
+    fn harness_role_parses_reserved_names() {
+        assert_eq!(harness_role("%dev%"), Some("dev"));
+        assert_eq!(harness_role("dev"), None);
+        assert_eq!(harness_role("%dev"), None);
+        assert_eq!(harness_role("%%"), None);
+        assert_eq!(harness_role("%a%b%"), None);
+    }
+
+    #[test]
+    fn all_ten_roles_resolve_from_embedded_assets() {
+        let empty_dir = std::env::temp_dir().join("penpen-test-no-such-agents-dir");
+        for role in HARNESS_ROLES {
+            let name = format!("%{role}%");
+            let (source, card, messages) =
+                resolve_harness_agent_with(&empty_dir, &name).expect("role must resolve");
+            assert_eq!(source, HarnessAgentSource::Embedded);
+            assert!(card.contains("name:"), "card for {role}");
+            assert!(!messages.is_empty(), "messages for {role}");
+        }
+    }
+
+    #[test]
+    fn unknown_role_does_not_resolve() {
+        let empty_dir = std::env::temp_dir().join("penpen-test-no-such-agents-dir");
+        assert!(resolve_harness_agent_with(&empty_dir, "%nope%").is_none());
+        assert!(resolve_harness_agent_with(&empty_dir, "plain").is_none());
+    }
+
+    fn test_config_with_models() -> Config {
+        use crate::client::{ClientConfig, ModelData};
+
+        let mut config = Config::default();
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        config.working_mode = WorkingMode::Repl;
+        config.model = Model::new("openai", "gpt-4o");
+        let openai_config = match ClientConfig::default() {
+            ClientConfig::OpenAIConfig(mut c) => {
+                c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+                ClientConfig::OpenAIConfig(c)
+            }
+            other => other,
+        };
+        config.clients = vec![openai_config];
+        config
+    }
+
+    #[test]
+    fn harness_agent_without_model_uses_dev_model() {
+        let config = test_config_with_models();
+        let model = resolve_default_agent_model(&config, "%dev%").unwrap();
+        assert_eq!(model.id(), "openai:gpt-4o-mini");
+    }
+
+    #[test]
+    fn harness_agent_without_model_falls_back_to_chat_model() {
+        let mut config = test_config_with_models();
+        config.dev_model = None;
+        let model = resolve_default_agent_model(&config, "%tester%").unwrap();
+        assert_eq!(model.id(), "openai:gpt-4o");
+    }
+
+    #[test]
+    fn free_agent_without_model_keeps_current_model() {
+        let config = test_config_with_models();
+        let model = resolve_default_agent_model(&config, "my-agent").unwrap();
+        assert_eq!(model.id(), "openai:gpt-4o");
+    }
+
+    #[test]
+    fn list_agents_excludes_reserved_names() {
+        let dir = std::env::temp_dir().join(format!("penpen-test-list-{}", std::process::id()));
+        let free_dir = dir.join("free-agent");
+        let reserved_dir = dir.join("%dev%");
+        std::fs::create_dir_all(&free_dir).unwrap();
+        std::fs::create_dir_all(&reserved_dir).unwrap();
+        std::fs::write(free_dir.join(AGENT_CARD_FILE_NAME), "name: free\n").unwrap();
+        std::fs::write(reserved_dir.join(AGENT_CARD_FILE_NAME), "name: dev\n").unwrap();
+        std::fs::write(dir.join("agents.txt"), "listed-free\n%tester%\n").unwrap();
+
+        let agents = list_agents_from(&dir);
+        assert!(agents.contains(&"free-agent".to_string()));
+        assert!(agents.contains(&"listed-free".to_string()));
+        assert!(!agents.iter().any(|a| is_reserved_agent_name(a)));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reserved_names_are_detected() {
+        assert!(is_reserved_agent_name("%dev%"));
+        assert!(is_reserved_agent_name("%anything%"));
+        assert!(!is_reserved_agent_name("dev"));
+        assert!(!is_reserved_agent_name("%dev"));
+        assert!(!is_reserved_agent_name("%%"));
+    }
+
+    #[test]
+    fn user_override_takes_priority_over_embedded() {
+        let dir = std::env::temp_dir().join(format!("penpen-test-override-{}", std::process::id()));
+        let agent_dir = dir.join("%dev%");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(agent_dir.join(AGENT_CARD_FILE_NAME), "name: custom-dev\n").unwrap();
+        std::fs::write(agent_dir.join(MESSAGES_FILE_NAME), "custom messages\n").unwrap();
+
+        let (source, card, messages) =
+            resolve_harness_agent_with(&dir, "%dev%").expect("override must resolve");
+        assert_eq!(source, HarnessAgentSource::UserOverride);
+        assert!(card.contains("custom-dev"));
+        assert_eq!(messages, "custom messages\n");
+
+        // Sans surcharge, on retombe sur l'embarqué.
+        let (source, card, _) =
+            resolve_harness_agent_with(&dir, "%tester%").expect("embedded must resolve");
+        assert_eq!(source, HarnessAgentSource::Embedded);
+        assert!(card.contains("name:"));
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

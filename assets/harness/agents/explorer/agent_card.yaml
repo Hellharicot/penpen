@@ -1,0 +1,4 @@
+name: explorer
+description: Répond par des faits vérifiés issus du dépôt ou de la documentation externe.
+version: "1.0"
+instructions: "Voir messages.md pour le prompt système complet."

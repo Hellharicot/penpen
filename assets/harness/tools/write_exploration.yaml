@@ -1,0 +1,10 @@
+name: write_exploration
+description: Écrit (remplace) le contenu de exploration.md sur le blackboard du harnais.
+parameters:
+  type: object
+  properties:
+    body:
+      type: string
+      description: Contenu complet de exploration.md à écrire.
+  required:
+    - body

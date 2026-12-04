@@ -1,0 +1,9 @@
+name: get_git_diff
+description: Retourne le diff git de la branche penpen (changements courants par rapport à la branche de base).
+parameters:
+  type: object
+  properties:
+    file:
+      type: string
+      description: (Optionnel) Chemin de fichier pour restreindre le diff.
+  required: []

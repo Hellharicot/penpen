@@ -1,0 +1,4 @@
+name: specifier
+description: Rédige les spécifications fonctionnelles testables dans specs.md.
+version: "1.0"
+instructions: "Voir messages.md pour le prompt système complet."

@@ -18,24 +18,86 @@ const PATH_SEP: &str = ";";
 #[cfg(not(windows))]
 const PATH_SEP: &str = ":";
 
-const MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
-
-fn truncate_tool_output(output: String) -> String {
-    match output.char_indices().nth(MAX_TOOL_OUTPUT_CHARS) {
+/// Troncature des sorties d'outils au plafond configuré
+/// (`Config::max_tool_output_chars`, défaut 12 000 caractères).
+pub fn truncate_tool_output_with(output: String, max_chars: usize) -> String {
+    match output.char_indices().nth(max_chars) {
         Some((byte_idx, _)) => {
-            let omitted = output.chars().count() - MAX_TOOL_OUTPUT_CHARS;
+            let omitted = output.chars().count() - max_chars;
             format!(
                 "{}\n\n[TRUNCATED: {} characters omitted (limit: {}). Narrow your query or use line ranges.]",
                 &output[..byte_idx],
                 omitted,
-                MAX_TOOL_OUTPUT_CHARS
+                max_chars
             )
         }
         None => output,
     }
 }
 
-pub fn eval_tool_calls(config: &GlobalConfig, mut calls: Vec<ToolCall>) -> Result<Vec<ToolResult>> {
+fn truncate_tool_output(output: String, config: &GlobalConfig) -> String {
+    let max_chars = config.read().max_tool_output_chars;
+    truncate_tool_output_with(output, max_chars)
+}
+
+/// C16 : évaluation native de l'outil `web_search` — POST Tavily
+/// (`https://api.tavily.com/search`) avec `Authorization: Bearer $TAVILY_API_KEY`.
+/// Erreur explicite si la clé est absente ; la réponse est tronquée au plafond
+/// `max_tool_output_chars`.
+async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Value> {
+    let query = arguments
+        .get("query")
+        .and_then(|v| v.as_str())
+        .filter(|q| !q.trim().is_empty())
+        .ok_or_else(|| anyhow!("Missing required parameter `query` for web_search"))?;
+    let max_results = arguments
+        .get("max_results")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5)
+        .clamp(1, 20) as usize;
+    let api_key = std::env::var("TAVILY_API_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .ok_or_else(|| {
+            anyhow!("web_search requires the TAVILY_API_KEY environment variable to be set")
+        })?;
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .context("Failed to build HTTP client for web_search")?;
+    let response = client
+        .post("https://api.tavily.com/search")
+        .header("Authorization", format!("Bearer {api_key}"))
+        .json(&json!({
+            "query": query,
+            "max_results": max_results,
+            "search_depth": "basic",
+        }))
+        .send()
+        .await
+        .context("web_search: HTTP request to Tavily API failed")?;
+    let status = response.status();
+    let body = response
+        .text()
+        .await
+        .context("web_search: failed to read Tavily API response body")?;
+    if !status.is_success() {
+        bail!("web_search: Tavily API returned HTTP {status}: {}", truncate_tool_output_with(body, 500));
+    }
+    let parsed: Value =
+        serde_json::from_str(&body).context("web_search: invalid JSON in Tavily API response")?;
+    let output = truncate_tool_output(
+        serde_json::to_string_pretty(&parsed).unwrap_or(body),
+        config,
+    );
+    Ok(json!({"tool": "web_search", "query": query, "results": parsed["results"].clone(), "raw": output}))
+}
+
+pub async fn eval_tool_calls(
+    config: &GlobalConfig,
+    mut calls: Vec<ToolCall>,
+    abort_signal: Option<crate::utils::AbortSignal>,
+) -> Result<Vec<ToolResult>> {
     let mut output = vec![];
     if calls.is_empty() {
         return Ok(output);
@@ -46,6 +108,211 @@ pub fn eval_tool_calls(config: &GlobalConfig, mut calls: Vec<ToolCall>) -> Resul
     }
     let mut is_all_null = true;
     for call in calls {
+        // Correction C4 : visibilité des tool calls — nom + args tronqués
+        // avant chaque exécution.
+        let args_preview = {
+            let raw = call.arguments.to_string();
+            let chars: Vec<char> = raw.chars().collect();
+            if chars.len() > 120 {
+                format!("{}…", chars[..120].iter().collect::<String>())
+            } else {
+                raw
+            }
+        };
+        println!(">> tool {} {}", call.name, args_preview);
+        let is_blocking = call.name == "escalate_user"
+            || call.name == "request_info"
+            || (call.name == "run_oracle"
+                && call
+                    .arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|cmd| {
+                        crate::harness_oracle::classify_oracle_command(cmd)
+                            == crate::harness_oracle::OracleCommandClass::Write
+                    }));
+        if is_blocking {
+            // C23 + C27 : bannière visuelle encadrant chaque intervention
+            // utilisateur requise.
+            let pilot = config.read().dev_pilot.clone().unwrap_or_else(|| "%lead%".to_string());
+            if call.name == "run_oracle" {
+                let cmd = call
+                    .arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                println!("\n───── INTERVENTION REQUISE ─────");
+                println!("{pilot} souhaite utiliser run_oracle : `{cmd}`");
+                println!("────────────────────────────────");
+                println!("> ");
+            } else {
+                let question = call
+                    .arguments
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                println!("\n───── INTERVENTION REQUISE ─────");
+                println!("{pilot} attend votre réponse : {question}");
+                println!("────────────────────────────────");
+                println!("> ");
+            }
+        }
+        // Anti fail-open (étape 54) : en mode DEV, un outil natif du harnais
+        // doit être dans le plafond du rôle pilote courant ; sinon refusé
+        // avec erreur explicite (un sous-agent ne peut pas déclencher `ask_*`
+        // ou tout outil hors cap).
+        if crate::harness_assets::HARNESS_TOOLS.contains(&call.name.as_str()) {
+            let pilot = config.read().dev_pilot.clone();
+            if let Some(pilot) = pilot {
+                let role = pilot.trim_matches('%');
+                if !crate::harness_assets::harness_role_tool_cap(role).contains(&call.name.as_str()) {
+                    let name = call.name.clone();
+                    let result = json!({"error": format!(
+                        "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
+                    )});
+                    is_all_null = false;
+                    output.push(ToolResult::new(call, result));
+                    continue;
+                }
+            }
+        }
+        // Outils natifs de contrôle du harnais (étape 53/54) : exécutés en
+        // Rust AVANT toute exécution externe, jamais délégués à un binaire.
+        if crate::harness_control::is_control_tool(&call.name) {
+            // C25 : on propage le vrai message d'erreur de `eval_control_tool_in`
+            // (ex. finish_plan sans spec LOCKED) ; le fallback générique n'est
+            // utilisé que si `project_harness_dir()` échoue.
+            let mut result = match crate::harness::project_harness_dir() {
+                Ok(dir) => {
+                    match crate::harness_control::eval_control_tool_in(
+                        &dir,
+                        &mut crate::harness_control::ReplPrompter,
+                        &call.name,
+                        &call.arguments,
+                    ) {
+                        Ok(result) => result,
+                        Err(err) => json!({"error": err.to_string()}),
+                    }
+                }
+                Err(_) => json!({"error": format!("Unable to evaluate control tool `{}`", call.name)}),
+            };
+            if result.is_null() {
+                result = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            output.push(ToolResult::new(call, result));
+            continue;
+        }
+        // Outils natifs Blackboard du harnais (étape 28) : exécutés en Rust,
+        // jamais délégués à un binaire externe.
+        if crate::harness_blackboard::is_blackboard_tool(&call.name) {
+            let mut result = match crate::harness_blackboard::eval_blackboard_tool(&call.name, &call.arguments) {
+                Ok(Some(result)) => result,
+                Ok(None) => Value::Null,
+                Err(err) => json!({"error": err.to_string()}),
+            };
+            if result.is_null() {
+                result = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            output.push(ToolResult::new(call, result));
+            continue;
+        }
+        // Outils natifs oracle du harnais (étape 29) : run_oracle + get_git_diff,
+        // exécutés en Rust avec la config globale (timeout + troncature) ;
+        // run_oracle en spawn_blocking. Q5 : une commande classée write n'est
+        // JAMAIS exécutée librement — elle exige une autorisation inline.
+        if crate::harness_oracle::is_oracle_tool(&call.name) {
+            let mut result = if call.name == "run_oracle"
+                && call
+                    .arguments
+                    .get("command")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|cmd| {
+                        crate::harness_oracle::classify_oracle_command(cmd)
+                            == crate::harness_oracle::OracleCommandClass::Write
+                    })
+            {
+                // C26 : commande write — prompt bloquant y/N (défaut N) avant
+                // exécution. ReplPrompter lit stdin en synchrone : on passe
+                // par spawn_blocking pour ne pas bloquer la runtime tokio.
+                let prompt_text =
+                    "run_oracle : autoriser l'exécution de la commande write ? (y/N)".to_string();
+                let answer = tokio::task::spawn_blocking(move || {
+                    use crate::harness_control::UserPrompter;
+                    crate::harness_control::ReplPrompter.prompt(&prompt_text)
+                })
+                .await;
+                let authorized = match answer {
+                    Ok(Ok(a)) => matches!(a.trim().to_lowercase().as_str(), "y" | "yes" | "oui" | "o"),
+                    // Prompt annulé/interrompu ou erreur -> défaut N (fail-closed).
+                    _ => false,
+                };
+                if authorized {
+                    match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                        Ok(Some(result)) => result,
+                        Ok(None) => Value::Null,
+                        Err(err) => json!({"error": err.to_string()}),
+                    }
+                } else {
+                    json!({"error": "commande refusée par l'utilisateur"})
+                }
+            } else {
+                match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                    Ok(Some(result)) => result,
+                    Ok(None) => Value::Null,
+                    Err(err) => json!({"error": err.to_string()}),
+                }
+            };
+            if result.is_null() {
+                result = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            output.push(ToolResult::new(call, result));
+            continue;
+        }
+        // Outils natifs de délégation inter-agents du harnais (étape 30) :
+        // sous-session stateless en RAM, détruite après retour, usage tokens
+        // remonté via record_subagent_usage. Jamais via delegate_agent.
+        if crate::harness_delegate::is_delegate_tool(&call.name) {
+            let mut result = match crate::harness_delegate::eval_delegate_tool(
+                config,
+                &call.name,
+                &call.arguments,
+                abort_signal.clone(),
+            )
+            .await
+            {
+                Ok(Some(result)) => result,
+                Ok(None) => Value::Null,
+                Err(err) => json!({"error": err.to_string()}),
+            };
+            if result.is_null() {
+                result = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            output.push(ToolResult::new(call, result));
+            continue;
+        }
+        // C16 : outil natif `web_search` (réservé à %explorer% via le cap ISP) :
+        // appel API Tavily en Rust, jamais délégué à un binaire externe.
+        if call.name == "web_search" {
+            let mut result = match eval_web_search(config, &call.arguments).await {
+                Ok(result) => result,
+                Err(err) => json!({"error": err.to_string()}),
+            };
+            if result.is_null() {
+                result = json!("DONE");
+            } else {
+                is_all_null = false;
+            }
+            output.push(ToolResult::new(call, result));
+            continue;
+        }
         if call.name == "load_toolkit" {
             let tk_name = call
                 .arguments
@@ -347,14 +614,14 @@ impl ToolCall {
 
         let output = match run_llm_function_with_config(cmd_name, cmd_args, envs, Some(config))? {
             (0, Some(contents)) => {
-                let contents = truncate_tool_output(contents);
+                let contents = truncate_tool_output(contents, config);
                 serde_json::from_str(&contents)
                     .ok()
                     .unwrap_or_else(|| json!({"output": contents}))
             }
             (0, None) => Value::Null,
             (exit_code, contents) => {
-                let contents = contents.map(truncate_tool_output);
+                let contents = contents.map(|c| truncate_tool_output(c, config));
                 json!({"error": format!("Tool call exit with {exit_code}"), "output": contents})
             }
         };
@@ -553,4 +820,184 @@ fn polyfill_cmd_name<T: AsRef<Path>>(cmd_name: &str, bin_dir: &[T]) -> String {
         }
     }
     cmd_name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn test_config() -> GlobalConfig {
+        Arc::new(parking_lot::RwLock::new(Config::default()))
+    }
+
+    fn call(name: &str, args: Value) -> ToolCall {
+        ToolCall::new(name.to_string(), args, Some(format!("id-{name}")))
+    }
+
+    #[test]
+    fn max_rounds_default_is_16_and_configurable() {
+        let cfg = Config::default();
+        assert_eq!(cfg.max_rounds, 16);
+        let parsed: Config = serde_yaml::from_str("max_rounds: 42\n").unwrap();
+        assert_eq!(parsed.max_rounds, 42);
+    }
+
+    #[tokio::test]
+    async fn harness_tool_outside_role_cap_is_refused() {
+        let config = test_config();
+        // Pilote %dev% : son cap = [run_oracle, report_task] ; ask_explorer est hors cap.
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("ask_explorer", json!({"question": "x"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(err.contains("not declared for the current role"), "err: {err}");
+    }
+
+    #[tokio::test]
+    async fn run_oracle_write_command_requires_authorization() {
+        // C26 : sans réponse utilisateur explicite (test sans TTY -> prompt
+        // indisponible), la commande write est refusée (fail-closed).
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("run_oracle", json!({"command": "rm -rf /tmp/x"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(
+            results[0].output["error"].as_str().unwrap(),
+            "commande refusée par l'utilisateur"
+        );
+    }
+
+    #[tokio::test]
+    async fn run_oracle_read_only_command_executes_freely() {
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("run_oracle", json!({"command": "echo hello-readonly"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].output["exit_code"], 0);
+        assert!(results[0].output["output"].as_str().unwrap().contains("hello-readonly"));
+    }
+
+    #[tokio::test]
+    async fn get_git_diff_parent_traversal_is_error() {
+        let config = test_config();
+        // C15 : get_git_diff n'est plus dans le cap auditor ; on teste via %dev%
+        // (seul rôle à qui l'outil peut encore être demandé hors cap refusé) —
+        // en l'occurrence on retire le pilote pour tester la validation du chemin.
+        config.write().dev_pilot = None;
+        let results = eval_tool_calls(
+            &config,
+            vec![call("get_git_diff", json!({"file": "../x"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].output["error"].as_str().unwrap().contains(".."));
+    }
+
+    #[test]
+    fn all_29_harness_tools_are_dispatched_internally() {
+        // Aucun des 29 outils harnais ne doit tomber sur l'exécuteur externe :
+        // chacun est reconnu par au moins un bloc interne.
+        for name in crate::harness_assets::HARNESS_TOOLS {
+            let internal = crate::harness_control::is_control_tool(name)
+                || crate::harness_blackboard::is_blackboard_tool(name)
+                || crate::harness_oracle::is_oracle_tool(name)
+                || crate::harness_delegate::is_delegate_tool(name)
+                || name == "web_search";
+            assert!(internal, "harness tool `{name}` not dispatched internally");
+        }
+    }
+
+    #[test]
+    fn web_search_schema_is_valid_and_explorer_capped() {
+        let schema = crate::harness_assets::harness_tool_schema("web_search")
+            .expect("web_search schema missing");
+        let value: serde_yaml::Value = serde_yaml::from_str(schema).unwrap();
+        assert_eq!(value["name"].as_str(), Some("web_search"));
+        assert_eq!(value["parameters"]["properties"]["query"]["type"].as_str(), Some("string"));
+        assert_eq!(
+            value["parameters"]["properties"]["max_results"]["type"].as_str(),
+            Some("integer")
+        );
+        assert_eq!(
+            value["parameters"]["properties"]["max_results"]["default"].as_i64(),
+            Some(5)
+        );
+        assert_eq!(
+            value["parameters"]["required"].as_sequence().unwrap()[0].as_str(),
+            Some("query")
+        );
+        // Cap ISP : web_search réservé à explorer.
+        assert!(crate::harness_assets::harness_role_tool_cap("explorer").contains(&"web_search"));
+        for role in crate::harness_assets::HARNESS_ROLES {
+            if role != "explorer" {
+                assert!(
+                    !crate::harness_assets::harness_role_tool_cap(role).contains(&"web_search"),
+                    "web_search exposé à {role}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn web_search_without_api_key_is_explicit_error() {
+        // On retire le pilote pour passer le contrôle de cap, et on s'assure
+        // que TAVILY_API_KEY est absent : l'erreur doit être explicite.
+        let config = test_config();
+        config.write().dev_pilot = None;
+        unsafe {
+            std::env::remove_var("TAVILY_API_KEY");
+        }
+        let results = eval_tool_calls(
+            &config,
+            vec![call("web_search", json!({"query": "rust async"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(err.contains("TAVILY_API_KEY"), "err: {err}");
+    }
+
+    #[tokio::test]
+    async fn finish_plan_error_message_is_propagated_not_masked() {
+        // C25 : sans dossier harnais valide, finish_plan doit remonter le vrai
+        // message d'erreur (spec non LOCKED) et non le fallback générique.
+        let config = test_config();
+        config.write().dev_pilot = Some("%planner%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("finish_plan", json!({}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(
+            !err.contains("Unable to evaluate control tool"),
+            "erreur masquée par le fallback générique: {err}"
+        );
+    }
 }

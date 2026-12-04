@@ -1,0 +1,21 @@
+name: report_task
+description: Rapporte le résultat d'une tâche atomique T-x exécutée par %dev% (fichiers modifiés, tests, blocages).
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Identifiant de la tâche (ex. T-1).
+    status:
+      type: string
+      enum:
+        - done
+        - blocked
+      description: Statut de la tâche.
+    summary:
+      type: string
+      description: Résumé du travail effectué ou des blocages rencontrés.
+  required:
+    - task_id
+    - status
+    - summary
