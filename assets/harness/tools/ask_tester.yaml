@@ -1,0 +1,10 @@
+name: ask_tester
+description: Délègue une vérification à l'agent %tester% (session temporaire par tâche) et retourne son rapport.
+parameters:
+  type: object
+  properties:
+    question:
+      type: string
+      description: Demande de test ou de vérification à confier à %tester%.
+  required:
+    - question

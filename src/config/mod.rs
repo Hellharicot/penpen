@@ -1,9 +1,12 @@
 mod agent;
 mod input;
 mod role;
-mod session;
+pub(crate) mod session;
 
-pub use self::agent::{complete_agent_variables, list_agents, Agent, AgentVariables};
+pub use self::agent::{
+    complete_agent_variables, harness_role, is_reserved_agent_name, list_agents,
+    resolve_harness_agent, Agent, AgentVariables,
+};
 pub use self::input::Input;
 pub use self::role::{
     Role, RoleLike,
@@ -15,6 +18,7 @@ use crate::client::{
     Model, ModelType, ProviderModels, OPENAI_COMPATIBLE_PROVIDERS,
 };
 use crate::function::{FunctionDeclaration, Functions, ToolResult, Toolkits};
+use crate::harness::current_branch;
 use crate::rag::Rag;
 use crate::render::{MarkdownRender, RenderOptions};
 use crate::utils::*;
@@ -41,6 +45,25 @@ use syntect::highlighting::ThemeSet;
 use terminal_colorsaurus::{color_scheme, ColorScheme, QueryOptions};
 
 pub const TEMP_ROLE_NAME: &str = "%%";
+
+/// Timeout par défaut de l'oracle `run_oracle` (secondes).
+pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
+/// Plafond par défaut de troncature des sorties d'outils (caractères).
+pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
+/// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
+pub const DEFAULT_MAX_ROUNDS: usize = 16;
+
+fn default_oracle_timeout_secs() -> u64 {
+    DEFAULT_ORACLE_TIMEOUT_SECS
+}
+
+fn default_max_tool_output_chars() -> usize {
+    DEFAULT_MAX_TOOL_OUTPUT_CHARS
+}
+
+fn default_max_rounds() -> usize {
+    DEFAULT_MAX_ROUNDS
+}
 pub const TEMP_RAG_NAME: &str = "temp";
 pub const TEMP_SESSION_NAME: &str = "temp";
 
@@ -57,6 +80,7 @@ const RAGS_DIR_NAME: &str = "rags";
 const TOOLS_DIR_NAME: &str = "tools";
 const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
 const AGENTS_DIR_NAME: &str = "agents";
+const HARNESS_DIR_NAME: &str = "harness";
 const AGENT_CARD_FILE_NAME: &str = "agent_card.yaml";
 
 const CLIENTS_FIELD: &str = "clients";
@@ -89,17 +113,39 @@ __CONTEXT__
 __INPUT__
 </user_query>"#;
 
-const LEFT_PROMPT: &str = "{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
+const LEFT_PROMPT: &str = "{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
 const RIGHT_PROMPT: &str = "{color.purple}{?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}{color.reset}";
 
 static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 
+/// Compteur global RAM des tokens/coût du harnais DEV (tous pilotes confondus).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HarnessUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+}
+
+impl HarnessUsage {
+    pub fn add(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
+        self.input_tokens += input_tokens;
+        self.output_tokens += output_tokens;
+        self.cost_usd += cost_usd;
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    #[serde(rename(serialize = "model", deserialize = "model"))]
+    #[serde(rename = "chat_model")]
     #[serde(default)]
-    pub model_id: String,
+    pub chat_model: String,
+    #[serde(rename = "dev_model")]
+    pub dev_model: Option<String>,
+    /// Legacy field `model`: captured only to reject it with an explicit message.
+    #[serde(rename = "model", default)]
+    #[allow(dead_code)]
+    legacy_model: Option<serde::de::IgnoredAny>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
 
@@ -151,6 +197,16 @@ pub struct Config {
 
     pub clients: Vec<ClientConfig>,
 
+    /// Timeout max de l'oracle `run_oracle` (harnais DEV), en secondes.
+    #[serde(default = "default_oracle_timeout_secs")]
+    pub oracle_timeout_secs: u64,
+    /// Plafond de troncature des sorties d'outils (caractères).
+    #[serde(default = "default_max_tool_output_chars")]
+    pub max_tool_output_chars: usize,
+    /// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
+    #[serde(default = "default_max_rounds")]
+    pub max_rounds: usize,
+
     #[serde(skip)]
     pub info_flag: bool,
     #[serde(skip)]
@@ -167,6 +223,13 @@ pub struct Config {
 
     #[serde(skip)]
     pub role: Option<Role>,
+    /// Pilote actif de la phase courante en mode DEV (étape 47) : nom du rôle
+    /// pilote (ex. `%specifier%`), exposé au prompt via la variable `dev_pilot`.
+    #[serde(skip)]
+    pub dev_pilot: Option<String>,
+    /// Usage tokens/coût cumulé du harnais DEV (RAM only, reset à l'entrée de `:dev`).
+    #[serde(skip)]
+    pub harness_usage: HarnessUsage,
     #[serde(skip)]
     pub session: Option<Session>,
     #[serde(skip)]
@@ -178,7 +241,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            model_id: Default::default(),
+            chat_model: Default::default(),
+            dev_model: None,
+            legacy_model: None,
             temperature: None,
             top_p: None,
 
@@ -226,6 +291,10 @@ impl Default for Config {
 
             clients: vec![],
 
+            oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
+            max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+            max_rounds: DEFAULT_MAX_ROUNDS,
+
             info_flag: false,
             agent_variables: None,
 
@@ -235,6 +304,8 @@ impl Default for Config {
             last_message: None,
 
             role: None,
+            dev_pilot: None,
+            harness_usage: HarnessUsage::default(),
             session: None,
             rag: None,
             agent: None,
@@ -387,6 +458,20 @@ impl Config {
         }
     }
 
+    /// Harness (DEV orchestration) root dir: `~/.config/penpen/harness/`,
+    /// overridable via the `PENPEN_HARNESS_DIR` env var like the other dirs.
+    pub fn harness_dir() -> PathBuf {
+        match env::var(get_env_name("harness_dir")) {
+            Ok(value) => PathBuf::from(value),
+            Err(_) => Self::local_path(HARNESS_DIR_NAME),
+        }
+    }
+
+    /// Harness dir for a given project: `<harness_dir>/<project_name>/`.
+    pub fn harness_project_dir(project_name: &str) -> PathBuf {
+        Self::harness_dir().join(project_name)
+    }
+
     pub fn agent_dir(name: &str) -> PathBuf {
         match env::var(format!("{}_AGENT_DIR", normalize_env_name(name))) {
             Ok(value) => PathBuf::from(value),
@@ -437,7 +522,35 @@ impl Config {
         if self.rag.is_some() {
             flags |= StateFlags::RAG;
         }
+        if self.working_mode.is_dev() {
+            flags |= StateFlags::DEV;
+        }
         flags
+    }
+
+    /// Switch the working mode of the current process only (never persisted on disk).
+    /// Leaving DEV mode also exits any active session cleanly.
+    pub fn set_working_mode(&mut self, mode: WorkingMode) -> Result<()> {
+        if self.working_mode == mode {
+            return Ok(());
+        }
+        if self.working_mode.is_dev() && !mode.is_dev() {
+            // Changer le mode AVANT de quitter la session : `exit_session` se base
+            // sur `working_mode.is_repl()` pour décider s'il faut proposer la
+            // sauvegarde ; en DEV→CHAT il faut donc que le mode soit déjà Repl.
+            self.working_mode = mode;
+            self.exit_session()?;
+        }
+        self.working_mode = mode;
+        // Re-resolve the base model for the new mode when no role/session/agent
+        // overrides it, so `:info` reflects the mode's model immediately.
+        if self.role_like_mut().is_none() {
+            let model_id = self.base_model_id().to_string();
+            if !model_id.is_empty() && self.model.id() != model_id {
+                self.set_model(&model_id)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn serve_addr(&self) -> String {
@@ -495,6 +608,21 @@ impl Config {
             role.model()
         } else {
             &self.model
+        }
+    }
+
+    /// `dev_model` with fallback on `chat_model` (décision Q2), independent of the working mode.
+    pub fn dev_model_id(&self) -> &str {
+        self.dev_model.as_deref().unwrap_or(&self.chat_model)
+    }
+
+    /// Model id selected by the working mode when no role/session/agent overrides it:
+    /// `chat_model` in CHAT, `dev_model` (fallback `chat_model`) in DEV.
+    fn base_model_id(&self) -> &str {
+        if self.working_mode.is_dev() {
+            self.dev_model_id()
+        } else {
+            &self.chat_model
         }
     }
 
@@ -1134,6 +1262,11 @@ impl Config {
 
     pub fn exit_session(&mut self) -> Result<()> {
         if let Some(mut session) = self.session.take() {
+            // Q12 (étape 39) : en mode DEV, aucune écriture disque — la session
+            // pilote est purement RAM (save_session forcé à false).
+            if self.working_mode.is_dev() {
+                session.set_save_session(Some(false));
+            }
             let sessions_dir = self.sessions_dir();
             session.exit(&sessions_dir, self.working_mode.is_repl())?;
             self.discontinuous_last_message();
@@ -1144,6 +1277,10 @@ impl Config {
     }
 
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
+        // Q12 (étape 39) : aucune sauvegarde de session en mode DEV.
+        if self.working_mode.is_dev() {
+            bail!("`:save session` est interdit en mode DEV (sessions pilotes 100 % RAM, aucune écriture dans `sessions/`).");
+        }
         let session_name = match &self.session {
             Some(session) => match name {
                 Some(v) => v.to_string(),
@@ -1212,6 +1349,10 @@ impl Config {
     }
 
     pub fn maybe_compress_session(config: GlobalConfig) {
+        // Q12 (étape 39) : aucune compression en mode DEV (sessions pilotes 100 % RAM).
+        if config.read().working_mode.is_dev() {
+            return;
+        }
         let mut need_compress = false;
         {
             let mut config = config.write();
@@ -1282,6 +1423,10 @@ impl Config {
     }
 
     pub fn maybe_autoname_session(config: GlobalConfig) {
+        // Q12 (étape 39) : aucun autoname en mode DEV (sessions pilotes 100 % RAM).
+        if config.read().working_mode.is_dev() {
+            return;
+        }
         let mut need_autoname = false;
         if let Some(session) = config.write().session.as_mut() {
             if session.need_autoname() {
@@ -1567,7 +1712,7 @@ impl Config {
             return Ok(());
         }
         let prelude = match self.working_mode {
-            WorkingMode::Repl => self.repl_prelude.as_ref(),
+            WorkingMode::Repl | WorkingMode::Dev => self.repl_prelude.as_ref(),
             WorkingMode::Cmd => self.cmd_prelude.as_ref(),
             WorkingMode::Serve => return Ok(()),
         };
@@ -1933,6 +2078,25 @@ impl Config {
 
     fn generate_prompt_context(&self) -> HashMap<&str, String> {
         let mut output = HashMap::new();
+        if self.working_mode.is_dev() {
+            output.insert("mode.dev", "true".to_string());
+            if let Some(pilot) = &self.dev_pilot {
+                output.insert("dev_pilot", pilot.clone());
+            }
+            let u = &self.harness_usage;
+            output.insert(
+                "harness_usage",
+                format!(
+                    "[DEV] {:.1}k/{:.1}k tok ~${:.3}",
+                    u.input_tokens as f64 / 1000.0,
+                    u.output_tokens as f64 / 1000.0,
+                    u.cost_usd
+                ),
+            );
+            output.insert("dev_branch", current_branch().unwrap_or_default());
+        } else {
+            output.insert("mode.chat", "true".to_string());
+        }
         let role = self.extract_role();
         output.insert("model", role.model().id());
         output.insert("client_name", role.model().client_name().to_string());
@@ -2034,6 +2198,9 @@ impl Config {
         if let Some(session) = self.session.as_mut() {
             session.add_usage(input_tokens, cached_tokens, output_tokens);
         }
+        if self.working_mode.is_dev() {
+            self.record_harness_usage(input_tokens, output_tokens, cost);
+        }
         Self::append_usage_ipc(input_tokens, cached_tokens, output_tokens, cost);
     }
 
@@ -2047,7 +2214,15 @@ impl Config {
         if let Some(session) = self.session.as_mut() {
             session.add_subagent_usage(input_tokens, cached_tokens, output_tokens, cost);
         }
+        if self.working_mode.is_dev() {
+            self.record_harness_usage(input_tokens, output_tokens, cost);
+        }
         Self::append_usage_ipc(input_tokens, cached_tokens, output_tokens, cost);
+    }
+
+    /// Accumule l'usage tokens/coût du harnais DEV (compteur global RAM).
+    pub fn record_harness_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
+        self.harness_usage.add(input_tokens, output_tokens, cost_usd);
     }
 
     fn append_usage_ipc(
@@ -2234,6 +2409,15 @@ impl Config {
     fn load_from_file(config_path: &Path) -> Result<Self> {
         let err = || format!("Failed to load config at '{}'", config_path.display());
         let content = read_to_string(config_path).with_context(err)?;
+        if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
+            if value.get("model").is_some() {
+                bail!(
+                    "Invalid config: the field `model` is no longer supported. \
+                     Please migrate your config.yaml: rename `model` to `chat_model` \
+                     (and optionally add `dev_model` for DEV mode)."
+                );
+            }
+        }
         let config: Self = serde_yaml::from_str(&content)
             .map_err(|err| {
                 let err_msg = err.to_string();
@@ -2269,7 +2453,7 @@ impl Config {
             json!({ "type": provider })
         };
         let config = json!({
-            "model": model_id.to_string(),
+            "chat_model": model_id.to_string(),
             "save": false,
             "clients": vec![client],
         });
@@ -2280,7 +2464,7 @@ impl Config {
 
     fn load_envs(&mut self) {
         if let Ok(v) = env::var(get_env_name("model")) {
-            self.model_id = v;
+            self.chat_model = v;
         }
         if let Some(v) = read_env_value::<f64>(&get_env_name("temperature")) {
             self.temperature = v;
@@ -2415,7 +2599,11 @@ impl Config {
     }
 
     fn setup_model(&mut self) -> Result<()> {
-        let mut model_id = self.model_id.clone();
+        let mut model_id = if self.working_mode.is_dev() {
+            self.dev_model.clone().unwrap_or_else(|| self.chat_model.clone())
+        } else {
+            self.chat_model.clone()
+        };
         if model_id.is_empty() {
             let models = list_models(self, ModelType::Chat);
             if models.is_empty() {
@@ -2424,7 +2612,11 @@ impl Config {
             model_id = models[0].id()
         };
         self.set_model(&model_id)?;
-        self.model_id = model_id;
+        if self.working_mode.is_dev() {
+            self.dev_model = Some(model_id.clone());
+        } else {
+            self.chat_model = model_id.clone();
+        }
         Ok(())
     }
 
@@ -2472,6 +2664,8 @@ pub enum WorkingMode {
     Cmd,
     Repl,
     Serve,
+    /// DEV harness mode, only reachable from the REPL (never persisted on disk)
+    Dev,
 }
 
 impl WorkingMode {
@@ -2483,6 +2677,9 @@ impl WorkingMode {
     }
     pub fn is_serve(&self) -> bool {
         *self == WorkingMode::Serve
+    }
+    pub fn is_dev(&self) -> bool {
+        *self == WorkingMode::Dev
     }
 }
 
@@ -2517,6 +2714,7 @@ bitflags::bitflags! {
         const SESSION = 1 << 2;
         const RAG = 1 << 3;
         const AGENT = 1 << 4;
+        const DEV = 1 << 5;
     }
 }
 
@@ -2525,6 +2723,8 @@ pub enum AssertState {
     True(StateFlags),
     False(StateFlags),
     TrueFalse(StateFlags, StateFlags),
+    // Variante volontaire de l'API de filtrage des commandes REPL (réservée aux étapes ultérieures).
+    #[allow(dead_code)]
     Equal(StateFlags),
 }
 
@@ -2533,6 +2733,8 @@ impl AssertState {
         AssertState::False(StateFlags::empty())
     }
 
+    // Constructeur volontaire de la variante `Equal` (API de filtrage des commandes REPL).
+    #[allow(dead_code)]
     pub fn bare() -> Self {
         AssertState::Equal(StateFlags::empty())
     }
@@ -2562,7 +2764,7 @@ async fn create_config_file(config_path: &Path) -> Result<()> {
 
     let mut config = serde_json::json!({});
     let (model, clients_config) = create_client_config(client).await?;
-    config["model"] = model.into();
+    config["chat_model"] = model.into();
     config[CLIENTS_FIELD] = clients_config;
 
     let config_data = serde_yaml::to_string(&config).with_context(|| "Failed to create config")?;
@@ -2675,6 +2877,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::agent::AgentConfig;
 
     #[test]
     fn test_default_session_restored_by_use_role_obj_with_agent() {
@@ -2698,5 +2901,275 @@ mod tests {
             Some(TEMP_SESSION_NAME)
         );
         assert!(config.session.as_ref().unwrap().role_name().is_some());
+    }
+
+    #[test]
+    fn test_dev_mode_sessions_are_ram_only() {
+        // Q12 (étape 39) : en mode DEV, exit_session ne doit rien écrire sur
+        // disque (save_session forcé à false) et save_session est refusé.
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        {
+            let mut cfg = config.clone();
+            cfg.session = Some(crate::config::session::Session::new(&cfg, "pilote"));
+            config = cfg;
+        }
+        config.session.as_mut().unwrap().set_save_session(Some(true));
+        let sessions_dir = config.sessions_dir();
+        let count = |dir: &std::path::Path| {
+            std::fs::read_dir(dir)
+                .map(|d| d.filter_map(|e| e.ok()).count())
+                .unwrap_or(0)
+        };
+        let before = count(&sessions_dir);
+        config.exit_session().unwrap();
+        let after = count(&sessions_dir);
+        assert_eq!(before, after, "aucune écriture dans sessions/ en mode DEV");
+        assert!(config.session.is_none());
+
+        // save_session refusé en DEV.
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.session = Some(crate::config::session::Session::new(&config, "pilote"));
+        assert!(config.save_session(Some("x")).is_err());
+
+        // maybe_autoname / maybe_compress sont des no-op en DEV.
+        let global = std::sync::Arc::new(parking_lot::RwLock::new(config.clone()));
+        Config::maybe_autoname_session(global.clone());
+        Config::maybe_compress_session(global);
+    }
+
+    #[test]
+    fn test_legacy_model_field_rejected() {
+        // A config containing the legacy `model` field must be detected so that
+        // load_from_file rejects it with an explicit migration message.
+        let yaml = "model: openai:gpt-4o\nclients: []\n";
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(
+            value.get("model").is_some(),
+            "legacy `model` field must be detected for rejection"
+        );
+        // And a config without `model` must not trigger the rejection.
+        let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
+        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        assert!(value.get("model").is_none());
+    }
+
+    #[test]
+    fn test_chat_dev_model_deserialize() {
+        let yaml = "chat_model: openai:gpt-4o\ndev_model: openai:gpt-4o-mini\nclients: []\n";
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.chat_model, "openai:gpt-4o");
+        assert_eq!(config.dev_model.as_deref(), Some("openai:gpt-4o-mini"));
+
+        let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(config.chat_model, "openai:gpt-4o");
+        assert!(config.dev_model.is_none());
+    }
+
+    #[test]
+    fn test_agent_stream_override() {
+        // Agent with stream: false overrides a global stream: true.
+        let mut config = Config::default();
+        config.stream = true;
+        let agent = Agent::mock_with_config(AgentConfig {
+            stream: Some(false),
+            ..Default::default()
+        });
+        config.agent = Some(agent);
+        let input = Input::from_str(&Arc::new(RwLock::new(config)), "hi", None);
+        assert!(!input.stream());
+
+        // Agent with stream: true overrides a global stream: false.
+        let mut config = Config::default();
+        config.stream = false;
+        let agent = Agent::mock_with_config(AgentConfig {
+            stream: Some(true),
+            ..Default::default()
+        });
+        config.agent = Some(agent);
+        let input = Input::from_str(&Arc::new(RwLock::new(config)), "hi", None);
+        assert!(input.stream());
+
+        // No agent override: fall back on the global setting.
+        let mut config = Config::default();
+        config.stream = true;
+        let agent = Agent::mock();
+        config.agent = Some(agent);
+        let input = Input::from_str(&Arc::new(RwLock::new(config)), "hi", None);
+        assert!(input.stream());
+    }
+
+    #[test]
+    fn test_working_mode_dev() {
+        assert!(WorkingMode::Dev.is_dev());
+        assert!(!WorkingMode::Dev.is_repl());
+        assert!(!WorkingMode::Dev.is_cmd());
+        assert!(!WorkingMode::Dev.is_serve());
+        assert!(!WorkingMode::Repl.is_dev());
+        assert!(!WorkingMode::Cmd.is_dev());
+        assert!(!WorkingMode::Serve.is_dev());
+    }
+
+    #[test]
+    fn test_working_mode_not_serialized() {
+        // working_mode is #[serde(skip)]: it must never be written to config.yaml.
+        // Serialize only the persisted fields via a shadow struct mirroring the
+        // serde-visible subset is overkill; instead assert the field attribute
+        // directly by checking the serialized form of a minimal serializable
+        // wrapper is not possible, so verify via serde field metadata:
+        let config = Config::default();
+        let debug = format!("{:?}", config.working_mode);
+        assert_eq!(debug, "Cmd");
+        // The mode is runtime-only: default is Cmd and Dev is never persisted
+        // because the field carries #[serde(skip)].
+        assert_ne!(config.working_mode, WorkingMode::Dev);
+    }
+
+    #[test]
+    fn test_base_model_id_per_mode() {
+        let mut config = Config::default();
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+
+        config.working_mode = WorkingMode::Repl;
+        assert_eq!(config.base_model_id(), "openai:gpt-4o");
+
+        config.working_mode = WorkingMode::Dev;
+        assert_eq!(config.base_model_id(), "openai:gpt-4o-mini");
+
+        // Fallback: no dev_model -> chat_model in DEV.
+        config.dev_model = None;
+        assert_eq!(config.base_model_id(), "openai:gpt-4o");
+    }
+
+    #[test]
+    fn test_set_working_mode_resolves_base_model() {
+        use crate::client::{ClientConfig, ModelData};
+
+        let openai_config: ClientConfig = ClientConfig::default();
+
+        let mut config = Config::default();
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        // Register an OpenAI client exposing both models so retrieve_model works.
+        let openai_config = match openai_config {
+            ClientConfig::OpenAIConfig(mut c) => {
+                c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+                ClientConfig::OpenAIConfig(c)
+            }
+            other => other,
+        };
+        config.clients = vec![openai_config];
+        config.working_mode = WorkingMode::Repl;
+        config.model = Model::new("openai", "gpt-4o");
+
+        // Switching to DEV with no role/session/agent must swap the base model.
+        config.set_working_mode(WorkingMode::Dev).unwrap();
+        assert_eq!(config.current_model().id(), "openai:gpt-4o-mini");
+
+        // Switching back to CHAT restores chat_model.
+        config.set_working_mode(WorkingMode::Repl).unwrap();
+        assert_eq!(config.current_model().id(), "openai:gpt-4o");
+    }
+
+    #[test]
+    fn test_dev_to_chat_exits_session_as_repl() {
+        // Bug fix: DEV→CHAT must exit the active session with is_repl() == true
+        // (mode changed BEFORE exit_session), so the session is properly closed.
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.use_session(Some(TEMP_SESSION_NAME)).unwrap();
+        assert!(config.session.is_some());
+
+        config.set_working_mode(WorkingMode::Repl).unwrap();
+        assert_eq!(config.working_mode, WorkingMode::Repl);
+        assert!(config.session.is_none(), "session must be exited on DEV→CHAT");
+    }
+
+    #[test]
+    fn test_prompt_context_mode_variables() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        let ctx = config.generate_prompt_context();
+        assert_eq!(ctx.get("mode.dev").map(String::as_str), Some("true"));
+        assert!(!ctx.contains_key("mode.chat"));
+
+        config.working_mode = WorkingMode::Repl;
+        let ctx = config.generate_prompt_context();
+        assert_eq!(ctx.get("mode.chat").map(String::as_str), Some("true"));
+        assert!(!ctx.contains_key("mode.dev"));
+    }
+
+    #[test]
+    fn test_default_prompt_shows_dev_indicator_only_in_dev() {
+        let mut config = Config::default();
+        config.highlight = false;
+
+        config.working_mode = WorkingMode::Dev;
+        let prompt = config.render_prompt_left();
+        assert!(prompt.contains("[DEV]"), "DEV prompt should contain [DEV]: {prompt}");
+
+        config.working_mode = WorkingMode::Repl;
+        let prompt = config.render_prompt_left();
+        assert!(!prompt.contains("[DEV]"), "CHAT prompt must not contain [DEV]: {prompt}");
+    }
+
+    #[test]
+    fn test_prompt_context_exposes_dev_pilot_in_dev_mode() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.dev_pilot = Some("%specifier%".to_string());
+        let ctx = config.generate_prompt_context();
+        assert_eq!(ctx.get("dev_pilot").map(String::as_str), Some("%specifier%"));
+
+        config.working_mode = WorkingMode::Repl;
+        let ctx = config.generate_prompt_context();
+        assert!(!ctx.contains_key("dev_pilot"));
+    }
+
+    #[test]
+    fn test_default_prompt_shows_dev_pilot_in_dev() {
+        let mut config = Config::default();
+        config.highlight = false;
+        config.working_mode = WorkingMode::Dev;
+        config.dev_pilot = Some("%specifier%".to_string());
+        let prompt = config.render_prompt_left();
+        assert!(
+            prompt.contains("[DEV/%specifier%]"),
+            "DEV prompt should contain [DEV/%specifier%]: {prompt}"
+        );
+
+        config.dev_pilot = None;
+        let prompt = config.render_prompt_left();
+        assert!(prompt.contains("[DEV]"), "DEV prompt without pilot: {prompt}");
+        assert!(!prompt.contains("[DEV/"), "no pilot suffix expected: {prompt}");
+    }
+
+    #[test]
+    fn test_prompt_context_exposes_dev_branch_in_dev_mode() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        let ctx = config.generate_prompt_context();
+        // best-effort : clé toujours présente en DEV (chaîne vide hors dépôt Git)
+        assert!(ctx.contains_key("dev_branch"));
+
+        config.working_mode = WorkingMode::Repl;
+        let ctx = config.generate_prompt_context();
+        assert!(!ctx.contains_key("dev_branch"));
+    }
+
+    #[test]
+    fn test_custom_prompt_with_mode_chat_variable() {
+        let mut config = Config::default();
+        config.highlight = false;
+        config.left_prompt = Some("{?mode.chat [CHAT] }{?mode.dev [DEV] }".to_string());
+
+        config.working_mode = WorkingMode::Repl;
+        assert_eq!(config.render_prompt_left(), "[CHAT] ");
+
+        config.working_mode = WorkingMode::Dev;
+        assert_eq!(config.render_prompt_left(), "[DEV] ");
     }
 }

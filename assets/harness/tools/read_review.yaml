@@ -1,0 +1,6 @@
+name: read_review
+description: Lit le contenu actuel de review.md depuis le blackboard du harnais (s'il existe).
+parameters:
+  type: object
+  properties: {}
+  required: []

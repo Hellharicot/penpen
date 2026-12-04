@@ -164,7 +164,14 @@ impl Input {
     }
 
     pub fn stream(&self) -> bool {
-        self.config.read().stream && !self.role().model().no_stream()
+        let config = self.config.read();
+        // Étape 13 / Q16 : l'override `stream` de l'agent (y compris `%agent%`) prime
+        // sur le `stream` global de config.yaml.
+        let stream = match &config.agent {
+            Some(agent) => agent.stream().unwrap_or(config.stream),
+            None => config.stream,
+        };
+        stream && !self.role().model().no_stream()
     }
 
     pub fn continue_output(&self) -> Option<&str> {
@@ -382,6 +389,65 @@ fn resolve_role(config: &Config, role: Option<Role>) -> (Role, bool, bool) {
             config.session.is_some(),
             config.agent.is_some(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod stream_inheritance_tests {
+    use super::*;
+    use crate::config::agent::Agent;
+    use parking_lot::RwLock;
+    use std::sync::Arc;
+
+    fn test_global_config(stream: bool) -> GlobalConfig {
+        let mut config = Config::default();
+        config.stream = stream;
+        config.model = Model::new("openai", "gpt-4o");
+        Arc::new(RwLock::new(config))
+    }
+
+    #[test]
+    fn agent_stream_override_wins_over_global() {
+        // Global true, override agent false -> false.
+        let global = test_global_config(true);
+        {
+            let mut config = global.write();
+            let mut agent = Agent::mock();
+            agent.set_stream(Some(false));
+            config.agent = Some(agent);
+        }
+        let input = Input::from_str(&global, "hi", None);
+        assert!(!input.stream());
+
+        // Global false, override agent true -> true.
+        let global = test_global_config(false);
+        {
+            let mut config = global.write();
+            let mut agent = Agent::mock();
+            agent.set_stream(Some(true));
+            config.agent = Some(agent);
+        }
+        let input = Input::from_str(&global, "hi", None);
+        assert!(input.stream());
+    }
+
+    #[test]
+    fn agent_without_stream_uses_global() {
+        let global = test_global_config(true);
+        {
+            let mut config = global.write();
+            config.agent = Some(Agent::mock());
+        }
+        let input = Input::from_str(&global, "hi", None);
+        assert!(input.stream());
+
+        let global = test_global_config(false);
+        {
+            let mut config = global.write();
+            config.agent = Some(Agent::mock());
+        }
+        let input = Input::from_str(&global, "hi", None);
+        assert!(!input.stream());
     }
 }
 

@@ -1,0 +1,1255 @@
+//! Harnais d'orchestration DEV — bootstrap à l'entrée en mode DEV (backlog partie E).
+//!
+//! Contient :
+//! - les utilitaires de nommage (`project_name`, `timestamp`) ;
+//! - la séquence d'init interactive (confirmation lecture pwd, état Git, branche
+//!   `penpen`) ;
+//! - l'initialisation du Blackboard (4 fichiers + états par défaut).
+//!
+//! L'hydratation à froid (reprise quand `specs.md` existe déjà) est hors périmètre
+//! ici (partie F).
+
+use crate::config::{Config, GlobalConfig, WorkingMode};
+use crate::harness_assets::blackboard_template;
+use crate::harness_state::{read_state_file, update_state_typed};
+use crate::utils::{confirm, run_command_with_output, select_menu};
+
+use anyhow::{bail, Context, Result};
+use std::env;
+use std::fs::{create_dir_all, write};
+use std::path::{Path, PathBuf};
+
+/// Nom de la branche de travail du harnais.
+pub const PENPEN_BRANCH: &str = "penpen";
+
+/// Mutex **global** partagé par tous les tests qui modifient le cwd du
+/// process (`std::env::set_current_dir`) : `harness_close.rs`,
+/// `harness_control.rs`, `harness_integration.rs` et `harness.rs`.
+/// Sans ce mutex commun, un `set_current_dir` d'un module peut croiser
+/// celui d'un autre en parallèle et faire échouer les tests Git.
+#[cfg(test)]
+pub static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Translittération des accents puis sanitisation en minuscules ASCII :
+/// tout caractère non alphanumérique devient `-`, les tirets consécutifs sont
+/// fusionnés, on trim les tirets de début/fin, et `default` si vide.
+/// Ex. `My Project!.git` -> `my-project-git`, `café` -> `cafe`.
+pub fn project_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        let lower = c.to_lowercase().to_string();
+        for lc in lower.chars() {
+            let ch = match lc {
+                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+                'ç' => 'c',
+                'è' | 'é' | 'ê' | 'ë' => 'e',
+                'ì' | 'í' | 'î' | 'ï' => 'i',
+                'ñ' => 'n',
+                'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+                'ù' | 'ú' | 'û' | 'ü' => 'u',
+                'ý' | 'ÿ' => 'y',
+                other if other.is_ascii_alphanumeric() => other,
+                _ => '-',
+            };
+            if ch == '-' && out.ends_with('-') {
+                continue;
+            }
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "default".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Timestamp compact `YYYY-MM-DDTHH-MM-SS` (compatible tous systèmes de fichiers).
+pub fn timestamp() -> String {
+    chrono::Local::now().format("%Y-%m-%dT%H-%M-%S").to_string()
+}
+
+/// `project_name` dérivé du `basename` du dossier courant (`pwd`).
+pub fn current_project_name() -> Result<String> {
+    let pwd = env::current_dir().context("Unable to read current directory")?;
+    let base = pwd
+        .file_name()
+        .and_then(|v| v.to_str())
+        .unwrap_or_default();
+    Ok(project_name(base))
+}
+
+/// Chemin du dossier harness du projet courant.
+pub fn project_harness_dir() -> Result<PathBuf> {
+    Ok(Config::harness_project_dir(&current_project_name()?))
+}
+
+/// Chemin du dossier d'archive horodaté : `<harness>/<project>/archive/<timestamp>/`.
+pub fn archive_dir(ts: &str) -> Result<PathBuf> {
+    Ok(project_harness_dir()?.join("archive").join(ts))
+}
+
+// --- Helpers Git (exécutés dans le cwd courant) ---
+
+fn git(args: &[&str]) -> Result<(bool, String, String)> {
+    run_command_with_output("git", args, None)
+        .with_context(|| format!("Unable to run `git {}`", args.join(" ")))
+}
+
+fn git_ok(args: &[&str]) -> Result<bool> {
+    Ok(git(args)?.0)
+}
+
+/// `true` si le cwd courant est un dépôt Git.
+pub fn is_git_repo() -> bool {
+    git_ok(&["rev-parse", "--is-inside-work-tree"]).unwrap_or(false)
+}
+
+/// `true` si le working tree est sale (`git status --porcelain` non vide).
+pub fn is_git_dirty() -> Result<bool> {
+    let (ok, stdout, _) = git(&["status", "--porcelain"])?;
+    Ok(ok && !stdout.trim().is_empty())
+}
+
+/// Branche courante, ou chaîne vide en cas d'erreur.
+pub fn current_branch() -> Result<String> {
+    let (ok, stdout, _) = git(&["branch", "--show-current"])?;
+    Ok(if ok { stdout.trim().to_string() } else { String::new() })
+}
+
+/// `true` si la branche `penpen` existe localement.
+pub fn penpen_branch_exists() -> Result<bool> {
+    git_ok(&["show-ref", "--verify", "--quiet", "refs/heads/penpen"])
+}
+
+/// Commit automatique d'une tâche Phase 4 (backlog étape 36) :
+/// `penpen(T-x): <titre>` sur la branche courante. Retourne `Ok(true)` si un
+/// commit a été créé, `Ok(false)` si le working tree était propre.
+pub fn git_commit_task(task_id: &str, title: &str) -> Result<bool> {
+    if !is_git_dirty()? {
+        return Ok(false);
+    }
+    git(&["add", "-A"])?;
+    let msg = format!("penpen({task_id}): {title}");
+    let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
+    if !ok {
+        bail!("Échec du commit automatique `{msg}` : {stderr}");
+    }
+    Ok(true)
+}
+
+/// Détermine `base_branch` : branche courante si différente de `penpen`,
+/// sinon la branche par défaut (`main` puis `master`).
+pub fn determine_base_branch() -> Result<String> {
+    let current = current_branch()?;
+    if !current.is_empty() && current != PENPEN_BRANCH {
+        return Ok(current);
+    }
+    for candidate in ["main", "master"] {
+        if git_ok(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{candidate}")])
+            .unwrap_or(false)
+        {
+            return Ok(candidate.to_string());
+        }
+    }
+    bail!("Unable to determine base branch (neither current branch nor main/master)")
+}
+
+// --- Séquence d'init interactive ---
+
+/// Vérifie l'intégrité Git au démarrage/reprise du harnais (backlog étape 48) :
+/// 1. `.git` doit exister à la racine du projet (cwd courant) ;
+/// 2. si `specs.md` existe (reprise), la branche courante doit être la
+///    branche de travail du harnais `penpen` (`PENPEN_BRANCH`).
+/// Toute anomalie produit une erreur explicite et arrêt.
+pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
+    let current = current_branch()?;
+    verify_git_integrity(harness_dir, Path::new(".git"), &current)
+}
+
+/// Cœur testable de [`ensure_git_integrity`] : `git_dir` et `current` sont
+/// injectés pour permettre les tests sans changer de cwd (tests parallèles).
+fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Result<()> {
+    if !git_dir.exists() {
+        bail!(
+            "Dossier `.git` absent à la racine du projet (cwd courant) : le harnais exige un dépôt Git. Arrêt."
+        );
+    }
+    let specs = harness_dir.join("specs.md");
+    if specs.exists() && current != PENPEN_BRANCH {
+        bail!(
+            "Branche courante `{current}` != branche attendue `{PENPEN_BRANCH}` (reprise du harnais, `specs.md` présent dans `{}`) : reprise refusée pour éviter toute modification sur une mauvaise branche.",
+            harness_dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// Applique le choix de l'utilisateur face à une session harnais orpheline
+/// (`.git` absent alors que `specs.md` existe) :
+/// - `Some(0)` : copie le dossier harness vers
+///   `<harness_dir>/archives/<project>-<timestamp>/` puis supprime le dossier
+///   harness du projet ;
+/// - `Some(1)` : supprime le dossier harness du projet ;
+/// - `Some(2)` ou `None` : aucun effet de bord, retourne `Ok(None)`.
+///
+/// Retourne `Ok(Some(()))` si le flux « nouveau projet » doit continuer,
+/// `Ok(None)` pour un retour en CHAT sans effet de bord.
+fn apply_orphan_session_choice(
+    harness_dir: &Path,
+    project: &str,
+    choice: Option<usize>,
+) -> Result<Option<()>> {
+    apply_orphan_session_choice_in(&Config::harness_dir().join("archives"), harness_dir, project, choice)
+}
+
+/// Cœur testable de [`apply_orphan_session_choice`] : `archives_root` est
+/// injecté pour permettre les tests sans toucher au vrai `~/.config`.
+fn apply_orphan_session_choice_in(
+    archives_root: &Path,
+    harness_dir: &Path,
+    project: &str,
+    choice: Option<usize>,
+) -> Result<Option<()>> {
+    match choice {
+        Some(0) => {
+            let dest = archives_root.join(format!("{project}-{}", timestamp()));
+            create_dir_all(&dest)
+                .with_context(|| format!("Unable to create `{}`", dest.display()))?;
+            copy_dir_recursive(harness_dir, &dest)?;
+            std::fs::remove_dir_all(harness_dir)
+                .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
+            println!("✓ Session orpheline archivée dans `{}`.", dest.display());
+            Ok(Some(()))
+        }
+        Some(1) => {
+            std::fs::remove_dir_all(harness_dir)
+                .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
+            println!("✓ Session orpheline supprimée.");
+            Ok(Some(()))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Copie récursive `src` -> `dest` (répertoires inclus).
+fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
+    create_dir_all(dest)
+        .with_context(|| format!("Unable to create `{}`", dest.display()))?;
+    for entry in std::fs::read_dir(src)
+        .with_context(|| format!("Unable to read `{}`", src.display()))?
+    {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        if ty.is_dir() {
+            copy_dir_recursive(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to)
+                .with_context(|| format!("Unable to copy `{}` -> `{}`", from.display(), to.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Résultat du bootstrap : succès (blackboard initialisé) ou retour en CHAT.
+pub enum BootstrapOutcome {
+    /// Bootstrap terminé, blackboard initialisé.
+    Initialized,
+    /// L'utilisateur a refusé/annulé : retour en mode CHAT, aucun effet de bord.
+    BackToChat,
+}
+
+/// Séquence d'init à l'entrée en mode DEV (backlog étapes 16-18).
+///
+/// Si `specs.md` existe déjà dans le dossier harness du projet, on reprend
+/// (l'hydratation est partie F) : retourne `Initialized` sans réinitialiser.
+/// Chaque refus/annulation ramène en mode CHAT sans effet de bord.
+pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
+    let project = current_project_name()?;
+    let harness_dir = Config::harness_project_dir(&project);
+    let specs_path = harness_dir.join("specs.md");
+
+    // Reprise : specs.md existe déjà -> on reprend (hydratation partie F).
+    if specs_path.exists() {
+        if !Path::new(".git").exists() {
+            // Session orpheline : `.git` a disparu, la reprise est impossible.
+            // Menu interactif au lieu d'un arrêt dur.
+            let options = vec![
+                "Archiver la session orpheline et repartir à zéro".to_string(),
+                "Supprimer la session orpheline et repartir à zéro".to_string(),
+                "Annuler".to_string(),
+            ];
+            match apply_orphan_session_choice(&harness_dir, &project, select_menu(
+                "Le dossier `.git` du projet a disparu : la session harnais est orpheline. Que faire ?",
+                options,
+            ))? {
+                Some(()) => {
+                    // Flux « nouveau projet » : on continue ci-dessous.
+                }
+                None => {
+                    println!("Retour en mode CHAT.");
+                    return Ok(BootstrapOutcome::BackToChat);
+                }
+            }
+        } else {
+            // Étape 48 : intégrité Git vérifiée avant toute reprise.
+            ensure_git_integrity(&harness_dir)?;
+            println!("✓ Reprise du harnais pour le projet `{project}` (specs.md existe déjà).");
+            return Ok(BootstrapOutcome::Initialized);
+        }
+    }
+
+    // 1. Confirmation Y/n : autoriser la lecture du dossier courant.
+    match confirm(
+        &format!("Autoriser la lecture du dossier courant `{}` ?", env::current_dir()?.display()),
+        true,
+    ) {
+        Some(true) => {}
+        _ => {
+            println!("Retour en mode CHAT.");
+            return Ok(BootstrapOutcome::BackToChat);
+        }
+    }
+
+    // 2. Vérification de l'état Git.
+    if !is_git_repo() {
+        match confirm("Le dossier courant n'est pas un dépôt Git. Exécuter `git init` + commit vide initial ?", true) {
+            Some(true) => {
+                git(&["init"])?;
+                git(&["commit", "--allow-empty", "-m", "chore: init PenPen baseline"])?;
+            }
+            _ => {
+                println!("Retour en mode CHAT.");
+                return Ok(BootstrapOutcome::BackToChat);
+            }
+        }
+    } else if is_git_dirty()? {
+        match confirm("Le dépôt Git est sale. Créer un commit WIP `chore: wip before penpen` ?", true) {
+            Some(true) => {
+                git(&["add", "-A"])?;
+                git(&["commit", "-m", "chore: wip before penpen"])?;
+            }
+            _ => {
+                println!("Retour en mode CHAT.");
+                return Ok(BootstrapOutcome::BackToChat);
+            }
+        }
+    }
+
+    // Étape 48 (chemin « nouveau projet ») : intégrité Git vérifiée APRÈS le
+    // bloc git init/commit/dirty, jamais avant — sans dépôt initial, `.git`
+    // n'existe pas encore et la vérification échouerait prématurément.
+    ensure_git_integrity(&harness_dir)?;
+
+    // 3. Gestion de la branche `penpen`.
+    let base_branch = determine_base_branch()?;
+    if penpen_branch_exists()? {
+        let options = vec![
+            "Reprendre sur la branche penpen existante".to_string(),
+            format!("Supprimer la branche penpen et repartir proprement de {base_branch}"),
+            "Annuler et revenir en mode :chat".to_string(),
+        ];
+        match select_menu("Une branche `penpen` existe déjà :", options) {
+            Some(0) => {
+                git(&["checkout", PENPEN_BRANCH])?;
+            }
+            Some(1) => {
+                match confirm(
+                    &format!("Supprimer la branche `penpen` et la recréer depuis `{base_branch}` ?"),
+                    false,
+                ) {
+                    Some(true) => {
+                        git(&["checkout", &base_branch])?;
+                        git(&["branch", "-D", PENPEN_BRANCH])?;
+                        git(&["checkout", "-b", PENPEN_BRANCH])?;
+                    }
+                    _ => {
+                        println!("Retour en mode CHAT.");
+                        return Ok(BootstrapOutcome::BackToChat);
+                    }
+                }
+            }
+            _ => {
+                println!("Retour en mode CHAT.");
+                return Ok(BootstrapOutcome::BackToChat);
+            }
+        }
+    } else {
+        git(&["checkout", "-b", PENPEN_BRANCH])?;
+    }
+
+    // 4. Initialisation du Blackboard.
+    init_blackboard(&harness_dir, &base_branch)?;
+    println!("✓ Blackboard initialisé dans `{}`.", harness_dir.display());
+    Ok(BootstrapOutcome::Initialized)
+}
+
+/// Vide le rôle courant sans `guard_empty` (étape 43) : en mode DEV la session
+/// est 100 % RAM/purgée, donc `exit_role()` échouerait si la session contient
+/// des messages. On vide donc le rôle directement, que la session existe ou non,
+/// pour garantir l'état « role + agent simultané » interdit.
+pub fn clear_role_for_dev(config: &GlobalConfig) {
+    let mut cfg = config.write();
+    cfg.role = None;
+    if let Some(session) = cfg.session.as_mut() {
+        session.clear_role();
+    }
+}
+
+/// Enregistre le pilote actif de la phase courante (étape 47) : exposé au
+/// prompt du REPL via la variable `dev_pilot` (ex. `[DEV/%specifier%]`).
+pub fn set_dev_pilot(config: &GlobalConfig, pilot: &str) {
+    config.write().dev_pilot = Some(pilot.to_string());
+}
+
+/// Applique le bootstrap : si l'utilisateur revient en CHAT, bascule le mode.
+pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
+    match bootstrap_dev().await? {
+        BootstrapOutcome::Initialized => {
+            config.write().set_working_mode(WorkingMode::Dev)?;
+            // Reset du compteur tokens/coût harnais à l'entrée de `:dev`.
+            config.write().harness_usage = crate::config::HarnessUsage::default();
+            clear_role_for_dev(config);
+            // Étape 47 : le prompt reflète le pilote de la phase courante dès
+            // l'entrée en DEV — en cas de reprise, la phase est déduite de
+            // `state.yaml` (table de vérité) et affichée.
+            let dir = crate::harness::project_harness_dir()?;
+            let phase = crate::harness_state::current_phase(&dir).unwrap_or(crate::harness_state::Phase::Phase1Spec);
+            set_dev_pilot(config, phase.pilot());
+            if phase == crate::harness_state::Phase::Phase1Spec {
+                println!("✓ Mode DEV actif. Phase 1 (Spec) démarrée.");
+            } else {
+                println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
+            }
+        }
+        BootstrapOutcome::BackToChat => {
+            config.write().set_working_mode(WorkingMode::Repl)?;
+        }
+    }
+    Ok(())
+}
+
+// --- Blackboard ---
+
+/// Construit le contenu Markdown pur d'un fichier du Blackboard : corps du
+/// template embarqué (privé de son propre bloc d'état s'il en a un). Le
+/// état des verrous vit désormais dans `state.yaml`.
+pub fn blackboard_file_content(template_name: &str, _état: &str) -> Result<String> {
+    let template = blackboard_template(template_name)
+        .with_context(|| format!("Unknown blackboard template `{template_name}`"))?;
+    Ok(strip_leading_delimiter(template).to_string())
+}
+
+/// Supprime le bloc d'état `--- ... ---` en tête de fichier, s'il existe.
+fn strip_leading_delimiter(text: &str) -> &str {
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if let Some(rest) = trimmed.strip_prefix("---") {
+        if let Some(end) = rest.find("\n---") {
+            return rest[end + 4..].trim_start_matches('\n');
+        }
+    }
+    trimmed
+}
+
+/// Initialise le Blackboard dans `dir` (backlog étape 18, correction C1) :
+/// seul `specs.md` (Markdown pur) est créé au démarrage (Phase 1) et
+/// `state.yaml` est créé avec l'état par défaut (`specs: {status: DRAFT,
+/// base_branch: <base>}`). Chaque autre fichier est créé à l'entrée de sa
+/// phase via [`ensure_blackboard_file`].
+pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
+    create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
+    let content = blackboard_file_content("spec", "")?;
+    write(dir.join("specs.md"), content)
+        .with_context(|| format!("Unable to write `{}`", dir.join("specs.md").display()))?;
+    crate::harness_state::update_state_typed(
+        dir,
+        "specs.md",
+        &[("status", "DRAFT"), ("base_branch", base_branch)],
+    )?;
+    Ok(())
+}
+
+/// Crée le fichier Blackboard `file` dans `dir` (Markdown pur) avec son état
+/// par défaut dans `state.yaml` s'il n'existe pas encore (correction C1 :
+/// création par phase). Retourne `true` si le fichier a été créé.
+pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
+    let path = dir.join(file);
+    if path.exists() {
+        return Ok(false);
+    }
+    let Some(fm) = crate::harness_state::default_state(file) else {
+        bail!("Pas d'état par défaut pour `{file}`");
+    };
+    let template = file.strip_suffix(".md").unwrap_or(file);
+    let content = blackboard_file_content(template, fm)?;
+    write(&path, content)
+        .with_context(|| format!("Unable to write `{}`", path.display()))?;
+    // Enregistre l'état par défaut dans state.yaml.
+    let pairs: Vec<(&str, &str)> = fm
+        .lines()
+        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
+        .collect();
+    crate::harness_state::update_state_typed(dir, file, &pairs)?;
+    Ok(true)
+}
+
+// --- Verrous d'état & commandes de phase (backlog partie D, étapes 22-24) ---
+// La lecture/écriture de l'état est déléguée au module strict
+// `harness_state` (read_state_file / update_state_typed).
+
+/// Message de kickoff de chaque phase (spec section 2).
+pub fn phase_kickoff(phase: &str) -> &'static str {
+    match phase {
+        "specs" => "Depuis `specs.md` (`DRAFT`) sur le blackboard, invite l'utilisateur à formuler son idée et affine-la avec lui jusqu'à obtenir une spec complète et vérifiable, que tu écris dans `specs.md`.",
+        "audit" => "Depuis `specs.md` (`LOCKED`) sur le blackboard, confronte la spec au dépôt réel et rends ton verdict dans `audit.md`.",
+        "plan" => "Depuis `specs.md` et l'état de `plan.md` sur le blackboard, fais produire le découpage en tâches `T-x` et valide sa couverture des objectifs.",
+        "exec" => "Depuis `plan.md` (`APPROVED`) sur le blackboard, enchaîne les tâches `[ ] T-x` dans l'ordre via `%dev%` jusqu'à épuisement du backlog.",
+        "review" => "Depuis `specs.md` et le diff de la branche `penpen`, évalue la conformité et rends ton verdict dans `review.md`.",
+        _ => "",
+    }
+}
+
+/// Nombre de commits de `penpen` au-delà de `base` dans le dépôt `repo`
+/// (`git -C <repo> rev-list --count <base>..penpen`). Retourne 0 si la
+/// branche `penpen` n'existe pas ou si la commande échoue.
+fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
+    let range = format!("{base}..{PENPEN_BRANCH}");
+    let (ok, stdout, _) = git(&["-C", &repo.to_string_lossy(), "rev-list", "--count", &range])
+        .unwrap_or((false, String::new(), String::new()));
+    if !ok {
+        return 0;
+    }
+    stdout.trim().parse::<u64>().unwrap_or(0)
+}
+
+/// `true` si la branche `penpen` contient des commits au-delà de la
+/// `base_branch` déclarée dans `state.yaml` (clé `specs.base_branch`)
+/// (backlog étape 45 : détection des commits produits par la Phase 4).
+pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
+    let fm = read_state_file(harness_dir, "specs.md")?;
+    let base = fm
+        .iter()
+        .find(|(k, _)| k == "base_branch")
+        .map(|(_, v)| v.clone())
+        .with_context(|| format!("Missing `base_branch` in `state.yaml` (specs)"))?;
+    let cwd = env::current_dir().context("Unable to read current directory")?;
+    Ok(rev_list_count_beyond(&cwd, &base) > 0)
+}
+
+/// Applique les transitions de verrous d'état d'une commande de phase
+/// (backlog étape 23). Retourne le nom de la phase activée.
+pub fn apply_phase_command(phase: &str) -> Result<()> {
+    let dir = project_harness_dir()?;
+    let specs = dir.join("specs.md");
+    if !specs.exists() {
+        bail!("Blackboard non initialisé (`{}` manquant). Entrez d'abord en mode DEV.", specs.display());
+    }
+    // Correction C1 : création du fichier de la phase à son entrée.
+    let phase_files: &[&str] = match phase {
+        "specs" => &[],
+        "audit" => &["audit.md", "exploration.md"],
+        "plan" => &["plan.md"],
+        "exec" => &["fix.md", "test_report.md"],
+        "review" => &["review.md"],
+        other => bail!("Unknown phase command `:{other}`"),
+    };
+    for f in phase_files {
+        ensure_blackboard_file(&dir, f)?;
+    }
+    let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
+        update_state_typed(
+            path.parent().unwrap_or(Path::new(".")),
+            &path.file_name().unwrap_or_default().to_string_lossy(),
+            updates,
+        )
+    };
+    let update_if_exists = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
+        if path.exists() {
+            update(path, updates)?;
+        }
+        Ok(())
+    };
+    match phase {
+        "specs" => {
+            update(&specs, &[("status", "DRAFT")])?;
+            update_if_exists(&dir.join("audit.md"), &[("gate", "PENDING"), ("verdict", "PENDING")])?;
+            update_if_exists(&dir.join("plan.md"), &[("status", "DRAFT")])?;
+            update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
+        }
+        "audit" => {
+            update(&specs, &[("status", "LOCKED")])?;
+            update(&dir.join("audit.md"), &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+        }
+        "plan" => {
+            // C10 : on quitte la Phase 1 — specs.md est verrouillé.
+            update(&specs, &[("status", "LOCKED")])?;
+            update_if_exists(&dir.join("audit.md"), &[("gate", "APPROVED")])?;
+            update(&dir.join("plan.md"), &[("status", "DRAFT")])?;
+            update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
+        }
+        "exec" => {
+            // C40 : plus de forçage — les guards `:exec` (repl/mod.rs)
+            // exigent déjà specs.md présent et plan.md APPROVED.
+        }
+        "review" => {
+            // C10 : on quitte la Phase 1 — specs.md est verrouillé.
+            update(&specs, &[("status", "LOCKED")])?;
+            update(&dir.join("review.md"), &[("verdict", "PENDING")])?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+/// `:reload [timestamp]` (backlog étape 24) : reprise depuis une archive.
+pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Result<()> {
+    let dir = project_harness_dir()?;
+    let archive_root = dir.join("archive");
+    let ts = match ts_arg {
+        Some(t) => t.to_string(),
+        None => {
+            let mut entries: Vec<String> = Vec::new();
+            if archive_root.exists() {
+                for e in std::fs::read_dir(&archive_root)? {
+                    let e = e?;
+                    if e.path().is_dir() {
+                        if let Some(name) = e.file_name().to_str() {
+                            entries.push(name.to_string());
+                        }
+                    }
+                }
+            }
+            entries.sort();
+            entries.reverse();
+            match select_menu("Archives disponibles :", entries.clone()) {
+                Some(i) => entries[i].clone(),
+                None => bail!("Rechargement annulé."),
+            }
+        }
+    };
+    let src = archive_root.join(&ts);
+    if !src.join("specs.md").exists() {
+        bail!("Archive `{ts}` incomplète : `specs.md` manquant dans `{}`", src.display());
+    }
+    // Working tree propre requis AVANT toute mutation (étape 46) : aucune
+    // copie, purge RAM ou changement de mode ne doit avoir lieu si sale.
+    if is_git_dirty()? {
+        bail!("Working tree Git sale : commit ou stash avant `:reload`.");
+    }
+    // Étape 48 : intégrité Git vérifiée avant toute reprise depuis archive.
+    ensure_git_integrity(&dir)?;
+    // Confirmation si une session active existe déjà à la racine.
+    if dir.join("specs.md").exists() {
+        match confirm("Archiver la session courante avant de recharger ?", false) {
+            Some(true) => {
+                let dest = archive_dir(&timestamp())?;
+                create_dir_all(&dest)?;
+                for name in crate::harness_state::BLACKBOARD_FILES {
+                    let from = dir.join(name);
+                    if from.exists() {
+                        std::fs::copy(from, dest.join(name))?;
+                    }
+                }
+                let state_from = crate::harness_state::state_path(&dir);
+                if state_from.exists() {
+                    std::fs::copy(state_from, dest.join("state.yaml"))?;
+                }
+            }
+            _ => bail!("Rechargement annulé."),
+        }
+    }
+    // Purge RAM complète (étape 40) + copie des 7 fichiers vers la racine
+    // harness : la reprise se base uniquement sur le Blackboard.
+    crate::harness_routing::purge_ram(config)?;
+    create_dir_all(&dir)?;
+    for name in crate::harness_state::BLACKBOARD_FILES {
+        let from = src.join(name);
+        if from.exists() {
+            std::fs::copy(from, dir.join(name))
+                .with_context(|| format!("Unable to copy `{name}` from archive"))?;
+        }
+    }
+    let state_from = src.join("state.yaml");
+    if state_from.exists() {
+        std::fs::copy(state_from, crate::harness_state::state_path(&dir))
+            .with_context(|| "Unable to copy `state.yaml` from archive".to_string())?;
+    }
+    // Passage en DEV.
+    config.write().set_working_mode(WorkingMode::Dev)?;
+    clear_role_for_dev(config);
+    // Étape 47 : hydratation du pilote de phase depuis state.yaml.
+    if let Ok(phase) = crate::harness_state::current_phase(&dir) {
+        set_dev_pilot(config, phase.pilot());
+    }
+    // Checkout de la branche enregistrée (erreur explicite si absente, Q11).
+    let fm = read_state_file(&dir, "specs.md")?;
+    let branch = fm
+        .iter()
+        .find(|(k, _)| k == "base_branch")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    let target = if branch.is_empty() { PENPEN_BRANCH } else { PENPEN_BRANCH };
+    if !git_ok(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{target}")]).unwrap_or(false) {
+        bail!("La branche `{target}` enregistrée dans l'archive n'existe plus localement : aucune reprise possible (pas de fallback sur base_branch).");
+    }
+    git(&["checkout", target])?;
+    println!("✓ Reprise depuis l'archive `{ts}` (branche `{target}`).");
+    // Hook d'hydratation à froid (partie F) : la déduction de phase sera branchée ici.
+    if let Ok(phase) = crate::harness_state::current_phase(&dir) {
+        println!("(Hydratation à froid : reprise phase {} — pilote {}.)", phase.as_str(), phase.pilot());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn project_name_sanitizes_example() {
+        assert_eq!(project_name("My Project!.git"), "my-project-git");
+    }
+
+    #[test]
+    fn project_name_transliterates_accents() {
+        assert_eq!(project_name("café"), "cafe");
+        assert_eq!(project_name("Élève à çù"), "eleve-a-cu");
+    }
+
+    #[test]
+    fn project_name_fuses_and_trims_dashes() {
+        assert_eq!(project_name("--a--b--"), "a-b");
+        assert_eq!(project_name("a   b"), "a-b");
+    }
+
+    #[test]
+    fn project_name_default_when_empty() {
+        assert_eq!(project_name(""), "default");
+        assert_eq!(project_name("!!!"), "default");
+        assert_eq!(project_name("---"), "default");
+    }
+
+    #[test]
+    fn timestamp_format_is_compact_iso() {
+        let ts = timestamp();
+        let re = fancy_regex::Regex::new(r"^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}$").unwrap();
+        assert!(re.is_match(&ts).unwrap(), "bad timestamp: {ts}");
+    }
+
+    #[test]
+    fn harness_dir_env_override() {
+        env::set_var("PENPEN_HARNESS_DIR", "/tmp/penpen-harness-test");
+        assert_eq!(
+            Config::harness_dir(),
+            PathBuf::from("/tmp/penpen-harness-test")
+        );
+        assert_eq!(
+            Config::harness_project_dir("my-proj"),
+            PathBuf::from("/tmp/penpen-harness-test/my-proj")
+        );
+        env::remove_var("PENPEN_HARNESS_DIR");
+    }
+
+    #[test]
+    fn strip_leading_delimiter_removes_yaml_block() {
+        let input = "---\nstatus: DRAFT\n---\n\n# Titre\n";
+        assert_eq!(strip_leading_delimiter(input), "# Titre\n");
+        assert_eq!(strip_leading_delimiter("# Sans état\n"), "# Sans état\n");
+    }
+
+    #[test]
+    fn blackboard_contents_are_pure_markdown() {
+        let spec = blackboard_file_content("spec", "status: DRAFT\nbase_branch: main").unwrap();
+        assert!(!spec.starts_with("---\n"), "specs.md ne doit plus avoir de état");
+        assert!(spec.contains("# [Titre du besoin]"));
+
+        let audit = blackboard_file_content("audit", "verdict: PENDING\ngate: PENDING").unwrap();
+        assert!(!audit.starts_with("---\n"));
+
+        let plan = blackboard_file_content("plan", "status: DRAFT").unwrap();
+        assert!(!plan.starts_with("---\n"));
+
+        let review = blackboard_file_content("review", "verdict: PENDING").unwrap();
+        assert!(!review.starts_with("---\n"));
+    }
+
+    #[test]
+    fn init_blackboard_writes_only_specs_md_and_state_yaml() {
+        // Correction C1 : seul specs.md est créé au démarrage + state.yaml.
+        let dir = env::temp_dir().join(format!("penpen-bb-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        init_blackboard(&dir, "main").unwrap();
+        let spec = std::fs::read_to_string(dir.join("specs.md")).unwrap();
+        assert!(!spec.contains("---"), "specs.md est du Markdown pur: {spec}");
+        assert!(crate::harness_state::state_path(&dir).exists(), "state.yaml créé à l'init");
+        let fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(fm.contains(&("status".to_string(), "DRAFT".to_string())));
+        assert!(fm.contains(&("base_branch".to_string(), "main".to_string())));
+        for name in ["audit.md", "plan.md", "review.md", "exploration.md", "test_report.md", "fix.md"] {
+            assert!(!dir.join(name).exists(), "{name} ne doit pas exister après init (C1)");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_blackboard_file_creates_with_default_state() {
+        // Correction C1 : création par phase, état par défaut dans state.yaml.
+        let dir = env::temp_dir().join(format!("penpen-bb-ensure-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&dir);
+        init_blackboard(&dir, "main").unwrap();
+        assert!(ensure_blackboard_file(&dir, "audit.md").unwrap());
+        assert!(!ensure_blackboard_file(&dir, "audit.md").unwrap(), "déjà créé");
+        let audit = std::fs::read_to_string(dir.join("audit.md")).unwrap();
+        assert!(!audit.contains("---"), "audit.md est du Markdown pur: {audit}");
+        let fm = read_state_file(&dir, "audit.md").unwrap();
+        assert!(fm.contains(&("verdict".to_string(), "PENDING".to_string())));
+        assert!(fm.contains(&("gate".to_string(), "PENDING".to_string())));
+        assert!(ensure_blackboard_file(&dir, "plan.md").unwrap());
+        assert!(read_state_file(&dir, "plan.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
+        assert!(ensure_blackboard_file(&dir, "review.md").unwrap());
+        assert!(read_state_file(&dir, "review.md").unwrap().contains(&("verdict".to_string(), "PENDING".to_string())));
+        assert!(ensure_blackboard_file(&dir, "exploration.md").unwrap());
+        assert!(ensure_blackboard_file(&dir, "test_report.md").unwrap());
+        assert!(ensure_blackboard_file(&dir, "fix.md").unwrap());
+        assert!(ensure_blackboard_file(&dir, "nope.md").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn init_blackboard_then_current_phase_has_no_error() {
+        // Correction C1 : current_phase fonctionne sur un blackboard frais
+        // (seul specs.md existe ; les autres fichiers ont un état
+        // par défaut implicite PENDING/DRAFT).
+        let dir = env::temp_dir().join(format!("penpen-bb-phase-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&dir);
+        init_blackboard(&dir, "main").unwrap();
+        let phase = crate::harness_state::current_phase(&dir).unwrap();
+        assert_eq!(phase, crate::harness_state::Phase::Phase1Spec);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn state_read_update_preserves_body() {
+        let dir = env::temp_dir().join(format!("penpen-fm-test-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&dir);
+        create_dir_all(&dir).unwrap();
+        let f = dir.join("specs.md");
+        write(&f, "# Corps\ntexte\n").unwrap();
+        update_state_typed(&dir, "specs.md", &[("status", "DRAFT"), ("base_branch", "main")]).unwrap();
+
+        let fm = read_state_file(&dir, "specs.md").unwrap();
+        assert_eq!(fm, vec![
+            ("status".to_string(), "DRAFT".to_string()),
+            ("base_branch".to_string(), "main".to_string()),
+        ]);
+
+        update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
+        let content = std::fs::read_to_string(&f).unwrap();
+        assert_eq!(content, "# Corps\ntexte\n", "le corps .md est inchangé");
+        let fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(fm.contains(&("status".to_string(), "LOCKED".to_string())), "status LOCKED dans state.yaml");
+        assert!(fm.contains(&("base_branch".to_string(), "main".to_string())), "base_branch préservé");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn phase_kickoffs_are_defined_for_all_phases() {
+        for p in ["specs", "audit", "plan", "exec", "review"] {
+            assert!(!phase_kickoff(p).is_empty(), "missing kickoff for {p}");
+        }
+        assert!(phase_kickoff("nope").is_empty());
+    }
+
+    #[test]
+    fn clear_role_for_dev_drops_active_role_on_dev_entry() {
+        // Étape 43 : un rôle actif (ex. `default` via prelude) ne doit pas
+        // survivre à l'entrée en mode DEV ni au démarrage d'un pilote.
+        use crate::config::StateFlags;
+
+        let config: GlobalConfig =
+            std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
+        let role = crate::config::Role::new("default", "Tu es le rôle default");
+        config.write().use_role_obj(role).unwrap();
+        assert!(config.read().state().contains(StateFlags::ROLE));
+        assert_eq!(config.read().extract_role().name(), "default");
+
+        // Simulation de l'entrée en DEV (enter_dev_mode / reload_archive).
+        config.write().set_working_mode(WorkingMode::Dev).unwrap();
+        clear_role_for_dev(&config);
+
+        let state = config.read().state();
+        assert!(!state.contains(StateFlags::ROLE), "ROLE flag must be gone: {state:?}");
+        assert!(state.contains(StateFlags::DEV));
+        assert_ne!(config.read().extract_role().name(), "default");
+    }
+
+    /// Variante testable de `apply_phase_command` sur un dossier explicite
+    /// (évite la dépendance à la env var globale PENPEN_HARNESS_DIR, source de
+    /// flakiness en tests parallèles).
+    fn apply_phase_command_in(dir: &Path, phase: &str) -> Result<()> {
+        let specs = dir.join("specs.md");
+        if !specs.exists() {
+            bail!("Blackboard non initialisé (`{}` manquant).", specs.display());
+        }
+        let phase_files: &[&str] = match phase {
+            "specs" => &[],
+            "audit" => &["audit.md", "exploration.md"],
+            "plan" => &["plan.md"],
+            "exec" => &["fix.md", "test_report.md"],
+            "review" => &["review.md"],
+            other => bail!("Unknown phase command `:{other}`"),
+        };
+        for f in phase_files {
+            ensure_blackboard_file(dir, f)?;
+        }
+        let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
+            update_state_typed(dir, file, updates)
+        };
+        let update_if_exists = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
+            if dir.join(file).exists() {
+                update(file, updates)?;
+            }
+            Ok(())
+        };
+        match phase {
+            "specs" => {
+                update("specs.md", &[("status", "DRAFT")])?;
+                update_if_exists("audit.md", &[("gate", "PENDING"), ("verdict", "PENDING")])?;
+                update_if_exists("plan.md", &[("status", "DRAFT")])?;
+                update_if_exists("review.md", &[("verdict", "PENDING")])?;
+            }
+            "audit" => {
+                update("specs.md", &[("status", "LOCKED")])?;
+                update("audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+            }
+            "plan" => {
+                update("specs.md", &[("status", "LOCKED")])?;
+                update_if_exists("audit.md", &[("gate", "APPROVED")])?;
+                update("plan.md", &[("status", "DRAFT")])?;
+                update_if_exists("review.md", &[("verdict", "PENDING")])?;
+            }
+            "exec" => {
+                update("specs.md", &[("status", "LOCKED")])?;
+                update("plan.md", &[("status", "APPROVED")])?;
+            }
+            "review" => {
+                update("specs.md", &[("status", "LOCKED")])?;
+                update("review.md", &[("verdict", "PENDING")])?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn apply_phase_command_audit_locks_spec_and_resets_audit() {
+        let root = env::temp_dir().join(format!("penpen-phase-test-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("bb");
+        init_blackboard(&dir, "main").unwrap();
+
+        apply_phase_command_in(&dir, "audit").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must be LOCKED: {spec_fm:?}");
+        // C1 : audit.md + exploration.md créés à l'entrée de la phase.
+        let audit_fm = read_state_file(&dir, "audit.md").unwrap();
+        assert!(audit_fm.contains(&("verdict".to_string(), "PENDING".to_string())) && audit_fm.contains(&("gate".to_string(), "PENDING".to_string())));
+        assert!(dir.join("exploration.md").exists(), "exploration.md créé en Phase 2 (C1)");
+
+        apply_phase_command_in(&dir, "plan").unwrap();
+        assert!(dir.join("plan.md").exists(), "plan.md créé en Phase 3 (C1)");
+        // C10 : quitter la Phase 1 verrouille specs.md.
+        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must be LOCKED after :plan: {spec_fm:?}");
+        apply_phase_command_in(&dir, "exec").unwrap();
+        let plan_fm = read_state_file(&dir, "plan.md").unwrap();
+        assert!(plan_fm.contains(&("status".to_string(), "APPROVED".to_string())), "plan must be APPROVED: {plan_fm:?}");
+        assert!(dir.join("fix.md").exists() && dir.join("test_report.md").exists(), "fix/test_report créés en Phase 4 (C1)");
+
+        apply_phase_command_in(&dir, "review").unwrap();
+        assert!(dir.join("review.md").exists(), "review.md créé en Phase 5 (C1)");
+        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must stay LOCKED after :review: {spec_fm:?}");
+        apply_phase_command_in(&dir, "specs").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(spec_fm.contains(&("status".to_string(), "DRAFT".to_string())));
+        let review_fm = read_state_file(&dir, "review.md").unwrap();
+        assert!(review_fm.contains(&("verdict".to_string(), "PENDING".to_string())));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn penpen_has_phase4_commits_detects_commits_beyond_base() {
+        // Dépôt Git temporaire : branche `main` (base) + branche `penpen`.
+        let root = env::temp_dir().join(format!("penpen-p4-test-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = root.join("repo");
+        create_dir_all(&repo).unwrap();
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
+        write(repo.join("f.txt"), "a").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
+
+        // Harness dir avec state.yaml déclarant specs.base_branch: main.
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+        write(harness_dir.join("specs.md"), "# Spec\n").unwrap();
+        crate::harness_state::update_state_typed(
+            &harness_dir,
+            "specs.md",
+            &[("status", "DRAFT"), ("base_branch", "main")],
+        )
+        .unwrap();
+
+        // Sans commit sur `penpen` : false (branche inexistante -> 0).
+        // Appel direct à `rev_list_count_beyond` (même module) pour ne pas
+        // changer de cwd : un `set_current_dir` non sérialisé entre en conflit
+        // avec le `with_cwd` mutexé de harness_close.rs (tests parallèles).
+        assert_eq!(rev_list_count_beyond(&repo, "main"), 0);
+
+        // Un commit sur `penpen` au-delà de main : true.
+        git_in(&["-C", &repo.to_string_lossy(), "checkout", "-b", PENPEN_BRANCH]);
+        write(repo.join("f.txt"), "b").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "penpen(T-x): work"]);
+        assert_eq!(rev_list_count_beyond(&repo, "main"), 1);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn penpen_has_phase4_commits_requires_base_branch() {
+        let dir = env::temp_dir().join(format!("penpen-p4-nobase-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&dir);
+        create_dir_all(&dir).unwrap();
+        write(dir.join("specs.md"), "# Spec\n").unwrap();
+        crate::harness_state::update_state_typed(&dir, "specs.md", &[("status", "DRAFT")]).unwrap();
+        assert!(penpen_has_phase4_commits(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn reload_archive_dirty_tree_aborts_before_any_mutation() {
+        // Étape 46 : le check `is_git_dirty()` doit précéder toute mutation
+        // (copie, purge RAM, changement de mode) dans `reload_archive`.
+        let root = env::temp_dir().join(format!("penpen-reload-dirty-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+
+        // Dépôt Git temporaire avec un fichier non commité -> arbre sale.
+        let repo = root.join("repo");
+        create_dir_all(&repo).unwrap();
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
+        write(repo.join("f.txt"), "a").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
+        write(repo.join("dirty.txt"), "uncommitted").unwrap();
+        assert!(is_git_dirty_in(&repo));
+
+        // Harness dir isolé avec une archive complète. Le nom de projet est
+        // dérivé du cwd : on se place d'abord dans `repo` pour fixer le dir.
+        let harness_root = root.join("harness");
+        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        let dir = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let dir = project_harness_dir().unwrap();
+            env::set_current_dir(cwd).unwrap();
+            dir
+        };
+        let archive = dir.join("archive").join("2024-01-01T00-00-00");
+        create_dir_all(&archive).unwrap();
+        for name in crate::harness_state::BLACKBOARD_FILES {
+            write(archive.join(name), "# x\n").unwrap();
+        }
+        write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
+        // Session courante présente à la racine (ne doit PAS être archivée).
+        create_dir_all(&dir).unwrap();
+        write(dir.join("specs.md"), "# current\n").unwrap();
+
+        let config: GlobalConfig =
+            std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
+        config.write().set_working_mode(WorkingMode::Repl).unwrap();
+
+        // Exécution depuis le dépôt sale : `is_git_dirty()` tourne dans le cwd.
+        let res = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let res = reload_archive(&config, Some("2024-01-01T00-00-00")).await;
+            env::set_current_dir(cwd).unwrap();
+            res
+        };
+
+        let err = res.unwrap_err().to_string();
+        assert!(
+            err.contains("commit ou stash avant `:reload`"),
+            "expected dirty-tree error, got: {err}"
+        );
+        // Aucune mutation : pas de copie depuis l'archive, pas de nouvelle
+        // archive de la session courante, mode inchangé.
+        let copied = std::fs::read_to_string(dir.join("specs.md")).unwrap();
+        assert!(copied.contains("# current"), "root specs.md must be untouched: {copied}");
+        let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
+        assert_eq!(archives, 1, "only the pre-existing archive must remain");
+        assert_eq!(
+            config.read().working_mode,
+            WorkingMode::Repl,
+            "working mode must be unchanged"
+        );
+
+        env::remove_var("PENPEN_HARNESS_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn orphan_choice_archive_copies_then_removes_harness_dir() {
+        let root = env::temp_dir().join(format!("penpen-orphan-arch-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        let harness_root = root.join("harness");
+        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        let dir = harness_root.join("my-proj");
+        create_dir_all(dir.join("sub")).unwrap();
+        write(dir.join("specs.md"), "# Spec\n").unwrap();
+        write(dir.join("sub").join("note.txt"), "data").unwrap();
+
+        let archives = harness_root.join("archives");
+        let res = apply_orphan_session_choice_in(&archives, &dir, "my-proj", Some(0)).unwrap();
+        assert!(res.is_some(), "flux nouveau projet doit continuer");
+        assert!(!dir.exists(), "dossier harness du projet supprimé");
+        let entries: Vec<_> = std::fs::read_dir(&archives).unwrap().collect();
+        assert_eq!(entries.len(), 1, "une archive créée");
+        let archived = entries[0].as_ref().unwrap().path();
+        assert!(archived.file_name().unwrap().to_string_lossy().starts_with("my-proj-"));
+        assert!(archived.join("specs.md").exists());
+        assert_eq!(std::fs::read_to_string(archived.join("sub").join("note.txt")).unwrap(), "data");
+
+        env::remove_var("PENPEN_HARNESS_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn orphan_choice_delete_removes_harness_dir_without_archive() {
+        let root = env::temp_dir().join(format!("penpen-orphan-del-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        let harness_root = root.join("harness");
+        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        let dir = harness_root.join("my-proj");
+        create_dir_all(&dir).unwrap();
+        write(dir.join("specs.md"), "# Spec\n").unwrap();
+
+        let res = apply_orphan_session_choice_in(&harness_root.join("archives"), &dir, "my-proj", Some(1)).unwrap();
+        assert!(res.is_some());
+        assert!(!dir.exists());
+        assert!(!harness_root.join("archives").exists(), "aucune archive créée");
+
+        env::remove_var("PENPEN_HARNESS_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn orphan_choice_cancel_has_no_side_effect() {
+        let root = env::temp_dir().join(format!("penpen-orphan-cancel-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        let harness_root = root.join("harness");
+        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        let dir = harness_root.join("my-proj");
+        create_dir_all(&dir).unwrap();
+        write(dir.join("specs.md"), "# Spec\n").unwrap();
+
+        for choice in [Some(2), None] {
+            let res = apply_orphan_session_choice_in(&harness_root.join("archives"), &dir, "my-proj", choice).unwrap();
+            assert!(res.is_none(), "annulation -> retour CHAT");
+            assert!(dir.join("specs.md").exists(), "aucun effet de bord");
+            assert!(!harness_root.join("archives").exists());
+        }
+
+        env::remove_var("PENPEN_HARNESS_DIR");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_git_integrity_fails_without_git_dir() {
+        // Étape 48 : pas de `.git` -> erreur explicite.
+        let root = env::temp_dir().join(format!("penpen-gi-nogit-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let harness = root.join("harness");
+        create_dir_all(&harness).unwrap();
+        write(harness.join("specs.md"), "# Spec\n").unwrap();
+
+        let err = verify_git_integrity(&harness, &root.join(".git"), "penpen").unwrap_err();
+        assert!(err.to_string().contains(".git"), "expected .git error, got: {err}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_git_integrity_fails_on_wrong_branch() {
+        // Étape 48 : branche courante != branche attendue -> erreur explicite.
+        let root = env::temp_dir().join(format!("penpen-gi-branch-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let git_dir = root.join(".git");
+        create_dir_all(&git_dir).unwrap();
+        let harness = root.join("harness");
+        create_dir_all(&harness).unwrap();
+        write(harness.join("specs.md"), "# Spec\n").unwrap();
+
+        // Convention : branche attendue = penpen, courante = main -> erreur.
+        let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("main") && msg.contains(PENPEN_BRANCH), "expected branch mismatch error, got: {msg}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ensure_git_integrity_ok_on_matching_branch() {
+        // Étape 48 : cas nominal -> Ok.
+        let root = env::temp_dir().join(format!("penpen-gi-ok-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let git_dir = root.join(".git");
+        create_dir_all(&git_dir).unwrap();
+        let harness = root.join("harness");
+        create_dir_all(&harness).unwrap();
+        write(harness.join("specs.md"), "# Spec\n").unwrap();
+
+        verify_git_integrity(&harness, &git_dir, PENPEN_BRANCH).unwrap();
+
+        // Pas de specs.md : seule la présence de .git compte.
+        let _ = std::fs::remove_file(harness.join("specs.md"));
+        verify_git_integrity(&harness, &git_dir, "main").unwrap();
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `is_git_dirty()` dans un dépôt donné (via `git -C`), sans changer de cwd.
+    fn is_git_dirty_in(repo: &Path) -> bool {
+        let (ok, stdout, _) = run_command_with_output(
+            "git",
+            &["-C", &repo.to_string_lossy(), "status", "--porcelain"],
+            None,
+        )
+        .unwrap();
+        ok && !stdout.trim().is_empty()
+    }
+}

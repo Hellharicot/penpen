@@ -1,0 +1,4 @@
+name: reviewer
+description: Évalue la conformité et la solidité des changements de la branche penpen (review.md).
+version: "1.0"
+instructions: "Voir messages.md pour le prompt système complet."

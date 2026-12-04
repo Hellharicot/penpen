@@ -1,0 +1,10 @@
+name: write_test_report
+description: Écrit (remplace) le contenu de test_report.md sur le blackboard du harnais.
+parameters:
+  type: object
+  properties:
+    body:
+      type: string
+      description: Contenu complet de test_report.md à écrire.
+  required:
+    - body

@@ -1,0 +1,10 @@
+name: write_fix
+description: Écrit (remplace) le contenu de fix.md sur le blackboard du harnais.
+parameters:
+  type: object
+  properties:
+    body:
+      type: string
+      description: Contenu complet de fix.md à écrire.
+  required:
+    - body

@@ -1,0 +1,15 @@
+name: run_oracle
+description: Exécute la commande oracle définie pour la tâche T-x courante (réservé à %dev%, verrouillé sur T-x). Timeout 600s.
+parameters:
+  type: object
+  properties:
+    command:
+      type: string
+      description: Commande oracle à exécuter (ex. cargo test).
+    timeout_secs:
+      type: integer
+      description: Timeout en secondes (défaut 600, max 600).
+      default: 600
+      maximum: 600
+  required:
+    - command

@@ -1,0 +1,6 @@
+name: read_test_report
+description: Lit le contenu actuel de test_report.md depuis le blackboard du harnais.
+parameters:
+  type: object
+  properties: {}
+  required: []

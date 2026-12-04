@@ -1,0 +1,6 @@
+name: read_audit
+description: Lit le contenu actuel de audit.md depuis le blackboard du harnais (s'il existe).
+parameters:
+  type: object
+  properties: {}
+  required: []

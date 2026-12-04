@@ -75,6 +75,9 @@ pub struct Cli {
     /// List all RAGs
     #[clap(long)]
     pub list_rags: bool,
+    /// Start the REPL in DEV mode (harness); not available in one-shot mode
+    #[clap(long)]
+    pub dev: bool,
     /// Input text
     #[clap(trailing_var_arg = true)]
     text: Vec<String>,

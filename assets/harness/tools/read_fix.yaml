@@ -1,0 +1,6 @@
+name: read_fix
+description: Lit le contenu actuel de fix.md depuis le blackboard du harnais.
+parameters:
+  type: object
+  properties: {}
+  required: []

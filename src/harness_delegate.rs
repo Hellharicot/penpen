@@ -1,0 +1,655 @@
+//! Délégation inter-agents du harnais (backlog partie H, étape 30) :
+//!
+//! - `ask_explorer`, `ask_architect`, `ask_tester`, `dispatch_dev` : créent une
+//!   sous-session **stateless en RAM** (jamais persistée sur disque), construisent
+//!   le prompt système du rôle depuis les assets embarqués avec les outils filtrés
+//!   par `harness_role_tool_cap` / `filter_tools_for_role`, bouclent appels LLM +
+//!   tool calls jusqu'à la réponse finale, détruisent la sous-session, et remontent
+//!   la réponse + l'usage tokens via `Config::record_subagent_usage`.
+//!
+//! **Pas de récursion** : un sous-agent n'a jamais accès aux outils de délégation
+//! (`ask_*`, `dispatch_dev` sont retirés de sa liste d'outils, et `delegate_agent`
+//! n'est jamais exposé — étape 27).
+//!
+//! Le dispatch intervient dans `function::eval_tool_calls` comme les outils
+//! Blackboard (étape 28) et oracle (étape 29).
+
+use crate::client::{
+    chat_completions_with_data, init_client, patch_messages, ChatCompletionsData, Message,
+    MessageContent, MessageRole, Model, ModelType, SseHandler,
+};
+use crate::config::GlobalConfig;
+use crate::function::{eval_tool_calls, FunctionDeclaration};
+use crate::harness_routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
+use crate::render::render_stream;
+use crate::utils::{wait_abort_signal, AbortSignal};
+use tokio::sync::mpsc::unbounded_channel;
+use crate::harness_assets::{
+    agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
+};
+
+use anyhow::{bail, Context, Result};
+use serde_json::{json, Value};
+
+/// Noms des 5 outils natifs de délégation du harnais.
+pub const DELEGATE_TOOLS: [&str; 5] = [
+    "ask_explorer",
+    "ask_architect",
+    "ask_tester",
+    "ask_fixer",
+    "dispatch_dev",
+];
+
+/// Rôle cible d'un outil de délégation.
+fn delegate_role(tool: &str) -> Result<&'static str> {
+    match tool {
+        "ask_explorer" => Ok("explorer"),
+        "ask_architect" => Ok("architect"),
+        "ask_tester" => Ok("tester"),
+        "ask_fixer" => Ok("fixer"),
+        "dispatch_dev" => Ok("dev"),
+        other => bail!("Not a delegation tool: {other}"),
+    }
+}
+
+/// `true` si `name` est l'un des 5 outils de délégation natifs.
+pub fn is_delegate_tool(name: &str) -> bool {
+    DELEGATE_TOOLS.contains(&name)
+}
+
+/// Outils de délégation à retirer de la liste d'un sous-agent (anti-récursion).
+fn is_delegate_tool_name(name: &str) -> bool {
+    is_delegate_tool(name)
+}
+
+/// `true` si `role` est un rôle pilote (peut déléguer, donc conserve ses
+/// outils `ask_*`/`dispatch_dev`) : specifier, auditor, planner, lead.
+pub fn is_pilot_role(role: &str) -> bool {
+    matches!(role, "specifier" | "auditor" | "planner" | "lead")
+}
+
+/// Construit le prompt système du rôle : carte d'agent + messages embarqués.
+///
+/// Retourne une erreur si le rôle est inconnu des assets embarqués.
+pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
+    let card = agent_card(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
+    let messages =
+        agent_messages(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
+    Ok(format!("{card}\n\n{messages}"))
+}
+
+/// Construit la liste des déclarations de fonctions d'un sous-agent :
+/// plafond du rôle filtré par `requested`, **moins** les outils de délégation
+/// (pas de récursion), résolus en schémas embarqués quand natifs.
+pub fn build_subagent_functions(
+    role: &str,
+    requested: &[&str],
+    available: &[FunctionDeclaration],
+) -> Vec<FunctionDeclaration> {
+    let cap = harness_role_tool_cap(role);
+    let kept = filter_tools_for_role(role, requested);
+    let mut out = vec![];
+    for name in kept {
+        if !is_pilot_role(role) && is_delegate_tool_name(name) {
+            continue; // anti-récursion : jamais de délégation dans un sous-agent non-pilote
+        }
+        if let Some(schema) = harness_tool_schema(name) {
+            if let Ok(decl) = serde_yaml::from_str::<FunctionDeclaration>(schema) {
+                out.push(decl);
+                continue;
+            }
+        }
+        if let Some(decl) = available.iter().find(|d| d.name == name) {
+            out.push(decl.clone());
+        }
+    }
+    // Tri déterministe pour la reproductibilité des tests.
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    let _ = cap;
+    out
+}
+
+/// Construit le message utilisateur d'une tâche de délégation à partir des
+/// arguments du tool call (`question`, ou `task_id` + `instructions`).
+pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
+    match tool {
+        "dispatch_dev" => {
+            let task_id = arguments
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for dispatch_dev"))?;
+            let instructions = arguments
+                .get("instructions")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `instructions` for dispatch_dev"))?;
+            Ok(format!("## Tâche {task_id}\n\n{instructions}"))
+        }
+        _ => {
+            let question = arguments
+                .get("question")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `question` for {tool}"))?;
+            Ok(question.to_string())
+        }
+    }
+}
+
+/// Boucle principale d'une sous-session stateless : appels LLM + tool calls
+/// jusqu'à la réponse finale (sans tool calls). La sous-session n'existe que
+/// dans `messages` (RAM) et est détruite à la sortie de la fonction.
+///
+/// `max_rounds` borne la boucle (sécurité anti-boucle infinie).
+/// Vari without `AbortSignal` — conservée comme API volontaire pour les tests
+/// unitaires (les appels de production passent par
+/// `run_subagent_session_with_abort` avec le signal global, étape 41).
+#[allow(dead_code)]
+pub fn run_subagent_session<'a>(
+    config: &'a GlobalConfig,
+    role: &'a str,
+    user_message: &'a str,
+    max_rounds: usize,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
+    run_subagent_session_with_abort(config, role, user_message, max_rounds, None)
+}
+
+/// Variante avec `AbortSignal` (étape 33) : le signal global est propagé à
+/// la boucle du sous-agent pour annuler appel LLM + outils en cours.
+pub fn run_subagent_session_with_abort<'a>(
+    config: &'a GlobalConfig,
+    role: &'a str,
+    user_message: &'a str,
+    max_rounds: usize,
+    abort_signal: Option<AbortSignal>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
+    Box::pin(async move {
+        run_subagent_session_inner(config, role, user_message, max_rounds, abort_signal).await
+    })
+}
+/// Construit la requête LLM d'un sous-agent : propage le flag `stream` de la
+/// config globale (étape 49) afin que les agents du harnais streamtent comme
+/// le mode CHAT quand `stream: true`.
+pub fn build_subagent_completion_data(
+    config: &GlobalConfig,
+    messages: &[Message],
+    functions: &[FunctionDeclaration],
+) -> ChatCompletionsData {
+    let stream = config.read().stream;
+    ChatCompletionsData {
+        messages: messages.to_vec(),
+        temperature: None,
+        top_p: None,
+        functions: if functions.is_empty() {
+            None
+        } else {
+            Some(functions.to_vec())
+        },
+        stream,
+    }
+}
+
+/// Appelle le LLM d'un sous-agent en respectant le flag `stream` global :
+/// si `stream` est actif, passe par le flux SSE (avec rendu live) et
+/// reconstruit un `ChatCompletionsOutput` depuis le handler ; sinon retombe
+/// sur l'appel non-streaming historique.
+async fn subagent_chat_completions(
+    client: &dyn crate::client::Client,
+    config: &GlobalConfig,
+    data: ChatCompletionsData,
+    abort_signal: Option<AbortSignal>,
+) -> Result<crate::client::ChatCompletionsOutput> {
+    if !data.stream {
+        return chat_completions_with_data(client, data)
+            .await
+            .context("Sub-agent chat-completions call failed");
+    }
+    let (tx, rx) = unbounded_channel();
+    let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
+    let mut handler = SseHandler::new(tx, signal.clone());
+    let reqwest = client.build_client()?;
+    let send_ret = tokio::select! {
+        ret = client.chat_completions_streaming_inner(&reqwest, &mut handler, data) => {
+            handler.done();
+            ret
+        }
+        _ = wait_abort_signal(&signal) => {
+            handler.done();
+            Ok(())
+        }
+    };
+    let render_ret = render_stream(rx, config, signal.clone()).await;
+    if handler.abort().aborted() {
+        bail!("Sous-agent interrompu (CTRL+C)");
+    }
+    render_ret?;
+    send_ret.context("Sub-agent chat-completions streaming call failed")?;
+    let (text, tool_calls, usage) = handler.take_with_usage();
+    Ok(crate::client::ChatCompletionsOutput {
+        text,
+        tool_calls,
+        id: None,
+        input_tokens: usage.map(|(i, _, _)| i),
+        output_tokens: usage.map(|(_, _, o)| o),
+        cached_tokens: usage.map(|(_, c, _)| c),
+    })
+}
+
+/// Pose `dev_pilot = %{role}%` pendant l'exécution de `f`, puis restaure la
+/// valeur précédente en sortie — y compris si `f` retourne une erreur
+/// (propagation via la valeur de retour, pas via `?`). Correction C19 :
+/// pendant `eval_tool_calls` d'une sous-session, le pilote doit être celui du
+/// sous-agent, sinon les outils du rôle (ex. `write_plan` pour `%architect%`)
+/// sont refusés.
+#[allow(dead_code)]
+pub(crate) fn with_subagent_pilot<R>(
+    config: &GlobalConfig,
+    role: &str,
+    f: impl FnOnce() -> R,
+) -> R {
+    let saved_pilot = config.read().dev_pilot.clone();
+    crate::harness::set_dev_pilot(config, &format!("%{role}%"));
+    let res = f();
+    config.write().dev_pilot = saved_pilot;
+    res
+}
+
+/// Guard RAII : restaure `dev_pilot` au `Drop`, donc en sortie normale comme
+/// en cas d'erreur propagée par `?` dans une fonction async.
+struct SubagentPilotGuard {
+    config: GlobalConfig,
+    saved_pilot: Option<String>,
+}
+
+impl SubagentPilotGuard {
+    fn new(config: &GlobalConfig, role: &str) -> Self {
+        let saved_pilot = config.read().dev_pilot.clone();
+        crate::harness::set_dev_pilot(config, &format!("%{role}%"));
+        Self {
+            config: config.clone(),
+            saved_pilot,
+        }
+    }
+}
+
+impl Drop for SubagentPilotGuard {
+    fn drop(&mut self) {
+        self.config.write().dev_pilot = self.saved_pilot.clone();
+    }
+}
+
+async fn run_subagent_session_inner(
+    config: &GlobalConfig,
+    role: &str,
+    user_message: &str,
+    max_rounds: usize,
+    abort_signal: Option<AbortSignal>,
+) -> Result<(String, u64, u64, u64)> {
+    let system_prompt = build_subagent_system_prompt(role)?;
+    let model = {
+        let cfg = config.read();
+        Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)
+            .context("Unable to resolve dev model for sub-agent")?
+    };
+    let client = init_client(config, Some(model.clone()))?;
+
+    // Outils du sous-agent : plafond du rôle, jamais de délégation (anti-récursion).
+    let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
+    let functions = {
+        let cfg = config.read();
+        build_subagent_functions(role, &requested, cfg.functions.declarations())
+    };
+
+    let mut messages: Vec<Message> = vec![
+        Message::new(MessageRole::System, MessageContent::Text(system_prompt)),
+        Message::new(MessageRole::User, MessageContent::Text(user_message.to_string())),
+    ];
+
+    let mut total_in = 0u64;
+    let mut total_cached = 0u64;
+    let mut total_out = 0u64;
+    let mut final_text = String::new();
+
+    // Correction C19 : pendant toute la boucle de rounds, le pilote actif est
+    // celui du sous-agent (guard RAII restauré en sortie normale ET en erreur).
+    let _pilot_guard = SubagentPilotGuard::new(config, role);
+    for _round in 0..max_rounds.max(1) {
+        // Étape 33 : CTRL+C global annule le sous-agent en cours.
+        if let Some(ref signal) = abort_signal {
+            if is_aborted(signal) {
+                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
+            }
+        }
+        patch_messages(&mut messages, &model);
+        let data = build_subagent_completion_data(config, &messages, &functions);
+        let output = subagent_chat_completions(&*client, config, data, abort_signal.clone())
+            .await
+            .context("Sub-agent chat-completions call failed")?;
+        if let (Some(in_tok), Some(out_tok)) = (output.input_tokens, output.output_tokens) {
+            total_in += in_tok;
+            total_out += out_tok;
+            total_cached += output.cached_tokens.unwrap_or(0);
+        }
+        if output.tool_calls.is_empty() {
+            final_text = output.text;
+            break;
+        }
+        // Boucle tool calls : évalue dans la sous-session RAM (jamais persistée).
+        // Correction C7 : log visible de chaque tool call avant évaluation.
+        for call in &output.tool_calls {
+            println!(">> tool {} {}", call.name, call.arguments);
+        }
+        let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
+            .await
+            .context("Sub-agent tool call evaluation failed")?;
+        // Le message assistant ToolCalls embarque les tool_results : chaque
+        // client (mistral, openai, claude, bedrock, vertexai) génère lui-même
+        // la paire assistant tool_calls + tool results à partir de ce message.
+        // Aucun message `MessageRole::Tool` séparé n'est poussé : mistral.rs
+        // ne gère pas ce rôle et l'émettrait comme `{"role":"user",...}`,
+        // ce qui casse la séquence tool_calls/tool attendue par l'API.
+        // Fallback : si `results` est vide (cas `is_all_null` de
+        // eval_tool_calls), on reconstruit des ToolResult factices depuis
+        // `output.tool_calls` pour garder des tool_calls non vides.
+        let results = if results.is_empty() {
+            output
+                .tool_calls
+                .iter()
+                .map(|call| crate::function::ToolResult::new(call.clone(), json!("DONE")))
+                .collect()
+        } else {
+            results
+        };
+        messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
+                results,
+                output.text.clone(),
+            )),
+        ));
+        // Étape 32 : au retour du sous-agent, injecte les messages saisis
+        // pendant l'exécution dans le contexte du pilote.
+        let pending = drain_pending_messages();
+        if !pending.is_empty() {
+            messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format_pending_for_pilot(&pending)),
+            ));
+        }
+        final_text = output.text;
+    }
+
+    // La sous-session (messages) est détruite ici : aucune persistance disque.
+    Ok((final_text, total_in, total_cached, total_out))
+}
+
+/// Exécute un outil de délégation natif : crée la sous-session stateless,
+/// la fait tourner, remonte la réponse + l'usage tokens via
+/// `record_subagent_usage`, détruit la sous-session.
+///
+/// Retourne `Ok(None)` si `tool` n'est pas un outil de délégation.
+pub async fn eval_delegate_tool(
+    config: &GlobalConfig,
+    tool: &str,
+    arguments: &Value,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    if !is_delegate_tool(tool) {
+        return Ok(None);
+    }
+    let role = delegate_role(tool)?;
+    let user_message = build_delegate_user_message(tool, arguments)?;
+    let max_rounds = config.read().max_rounds;
+    let (text, in_tok, cached_tok, out_tok) =
+        run_subagent_session_with_abort(config, role, &user_message, max_rounds, abort_signal).await?;
+    let cost = {
+        let cfg = config.read();
+        let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
+        model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
+    };
+    config
+        .write()
+        .record_subagent_usage(in_tok, cached_tok, out_tok, cost);
+    Ok(Some(json!({
+        "agent": format!("%{role}%"),
+        "tool": tool,
+        "response": text,
+        "usage": {
+            "input_tokens": in_tok,
+            "cached_tokens": cached_tok,
+            "output_tokens": out_tok,
+            "cost_usd": cost,
+        },
+        "session": "stateless-ram-destroyed",
+    })))
+}
+
+/// Version testable sans appel LLM : valide les arguments et construit le
+/// message utilisateur + le rôle cible. API volontaire pour tests unitaires
+/// (le câblage REPL passe par `eval_delegate_tool`, étape 41).
+#[allow(dead_code)]
+pub fn prepare_delegate_call(tool: &str, arguments: &Value) -> Result<(&'static str, String)> {
+    if !is_delegate_tool(tool) {
+        bail!("Not a delegation tool: {tool}");
+    }
+    let role = delegate_role(tool)?;
+    let msg = build_delegate_user_message(tool, arguments)?;
+    Ok((role, msg))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::function::FunctionDeclaration;
+
+    fn decl(name: &str) -> FunctionDeclaration {
+        serde_yaml::from_str(&format!(
+            "name: {name}\ndescription: test\nparameters:\n  type: object\n  properties: {{}}\n  required: []\n"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn delegate_tools_recognized() {
+        for t in DELEGATE_TOOLS {
+            assert!(is_delegate_tool(t));
+        }
+        assert!(!is_delegate_tool("read_spec"));
+        assert!(!is_delegate_tool("delegate_agent"));
+    }
+
+    #[test]
+    fn delegate_role_mapping() {
+        assert_eq!(delegate_role("ask_explorer").unwrap(), "explorer");
+        assert_eq!(delegate_role("ask_architect").unwrap(), "architect");
+        assert_eq!(delegate_role("ask_tester").unwrap(), "tester");
+        assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
+        assert_eq!(delegate_role("dispatch_dev").unwrap(), "dev");
+        assert!(delegate_role("read_spec").is_err());
+    }
+
+    #[test]
+    fn system_prompt_contains_card_and_messages() {
+        for role in ["explorer", "architect", "tester", "dev", "fixer"] {
+            let prompt = build_subagent_system_prompt(role).unwrap();
+            assert!(prompt.contains("name:"), "card manquante pour {role}");
+            assert!(!prompt.is_empty());
+        }
+        assert!(build_subagent_system_prompt("inconnu").is_err());
+    }
+
+    #[test]
+    fn subagent_functions_never_include_delegation() {
+        // Même si on demande explicitement les outils de délégation, ils sont retirés.
+        let requested = vec![
+            "ask_explorer",
+            "ask_architect",
+            "ask_tester",
+            "ask_fixer",
+            "dispatch_dev",
+            "read_spec",
+            "run_oracle",
+        ];
+        let available = vec![decl("code_read"), decl("fs_write")];
+        for role in ["explorer", "architect", "tester", "dev", "fixer", "reviewer"] {
+            let fns = build_subagent_functions(role, &requested, &available);
+            for f in &fns {
+                assert!(!is_delegate_tool(&f.name), "délégation exposée à {role}: {}", f.name);
+                assert_ne!(f.name, "delegate_agent");
+            }
+        }
+    }
+
+    #[test]
+    fn pilot_roles_keep_their_delegation_tools() {
+        // C18 : les pilotes (specifier, auditor, planner, lead) conservent leurs ask_*.
+        let planner_cap = harness_role_tool_cap("planner");
+        let fns = build_subagent_functions("planner", planner_cap, &[]);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"ask_architect"), "planner doit garder ask_architect");
+        assert!(names.contains(&"ask_explorer"), "planner doit garder ask_explorer");
+
+        let lead_cap = harness_role_tool_cap("lead");
+        let fns = build_subagent_functions("lead", lead_cap, &[]);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"dispatch_dev"));
+        assert!(names.contains(&"ask_explorer"));
+        assert!(names.contains(&"ask_fixer"));
+
+        assert!(is_pilot_role("specifier"));
+        assert!(is_pilot_role("auditor"));
+        assert!(is_pilot_role("planner"));
+        assert!(is_pilot_role("lead"));
+        assert!(!is_pilot_role("explorer"));
+        assert!(!is_pilot_role("dev"));
+        assert!(!is_pilot_role("tester"));
+        assert!(!is_pilot_role("fixer"));
+        assert!(!is_pilot_role("architect"));
+        assert!(!is_pilot_role("reviewer"));
+    }
+
+    #[test]
+    fn subagent_functions_respect_role_cap() {
+        // dev : plafond = run_oracle + report_task ; read_spec demandé mais hors plafond.
+        let requested = vec!["read_spec", "run_oracle", "report_task", "fs_write"];
+        let fns = build_subagent_functions("dev", &requested, &[]);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"run_oracle"));
+        assert!(names.contains(&"report_task"));
+        assert!(!names.contains(&"read_spec"));
+        assert!(!names.contains(&"fs_write"));
+    }
+
+    #[test]
+    fn subagent_functions_use_embedded_schema_for_native_tools() {
+        let fns = build_subagent_functions("dev", &["run_oracle"], &[]);
+        assert_eq!(fns.len(), 1);
+        assert_eq!(fns[0].name, "run_oracle");
+        assert!(!fns[0].description.is_empty());
+    }
+
+    #[test]
+    fn unknown_role_yields_no_functions_fail_closed() {
+        let fns = build_subagent_functions("%nope%", &["read_spec", "run_oracle"], &[]);
+        assert!(fns.is_empty());
+    }
+
+    #[test]
+    fn ask_fixer_is_a_delegate_tool_routed_to_fixer() {
+        assert!(DELEGATE_TOOLS.contains(&"ask_fixer"));
+        assert!(is_delegate_tool("ask_fixer"));
+        assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
+        let (role, msg) =
+            prepare_delegate_call("ask_fixer", &json!({"question": "T-3 bloquée"})).unwrap();
+        assert_eq!(role, "fixer");
+        assert_eq!(msg, "T-3 bloquée");
+    }
+
+    #[test]
+    fn delegate_user_message_question() {
+        let (_, msg) =
+            prepare_delegate_call("ask_explorer", &json!({"question": "Où est main ?"})).unwrap();
+        assert_eq!(msg, "Où est main ?");
+    }
+
+    #[test]
+    fn delegate_user_message_dispatch_dev() {
+        let (role, msg) = prepare_delegate_call(
+            "dispatch_dev",
+            &json!({"task_id": "T-1", "instructions": "Implémente X"}),
+        )
+        .unwrap();
+        assert_eq!(role, "dev");
+        assert!(msg.contains("T-1"));
+        assert!(msg.contains("Implémente X"));
+    }
+
+    #[test]
+    fn delegate_missing_params_error() {
+        assert!(prepare_delegate_call("ask_explorer", &json!({})).is_err());
+        assert!(prepare_delegate_call("dispatch_dev", &json!({"task_id": "T-1"})).is_err());
+        assert!(prepare_delegate_call("read_spec", &json!({})).is_err());
+    }
+
+    #[test]
+    fn subagent_completion_data_propagates_global_stream() {
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let messages = vec![Message::new(
+            MessageRole::User,
+            MessageContent::Text("hello".to_string()),
+        )];
+        // stream: true (défaut) → propagé dans la requête du sous-agent.
+        config.write().stream = true;
+        let data = build_subagent_completion_data(&config, &messages, &[]);
+        assert!(data.stream, "stream=true global doit être propagé");
+        assert!(data.functions.is_none());
+        // stream: false → propagé tel quel.
+        config.write().stream = false;
+        let data = build_subagent_completion_data(&config, &messages, &[]);
+        assert!(!data.stream, "stream=false global doit être propagé");
+        // Avec fonctions : Some(...) conservé.
+        config.write().stream = true;
+        let fns = vec![decl("run_oracle")];
+        let data = build_subagent_completion_data(&config, &messages, &fns);
+        assert!(data.stream);
+        assert_eq!(data.functions.as_ref().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn with_subagent_pilot_sets_and_restores_pilot() {
+        // C19 : à l'intérieur, dev_pilot vaut le rôle du sous-agent ; après,
+        // il est restauré — même si la closure retourne Err.
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().dev_pilot = Some("%planner%".to_string());
+
+        let inside = with_subagent_pilot(&config, "architect", || {
+            config.read().dev_pilot.clone()
+        });
+        assert_eq!(inside.as_deref(), Some("%architect%"));
+        assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
+
+        let res: Result<()> = with_subagent_pilot(&config, "architect", || {
+            assert_eq!(config.read().dev_pilot.as_deref(), Some("%architect%"));
+            Err(anyhow::anyhow!("boom"))
+        });
+        assert!(res.is_err());
+        assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
+    }
+
+    #[test]
+    fn record_subagent_usage_accumulates() {
+        use crate::config::session::Session;
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        {
+            let mut cfg = config.write();
+            cfg.session = Some(Session::new(&cfg, "test-subagent"));
+        }
+        config.write().record_subagent_usage(10, 2, 5, 0.001);
+        config.write().record_subagent_usage(20, 0, 7, 0.002);
+        let cfg = config.read();
+        let session = cfg.session.as_ref().unwrap();
+        assert_eq!(session.subagent_usage_tokens(), (30, 2, 12));
+        assert!((session.subagent_cost() - 0.003).abs() < 1e-9);
+    }
+}

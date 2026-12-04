@@ -1,0 +1,4 @@
+name: tester
+description: Éprouve les comportements et cas limites via les tests du dépôt.
+version: "1.0"
+instructions: "Voir messages.md pour le prompt système complet."
