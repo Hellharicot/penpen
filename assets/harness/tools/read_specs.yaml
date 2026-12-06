@@ -1,0 +1,6 @@
+name: read_specs
+description: Lit tous les objectifs OBJ-x structurés de specs.yaml du blackboard — source de vérité machine du harnais (C91).
+parameters:
+  type: object
+  properties: {}
+  required: []

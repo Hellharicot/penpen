@@ -19,6 +19,6 @@
 - **Choix 1** : [décision] — [justification]
 - **Choix 2** : [décision] — [justification]
 
-## 5. Traçabilité `specs.md`
+## 5. Traçabilité `specs.yaml`
 
 - `OBJ-1` -> [composants / décisions couvrant cet objectif]

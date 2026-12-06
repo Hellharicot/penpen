@@ -1,0 +1,33 @@
+name: update_task
+description: Met à jour une tâche du backlog.yaml (status pending|done|blocked avec entrée d'historique, depends_on, review, covers, notes). Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Checksum mis à jour. Réservé à %lead%.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Identifiant de la tâche (ex. T-1).
+    status:
+      type: string
+      enum:
+        - pending
+        - done
+        - blocked
+      description: Nouveau statut de la tâche (ajoute une entrée à l'historique).
+    depends_on:
+      type: array
+      items:
+        type: string
+      description: Nouvelle liste des ids de tâches prérequises (remplace l'existante).
+    review:
+      type: string
+      description: Texte de la review de la tâche (champ review).
+    covers:
+      type: array
+      items:
+        type: string
+      description: Nouvelle liste des objectifs OBJ-x couverts (remplace l'existante).
+    notes:
+      type: string
+      description: Notes remplacées si non vide.
+  required:
+    - task_id

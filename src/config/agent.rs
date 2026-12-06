@@ -623,8 +623,8 @@ pub fn resolve_harness_agent_with(
         let messages = read_to_string(&messages_path).unwrap_or_default();
         Some((HarnessAgentSource::UserOverride, card, messages))
     } else {
-        let card = crate::harness_assets::agent_card(role)?;
-        let messages = crate::harness_assets::agent_messages(role)?;
+        let card = crate::harness::assets::agent_card(role)?;
+        let messages = crate::harness::assets::agent_messages(role)?;
         Some((
             HarnessAgentSource::Embedded,
             card.to_string(),
@@ -663,7 +663,7 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
 #[cfg(test)]
 mod harness_resolution_tests {
     use super::*;
-    use crate::harness_assets::HARNESS_ROLES;
+    use crate::harness::assets::HARNESS_ROLES;
 
     #[test]
     fn harness_role_parses_reserved_names() {

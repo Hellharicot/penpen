@@ -217,7 +217,7 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
         ),
         ReplCommand::new(
             ":exec",
-            "Phase 4: approve plan.md and start execution",
+            "Phase 4: approve backlog.yaml and start execution",
             AssertState::True(StateFlags::DEV),
         ),
         ReplCommand::new(
@@ -303,7 +303,7 @@ Type ":help" for additional help.
                     // outil / sous-agent en cours via l'AbortSignal partagé et
                     // rend la main au REPL sans quitter.
                     if self.config.read().working_mode.is_dev() {
-                        crate::harness_routing::trigger_global_abort(&self.abort_signal);
+                        crate::harness::routing::trigger_global_abort(&self.abort_signal);
                         println!("(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n");
                     } else {
                         self.abort_signal.set_ctrlc();
@@ -726,24 +726,24 @@ pub async fn run_repl_command(
                     // pilote et le kickoff.
                     let dir = crate::harness::project_harness_dir()?;
                     let dev_pilot = config.read().dev_pilot.clone();
-                    let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
+                    let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
                     let pilot = phase.pilot();
                     if pilot.is_empty() {
                         println!("✓ Mode DEV actif. {} — aucun pilote actif.", phase.as_str());
                     } else {
                         let kickoff_phase = match phase {
-                            crate::harness_state::Phase::Phase1Spec => "specs",
-                            crate::harness_state::Phase::Phase2Audit => "audit",
-                            crate::harness_state::Phase::Phase3Plan => "plan",
-                            crate::harness_state::Phase::Phase4Exec => "exec",
-                            crate::harness_state::Phase::Phase5Review => "review",
-                            crate::harness_state::Phase::EndOfPipeline => "specs",
+                            crate::harness::state::Phase::Phase1Spec => "specs",
+                            crate::harness::state::Phase::Phase2Audit => "audit",
+                            crate::harness::state::Phase::Phase3Plan => "plan",
+                            crate::harness::state::Phase::Phase4Exec => "exec",
+                            crate::harness::state::Phase::Phase5Review => "review",
+                            crate::harness::state::Phase::EndOfPipeline => "specs",
                         };
-                        if phase != crate::harness_state::Phase::Phase1Spec {
+                        if phase != crate::harness::state::Phase::Phase1Spec {
                             println!("✓ Mode DEV actif. Reprise {} — pilote {}.", phase.as_str(), pilot);
                         }
                         crate::harness::set_dev_pilot(config, pilot);
-                        crate::harness_repl::start_pilot_session(
+                        crate::harness::repl::start_pilot_session(
                             config,
                             abort_signal.clone(),
                             pilot,
@@ -787,7 +787,7 @@ pub async fn run_repl_command(
                             Some(true) => {
                                 // C66 : le verdict de l'audit est indicatif, le
                                 // vrai verrou de passage est `gate: APPROVED`.
-                                crate::harness_state::update_state_typed(
+                                crate::harness::state::update_state_typed(
                                     &dir,
                                     "audit.md",
                                     &[("gate", "APPROVED")],
@@ -798,54 +798,54 @@ pub async fn run_repl_command(
                         }
                     }
                 }
-                // C72 : guard `:review` — Phase 5 exige un plan APPROVED et
+                // C72 : guard `:review` — Phase 5 exige un backlog APPROVED et
                 // toutes les tâches du backlog `done`.
                 if phase == "review" {
                     let dir = crate::harness::project_harness_dir()?;
-                    if !dir.join("plan.md").exists() {
-                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — `plan.md` manquant. Lancez d'abord `%planner%` (`:plan`).");
+                    if !dir.join("backlog.yaml").exists() {
+                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` manquant. Lancez d'abord `%planner%` (`:plan`).");
                     }
-                    let plan_status = crate::harness_state::simple_state(&dir, "plan.md")?
+                    let backlog_status = crate::harness::state::simple_state(&dir, "backlog.yaml")?
                         .status
-                        .unwrap_or(crate::harness_state::Status::Draft);
-                    if plan_status != crate::harness_state::Status::Approved {
-                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — `plan.md` status: {}.", plan_status.as_str());
+                        .unwrap_or(crate::harness::state::Status::Draft);
+                    if backlog_status != crate::harness::state::Status::Approved {
+                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` status: {}.", backlog_status.as_str());
                     }
-                    if !crate::harness_backlog::all_tasks_done(&dir)? {
-                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`.");
+                    if !crate::harness::backlog::all_tasks_done(&dir)? {
+                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`.");
                     }
                 }
                 // C40 : guards `:exec`.
                 if phase == "exec" {
                     let dir = crate::harness::project_harness_dir()?;
-                    if !dir.join("specs.md").exists() {
-                        bail!("⚠ Phase 4 requiert `specs.md` + `plan.md` — aucun `specs.md` trouvé. Lancez d'abord `%specifier%` (`:specs`).");
+                    if !dir.join("specs.yaml").exists() {
+                        bail!("⚠ Phase 4 requiert `specs.yaml` + `backlog.yaml` — aucun `specs.yaml` trouvé. Lancez d'abord `%specifier%` (`:specs`).");
                     }
-                    if !dir.join("plan.md").exists() {
-                        bail!("⚠ `plan.md` manquant — lancez d'abord `%planner%` (`:plan`).");
+                    if !dir.join("backlog.yaml").exists() {
+                        bail!("⚠ `backlog.yaml` manquant — lancez d'abord `%planner%` (`:plan`).");
                     }
-                    let plan_status = crate::harness_state::simple_state(&dir, "plan.md")?
+                    let backlog_status = crate::harness::state::simple_state(&dir, "backlog.yaml")?
                         .status
-                        .unwrap_or(crate::harness_state::Status::Draft);
-                    if plan_status != crate::harness_state::Status::Approved {
-                        bail!("⚠ `plan.md` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.", plan_status.as_str());
+                        .unwrap_or(crate::harness::state::Status::Draft);
+                    if backlog_status != crate::harness::state::Status::Approved {
+                        bail!("⚠ `backlog.yaml` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.", backlog_status.as_str());
                     }
                 }
                 crate::harness::apply_phase_command(phase)?;
                 // Étape 40 : purge complète de la RAM à chaque transition de
                 // phase — l'historique pilote est détruit, la reprise se fait
                 // uniquement depuis le Blackboard.
-                crate::harness_routing::purge_ram(config)?;
+                crate::harness::routing::purge_ram(config)?;
                 // Étape 34 : démarrage autonome — le kickoff est injecté
                 // immédiatement comme premier message utilisateur du pilote.
-                let start = crate::harness_phases::start_phase_pilot(phase)?;
+                let start = crate::harness::phases::start_phase_pilot(phase)?;
                 // Étape 47 : le prompt reflète le pilote de la phase courante.
                 crate::harness::set_dev_pilot(config, start.pilot);
                 // C11 : `:exec` démarre directement la boucle Phase 4.
                 if phase == "exec" {
-                    crate::harness_repl::run_phase4_loop(config, abort_signal.clone()).await?;
+                    crate::harness::repl::run_phase4_loop(config, abort_signal.clone()).await?;
                 } else {
-                    crate::harness_repl::start_pilot_session(
+                    crate::harness::repl::start_pilot_session(
                         config,
                         abort_signal.clone(),
                         start.pilot,
@@ -857,7 +857,7 @@ pub async fn run_repl_command(
                 // phase — l'avancement se fait manuellement via `:next`.
             }
             ":next" => {
-                crate::harness_repl::next_phase(config, abort_signal.clone()).await?;
+                crate::harness::repl::next_phase(config, abort_signal.clone()).await?;
             }
             ":reload" => {
                 crate::harness::reload_archive(config, args).await?;
@@ -899,13 +899,13 @@ pub async fn run_repl_command(
     } else if config.read().working_mode.is_dev() {
         // Étape 32 + 41 : si une exécution harnais est en cours, le message
         // saisi est mis en file d'attente (injecté au retour du sous-agent).
-        if crate::harness_repl::queue_message_while_running(line) {
+        if crate::harness::repl::queue_message_while_running(line) {
             // message en file d'attente, rien d'autre à faire
         } else {
             // Étape 31 + 41 : en mode DEV, tout message libre est routé vers
             // le pilote de la phase courante (fin de pipeline -> :specs, Q6)
             // et envoyé dans une vraie session RAM pilote.
-            match crate::harness_repl::route_and_run_free_message(config, abort_signal.clone(), line).await {
+            match crate::harness::repl::route_and_run_free_message(config, abort_signal.clone(), line).await {
                 Ok(()) => {}
                 Err(err) => render_error(err),
             }

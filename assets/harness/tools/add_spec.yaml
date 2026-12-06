@@ -1,0 +1,27 @@
+name: add_spec
+description: Ajoute un objectif structuré à specs.yaml (source de vérité machine du harnais, C91). L'identifiant OBJ-<n> est alloué automatiquement par le harnais (max+1, jamais réutilisé).
+parameters:
+  type: object
+  properties:
+    title:
+      type: string
+      description: Intitulé court de l'objectif.
+    given:
+      type: string
+      description: Contexte / précondition (Given).
+    when:
+      type: string
+      description: Déclencheur / action (When).
+    then:
+      type: string
+      description: Résultat mesurable attendu (Then).
+    covers:
+      type: array
+      items:
+        type: string
+      description: IDs OBJ-x couverts par cet objectif (optionnel).
+  required:
+    - title
+    - given
+    - when
+    - then

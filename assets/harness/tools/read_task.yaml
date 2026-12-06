@@ -1,0 +1,10 @@
+name: read_task
+description: Lit une tâche atomique du backlog (backlog.yaml) depuis le blackboard du harnais — entrée {id, title, description, oracle, status, depends_on, covers, notes, history, review}.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Identifiant de la tâche (ex. T-1).
+  required:
+    - task_id

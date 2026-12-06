@@ -20,21 +20,19 @@ pub const HARNESS_ROLES: [&str; 10] = [
 ];
 
 /// Templates du blackboard. API volontaire pour tests (étape 41).
+/// C91 : `spec` (specs.md) retiré — `specs.yaml` seul.
 #[allow(dead_code)]
-pub const BLACKBOARD_TEMPLATES: [&str; 8] = [
+pub const BLACKBOARD_TEMPLATES: [&str; 5] = [
     "architecture",
     "audit",
     "exploration",
     "fix",
-    "plan",
     "review",
-    "spec",
-    "test_report",
 ];
 
 macro_rules! harness_asset {
     ($name:ident, $path:literal) => {
-        pub const $name: &str = include_str!(concat!("../assets/harness/", $path));
+        pub const $name: &str = include_str!(concat!("../../assets/harness/", $path));
     };
 }
 
@@ -67,10 +65,7 @@ harness_asset!(BLACKBOARD_ARCHITECTURE, "blackboard/architecture.md");
 harness_asset!(BLACKBOARD_AUDIT, "blackboard/audit.md");
 harness_asset!(BLACKBOARD_EXPLORATION, "blackboard/exploration.md");
 harness_asset!(BLACKBOARD_FIX, "blackboard/fix.md");
-harness_asset!(BLACKBOARD_PLAN, "blackboard/plan.md");
 harness_asset!(BLACKBOARD_REVIEW, "blackboard/review.md");
-harness_asset!(BLACKBOARD_SPEC, "blackboard/specs.md");
-harness_asset!(BLACKBOARD_TEST_REPORT, "blackboard/test_report.md");
 
 /// Carte d'agent embarquée pour un rôle donné, si reconnu.
 pub fn agent_card(role: &str) -> Option<&'static str> {
@@ -113,36 +108,35 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
         "audit" => Some(BLACKBOARD_AUDIT),
         "exploration" => Some(BLACKBOARD_EXPLORATION),
         "fix" => Some(BLACKBOARD_FIX),
-        "plan" => Some(BLACKBOARD_PLAN),
         "review" => Some(BLACKBOARD_REVIEW),
-        "spec" => Some(BLACKBOARD_SPEC),
-        "test_report" => Some(BLACKBOARD_TEST_REPORT),
         _ => None,
     }
 }
 
-/// Noms des 40 outils natifs du harnais (39 + C81 : `ask_backlogger`,
-/// `finish_backlog`, `read_specs_yaml`, `write_specs_yaml` — ces 3 derniers
-/// schémas sont des stubs minimaux complétés en C84/C85).
+/// Noms des outils natifs du harnais (42 - 2 retirés : `read_test_report`/
+/// `write_test_report`, le rapport du tester reste conversationnel ; `read_plan`
+/// supprimé, inutilisé).
 /// API volontaire pour tests (étape 41).
 #[allow(dead_code)]
-pub const HARNESS_TOOLS: [&str; 42] = [
+pub const HARNESS_TOOLS: [&str; 39] = [
     "read_spec",
+    "read_specs",
+    "add_spec",
+    "update_spec",
+    "remove_spec",
     "read_audit",
-    "read_plan",
     "read_review",
     "read_exploration",
-    "read_test_report",
     "read_fix",
     "read_architecture",
     "read_tasks",
-    "read_specs_yaml",
-    "edit_specs",
+    "read_task",
+    "add_task",
+    "update_task",
+    "remove_task",
     "write_audit",
-    "write_plan",
     "write_review",
     "write_exploration",
-    "write_test_report",
     "write_fix",
     "write_architecture",
     "ask_explorer",
@@ -151,16 +145,12 @@ pub const HARNESS_TOOLS: [&str; 42] = [
     "ask_fixer",
     "dispatch_dev",
     "finish_audit",
-    "finish_plan",
     "finish_execution",
     "finish_review",
     "report_task",
     "escalate_user",
     "request_info",
     "finish_architecture",
-    "append_task",
-    "set_task_status",
-    "review_task",
     "run_read",
     "run_write",
     "run_oracle",
@@ -168,26 +158,24 @@ pub const HARNESS_TOOLS: [&str; 42] = [
     "web_search",
     "read_activity",
     "finish_backlog",
-    "write_specs_yaml",
 ];
 
 // --- Schémas YAML des outils natifs du harnais ---
 harness_asset!(TOOL_READ_ARCHITECTURE, "tools/read_architecture.yaml");
 harness_asset!(TOOL_READ_TASKS, "tools/read_tasks.yaml");
 harness_asset!(TOOL_READ_SPEC, "tools/read_spec.yaml");
+harness_asset!(TOOL_READ_SPECS, "tools/read_specs.yaml");
+harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.yaml");
+harness_asset!(TOOL_UPDATE_SPEC, "tools/update_spec.yaml");
+harness_asset!(TOOL_REMOVE_SPEC, "tools/remove_spec.yaml");
 harness_asset!(TOOL_READ_AUDIT, "tools/read_audit.yaml");
-harness_asset!(TOOL_READ_PLAN, "tools/read_plan.yaml");
 harness_asset!(TOOL_READ_REVIEW, "tools/read_review.yaml");
 harness_asset!(TOOL_READ_EXPLORATION, "tools/read_exploration.yaml");
-harness_asset!(TOOL_READ_TEST_REPORT, "tools/read_test_report.yaml");
 harness_asset!(TOOL_READ_FIX, "tools/read_fix.yaml");
 harness_asset!(TOOL_WRITE_ARCHITECTURE, "tools/write_architecture.yaml");
-harness_asset!(TOOL_EDIT_SPECS, "tools/edit_specs.yaml");
 harness_asset!(TOOL_WRITE_AUDIT, "tools/write_audit.yaml");
-harness_asset!(TOOL_WRITE_PLAN, "tools/write_plan.yaml");
 harness_asset!(TOOL_WRITE_REVIEW, "tools/write_review.yaml");
 harness_asset!(TOOL_WRITE_EXPLORATION, "tools/write_exploration.yaml");
-harness_asset!(TOOL_WRITE_TEST_REPORT, "tools/write_test_report.yaml");
 harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.yaml");
 harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_explorer.yaml");
 harness_asset!(TOOL_ASK_BACKLOGGER, "tools/ask_backlogger.yaml");
@@ -195,16 +183,16 @@ harness_asset!(TOOL_ASK_TESTER, "tools/ask_tester.yaml");
 harness_asset!(TOOL_ASK_FIXER, "tools/ask_fixer.yaml");
 harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_dev.yaml");
 harness_asset!(TOOL_FINISH_AUDIT, "tools/finish_audit.yaml");
-harness_asset!(TOOL_FINISH_PLAN, "tools/finish_plan.yaml");
 harness_asset!(TOOL_FINISH_EXECUTION, "tools/finish_execution.yaml");
 harness_asset!(TOOL_FINISH_REVIEW, "tools/finish_review.yaml");
 harness_asset!(TOOL_REPORT_TASK, "tools/report_task.yaml");
 harness_asset!(TOOL_ESCALATE_USER, "tools/escalate_user.yaml");
 harness_asset!(TOOL_REQUEST_INFO, "tools/request_info.yaml");
 harness_asset!(TOOL_FINISH_ARCHITECTURE, "tools/finish_architecture.yaml");
-harness_asset!(TOOL_APPEND_TASK, "tools/append_task.yaml");
-harness_asset!(TOOL_SET_TASK_STATUS, "tools/set_task_status.yaml");
-harness_asset!(TOOL_REVIEW_TASK, "tools/review_task.yaml");
+harness_asset!(TOOL_READ_TASK, "tools/read_task.yaml");
+harness_asset!(TOOL_ADD_TASK, "tools/add_task.yaml");
+harness_asset!(TOOL_UPDATE_TASK, "tools/update_task.yaml");
+harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
@@ -212,27 +200,28 @@ harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.yaml");
 harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
 harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
 harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
-harness_asset!(TOOL_READ_SPECS_YAML, "tools/read_specs_yaml.yaml");
-harness_asset!(TOOL_WRITE_SPECS_YAML, "tools/write_specs_yaml.yaml");
 
 /// Schéma YAML embarqué d'un outil natif du harnais, si reconnu.
 pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
     match name {
         "read_spec" => Some(TOOL_READ_SPEC),
+        "read_specs" => Some(TOOL_READ_SPECS),
+        "add_spec" => Some(TOOL_ADD_SPEC),
+        "update_spec" => Some(TOOL_UPDATE_SPEC),
+        "remove_spec" => Some(TOOL_REMOVE_SPEC),
         "read_audit" => Some(TOOL_READ_AUDIT),
-        "read_plan" => Some(TOOL_READ_PLAN),
         "read_review" => Some(TOOL_READ_REVIEW),
         "read_exploration" => Some(TOOL_READ_EXPLORATION),
-        "read_test_report" => Some(TOOL_READ_TEST_REPORT),
         "read_fix" => Some(TOOL_READ_FIX),
         "read_architecture" => Some(TOOL_READ_ARCHITECTURE),
         "read_tasks" => Some(TOOL_READ_TASKS),
-        "edit_specs" => Some(TOOL_EDIT_SPECS),
+        "read_task" => Some(TOOL_READ_TASK),
+        "add_task" => Some(TOOL_ADD_TASK),
+        "update_task" => Some(TOOL_UPDATE_TASK),
+        "remove_task" => Some(TOOL_REMOVE_TASK),
         "write_audit" => Some(TOOL_WRITE_AUDIT),
-        "write_plan" => Some(TOOL_WRITE_PLAN),
         "write_review" => Some(TOOL_WRITE_REVIEW),
         "write_exploration" => Some(TOOL_WRITE_EXPLORATION),
-        "write_test_report" => Some(TOOL_WRITE_TEST_REPORT),
         "write_fix" => Some(TOOL_WRITE_FIX),
         "write_architecture" => Some(TOOL_WRITE_ARCHITECTURE),
         "ask_explorer" => Some(TOOL_ASK_EXPLORER),
@@ -241,16 +230,12 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "ask_fixer" => Some(TOOL_ASK_FIXER),
         "dispatch_dev" => Some(TOOL_DISPATCH_DEV),
         "finish_audit" => Some(TOOL_FINISH_AUDIT),
-        "finish_plan" => Some(TOOL_FINISH_PLAN),
         "finish_execution" => Some(TOOL_FINISH_EXECUTION),
         "finish_review" => Some(TOOL_FINISH_REVIEW),
         "report_task" => Some(TOOL_REPORT_TASK),
         "escalate_user" => Some(TOOL_ESCALATE_USER),
         "request_info" => Some(TOOL_REQUEST_INFO),
         "finish_architecture" => Some(TOOL_FINISH_ARCHITECTURE),
-        "append_task" => Some(TOOL_APPEND_TASK),
-        "set_task_status" => Some(TOOL_SET_TASK_STATUS),
-        "review_task" => Some(TOOL_REVIEW_TASK),
         "run_read" => Some(TOOL_RUN_READ),
         "run_write" => Some(TOOL_RUN_WRITE),
         "run_oracle" => Some(TOOL_RUN_ORACLE),
@@ -258,42 +243,44 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "web_search" => Some(TOOL_WEB_SEARCH),
         "read_activity" => Some(TOOL_READ_ACTIVITY),
         "finish_backlog" => Some(TOOL_FINISH_BACKLOG),
-        "read_specs_yaml" => Some(TOOL_READ_SPECS_YAML),
-        "write_specs_yaml" => Some(TOOL_WRITE_SPECS_YAML),
         _ => None,
     }
 }
 
 // --- Matrice ISP : plafond d'outils natifs du harnais par rôle (spec §5) ---
 //
-// Tableau rôle → outils natifs du harnais (matrice ISP finale C75) :
+// Tableau rôle → outils natifs du harnais (matrice ISP refondue) :
 //
 // | Rôle       | Outils natifs autorisés                                                            |
 // |------------|------------------------------------------------------------------------------------|
-// | specifier  | read_spec, edit_specs, read_audit, read_review, read_architecture, read_tasks, escalate_user (C75 : SANS request_info) |
-// | auditor    | read_spec, read_audit, write_audit, read_exploration, ask_explorer, finish_audit, run_read, run_oracle (C75 : SANS read_architecture ; SANS run_write) |
-// | explorer   | read_architecture, request_info, escalate_user, run_read, run_oracle, web_search, write_exploration |
-// | planner    | read_spec, read_specs_yaml, read_exploration, read_architecture, write_architecture, ask_explorer, ask_backlogger, finish_architecture, finish_backlog (C82 : planner architecte de fait, SANS read_plan/finish_plan/read_review) |
-// | backlogger | read_spec, read_specs_yaml, read_architecture, read_tasks, append_task, run_read, finish_backlog (C81) |
-// | lead       | read_spec, read_plan, read_exploration, read_fix, read_architecture, read_tasks, dispatch_dev, ask_explorer, ask_fixer, escalate_user, finish_execution, set_task_status, review_task, read_activity |
-// | dev        | read_architecture, run_read, run_write, run_oracle, report_task (C57e2 : SANS read_tasks ; C75 : SANS set_task_status/review_task) |
-// | fixer      | read_plan, read_exploration, read_architecture, write_fix (C57e2 : SANS read_tasks ; C75 : SANS read_spec/read_audit/request_info) |
-// | reviewer   | read_spec, read_audit, read_plan, read_review, read_architecture, write_review, read_test_report, ask_tester, finish_review, read_activity, get_git_diff |
-// | tester     | read_architecture, escalate_user (C75 : SANS request_info) |
+// | specifier  | add_spec, update_spec, remove_spec, read_spec, read_specs, read_audit, read_review, read_architecture, read_tasks (REPL direct avec l'utilisateur, SANS escalate_user ; C91 : CRUD specs.yaml, specifier seul en écriture) |
+// | auditor    | read_spec, read_specs, read_audit, write_audit, read_exploration, ask_explorer, finish_audit, run_read, run_oracle (SANS read_architecture ; SANS run_write ; C91 : lecture specs.yaml) |
+// | explorer   | read_architecture, run_read, web_search, write_exploration (SANS escalate_user, request_info, run_oracle) |
+// | planner    | read_spec, read_specs, read_exploration, read_architecture, write_architecture, ask_explorer, ask_backlogger, finish_architecture, run_read (C82 : planner architecte de fait, SANS read_review ; SANS finish_backlog) |
+// | backlogger | read_spec, read_specs, read_architecture, read_tasks, read_task, add_task, update_task, remove_task, run_read, finish_backlog (CRUD tâches complet ; finish_backlog backlogger seul) |
+// | lead       | read_spec, read_specs, read_exploration, read_fix, read_architecture, read_tasks, read_task, dispatch_dev, ask_explorer, ask_fixer, escalate_user, finish_execution, update_task, remove_task, read_activity (C92 : CRUD tâches) |
+// | dev        | read_architecture, run_read, run_write, run_oracle, report_task (SANS read_tasks ; SANS update_task/remove_task) |
+// | fixer      | read_exploration, read_architecture, request_info, run_read, run_oracle, get_git_diff, write_fix (SANS read_tasks ; SANS read_spec/read_audit/ask_explorer ; passe par request_info au lead) |
+// | reviewer   | read_spec, read_specs, read_audit, read_review, read_architecture, write_review, ask_tester, finish_review, read_activity, run_read, get_git_diff (C91 : read_specs) |
+// | tester     | read_architecture, run_read, run_write, run_oracle, escalate_user (SANS request_info) |
 //
-// Règles ISP (matrice finale C75) :
-// - `request_info` : dialogue libre REPL avec l'utilisateur réservé à explorer
-//   (specifier/tester/fixer/reviewer/backlogger n'en ont pas) ;
+// Règles ISP (matrice refondue) :
+// - `request_info` : fixer seul (le fixer passe par le lead, qui a accès à
+//   l'explorateur, au blackboard et à l'utilisateur) ;
+// - `escalate_user` : lead + tester seuls ;
+// - `run_oracle` : dev, auditor, tester, fixer ;
+// - `run_write` : dev + tester ;
+// - `get_git_diff` : reviewer + fixer ;
+// - `finish_backlog` : backlogger seul ;
+// - CRUD tâches : backlogger (add/update/remove/read_task/read_tasks) + lead
+//   (read_task/read_tasks/update_task/remove_task) ;
 // - `read_review` : specifier + reviewer (PAS planner) ;
-// - `read_spec`/`read_audit` : PAS fixer (le lead fournit le contexte) ;
-// - `read_architecture` : tous les rôles SAUF auditor (C75) ;
-// - `run_read` / `run_oracle` (C78) : dev, auditor, explorer, backlogger ; `run_write` : dev seul (SANS auditor, SANS explorer) ;
-// - `set_task_status`/`review_task` : lead seul (C75 — le lead valide, pas le dev) ;
+// - `read_spec`/`read_audit` : PAS fixer (le lead fournit le contexte via request_info) ;
+// - `read_architecture` : tous les rôles SAUF auditor ;
 // - `read_exploration` : pilotes uniquement (auditor, planner, lead, fixer) ;
-// - `read_test_report` : reviewer seul ;
 // - `read_fix`/`write_fix` : fixer (écriture) + lead (lecture seule) ;
 // - `write_architecture` : planner seul (C82 — le planner est architecte de fait) ;
-// - `read_tasks` : specifier + lead + backlogger (C57b/C57e2/C81) — dev/fixer fail-closed ;
+// - `read_tasks` : specifier + lead + backlogger — dev/fixer fail-closed ;
 // - outils de délégation (`ask_*`, `dispatch_dev`) : jamais exposés aux sous-agents
 //   non-pilotes (explorer, dev, tester, backlogger, fixer n'en ont aucun) ;
 // - rôle inconnu => liste vide (fail-closed).
@@ -305,15 +292,18 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
     match role {
         "specifier" => &[
             "read_spec",
-            "edit_specs",
+            "read_specs",
+            "add_spec",
+            "update_spec",
+            "remove_spec",
             "read_audit",
             "read_review",
             "read_architecture",
             "read_tasks",
-            "escalate_user",
         ],
         "auditor" => &[
             "read_spec",
+            "read_specs",
             "read_audit",
             "write_audit",
             "read_exploration",
@@ -324,73 +314,83 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
         ],
         "explorer" => &[
             "read_architecture",
-            "request_info",
-            "escalate_user",
             "run_read",
-            "run_oracle",
             "web_search",
             "write_exploration",
         ],
         "planner" => &[
             "read_spec",
-            "read_specs_yaml",
+            "read_specs",
             "read_exploration",
             "read_architecture",
             "write_architecture",
             "ask_explorer",
             "ask_backlogger",
             "finish_architecture",
-            "finish_backlog",
+            "run_read",
         ],
         "backlogger" => &[
             "read_spec",
-            "read_specs_yaml",
+            "read_specs",
             "read_architecture",
             "read_tasks",
-            "append_task",
+            "read_task",
+            "add_task",
+            "update_task",
+            "remove_task",
             "run_read",
             "finish_backlog",
         ],
         "lead" => &[
             "read_spec",
-            "read_plan",
+            "read_specs",
             "read_exploration",
             "read_fix",
             "read_architecture",
             "read_tasks",
+            "read_task",
             "dispatch_dev",
             "ask_explorer",
             "ask_fixer",
             "escalate_user",
             "finish_execution",
-            "set_task_status",
-            "review_task",
+            "update_task",
+            "remove_task",
             "read_activity",
         ],
         "dev" => &["read_architecture", "run_read", "run_write", "run_oracle", "report_task"],
         "fixer" => &[
-            "read_plan",
             "read_exploration",
             "read_architecture",
+            "request_info",
+            "run_read",
+            "run_oracle",
+            "get_git_diff",
             "write_fix",
         ],
         "reviewer" => &[
             "read_spec",
+            "read_specs",
             "read_audit",
-            "read_plan",
             "read_review",
             "read_architecture",
             "write_review",
-            "read_test_report",
             "ask_tester",
             "finish_review",
             "read_activity",
+            "run_read",
             // C64 : read-only, confiné au dépôt (rejette `..`/absolu), base
             // `base_branch` en Phase 5 (Q6) — le reviewer fonde son verdict sur
             // le diff réel.
             "get_git_diff",
         ],
-        "tester" => &["read_architecture", "escalate_user"],
+        "tester" => &[
+            "read_architecture",
+            "run_read",
+            "run_write",
+            "run_oracle",
+            "escalate_user",
+        ],
         _ => &[],
     }
 }
@@ -453,10 +453,7 @@ mod tests {
             BLACKBOARD_AUDIT,
             BLACKBOARD_EXPLORATION,
             BLACKBOARD_FIX,
-            BLACKBOARD_PLAN,
             BLACKBOARD_REVIEW,
-            BLACKBOARD_SPEC,
-            BLACKBOARD_TEST_REPORT,
         ] {
             assert!(!tpl.is_empty());
         }
@@ -491,8 +488,8 @@ mod tests {
     }
 
     #[test]
-    fn harness_tools_accessor_covers_all_42_tools() {
-        assert_eq!(HARNESS_TOOLS.len(), 42);
+    fn harness_tools_accessor_covers_all_39_tools() {
+        assert_eq!(HARNESS_TOOLS.len(), 39);
         for name in HARNESS_TOOLS {
             assert!(harness_tool_schema(name).is_some_and(|s| !s.is_empty()));
         }
@@ -505,18 +502,21 @@ mod tests {
             harness_role_tool_cap("specifier"),
             &[
                 "read_spec",
-                "edit_specs",
+                "read_specs",
+                "add_spec",
+                "update_spec",
+                "remove_spec",
                 "read_audit",
                 "read_review",
                 "read_architecture",
-                "read_tasks",
-                "escalate_user"
+                "read_tasks"
             ]
         );
         assert_eq!(
             harness_role_tool_cap("auditor"),
             &[
                 "read_spec",
+                "read_specs",
                 "read_audit",
                 "write_audit",
                 "read_exploration",
@@ -530,27 +530,31 @@ mod tests {
             harness_role_tool_cap("lead"),
             &[
                 "read_spec",
-                "read_plan",
+                "read_specs",
                 "read_exploration",
                 "read_fix",
                 "read_architecture",
                 "read_tasks",
+                "read_task",
                 "dispatch_dev",
                 "ask_explorer",
                 "ask_fixer",
                 "escalate_user",
                 "finish_execution",
-                "set_task_status",
-                "review_task",
+                "update_task",
+                "remove_task",
                 "read_activity"
             ]
         );
         assert_eq!(
             harness_role_tool_cap("fixer"),
             &[
-                "read_plan",
                 "read_exploration",
                 "read_architecture",
+                "request_info",
+                "run_read",
+                "run_oracle",
+                "get_git_diff",
                 "write_fix"
             ]
         );
@@ -568,7 +572,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exploration_test_report_fix() {
+    fn isp_matrix_exploration_fix() {
         // read_exploration : pilotes uniquement (auditor, planner, lead, fixer — PAS backlogger).
         for role in ["auditor", "planner", "lead", "fixer"] {
             assert!(
@@ -577,11 +581,6 @@ mod tests {
             );
         }
         assert!(!harness_role_tool_cap("backlogger").contains(&"read_exploration"));
-        // read_test_report : reviewer seul.
-        for role in HARNESS_ROLES {
-            let has = harness_role_tool_cap(role).contains(&"read_test_report");
-            assert_eq!(has, role == "reviewer", "read_test_report pour {role}");
-        }
         // read_fix/write_fix : fixer (+ lead en lecture seule).
         assert!(harness_role_tool_cap("fixer").contains(&"read_fix") == false);
         assert!(harness_role_tool_cap("fixer").contains(&"write_fix"));
@@ -593,9 +592,9 @@ mod tests {
                 assert!(!harness_role_tool_cap(role).contains(&"write_fix"), "write_fix pour {role}");
             }
         }
-        // Plafond fixer : jamais read_test_report, jamais délégation.
+        // Plafond fixer : aucune délégation ask_* ; request_info exposé.
         let cap = harness_role_tool_cap("fixer");
-        assert!(!cap.contains(&"read_test_report"));
+        assert!(cap.contains(&"request_info"), "request_info doit être exposé au fixer");
         for t in ["ask_explorer", "ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
             assert!(!cap.contains(&t), "délégation {t} exposée au fixer");
         }
@@ -622,7 +621,7 @@ mod tests {
     fn filter_tools_drops_out_of_cap_tools() {
         let kept = filter_tools_for_role(
             "dev",
-            &["run_read", "run_write", "run_oracle", "edit_specs", "fs_write", "report_task"],
+            &["run_read", "run_write", "run_oracle", "add_spec", "fs_write", "report_task"],
         );
         assert_eq!(kept, vec!["run_read", "run_write", "run_oracle", "report_task"]);
     }
@@ -644,50 +643,47 @@ mod tests {
     /// Matrice ISP exhaustive : pour chaque outil de HARNESS_TOOLS, vérifier
     /// exactement quels rôles y ont accès (et que les interdits sont absents).
     #[test]
-    fn isp_matrix_exhaustive_10_roles_x_42_tools() {
+    fn isp_matrix_exhaustive_10_roles_x_39_tools() {
         // Accès attendu outil par outil (rôles autorisés), conforme spec §5.
         let expected: &[(&str, &[&str])] = &[
             ("read_spec", &["specifier", "auditor", "planner", "backlogger", "lead", "reviewer"]),
-            ("read_specs_yaml", &["planner", "backlogger"]),
+            ("read_specs", &["specifier", "auditor", "planner", "backlogger", "lead", "reviewer"]),
+            ("add_spec", &["specifier"]),
+            ("update_spec", &["specifier"]),
+            ("remove_spec", &["specifier"]),
             ("read_audit", &["specifier", "auditor", "reviewer"]),
-            ("read_plan", &["lead", "fixer", "reviewer"]),
             ("read_review", &["specifier", "reviewer"]),
             ("read_exploration", &["auditor", "planner", "lead", "fixer"]),
-            ("read_test_report", &["reviewer"]),
             ("read_fix", &["lead"]),
             ("read_architecture", &["specifier", "explorer", "planner", "backlogger", "lead", "dev", "fixer", "reviewer", "tester"]),
             ("read_tasks", &["specifier", "backlogger", "lead"]),
-            ("edit_specs", &["specifier"]),
+            ("read_task", &["backlogger", "lead"]),
+            ("add_task", &["backlogger"]),
+            ("update_task", &["backlogger", "lead"]),
+            ("remove_task", &["backlogger", "lead"]),
             ("write_audit", &["auditor"]),
-            ("write_plan", &[]),
             ("write_review", &["reviewer"]),
             ("write_exploration", &["explorer"]),
-            ("write_test_report", &[]),
             ("write_fix", &["fixer"]),
             ("write_architecture", &["planner"]),
-            ("write_specs_yaml", &[]),
             ("ask_explorer", &["auditor", "planner", "lead"]),
             ("ask_backlogger", &["planner"]),
             ("ask_tester", &["reviewer"]),
             ("ask_fixer", &["lead"]),
             ("dispatch_dev", &["lead"]),
             ("finish_audit", &["auditor"]),
-            ("finish_plan", &[]),
             ("finish_execution", &["lead"]),
             ("finish_review", &["reviewer"]),
             ("report_task", &["dev"]),
             ("finish_architecture", &["planner"]),
-            ("finish_backlog", &["planner", "backlogger"]),
-            ("append_task", &["backlogger"]),
-            ("set_task_status", &["lead"]),
-            ("review_task", &["lead"]),
-            ("escalate_user", &["specifier", "explorer", "lead", "tester"]),
-            ("request_info", &["explorer"]),
-            ("run_read", &["dev", "auditor", "explorer", "backlogger"]),
-            ("run_write", &["dev"]),
-            ("run_oracle", &["dev", "auditor", "explorer"]),
-            // C64 : get_git_diff = reviewer seul (read-only, base base_branch en Phase 5).
-            ("get_git_diff", &["reviewer"]),
+            ("finish_backlog", &["backlogger"]),
+            ("escalate_user", &["lead", "tester"]),
+            ("request_info", &["fixer"]),
+            ("run_read", &["dev", "auditor", "explorer", "planner", "backlogger", "fixer", "reviewer", "tester"]),
+            ("run_write", &["dev", "tester"]),
+            ("run_oracle", &["dev", "auditor", "tester", "fixer"]),
+            // get_git_diff = reviewer + fixer (read-only, base base_branch en Phase 5).
+            ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
             ("read_activity", &["lead", "reviewer"]),
         ];
@@ -723,16 +719,20 @@ mod tests {
         // Cas particuliers spec §5 : backlogger sans read_exploration, specifier aveugle,
         // planner/lead sans read_audit, délégation jamais aux sous-agents non-pilotes.
         assert!(!harness_role_tool_cap("backlogger").contains(&"read_exploration"));
-        for tool in ["read_exploration", "read_test_report", "read_fix", "write_fix"] {
+        for tool in ["read_exploration", "read_fix", "write_fix"] {
             assert!(!harness_role_tool_cap("specifier").contains(&tool), "specifier aveugle violé : {tool}");
         }
         for role in ["planner", "lead"] {
             assert!(!harness_role_tool_cap(role).contains(&"read_audit"), "read_audit pour {role}");
         }
-        for role in ["explorer", "dev", "tester", "specifier", "backlogger", "fixer"] {
+        for role in ["explorer", "dev", "tester", "specifier", "backlogger"] {
             for t in ["ask_explorer", "ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
                 assert!(!harness_role_tool_cap(role).contains(&t), "délégation {t} exposée à {role}");
             }
+        }
+        // Le fixer a ask_explorer seul, aucune autre délégation.
+        for t in ["ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
+            assert!(!harness_role_tool_cap("fixer").contains(&t), "délégation {t} exposée au fixer");
         }
         // C57b/C57e2/C81 : read_tasks = specifier + backlogger + lead uniquement (dev/fixer fail-closed).
         for role in HARNESS_ROLES {
@@ -742,21 +742,32 @@ mod tests {
         // C57e2 : dev et fixer n'ont explicitement PAS read_tasks.
         assert!(!harness_role_tool_cap("dev").contains(&"read_tasks"));
         assert!(!harness_role_tool_cap("fixer").contains(&"read_tasks"));
-        // C57c/C81 : append_task = backlogger seul ; finish_architecture = planner seul ;
-        // C75 : set_task_status / review_task = lead seul.
+        // C91 : écriture specs.yaml réservée au specifier (fail-closed ailleurs).
+        for tool in ["add_spec", "update_spec", "remove_spec"] {
+            for role in HARNESS_ROLES {
+                let has = harness_role_tool_cap(role).contains(&tool);
+                assert_eq!(has, role == "specifier", "{tool} pour {role}");
+            }
+        }
+        // add_task = backlogger seul ; finish_architecture = planner seul ;
+        // finish_backlog = backlogger seul.
         for role in HARNESS_ROLES {
-            let has = harness_role_tool_cap(role).contains(&"append_task");
-            assert_eq!(has, role == "backlogger", "append_task pour {role}");
+            let has = harness_role_tool_cap(role).contains(&"add_task");
+            assert_eq!(has, role == "backlogger", "add_task pour {role}");
+        }
+        for role in HARNESS_ROLES {
+            let has = harness_role_tool_cap(role).contains(&"finish_backlog");
+            assert_eq!(has, role == "backlogger", "finish_backlog pour {role}");
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"finish_architecture");
             assert_eq!(has, role == "planner", "finish_architecture pour {role}");
         }
-        // C75 : set_task_status / review_task = lead seul (le lead valide, pas le dev).
-        for tool in ["set_task_status", "review_task"] {
+        // update_task / remove_task = backlogger + lead (le lead valide, pas le dev).
+        for tool in ["update_task", "remove_task"] {
             for role in HARNESS_ROLES {
                 let has = harness_role_tool_cap(role).contains(&tool);
-                assert_eq!(has, role == "lead", "{tool} pour {role}");
+                assert_eq!(has, role == "backlogger" || role == "lead", "{tool} pour {role}");
             }
         }
         // C58 : read_activity = lead + reviewer uniquement.

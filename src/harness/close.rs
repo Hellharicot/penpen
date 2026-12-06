@@ -15,7 +15,7 @@
 //! Aucune fonction de ce module ne fait d'appel LLM.
 
 use crate::harness::{timestamp, PENPEN_BRANCH};
-use crate::harness_state::{
+use crate::harness::state::{
     read_state_file, simple_state, update_state_typed, Verdict, BLACKBOARD_FILES,
 };
 
@@ -80,7 +80,7 @@ pub enum CloseOutcome {
 /// `base_branch` est lu depuis `state.yaml` (clé `specs.base_branch`,
 /// fallback sur la branche courante enregistrée). Ne fait aucun appel LLM.
 pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcome> {
-    let fm = read_state_file(dir, "specs.md")?;
+    let fm = read_state_file(dir, "specs.yaml")?;
     let base_branch = fm
         .iter()
         .find(|(k, _)| k == "base_branch")
@@ -91,9 +91,9 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
     match action {
         CloseAction::BackToSpecs => {
             // Q9 : CHANGES_REQUESTED -> retour à :specs (Phase 1), review.md conservé.
-            update_state_typed(dir, "specs.md", &[("status", "DRAFT")])?;
+            update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
             update_state_typed(dir, "audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
-            update_state_typed(dir, "plan.md", &[("status", "DRAFT")])?;
+            update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
             Ok(CloseOutcome::BackToPhase1)
         }
         CloseAction::MergeAndClose => {
@@ -145,8 +145,8 @@ pub fn delete_penpen_branch(base_branch: &str) -> Result<()> {
 pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
     let dest = dir.join("archive").join(ts);
     create_dir_all(&dest).with_context(|| format!("Unable to create `{}`", dest.display()))?;
-    if !dir.join("specs.md").exists() {
-        bail!("Fichier blackboard `specs.md` manquant dans `{}` : archivage impossible", dir.display());
+    if !dir.join("specs.yaml").exists() {
+        bail!("Fichier blackboard `specs.yaml` manquant dans `{}` : archivage impossible", dir.display());
     }
     for name in BLACKBOARD_FILES {
         let src = dir.join(name);
@@ -156,21 +156,21 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
         }
     }
     // C57b : backlog.yaml est archivé avec le blackboard.
-    let backlog_src = dir.join(crate::harness_backlog::BACKLOG_FILE);
+    let backlog_src = dir.join(crate::harness::backlog::BACKLOG_FILE);
     if backlog_src.exists() {
-        std::fs::rename(&backlog_src, dest.join(crate::harness_backlog::BACKLOG_FILE))
+        std::fs::rename(&backlog_src, dest.join(crate::harness::backlog::BACKLOG_FILE))
             .with_context(|| "Unable to move `backlog.yaml` to archive".to_string())?;
     }
     // state.yaml est archivé avec le blackboard.
-    let state_src = crate::harness_state::state_path(dir);
+    let state_src = crate::harness::state::state_path(dir);
     if state_src.exists() {
         std::fs::rename(&state_src, dest.join("state.yaml"))
             .with_context(|| "Unable to move `state.yaml` to archive".to_string())?;
     }
     // C58 : activity.csv est archivé avec le blackboard.
-    let activity_src = dir.join(crate::harness_activity::ACTIVITY_FILE);
+    let activity_src = dir.join(crate::harness::activity::ACTIVITY_FILE);
     if activity_src.exists() {
-        std::fs::rename(&activity_src, dest.join(crate::harness_activity::ACTIVITY_FILE))
+        std::fs::rename(&activity_src, dest.join(crate::harness::activity::ACTIVITY_FILE))
             .with_context(|| "Unable to move `activity.csv` to archive".to_string())?;
     }
     Ok(dest)
@@ -180,8 +180,8 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
 /// fichiers actifs (critère étape 38).
 pub fn blackboard_root_is_empty(dir: &Path) -> bool {
     BLACKBOARD_FILES.iter().all(|n| !dir.join(n).exists())
-        && !dir.join(crate::harness_backlog::BACKLOG_FILE).exists()
-        && !dir.join(crate::harness_activity::ACTIVITY_FILE).exists()
+        && !dir.join(crate::harness::backlog::BACKLOG_FILE).exists()
+        && !dir.join(crate::harness::activity::ACTIVITY_FILE).exists()
 }
 
 /// Verdict courant de `review` dans `state.yaml` (dossier `dir`).
@@ -199,7 +199,7 @@ fn git(args: &[&str]) -> Result<(bool, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness_state::write_blackboard_file;
+    use crate::harness::state::write_blackboard_file;
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -217,12 +217,11 @@ mod tests {
     }
 
     fn init_bb(dir: &Path, base_branch: &str) {
-        write_blackboard_file(dir, "specs.md", &format!("status: LOCKED\nbase_branch: {base_branch}"), "# Spec\n").unwrap();
+        write_blackboard_file(dir, "specs.yaml", &format!("status: LOCKED\nbase_branch: {base_branch}"), "objectives: []\n").unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
-        write_blackboard_file(dir, "plan.md", "status: APPROVED", "- [x] T-1 : a\n").unwrap();
+        write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
         write_blackboard_file(dir, "exploration.md", "status: DRAFT", "# Exploration\n").unwrap();
-        write_blackboard_file(dir, "test_report.md", "status: DRAFT", "# Rapport\n").unwrap();
         write_blackboard_file(dir, "fix.md", "status: DRAFT", "# Correctif\n").unwrap();
     }
 
@@ -295,13 +294,13 @@ mod tests {
         update_state_typed(&dir, "review.md", &[("verdict", "CHANGES_REQUESTED")]).unwrap();
         let out = apply_close_action(&dir, CloseAction::BackToSpecs).unwrap();
         assert_eq!(out, CloseOutcome::BackToPhase1);
-        let specs = read_state_file(&dir, "specs.md").unwrap();
+        let specs = read_state_file(&dir, "specs.yaml").unwrap();
         let audit = read_state_file(&dir, "audit.md").unwrap();
-        let plan = read_state_file(&dir, "plan.md").unwrap();
+        let backlog = read_state_file(&dir, "backlog.yaml").unwrap();
         let review = read_state_file(&dir, "review.md").unwrap();
         assert!(specs.contains(&("status".to_string(), "DRAFT".to_string())));
         assert!(audit.contains(&("verdict".to_string(), "PENDING".to_string())) && audit.contains(&("gate".to_string(), "PENDING".to_string())));
-        assert!(plan.contains(&("status".to_string(), "DRAFT".to_string())));
+        assert!(backlog.contains(&("status".to_string(), "DRAFT".to_string())));
         // review conservé et lisible dans state.yaml.
         assert!(review.contains(&("verdict".to_string(), "CHANGES_REQUESTED".to_string())));
         let _ = fs::remove_dir_all(&dir);
@@ -357,7 +356,7 @@ mod tests {
         match out.unwrap() {
             CloseOutcome::AbandonedAndArchived { archive } => {
                 assert!(archive.starts_with(bb.join("archive")));
-                assert!(archive.join("specs.md").exists());
+                assert!(archive.join("specs.yaml").exists());
             }
             other => panic!("attendu AbandonedAndArchived, reçu {other:?}"),
         }
@@ -374,14 +373,14 @@ mod tests {
         // Correction C1 : seuls les fichiers existants sont archivés.
         let dir = temp_dir("t38");
         init_bb(&dir, "main");
-        fs::remove_file(dir.join("plan.md")).unwrap();
+        fs::remove_file(dir.join("backlog.yaml")).unwrap();
         fs::remove_file(dir.join("review.md")).unwrap();
         let dest = archive_blackboard(&dir, "2024-01-01T00-00-00").unwrap();
         assert_eq!(dest, dir.join("archive").join("2024-01-01T00-00-00"));
-        assert!(dest.join("specs.md").exists());
+        assert!(dest.join("specs.yaml").exists());
         assert!(dest.join("audit.md").exists());
         assert!(dest.join("state.yaml").exists(), "state.yaml archivé avec le blackboard");
-        assert!(!dest.join("plan.md").exists(), "plan.md absent -> non archivé");
+        assert!(!dest.join("backlog.yaml").exists(), "backlog.yaml absent -> non archivé");
         assert!(blackboard_root_is_empty(&dir));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -390,7 +389,7 @@ mod tests {
     fn archive_blackboard_fails_if_specs_missing() {
         let dir = temp_dir("t38b");
         init_bb(&dir, "main");
-        fs::remove_file(dir.join("specs.md")).unwrap();
+        fs::remove_file(dir.join("specs.yaml")).unwrap();
         assert!(archive_blackboard(&dir, "2024-01-01T00-00-00").is_err());
         let _ = fs::remove_dir_all(&dir);
     }

@@ -123,7 +123,7 @@ pub async fn eval_tool_calls(
         // C58 : log `tool_call` (point unique, avant évaluation).
         {
             let pilot = config.read().dev_pilot.clone().unwrap_or_default();
-            crate::harness_activity::log_event(
+            crate::harness::activity::log_event(
                 config,
                 pilot.trim_matches('%'),
                 "tool_call",
@@ -144,8 +144,8 @@ pub async fn eval_tool_calls(
                     .get("command")
                     .and_then(|v| v.as_str())
                     .is_some_and(|cmd| {
-                        crate::harness_oracle::classify_oracle_command(cmd)
-                            == crate::harness_oracle::OracleCommandClass::Write
+                        crate::harness::oracle::classify_oracle_command(cmd)
+                            == crate::harness::oracle::OracleCommandClass::Write
                     }));
         if is_blocking {
             // C23 + C27 : bannière visuelle encadrant chaque intervention
@@ -180,14 +180,14 @@ pub async fn eval_tool_calls(
         // en file et transmise au pilote.
         if call.name == "request_info" || call.name == "escalate_user" {
             let dev_pilot = config.read().dev_pilot.clone();
-            if let Some(p) = crate::harness_routing::caller_pilot() {
+            if let Some(p) = crate::harness::routing::caller_pilot() {
                 if dev_pilot.as_deref() != Some(p.as_str()) {
                     let question = call
                         .arguments
                         .get("question")
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    crate::harness_routing::enqueue_pending_message(&format!(
+                    crate::harness::routing::enqueue_pending_message(&format!(
                         "[request_info de {p}] {question}"
                     ));
                     let result = json!({
@@ -205,11 +205,11 @@ pub async fn eval_tool_calls(
         // doit être dans le plafond du rôle pilote courant ; sinon refusé
         // avec erreur explicite (un sous-agent ne peut pas déclencher `ask_*`
         // ou tout outil hors cap).
-        if crate::harness_assets::HARNESS_TOOLS.contains(&call.name.as_str()) {
+        if crate::harness::assets::HARNESS_TOOLS.contains(&call.name.as_str()) {
             let pilot = config.read().dev_pilot.clone();
             if let Some(pilot) = pilot {
                 let role = pilot.trim_matches('%');
-                if !crate::harness_assets::harness_role_tool_cap(role).contains(&call.name.as_str()) {
+                if !crate::harness::assets::harness_role_tool_cap(role).contains(&call.name.as_str()) {
                     let name = call.name.clone();
                     let result = json!({"error": format!(
                         "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
@@ -222,15 +222,15 @@ pub async fn eval_tool_calls(
         }
         // Outils natifs de contrôle du harnais (étape 53/54) : exécutés en
         // Rust AVANT toute exécution externe, jamais délégués à un binaire.
-        if crate::harness_control::is_control_tool(&call.name) {
+        if crate::harness::control::is_control_tool(&call.name) {
             // C25 : on propage le vrai message d'erreur de `eval_control_tool_in`
-            // (ex. finish_plan sans spec LOCKED) ; le fallback générique n'est
+            // (ex. finish_backlog sans spec LOCKED) ; le fallback générique n'est
             // utilisé que si `project_harness_dir()` échoue.
             let mut result = match crate::harness::project_harness_dir() {
                 Ok(dir) => {
-                    match crate::harness_control::eval_control_tool_in(
+                    match crate::harness::control::eval_control_tool_in(
                         &dir,
-                        &mut crate::harness_control::ReplPrompter,
+                        &mut crate::harness::control::ReplPrompter,
                         &call.name,
                         &call.arguments,
                     ) {
@@ -250,8 +250,8 @@ pub async fn eval_tool_calls(
         }
         // Outils natifs Blackboard du harnais (étape 28) : exécutés en Rust,
         // jamais délégués à un binaire externe.
-        if crate::harness_blackboard::is_blackboard_tool(&call.name) {
-            let mut result = match crate::harness_blackboard::eval_blackboard_tool(&call.name, &call.arguments) {
+        if crate::harness::blackboard::is_blackboard_tool(&call.name) {
+            let mut result = match crate::harness::blackboard::eval_blackboard_tool(&call.name, &call.arguments) {
                 Ok(Some(result)) => result,
                 Ok(None) => Value::Null,
                 Err(err) => json!({"error": err.to_string()}),
@@ -269,15 +269,15 @@ pub async fn eval_tool_calls(
         // config globale (timeout + troncature) ; les outils shell en
         // spawn_blocking. C78 : `run_write` (commande classée Write) n'est
         // JAMAIS exécutée librement — elle exige une autorisation inline.
-        if crate::harness_oracle::is_oracle_tool(&call.name) {
+        if crate::harness::oracle::is_oracle_tool(&call.name) {
             let mut result = if call.name == "run_write"
                 && call
                     .arguments
                     .get("command")
                     .and_then(|v| v.as_str())
                     .is_some_and(|cmd| {
-                        crate::harness_oracle::classify_oracle_command(cmd)
-                            == crate::harness_oracle::OracleCommandClass::Write
+                        crate::harness::oracle::classify_oracle_command(cmd)
+                            == crate::harness::oracle::OracleCommandClass::Write
                     })
             {
                 // C68 : commande write — menu bloquant à 3 options (autoriser /
@@ -302,7 +302,7 @@ pub async fn eval_tool_calls(
                 .await;
                 match decision {
                     Ok(Some(0)) => {
-                        match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                        match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
                             Ok(Some(result)) => result,
                             Ok(None) => Value::Null,
                             Err(err) => json!({"error": err.to_string()}),
@@ -312,8 +312,8 @@ pub async fn eval_tool_calls(
                         // Précisions : on saisit la remarque, puis on la
                         // retourne comme feedback pour que le modèle corrige.
                         let feedback = tokio::task::spawn_blocking(move || {
-                            use crate::harness_control::UserPrompter;
-                            crate::harness_control::ReplPrompter
+                            use crate::harness::control::UserPrompter;
+                            crate::harness::control::ReplPrompter
                                 .prompt("Précisions à transmettre au modèle :")
                         })
                         .await;
@@ -331,7 +331,7 @@ pub async fn eval_tool_calls(
                 }
                 }
             } else {
-                match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
                     Ok(Some(result)) => result,
                     Ok(None) => Value::Null,
                     Err(err) => json!({"error": err.to_string()}),
@@ -348,8 +348,8 @@ pub async fn eval_tool_calls(
         // Outils natifs de délégation inter-agents du harnais (étape 30) :
         // sous-session stateless en RAM, détruite après retour, usage tokens
         // remonté via record_subagent_usage. Jamais via delegate_agent.
-        if crate::harness_delegate::is_delegate_tool(&call.name) {
-            let mut result = match crate::harness_delegate::eval_delegate_tool(
+        if crate::harness::delegate::is_delegate_tool(&call.name) {
+            let mut result = match crate::harness::delegate::eval_delegate_tool(
                 config,
                 &call.name,
                 &call.arguments,
@@ -426,7 +426,7 @@ pub async fn eval_tool_calls(
                 raw
             }
         };
-        crate::harness_activity::log_event(
+        crate::harness::activity::log_event(
             config,
             pilot.trim_matches('%'),
             "tool_result",
@@ -1091,14 +1091,14 @@ mod tests {
     }
 
     #[test]
-    fn all_42_harness_tools_are_dispatched_internally() {
-        // Aucun des 43 outils harnais ne doit tomber sur l'exécuteur externe :
+    fn all_39_harness_tools_are_dispatched_internally() {
+        // Aucun des 39 outils harnais ne doit tomber sur l'exécuteur externe :
         // chacun est reconnu par au moins un bloc interne.
-        for name in crate::harness_assets::HARNESS_TOOLS {
-            let internal = crate::harness_control::is_control_tool(name)
-                || crate::harness_blackboard::is_blackboard_tool(name)
-                || crate::harness_oracle::is_oracle_tool(name)
-                || crate::harness_delegate::is_delegate_tool(name)
+        for name in crate::harness::assets::HARNESS_TOOLS {
+            let internal = crate::harness::control::is_control_tool(name)
+                || crate::harness::blackboard::is_blackboard_tool(name)
+                || crate::harness::oracle::is_oracle_tool(name)
+                || crate::harness::delegate::is_delegate_tool(name)
                 || name == "web_search";
             assert!(internal, "harness tool `{name}` not dispatched internally");
         }
@@ -1106,7 +1106,7 @@ mod tests {
 
     #[test]
     fn web_search_schema_is_valid_and_explorer_capped() {
-        let schema = crate::harness_assets::harness_tool_schema("web_search")
+        let schema = crate::harness::assets::harness_tool_schema("web_search")
             .expect("web_search schema missing");
         let value: serde_yaml::Value = serde_yaml::from_str(schema).unwrap();
         assert_eq!(value["name"].as_str(), Some("web_search"));
@@ -1124,11 +1124,11 @@ mod tests {
             Some("query")
         );
         // Cap ISP : web_search réservé à explorer.
-        assert!(crate::harness_assets::harness_role_tool_cap("explorer").contains(&"web_search"));
-        for role in crate::harness_assets::HARNESS_ROLES {
+        assert!(crate::harness::assets::harness_role_tool_cap("explorer").contains(&"web_search"));
+        for role in crate::harness::assets::HARNESS_ROLES {
             if role != "explorer" {
                 assert!(
-                    !crate::harness_assets::harness_role_tool_cap(role).contains(&"web_search"),
+                    !crate::harness::assets::harness_role_tool_cap(role).contains(&"web_search"),
                     "web_search exposé à {role}"
                 );
             }
@@ -1163,8 +1163,8 @@ mod tests {
         // result indique le routage.
         let config = test_config();
         config.write().dev_pilot = Some("%dev%".to_string());
-        crate::harness_routing::set_caller_pilot(Some("%lead%".to_string()));
-        let before = crate::harness_routing::pending_count();
+        crate::harness::routing::set_caller_pilot(Some("%lead%".to_string()));
+        let before = crate::harness::routing::pending_count();
         let results = eval_tool_calls(
             &config,
             vec![call("request_info", json!({"question": "quelle approche ?"}))],
@@ -1172,42 +1172,13 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::harness_routing::set_caller_pilot(None);
+        crate::harness::routing::set_caller_pilot(None);
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].output["routed_to"], "%lead%");
         assert_eq!(results[0].output["status"], "pending");
-        assert_eq!(crate::harness_routing::pending_count(), before + 1);
-        let drained = crate::harness_routing::drain_pending_messages();
+        assert_eq!(crate::harness::routing::pending_count(), before + 1);
+        let drained = crate::harness::routing::drain_pending_messages();
         assert!(drained.last().unwrap().contains("[request_info de %lead%] quelle approche ?"));
     }
 
-    #[tokio::test]
-    async fn finish_plan_error_message_is_propagated_not_masked() {
-        // C25 : sans dossier harnais valide, finish_plan doit remonter le vrai
-        // message d'erreur (spec non LOCKED) et non le fallback générique.
-        // On isole le dossier harness via PENPEN_HARNESS_DIR pour que
-        // `specs.md` existe avec un status DRAFT (C57b : le refus vient du
-        // backlog vide, message explicite propagé tel quel).
-        let dir = std::env::temp_dir().join(format!("penpen-fp-err-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        crate::harness_state::write_blackboard_file(&dir, "specs.md", "status: DRAFT\nbase_branch: main", "# Spec\n").unwrap();
-        std::env::set_var("PENPEN_HARNESS_DIR", &dir);
-        let config = test_config();
-        config.write().dev_pilot = Some("%planner%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call("finish_plan", json!({}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        let err = results[0].output["error"].as_str().unwrap();
-        assert!(
-            !err.contains("Unable to evaluate control tool"),
-            "erreur masquée par le fallback générique: {err}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

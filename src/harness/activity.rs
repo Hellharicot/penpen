@@ -136,7 +136,7 @@ pub fn append_activity(
 
 /// Phase courante déduite de `state.yaml` (best-effort, `""` si indisponible).
 pub fn current_phase_str(dir: &Path) -> String {
-    crate::harness_state::current_phase(dir)
+    crate::harness::state::current_phase(dir)
         .map(|p| p.as_str().to_string())
         .unwrap_or_default()
 }
