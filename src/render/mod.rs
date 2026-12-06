@@ -15,6 +15,26 @@ pub async fn render_stream(
     config: &GlobalConfig,
     abort_signal: AbortSignal,
 ) -> Result<()> {
+    let show_thinking = config.read().show_thinking;
+    let rx = if show_thinking {
+        rx
+    } else {
+        // Masque le raisonnement : retire les balises <think>...</think> du flux.
+        let (tx, rx2) = tokio::sync::mpsc::unbounded_channel();
+        let mut rx = rx;
+        tokio::spawn(async move {
+            while let Some(evt) = rx.recv().await {
+                let evt = match evt {
+                    SseEvent::Text(t) => SseEvent::Text(crate::utils::strip_think_tag(&t).into_owned()),
+                    other => other,
+                };
+                if tx.send(evt).is_err() {
+                    break;
+                }
+            }
+        });
+        rx2
+    };
     let ret = if *IS_STDOUT_TERMINAL && config.read().highlight {
         let render_options = config.read().render_options()?;
         let mut render = MarkdownRender::init(render_options)?;

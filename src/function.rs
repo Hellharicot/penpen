@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -93,6 +94,35 @@ async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Val
     Ok(json!({"tool": "web_search", "query": query, "results": parsed["results"].clone(), "raw": output}))
 }
 
+/// Affiche `>> tool <name> <args>` dans le REPL avec la couleur configurée
+/// (`Config::tool_color`, dimmed par défaut), args tronqués à 120 caractères.
+pub fn print_tool_call(config: &GlobalConfig, name: &str, args: &serde_json::Value) {
+    let raw = args.to_string();
+    let chars: Vec<char> = raw.chars().collect();
+    let args_preview = if chars.len() > 120 {
+        format!("{}…", chars[..120].iter().collect::<String>())
+    } else {
+        raw
+    };
+    // Toujours à la ligne : si le curseur n'est pas en colonne 0 (ex. texte
+    // streamé sans retour chariot final), on force un retour à la ligne.
+    print!("{}", ensure_newline_if_needed());
+    println!(
+        "{}",
+        tool_call_text(
+            &format!(">> tool {name} {args_preview}"),
+            config.read().tool_color.as_deref()
+        )
+    );
+    // C96/C99 : ligne vide inconditionnelle après le tool call affiché —
+    // `cursor::position()` ne suffit pas (stdout bufferisé / non-TTY /
+    // curseur mal rapporté), le bloc suivant (ex. `<think>`) restait
+    // collé au `>> tool ...`. Flush explicite avant le saut pour vider
+    // tout buffer stdout.
+    let _ = std::io::stdout().flush();
+    println!();
+}
+
 pub async fn eval_tool_calls(
     config: &GlobalConfig,
     mut calls: Vec<ToolCall>,
@@ -119,7 +149,7 @@ pub async fn eval_tool_calls(
                 raw
             }
         };
-        println!(">> tool {} {}", call.name, args_preview);
+        print_tool_call(config, &call.name, &call.arguments);
         // C58 : log `tool_call` (point unique, avant évaluation).
         {
             let pilot = config.read().dev_pilot.clone().unwrap_or_default();
@@ -159,7 +189,7 @@ pub async fn eval_tool_calls(
                     .unwrap_or("");
                 println!("\n───── INTERVENTION REQUISE ─────");
                 println!("{pilot} souhaite utiliser run_write : `{cmd}`");
-                println!("Choix : [1] ✅ autoriser · [2] ❌ refuser (NO) · [3] ✏️ apporter des précisions");
+                println!("Choix : [1] ✅ autoriser · [2] ❌ refuser · [3] ✏️ apporter des précisions");
                 println!("────────────────────────────────");
                 println!("> ");
             } else {
@@ -280,23 +310,27 @@ pub async fn eval_tool_calls(
                             == crate::harness::oracle::OracleCommandClass::Write
                     })
             {
-                // C68 : commande write — menu bloquant à 3 options (autoriser /
+                // C68 : commande write — prompt bloquant à 3 options (autoriser /
                 // refuser / apporter des précisions) avant exécution, défaut
                 // NO (fail-closed). C73 : sans TTY sur stdin (test/CI, EOF),
-                // inquire::Select retourne Some(0) = autorisation implicite :
                 // on refuse directement (fail-closed) sans exécuter.
+                // NB : on n'utilise PAS inquire::Select ici — le REPL reedline
+                // détient le terminal et inquire ne recevrait jamais les
+                // touches. On lit la réponse directement sur stdin (bloquant,
+                // mais sur un thread dédié via spawn_blocking).
                 if !*crate::utils::IS_STDIN_TERMINAL {
                     json!({"error": "commande refusée par l'utilisateur (NO)"})
                 } else {
+                // Menu interactif inquire::Select (comme les autres menus du
+                // REPL) exécuté sur un thread dédié via spawn_blocking.
                 let decision = tokio::task::spawn_blocking(move || {
-                    let options = vec![
-                        "✅ autoriser".to_string(),
-                        "❌ refuser (NO)".to_string(),
-                        "✏️ apporter des précisions".to_string(),
-                    ];
                     crate::utils::select_menu(
                         "run_write : autoriser l'exécution de la commande write ?",
-                        options,
+                        vec![
+                            "✅ autoriser".to_string(),
+                            "❌ refuser  [défaut]".to_string(),
+                            "✏️ apporter des précisions".to_string(),
+                        ],
                     )
                 })
                 .await;

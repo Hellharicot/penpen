@@ -1,15 +1,14 @@
-use crate::utils::decode_bin;
+use crate::utils::{decode_bin, thinking_text};
 
 use ansi_colours::AsRGB;
 use anyhow::{anyhow, Context, Result};
 use crossterm::style::{Color, Stylize};
 use crossterm::terminal;
 use std::collections::HashMap;
-use std::str::FromStr;
 use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Color as SyntectColor, FontStyle, Style, Theme};
-use syntect::parsing::{ScopeStack, SyntaxReference, SyntaxSet};
+use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 /// Comes from <https://github.com/sharkdp/bat/raw/5e77ca37e89c873e4490b42ff556370dc5c6ba4f/assets/syntaxes.bin>
 const SYNTAXES: &[u8] = include_bytes!("../../assets/syntaxes.bin");
@@ -27,7 +26,6 @@ pub struct MarkdownRender {
     code_color: Option<Color>,
     md_syntax: SyntaxReference,
     code_syntax: Option<SyntaxReference>,
-    think_style: Option<Style>,
     prev_line_type: LineType,
     wrap_width: Option<u16>,
 }
@@ -37,10 +35,6 @@ impl MarkdownRender {
         let syntax_set: SyntaxSet =
             decode_bin(SYNTAXES).with_context(|| "MarkdownRender: invalid syntaxes binary")?;
 
-        let think_style = options
-            .theme
-            .as_ref()
-            .and_then(|theme| get_scope_style(theme, &["think", "comment"]));
         let code_color = options
             .theme
             .as_ref()
@@ -66,7 +60,6 @@ impl MarkdownRender {
         Ok(Self {
             syntax_set,
             code_color,
-            think_style,
             md_syntax,
             code_syntax: None,
             prev_line_type: line_type,
@@ -84,12 +77,24 @@ impl MarkdownRender {
 
     pub fn render_line(&self, line: &str) -> String {
         let (_, code_syntax, is_code, is_think) = self.check_line(line);
-        if is_think {
+        let output = if is_think {
             self.highlight_think_line(line)
         } else if is_code {
             self.highlight_code_line(line, &code_syntax)
         } else {
             self.highlight_line(line, &self.md_syntax, false)
+        };
+        // Un bloc think doit apparaître comme un paragraphe à part : on force
+        // un saut de ligne uniquement sur la transition vers ThinkBegin.
+        if is_think
+            && matches!(
+                self.prev_line_type,
+                LineType::Normal | LineType::CodeEnd | LineType::ThinkEnd
+            )
+        {
+            format!("{}{}", crate::utils::ensure_newline_if_needed(), output)
+        } else {
+            output
         }
     }
 
@@ -101,6 +106,17 @@ impl MarkdownRender {
             self.highlight_code_line(line, &code_syntax)
         } else {
             self.highlight_line(line, &self.md_syntax, false)
+        };
+        // Saut de ligne uniquement sur la transition vers ThinkBegin (une seule
+        // fois par bloc, même en streaming) pour séparer le bloc du texte.
+        let output = if line_type == LineType::ThinkBegin {
+            // Flush du buffer stdout avant le préfixe de saut de ligne :
+            // en streaming non-TTY, `cursor::position()` peut rapporter
+            // col=0 alors que du texte est encore bufferisé.
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            format!("{}{}", crate::utils::ensure_newline_if_needed(), output)
+        } else {
+            output
         };
         self.prev_line_type = line_type;
         self.code_syntax = code_syntax;
@@ -180,10 +196,7 @@ impl MarkdownRender {
 
     fn highlight_think_line(&self, line: &str) -> String {
         let line = self.wrap_line(line.to_string(), false);
-        match self.think_style {
-            Some(style) => as_terminal_escaped(&[(style, line.as_str())], self.options.truecolor),
-            None => line,
-        }
+        thinking_text(&line)
     }
 
     fn highlight_code_line(&self, line: &str, code_syntax: &Option<SyntaxReference>) -> String {
@@ -347,30 +360,6 @@ fn get_code_color(theme: &Theme, truecolor: bool) -> Color {
     scope
         .and_then(|v| v.style.foreground)
         .map_or_else(|| Color::Yellow, |c| convert_color(c, truecolor))
-}
-
-fn get_scope_style(theme: &Theme, scopes: &[&str]) -> Option<Style> {
-    let default_fg = theme.settings.foreground.unwrap_or(SyntectColor::WHITE);
-    let default_bg = theme.settings.background.unwrap_or(SyntectColor::BLACK);
-
-    for scope in scopes {
-        let Ok(stack) = ScopeStack::from_str(scope) else {
-            continue;
-        };
-        if let Some(sel) = theme
-            .scopes
-            .iter()
-            .rev()
-            .find(|s| s.scope.does_match(stack.as_slice()).is_some())
-        {
-            return Some(Style {
-                foreground: sel.style.foreground.unwrap_or(default_fg),
-                background: sel.style.background.unwrap_or(default_bg),
-                font_style: sel.style.font_style.unwrap_or(FontStyle::empty()),
-            });
-        }
-    }
-    None
 }
 
 #[cfg(test)]

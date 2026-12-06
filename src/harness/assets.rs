@@ -256,22 +256,23 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 // | specifier  | add_spec, update_spec, remove_spec, read_spec, read_specs, read_audit, read_review, read_architecture, read_tasks (REPL direct avec l'utilisateur, SANS escalate_user ; C91 : CRUD specs.yaml, specifier seul en écriture) |
 // | auditor    | read_spec, read_specs, read_audit, write_audit, read_exploration, ask_explorer, finish_audit, run_read, run_oracle (SANS read_architecture ; SANS run_write ; C91 : lecture specs.yaml) |
 // | explorer   | read_architecture, run_read, web_search, write_exploration (SANS escalate_user, request_info, run_oracle) |
-// | planner    | read_spec, read_specs, read_exploration, read_architecture, write_architecture, ask_explorer, ask_backlogger, finish_architecture, run_read (C82 : planner architecte de fait, SANS read_review ; SANS finish_backlog) |
-// | backlogger | read_spec, read_specs, read_architecture, read_tasks, read_task, add_task, update_task, remove_task, run_read, finish_backlog (CRUD tâches complet ; finish_backlog backlogger seul) |
+// | planner    | read_spec, read_specs, read_exploration, read_architecture, write_architecture, ask_explorer, ask_backlogger, finish_architecture, finish_backlog, run_read (C82 : planner architecte de fait, SANS read_review) |
+// | backlogger | read_spec, read_specs, read_architecture, read_tasks, read_task, add_task, update_task, remove_task, run_read (CRUD tâches complet ; SANS finish_backlog — réservé au planner) |
 // | lead       | read_spec, read_specs, read_exploration, read_fix, read_architecture, read_tasks, read_task, dispatch_dev, ask_explorer, ask_fixer, escalate_user, finish_execution, update_task, remove_task, read_activity (C92 : CRUD tâches) |
 // | dev        | read_architecture, run_read, run_write, run_oracle, report_task (SANS read_tasks ; SANS update_task/remove_task) |
 // | fixer      | read_exploration, read_architecture, request_info, run_read, run_oracle, get_git_diff, write_fix (SANS read_tasks ; SANS read_spec/read_audit/ask_explorer ; passe par request_info au lead) |
-// | reviewer   | read_spec, read_specs, read_audit, read_review, read_architecture, write_review, ask_tester, finish_review, read_activity, run_read, get_git_diff (C91 : read_specs) |
+// | reviewer   | read_spec, read_specs, read_audit, read_review, read_architecture, write_review, ask_tester, finish_review, read_activity, run_read, run_oracle, get_git_diff (C91 : read_specs ; run_oracle pour lancer les oracles lui-même) |
 // | tester     | read_architecture, run_read, run_write, run_oracle, escalate_user (SANS request_info) |
 //
 // Règles ISP (matrice refondue) :
 // - `request_info` : fixer seul (le fixer passe par le lead, qui a accès à
 //   l'explorateur, au blackboard et à l'utilisateur) ;
 // - `escalate_user` : lead + tester seuls ;
-// - `run_oracle` : dev, auditor, tester, fixer ;
+// - `run_oracle` : dev, auditor, tester, fixer, reviewer ;
 // - `run_write` : dev + tester ;
 // - `get_git_diff` : reviewer + fixer ;
-// - `finish_backlog` : backlogger seul ;
+// - `finish_backlog` : planner seul (le backlogger termine sa session et rend
+//   la main ; c'est le planner qui fait le contrôle final et appelle finish_backlog) ;
 // - CRUD tâches : backlogger (add/update/remove/read_task/read_tasks) + lead
 //   (read_task/read_tasks/update_task/remove_task) ;
 // - `read_review` : specifier + reviewer (PAS planner) ;
@@ -327,6 +328,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "ask_explorer",
             "ask_backlogger",
             "finish_architecture",
+            "finish_backlog",
             "run_read",
         ],
         "backlogger" => &[
@@ -339,7 +341,6 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "update_task",
             "remove_task",
             "run_read",
-            "finish_backlog",
         ],
         "lead" => &[
             "read_spec",
@@ -379,6 +380,9 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "finish_review",
             "read_activity",
             "run_read",
+            // Le reviewer peut lancer les oracles lui-même (cargo test/run)
+            // avant de rendre son verdict.
+            "run_oracle",
             // C64 : read-only, confiné au dépôt (rejette `..`/absolu), base
             // `base_branch` en Phase 5 (Q6) — le reviewer fonde son verdict sur
             // le diff réel.
@@ -676,12 +680,12 @@ mod tests {
             ("finish_review", &["reviewer"]),
             ("report_task", &["dev"]),
             ("finish_architecture", &["planner"]),
-            ("finish_backlog", &["backlogger"]),
+            ("finish_backlog", &["planner"]),
             ("escalate_user", &["lead", "tester"]),
             ("request_info", &["fixer"]),
             ("run_read", &["dev", "auditor", "explorer", "planner", "backlogger", "fixer", "reviewer", "tester"]),
             ("run_write", &["dev", "tester"]),
-            ("run_oracle", &["dev", "auditor", "tester", "fixer"]),
+            ("run_oracle", &["dev", "auditor", "tester", "fixer", "reviewer"]),
             // get_git_diff = reviewer + fixer (read-only, base base_branch en Phase 5).
             ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
@@ -750,14 +754,14 @@ mod tests {
             }
         }
         // add_task = backlogger seul ; finish_architecture = planner seul ;
-        // finish_backlog = backlogger seul.
+        // finish_backlog = planner seul (réservé au planner, plus au backlogger).
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"add_task");
             assert_eq!(has, role == "backlogger", "add_task pour {role}");
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"finish_backlog");
-            assert_eq!(has, role == "backlogger", "finish_backlog pour {role}");
+            assert_eq!(has, role == "planner", "finish_backlog pour {role}");
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"finish_architecture");

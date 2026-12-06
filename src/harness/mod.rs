@@ -280,6 +280,38 @@ pub enum BootstrapOutcome {
     BackToChat,
 }
 
+/// Empreinte composite de l'état exact laissé dans le dépôt courant :
+/// `"{branche}|{HEAD}|{sha256(git status --porcelain)}"`.
+/// - branche : `git rev-parse --abbrev-ref HEAD` ;
+/// - commit : `git rev-parse HEAD` ;
+/// - working tree : `git status --porcelain` (inclut les fichiers non trackés,
+///   donc couvre le cas « tout supprimé sauf `.git` » → plein de ` D`), hashé
+///   en sha256 hex via `crate::utils::sha256`.
+/// Un commit sur la branche de base (ex. merge de `penpen` après clôture de
+/// pipeline) ne change pas l'empreinte tant que la branche `penpen` et son
+/// working tree sont inchangés ; toute modification du working tree, elle,
+/// invalide la reprise.
+fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
+    let (ok, branch, _) = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if !ok || branch.trim().is_empty() {
+        bail!("Unable to compute repo fingerprint (`git rev-parse --abbrev-ref HEAD`)");
+    }
+    let (ok, head, _) = git(&["rev-parse", "HEAD"])?;
+    if !ok || head.trim().is_empty() {
+        bail!("Unable to compute repo fingerprint (`git rev-parse HEAD`)");
+    }
+    let (ok, status, _) = git(&["status", "--porcelain"])?;
+    if !ok {
+        bail!("Unable to compute repo fingerprint (`git status --porcelain`)");
+    }
+    Ok(format!(
+        "{}|{}|{}",
+        branch.trim(),
+        head.trim(),
+        crate::utils::sha256(&status)
+    ))
+}
+
 /// Séquence d'init à l'entrée en mode DEV (backlog étapes 16-18).
 ///
 /// Si `specs.md` existe déjà dans le dossier harness du projet, on reprend
@@ -313,10 +345,34 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 }
             }
         } else {
-            // Étape 48 : intégrité Git vérifiée avant toute reprise.
-            ensure_git_integrity(&harness_dir)?;
-            println!("✓ Reprise du harnais pour le projet `{project}` (specs.yaml existe déjà).");
-            return Ok(BootstrapOutcome::Resumed);
+            // Détection d'un changement de dépôt : si l'empreinte enregistrée
+            // diffère de celle du dépôt courant, la session est orpheline.
+            let saved = crate::harness::state::repo_fingerprint(&harness_dir);
+            let current = current_repo_fingerprint(&harness_dir)?;
+            if crate::harness::state::repo_changed(saved.as_deref(), &current) {
+                let options = vec![
+                    "Archiver la session orpheline et repartir à zéro".to_string(),
+                    "Supprimer la session orpheline et repartir à zéro".to_string(),
+                    "Annuler".to_string(),
+                ];
+                match apply_orphan_session_choice(&harness_dir, &project, select_menu(
+                    "Le dépôt Git du dossier courant ne correspond plus à celui de la session harnais (fingerprint différent) : la session est orpheline. Que faire ?",
+                    options,
+                ))? {
+                    Some(()) => {
+                        // Flux « nouveau projet » : on continue ci-dessous.
+                    }
+                    None => {
+                        println!("Retour en mode CHAT.");
+                        return Ok(BootstrapOutcome::BackToChat);
+                    }
+                }
+            } else {
+                // Étape 48 : intégrité Git vérifiée avant toute reprise.
+                ensure_git_integrity(&harness_dir)?;
+                println!("✓ Reprise du harnais pour le projet `{project}` (specs.yaml existe déjà).");
+                return Ok(BootstrapOutcome::Resumed);
+            }
         }
     }
 
@@ -401,6 +457,11 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
 
     // 4. Initialisation du Blackboard.
     init_blackboard(&harness_dir, &base_branch)?;
+    // Empreinte composite de l'état laissé (branche + HEAD + working tree)
+    // pour détecter toute divergence à la reprise — même fonction que la
+    // comparaison.
+    let fingerprint = current_repo_fingerprint(&harness_dir)?;
+    crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
     println!("✓ Blackboard initialisé dans `{}`.", harness_dir.display());
     Ok(BootstrapOutcome::Initialized)
 }
@@ -438,6 +499,11 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
     match bootstrap_dev().await? {
         BootstrapOutcome::Initialized => {
             config.write().set_working_mode(WorkingMode::Dev)?;
+            // Quitte proprement une éventuelle session CHAT active : en DEV il
+            // ne doit rester que des sessions pilotes 100 % RAM (exit_session
+            // force save_session=false en mode Dev, aucune proposition de
+            // sauvegarde car working_mode n'est pas Repl).
+            config.write().exit_session()?;
             // C59 : streaming effectif des réponses des agents en DEV.
             force_stream_in_dev(config);
             // Reset du compteur tokens/coût harnais UNIQUEMENT à l'init d'un
@@ -466,6 +532,8 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
         }
         BootstrapOutcome::Resumed => {
             config.write().set_working_mode(WorkingMode::Dev)?;
+            // Idem : aucune session CHAT active ne doit persister en DEV.
+            config.write().exit_session()?;
             // C59 : idem branche reprise — streaming forcé en DEV uniquement.
             force_stream_in_dev(config);
             // Reprise : `harness_usage` conservé (pas de reset).
@@ -518,6 +586,10 @@ fn strip_leading_delimiter(text: &str) -> &str {
 /// de sa phase via [`ensure_blackboard_file`].
 pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
+    // C79 : dossier `explorations/` créé à l'init (vide ; vidé à chaque
+    // changement de phase/tâche via `clear_explorations`).
+    create_dir_all(dir.join("explorations"))
+        .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
     // C91 : specs.yaml (template `objectives: []`) créé à l'init.
     crate::harness::specs::ensure_specs_file(dir)?;
     crate::harness::state::update_state_typed(
@@ -611,7 +683,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     // Correction C1 : création du fichier de la phase à son entrée.
     let phase_files: &[&str] = match phase {
         "specs" => &[],
-        "audit" => &["audit.md", "exploration.md"],
+        "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md"],
         "exec" => &["fix.md"],
         "review" => &["review.md"],
@@ -668,6 +740,9 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         }
         _ => unreachable!(),
     }
+    // Mémorise la phase explicitement activée (surcharge de la déduction,
+    // ex. review après épuisement du backlog).
+    crate::harness::state::set_active_phase(&dir, phase)?;
     Ok(())
 }
 
@@ -886,6 +961,9 @@ mod tests {
         for name in ["audit.md", "review.md", "exploration.md", "fix.md", "architecture.md"] {
             assert!(!dir.join(name).exists(), "{name} ne doit pas exister après init (C1)");
         }
+        // C79 : le dossier explorations/ est créé à l'init (vide).
+        assert!(dir.join("explorations").is_dir(), "explorations/ créé à l'init (C79)");
+        assert_eq!(std::fs::read_dir(dir.join("explorations")).unwrap().count(), 0);
         // C91 : specs.yaml créé à l'init avec le template vide.
         let specs_yaml = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
         assert!(specs_yaml.contains("objectives: []"), "specs.yaml template vide: {specs_yaml}");
@@ -907,7 +985,7 @@ mod tests {
         assert!(fm.contains(&("gate".to_string(), "PENDING".to_string())));
         assert!(ensure_blackboard_file(&dir, "review.md").unwrap());
         assert!(read_state_file(&dir, "review.md").unwrap().contains(&("verdict".to_string(), "PENDING".to_string())));
-        assert!(ensure_blackboard_file(&dir, "exploration.md").unwrap());
+        assert!(ensure_blackboard_file(&dir, "exploration.md").is_err(), "exploration.md n'est plus un fichier blackboard (C79)");
         assert!(ensure_blackboard_file(&dir, "fix.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "architecture.md").unwrap());
         assert!(read_state_file(&dir, "architecture.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
@@ -1013,7 +1091,7 @@ mod tests {
         }
         let phase_files: &[&str] = match phase {
             "specs" => &[],
-            "audit" => &["audit.md", "exploration.md"],
+            "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
             "exec" => &["fix.md"],
             "review" => &["review.md"],
@@ -1077,10 +1155,10 @@ mod tests {
         apply_phase_command_in(&dir, "audit").unwrap();
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must be LOCKED: {spec_fm:?}");
-        // C1 : audit.md + exploration.md créés à l'entrée de la phase.
+        // C1 : audit.md créé à l'entrée de la phase.
         let audit_fm = read_state_file(&dir, "audit.md").unwrap();
         assert!(audit_fm.contains(&("verdict".to_string(), "PENDING".to_string())) && audit_fm.contains(&("gate".to_string(), "PENDING".to_string())));
-        assert!(dir.join("exploration.md").exists(), "exploration.md créé en Phase 2 (C1)");
+        assert!(!dir.join("exploration.md").exists(), "exploration.md n'est plus créé (C79 : dossier explorations/)");
 
         apply_phase_command_in(&dir, "plan").unwrap();
         assert!(dir.join("backlog.yaml").exists(), "backlog.yaml créé en Phase 3 (C1)");
@@ -1167,6 +1245,182 @@ mod tests {
         crate::harness::state::update_state_typed(&dir, "specs.yaml", &[("status", "DRAFT")]).unwrap();
         assert!(penpen_has_phase4_commits(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Construit un dépôt git temporaire avec un commit initial sur `main`
+    /// et une branche `penpen` avec un commit dessus (état « laissé »).
+    fn mk_penpen_repo(root: &Path, name: &str, file_content: &str) -> PathBuf {
+        let repo = root.join(name);
+        create_dir_all(&repo).unwrap();
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
+        write(repo.join("f.txt"), file_content).unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
+        git_in(&["-C", &repo.to_string_lossy(), "checkout", "-b", PENPEN_BRANCH]);
+        write(repo.join("g.txt"), "penpen").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "penpen work"]);
+        repo
+    }
+
+    #[test]
+    fn repo_fingerprint_stable_when_base_branch_advances() {
+        // Un commit sur la branche de base entre deux sessions ne change pas
+        // l'état laissé (branche `penpen` + HEAD + working tree) : empreinte
+        // inchangée -> repo_changed = false.
+        let root = env::temp_dir().join(format!("penpen-fp-base-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = mk_penpen_repo(&root, "repo", "a");
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp1, fp2) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let fp1 = current_repo_fingerprint(&harness_dir).unwrap();
+            // Commit sur la base entre deux sessions (ex. merge de `penpen`).
+            git_in(&["-C", &repo.to_string_lossy(), "checkout", "main"]);
+            write(repo.join("f.txt"), "b").unwrap();
+            git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+            git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "advance base"]);
+            git_in(&["-C", &repo.to_string_lossy(), "checkout", PENPEN_BRANCH]);
+            let fp2 = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp1, fp2)
+        };
+
+        assert_eq!(fp1, fp2, "base-branch commit must not change the fingerprint");
+        assert!(!crate::harness::state::repo_changed(Some(&fp1), &fp2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_fingerprint_changes_when_working_tree_files_deleted() {
+        // Suppression de fichiers du working tree (cas « tout supprimé sauf
+        // `.git` ») -> `git status --porcelain` change -> repo_changed = true.
+        let root = env::temp_dir().join(format!("penpen-fp-del-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = mk_penpen_repo(&root, "repo", "a");
+
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp1, fp2) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let fp1 = current_repo_fingerprint(&harness_dir).unwrap();
+            std::fs::remove_file(repo.join("f.txt")).unwrap();
+            std::fs::remove_file(repo.join("g.txt")).unwrap();
+            let fp2 = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp1, fp2)
+        };
+
+        assert_ne!(fp1, fp2, "deleted working-tree files must change the fingerprint");
+        assert!(crate::harness::state::repo_changed(Some(&fp1), &fp2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_fingerprint_differs_for_different_repo_dirs() {
+        // Deux dossiers git distincts -> empreintes différentes -> repo_changed.
+        let root = env::temp_dir().join(format!("penpen-fp-diff-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo_a = mk_penpen_repo(&root, "a", "a");
+        let repo_b = mk_penpen_repo(&root, "b", "b");
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp_a, fp_b) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo_a).unwrap();
+            let fp_a = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(&repo_b).unwrap();
+            let fp_b = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp_a, fp_b)
+        };
+
+        assert_ne!(fp_a, fp_b, "different repo dirs must yield different fingerprints");
+        assert!(crate::harness::state::repo_changed(Some(&fp_a), &fp_b));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_fingerprint_changes_when_untracked_file_added() {
+        // Working tree propre vs un fichier non tracké ajouté -> repo_changed.
+        let root = env::temp_dir().join(format!("penpen-fp-untracked-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = mk_penpen_repo(&root, "repo", "a");
+
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp1, fp2) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let fp1 = current_repo_fingerprint(&harness_dir).unwrap();
+            write(repo.join("untracked.txt"), "new").unwrap();
+            let fp2 = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp1, fp2)
+        };
+
+        assert_ne!(fp1, fp2, "untracked file must change the fingerprint");
+        assert!(crate::harness::state::repo_changed(Some(&fp1), &fp2));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_session_without_fingerprint_is_orphan() {
+        // Session créée par une build antérieure : `state.yaml` existe mais
+        // sans `repo_fingerprint`, `specs.yaml` présent, dépôt git propre.
+        // `repo_fingerprint()` renvoie None -> repo_changed(None, current)
+        // doit être true (session orpheline, pas de reprise inconditionnelle).
+        let root = env::temp_dir().join(format!("penpen-fp-legacy-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = mk_penpen_repo(&root, "repo", "a");
+
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+        write(harness_dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        write(
+            harness_dir.join("state.yaml"),
+            "status: DRAFT\nbase_branch: main\n",
+        )
+        .unwrap();
+
+        let changed = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let saved = crate::harness::state::repo_fingerprint(&harness_dir);
+            let current = current_repo_fingerprint(&harness_dir).unwrap();
+            env::set_current_dir(cwd).unwrap();
+            assert!(saved.is_none(), "state.yaml legacy sans empreinte -> None");
+            crate::harness::state::repo_changed(saved.as_deref(), &current)
+        };
+
+        assert!(changed, "session legacy sans empreinte = orpheline, jamais de reprise");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

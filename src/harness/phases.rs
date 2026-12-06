@@ -61,7 +61,7 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
     // Correction C1 : création des fichiers de la phase à son entrée.
     if let Ok(dir) = project_harness_dir() {
         let files: &[&str] = match phase {
-            "audit" => &["audit.md", "exploration.md"],
+            "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
             "exec" => &["fix.md"],
             "review" => &["review.md"],
