@@ -756,6 +756,10 @@ pub async fn run_repl_command(
             ":chat" => {
                 let usage = config.read().harness_usage.clone();
                 config.write().set_working_mode(WorkingMode::Repl)?;
+                // Appliquer le `repl_prelude` (ex. `temp:default`) après être
+                // revenu en CHAT : `set_working_mode` a quitté la session DEV,
+                // l'état est donc vide et `apply_prelude` peut s'appliquer.
+                config.write().apply_prelude()?;
                 println!(
                     "✓ Switched back to CHAT mode. Usage harnais DEV : {:.1}k/{:.1}k tok ~${:.3}",
                     usage.input_tokens as f64 / 1000.0,
