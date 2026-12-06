@@ -379,10 +379,8 @@ async fn run_subagent_session_inner(
             break;
         }
         // Boucle tool calls : évalue dans la sous-session RAM (jamais persistée).
-        // Correction C7 : log visible de chaque tool call avant évaluation.
-        for call in &output.tool_calls {
-            println!(">> tool {} {}", call.name, call.arguments);
-        }
+        // Le log visible de chaque tool call est fait par eval_tool_calls
+        // (point unique d'affichage, src/function.rs) — pas de double affichage.
         let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
             .await
             .context("Sub-agent tool call evaluation failed")?;

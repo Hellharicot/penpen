@@ -170,14 +170,37 @@ pub struct BlackboardState {
     /// pilote (fichiers inchangés).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_pilot_checksums: Option<HashMap<String, String>>,
+    /// Dernière phase explicitement activée par une commande (`:specs`,
+    /// `:audit`, `:plan`, `:exec`, `:review`, `:next`, reprise `:dev`).
+    /// Surcharge la phase déduite uniquement pour avancer (ex. `"review"`
+    /// quand la déduction reste en Phase 4). `None` = comportement historique.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_phase: Option<String>,
+    /// Empreinte du dépôt Git (`git rev-parse HEAD` au bootstrap initial,
+    /// commit de base du projet). Permet de détecter à la reprise que le
+    /// dossier courant n'est plus le même dépôt que celui de la session.
+    /// `None` = session legacy (build antérieure) : empreinte inconnue,
+    /// la reprise est traitée comme orpheline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_fingerprint: Option<String>,
 }
 
-/// Noms des fichiers du Blackboard.
-pub const BLACKBOARD_FILES: [&str; 6] = [
+/// `true` si le dépôt courant ne correspond plus à celui enregistré dans la
+/// session. `saved` absent = session legacy sans empreinte : l'état laissé
+/// n'est pas vérifiable, la session est considérée orpheline.
+pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
+    match saved {
+        Some(s) => s != current,
+        None => true,
+    }
+}
+
+/// Noms des fichiers du Blackboard (C79 : `exploration.md` remplacé par le
+/// dossier `explorations/`, non listé ici).
+pub const BLACKBOARD_FILES: [&str; 5] = [
     "specs.yaml",
     "audit.md",
     "review.md",
-    "exploration.md",
     "fix.md",
     "architecture.md",
 ];
@@ -187,7 +210,7 @@ pub const BLACKBOARD_FILES: [&str; 6] = [
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
         "specs" => &["specs.yaml"],
-        "audit" => &["audit.md", "exploration.md"],
+        "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md", "specs.yaml"],
         "exec" => &["fix.md"],
         "review" => &["review.md"],
@@ -214,7 +237,6 @@ pub fn state_key(file: &str) -> Option<&'static str> {
         "specs.md" | "specs.yaml" => Some("specs"),
         "audit.md" => Some("audit"),
         "review.md" => Some("review"),
-        "exploration.md" => Some("exploration"),
         "fix.md" => Some("fix"),
         "architecture.md" => Some("architecture"),
         "backlog.yaml" => Some("backlog"),
@@ -229,7 +251,6 @@ pub fn default_state(file: &str) -> Option<&'static str> {
     match file {
         "audit.md" => Some("verdict: PENDING\ngate: PENDING"),
         "review.md" => Some("verdict: PENDING"),
-        "exploration.md" => Some("status: DRAFT"),
         "fix.md" => Some("status: DRAFT"),
         "architecture.md" => Some("status: DRAFT"),
         "backlog.yaml" => Some("status: DRAFT"),
@@ -241,7 +262,7 @@ pub fn default_state(file: &str) -> Option<&'static str> {
 pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
     match file {
         "specs.yaml" => Some("Phase 1 (Spec)"),
-        "audit.md" | "exploration.md" => Some("Phase 2 (Audit)"),
+        "audit.md" => Some("Phase 2 (Audit)"),
         "backlog.yaml" => Some("Phase 3 (Plan)"),
         "architecture.md" => Some("Phase 3 (Plan)"),
         "fix.md" => Some("Phase 4 (Exec)"),
@@ -300,6 +321,35 @@ pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     let text = serde_yaml::to_string(state).context("Unable to serialize `state.yaml`")?;
     write(state_path(dir), text).with_context(|| format!("Unable to write `{}`", state_path(dir).display()))?;
     Ok(())
+}
+
+/// Mémorise la dernière phase explicitement activée (`"specs"`, `"audit"`,
+/// `"plan"`, `"exec"`, `"review"`) dans `state.yaml`.
+pub fn set_active_phase(dir: &Path, phase: &str) -> Result<()> {
+    let mut state = load_state(dir)?;
+    state.active_phase = Some(phase.to_string());
+    save_state(dir, &state)
+}
+
+/// Dernière phase explicitement activée, ou `None` si jamais renseignée
+/// (migration : comportement historique inchangé).
+#[allow(dead_code)]
+pub fn active_phase(dir: &Path) -> Option<String> {
+    load_state(dir).ok()?.active_phase
+}
+
+/// Mémorise l'empreinte du dépôt Git (`git rev-parse HEAD` au bootstrap
+/// initial) dans `state.yaml`.
+pub fn set_repo_fingerprint(dir: &Path, fingerprint: &str) -> Result<()> {
+    let mut state = load_state(dir)?;
+    state.repo_fingerprint = Some(fingerprint.to_string());
+    save_state(dir, &state)
+}
+
+/// Empreinte du dépôt enregistrée dans `state.yaml`, ou `None` (migration).
+#[allow(dead_code)]
+pub fn repo_fingerprint(dir: &Path) -> Option<String> {
+    load_state(dir).ok()?.repo_fingerprint
 }
 
 // --- Migration : état embarqué -> state.yaml ---
@@ -462,7 +512,6 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
     let state = load_state(dir)?;
     let s = match state_key(file) {
         Some("review") => state.review,
-        Some("exploration") => state.exploration,
         Some("fix") => state.fix,
         Some("architecture") => state.architecture,
         Some("backlog") => state.backlog,
@@ -474,7 +523,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
 /// Valeurs par défaut d'un fichier simple absent de `state.yaml`.
 fn default_simple(file: &str) -> SimpleState {
     match file {
-        "exploration.md" | "fix.md" | "architecture.md" => {
+        "fix.md" | "architecture.md" => {
             SimpleState { status: Some(Status::Draft), verdict: None }
         }
         "review.md" => SimpleState { status: None, verdict: Some(Verdict::Pending) },
@@ -498,18 +547,16 @@ pub fn file_state_or_default(dir: &Path, file: &str) -> Result<BlackboardState> 
     }
     for (f, slot) in [
         ("review.md", 0),
-        ("exploration.md", 1),
-        ("fix.md", 2),
-        ("architecture.md", 3),
-        ("backlog.yaml", 4),
+        ("fix.md", 1),
+        ("architecture.md", 2),
+        ("backlog.yaml", 3),
     ] {
         if file == f {
             let d = default_simple(f);
             match slot {
                 0 => state.review.get_or_insert(d),
-                1 => state.exploration.get_or_insert(d),
-                2 => state.fix.get_or_insert(d),
-                3 => state.architecture.get_or_insert(d),
+                1 => state.fix.get_or_insert(d),
+                2 => state.architecture.get_or_insert(d),
                 _ => state.backlog.get_or_insert(d),
             };
         }
@@ -788,7 +835,23 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
     let plan = PlanSnapshot { status: plan.status.unwrap_or(Status::Draft) };
     let review = state.review.clone().unwrap_or_else(|| default_simple("review.md"));
     let review = ReviewSnapshot { verdict: review.verdict.unwrap_or(Verdict::Pending) };
-    Ok(deduce_phase(&spec, &audit, &plan, &review))
+    let deduced = deduce_phase(&spec, &audit, &plan, &review);
+    // Surcharge unidirectionnelle : une phase explicitement activée en
+    // review fait avancer la déduction Phase 4 -> Phase 5 (ex. `:next` /
+    // `:review` après épuisement du backlog, review encore PENDING).
+    // Aucun retour arrière n'est jamais forcé.
+    if deduced == Phase::Phase4Exec && state.active_phase.as_deref() == Some("review") {
+        return Ok(Phase::Phase5Review);
+    }
+    // Phase 3 -> Phase 4 manuelle : `finish_backlog` pose `backlog: APPROVED`
+    // (déduction Phase 4), mais la Phase 4 n'est réelle que quand elle a été
+    // explicitement lancée (`:next` / `:exec` pose `active_phase: "exec"`).
+    // Sinon on reste en Phase 3 (Plan) — la main n'est pas passée à Lead
+    // automatiquement.
+    if deduced == Phase::Phase4Exec && state.active_phase.as_deref() != Some("exec") {
+        return Ok(Phase::Phase3Plan);
+    }
+    Ok(deduced)
 }
 
 /// Phase associée à un pilote de session (`%specifier%` -> Phase 1, …) ;
@@ -808,6 +871,11 @@ pub fn pilot_phase(pilot: &str) -> Option<Phase> {
 /// antérieure à la phase déduite de `state.yaml`, c'est celle du pilote.
 pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Phase> {
     let phase = current_phase(dir)?;
+    // Fin de pipeline (Q6) : aucun pilote de phase antérieure ne rétrograde
+    // la phase — `EndOfPipeline` reste la phase courante (menu de clôture).
+    if phase == Phase::EndOfPipeline {
+        return Ok(phase);
+    }
     if let Some(p) = dev_pilot.and_then(pilot_phase) {
         if (p as u8) < (phase as u8) {
             return Ok(p);
@@ -897,6 +965,30 @@ mod tests {
     }
 
     #[test]
+    fn active_phase_review_overrides_phase4_when_backlog_done() {
+        let dir = tmp_dir("activephase");
+        // Backlog APPROVED, toutes tâches done, review PENDING, specs LOCKED,
+        // gate APPROVED : déduction seule -> Phase4Exec.
+        let mut state = BlackboardState::default();
+        state.specs = Some(SpecState { status: Some(Status::Locked), base_branch: Some("main".into()) });
+        state.audit = Some(AuditState { verdict: Some(Verdict::Go), gate: Some(Gate::Approved) });
+        state.backlog = Some(SimpleState { status: Some(Status::Approved), verdict: None });
+        state.review = Some(SimpleState { status: None, verdict: Some(Verdict::Pending) });
+        save_state(&dir, &state).unwrap();
+        // Sans active_phase=exec : la Phase 4 n'est pas lancée -> on reste en
+        // Phase 3 (transition manuelle, pas de passage auto à Phase 4).
+        assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan, "sans active_phase=exec: Phase3Plan");
+        // active_phase="exec" -> Phase4Exec (Phase 4 explicitement lancée).
+        set_active_phase(&dir, "exec").unwrap();
+        assert_eq!(current_phase(&dir).unwrap(), Phase::Phase4Exec, "avec active_phase=exec: Phase4Exec");
+        // active_phase="review" -> Phase5Review.
+        set_active_phase(&dir, "review").unwrap();
+        assert_eq!(active_phase(&dir).as_deref(), Some("review"));
+        assert_eq!(current_phase(&dir).unwrap(), Phase::Phase5Review, "avec active_phase=review: Phase5Review");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn update_state_typed_writes_state_yaml_only() {
         let dir = tmp_dir("upd");
         write_blackboard_file(&dir, "review.md", "verdict: PENDING", "# review body").unwrap();
@@ -906,6 +998,32 @@ mod tests {
         let pairs = read_state_file(&dir, "review.md").unwrap();
         assert_eq!(pairs, vec![("verdict".to_string(), "APPROVED".to_string())]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- repo_fingerprint ---
+
+    #[test]
+    fn repo_fingerprint_set_get_roundtrip() {
+        let dir = tmp_dir("fp");
+        assert_eq!(repo_fingerprint(&dir), None, "absent par défaut (migration)");
+        set_repo_fingerprint(&dir, "abc123").unwrap();
+        assert_eq!(repo_fingerprint(&dir).as_deref(), Some("abc123"));
+        // Sérialisé dans state.yaml et absent quand None.
+        let text = read_to_string(state_path(&dir)).unwrap();
+        assert!(text.contains("repo_fingerprint: abc123"), "clé sérialisée: {text}");
+        let mut state = BlackboardState::default();
+        save_state(&dir, &state).unwrap();
+        let text = read_to_string(state_path(&dir)).unwrap();
+        assert!(!text.contains("repo_fingerprint"), "skippé quand None: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn repo_changed_comparison_logic() {
+        assert!(repo_changed(None, "abc"), "session legacy sans empreinte = non vérifiable = orpheline");
+        assert!(!repo_changed(Some("abc"), "abc"), "identique = reprise normale");
+        assert!(repo_changed(Some("abc"), "def"), "différent = session orpheline");
+        assert!(repo_changed(Some(""), "abc"), "vide != courant");
     }
 
     // --- Migration legacy ---

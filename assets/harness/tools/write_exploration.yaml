@@ -1,10 +1,13 @@
 name: write_exploration
-description: Écrit (remplace) le contenu de exploration.md sur le blackboard du harnais.
+description: Écrit une réponse d'exploration dans le dossier explorations/ du blackboard du harnais (explorations/explorations-N.md).
 parameters:
   type: object
   properties:
     body:
       type: string
-      description: Contenu complet de exploration.md à écrire.
+      description: Contenu Markdown complet de la réponse d'exploration à écrire.
+    name:
+      type: string
+      description: Nom optionnel du fichier (sans extension ni slash). Si absent, le fichier explorations/explorations-(N+1).md est choisi automatiquement (N = max existant).
   required:
     - body

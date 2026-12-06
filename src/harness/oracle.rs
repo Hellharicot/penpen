@@ -225,40 +225,50 @@ fn is_local_executable(path: &str) -> bool {
 /// invoqué est dans la liste blanche read-only, `Oracle` s'il est dans la
 /// liste blanche oracle, `Write` sinon. Un chemin relatif `./`/`../` vers un
 /// exécutable local est traité comme `Read` ; toute redirection `>` rend le
-/// segment `Write`.
-fn classify_segment(segment: &str) -> OracleCommandClass {
+/// segment `Write`. Un segment `cd <dir>` (sans redirection) est un changement
+/// de répertoire neutre : `None` (ignoré pour la classification).
+fn classify_segment(segment: &str) -> Option<OracleCommandClass> {
     if segment_has_redirection(segment) {
-        return OracleCommandClass::Write;
+        return Some(OracleCommandClass::Write);
     }
     let raw_first = segment.split_whitespace().next().unwrap_or("");
+    // `cd <dir>` seul : changement de répertoire neutre, ignoré.
+    if raw_first == "cd" {
+        return None;
+    }
     if (raw_first.starts_with("./") || raw_first.starts_with("../"))
         && is_local_executable(raw_first)
     {
-        return OracleCommandClass::Read;
+        return Some(OracleCommandClass::Read);
     }
     let first = raw_first.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
     // Normalise le basename (ex. /usr/bin/git -> git).
     let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
     if READ_ONLY_COMMANDS.contains(&base) {
-        OracleCommandClass::Read
+        Some(OracleCommandClass::Read)
     } else if ORACLE_COMMANDS.contains(&base) {
-        OracleCommandClass::Oracle
+        Some(OracleCommandClass::Oracle)
     } else {
-        OracleCommandClass::Write
+        Some(OracleCommandClass::Write)
     }
 }
 
 /// Classification d'une commande shell (Q5, C21, C78) : la commande est
 /// découpée sur `&&`, `||`, `|`, `;`, `&` et chaque segment est classé par
-/// son basename. `Read` si TOUS les segments sont read-only, `Oracle` si
-/// tous sont read-only ou oracle (au moins un oracle), `Write` sinon. Toute
-/// redirection `>` dans un segment rend la commande `Write`.
+/// son basename. Les segments `cd <dir>` (changement de répertoire neutre)
+/// sont ignorés. `Read` si TOUS les segments restants sont read-only,
+/// `Oracle` si tous sont read-only ou oracle (au moins un oracle), `Write`
+/// sinon. Toute redirection `>` dans un segment rend la commande `Write`.
 pub fn classify_oracle_command(command: &str) -> OracleCommandClass {
     let segments = split_command_segments(command);
     if segments.is_empty() {
         return OracleCommandClass::Write;
     }
-    let classes: Vec<OracleCommandClass> = segments.iter().map(|s| classify_segment(s)).collect();
+    let classes: Vec<OracleCommandClass> = segments.iter().filter_map(|s| classify_segment(s)).collect();
+    if classes.is_empty() {
+        // Que des `cd` : neutre, on classe Read (commande sans effet).
+        return OracleCommandClass::Read;
+    }
     if classes.iter().all(|c| *c == OracleCommandClass::Read) {
         OracleCommandClass::Read
     } else if classes
@@ -580,6 +590,19 @@ mod tests {
         assert_eq!(classify_oracle_command("ls | tee out.txt"), Write);
         assert_eq!(classify_oracle_command("cargo test && rm x"), Write);
         let _ = fs::remove_file(&bin);
+    }
+
+    #[test]
+    fn classify_oracle_command_cd_is_neutral() {
+        use OracleCommandClass::*;
+        // `cd <dir>` seul est ignoré : la classe vient des autres segments.
+        assert_eq!(classify_oracle_command("cd mon_projet && cargo run"), Oracle);
+        assert_eq!(classify_oracle_command("cd mon_projet && cargo build"), Oracle);
+        assert_eq!(classify_oracle_command("cd x && ls"), Read);
+        assert_eq!(classify_oracle_command("cd x && rm -rf /"), Write);
+        assert_eq!(classify_oracle_command("cd x"), Read);
+        // `cd` avec redirection reste Write.
+        assert_eq!(classify_oracle_command("cd x > f"), Write);
     }
 
     #[test]

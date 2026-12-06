@@ -30,6 +30,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use simplelog::LevelFilter;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::{
     env,
@@ -147,7 +148,7 @@ impl HarnessUsage {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(default)]
 pub struct Config {
     #[serde(rename = "chat_model")]
@@ -199,7 +200,14 @@ pub struct Config {
     pub document_loaders: HashMap<String, String>,
 
     pub highlight: bool,
+    /// Affiche les balises `<think>...</think>` dans le rendu (défaut: true).
+    /// Mettre à `false` masque le raisonnement du modèle.
+    pub show_thinking: bool,
     pub theme: Option<String>,
+    /// Couleur d'affichage des appels d'outils `>> tool ...` dans le REPL
+    /// (nom de couleur, ex: "Cyan", "Green", "Magenta"). Défaut : dimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_color: Option<String>,
     pub left_prompt: Option<String>,
     pub right_prompt: Option<String>,
 
@@ -255,6 +263,10 @@ pub struct Config {
     pub rag: Option<Arc<Rag>>,
     #[serde(skip)]
     pub agent: Option<Agent>,
+    /// Cache (RAM only) pour la résolution paresseuse du modèle de base du mode
+    /// courant quand aucun rôle/session/agent ne surcharge `model`.
+    #[serde(skip)]
+    base_model_cache: std::sync::RwLock<Option<Model>>,
 }
 
 impl Default for Config {
@@ -299,7 +311,9 @@ impl Default for Config {
             document_loaders: Default::default(),
 
             highlight: true,
+            show_thinking: true,
             theme: None,
+            tool_color: None,
             left_prompt: None,
             right_prompt: None,
 
@@ -330,6 +344,74 @@ impl Default for Config {
             session: None,
             rag: None,
             agent: None,
+            base_model_cache: Default::default(),
+        }
+    }
+}
+
+impl Clone for Config {
+    fn clone(&self) -> Self {
+        Self {
+            chat_model: self.chat_model.clone(),
+            dev_model: self.dev_model.clone(),
+            legacy_model: self.legacy_model.clone(),
+            temperature: self.temperature,
+            top_p: self.top_p,
+            dry_run: self.dry_run,
+            stream: self.stream,
+            save: self.save,
+            keybindings: self.keybindings.clone(),
+            editor: self.editor.clone(),
+            wrap: self.wrap.clone(),
+            wrap_code: self.wrap_code,
+            function_calling: self.function_calling,
+            use_tools: self.use_tools.clone(),
+            toolkits: self.toolkits.clone(),
+            active_toolkits: self.active_toolkits.clone(),
+            default_session: self.default_session.clone(),
+            repl_prelude: self.repl_prelude.clone(),
+            cmd_prelude: self.cmd_prelude.clone(),
+            agent_prelude: self.agent_prelude.clone(),
+            save_session: self.save_session.clone(),
+            compress_threshold: self.compress_threshold,
+            summarize_prompt: self.summarize_prompt.clone(),
+            summary_prompt: self.summary_prompt.clone(),
+            rag_embedding_model: self.rag_embedding_model.clone(),
+            rag_reranker_model: self.rag_reranker_model.clone(),
+            rag_top_k: self.rag_top_k,
+            rag_chunk_size: self.rag_chunk_size,
+            rag_chunk_overlap: self.rag_chunk_overlap,
+            rag_template: self.rag_template.clone(),
+            document_loaders: self.document_loaders.clone(),
+            highlight: self.highlight,
+            show_thinking: self.show_thinking,
+            theme: self.theme.clone(),
+            tool_color: self.tool_color.clone(),
+            left_prompt: self.left_prompt.clone(),
+            right_prompt: self.right_prompt.clone(),
+            serve_addr: self.serve_addr.clone(),
+            user_agent: self.user_agent.clone(),
+            save_shell_history: self.save_shell_history,
+            sync_models_url: self.sync_models_url.clone(),
+            clients: self.clients.clone(),
+            oracle_timeout_secs: self.oracle_timeout_secs,
+            max_tool_output_chars: self.max_tool_output_chars,
+            max_rounds: self.max_rounds,
+            activity_log: self.activity_log.clone(),
+            activity_log_max_lines: self.activity_log_max_lines,
+            info_flag: self.info_flag,
+            agent_variables: self.agent_variables.clone(),
+            model: self.model.clone(),
+            functions: self.functions.clone(),
+            working_mode: self.working_mode,
+            last_message: self.last_message.clone(),
+            role: self.role.clone(),
+            dev_pilot: self.dev_pilot.clone(),
+            harness_usage: self.harness_usage.clone(),
+            session: self.session.clone(),
+            rag: self.rag.clone(),
+            agent: self.agent.clone(),
+            base_model_cache: Default::default(),
         }
     }
 }
@@ -620,15 +702,18 @@ impl Config {
         Ok(())
     }
 
-    pub fn current_model(&self) -> &Model {
+    pub fn current_model(&self) -> Model {
         if let Some(session) = self.session.as_ref() {
-            session.model()
+            session.model().clone()
         } else if let Some(agent) = self.agent.as_ref() {
-            agent.model()
+            agent.model().clone()
         } else if let Some(role) = self.role.as_ref() {
-            role.model()
+            role.model().clone()
         } else {
-            &self.model
+            // No role/session/agent override: the base model follows the working
+            // mode (dev_model in DEV). `self.model` is only a fallback when the
+            // mode's model id cannot be resolved to a known model.
+            self.base_model()
         }
     }
 
@@ -644,6 +729,30 @@ impl Config {
             self.dev_model_id()
         } else {
             &self.chat_model
+        }
+    }
+
+    /// Base `Model` for the current working mode (no role/session/agent override).
+    /// Falls back on `self.model` when the id cannot be resolved to a known model.
+    fn base_model(&self) -> Model {
+        let id = self.base_model_id();
+        if id == self.model.id() {
+            return self.model.clone();
+        }
+        {
+            let cache = self.base_model_cache.read().unwrap();
+            if let Some(model) = cache.as_ref() {
+                if model.id() == id {
+                    return model.clone();
+                }
+            }
+        }
+        match Model::retrieve_model(self, id, ModelType::Chat) {
+            Ok(model) if model.id() == id => {
+                *self.base_model_cache.write().unwrap() = Some(model.clone());
+                model
+            }
+            _ => self.model.clone(),
         }
     }
 
@@ -669,7 +778,7 @@ impl Config {
         } else {
             let mut role = Role::default();
             role.batch_set(
-                &self.model,
+                &self.base_model(),
                 self.temperature,
                 self.top_p,
                 self.use_tools.clone(),
@@ -741,6 +850,7 @@ impl Config {
             ("wrap", wrap),
             ("wrap_code", self.wrap_code.to_string()),
             ("highlight", self.highlight.to_string()),
+            ("show_thinking", self.show_thinking.to_string()),
             ("theme", format_option_value(&self.theme)),
             ("config_file", display_path(&Self::config_file())),
             ("env_file", display_path(&Self::env_file())),
@@ -824,6 +934,10 @@ impl Config {
             "highlight" => {
                 let value = value.parse().with_context(|| "Invalid value")?;
                 config.write().highlight = value;
+            }
+            "show_thinking" => {
+                let value = value.parse().with_context(|| "Invalid value")?;
+                config.write().show_thinking = value;
             }
             _ => bail!("Unknown key '{key}'"),
         }
@@ -1925,6 +2039,7 @@ impl Config {
                         "stream",
                         "save",
                         "highlight",
+                        "show_thinking",
                     ];
                     values.sort_unstable();
                     values
@@ -1978,6 +2093,7 @@ impl Config {
                     .map(|v| v.id())
                     .collect(),
                 "highlight" => complete_bool(self.highlight),
+                "show_thinking" => complete_bool(self.show_thinking),
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
@@ -2087,10 +2203,18 @@ impl Config {
     }
 
     pub fn print_markdown(&self, text: &str) -> Result<()> {
+        let text = if self.show_thinking {
+            Cow::Borrowed(text)
+        } else {
+            strip_think_tag(text)
+        };
+        // Paragraphe à part : si le curseur n'est pas en colonne 0 (ex. texte
+        // streamé sans retour chariot final), on force un retour à la ligne.
+        print!("{}", crate::utils::ensure_newline_if_needed());
         if *IS_STDOUT_TERMINAL {
             let render_options = self.render_options()?;
             let mut markdown_render = MarkdownRender::init(render_options)?;
-            println!("{}", markdown_render.render(text));
+            println!("{}", markdown_render.render(&text));
         } else {
             println!("{text}");
         }
@@ -2118,7 +2242,13 @@ impl Config {
             output.insert("mode.chat", "true".to_string());
         }
         let role = self.extract_role();
-        output.insert("model", role.model().id());
+        // En DEV, `{model}` doit refléter le modèle réellement utilisé par le
+        // harnais (dev_model), pas celui d'une éventuelle session CHAT active.
+        if self.working_mode.is_dev() {
+            output.insert("model", self.base_model().id());
+        } else {
+            output.insert("model", role.model().id());
+        }
         output.insert("client_name", role.model().client_name().to_string());
         output.insert("model_name", role.model().name().to_string());
         output.insert(
@@ -2589,6 +2719,9 @@ impl Config {
 
         if let Some(Some(v)) = read_env_bool(&get_env_name("highlight")) {
             self.highlight = v;
+        }
+        if let Some(Some(v)) = read_env_bool(&get_env_name("show_thinking")) {
+            self.show_thinking = v;
         }
         if *NO_COLOR {
             self.highlight = false;
@@ -3206,6 +3339,142 @@ mod tests {
         config.working_mode = WorkingMode::Repl;
         let ctx = config.generate_prompt_context();
         assert!(!ctx.contains_key("dev_branch"));
+    }
+
+    #[test]
+    fn test_prompt_context_model_variable_uses_dev_model_in_dev() {
+        use crate::client::{ClientConfig, ModelData};
+
+        let mut config = Config::default();
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        let mut openai_config = ClientConfig::default();
+        if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
+            c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+        }
+        config.clients = vec![openai_config];
+        config.model = Model::new("openai", "gpt-4o");
+
+        // CHAT: {model} is the chat_model.
+        config.working_mode = WorkingMode::Repl;
+        let ctx = config.generate_prompt_context();
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some("openai:gpt-4o")
+        );
+
+        // DEV without session/agent/role: {model} must be the dev_model.
+        config.working_mode = WorkingMode::Dev;
+        let ctx = config.generate_prompt_context();
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some("openai:gpt-4o-mini"),
+            "DEV prompt must expose dev_model, not chat_model"
+        );
+        assert_eq!(config.current_model().id(), "openai:gpt-4o-mini");
+    }
+
+    #[test]
+    fn test_render_prompt_left_shows_dev_model_in_dev() {
+        use crate::client::{ClientConfig, ModelData};
+
+        let mut config = Config::default();
+        config.highlight = false;
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        let mut openai_config = ClientConfig::default();
+        if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
+            c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+        }
+        config.clients = vec![openai_config];
+        config.model = Model::new("openai", "gpt-4o");
+        config.left_prompt = Some("{model} ".to_string());
+
+        config.working_mode = WorkingMode::Repl;
+        assert_eq!(config.render_prompt_left(), "openai:gpt-4o ");
+
+        config.working_mode = WorkingMode::Dev;
+        assert_eq!(
+            config.render_prompt_left(),
+            "openai:gpt-4o-mini ",
+            "DEV REPL prompt must show dev_model"
+        );
+    }
+
+    #[test]
+    fn test_base_model_cache_switches_to_dev_model_in_dev() {
+        use crate::client::{ClientConfig, ModelData};
+
+        let mut config = Config::default();
+        config.highlight = false;
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        let mut openai_config = ClientConfig::default();
+        if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
+            c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+        }
+        config.clients = vec![openai_config];
+        config.model = Model::new("openai", "gpt-4o");
+        config.left_prompt = Some("{model} ".to_string());
+
+        // REPL: fill the cache with the chat_model.
+        config.working_mode = WorkingMode::Repl;
+        assert_eq!(config.render_prompt_left(), "openai:gpt-4o ");
+
+        // DEV: the cache must not poison the resolution with the chat_model.
+        config.set_working_mode(WorkingMode::Dev).unwrap();
+        let prompt = config.render_prompt_left();
+        assert!(
+            prompt.contains("gpt-4o-mini"),
+            "DEV prompt must show dev_model: {prompt}"
+        );
+        assert!(
+            !prompt.contains("openai:gpt-4o "),
+            "DEV prompt must not show chat_model: {prompt}"
+        );
+        assert_eq!(config.current_model().id(), "openai:gpt-4o-mini");
+    }
+
+    #[test]
+    fn test_prompt_context_model_uses_dev_model_in_dev_with_active_session() {
+        use crate::client::{ClientConfig, ModelData};
+
+        let mut config = Config::default();
+        config.highlight = false;
+        config.chat_model = "openai:gpt-4o".into();
+        config.dev_model = Some("openai:gpt-4o-mini".into());
+        let mut openai_config = ClientConfig::default();
+        if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
+            c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
+        }
+        config.clients = vec![openai_config];
+        config.model = Model::new("openai", "gpt-4o");
+        config.left_prompt = Some("{model} ".to_string());
+
+        // Session CHAT active (ex. `temp`) héritée, modèle = chat_model.
+        {
+            let mut cfg = config.clone();
+            cfg.session = Some(crate::config::session::Session::new(&cfg, "temp"));
+            config = cfg;
+        }
+        config.working_mode = WorkingMode::Repl;
+        assert_eq!(config.render_prompt_left(), "openai:gpt-4o ");
+
+        // En DEV avec la session encore active, {model} doit afficher le
+        // dev_model (modèle réellement appelé par le harnais), pas le modèle
+        // de la session.
+        config.working_mode = WorkingMode::Dev;
+        let ctx = config.generate_prompt_context();
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some("openai:gpt-4o-mini"),
+            "DEV prompt must expose dev_model even with an active session"
+        );
+        assert_eq!(
+            config.render_prompt_left(),
+            "openai:gpt-4o-mini ",
+            "DEV REPL prompt must show dev_model, not the session model"
+        );
     }
 
     #[test]

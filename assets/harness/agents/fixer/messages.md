@@ -32,4 +32,7 @@ incertitude via `request_info` au lead plutôt que de spéculer.
 <output_contract>
 `fix.md` contient : la cause racine prouvée, le correctif minimal fichier par
 fichier, et l'oracle de reproduction du défaut.
+Dans ta réponse finale, ne recopie pas le contenu de `fix.md` : dis juste que
+le diagnostic est terminé, que les détails sont dans `blackboard/fix.md`, et
+fais une synthèse en un paragraphe.
 </output_contract>

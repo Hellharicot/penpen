@@ -54,7 +54,9 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
     match tool {
         "read_audit" | "write_audit" => Ok("audit.md"),
         "read_review" | "write_review" => Ok("review.md"),
-        "read_exploration" | "write_exploration" => Ok("exploration.md"),
+        // C79 : les explorations vivent dans le dossier `explorations/`
+        // (traité à part, ne mappe pas vers un fichier unique).
+        "read_exploration" | "write_exploration" => bail!("exploration tools handled separately"),
         "read_fix" | "write_fix" => Ok("fix.md"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         // C57b : `read_tasks` lit `backlog.yaml` (tâches du backlog).
@@ -94,6 +96,11 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     // C92 : CRUD des tâches sur `backlog.yaml`.
     if matches!(tool, "read_task" | "update_task" | "remove_task") {
         return eval_tasks_tool_in(dir, tool, arguments);
+    }
+    // C79 : explorations dans le dossier `explorations/` (fichiers
+    // `explorations-N.md`), pas un fichier blackboard unique.
+    if matches!(tool, "read_exploration" | "write_exploration") {
+        return eval_exploration_tool_in(dir, tool, arguments);
     }
     let file = blackboard_file(tool)?;
     let path = dir.join(file);
@@ -278,6 +285,88 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
     }
 }
 
+/// C79 : exécute `read_exploration` / `write_exploration` sur le dossier
+/// `explorations/` du dossier harness `dir`. Sans paramètre `name` :
+/// `write_exploration` écrit `explorations/explorations-(N+1).md` (N = max
+/// existant) et `read_exploration` concatène tous les `explorations-*.md`
+/// triés par nom avec en-têtes `## explorations-N.md`. Avec `name` :
+/// cible un seul fichier `explorations/<name>.md` (noms avec `/` ou `..`
+/// refusés).
+fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    let explorations = dir.join("explorations");
+    let name = arguments.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
+    if let Some(n) = &name {
+        if n.contains('/') || n.contains("..") || n.is_empty() {
+            bail!("Invalid `name` for {tool}: must be a plain file name without `/` or `..`");
+        }
+    }
+    if tool == "read_exploration" {
+        std::fs::create_dir_all(&explorations)
+            .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
+        if let Some(n) = &name {
+            let path = explorations.join(format!("{n}.md"));
+            if !path.exists() {
+                bail!("`explorations/{n}.md` n'existe pas encore.");
+            }
+            let content = read_to_string(&path)
+                .with_context(|| format!("Unable to read `{}`", path.display()))?;
+            return Ok(json!({"file": format!("explorations/{n}.md"), "content": content}));
+        }
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&explorations)
+            .with_context(|| format!("Unable to read `{}`", explorations.display()))?
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.starts_with("explorations-") && n.ends_with(".md")
+                    })
+            })
+            .collect();
+        files.sort();
+        let mut content = String::new();
+        for p in &files {
+            let fname = p.file_name().unwrap().to_string_lossy().to_string();
+            let body = read_to_string(p)
+                .with_context(|| format!("Unable to read `{}`", p.display()))?;
+            content.push_str(&format!("## {fname}\n\n{body}"));
+            if !body.ends_with('\n') {
+                content.push('\n');
+            }
+            content.push('\n');
+        }
+        return Ok(json!({"file": "explorations/", "files": files.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), "content": content}));
+    }
+    // write_exploration
+    let body = arguments
+        .get("body")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
+    std::fs::create_dir_all(&explorations)
+        .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
+    let file_name = match &name {
+        Some(n) => format!("{n}.md"),
+        None => {
+            // Auto-incrément : max N des explorations-N.md existants + 1.
+            let mut max_n = 0usize;
+            for entry in std::fs::read_dir(&explorations).into_iter().flatten().flatten() {
+                if let Some(fname) = entry.file_name().to_str() {
+                    if let Some(rest) = fname.strip_prefix("explorations-").and_then(|r| r.strip_suffix(".md")) {
+                        if let Ok(n) = rest.parse::<usize>() {
+                            max_n = max_n.max(n);
+                        }
+                    }
+                }
+            }
+            format!("explorations-{}.md", max_n + 1)
+        }
+    };
+    let path = explorations.join(&file_name);
+    std::fs::write(&path, body.trim_start_matches('\n'))
+        .with_context(|| format!("Unable to write `{}`", path.display()))?;
+    Ok(json!({"file": format!("explorations/{file_name}"), "status": "written"}))
+}
+
 /// C79 : vide le buffer `explorations/` du dossier harness `dir` (garde le
 /// répertoire lui-même). Appelé à chaque changement de tâche active en
 /// Phase 4 et à chaque transition de phase. Ignore silencieusement un
@@ -421,27 +510,61 @@ mod tests {
     }
 
     #[test]
-    fn read_exploration_returns_body() {
+    fn read_exploration_concatenates_all_files() {
         let dir = temp_harness_dir("read-exploration");
-        write_blackboard_file(&dir, "exploration.md", "status: DRAFT", "# Exploration\n\nCorps.\n").unwrap();
+        let expl = dir.join("explorations");
+        fs::create_dir_all(&expl).unwrap();
+        fs::write(expl.join("explorations-2.md"), "réponse 2\n").unwrap();
+        fs::write(expl.join("explorations-1.md"), "# Exploration 1\n\nCorps.\n").unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_exploration", &json!({})).unwrap();
-        assert_eq!(out["file"], "exploration.md");
+        assert_eq!(out["file"], "explorations/");
         let content = out["content"].as_str().unwrap();
-        assert!(content.contains("# Exploration"));
+        assert!(content.contains("## explorations-1.md"));
+        assert!(content.contains("## explorations-2.md"));
+        assert!(content.contains("# Exploration 1"));
+        // Triés par nom : 1 avant 2.
+        let i1 = content.find("## explorations-1.md").unwrap();
+        let i2 = content.find("## explorations-2.md").unwrap();
+        assert!(i1 < i2, "tri par nom: {content}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn write_exploration_preserves_state() {
+    fn read_exploration_with_name_reads_single_file() {
+        let dir = temp_harness_dir("read-exploration-name");
+        let expl = dir.join("explorations");
+        fs::create_dir_all(&expl).unwrap();
+        fs::write(expl.join("explorations-1.md"), "un\n").unwrap();
+        fs::write(expl.join("explorations-2.md"), "deux\n").unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "explorations-2"})).unwrap();
+        assert_eq!(out["file"], "explorations/explorations-2.md");
+        assert_eq!(out["content"].as_str().unwrap(), "deux\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_exploration_auto_increments() {
         let dir = temp_harness_dir("write-exploration");
-        write_blackboard_file(&dir, "exploration.md", "status: DRAFT", "ancien corps\n").unwrap();
-        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Nouveau\n"})).unwrap();
-        assert_eq!(out["status"], "written");
-        let text = read_to_string(dir.join("exploration.md")).unwrap();
-        assert!(!text.contains("---"), "Markdown pur: {text}");
-        assert!(read_state_file(&dir, "exploration.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
-        assert!(text.contains("# Nouveau"));
-        assert!(!text.contains("ancien corps"));
+        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Un\n"})).unwrap();
+        assert_eq!(out["file"], "explorations/explorations-1.md");
+        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Deux\n"})).unwrap();
+        assert_eq!(out["file"], "explorations/explorations-2.md");
+        let text = read_to_string(dir.join("explorations/explorations-1.md")).unwrap();
+        assert!(text.contains("# Un"));
+        assert!(!dir.join("exploration.md").exists(), "exploration.md ne doit plus être écrit");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_exploration_with_name_and_rejects_bad_names() {
+        let dir = temp_harness_dir("write-exploration-name");
+        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "x\n", "name": "ma-recherche"})).unwrap();
+        assert_eq!(out["file"], "explorations/ma-recherche.md");
+        assert!(dir.join("explorations/ma-recherche.md").exists());
+        let err = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "x\n", "name": "../evil"})).unwrap_err();
+        assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
+        let err = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "a/b"})).unwrap_err();
+        assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -480,11 +603,13 @@ mod tests {
         // C91 : les outils specs (read_spec/read_specs/add_spec/update_spec/remove_spec)
         // sont gérés à part (ne mappent pas vers un fichier blackboard .md).
         // C92 : les outils tâches (read_task/update_task/remove_task) sont gérés à part.
+        // C79 : read_exploration/write_exploration sont gérés à part (dossier explorations/).
         assert!(blackboard_file("read_activity").is_err());
         for tool in BLACKBOARD_TOOLS {
             let is_specs_tool = matches!(tool, "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec");
             let is_task_tool = matches!(tool, "read_task" | "update_task" | "remove_task");
-            if *tool != *"read_activity" && !is_specs_tool && !is_task_tool {
+            let is_exploration_tool = matches!(tool, "read_exploration" | "write_exploration");
+            if *tool != *"read_activity" && !is_specs_tool && !is_task_tool && !is_exploration_tool {
                 assert!(blackboard_file(tool).is_ok(), "{tool} must map to a file");
             }
         }

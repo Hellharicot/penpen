@@ -185,7 +185,6 @@ mod tests {
 
         // --- Phase 2 : audit.md créé à l'entrée de la phase (C1) ---
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "exploration.md").unwrap();
         let transitions = finish_audit(&bb, "GO").unwrap();
         // C37 : plus de transition auto retournée (liste vide).
         assert!(transitions.is_empty());
@@ -235,13 +234,16 @@ mod tests {
         .unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
-        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
+        // Sans lancement explicite de la Phase 4 : on reste en Phase 3.
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         // Entrée manuelle en Phase 4 (`:exec`) : fix.md créé
         // (C1) et backlog.yaml passé APPROVED — on applique les mêmes effets que
         // `apply_phase_command("exec")` directement sur `bb`.
         crate::harness::ensure_blackboard_file(&bb, "fix.md").unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
+        crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert!(bb.join("fix.md").exists());
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
         // --- Phase 4 : tâches done (commit uniquement si dirty) ---
         // Le blackboard est dans le dépôt : on le commit pour avoir un tree
@@ -464,7 +466,6 @@ mod tests {
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "exploration.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
@@ -502,6 +503,9 @@ mod tests {
         // backlog non vide) → déduction Phase 4.
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        // Phase 4 non lancée explicitement : on reste en Phase 3.
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
+        crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }
@@ -801,14 +805,15 @@ mod tests {
         }
     }
 
-    /// C89 : BLACKBOARD = 6 fichiers (specs, audit, review, exploration,
-    /// fix, architecture).
+    /// C89 : BLACKBOARD = 5 fichiers (specs, audit, review, fix,
+    /// architecture) — C79 : `exploration.md` remplacé par le dossier
+    /// `explorations/`.
     #[test]
-    fn c89_blackboard_has_6_files() {
-        assert_eq!(crate::harness::state::BLACKBOARD_FILES.len(), 6);
+    fn c89_blackboard_has_5_files() {
+        assert_eq!(crate::harness::state::BLACKBOARD_FILES.len(), 5);
         assert_eq!(
             crate::harness::state::BLACKBOARD_FILES,
-            ["specs.yaml", "audit.md", "review.md", "exploration.md", "fix.md", "architecture.md"]
+            ["specs.yaml", "audit.md", "review.md", "fix.md", "architecture.md"]
         );
     }
 
@@ -825,7 +830,6 @@ mod tests {
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "exploration.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
@@ -860,6 +864,9 @@ mod tests {
         let transitions = crate::harness::control::finish_backlog(&bb).unwrap();
         assert!(transitions.is_empty(), "C37 : pas de transition auto retournée");
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
+        crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }
@@ -925,6 +932,9 @@ mod tests {
         finish_architecture(&bb).unwrap();
         crate::harness::backlog::save_backlog(&bb, &[task("T-1", "t", crate::harness::backlog::BacklogStatus::Pending, vec![])]).unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
+        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
+        crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         // review APPROVED → EndOfPipeline.
         crate::harness::ensure_blackboard_file(&bb, "review.md").unwrap();
@@ -960,7 +970,6 @@ mod tests {
 
         // --- Phase 2 : audit GO + gate APPROVED -> Phase 3 ---
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "exploration.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
@@ -985,6 +994,9 @@ mod tests {
         let transitions = crate::harness::control::finish_backlog(&bb).unwrap();
         assert!(transitions.is_empty(), "C37 : pas de transition auto retournée");
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
+        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
+        crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }

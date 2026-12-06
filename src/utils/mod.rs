@@ -179,6 +179,84 @@ pub fn dimmed_text(input: &str) -> String {
     nu_ansi_term::Style::new().dimmed().paint(input).to_string()
 }
 
+/// Retourne `"\n"` si `col != 0`, `""` sinon (variante pure, testable).
+pub fn newline_prefix_for_col(col: u16) -> &'static str {
+    if col == 0 {
+        ""
+    } else {
+        "\n"
+    }
+}
+
+/// Si le curseur n'est pas en colonne 0 (ex. texte streamé sans retour
+/// chariot final), retourne `"\n"` pour forcer un retour à la ligne avant
+/// d'imprimer un paragraphe à part (tool call, bloc thinking). Ne rien
+/// faire si on est déjà en début de ligne (évite les doubles sauts).
+pub fn ensure_newline_if_needed() -> &'static str {
+    match crossterm::cursor::position() {
+        Ok((col, _)) => newline_prefix_for_col(col),
+        Err(_) => "",
+    }
+}
+
+pub fn thinking_text(input: &str) -> String {
+    if *NO_COLOR {
+        return input.to_string();
+    }
+    nu_ansi_term::Style::new()
+        .italic()
+        .dimmed()
+        .paint(input)
+        .to_string()
+}
+
+fn parse_color(name: &str) -> Option<nu_ansi_term::Color> {
+    match name.to_ascii_lowercase().as_str() {
+        "black" => Some(nu_ansi_term::Color::Black),
+        "red" => Some(nu_ansi_term::Color::Red),
+        "green" => Some(nu_ansi_term::Color::Green),
+        "yellow" => Some(nu_ansi_term::Color::Yellow),
+        "blue" => Some(nu_ansi_term::Color::Blue),
+        "magenta" => Some(nu_ansi_term::Color::Magenta),
+        "cyan" => Some(nu_ansi_term::Color::Cyan),
+        "white" => Some(nu_ansi_term::Color::White),
+        other => {
+            if let Some(fixed) = other.strip_prefix("fixed") {
+                fixed
+                    .trim_start_matches('(')
+                    .trim_end_matches(')')
+                    .parse::<u8>()
+                    .ok()
+                    .map(nu_ansi_term::Color::Fixed)
+            } else if let Some(rgb) = other.strip_prefix("rgb") {
+                let parts: Vec<u8> = rgb
+                    .trim_start_matches('(')
+                    .trim_end_matches(')')
+                    .split(',')
+                    .filter_map(|p| p.trim().parse::<u8>().ok())
+                    .collect();
+                if parts.len() == 3 {
+                    Some(nu_ansi_term::Color::Rgb(parts[0], parts[1], parts[2]))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        },
+    }
+}
+
+pub fn tool_call_text(input: &str, color: Option<&str>) -> String {
+    if *NO_COLOR {
+        return input.to_string();
+    }
+    if let Some(c) = color.and_then(parse_color) {
+        return nu_ansi_term::Style::new().fg(c).paint(input).to_string();
+    }
+    dimmed_text(input)
+}
+
 pub fn multiline_text(input: &str) -> String {
     input
         .split('\n')
@@ -248,5 +326,63 @@ mod tests {
         );
         assert!(safe_join_path("C:\\Users\\user\\dir1", "/files/file1").is_none());
         assert!(safe_join_path("C:\\Users\\user\\dir1", "../file1").is_none());
+    }
+
+    // NO_COLOR est un LazyLock initialisé avec `!IS_STDOUT_TERMINAL` : en
+    // environnement de test (stdout non-TTY) il vaut true, donc les helpers
+    // renvoient le texte brut. On teste donc le rendu brut ici, et le rendu
+    // ANSI via les styles nus de nu_ansi_term.
+    #[test]
+    fn test_tool_call_text_no_color_returns_raw() {
+        assert_eq!(tool_call_text(">> tool x", Some("Red")), ">> tool x");
+        assert_eq!(tool_call_text(">> tool x", None), ">> tool x");
+        assert_eq!(thinking_text("pensée"), "pensée");
+    }
+
+    #[test]
+    fn test_tool_call_text_red_ansi() {
+        let style = nu_ansi_term::Style::new().fg(nu_ansi_term::Color::Red);
+        let out = style.paint(">> tool x").to_string();
+        assert!(out.contains("\u{1b}[31m"), "expected red ANSI code: {out:?}");
+        assert!(out.contains(">> tool x"));
+    }
+
+    #[test]
+    fn test_tool_call_text_none_is_dimmed_ansi() {
+        let out = nu_ansi_term::Style::new().dimmed().paint(">> tool x").to_string();
+        assert!(out.contains("\u{1b}[2m"), "expected dimmed ANSI code: {out:?}");
+    }
+
+    #[test]
+    fn test_thinking_text_style_ansi() {
+        let out = nu_ansi_term::Style::new()
+            .italic()
+            .dimmed()
+            .paint("pensée")
+            .to_string();
+        // nu_ansi_term combine les attributs : "\u{1b}[2;3m" = dimmed + italic
+        assert!(out.contains("3m"), "expected italic ANSI code: {out:?}");
+        assert!(out.contains("2"), "expected dimmed ANSI code: {out:?}");
+        assert!(out.contains("pensée"));
+    }
+
+    #[test]
+    fn test_newline_prefix_for_col() {
+        assert_eq!(newline_prefix_for_col(0), "");
+        assert_eq!(newline_prefix_for_col(1), "\n");
+        assert_eq!(newline_prefix_for_col(42), "\n");
+    }
+
+    #[test]
+    fn test_parse_color_names() {
+        assert_eq!(parse_color("Red"), Some(nu_ansi_term::Color::Red));
+        assert_eq!(parse_color("cyan"), Some(nu_ansi_term::Color::Cyan));
+        assert_eq!(parse_color("Magenta"), Some(nu_ansi_term::Color::Magenta));
+        assert_eq!(parse_color("fixed42"), Some(nu_ansi_term::Color::Fixed(42)));
+        assert_eq!(
+            parse_color("rgb(1,2,3)"),
+            Some(nu_ansi_term::Color::Rgb(1, 2, 3))
+        );
+        assert_eq!(parse_color("not-a-color"), None);
     }
 }

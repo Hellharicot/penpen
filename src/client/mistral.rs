@@ -379,6 +379,17 @@ impl OutputRenderer {
         }
     }
 
+    pub fn reasoning(&mut self, text: &str, out: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if !self.thinking {
+            out("<think>\n")?;
+            self.thinking = true;
+        }
+        out(text)
+    }
+
     fn text(&mut self, text: &str, out: &mut dyn FnMut(&str) -> Result<()>) -> Result<()> {
         if text.is_empty() {
             return Ok(());
@@ -453,6 +464,14 @@ impl StreamState {
         if !delta["content"].is_null() {
             self.renderer
                 .content(&delta["content"], &mut |v| handler.text(v))?;
+        }
+
+        for field in ["reasoning_content", "reasoning"] {
+            if let Some(text) = delta[field].as_str().filter(|v| !v.is_empty()) {
+                self.renderer
+                    .reasoning(text, &mut |v| handler.text(v))?;
+                break;
+            }
         }
 
         if let Some(calls) = delta["tool_calls"].as_array() {
@@ -691,5 +710,26 @@ mod tests {
         assert_eq!(text, "<think>\nponder\n</think>\n\nHello");
         assert!(calls.is_empty());
         assert_eq!(usage, Some((120, 90, 15)));
+    }
+
+    #[test]
+    fn test_stream_reasoning_content_delta() {
+        let (tx, mut rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut state = StreamState::default();
+        let events = [
+            json!({"choices": [{"delta": {"reasoning_content": "let me "}}]}),
+            json!({"choices": [{"delta": {"reasoning": "think"}}]}),
+            json!({"choices": [{"delta": {"content": "Done."}}]}),
+        ];
+        for event in events {
+            assert!(!state.process(&event, &mut handler).unwrap());
+        }
+        state.finish(&mut handler).unwrap();
+        rx.close();
+        let (text, calls, usage) = handler.take_with_usage();
+        assert_eq!(text, "<think>\nlet me think\n</think>\n\nDone.");
+        assert!(calls.is_empty());
+        assert!(usage.is_none());
     }
 }

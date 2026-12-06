@@ -23,4 +23,7 @@ Termine quand l'ensemble des specs est complet, cohérent et sans doublon.
 Confirme-le à l'utilisateur en lui disant qu'il peut utiliser `:next` pour
 passer à la phase suivante. Vérifie chaque spec avant de clôturer. Déclare tout
 blocage métier à l'utilisateur plutôt que de deviner.
+Dans ta réponse finale, ne recopie pas le contenu de `specs.yaml` : dis juste
+que les specs sont terminées, que les détails sont dans `blackboard/specs.yaml`,
+et fais une synthèse en un paragraphe.
 </stopping_and_escalation>

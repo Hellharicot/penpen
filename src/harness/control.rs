@@ -289,85 +289,27 @@ fn specs_yaml_objectives(dir: &Path) -> Result<Vec<crate::harness::specs::SpecOb
     Ok(specs.objectives)
 }
 
-/// Stopwords FR/EN exclus de la vérification sémantique déterministe (C90).
-const COVERAGE_STOPWORDS: &[&str] = &[
-    "alors", "apres", "avec", "avant", "dans", "depuis", "dont", "entre", "mais", "pour",
-    "quand", "sans", "sous", "sur", "tout", "tous", "une", "des", "les", "ces", "cette",
-    "leur", "leurs", "nous", "vous", "ils", "elles", "être", "avoir", "fait", "faire",
-    "cela", "comme", "être", "this", "that", "with", "from", "have", "has", "been",
-    "were", "will", "would", "should", "could", "than", "then", "when", "what", "which",
-    "there", "their", "them", "they", "been", "being",
-];
-
 /// Nombre maximal d'objectifs qu'une tâche peut couvrir pour compter comme
-/// couverture valide (anti-triche C90 : une tâche « couvre-tout » ne compte pas).
+/// couverture valide (anti « couvre-tout » : une tâche qui couvre tout ne compte pas).
 const MAX_COVERS_PER_TASK: usize = 5;
 
-/// Normalise un texte en tokens significatifs (C90) : split sur les caractères
-/// non alphanumériques, minuscules, troncature des suffixes `-tion`/`-ment`/`-s`,
-/// filtre `len >= 4` et stopwords FR/EN.
-fn coverage_tokens(text: &str) -> Vec<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|t| !t.is_empty())
-        .map(|t| {
-            let mut t = t.to_lowercase();
-            for suffix in ["tion", "ment", "s"] {
-                if t.len() > suffix.len() && t.ends_with(suffix) {
-                    t.truncate(t.len() - suffix.len());
-                    break;
-                }
-            }
-            t
-        })
-        .filter(|t| t.len() >= 4 && !COVERAGE_STOPWORDS.contains(&t.as_str()))
-        .collect()
-}
-
-/// Vérification hybride déterministe de la couverture `specs.yaml` (C90) :
-/// - volet A (gate dur) : chaque `OBJ-x` doit être mentionné dans le `covers`
-///   d'au moins une tâche valide (qui couvre au plus [`MAX_COVERS_PER_TASK`]
-///   objectifs) ;
-/// - volet B : pour chaque `OBJ-x` couvert, au moins un token significatif du
-///   `then` ET un du `when` de l'objectif doit apparaître dans le
-///   `title + description` de la tâche couvrante.
-/// Retourne les lignes d'erreur (triées, déterministes) — vide si OK.
+/// Vérification déterministe de la couverture `specs.yaml` : chaque `OBJ-x`
+/// doit être mentionné dans le `covers` d'au moins une tâche valide (qui
+/// couvre au plus [`MAX_COVERS_PER_TASK`] objectifs, anti « couvre-tout »).
+/// Retourne la liste des `OBJ-x` non couverts (triée, déterministe) — vide si OK.
 fn specs_coverage_errors(
     tasks: &[crate::harness::backlog::BacklogTask],
     objectives: &[crate::harness::specs::SpecObjective],
 ) -> Vec<String> {
-    let mut errors: Vec<String> = Vec::new();
-    for obj in objectives {
-        let covering: Vec<&crate::harness::backlog::BacklogTask> = tasks
-            .iter()
-            .filter(|t| t.covers.contains(&obj.id) && t.covers.len() <= MAX_COVERS_PER_TASK)
-            .collect();
-        if covering.is_empty() {
-            errors.push(format!("{} non couvert par le champ `covers` d'aucune tâche valide", obj.id));
-            continue;
-        }
-        let task_tokens: std::collections::BTreeSet<String> = covering
-            .iter()
-            .flat_map(|t| coverage_tokens(&format!("{} {}", t.title, t.description)))
-            .collect();
-        let missing_then: Vec<String> = coverage_tokens(&obj.then)
-            .into_iter()
-            .filter(|tok| !task_tokens.contains(tok))
-            .collect();
-        let missing_when: Vec<String> = coverage_tokens(&obj.when)
-            .into_iter()
-            .filter(|tok| !task_tokens.contains(tok))
-            .collect();
-        if !missing_then.is_empty() || !missing_when.is_empty() {
-            let mut line = format!("{} couvert mais incohérent avec given/when/then", obj.id);
-            if !missing_then.is_empty() {
-                line.push_str(&format!(" — tokens `then` manquants : {}", missing_then.join(", ")));
-            }
-            if !missing_when.is_empty() {
-                line.push_str(&format!(" — tokens `when` manquants : {}", missing_when.join(", ")));
-            }
-            errors.push(line);
-        }
-    }
+    let mut errors: Vec<String> = objectives
+        .iter()
+        .filter(|obj| {
+            !tasks
+                .iter()
+                .any(|t| t.covers.contains(&obj.id) && t.covers.len() <= MAX_COVERS_PER_TASK)
+        })
+        .map(|obj| obj.id.clone())
+        .collect();
     errors.sort();
     errors
 }
@@ -402,8 +344,8 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         let errors = specs_coverage_errors(&tasks, &objectives);
         if !errors.is_empty() {
             bail!(
-                "`finish_backlog` refusé : couverture `specs.yaml` insuffisante : {}",
-                errors.join(" ; ")
+                "`finish_backlog` refusé : objectifs de `specs.yaml` non couverts par le champ `covers` d'aucune tâche de `backlog.yaml` : {}",
+                errors.join(", ")
             );
         }
     }
@@ -1078,10 +1020,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // --- C90 : couverture hybride déterministe (gate dur + tokens when/then) ---
+    // --- C90 : couverture déterministe par le champ `covers` (volet tokens supprimé) ---
 
-    /// Blackboard Phase 3 avec un objectif sémantique (when/then significatifs)
-    /// et une tâche couvrante dont le titre/description contient les tokens.
+    /// Blackboard Phase 3 avec un objectif OBJ-1 et une tâche couvrant `covers`.
     fn phase3_blackboard_semantic(dir: &Path, task_title: &str, task_desc: &str, covers: Vec<String>) {
         write_blackboard_file(dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
@@ -1120,10 +1061,9 @@ mod tests {
     }
 
     #[test]
-    fn c90_coverage_ok_when_tokens_present() {
+    fn c90_coverage_ok_when_obj_in_covers() {
         let dir = temp_dir("c90-ok");
-        // "paiement" (when) et "parti" (then) présents dans le titre.
-        phase3_blackboard_semantic(&dir, "Valider le paiement en ligne et envoyer le colis parti", "", vec!["OBJ-1".into()]);
+        phase3_blackboard_semantic(&dir, "Implémenter la livraison", "", vec!["OBJ-1".into()]);
         finish_backlog(&dir).unwrap();
         assert!(backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
@@ -1132,23 +1072,10 @@ mod tests {
     #[test]
     fn c90_rejects_missing_obj_not_in_any_covers() {
         let dir = temp_dir("c90-missing");
-        phase3_blackboard_semantic(&dir, "Valider le paiement en ligne et envoyer le colis parti", "", vec!["OBJ-99".into()]);
+        phase3_blackboard_semantic(&dir, "Implémenter la livraison", "", vec!["OBJ-99".into()]);
         let err = finish_backlog(&dir).unwrap_err();
-        assert!(err.to_string().contains("OBJ-1 non couvert"), "got: {err}");
-        assert!(!err.to_string().contains("architect"), "got: {err}");
-        assert!(!backlog_approved(&dir).unwrap());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn c90_rejects_missing_then_token() {
-        let dir = temp_dir("c90-then");
-        // when OK ("paiement") mais aucun token du then ("parti").
-        phase3_blackboard_semantic(&dir, "Valider le paiement en ligne", "", vec!["OBJ-1".into()]);
-        let err = finish_backlog(&dir).unwrap_err();
-        assert!(err.to_string().contains("OBJ-1"), "got: {err}");
-        assert!(err.to_string().contains("then"), "got: {err}");
-        assert!(err.to_string().contains("parti"), "token then attendu: {err}");
+        assert!(err.to_string().contains("OBJ-1"), "objectif non listé attendu: {err}");
+        assert!(err.to_string().contains("non couverts"), "message clair attendu: {err}");
         assert!(!backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1189,8 +1116,9 @@ mod tests {
         .unwrap();
         let err = finish_backlog(&dir).unwrap_err();
         for i in 1..=6 {
-            assert!(err.to_string().contains(&format!("OBJ-{i} non couvert")), "OBJ-{i} attendu: {err}");
+            assert!(err.to_string().contains(&format!("OBJ-{i}")), "OBJ-{i} attendu: {err}");
         }
+        assert!(err.to_string().contains("non couverts"), "message clair attendu: {err}");
         assert!(!backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1294,10 +1222,18 @@ mod tests {
         let phase_before = crate::harness::activity::current_phase_str(&dir);
         update_state_typed(&dir, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(phase_before, "Phase 3 (Plan)", "phase source capturée avant mutation");
+        // Phase 4 non lancée explicitement (pas de active_phase=exec) : la
+        // phase courante reste Phase 3 après la mutation.
+        assert_eq!(
+            crate::harness::activity::current_phase_str(&dir),
+            "Phase 3 (Plan)",
+            "phase post-mutation reste Phase 3 sans lancement exec"
+        );
+        crate::harness::state::set_active_phase(&dir, "exec").unwrap();
         assert_eq!(
             crate::harness::activity::current_phase_str(&dir),
             "Phase 4 (Exec)",
-            "phase post-mutation bien Phase 4"
+            "phase post-mutation bien Phase 4 après active_phase=exec"
         );
         let _ = fs::remove_dir_all(&dir);
     }

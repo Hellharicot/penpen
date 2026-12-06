@@ -19,4 +19,7 @@ Termine via `finish_review` quand chaque `OBJ-x` est vérifié conforme dans le 
 
 <output_contract>
 `review.md` contient : le verdict par `OBJ-x` fondé sur le diff, les résultats de tests critiques, et le verdict global `APPROVED`/`CHANGES_REQUESTED`.
+Dans ta réponse finale, ne recopie pas le contenu de `review.md` : dis juste
+que la revue est terminée, que les détails sont dans `blackboard/review.md`,
+et fais une synthèse en un paragraphe.
 </output_contract>
