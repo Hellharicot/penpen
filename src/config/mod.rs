@@ -3478,6 +3478,36 @@ mod tests {
     }
 
     #[test]
+    fn test_chat_command_applies_repl_prelude_after_dev() {
+        // `:chat` en REPL : set_working_mode(Repl) quitte la session DEV (état
+        // vide), puis apply_prelude() doit peupler session + rôle du prelude.
+        let mut config = Config::default();
+        config.repl_prelude = Some("temp:default".to_string());
+        config.working_mode = WorkingMode::Dev;
+        {
+            let mut cfg = config.clone();
+            cfg.session = Some(crate::config::session::Session::new(&cfg, "pilote"));
+            config = cfg;
+        }
+        assert!(config.state().contains(StateFlags::SESSION_EMPTY));
+
+        config.set_working_mode(WorkingMode::Repl).unwrap();
+        assert!(config.session.is_none(), "la session DEV doit être quittée");
+        assert!(config.state().is_empty());
+
+        config.apply_prelude().unwrap();
+        assert_eq!(
+            config.session.as_ref().map(|s| s.name()),
+            Some(TEMP_SESSION_NAME)
+        );
+        assert_eq!(
+            config.session.as_ref().and_then(|s| s.role_name()),
+            Some("default")
+        );
+        assert_eq!(config.default_session.as_deref(), Some(TEMP_SESSION_NAME));
+    }
+
+    #[test]
     fn test_custom_prompt_with_mode_chat_variable() {
         let mut config = Config::default();
         config.highlight = false;
