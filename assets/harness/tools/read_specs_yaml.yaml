@@ -1,6 +1,0 @@
-name: read_specs_yaml
-description: Lit specs.yaml (objectifs OBJ-x) du blackboard (stub C81 — schéma complété en C85).
-parameters:
-  type: object
-  properties: {}
-  required: []

@@ -1,5 +1,5 @@
-name: append_task
-description: Ajoute une tâche atomique au backlog (backlog.yaml) avec un id auto T-N. Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Réservé à %architect%.
+name: add_task
+description: Ajoute une tâche atomique au backlog (backlog.yaml) avec un id auto T-N (max+1). Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Réservé à %backlogger%.
 parameters:
   type: object
   properties:
@@ -20,5 +20,10 @@ parameters:
     notes:
       type: string
       description: Notes libres pour l'exécutant.
+    covers:
+      type: array
+      items:
+        type: string
+      description: Objectifs OBJ-x de specs.yaml couverts par cette tâche (ex. [OBJ-1, OBJ-2]).
   required:
     - title

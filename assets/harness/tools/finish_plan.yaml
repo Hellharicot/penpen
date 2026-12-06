@@ -1,6 +1,0 @@
-name: finish_plan
-description: Termine la phase de planification, passant plan.md à status APPROVED.
-parameters:
-  type: object
-  properties: {}
-  required: []

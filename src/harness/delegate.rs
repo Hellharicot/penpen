@@ -20,11 +20,11 @@ use crate::client::{
 };
 use crate::config::GlobalConfig;
 use crate::function::{eval_tool_calls, FunctionDeclaration};
-use crate::harness_routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
+use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
 use crate::render::render_stream;
 use crate::utils::{wait_abort_signal, AbortSignal};
 use tokio::sync::mpsc::unbounded_channel;
-use crate::harness_assets::{
+use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
 
@@ -131,8 +131,8 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
         "dispatch_dev" | "ask_fixer" => {
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;
-            let task = crate::harness_backlog::validate_dispatch_task(&dir, &task_id)?;
-            Ok(crate::harness_backlog::build_task_context(&task))
+            let task = crate::harness::backlog::validate_dispatch_task(&dir, &task_id)?;
+            Ok(crate::harness::backlog::build_task_context(&task))
         }
         _ => {
             let question = arguments
@@ -252,7 +252,7 @@ async fn subagent_chat_completions(
 /// valeur précédente en sortie — y compris si `f` retourne une erreur
 /// (propagation via la valeur de retour, pas via `?`). Correction C19 :
 /// pendant `eval_tool_calls` d'une sous-session, le pilote doit être celui du
-/// sous-agent, sinon les outils du rôle (ex. `append_task` pour `%backlogger%`)
+/// sous-agent, sinon les outils du rôle (ex. `add_task` pour `%backlogger%`)
 /// sont refusés.
 #[allow(dead_code)]
 pub(crate) fn with_subagent_pilot<R>(
@@ -280,7 +280,7 @@ impl SubagentPilotGuard {
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
         // Le pilote appelant (saved_pilot) est exposé globalement pour que
         // request_info/escalate_user d'un sous-agent routent vers lui.
-        crate::harness_routing::set_caller_pilot(saved_pilot.clone());
+        crate::harness::routing::set_caller_pilot(saved_pilot.clone());
         Self {
             config: config.clone(),
             saved_pilot,
@@ -291,7 +291,7 @@ impl SubagentPilotGuard {
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
         self.config.write().dev_pilot = self.saved_pilot.clone();
-        crate::harness_routing::set_caller_pilot(None);
+        crate::harness::routing::set_caller_pilot(None);
     }
 }
 
@@ -361,7 +361,7 @@ async fn run_subagent_session_inner(
             // C58 : log `llm_round` par round (usage + coût via Model::calculate_cost).
             let cached = output.cached_tokens.unwrap_or(0);
             let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
-            crate::harness_activity::log_event(
+            crate::harness::activity::log_event(
                 config,
                 role,
                 "llm_round",
@@ -445,17 +445,17 @@ pub async fn eval_delegate_tool(
     let user_message = build_delegate_user_message(tool, arguments)?;
     let max_rounds = config.read().max_rounds;
     // C58 : delegate_start. C63 : détail uniforme "début délégation vers %x%".
-    crate::harness_activity::log_event(config, role, "delegate_start", tool, &format!("début délégation vers %{role}%"), "", 0, 0, 0, 0.0);
+    crate::harness::activity::log_event(config, role, "delegate_start", tool, &format!("début délégation vers %{role}%"), "", 0, 0, 0, 0.0);
     let session = run_subagent_session_with_abort(config, role, &user_message, max_rounds, abort_signal.clone()).await;
     // C63 : interruption CTRL+C -> événement distinct `interrupted`, pas de
     // `delegate_end` standard.
     if session.is_err() && abort_signal.as_ref().map(|s| s.aborted_ctrlc()).unwrap_or(false) {
-        crate::harness_activity::log_event(config, role, "interrupted", tool, "CTRL+C", "", 0, 0, 0, 0.0);
+        crate::harness::activity::log_event(config, role, "interrupted", tool, "CTRL+C", "", 0, 0, 0, 0.0);
         return session.map(|_| None).map_err(|e| e);
     }
     let (text, in_tok, cached_tok, out_tok) = session?;
     // C58 : delegate_end. C63 : détail uniforme "fin délégation retour de %x%".
-    crate::harness_activity::log_event(config, role, "delegate_end", tool, &format!("fin délégation retour de %{role}%"), "", in_tok, cached_tok, out_tok, 0.0);
+    crate::harness::activity::log_event(config, role, "delegate_end", tool, &format!("fin délégation retour de %{role}%"), "", in_tok, cached_tok, out_tok, 0.0);
     let cost = {
         let cfg = config.read();
         let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;

@@ -1,6 +1,10 @@
 name: read_spec
-description: Lit le contenu actuel de specs.md depuis le blackboard du harnais.
+description: Lit un objectif OBJ-<n> de specs.yaml (source de vérité machine du harnais, C91). Erreur si l'ID est inconnu.
 parameters:
   type: object
-  properties: {}
-  required: []
+  properties:
+    id:
+      type: string
+      description: Identifiant de l'objectif à lire (format OBJ-<n>).
+  required:
+    - id

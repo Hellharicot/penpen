@@ -327,7 +327,7 @@ fn run_command_with_output_in(
 /// `base_branch` (état specs.md) en Phase 5. Hors pipeline harnais
 /// (dossier blackboard illisible), retombe sur `HEAD`.
 fn diff_base_for_current_phase() -> String {
-    use crate::harness_state::{current_phase, spec_state, Phase};
+    use crate::harness::state::{current_phase, spec_state, Phase};
     let base = crate::harness::project_harness_dir()
         .ok()
         .and_then(|dir| spec_state(&dir).ok())

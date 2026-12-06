@@ -16,8 +16,8 @@
 //! du pilote (ou dans la file d'attente).
 
 use crate::config::GlobalConfig;
-use crate::harness_state::{current_phase, Phase};
-use crate::harness_phases::BlockedCounter;
+use crate::harness::state::{current_phase, Phase};
+use crate::harness::phases::BlockedCounter;
 use crate::utils::AbortSignal;
 
 use anyhow::{bail, Result};

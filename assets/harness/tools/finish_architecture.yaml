@@ -2,7 +2,7 @@ name: finish_architecture
 description: >-
   Verrou intermédiaire de la Phase 3 (planner) — exige architecture.md non
   vide (écrit via write_architecture) puis pose architecture APPROVED dans
-  state.yaml, ce qui débloque append_task.
+  state.yaml, ce qui débloque add_task.
 parameters:
   type: object
   properties: {}

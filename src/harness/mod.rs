@@ -9,9 +9,24 @@
 //! L'hydratation à froid (reprise quand `specs.md` existe déjà) est hors périmètre
 //! ici (partie F).
 
+pub mod activity;
+pub mod assets;
+pub mod backlog;
+pub mod blackboard;
+pub mod close;
+pub mod control;
+pub mod delegate;
+pub mod integration;
+pub mod oracle;
+pub mod phases;
+pub mod repl;
+pub mod routing;
+pub mod specs;
+pub mod state;
+
 use crate::config::{Config, GlobalConfig, WorkingMode};
-use crate::harness_assets::blackboard_template;
-use crate::harness_state::{read_state_file, update_state_typed};
+use crate::harness::assets::blackboard_template;
+use crate::harness::state::{read_state_file, update_state_typed};
 use crate::utils::{confirm, run_command_with_output, select_menu};
 
 use anyhow::{bail, Context, Result};
@@ -23,8 +38,8 @@ use std::path::{Path, PathBuf};
 pub const PENPEN_BRANCH: &str = "penpen";
 
 /// Mutex **global** partagé par tous les tests qui modifient le cwd du
-/// process (`std::env::set_current_dir`) : `harness_close.rs`,
-/// `harness_control.rs`, `harness_integration.rs` et `harness.rs`.
+/// process (`std::env::set_current_dir`) : `crate::harness::close.rs`,
+/// `crate::harness::control.rs`, `crate::harness::integration.rs` et `harness.rs`.
 /// Sans ce mutex commun, un `set_current_dir` d'un module peut croiser
 /// celui d'un autre en parallèle et faire échouer les tests Git.
 #[cfg(test)]
@@ -176,10 +191,10 @@ fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Re
             "Dossier `.git` absent à la racine du projet (cwd courant) : le harnais exige un dépôt Git. Arrêt."
         );
     }
-    let specs = harness_dir.join("specs.md");
+    let specs = harness_dir.join("specs.yaml");
     if specs.exists() && current != PENPEN_BRANCH {
         bail!(
-            "Branche courante `{current}` != branche attendue `{PENPEN_BRANCH}` (reprise du harnais, `specs.md` présent dans `{}`) : reprise refusée pour éviter toute modification sur une mauvaise branche.",
+            "Branche courante `{current}` != branche attendue `{PENPEN_BRANCH}` (reprise du harnais, `specs.yaml` présent dans `{}`) : reprise refusée pour éviter toute modification sur une mauvaise branche.",
             harness_dir.display()
         );
     }
@@ -273,9 +288,9 @@ pub enum BootstrapOutcome {
 pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     let project = current_project_name()?;
     let harness_dir = Config::harness_project_dir(&project);
-    let specs_path = harness_dir.join("specs.md");
+    let specs_path = harness_dir.join("specs.yaml");
 
-    // Reprise : specs.md existe déjà -> on reprend (hydratation partie F).
+    // Reprise : specs.yaml existe déjà -> on reprend (hydratation partie F).
     if specs_path.exists() {
         if !Path::new(".git").exists() {
             // Session orpheline : `.git` a disparu, la reprise est impossible.
@@ -300,7 +315,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
         } else {
             // Étape 48 : intégrité Git vérifiée avant toute reprise.
             ensure_git_integrity(&harness_dir)?;
-            println!("✓ Reprise du harnais pour le projet `{project}` (specs.md existe déjà).");
+            println!("✓ Reprise du harnais pour le projet `{project}` (specs.yaml existe déjà).");
             return Ok(BootstrapOutcome::Resumed);
         }
     }
@@ -432,7 +447,7 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             clear_role_for_dev(config);
             // Intégrité du blackboard à l'entrée en DEV (point 3).
             let dir = crate::harness::project_harness_dir()?;
-            let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+            let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
             for f in &tampered {
                 println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
             }
@@ -440,10 +455,10 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             // l'entrée en DEV — en cas de reprise, la phase est déduite de
             // `state.yaml` (table de vérité) et affichée.
             let dev_pilot = config.read().dev_pilot.clone();
-            let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
-                .unwrap_or(crate::harness_state::Phase::Phase1Spec);
+            let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
+                .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
-            if phase == crate::harness_state::Phase::Phase1Spec {
+            if phase == crate::harness::state::Phase::Phase1Spec {
                 println!("✓ Mode DEV actif. Phase 1 (Spec) démarrée.");
             } else {
                 println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
@@ -456,13 +471,13 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             // Reprise : `harness_usage` conservé (pas de reset).
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
-            let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+            let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
             for f in &tampered {
                 println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
             }
             let dev_pilot = config.read().dev_pilot.clone();
-            let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
-                .unwrap_or(crate::harness_state::Phase::Phase1Spec);
+            let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
+                .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
             println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
         }
@@ -495,19 +510,19 @@ fn strip_leading_delimiter(text: &str) -> &str {
     trimmed
 }
 
-/// Initialise le Blackboard dans `dir` (backlog étape 18, correction C1) :
-/// seul `specs.md` (Markdown pur) est créé au démarrage (Phase 1) et
-/// `state.yaml` est créé avec l'état par défaut (`specs: {status: DRAFT,
-/// base_branch: <base>}`). Chaque autre fichier est créé à l'entrée de sa
-/// phase via [`ensure_blackboard_file`].
+/// Initialise le Blackboard dans `dir` (backlog étape 18, correction C1 +
+/// C91) : seul `specs.yaml` (template `objectives: []`) est créé au démarrage
+/// (Phase 1, `specs.md` supprimé du blackboard) et `state.yaml` est créé avec
+/// l'état par défaut (`specs: {status: DRAFT, base_branch: <base>}`, lock
+/// `specs` attaché à `specs.yaml`). Chaque autre fichier est créé à l'entrée
+/// de sa phase via [`ensure_blackboard_file`].
 pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let content = blackboard_file_content("spec", "")?;
-    write(dir.join("specs.md"), content)
-        .with_context(|| format!("Unable to write `{}`", dir.join("specs.md").display()))?;
-    crate::harness_state::update_state_typed(
+    // C91 : specs.yaml (template `objectives: []`) créé à l'init.
+    crate::harness::specs::ensure_specs_file(dir)?;
+    crate::harness::state::update_state_typed(
         dir,
-        "specs.md",
+        "specs.yaml",
         &[("status", "DRAFT"), ("base_branch", base_branch)],
     )?;
     Ok(())
@@ -521,7 +536,7 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    let Some(fm) = crate::harness_state::default_state(file) else {
+    let Some(fm) = crate::harness::state::default_state(file) else {
         bail!("Pas d'état par défaut pour `{file}`");
     };
     let template = file.strip_suffix(".md").unwrap_or(file);
@@ -533,22 +548,22 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
         .lines()
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
         .collect();
-    crate::harness_state::update_state_typed(dir, file, &pairs)?;
+    crate::harness::state::update_state_typed(dir, file, &pairs)?;
     Ok(true)
 }
 
 // --- Verrous d'état & commandes de phase (backlog partie D, étapes 22-24) ---
 // La lecture/écriture de l'état est déléguée au module strict
-// `harness_state` (read_state_file / update_state_typed).
+// `crate::harness::state` (read_state_file / update_state_typed).
 
 /// Message de kickoff de chaque phase (spec section 2).
 pub fn phase_kickoff(phase: &str) -> &'static str {
     match phase {
-        "specs" => "Depuis `specs.md` (`DRAFT`) sur le blackboard, invite l'utilisateur à formuler son idée et affine-la avec lui jusqu'à obtenir une spec complète et vérifiable, que tu écris dans `specs.md`.",
-        "audit" => "Depuis `specs.md` (`LOCKED`) sur le blackboard, confronte la spec au dépôt réel et rends ton verdict dans `audit.md`.",
-        "plan" => "Depuis `specs.md` et l'état de `plan.md` sur le blackboard, fais produire le découpage en tâches `T-x` et valide sa couverture des objectifs.",
-        "exec" => "Depuis `plan.md` (`APPROVED`) sur le blackboard, enchaîne les tâches `[ ] T-x` dans l'ordre via `%dev%` jusqu'à épuisement du backlog.",
-        "review" => "Depuis `specs.md` et le diff de la branche `penpen`, évalue la conformité et rends ton verdict dans `review.md`.",
+        "specs" => "Depuis `specs.yaml` (`DRAFT`) sur le blackboard, invite l'utilisateur à formuler son idée et affine-la avec lui jusqu'à obtenir une spec complète et vérifiable, que tu écris dans `specs.yaml` via `add_spec`/`update_spec`.",
+        "audit" => "Depuis `specs.yaml` (`LOCKED`) sur le blackboard, confronte la spec au dépôt réel et rends ton verdict dans `audit.md`.",
+        "plan" => "Depuis `specs.yaml` (`LOCKED`) et `architecture.md` sur le blackboard, fais produire le découpage en tâches `T-x` dans `backlog.yaml` (via `ask_backlogger` + `add_task`, champ `covers` obligatoire) et valide sa couverture des objectifs de `specs.yaml` avant `finish_backlog` (qui exige `backlog: APPROVED` + `architecture: APPROVED` + backlog non vide + `specs: LOCKED` + `gate: APPROVED` pour passer en Phase 4).",
+        "exec" => "Depuis `backlog.yaml` (`APPROVED`) sur le blackboard, enchaîne les tâches `pending` dans l'ordre via `%dev%` jusqu'à épuisement du backlog.",
+        "review" => "Depuis `specs.yaml` et le diff de la branche `penpen`, évalue la conformité et rends ton verdict dans `review.md`.",
         _ => "",
     }
 }
@@ -570,7 +585,7 @@ fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
 /// `base_branch` déclarée dans `state.yaml` (clé `specs.base_branch`)
 /// (backlog étape 45 : détection des commits produits par la Phase 4).
 pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
-    let fm = read_state_file(harness_dir, "specs.md")?;
+    let fm = read_state_file(harness_dir, "specs.yaml")?;
     let base = fm
         .iter()
         .find(|(k, _)| k == "base_branch")
@@ -585,11 +600,11 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
 pub fn apply_phase_command(phase: &str) -> Result<()> {
     let dir = project_harness_dir()?;
     // Intégrité du blackboard avant toute transition (point 3).
-    let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+    let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
     for f in &tampered {
         println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
     }
-    let specs = dir.join("specs.md");
+    let specs = dir.join("specs.yaml");
     if !specs.exists() {
         bail!("Blackboard non initialisé (`{}` manquant). Entrez d'abord en mode DEV.", specs.display());
     }
@@ -597,20 +612,20 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     let phase_files: &[&str] = match phase {
         "specs" => &[],
         "audit" => &["audit.md", "exploration.md"],
-        "plan" => &["plan.md", "backlog.yaml"],
-        "exec" => &["fix.md", "test_report.md"],
+        "plan" => &["backlog.yaml", "architecture.md"],
+        "exec" => &["fix.md"],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
     for f in phase_files {
         if f.ends_with(".yaml") {
-            crate::harness_backlog::ensure_backlog_file(&dir)?;
+            crate::harness::backlog::ensure_backlog_file(&dir)?;
         } else {
             ensure_blackboard_file(&dir, f)?;
         }
     }
     // C79 : à chaque transition de phase, on vide le buffer explorations/.
-    crate::harness_blackboard::clear_explorations(&dir);
+    crate::harness::blackboard::clear_explorations(&dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             path.parent().unwrap_or(Path::new(".")),
@@ -628,7 +643,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         "specs" => {
             update(&specs, &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("audit.md"), &[("gate", "PENDING"), ("verdict", "PENDING")])?;
-            update_if_exists(&dir.join("plan.md"), &[("status", "DRAFT")])?;
+            update_if_exists(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         "audit" => {
@@ -639,12 +654,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             // C10 : on quitte la Phase 1 — specs.md est verrouillé.
             update(&specs, &[("status", "LOCKED")])?;
             update_if_exists(&dir.join("audit.md"), &[("gate", "APPROVED")])?;
-            update(&dir.join("plan.md"), &[("status", "DRAFT")])?;
+            update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         "exec" => {
             // C40 : plus de forçage — les guards `:exec` (repl/mod.rs)
-            // exigent déjà specs.md présent et plan.md APPROVED.
+            // exigent déjà specs.md présent et backlog APPROVED.
         }
         "review" => {
             // C10 : on quitte la Phase 1 — specs.md est verrouillé.
@@ -683,8 +698,8 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
         }
     };
     let src = archive_root.join(&ts);
-    if !src.join("specs.md").exists() {
-        bail!("Archive `{ts}` incomplète : `specs.md` manquant dans `{}`", src.display());
+    if !src.join("specs.yaml").exists() {
+        bail!("Archive `{ts}` incomplète : `specs.yaml` manquant dans `{}`", src.display());
     }
     // Working tree propre requis AVANT toute mutation (étape 46) : aucune
     // copie, purge RAM ou changement de mode ne doit avoir lieu si sale.
@@ -694,30 +709,30 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
     // Étape 48 : intégrité Git vérifiée avant toute reprise depuis archive.
     ensure_git_integrity(&dir)?;
     // Confirmation si une session active existe déjà à la racine.
-    if dir.join("specs.md").exists() {
+    if dir.join("specs.yaml").exists() {
         match confirm("Archiver la session courante avant de recharger ?", false) {
             Some(true) => {
                 let dest = archive_dir(&timestamp())?;
                 create_dir_all(&dest)?;
-                for name in crate::harness_state::BLACKBOARD_FILES {
+                for name in crate::harness::state::BLACKBOARD_FILES {
                     let from = dir.join(name);
                     if from.exists() {
                         std::fs::copy(from, dest.join(name))?;
                     }
                 }
                 // C57b : backlog.yaml copié avec le blackboard.
-                let backlog_from = dir.join(crate::harness_backlog::BACKLOG_FILE);
+                let backlog_from = dir.join(crate::harness::backlog::BACKLOG_FILE);
                 if backlog_from.exists() {
-                    std::fs::copy(backlog_from, dest.join(crate::harness_backlog::BACKLOG_FILE))?;
+                    std::fs::copy(backlog_from, dest.join(crate::harness::backlog::BACKLOG_FILE))?;
                 }
-                let state_from = crate::harness_state::state_path(&dir);
+                let state_from = crate::harness::state::state_path(&dir);
                 if state_from.exists() {
                     std::fs::copy(state_from, dest.join("state.yaml"))?;
                 }
                 // C58 : activity.csv copié avec le blackboard.
-                let activity_from = dir.join(crate::harness_activity::ACTIVITY_FILE);
+                let activity_from = dir.join(crate::harness::activity::ACTIVITY_FILE);
                 if activity_from.exists() {
-                    std::fs::copy(activity_from, dest.join(crate::harness_activity::ACTIVITY_FILE))?;
+                    std::fs::copy(activity_from, dest.join(crate::harness::activity::ACTIVITY_FILE))?;
                 }
             }
             _ => bail!("Rechargement annulé."),
@@ -725,9 +740,9 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
     }
     // Purge RAM complète (étape 40) + copie des 8 fichiers vers la racine
     // harness : la reprise se base uniquement sur le Blackboard.
-    crate::harness_routing::purge_ram(config)?;
+    crate::harness::routing::purge_ram(config)?;
     create_dir_all(&dir)?;
-    for name in crate::harness_state::BLACKBOARD_FILES {
+    for name in crate::harness::state::BLACKBOARD_FILES {
         let from = src.join(name);
         if from.exists() {
             std::fs::copy(from, dir.join(name))
@@ -735,23 +750,23 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
         }
     }
     // C57b : backlog.yaml rechargé depuis l'archive.
-    let backlog_from = src.join(crate::harness_backlog::BACKLOG_FILE);
+    let backlog_from = src.join(crate::harness::backlog::BACKLOG_FILE);
     if backlog_from.exists() {
-        std::fs::copy(backlog_from, dir.join(crate::harness_backlog::BACKLOG_FILE))
+        std::fs::copy(backlog_from, dir.join(crate::harness::backlog::BACKLOG_FILE))
             .with_context(|| "Unable to copy `backlog.yaml` from archive".to_string())?;
     }
     let state_from = src.join("state.yaml");
     if state_from.exists() {
-        std::fs::copy(state_from, crate::harness_state::state_path(&dir))
+        std::fs::copy(state_from, crate::harness::state::state_path(&dir))
             .with_context(|| "Unable to copy `state.yaml` from archive".to_string())?;
     }
     // C58 : activity.csv rechargé depuis l'archive + événement `reload`.
-    let activity_from = src.join(crate::harness_activity::ACTIVITY_FILE);
+    let activity_from = src.join(crate::harness::activity::ACTIVITY_FILE);
     if activity_from.exists() {
-        std::fs::copy(&activity_from, dir.join(crate::harness_activity::ACTIVITY_FILE))
+        std::fs::copy(&activity_from, dir.join(crate::harness::activity::ACTIVITY_FILE))
             .with_context(|| "Unable to copy `activity.csv` from archive".to_string())?;
     }
-    crate::harness_activity::log_event(
+    crate::harness::activity::log_event(
         config,
         config.read().dev_pilot.as_deref().unwrap_or(""),
         "reload",
@@ -767,11 +782,11 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
     config.write().set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
     // Étape 47 : hydratation du pilote de phase depuis state.yaml.
-    if let Ok(phase) = crate::harness_state::current_phase(&dir) {
+    if let Ok(phase) = crate::harness::state::current_phase(&dir) {
         set_dev_pilot(config, phase.pilot());
     }
     // Checkout de la branche enregistrée (erreur explicite si absente, Q11).
-    let fm = read_state_file(&dir, "specs.md")?;
+    let fm = read_state_file(&dir, "specs.yaml")?;
     let branch = fm
         .iter()
         .find(|(k, _)| k == "base_branch")
@@ -784,7 +799,7 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
     git(&["checkout", target])?;
     println!("✓ Reprise depuis l'archive `{ts}` (branche `{target}`).");
     // Hook d'hydratation à froid (partie F) : la déduction de phase sera branchée ici.
-    if let Ok(phase) = crate::harness_state::current_phase(&dir) {
+    if let Ok(phase) = crate::harness::state::current_phase(&dir) {
         println!("(Hydratation à froid : reprise phase {} — pilote {}.)", phase.as_str(), phase.pilot());
     }
     Ok(())
@@ -849,35 +864,31 @@ mod tests {
 
     #[test]
     fn blackboard_contents_are_pure_markdown() {
-        let spec = blackboard_file_content("spec", "status: DRAFT\nbase_branch: main").unwrap();
-        assert!(!spec.starts_with("---\n"), "specs.md ne doit plus avoir de état");
-        assert!(spec.contains("# [Titre du besoin]"));
-
         let audit = blackboard_file_content("audit", "verdict: PENDING\ngate: PENDING").unwrap();
         assert!(!audit.starts_with("---\n"));
-
-        let plan = blackboard_file_content("plan", "status: DRAFT").unwrap();
-        assert!(!plan.starts_with("---\n"));
 
         let review = blackboard_file_content("review", "verdict: PENDING").unwrap();
         assert!(!review.starts_with("---\n"));
     }
 
     #[test]
-    fn init_blackboard_writes_only_specs_md_and_state_yaml() {
-        // Correction C1 : seul specs.md est créé au démarrage + state.yaml.
+    fn init_blackboard_writes_only_specs_yaml_and_state_yaml() {
+        // C91 : seul specs.yaml est créé au démarrage + state.yaml (specs.md
+        // supprimé du blackboard).
         let dir = env::temp_dir().join(format!("penpen-bb-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         init_blackboard(&dir, "main").unwrap();
-        let spec = std::fs::read_to_string(dir.join("specs.md")).unwrap();
-        assert!(!spec.contains("---"), "specs.md est du Markdown pur: {spec}");
-        assert!(crate::harness_state::state_path(&dir).exists(), "state.yaml créé à l'init");
-        let fm = read_state_file(&dir, "specs.md").unwrap();
+        assert!(!dir.join("specs.md").exists(), "specs.md ne doit plus exister après init (C91)");
+        assert!(crate::harness::state::state_path(&dir).exists(), "state.yaml créé à l'init");
+        let fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(fm.contains(&("status".to_string(), "DRAFT".to_string())));
         assert!(fm.contains(&("base_branch".to_string(), "main".to_string())));
-        for name in ["audit.md", "plan.md", "review.md", "exploration.md", "test_report.md", "fix.md", "architecture.md"] {
+        for name in ["audit.md", "review.md", "exploration.md", "fix.md", "architecture.md"] {
             assert!(!dir.join(name).exists(), "{name} ne doit pas exister après init (C1)");
         }
+        // C91 : specs.yaml créé à l'init avec le template vide.
+        let specs_yaml = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
+        assert!(specs_yaml.contains("objectives: []"), "specs.yaml template vide: {specs_yaml}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -894,12 +905,9 @@ mod tests {
         let fm = read_state_file(&dir, "audit.md").unwrap();
         assert!(fm.contains(&("verdict".to_string(), "PENDING".to_string())));
         assert!(fm.contains(&("gate".to_string(), "PENDING".to_string())));
-        assert!(ensure_blackboard_file(&dir, "plan.md").unwrap());
-        assert!(read_state_file(&dir, "plan.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
         assert!(ensure_blackboard_file(&dir, "review.md").unwrap());
         assert!(read_state_file(&dir, "review.md").unwrap().contains(&("verdict".to_string(), "PENDING".to_string())));
         assert!(ensure_blackboard_file(&dir, "exploration.md").unwrap());
-        assert!(ensure_blackboard_file(&dir, "test_report.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "fix.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "architecture.md").unwrap());
         assert!(read_state_file(&dir, "architecture.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
@@ -915,8 +923,8 @@ mod tests {
         let dir = env::temp_dir().join(format!("penpen-bb-phase-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&dir);
         init_blackboard(&dir, "main").unwrap();
-        let phase = crate::harness_state::current_phase(&dir).unwrap();
-        assert_eq!(phase, crate::harness_state::Phase::Phase1Spec);
+        let phase = crate::harness::state::current_phase(&dir).unwrap();
+        assert_eq!(phase, crate::harness::state::Phase::Phase1Spec);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -925,20 +933,20 @@ mod tests {
         let dir = env::temp_dir().join(format!("penpen-fm-test-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&dir);
         create_dir_all(&dir).unwrap();
-        let f = dir.join("specs.md");
-        write(&f, "# Corps\ntexte\n").unwrap();
-        update_state_typed(&dir, "specs.md", &[("status", "DRAFT"), ("base_branch", "main")]).unwrap();
+        let f = dir.join("specs.yaml");
+        write(&f, "objectives: []\n").unwrap();
+        update_state_typed(&dir, "specs.yaml", &[("status", "DRAFT"), ("base_branch", "main")]).unwrap();
 
-        let fm = read_state_file(&dir, "specs.md").unwrap();
+        let fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert_eq!(fm, vec![
             ("status".to_string(), "DRAFT".to_string()),
             ("base_branch".to_string(), "main".to_string()),
         ]);
 
-        update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         let content = std::fs::read_to_string(&f).unwrap();
-        assert_eq!(content, "# Corps\ntexte\n", "le corps .md est inchangé");
-        let fm = read_state_file(&dir, "specs.md").unwrap();
+        assert_eq!(content, "objectives: []\n", "le corps est inchangé");
+        let fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(fm.contains(&("status".to_string(), "LOCKED".to_string())), "status LOCKED dans state.yaml");
         assert!(fm.contains(&("base_branch".to_string(), "main".to_string())), "base_branch préservé");
         let _ = std::fs::remove_dir_all(&dir);
@@ -999,27 +1007,27 @@ mod tests {
     /// (évite la dépendance à la env var globale PENPEN_HARNESS_DIR, source de
     /// flakiness en tests parallèles).
     fn apply_phase_command_in(dir: &Path, phase: &str) -> Result<()> {
-        let specs = dir.join("specs.md");
+        let specs = dir.join("specs.yaml");
         if !specs.exists() {
             bail!("Blackboard non initialisé (`{}` manquant).", specs.display());
         }
         let phase_files: &[&str] = match phase {
             "specs" => &[],
             "audit" => &["audit.md", "exploration.md"],
-            "plan" => &["plan.md", "backlog.yaml"],
-            "exec" => &["fix.md", "test_report.md"],
+            "plan" => &["backlog.yaml", "architecture.md"],
+            "exec" => &["fix.md"],
             "review" => &["review.md"],
             other => bail!("Unknown phase command `:{other}`"),
         };
         for f in phase_files {
             if f.ends_with(".yaml") {
-                crate::harness_backlog::ensure_backlog_file(dir)?;
+                crate::harness::backlog::ensure_backlog_file(dir)?;
             } else {
                 ensure_blackboard_file(dir, f)?;
             }
         }
         // C79 : transition de phase -> buffer explorations/ vidé.
-        crate::harness_blackboard::clear_explorations(dir);
+        crate::harness::blackboard::clear_explorations(dir);
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(dir, file, updates)
         };
@@ -1031,27 +1039,27 @@ mod tests {
         };
         match phase {
             "specs" => {
-                update("specs.md", &[("status", "DRAFT")])?;
+                update("specs.yaml", &[("status", "DRAFT")])?;
                 update_if_exists("audit.md", &[("gate", "PENDING"), ("verdict", "PENDING")])?;
-                update_if_exists("plan.md", &[("status", "DRAFT")])?;
+                update_if_exists("backlog.yaml", &[("status", "DRAFT")])?;
                 update_if_exists("review.md", &[("verdict", "PENDING")])?;
             }
             "audit" => {
-                update("specs.md", &[("status", "LOCKED")])?;
+                update("specs.yaml", &[("status", "LOCKED")])?;
                 update("audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
             }
             "plan" => {
-                update("specs.md", &[("status", "LOCKED")])?;
+                update("specs.yaml", &[("status", "LOCKED")])?;
                 update_if_exists("audit.md", &[("gate", "APPROVED")])?;
-                update("plan.md", &[("status", "DRAFT")])?;
+                update("backlog.yaml", &[("status", "DRAFT")])?;
                 update_if_exists("review.md", &[("verdict", "PENDING")])?;
             }
             "exec" => {
-                update("specs.md", &[("status", "LOCKED")])?;
-                update("plan.md", &[("status", "APPROVED")])?;
+                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("backlog.yaml", &[("status", "APPROVED")])?;
             }
             "review" => {
-                update("specs.md", &[("status", "LOCKED")])?;
+                update("specs.yaml", &[("status", "LOCKED")])?;
                 update("review.md", &[("verdict", "PENDING")])?;
             }
             _ => unreachable!(),
@@ -1067,7 +1075,7 @@ mod tests {
         init_blackboard(&dir, "main").unwrap();
 
         apply_phase_command_in(&dir, "audit").unwrap();
-        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must be LOCKED: {spec_fm:?}");
         // C1 : audit.md + exploration.md créés à l'entrée de la phase.
         let audit_fm = read_state_file(&dir, "audit.md").unwrap();
@@ -1075,13 +1083,13 @@ mod tests {
         assert!(dir.join("exploration.md").exists(), "exploration.md créé en Phase 2 (C1)");
 
         apply_phase_command_in(&dir, "plan").unwrap();
-        assert!(dir.join("plan.md").exists(), "plan.md créé en Phase 3 (C1)");
+        assert!(dir.join("backlog.yaml").exists(), "backlog.yaml créé en Phase 3 (C1)");
         // C10 : quitter la Phase 1 verrouille specs.md.
-        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must be LOCKED after :plan: {spec_fm:?}");
         apply_phase_command_in(&dir, "exec").unwrap();
-        let plan_fm = read_state_file(&dir, "plan.md").unwrap();
-        assert!(plan_fm.contains(&("status".to_string(), "APPROVED".to_string())), "plan must be APPROVED: {plan_fm:?}");
+        let backlog_fm = read_state_file(&dir, "backlog.yaml").unwrap();
+        assert!(backlog_fm.contains(&("status".to_string(), "APPROVED".to_string())), "backlog must be APPROVED: {backlog_fm:?}");
 
         // C79 : chaque transition de phase vide le buffer explorations/.
         let expl = dir.join("explorations");
@@ -1090,14 +1098,14 @@ mod tests {
         apply_phase_command_in(&dir, "review").unwrap();
         assert!(expl.is_dir());
         assert_eq!(std::fs::read_dir(&expl).unwrap().count(), 0, "explorations/ vidé à la transition de phase (C79)");
-        assert!(dir.join("fix.md").exists() && dir.join("test_report.md").exists(), "fix/test_report créés en Phase 4 (C1)");
+        assert!(dir.join("fix.md").exists(), "fix.md créé en Phase 4 (C1)");
 
         apply_phase_command_in(&dir, "review").unwrap();
         assert!(dir.join("review.md").exists(), "review.md créé en Phase 5 (C1)");
-        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "LOCKED".to_string())), "spec must stay LOCKED after :review: {spec_fm:?}");
         apply_phase_command_in(&dir, "specs").unwrap();
-        let spec_fm = read_state_file(&dir, "specs.md").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(spec_fm.contains(&("status".to_string(), "DRAFT".to_string())));
         let review_fm = read_state_file(&dir, "review.md").unwrap();
         assert!(review_fm.contains(&("verdict".to_string(), "PENDING".to_string())));
@@ -1126,10 +1134,10 @@ mod tests {
         // Harness dir avec state.yaml déclarant specs.base_branch: main.
         let harness_dir = root.join("harness");
         create_dir_all(&harness_dir).unwrap();
-        write(harness_dir.join("specs.md"), "# Spec\n").unwrap();
-        crate::harness_state::update_state_typed(
+        write(harness_dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        crate::harness::state::update_state_typed(
             &harness_dir,
-            "specs.md",
+            "specs.yaml",
             &[("status", "DRAFT"), ("base_branch", "main")],
         )
         .unwrap();
@@ -1137,7 +1145,7 @@ mod tests {
         // Sans commit sur `penpen` : false (branche inexistante -> 0).
         // Appel direct à `rev_list_count_beyond` (même module) pour ne pas
         // changer de cwd : un `set_current_dir` non sérialisé entre en conflit
-        // avec le `with_cwd` mutexé de harness_close.rs (tests parallèles).
+        // avec le `with_cwd` mutexé de crate::harness::close.rs (tests parallèles).
         assert_eq!(rev_list_count_beyond(&repo, "main"), 0);
 
         // Un commit sur `penpen` au-delà de main : true.
@@ -1155,8 +1163,8 @@ mod tests {
         let dir = env::temp_dir().join(format!("penpen-p4-nobase-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&dir);
         create_dir_all(&dir).unwrap();
-        write(dir.join("specs.md"), "# Spec\n").unwrap();
-        crate::harness_state::update_state_typed(&dir, "specs.md", &[("status", "DRAFT")]).unwrap();
+        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        crate::harness::state::update_state_typed(&dir, "specs.yaml", &[("status", "DRAFT")]).unwrap();
         assert!(penpen_has_phase4_commits(&dir).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1198,14 +1206,14 @@ mod tests {
         };
         let archive = dir.join("archive").join("2024-01-01T00-00-00");
         create_dir_all(&archive).unwrap();
-        for name in crate::harness_state::BLACKBOARD_FILES {
+        for name in crate::harness::state::BLACKBOARD_FILES {
             write(archive.join(name), "# x\n").unwrap();
         }
-        write(archive.join(crate::harness_backlog::BACKLOG_FILE), "tasks: []\n").unwrap();
+        write(archive.join(crate::harness::backlog::BACKLOG_FILE), "tasks: []\n").unwrap();
         write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
         // Session courante présente à la racine (ne doit PAS être archivée).
         create_dir_all(&dir).unwrap();
-        write(dir.join("specs.md"), "# current\n").unwrap();
+        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
 
         let config: GlobalConfig =
             std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
@@ -1228,8 +1236,8 @@ mod tests {
         );
         // Aucune mutation : pas de copie depuis l'archive, pas de nouvelle
         // archive de la session courante, mode inchangé.
-        let copied = std::fs::read_to_string(dir.join("specs.md")).unwrap();
-        assert!(copied.contains("# current"), "root specs.md must be untouched: {copied}");
+        let copied = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
+        assert!(copied.contains("objectives: []"), "root specs.yaml must be untouched: {copied}");
         let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
         assert_eq!(archives, 1, "only the pre-existing archive must remain");
         assert_eq!(
@@ -1250,7 +1258,7 @@ mod tests {
         env::set_var("PENPEN_HARNESS_DIR", &harness_root);
         let dir = harness_root.join("my-proj");
         create_dir_all(dir.join("sub")).unwrap();
-        write(dir.join("specs.md"), "# Spec\n").unwrap();
+        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
         write(dir.join("sub").join("note.txt"), "data").unwrap();
 
         let archives = harness_root.join("archives");
@@ -1261,7 +1269,7 @@ mod tests {
         assert_eq!(entries.len(), 1, "une archive créée");
         let archived = entries[0].as_ref().unwrap().path();
         assert!(archived.file_name().unwrap().to_string_lossy().starts_with("my-proj-"));
-        assert!(archived.join("specs.md").exists());
+        assert!(archived.join("specs.yaml").exists());
         assert_eq!(std::fs::read_to_string(archived.join("sub").join("note.txt")).unwrap(), "data");
 
         env::remove_var("PENPEN_HARNESS_DIR");
@@ -1276,7 +1284,7 @@ mod tests {
         env::set_var("PENPEN_HARNESS_DIR", &harness_root);
         let dir = harness_root.join("my-proj");
         create_dir_all(&dir).unwrap();
-        write(dir.join("specs.md"), "# Spec\n").unwrap();
+        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
 
         let res = apply_orphan_session_choice_in(&harness_root.join("archives"), &dir, "my-proj", Some(1)).unwrap();
         assert!(res.is_some());
@@ -1295,12 +1303,12 @@ mod tests {
         env::set_var("PENPEN_HARNESS_DIR", &harness_root);
         let dir = harness_root.join("my-proj");
         create_dir_all(&dir).unwrap();
-        write(dir.join("specs.md"), "# Spec\n").unwrap();
+        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
 
         for choice in [Some(2), None] {
             let res = apply_orphan_session_choice_in(&harness_root.join("archives"), &dir, "my-proj", choice).unwrap();
             assert!(res.is_none(), "annulation -> retour CHAT");
-            assert!(dir.join("specs.md").exists(), "aucun effet de bord");
+            assert!(dir.join("specs.yaml").exists(), "aucun effet de bord");
             assert!(!harness_root.join("archives").exists());
         }
 
@@ -1316,7 +1324,7 @@ mod tests {
         create_dir_all(&root).unwrap();
         let harness = root.join("harness");
         create_dir_all(&harness).unwrap();
-        write(harness.join("specs.md"), "# Spec\n").unwrap();
+        write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
 
         let err = verify_git_integrity(&harness, &root.join(".git"), "penpen").unwrap_err();
         assert!(err.to_string().contains(".git"), "expected .git error, got: {err}");
@@ -1334,7 +1342,7 @@ mod tests {
         create_dir_all(&git_dir).unwrap();
         let harness = root.join("harness");
         create_dir_all(&harness).unwrap();
-        write(harness.join("specs.md"), "# Spec\n").unwrap();
+        write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
 
         // Convention : branche attendue = penpen, courante = main -> erreur.
         let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
@@ -1354,12 +1362,12 @@ mod tests {
         create_dir_all(&git_dir).unwrap();
         let harness = root.join("harness");
         create_dir_all(&harness).unwrap();
-        write(harness.join("specs.md"), "# Spec\n").unwrap();
+        write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
 
         verify_git_integrity(&harness, &git_dir, PENPEN_BRANCH).unwrap();
 
-        // Pas de specs.md : seule la présence de .git compte.
-        let _ = std::fs::remove_file(harness.join("specs.md"));
+        // Pas de specs.yaml : seule la présence de .git compte.
+        let _ = std::fs::remove_file(harness.join("specs.yaml"));
         verify_git_integrity(&harness, &git_dir, "main").unwrap();
 
         let _ = std::fs::remove_dir_all(&root);

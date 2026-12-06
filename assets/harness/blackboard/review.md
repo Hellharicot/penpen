@@ -1,4 +1,4 @@
-# Assurance Qualité : [Titre tiré de specs.md]
+# Assurance Qualité : [Titre tiré de specs.yaml]
 
 ## 1. Verdict & Signaux Automatisés (Harnais)
 
@@ -7,7 +7,7 @@
   code retour])
 - **Scope du `git diff`** : [Liste courte des fichiers modifiés/créés]
 
-## 2. Conformité aux Objectifs (`specs.md`)
+## 2. Conformité aux Objectifs (`specs.yaml`)
 
 - **OBJ-1** : `CONFORME` | `NON-CONFORME` | `PARTIEL`
   - *Preuve dans le diff* : `src/chemin/fichier.rs:42` — [Constat factuel]
@@ -17,16 +17,16 @@
 
 - **Tests ajoutés / exécutés** :
   - `tests/test_nom.rs` (`cargo test ...` $\rightarrow$ `PASS`) : couvre [cas
-    limite de la section 4 de `specs.md`]
+    limite de la section 4 de `specs.yaml`]
 - **Trous de couverture critiques** : [Aucun | Description précise si un edge
-  case de `specs.md` n'est pas testé]
+  case de `specs.yaml` n'est pas testé]
 
 ## 4. Anomalies Détectées
 
 ### Bloquantes (Déclenchent la passe de correction `lead`)
 
 - **[BUG-1]** `src/chemin/fichier.rs:88` — [Description factuelle du défaut,
-  faille, silent failure ou violation de `specs.md`]
+  faille, silent failure ou violation de `specs.yaml`]
   - *Correction attendue* : [Résultat cible vérifiable, sans dicter
     l'implémentation]
 

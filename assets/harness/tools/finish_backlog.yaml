@@ -1,6 +1,12 @@
 name: finish_backlog
-description: Pose backlog APPROVED dans state.yaml une fois le backlog.yaml complet (stub C81, schéma complété en C84).
+description: >-
+  Pose `backlog: APPROVED` dans state.yaml une fois le backlog.yaml complet
+  et couvrant tous les OBJ-x de specs.yaml (exige specs LOCKED, gate APPROVED,
+  architecture APPROVED, backlog non vide, couverture specs.yaml).
 parameters:
   type: object
-  properties: {}
+  properties:
+    notes:
+      type: string
+      description: Notes optionnelles consignées dans le log d'activité.
   required: []

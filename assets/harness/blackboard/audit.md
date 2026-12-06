@@ -1,4 +1,4 @@
-# Audit de Faisabilité : [Titre tiré de specs.md]
+# Audit de Faisabilité : [Titre tiré de specs.yaml]
 
 ## 1. Verdict & Synthèse
 
@@ -17,7 +17,7 @@ Cartographie strictement factuelle fournie par `explorer` (`fichier:ligne`) :
 - **Interfaces / Contrats existants** :
   - [Signatures de fonctions, traits, structs ou endpoints qui seront impactés]
 
-## 3. Analyse par Objectif (`specs.md`)
+## 3. Analyse par Objectif (`specs.yaml`)
 
 - **OBJ-1** : `FAISABLE` | `BLOQUÉ` | `RISQUÉ`
   - *Constat* : [Ce qui existe déjà vs ce qui manque dans le dépôt]
