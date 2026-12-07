@@ -30,7 +30,7 @@ use std::{env, process};
 
 const MENU_NAME: &str = "completion_menu";
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 47]> = LazyLock::new(|| {
     [
         ReplCommand::new(":help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(":info", "Show system info", AssertState::pass()),
@@ -101,6 +101,22 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
         ReplCommand::new(
             ":save session",
             "Save current session to file",
+            AssertState::TrueFalse(
+                StateFlags::SESSION_EMPTY | StateFlags::SESSION,
+                StateFlags::DEV,
+            ),
+        ),
+        ReplCommand::new(
+            ":w",
+            "Save current session to file (shortcut for :save session)",
+            AssertState::TrueFalse(
+                StateFlags::SESSION_EMPTY | StateFlags::SESSION,
+                StateFlags::DEV,
+            ),
+        ),
+        ReplCommand::new(
+            ":wq",
+            "Save current session then exit REPL (shortcut for :save session then :exit)",
             AssertState::TrueFalse(
                 StateFlags::SESSION_EMPTY | StateFlags::SESSION,
                 StateFlags::DEV,
