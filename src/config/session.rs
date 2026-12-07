@@ -149,6 +149,16 @@ impl Session {
         self.tokens = self.model().total_tokens(&self.messages);
     }
 
+    /// Accès mutable aux messages (sessions temporaires du harnais, étape 4).
+    pub fn messages_mut(&mut self) -> &mut Vec<Message> {
+        &mut self.messages
+    }
+
+    /// Pousse un message brut dans la session (sessions temporaires du harnais).
+    pub fn push_message(&mut self, message: Message) {
+        self.messages.push(message);
+    }
+
     pub fn has_user_messages(&self) -> bool {
         self.messages.iter().any(|v| v.role.is_user())
     }

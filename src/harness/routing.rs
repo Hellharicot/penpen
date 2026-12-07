@@ -207,6 +207,22 @@ pub fn reset_blocked(task_id: &str) {
 pub fn purge_ram(config: &GlobalConfig) -> Result<()> {
     // 1. Destruction de la session pilote (RAM uniquement en mode DEV).
     config.write().exit_session()?;
+    // 1b. Étape 5 : on détruit aussi la session persistante de la phase
+    // courante (fichier `<phase>.yaml`), pour qu'un retour ultérieur sur la
+    // phase démarre une session neuve (on perd la mémoire au changement de
+    // phase). Phase inconnue (fin de pipeline) : rien à supprimer.
+    if let Ok(dir) = crate::harness::project_harness_dir() {
+        if let Ok(phase) = current_phase(&dir) {
+            if let Some(name) = crate::harness::pilot_session::phase_session_name(phase) {
+                let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
+                // Étape 9 : on détruit aussi les sessions persistantes des
+                // sous-agents de la phase (sous-répertoire `<phase>/`).
+                let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
+            }
+        }
+    }
+    config.write().pilot_session = None;
+    config.write().subagent_sessions.clear();
     // 2. File d'attente des messages saisis pendant une exécution.
     let _ = drain_pending_messages();
     // 3. Compteur BLOCKED (purement RAM, Q7).
@@ -269,6 +285,58 @@ mod tests {
         assert_eq!(pending_count(), 0);
         assert_eq!(blocked_count("T-1"), 0);
         assert!(config.read().session.is_none());
+        // Étape 5 : la purge remet aussi `pilot_session` à None.
+        assert!(config.read().pilot_session.is_none());
+    }
+
+    #[test]
+    fn purge_ram_deletes_pilot_session_file_of_current_phase() {
+        // Étape 5 : purge_ram supprime `<harness>/pilot_sessions/<phase>.yaml`
+        // de la phase courante (ici Phase 1 -> specs.yaml).
+        let root = std::env::temp_dir().join(format!(
+            "penpen-purge-pilot-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        // Le nom de projet est dérivé du cwd : on crée un dossier projet
+        // `bb` sous le harness root et on s'y place pour que
+        // `project_harness_dir()` pointe dessus.
+        let dir = root.join("bb");
+        crate::harness::init_blackboard(&dir, "main").unwrap();
+        let session = crate::config::session::Session::default();
+        crate::harness::pilot_session::save_pilot_session(&dir, "specs", &session).unwrap();
+        assert!(dir.join("pilot_sessions").join("specs.yaml").exists());
+        // Étape 9 : sous-répertoire des sessions de sous-agents de la phase.
+        crate::harness::pilot_session::save_subagent_session(&dir, "specs", "explorer", &session).unwrap();
+        assert!(dir.join("pilot_sessions").join("specs").join("explorer.yaml").exists());
+
+        let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
+        std::env::set_var("PENPEN_HARNESS_DIR", &root);
+        let config: crate::config::GlobalConfig =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().pilot_session = Some(crate::config::session::Session::default());
+        config.write().subagent_sessions.insert(
+            "explorer".to_string(),
+            crate::config::session::Session::default(),
+        );
+        // Le nom de projet est dérivé du cwd : on se place dans un sous-dossier
+        // du harness root pour que `project_harness_dir()` pointe sur `dir`.
+        let cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let result = purge_ram(&config);
+        std::env::set_current_dir(cwd).unwrap();
+        result.unwrap();
+        match prev {
+            Some(v) => std::env::set_var("PENPEN_HARNESS_DIR", v),
+            None => std::env::remove_var("PENPEN_HARNESS_DIR"),
+        }
+
+        assert!(!dir.join("pilot_sessions").join("specs.yaml").exists());
+        assert!(!dir.join("pilot_sessions").join("specs").exists(), "sous-répertoire <phase>/ des sous-agents supprimé (étape 9)");
+        assert!(config.read().pilot_session.is_none());
+        assert!(config.read().subagent_sessions.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -259,6 +259,19 @@ pub struct Config {
     pub harness_usage: HarnessUsage,
     #[serde(skip)]
     pub session: Option<Session>,
+    /// Session temporaire persistante du pilote de la phase courante en mode
+    /// `:dev` (backlog « Sessions temporaires persistantes par phase »).
+    /// `save_session` est forcé à `false` sur cette session (décision Q12) :
+    /// elle n'est jamais écrite dans le répertoire `sessions/` et reste donc
+    /// invisible pour la commande `:session`.
+    #[serde(skip)]
+    pub pilot_session: Option<Session>,
+    /// Sessions temporaires persistantes des sous-agents de la phase courante
+    /// en mode `:dev` (backlog étape 7), indexées par rôle. Comme
+    /// `pilot_session`, `save_session` est forcé à `false` : jamais écrites
+    /// dans `sessions/`, persistées sous `pilot_sessions/<phase>/<role>.yaml`.
+    #[serde(skip)]
+    pub subagent_sessions: HashMap<String, Session>,
     #[serde(skip)]
     pub rag: Option<Arc<Rag>>,
     #[serde(skip)]
@@ -342,6 +355,8 @@ impl Default for Config {
             dev_pilot: None,
             harness_usage: HarnessUsage::default(),
             session: None,
+            pilot_session: None,
+            subagent_sessions: HashMap::new(),
             rag: None,
             agent: None,
             base_model_cache: Default::default(),
@@ -409,6 +424,8 @@ impl Clone for Config {
             dev_pilot: self.dev_pilot.clone(),
             harness_usage: self.harness_usage.clone(),
             session: self.session.clone(),
+            pilot_session: self.pilot_session.clone(),
+            subagent_sessions: self.subagent_sessions.clone(),
             rag: self.rag.clone(),
             agent: self.agent.clone(),
             base_model_cache: Default::default(),

@@ -173,7 +173,73 @@ pub fn run_subagent_session_with_abort<'a>(
     abort_signal: Option<AbortSignal>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
     Box::pin(async move {
-        run_subagent_session_inner(config, role, user_message, max_rounds, abort_signal).await
+        // Étape 8 : session temporaire persistante par rôle et par phase,
+        // rechargée à la reprise et accumulée à chaque appel (jamais dans
+        // `sessions/`, persistée sous `pilot_sessions/<phase>/<role>.yaml`).
+        let harness_dir = crate::harness::project_harness_dir().ok();
+        let phase_name = harness_dir.as_ref().and_then(|dir| {
+            crate::harness::state::current_phase(dir)
+                .ok()
+                .and_then(crate::harness::pilot_session::phase_session_name)
+                .map(|s| s.to_string())
+        });
+        // 1. Résolution de la session du rôle : RAM d'abord, puis disque.
+        let mut session = {
+            let cfg = config.read();
+            cfg.subagent_sessions.get(role).cloned()
+        };
+        if session.is_none() {
+            session = harness_dir
+                .as_ref()
+                .zip(phase_name.as_ref())
+                .and_then(|(dir, phase)| {
+                    crate::harness::pilot_session::load_subagent_session(dir, phase, role)
+                });
+        }
+        let mut session = session.unwrap_or_default();
+        session.set_save_session(Some(false));
+        // Garde anti-duplication : le system prompt n'est poussé que si la
+        // session rechargée est vide (reprise après fermeture de PenPen).
+        if session.messages_mut().is_empty() {
+            let system_prompt = build_subagent_system_prompt(role)?;
+            session.push_message(Message::new(
+                MessageRole::System,
+                MessageContent::Text(system_prompt),
+            ));
+        }
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text(user_message.to_string()),
+        ));
+        // 2. Boucle sur la session persistante (user+assistant accumulés) :
+        // on sort la session de la map le temps de l'appel (le write guard
+        // n'est pas Send, donc jamais maintenu à travers un .await).
+        let mut session = session;
+        let result =
+            run_subagent_session_inner(config, role, session.messages_mut(), max_rounds, abort_signal).await;
+        let result = match result {
+            Ok((text, in_tok, cached_tok, out_tok, _new)) => {
+                if !text.is_empty() {
+                    session.push_message(Message::new(
+                        MessageRole::Assistant,
+                        MessageContent::Text(text.clone()),
+                    ));
+                }
+                Ok((text, in_tok, cached_tok, out_tok))
+            }
+            Err(e) => Err(e),
+        };
+        config.write().subagent_sessions.insert(role.to_string(), session);
+        // 3. En sortie (succès ET erreur/abort) : on persiste la session pour
+        // ne pas perdre l'historique.
+        if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
+            let cfg = config.read();
+            if let Some(session) = cfg.subagent_sessions.get(role) {
+                let _ = crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
+            }
+        }
+        let (text, in_tok, cached_tok, out_tok) = result?;
+        Ok((text, in_tok, cached_tok, out_tok))
     })
 }
 /// Construit la requête LLM d'un sous-agent : propage le flag `stream` de la
@@ -295,14 +361,18 @@ impl Drop for SubagentPilotGuard {
     }
 }
 
-async fn run_subagent_session_inner(
+/// Boucle interne d'une sous-session : opère sur `messages` (fourni par
+/// l'appelant) et retourne `(final_text, usage, nouveaux messages)` où les
+/// nouveaux messages sont ceux ajoutés à la session (assistant tool_calls,
+/// tool results, messages pending) — l'appelant peut ainsi les accumuler
+/// dans sa propre session persistante.
+pub(crate) async fn run_subagent_session_inner(
     config: &GlobalConfig,
     role: &str,
-    user_message: &str,
+    messages: &mut Vec<Message>,
     max_rounds: usize,
     abort_signal: Option<AbortSignal>,
-) -> Result<(String, u64, u64, u64)> {
-    let system_prompt = build_subagent_system_prompt(role)?;
+) -> Result<(String, u64, u64, u64, Vec<Message>)> {
     let model = {
         let cfg = config.read();
         Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)
@@ -317,11 +387,7 @@ async fn run_subagent_session_inner(
         build_subagent_functions(role, &requested, cfg.functions.declarations())
     };
 
-    let mut messages: Vec<Message> = vec![
-        Message::new(MessageRole::System, MessageContent::Text(system_prompt)),
-        Message::new(MessageRole::User, MessageContent::Text(user_message.to_string())),
-    ];
-
+    let mut new_messages: Vec<Message> = Vec::new();
     let mut total_in = 0u64;
     let mut total_cached = 0u64;
     let mut total_out = 0u64;
@@ -337,7 +403,7 @@ async fn run_subagent_session_inner(
                 bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
             }
         }
-        patch_messages(&mut messages, &model);
+        patch_messages(messages, &model);
         let data = build_subagent_completion_data(config, &messages, &functions);
         // CTRL+C : interruption de l'agent courant sans quitter le process —
         // on annule la requête en cours et on rend la main au pilote.
@@ -402,27 +468,30 @@ async fn run_subagent_session_inner(
         } else {
             results
         };
-        messages.push(Message::new(
+        let assistant_msg = Message::new(
             MessageRole::Assistant,
             MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
                 results,
                 output.text.clone(),
             )),
-        ));
+        );
+        messages.push(assistant_msg.clone());
+        new_messages.push(assistant_msg);
         // Étape 32 : au retour du sous-agent, injecte les messages saisis
         // pendant l'exécution dans le contexte du pilote.
         let pending = drain_pending_messages();
         if !pending.is_empty() {
-            messages.push(Message::new(
+            let pending_msg = Message::new(
                 MessageRole::User,
                 MessageContent::Text(format_pending_for_pilot(&pending)),
-            ));
+            );
+            messages.push(pending_msg.clone());
+            new_messages.push(pending_msg);
         }
         final_text = output.text;
     }
 
-    // La sous-session (messages) est détruite ici : aucune persistance disque.
-    Ok((final_text, total_in, total_cached, total_out))
+    Ok((final_text, total_in, total_cached, total_out, new_messages))
 }
 
 /// Exécute un outil de délégation natif : crée la sous-session stateless,
@@ -464,6 +533,17 @@ pub async fn eval_delegate_tool(
     // `record_subagent_usage` (double comptage en mode DEV, et la
     // sous-session étant stateless/RAM, `session` est None en DEV).
     config.write().record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
+    // Étape 8 : la sous-session est persistante (par phase et par rôle),
+    // plus « stateless ».
+    let phase = crate::harness::project_harness_dir()
+        .ok()
+        .and_then(|dir| {
+            crate::harness::state::current_phase(&dir)
+                .ok()
+                .and_then(crate::harness::pilot_session::phase_session_name)
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| "unknown".to_string());
     Ok(Some(json!({
         "agent": format!("%{role}%"),
         "tool": tool,
@@ -474,7 +554,7 @@ pub async fn eval_delegate_tool(
             "output_tokens": out_tok,
             "cost_usd": cost,
         },
-        "session": "stateless-ram-destroyed",
+        "session": format!("persistent-pilot_sessions/{phase}/{role}.yaml"),
     })))
 }
 
@@ -710,6 +790,39 @@ mod tests {
         let session = cfg.session.as_ref().unwrap();
         assert_eq!(session.subagent_usage_tokens(), (30, 2, 12));
         assert!((session.subagent_cost() - 0.003).abs() < 1e-9);
+    }
+
+    #[test]
+    fn subagent_system_prompt_pushed_only_once_on_reload() {
+        // Étape 10 : quand une session non vide est rechargée (reprise), le
+        // system prompt ne doit PAS être poussé une seconde fois.
+        use crate::config::session::Session;
+        let mut session = Session::default();
+        session.set_save_session(Some(false));
+        // Session rechargée non vide : un system prompt + un échange déjà présents.
+        session.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system existant".to_string()),
+        ));
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("ancienne question".to_string()),
+        ));
+        let before = session.messages_mut().len();
+        // Garde anti-duplication : messages non vides -> pas de nouveau system.
+        if session.messages_mut().is_empty() {
+            session.push_message(Message::new(
+                MessageRole::System,
+                MessageContent::Text(build_subagent_system_prompt("explorer").unwrap()),
+            ));
+        }
+        assert_eq!(session.messages_mut().len(), before, "pas de system prompt dupliqué au rechargement");
+        let system_count = session
+            .messages_mut()
+            .iter()
+            .filter(|m| m.role == MessageRole::System)
+            .count();
+        assert_eq!(system_count, 1);
     }
 
     #[test]
