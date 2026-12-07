@@ -155,19 +155,33 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
                 .with_context(|| format!("Unable to move `{name}` to archive"))?;
         }
     }
+    // C57b : backlog.yaml est archivé avec le blackboard.
+    let backlog_src = dir.join(crate::harness_backlog::BACKLOG_FILE);
+    if backlog_src.exists() {
+        std::fs::rename(&backlog_src, dest.join(crate::harness_backlog::BACKLOG_FILE))
+            .with_context(|| "Unable to move `backlog.yaml` to archive".to_string())?;
+    }
     // state.yaml est archivé avec le blackboard.
     let state_src = crate::harness_state::state_path(dir);
     if state_src.exists() {
         std::fs::rename(&state_src, dest.join("state.yaml"))
             .with_context(|| "Unable to move `state.yaml` to archive".to_string())?;
     }
+    // C58 : activity.csv est archivé avec le blackboard.
+    let activity_src = dir.join(crate::harness_activity::ACTIVITY_FILE);
+    if activity_src.exists() {
+        std::fs::rename(&activity_src, dest.join(crate::harness_activity::ACTIVITY_FILE))
+            .with_context(|| "Unable to move `activity.csv` to archive".to_string())?;
+    }
     Ok(dest)
 }
 
-/// `true` si la racine du blackboard `dir` ne contient plus aucun des 4
+/// `true` si la racine du blackboard `dir` ne contient plus aucun des 8
 /// fichiers actifs (critère étape 38).
 pub fn blackboard_root_is_empty(dir: &Path) -> bool {
     BLACKBOARD_FILES.iter().all(|n| !dir.join(n).exists())
+        && !dir.join(crate::harness_backlog::BACKLOG_FILE).exists()
+        && !dir.join(crate::harness_activity::ACTIVITY_FILE).exists()
 }
 
 /// Verdict courant de `review` dans `state.yaml` (dossier `dir`).

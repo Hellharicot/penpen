@@ -1,0 +1,10 @@
+name: ask_backlogger
+description: Délègue une question à l'agent %backlogger% et retourne sa réponse.
+parameters:
+  type: object
+  properties:
+    question:
+      type: string
+      description: Question à confier à %backlogger%.
+  required:
+    - question

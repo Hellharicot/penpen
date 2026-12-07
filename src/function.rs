@@ -120,9 +120,25 @@ pub async fn eval_tool_calls(
             }
         };
         println!(">> tool {} {}", call.name, args_preview);
+        // C58 : log `tool_call` (point unique, avant évaluation).
+        {
+            let pilot = config.read().dev_pilot.clone().unwrap_or_default();
+            crate::harness_activity::log_event(
+                config,
+                pilot.trim_matches('%'),
+                "tool_call",
+                &call.name,
+                &args_preview,
+                "",
+                0,
+                0,
+                0,
+                0.0,
+            );
+        }
         let is_blocking = call.name == "escalate_user"
             || call.name == "request_info"
-            || (call.name == "run_oracle"
+            || (call.name == "run_write"
                 && call
                     .arguments
                     .get("command")
@@ -135,14 +151,15 @@ pub async fn eval_tool_calls(
             // C23 + C27 : bannière visuelle encadrant chaque intervention
             // utilisateur requise.
             let pilot = config.read().dev_pilot.clone().unwrap_or_else(|| "%lead%".to_string());
-            if call.name == "run_oracle" {
+            if call.name == "run_write" {
                 let cmd = call
                     .arguments
                     .get("command")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
                 println!("\n───── INTERVENTION REQUISE ─────");
-                println!("{pilot} souhaite utiliser run_oracle : `{cmd}`");
+                println!("{pilot} souhaite utiliser run_write : `{cmd}`");
+                println!("Choix : [1] ✅ autoriser · [2] ❌ refuser (NO) · [3] ✏️ apporter des précisions");
                 println!("────────────────────────────────");
                 println!("> ");
             } else {
@@ -155,6 +172,33 @@ pub async fn eval_tool_calls(
                 println!("{pilot} attend votre réponse : {question}");
                 println!("────────────────────────────────");
                 println!("> ");
+            }
+        }
+        // Routage request_info/escalate_user d'un sous-agent vers le pilote
+        // appelant AVANT le contrôle de cap : un sous-agent (caller_pilot
+        // != dev_pilot) ne bloque pas sur l'utilisateur, la question est mise
+        // en file et transmise au pilote.
+        if call.name == "request_info" || call.name == "escalate_user" {
+            let dev_pilot = config.read().dev_pilot.clone();
+            if let Some(p) = crate::harness_routing::caller_pilot() {
+                if dev_pilot.as_deref() != Some(p.as_str()) {
+                    let question = call
+                        .arguments
+                        .get("question")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    crate::harness_routing::enqueue_pending_message(&format!(
+                        "[request_info de {p}] {question}"
+                    ));
+                    let result = json!({
+                        "routed_to": p,
+                        "status": "pending",
+                        "answer": "(question transmise au pilote ; sa réponse sera injectée au prochain tour)"
+                    });
+                    is_all_null = false;
+                    output.push(ToolResult::new(call, result));
+                    continue;
+                }
             }
         }
         // Anti fail-open (étape 54) : en mode DEV, un outil natif du harnais
@@ -220,12 +264,13 @@ pub async fn eval_tool_calls(
             output.push(ToolResult::new(call, result));
             continue;
         }
-        // Outils natifs oracle du harnais (étape 29) : run_oracle + get_git_diff,
-        // exécutés en Rust avec la config globale (timeout + troncature) ;
-        // run_oracle en spawn_blocking. Q5 : une commande classée write n'est
+        // Outils natifs oracle du harnais (étape 29, C78) : run_read +
+        // run_write + run_oracle + get_git_diff, exécutés en Rust avec la
+        // config globale (timeout + troncature) ; les outils shell en
+        // spawn_blocking. C78 : `run_write` (commande classée Write) n'est
         // JAMAIS exécutée librement — elle exige une autorisation inline.
         if crate::harness_oracle::is_oracle_tool(&call.name) {
-            let mut result = if call.name == "run_oracle"
+            let mut result = if call.name == "run_write"
                 && call
                     .arguments
                     .get("command")
@@ -235,29 +280,55 @@ pub async fn eval_tool_calls(
                             == crate::harness_oracle::OracleCommandClass::Write
                     })
             {
-                // C26 : commande write — prompt bloquant y/N (défaut N) avant
-                // exécution. ReplPrompter lit stdin en synchrone : on passe
-                // par spawn_blocking pour ne pas bloquer la runtime tokio.
-                let prompt_text =
-                    "run_oracle : autoriser l'exécution de la commande write ? (y/N)".to_string();
-                let answer = tokio::task::spawn_blocking(move || {
-                    use crate::harness_control::UserPrompter;
-                    crate::harness_control::ReplPrompter.prompt(&prompt_text)
+                // C68 : commande write — menu bloquant à 3 options (autoriser /
+                // refuser / apporter des précisions) avant exécution, défaut
+                // NO (fail-closed). C73 : sans TTY sur stdin (test/CI, EOF),
+                // inquire::Select retourne Some(0) = autorisation implicite :
+                // on refuse directement (fail-closed) sans exécuter.
+                if !*crate::utils::IS_STDIN_TERMINAL {
+                    json!({"error": "commande refusée par l'utilisateur (NO)"})
+                } else {
+                let decision = tokio::task::spawn_blocking(move || {
+                    let options = vec![
+                        "✅ autoriser".to_string(),
+                        "❌ refuser (NO)".to_string(),
+                        "✏️ apporter des précisions".to_string(),
+                    ];
+                    crate::utils::select_menu(
+                        "run_write : autoriser l'exécution de la commande write ?",
+                        options,
+                    )
                 })
                 .await;
-                let authorized = match answer {
-                    Ok(Ok(a)) => matches!(a.trim().to_lowercase().as_str(), "y" | "yes" | "oui" | "o"),
-                    // Prompt annulé/interrompu ou erreur -> défaut N (fail-closed).
-                    _ => false,
-                };
-                if authorized {
-                    match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
-                        Ok(Some(result)) => result,
-                        Ok(None) => Value::Null,
-                        Err(err) => json!({"error": err.to_string()}),
+                match decision {
+                    Ok(Some(0)) => {
+                        match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                            Ok(Some(result)) => result,
+                            Ok(None) => Value::Null,
+                            Err(err) => json!({"error": err.to_string()}),
+                        }
                     }
-                } else {
-                    json!({"error": "commande refusée par l'utilisateur"})
+                    Ok(Some(2)) => {
+                        // Précisions : on saisit la remarque, puis on la
+                        // retourne comme feedback pour que le modèle corrige.
+                        let feedback = tokio::task::spawn_blocking(move || {
+                            use crate::harness_control::UserPrompter;
+                            crate::harness_control::ReplPrompter
+                                .prompt("Précisions à transmettre au modèle :")
+                        })
+                        .await;
+                        match feedback {
+                            Ok(Ok(text)) if !text.trim().is_empty() => json!({
+                                "error": "commande refusée",
+                                "user_feedback": text.trim(),
+                            }),
+                            // Saisie vide/annulée -> refus simple (fail-closed).
+                            _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
+                        }
+                    }
+                    // Refus (NO) ou menu annulé/interrompu -> défaut NO.
+                    _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
+                }
                 }
             } else {
                 match crate::harness_oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
@@ -342,6 +413,31 @@ pub async fn eval_tool_calls(
             is_all_null = false;
         }
         output.push(ToolResult::new(call, result));
+    }
+    // C58 : log `tool_result` pour chaque résultat produit (point unique).
+    for res in &output {
+        let pilot = config.read().dev_pilot.clone().unwrap_or_default();
+        let detail = {
+            let raw = res.output.to_string();
+            let chars: Vec<char> = raw.chars().collect();
+            if chars.len() > 200 {
+                format!("{}…", chars[..200].iter().collect::<String>())
+            } else {
+                raw
+            }
+        };
+        crate::harness_activity::log_event(
+            config,
+            pilot.trim_matches('%'),
+            "tool_result",
+            &res.call.name,
+            &detail,
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
     }
     if is_all_null {
         output = vec![];
@@ -566,6 +662,9 @@ impl ToolCall {
     pub fn dedup(calls: Vec<Self>) -> Vec<Self> {
         let mut new_calls = vec![];
         let mut seen_ids = HashSet::new();
+        // C62 : les calls sans id (streaming Mistral) sont dédupliqués par
+        // clé (name, arguments) pour éviter les doublons `>> tool ...` x2.
+        let mut seen_no_id = HashSet::new();
 
         for call in calls.into_iter().rev() {
             if let Some(id) = &call.id {
@@ -574,7 +673,11 @@ impl ToolCall {
                     new_calls.push(call);
                 }
             } else {
-                new_calls.push(call);
+                let key = (call.name.clone(), call.arguments.to_string());
+                if !seen_no_id.contains(&key) {
+                    seen_no_id.insert(key);
+                    new_calls.push(call);
+                }
             }
         }
 
@@ -836,6 +939,26 @@ mod tests {
     }
 
     #[test]
+    fn c62_dedup_removes_duplicate_calls_without_id() {
+        // Calls sans id (streaming Mistral) : doublon exact (name+args) supprimé.
+        let calls = vec![
+            ToolCall::new("run_oracle".into(), json!({"command": "ls"}), None),
+            ToolCall::new("run_oracle".into(), json!({"command": "ls"}), None),
+            ToolCall::new("run_oracle".into(), json!({"command": "pwd"}), None),
+        ];
+        let out = ToolCall::dedup(calls);
+        assert_eq!(out.len(), 2, "got: {out:?}");
+        assert_eq!(out[0].arguments, json!({"command": "ls"}));
+        assert_eq!(out[1].arguments, json!({"command": "pwd"}));
+        // Les calls avec id continuent d'être dédupliqués par id.
+        let with_id = vec![
+            call("run_oracle", json!({"command": "ls"})),
+            call("run_oracle", json!({"command": "ls"})),
+        ];
+        assert_eq!(ToolCall::dedup(with_id).len(), 1);
+    }
+
+    #[test]
     fn max_rounds_default_is_16_and_configurable() {
         let cfg = Config::default();
         assert_eq!(cfg.max_rounds, 16);
@@ -862,31 +985,50 @@ mod tests {
 
     #[tokio::test]
     async fn run_oracle_write_command_requires_authorization() {
-        // C26 : sans réponse utilisateur explicite (test sans TTY -> prompt
-        // indisponible), la commande write est refusée (fail-closed).
+        // C26/C78 : sans réponse utilisateur explicite (test sans TTY -> prompt
+        // indisponible), la commande write via run_write est refusée (fail-closed).
         let config = test_config();
         config.write().dev_pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
-            vec![call("run_oracle", json!({"command": "rm -rf /tmp/x"}))],
+            vec![call("run_write", json!({"command": "echo x | tee /tmp/penpen-c68-teeT > /dev/null     && echo done &"}))],
             None,
         )
         .await
         .unwrap();
         assert_eq!(results.len(), 1);
+        // C68/C73 : sans TTY, le menu inquire échoue -> fail-closed (refus NO).
         assert_eq!(
             results[0].output["error"].as_str().unwrap(),
-            "commande refusée par l'utilisateur"
+            "commande refusée par l'utilisateur (NO)"
         );
     }
 
     #[tokio::test]
-    async fn run_oracle_read_only_command_executes_freely() {
+    async fn run_oracle_oracle_command_executes_freely() {
+        // C78 : run_oracle accepte une commande oracle (cargo) sans autorisation.
         let config = test_config();
         config.write().dev_pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
-            vec![call("run_oracle", json!({"command": "echo hello-readonly"}))],
+            vec![call("run_oracle", json!({"command": "cargo --version"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].output["exit_code"], 0);
+        assert!(results[0].output["output"].as_str().unwrap().contains("cargo"));
+    }
+
+    #[tokio::test]
+    async fn run_read_read_only_command_executes_freely() {
+        // C78 : run_read accepte une commande read-only sans autorisation.
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("run_read", json!({"command": "echo hello-readonly"}))],
             None,
         )
         .await
@@ -894,6 +1036,40 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].output["exit_code"], 0);
         assert!(results[0].output["output"].as_str().unwrap().contains("hello-readonly"));
+    }
+
+    #[tokio::test]
+    async fn run_read_rejects_write_command_c78() {
+        // C78 : run_read sur une commande write -> erreur explicite.
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("run_read", json!({"command": "rm -rf /tmp/penpen-c78"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(err.contains("run_read"), "err: {err}");
+    }
+
+    #[tokio::test]
+    async fn run_oracle_rejects_read_command_c78() {
+        // C78 : run_oracle sur `ls` (read-only) -> erreur explicite.
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("run_oracle", json!({"command": "ls"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(err.contains("run_oracle"), "err: {err}");
     }
 
     #[tokio::test]
@@ -915,8 +1091,8 @@ mod tests {
     }
 
     #[test]
-    fn all_29_harness_tools_are_dispatched_internally() {
-        // Aucun des 29 outils harnais ne doit tomber sur l'exécuteur externe :
+    fn all_42_harness_tools_are_dispatched_internally() {
+        // Aucun des 43 outils harnais ne doit tomber sur l'exécuteur externe :
         // chacun est reconnu par au moins un bloc interne.
         for name in crate::harness_assets::HARNESS_TOOLS {
             let internal = crate::harness_control::is_control_tool(name)
@@ -981,9 +1157,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn request_info_from_subagent_is_routed_to_caller_pilot() {
+        // Un sous-agent (dev_pilot = %dev%) avec caller_pilot = %lead% :
+        // request_info ne bloque pas, la question est en file et le tool
+        // result indique le routage.
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+        crate::harness_routing::set_caller_pilot(Some("%lead%".to_string()));
+        let before = crate::harness_routing::pending_count();
+        let results = eval_tool_calls(
+            &config,
+            vec![call("request_info", json!({"question": "quelle approche ?"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        crate::harness_routing::set_caller_pilot(None);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].output["routed_to"], "%lead%");
+        assert_eq!(results[0].output["status"], "pending");
+        assert_eq!(crate::harness_routing::pending_count(), before + 1);
+        let drained = crate::harness_routing::drain_pending_messages();
+        assert!(drained.last().unwrap().contains("[request_info de %lead%] quelle approche ?"));
+    }
+
+    #[tokio::test]
     async fn finish_plan_error_message_is_propagated_not_masked() {
         // C25 : sans dossier harnais valide, finish_plan doit remonter le vrai
         // message d'erreur (spec non LOCKED) et non le fallback générique.
+        // On isole le dossier harness via PENPEN_HARNESS_DIR pour que
+        // `specs.md` existe avec un status DRAFT (C57b : le refus vient du
+        // backlog vide, message explicite propagé tel quel).
+        let dir = std::env::temp_dir().join(format!("penpen-fp-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::harness_state::write_blackboard_file(&dir, "specs.md", "status: DRAFT\nbase_branch: main", "# Spec\n").unwrap();
+        std::env::set_var("PENPEN_HARNESS_DIR", &dir);
         let config = test_config();
         config.write().dev_pilot = Some("%planner%".to_string());
         let results = eval_tool_calls(
@@ -999,5 +1208,6 @@ mod tests {
             !err.contains("Unable to evaluate control tool"),
             "erreur masquée par le fallback générique: {err}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

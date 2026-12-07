@@ -1,0 +1,10 @@
+name: write_specs_yaml
+description: Écrit specs.yaml (objectifs OBJ-x) dans le blackboard (stub C81 — schéma complété en C85).
+parameters:
+  type: object
+  properties:
+    body:
+      type: string
+      description: Corps YAML complet de specs.yaml.
+  required:
+    - body

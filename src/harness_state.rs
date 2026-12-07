@@ -9,8 +9,8 @@
 //!   `state.yaml` ;
 //! - Les fichiers blackboard (`specs.md`, …) sont du **Markdown pur**, sans
 //!   aucun bloc `---` état : `write_body` écrit le corps tel quel
-//!   (un éventuel bloc `---` liminaire fourni par un agent est strippé
-//!   silencieusement) ;
+//!   (un éventuel bloc `---` liminaire fourni par un agent est conservé
+//!   tel quel — les locks vivent dans `state.yaml`) ;
 //! - **Migration au démarrage** : si un fichier blackboard existant contient
 //!   encore un état, il est transféré dans `state.yaml` (si la clé est
 //!   manquante) puis le `.md` est réécrit sans état (idempotent) ;
@@ -19,6 +19,7 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
 
@@ -161,10 +162,22 @@ pub struct BlackboardState {
     pub test_report: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fix: Option<SimpleState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<SimpleState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backlog: Option<SimpleState>,
+    /// Checksums SHA-256 des fichiers blackboard (intégrité, point 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checksums: Option<HashMap<String, String>>,
+    /// Checksums des fichiers écrits par le pilote au dernier lancement de
+    /// phase : si identiques au lancement suivant, on ne relance pas le
+    /// pilote (fichiers inchangés).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_pilot_checksums: Option<HashMap<String, String>>,
 }
 
-/// Noms des 7 fichiers du Blackboard.
-pub const BLACKBOARD_FILES: [&str; 7] = [
+/// Noms des 8 fichiers du Blackboard.
+pub const BLACKBOARD_FILES: [&str; 8] = [
     "specs.md",
     "audit.md",
     "plan.md",
@@ -172,7 +185,34 @@ pub const BLACKBOARD_FILES: [&str; 7] = [
     "exploration.md",
     "test_report.md",
     "fix.md",
+    "architecture.md",
 ];
+
+/// Fichiers écrits par le pilote de chaque phase (correction : ne pas
+/// relancer un pilote dont les fichiers n'ont pas changé).
+pub fn pilot_files(phase: &str) -> &'static [&'static str] {
+    match phase {
+        "specs" => &["specs.md"],
+        "audit" => &["audit.md", "exploration.md"],
+        "plan" => &["plan.md", "backlog.yaml", "architecture.md"],
+        "exec" => &["fix.md", "test_report.md"],
+        "review" => &["review.md"],
+        _ => &[],
+    }
+}
+
+/// Checksums actuels des fichiers du pilote de `phase` (fichiers existants
+/// uniquement). Utilisé pour comparer avec `last_pilot_checksums`.
+pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for f in pilot_files(phase) {
+        let path = dir.join(f);
+        if let Ok(content) = read_to_string(&path) {
+            out.insert(f.to_string(), crate::utils::sha256(&content));
+        }
+    }
+    out
+}
 
 /// Clé `state.yaml` d'un fichier blackboard (`specs.md` -> `specs`).
 pub fn state_key(file: &str) -> Option<&'static str> {
@@ -184,6 +224,8 @@ pub fn state_key(file: &str) -> Option<&'static str> {
         "exploration.md" => Some("exploration"),
         "test_report.md" => Some("test_report"),
         "fix.md" => Some("fix"),
+        "architecture.md" => Some("architecture"),
+        "backlog.yaml" => Some("backlog"),
         _ => None,
     }
 }
@@ -199,6 +241,8 @@ pub fn default_state(file: &str) -> Option<&'static str> {
         "exploration.md" => Some("status: DRAFT"),
         "test_report.md" => Some("status: DRAFT"),
         "fix.md" => Some("status: DRAFT"),
+        "architecture.md" => Some("status: DRAFT"),
+        "backlog.yaml" => Some("status: DRAFT"),
         _ => None,
     }
 }
@@ -209,6 +253,8 @@ pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
         "specs.md" => Some("Phase 1 (Spec)"),
         "audit.md" | "exploration.md" => Some("Phase 2 (Audit)"),
         "plan.md" => Some("Phase 3 (Plan)"),
+        "backlog.yaml" => Some("Phase 3 (Plan)"),
+        "architecture.md" => Some("Phase 3 (Plan)"),
         "fix.md" | "test_report.md" => Some("Phase 4 (Exec)"),
         "review.md" => Some("Phase 5 (Review)"),
         _ => None,
@@ -318,6 +364,7 @@ fn apply_legacy_pairs(state: &mut BlackboardState, file: &str, pairs: &[(String,
                 "exploration" => state.exploration.get_or_insert_with(SimpleState::default),
                 "test_report" => state.test_report.get_or_insert_with(SimpleState::default),
                 "fix" => state.fix.get_or_insert_with(SimpleState::default),
+                "architecture" => state.architecture.get_or_insert_with(SimpleState::default),
                 _ => return,
             };
             if s.status.is_none() {
@@ -387,6 +434,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
         Some("exploration") => state.exploration,
         Some("test_report") => state.test_report,
         Some("fix") => state.fix,
+        Some("architecture") => state.architecture,
         _ => bail!("Not a blackboard file: {file}"),
     };
     Ok(s.unwrap_or_default())
@@ -395,7 +443,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
 /// Valeurs par défaut d'un fichier simple absent de `state.yaml`.
 fn default_simple(file: &str) -> SimpleState {
     match file {
-        "plan.md" | "exploration.md" | "test_report.md" | "fix.md" => {
+        "plan.md" | "exploration.md" | "test_report.md" | "fix.md" | "architecture.md" => {
             SimpleState { status: Some(Status::Draft), verdict: None }
         }
         "review.md" => SimpleState { status: None, verdict: Some(Verdict::Pending) },
@@ -423,6 +471,8 @@ pub fn file_state_or_default(dir: &Path, file: &str) -> Result<BlackboardState> 
         ("exploration.md", 2),
         ("test_report.md", 3),
         ("fix.md", 4),
+        ("architecture.md", 5),
+        ("backlog.yaml", 6),
     ] {
         if file == f {
             let d = default_simple(f);
@@ -431,7 +481,9 @@ pub fn file_state_or_default(dir: &Path, file: &str) -> Result<BlackboardState> 
                 1 => state.review.get_or_insert(d),
                 2 => state.exploration.get_or_insert(d),
                 3 => state.test_report.get_or_insert(d),
-                _ => state.fix.get_or_insert(d),
+                4 => state.fix.get_or_insert(d),
+                5 => state.architecture.get_or_insert(d),
+                _ => state.backlog.get_or_insert(d),
             };
         }
     }
@@ -473,6 +525,8 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
                 "exploration" => &state.exploration,
                 "test_report" => &state.test_report,
                 "fix" => &state.fix,
+                "architecture" => &state.architecture,
+                "backlog" => &state.backlog,
                 _ => &None,
             };
             if let Some(s) = s {
@@ -524,6 +578,8 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
                 "exploration" => &mut state.exploration,
                 "test_report" => &mut state.test_report,
                 "fix" => &mut state.fix,
+                "architecture" => &mut state.architecture,
+                "backlog" => &mut state.backlog,
                 _ => bail!("Not a blackboard file: {file}"),
             };
             let s = slot.get_or_insert_with(SimpleState::default);
@@ -541,29 +597,37 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
 
 // --- Corps Markdown pur ---
 
-/// Si `body` commence par un bloc d'état `---\n...\n---` bien formé,
-/// retourne le corps restant (bloc strippé silencieusement) ; sinon retourne
-/// `body` inchangé. Rejette uniquement si le bloc `---` liminaire est
-/// malformé.
-fn strip_leading_delimiter(body: &str) -> Result<String> {
-    let trimmed = body.trim_start_matches('\u{feff}').trim_start();
-    if !trimmed.starts_with("---") {
-        return Ok(body.to_string());
-    }
-    match split_legacy_header(trimmed) {
-        Some((_, rest)) => Ok(rest.trim_start_matches('\n').to_string()),
-        None => bail!("délimiteur `---` inattendu en tête du contenu (bloc non fermé)"),
-    }
+/// Enregistre le checksum SHA-256 du fichier `file` dans `state.yaml`.
+///
+/// Charge `state.yaml` directement (sans déclencher la migration legacy :
+/// un bloc `---` liminaire conservé par `write_body` ne doit pas être
+/// strippé au passage).
+pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
+    let path = dir.join(file);
+    let content = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let sum = crate::utils::sha256(&content);
+    let state_path = state_path(dir);
+    let mut state: BlackboardState = if state_path.exists() {
+        let text = read_to_string(&state_path).with_context(|| format!("Unable to read `{}`", state_path.display()))?;
+        serde_yaml::from_str(&text).with_context(|| format!("Malformed `{}`", state_path.display()))?
+    } else {
+        BlackboardState::default()
+    };
+    state
+        .checksums
+        .get_or_insert_with(HashMap::new)
+        .insert(file.to_string(), sum);
+    save_state(dir, &state)
 }
 
 /// **Écriture agent** : remplace le corps Markdown pur du fichier (le
 /// état n'est plus jamais stocké dans le `.md` ; un éventuel bloc
-/// `---` liminaire fourni est strippé silencieusement).
+/// `---` liminaire fourni par un agent est conservé tel quel).
 pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
-    let stripped = strip_leading_delimiter(body)?;
     let path = dir.join(file);
-    write(&path, stripped.trim_start_matches('\n'))
+    write(&path, body.trim_start_matches('\n'))
         .with_context(|| format!("Unable to write `{}`", path.display()))?;
+    record_checksum(dir, file)?;
     Ok(())
 }
 
@@ -579,7 +643,8 @@ pub fn write_blackboard_file(dir: &Path, file: &str, état: &str, body: &str) ->
         .collect();
     let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     update_state_typed(dir, file, &refs)?;
-    write_body(dir, file, body)
+    write_body(dir, file, body)?;
+    record_checksum(dir, file)
 }
 
 // --- Déduction de phase ---
@@ -664,7 +729,10 @@ pub fn deduce_phase(
             Gate::Approved => match plan.status {
                 Status::Draft => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
-                    Verdict::Pending | Verdict::ChangesRequested => Phase::Phase4Exec,
+                    // C56 : CHANGES_REQUESTED en Phase 5 -> retour Phase 1
+                    // (specs DRAFT), la phase courante reflète ce choix.
+                    Verdict::Pending => Phase::Phase4Exec,
+                    Verdict::ChangesRequested => Phase::Phase1Spec,
                     _ => Phase::Phase5Review,
                 },
                 Status::Locked => Phase::Phase3Plan,
@@ -693,6 +761,73 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
     let review = state.review.clone().unwrap_or_else(|| default_simple("review.md"));
     let review = ReviewSnapshot { verdict: review.verdict.unwrap_or(Verdict::Pending) };
     Ok(deduce_phase(&spec, &audit, &plan, &review))
+}
+
+/// Phase associée à un pilote de session (`%specifier%` -> Phase 1, …) ;
+/// `None` pour `%dev%` (pas de phase propre).
+pub fn pilot_phase(pilot: &str) -> Option<Phase> {
+    match pilot {
+        "%specifier%" => Some(Phase::Phase1Spec),
+        "%auditor%" => Some(Phase::Phase2Audit),
+        "%planner%" => Some(Phase::Phase3Plan),
+        "%lead%" => Some(Phase::Phase4Exec),
+        "%reviewer%" => Some(Phase::Phase5Review),
+        _ => None,
+    }
+}
+
+/// Phase courante réelle : si le pilote actif correspond à une phase
+/// antérieure à la phase déduite de `state.yaml`, c'est celle du pilote.
+pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Phase> {
+    let phase = current_phase(dir)?;
+    if let Some(p) = dev_pilot.and_then(pilot_phase) {
+        if (p as u8) < (phase as u8) {
+            return Ok(p);
+        }
+    }
+    Ok(phase)
+}
+
+/// Vérifie l'intégrité des fichiers blackboard contre les checksums
+/// enregistrés dans `state.yaml`. Retourne la liste des fichiers modifiés
+/// hors harnais ; pour chacun, réinitialise les verrous (status/verdict
+/// retombe à DRAFT/PENDING) via `update_state_typed` et recalcule le
+/// checksum.
+pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
+    let state = load_state(dir)?;
+    let Some(checksums) = state.checksums.clone() else {
+        return Ok(Vec::new());
+    };
+    let mut tampered = Vec::new();
+    for (file, expected) in &checksums {
+        let path = dir.join(file);
+        if !path.exists() {
+            continue;
+        }
+        let content = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+        if crate::utils::sha256(&content) != *expected {
+            tampered.push(file.clone());
+        }
+    }
+    for file in &tampered {
+        // Reset des verrous du fichier modifié.
+        if let Some(key) = state_key(file) {
+            match key {
+                "specs" => {
+                    let _ = update_state_typed(dir, file, &[("status", "DRAFT")]);
+                }
+                "audit" => {
+                    let _ = update_state_typed(dir, file, &[("verdict", "PENDING"), ("gate", "PENDING")]);
+                }
+                _ => {
+                    let _ = update_state_typed(dir, file, &[("status", "DRAFT"), ("verdict", "PENDING")]);
+                }
+            }
+        }
+        // Recalcule le checksum sur le contenu actuel.
+        let _ = record_checksum(dir, file);
+    }
+    Ok(tampered)
 }
 
 /// Phase courante du projet courant (dossier harness du cwd).
@@ -803,26 +938,28 @@ mod tests {
     }
 
     #[test]
-    fn write_body_strips_leading_état_block_silently() {
+    fn write_body_keeps_leading_delimiter_block_as_is() {
+        // Depuis C36, les locks vivent dans state.yaml : un bloc `---`
+        // liminaire fourni par un agent est conservé tel quel par write_body.
+        // NB : toute lecture ultérieure via load_state déclenche la migration
+        // legacy qui strippe le bloc du .md, donc on vérifie le contenu brut
+        // du fichier juste après l'écriture.
         let dir = tmp_dir("dupfm");
         write_blackboard_file(&dir, "plan.md", "status: DRAFT", "# ancien corps").unwrap();
         write_body(&dir, "plan.md", "---\nstatus: APPROVED\n---\n# corps agent\n").unwrap();
         let content = read_to_string(dir.join("plan.md")).unwrap();
-        assert_eq!(content, "# corps agent\n", "bloc `---` strippé: {content}");
-        // L'état du fichier n'est PAS modifié par le corps agent.
-        let pairs = read_state_file(&dir, "plan.md").unwrap();
-        assert_eq!(pairs, vec![("status".to_string(), "DRAFT".to_string())]);
+        assert_eq!(content, "---\nstatus: APPROVED\n---\n# corps agent\n", "bloc `---` conservé: {content}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn write_body_rejects_malformed_leading_état_block() {
+    fn write_body_accepts_unclosed_leading_delimiter() {
+        // Plus de rejet : un `---` liminaire non fermé est écrit tel quel.
         let dir = tmp_dir("badfm");
         write_blackboard_file(&dir, "plan.md", "status: DRAFT", "# ancien corps").unwrap();
-        let err = write_body(&dir, "plan.md", "---\nstatus: APPROVED\n# corps sans fermeture").unwrap_err();
-        assert!(err.to_string().contains("délimiteur `---` inattendu"), "erreur explicite attendue, reçu: {err}");
+        write_body(&dir, "plan.md", "---\nstatus: APPROVED\n# corps sans fermeture").unwrap();
         let content = read_to_string(dir.join("plan.md")).unwrap();
-        assert_eq!(content, "# ancien corps", "fichier inchangé: {content}");
+        assert_eq!(content, "---\nstatus: APPROVED\n# corps sans fermeture", "écrit tel quel: {content}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -861,7 +998,8 @@ mod tests {
         );
         assert_eq!(
             deduce_phase(&spec(Status::Locked), &audit(Verdict::Go, Gate::Approved), &plan(Status::Approved), &review(Verdict::ChangesRequested)),
-            Phase::Phase4Exec
+            // C56 : CHANGES_REQUESTED -> retour Phase 1 (specifier).
+            Phase::Phase1Spec
         );
         assert_eq!(
             deduce_phase(&spec(Status::Locked), &audit(Verdict::Go, Gate::Approved), &plan(Status::Approved), &review(Verdict::Go)),
@@ -904,5 +1042,86 @@ mod tests {
         assert!(Status::parse("WIP").is_err());
         assert!(Verdict::parse("MAYBE").is_err());
         assert!(Gate::parse("MAYBE").is_err());
+    }
+
+    // --- Point 5 : phase courante réelle (pilote) ---
+
+    #[test]
+    fn pilot_phase_maps_each_pilot() {
+        assert_eq!(pilot_phase("%specifier%"), Some(Phase::Phase1Spec));
+        assert_eq!(pilot_phase("%auditor%"), Some(Phase::Phase2Audit));
+        assert_eq!(pilot_phase("%planner%"), Some(Phase::Phase3Plan));
+        assert_eq!(pilot_phase("%lead%"), Some(Phase::Phase4Exec));
+        assert_eq!(pilot_phase("%reviewer%"), Some(Phase::Phase5Review));
+        assert_eq!(pilot_phase("%dev%"), None);
+    }
+
+    #[test]
+    fn current_phase_with_pilot_prefers_earlier_pilot_phase() {
+        let dir = tmp_dir("pilot");
+        // state.yaml : specs LOCKED + audit GO/APPROVED -> phase déduite P3.
+        let mut state = BlackboardState::default();
+        state.specs = Some(SpecState { status: Some(Status::Locked), base_branch: Some("main".into()) });
+        state.audit = Some(AuditState { verdict: Some(Verdict::Go), gate: Some(Gate::Approved) });
+        save_state(&dir, &state).unwrap();
+        assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
+        // Pilote %specifier% (P1) < P3 -> phase réelle = P1.
+        assert_eq!(
+            current_phase_with_pilot(&dir, Some("%specifier%")).unwrap(),
+            Phase::Phase1Spec
+        );
+        // Pilote %planner% (P3) == P3 -> inchangé.
+        assert_eq!(
+            current_phase_with_pilot(&dir, Some("%planner%")).unwrap(),
+            Phase::Phase3Plan
+        );
+        // Sans pilote -> phase déduite.
+        assert_eq!(current_phase_with_pilot(&dir, None).unwrap(), Phase::Phase3Plan);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- Point 3 : checksums blackboard ---
+
+    #[test]
+    fn write_body_records_checksum_and_verify_detects_tampering() {
+        let dir = tmp_dir("cksum");
+        write_blackboard_file(&dir, "specs.md", "status: LOCKED\nbase_branch: main", "# Spec\ncorps\n").unwrap();
+        // Checksum enregistré.
+        let state = load_state(&dir).unwrap();
+        assert!(state.checksums.as_ref().unwrap().contains_key("specs.md"));
+        // Aucun tampering -> liste vide.
+        assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
+        // Modification hors harnais.
+        std::fs::write(dir.join("specs.md"), "# Spec\ncorps modifié\n").unwrap();
+        let tampered = verify_blackboard_integrity(&dir).unwrap();
+        assert_eq!(tampered, vec!["specs.md".to_string()]);
+        // Verrou réinitialisé.
+        let s = spec_state(&dir).unwrap();
+        assert_eq!(s.status, Some(Status::Draft));
+        // Checksum recalculé -> plus de tampering.
+        assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pilot_checksums_detect_unchanged_files() {
+        let dir = tmp_dir("pilotck");
+        write_blackboard_file(&dir, "specs.md", "status: LOCKED\nbase_branch: main", "# Spec\ncorps\n").unwrap();
+        let sums = current_pilot_checksums(&dir, "specs");
+        assert!(sums.contains_key("specs.md"));
+        // Fichier inchangé -> mêmes checksums.
+        let sums2 = current_pilot_checksums(&dir, "specs");
+        assert_eq!(sums, sums2);
+        // Fichier modifié -> checksum différent.
+        std::fs::write(dir.join("specs.md"), "# Spec\ncorps modifié\n").unwrap();
+        let sums3 = current_pilot_checksums(&dir, "specs");
+        assert_ne!(sums, sums3);
+        // last_pilot_checksums sérialisé dans state.yaml.
+        let mut state = load_state(&dir).unwrap();
+        state.last_pilot_checksums = Some(sums3.clone());
+        save_state(&dir, &state).unwrap();
+        let reloaded = load_state(&dir).unwrap();
+        assert_eq!(reloaded.last_pilot_checksums, Some(sums3));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

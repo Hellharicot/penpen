@@ -1,5 +1,5 @@
 name: finish_review
-description: Termine la phase de review en rendant le verdict final (APPROVED | REJECTED).
+description: Termine la phase de review en rendant le verdict final (APPROVED | CHANGES_REQUESTED).
 parameters:
   type: object
   properties:

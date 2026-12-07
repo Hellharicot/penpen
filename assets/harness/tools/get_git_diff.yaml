@@ -1,9 +1,12 @@
 name: get_git_diff
-description: Retourne le diff git de la branche penpen (changements courants par rapport à la branche de base).
+description: >-
+  Retourne le diff git read-only des changements courants par rapport à
+  `base_branch` (branche de base configurée), limité au dépôt courant.
+  Utilise `file` pour ne retourner que le diff d'un fichier précis.
 parameters:
   type: object
   properties:
     file:
       type: string
-      description: (Optionnel) Chemin de fichier pour restreindre le diff.
+      description: (Optionnel) Chemin relatif d'un fichier du dépôt pour restreindre le diff à ce fichier ; rejeté si hors du dépôt.
   required: []

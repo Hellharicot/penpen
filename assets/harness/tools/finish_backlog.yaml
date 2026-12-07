@@ -1,0 +1,6 @@
+name: finish_backlog
+description: Pose backlog APPROVED dans state.yaml une fois le backlog.yaml complet (stub C81, schéma complété en C84).
+parameters:
+  type: object
+  properties: {}
+  required: []

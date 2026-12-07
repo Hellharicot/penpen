@@ -1,6 +1,6 @@
 //! Délégation inter-agents du harnais (backlog partie H, étape 30) :
 //!
-//! - `ask_explorer`, `ask_architect`, `ask_tester`, `dispatch_dev` : créent une
+//! - `ask_explorer`, `ask_backlogger`, `ask_tester`, `dispatch_dev` : créent une
 //!   sous-session **stateless en RAM** (jamais persistée sur disque), construisent
 //!   le prompt système du rôle depuis les assets embarqués avec les outils filtrés
 //!   par `harness_role_tool_cap` / `filter_tools_for_role`, bouclent appels LLM +
@@ -31,10 +31,10 @@ use crate::harness_assets::{
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-/// Noms des 5 outils natifs de délégation du harnais.
+/// Noms des 4 outils natifs de délégation du harnais.
 pub const DELEGATE_TOOLS: [&str; 5] = [
     "ask_explorer",
-    "ask_architect",
+    "ask_backlogger",
     "ask_tester",
     "ask_fixer",
     "dispatch_dev",
@@ -44,7 +44,7 @@ pub const DELEGATE_TOOLS: [&str; 5] = [
 fn delegate_role(tool: &str) -> Result<&'static str> {
     match tool {
         "ask_explorer" => Ok("explorer"),
-        "ask_architect" => Ok("architect"),
+        "ask_backlogger" => Ok("backlogger"),
         "ask_tester" => Ok("tester"),
         "ask_fixer" => Ok("fixer"),
         "dispatch_dev" => Ok("dev"),
@@ -52,7 +52,7 @@ fn delegate_role(tool: &str) -> Result<&'static str> {
     }
 }
 
-/// `true` si `name` est l'un des 5 outils de délégation natifs.
+/// `true` si `name` est l'un des 4 outils de délégation natifs.
 pub fn is_delegate_tool(name: &str) -> bool {
     DELEGATE_TOOLS.contains(&name)
 }
@@ -109,22 +109,30 @@ pub fn build_subagent_functions(
     out
 }
 
-/// Construit le message utilisateur d'une tâche de délégation à partir des
-/// arguments du tool call (`question`, ou `task_id` + `instructions`).
+/// Extrait le `task_id` obligatoire d'un tool call `dispatch_dev`/`ask_fixer`
+/// (C57e2) : erreur explicite si absent ou vide.
+fn required_task_id(tool: &str, arguments: &Value) -> Result<String> {
+    arguments
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for {tool}"))
+}
+
+/// Construit le message utilisateur d'une tâche de délégation (C57e2) :
+/// - `dispatch_dev` / `ask_fixer` : `task_id` **obligatoire**, validé contre
+///   `backlog.yaml` (tâche existante, `pending`/`blocked`, `depends_on`
+///   résolues) ; le contexte (titre/description/oracle/dépendances/notes) est
+///   construit par le harnais depuis `backlog.yaml`, jamais par l'appelant ;
+/// - autres `ask_*` : `question` libre.
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
     match tool {
-        "dispatch_dev" => {
-            let task_id = arguments
-                .get("task_id")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for dispatch_dev"))?;
-            let instructions = arguments
-                .get("instructions")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `instructions` for dispatch_dev"))?;
-            Ok(format!("## Tâche {task_id}\n\n{instructions}"))
+        "dispatch_dev" | "ask_fixer" => {
+            let task_id = required_task_id(tool, arguments)?;
+            let dir = crate::harness::project_harness_dir()?;
+            let task = crate::harness_backlog::validate_dispatch_task(&dir, &task_id)?;
+            Ok(crate::harness_backlog::build_task_context(&task))
         }
         _ => {
             let question = arguments
@@ -209,17 +217,21 @@ async fn subagent_chat_completions(
     let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
     let mut handler = SseHandler::new(tx, signal.clone());
     let reqwest = client.build_client()?;
-    let send_ret = tokio::select! {
-        ret = client.chat_completions_streaming_inner(&reqwest, &mut handler, data) => {
-            handler.done();
-            ret
-        }
-        _ = wait_abort_signal(&signal) => {
-            handler.done();
-            Ok(())
-        }
-    };
-    let render_ret = render_stream(rx, config, signal.clone()).await;
+    let (send_ret, render_ret) = tokio::join!(
+        async {
+            tokio::select! {
+                ret = client.chat_completions_streaming_inner(&reqwest, &mut handler, data) => {
+                    handler.done();
+                    ret
+                }
+                _ = wait_abort_signal(&signal) => {
+                    handler.done();
+                    Ok(())
+                }
+            }
+        },
+        render_stream(rx, config, signal.clone()),
+    );
     if handler.abort().aborted() {
         bail!("Sous-agent interrompu (CTRL+C)");
     }
@@ -240,7 +252,7 @@ async fn subagent_chat_completions(
 /// valeur précédente en sortie — y compris si `f` retourne une erreur
 /// (propagation via la valeur de retour, pas via `?`). Correction C19 :
 /// pendant `eval_tool_calls` d'une sous-session, le pilote doit être celui du
-/// sous-agent, sinon les outils du rôle (ex. `write_plan` pour `%architect%`)
+/// sous-agent, sinon les outils du rôle (ex. `append_task` pour `%backlogger%`)
 /// sont refusés.
 #[allow(dead_code)]
 pub(crate) fn with_subagent_pilot<R>(
@@ -266,6 +278,9 @@ impl SubagentPilotGuard {
     fn new(config: &GlobalConfig, role: &str) -> Self {
         let saved_pilot = config.read().dev_pilot.clone();
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
+        // Le pilote appelant (saved_pilot) est exposé globalement pour que
+        // request_info/escalate_user d'un sous-agent routent vers lui.
+        crate::harness_routing::set_caller_pilot(saved_pilot.clone());
         Self {
             config: config.clone(),
             saved_pilot,
@@ -276,6 +291,7 @@ impl SubagentPilotGuard {
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
         self.config.write().dev_pilot = self.saved_pilot.clone();
+        crate::harness_routing::set_caller_pilot(None);
     }
 }
 
@@ -323,13 +339,40 @@ async fn run_subagent_session_inner(
         }
         patch_messages(&mut messages, &model);
         let data = build_subagent_completion_data(config, &messages, &functions);
-        let output = subagent_chat_completions(&*client, config, data, abort_signal.clone())
-            .await
-            .context("Sub-agent chat-completions call failed")?;
+        // CTRL+C : interruption de l'agent courant sans quitter le process —
+        // on annule la requête en cours et on rend la main au pilote.
+        let output = tokio::select! {
+            biased;
+            _ = tokio::signal::ctrl_c() => {
+                println!("⏸ interrompu — retour au pilote");
+                if let Some(ref signal) = abort_signal {
+                    signal.set_ctrlc();
+                }
+                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)")
+            }
+            ret = subagent_chat_completions(&*client, config, data, abort_signal.clone()) => {
+                ret.context("Sub-agent chat-completions call failed")?
+            }
+        };
         if let (Some(in_tok), Some(out_tok)) = (output.input_tokens, output.output_tokens) {
             total_in += in_tok;
             total_out += out_tok;
             total_cached += output.cached_tokens.unwrap_or(0);
+            // C58 : log `llm_round` par round (usage + coût via Model::calculate_cost).
+            let cached = output.cached_tokens.unwrap_or(0);
+            let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
+            crate::harness_activity::log_event(
+                config,
+                role,
+                "llm_round",
+                "",
+                &format!("round {_round}"),
+                &model.id(),
+                in_tok,
+                cached,
+                out_tok,
+                cost,
+            );
         }
         if output.tool_calls.is_empty() {
             final_text = output.text;
@@ -401,16 +444,28 @@ pub async fn eval_delegate_tool(
     let role = delegate_role(tool)?;
     let user_message = build_delegate_user_message(tool, arguments)?;
     let max_rounds = config.read().max_rounds;
-    let (text, in_tok, cached_tok, out_tok) =
-        run_subagent_session_with_abort(config, role, &user_message, max_rounds, abort_signal).await?;
+    // C58 : delegate_start. C63 : détail uniforme "début délégation vers %x%".
+    crate::harness_activity::log_event(config, role, "delegate_start", tool, &format!("début délégation vers %{role}%"), "", 0, 0, 0, 0.0);
+    let session = run_subagent_session_with_abort(config, role, &user_message, max_rounds, abort_signal.clone()).await;
+    // C63 : interruption CTRL+C -> événement distinct `interrupted`, pas de
+    // `delegate_end` standard.
+    if session.is_err() && abort_signal.as_ref().map(|s| s.aborted_ctrlc()).unwrap_or(false) {
+        crate::harness_activity::log_event(config, role, "interrupted", tool, "CTRL+C", "", 0, 0, 0, 0.0);
+        return session.map(|_| None).map_err(|e| e);
+    }
+    let (text, in_tok, cached_tok, out_tok) = session?;
+    // C58 : delegate_end. C63 : détail uniforme "fin délégation retour de %x%".
+    crate::harness_activity::log_event(config, role, "delegate_end", tool, &format!("fin délégation retour de %{role}%"), "", in_tok, cached_tok, out_tok, 0.0);
     let cost = {
         let cfg = config.read();
         let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
         model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
     };
-    config
-        .write()
-        .record_subagent_usage(in_tok, cached_tok, out_tok, cost);
+    // C54 : point d'alimentation unique — `record_harness_usage_full` (avec
+    // cached) alimente `harness_usage` ; on ne se repose plus sur
+    // `record_subagent_usage` (double comptage en mode DEV, et la
+    // sous-session étant stateless/RAM, `session` est None en DEV).
+    config.write().record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
     Ok(Some(json!({
         "agent": format!("%{role}%"),
         "tool": tool,
@@ -462,7 +517,7 @@ mod tests {
     #[test]
     fn delegate_role_mapping() {
         assert_eq!(delegate_role("ask_explorer").unwrap(), "explorer");
-        assert_eq!(delegate_role("ask_architect").unwrap(), "architect");
+        assert_eq!(delegate_role("ask_backlogger").unwrap(), "backlogger");
         assert_eq!(delegate_role("ask_tester").unwrap(), "tester");
         assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
         assert_eq!(delegate_role("dispatch_dev").unwrap(), "dev");
@@ -471,7 +526,7 @@ mod tests {
 
     #[test]
     fn system_prompt_contains_card_and_messages() {
-        for role in ["explorer", "architect", "tester", "dev", "fixer"] {
+        for role in ["explorer", "backlogger", "tester", "dev", "fixer"] {
             let prompt = build_subagent_system_prompt(role).unwrap();
             assert!(prompt.contains("name:"), "card manquante pour {role}");
             assert!(!prompt.is_empty());
@@ -484,15 +539,17 @@ mod tests {
         // Même si on demande explicitement les outils de délégation, ils sont retirés.
         let requested = vec![
             "ask_explorer",
-            "ask_architect",
+            "ask_backlogger",
             "ask_tester",
             "ask_fixer",
             "dispatch_dev",
             "read_spec",
+            "run_read",
+            "run_write",
             "run_oracle",
         ];
         let available = vec![decl("code_read"), decl("fs_write")];
-        for role in ["explorer", "architect", "tester", "dev", "fixer", "reviewer"] {
+        for role in ["explorer", "backlogger", "tester", "dev", "fixer", "reviewer"] {
             let fns = build_subagent_functions(role, &requested, &available);
             for f in &fns {
                 assert!(!is_delegate_tool(&f.name), "délégation exposée à {role}: {}", f.name);
@@ -507,7 +564,7 @@ mod tests {
         let planner_cap = harness_role_tool_cap("planner");
         let fns = build_subagent_functions("planner", planner_cap, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"ask_architect"), "planner doit garder ask_architect");
+        assert!(names.contains(&"ask_backlogger"), "planner doit garder ask_backlogger");
         assert!(names.contains(&"ask_explorer"), "planner doit garder ask_explorer");
 
         let lead_cap = harness_role_tool_cap("lead");
@@ -525,16 +582,18 @@ mod tests {
         assert!(!is_pilot_role("dev"));
         assert!(!is_pilot_role("tester"));
         assert!(!is_pilot_role("fixer"));
-        assert!(!is_pilot_role("architect"));
+        assert!(!is_pilot_role("backlogger"));
         assert!(!is_pilot_role("reviewer"));
     }
 
     #[test]
     fn subagent_functions_respect_role_cap() {
-        // dev : plafond = run_oracle + report_task ; read_spec demandé mais hors plafond.
-        let requested = vec!["read_spec", "run_oracle", "report_task", "fs_write"];
+        // dev : plafond = run_read + run_write + run_oracle + report_task ; read_spec demandé mais hors plafond.
+        let requested = vec!["read_spec", "run_read", "run_write", "run_oracle", "report_task", "fs_write"];
         let fns = build_subagent_functions("dev", &requested, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.contains(&"run_read"));
+        assert!(names.contains(&"run_write"));
         assert!(names.contains(&"run_oracle"));
         assert!(names.contains(&"report_task"));
         assert!(!names.contains(&"read_spec"));
@@ -551,7 +610,7 @@ mod tests {
 
     #[test]
     fn unknown_role_yields_no_functions_fail_closed() {
-        let fns = build_subagent_functions("%nope%", &["read_spec", "run_oracle"], &[]);
+        let fns = build_subagent_functions("%nope%", &["read_spec", "run_read", "run_oracle"], &[]);
         assert!(fns.is_empty());
     }
 
@@ -560,10 +619,8 @@ mod tests {
         assert!(DELEGATE_TOOLS.contains(&"ask_fixer"));
         assert!(is_delegate_tool("ask_fixer"));
         assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
-        let (role, msg) =
-            prepare_delegate_call("ask_fixer", &json!({"question": "T-3 bloquée"})).unwrap();
-        assert_eq!(role, "fixer");
-        assert_eq!(msg, "T-3 bloquée");
+        // C57e2 : ask_fixer exige un task_id (contexte construit par le harnais).
+        assert!(prepare_delegate_call("ask_fixer", &json!({"question": "T-3 bloquée"})).is_err());
     }
 
     #[test]
@@ -574,22 +631,26 @@ mod tests {
     }
 
     #[test]
-    fn delegate_user_message_dispatch_dev() {
-        let (role, msg) = prepare_delegate_call(
-            "dispatch_dev",
-            &json!({"task_id": "T-1", "instructions": "Implémente X"}),
-        )
-        .unwrap();
-        assert_eq!(role, "dev");
-        assert!(msg.contains("T-1"));
-        assert!(msg.contains("Implémente X"));
+    fn delegate_missing_params_error() {
+        assert!(prepare_delegate_call("ask_explorer", &json!({})).is_err());
+        // C57e2 : dispatch_dev/ask_fixer sans task_id -> erreur.
+        assert!(prepare_delegate_call("dispatch_dev", &json!({})).is_err());
+        assert!(prepare_delegate_call("dispatch_dev", &json!({"instructions": "x"})).is_err());
+        assert!(prepare_delegate_call("ask_fixer", &json!({})).is_err());
+        assert!(prepare_delegate_call("ask_fixer", &json!({"question": "x"})).is_err());
+        assert!(prepare_delegate_call("read_spec", &json!({})).is_err());
     }
 
     #[test]
-    fn delegate_missing_params_error() {
-        assert!(prepare_delegate_call("ask_explorer", &json!({})).is_err());
-        assert!(prepare_delegate_call("dispatch_dev", &json!({"task_id": "T-1"})).is_err());
-        assert!(prepare_delegate_call("read_spec", &json!({})).is_err());
+    fn c57e2_dispatch_dev_requires_existing_pending_task() {
+        // Sans backlog.yaml (cwd projet sans harness) : task_id inconnu -> erreur.
+        let err = prepare_delegate_call("dispatch_dev", &json!({"task_id": "T-999"})).unwrap_err();
+        assert!(
+            err.to_string().contains("T-999") || err.to_string().contains("backlog"),
+            "got: {err}"
+        );
+        let err = prepare_delegate_call("ask_fixer", &json!({"task_id": "T-999"})).unwrap_err();
+        assert!(err.to_string().contains("T-999"), "got: {err}");
     }
 
     #[test]
@@ -623,14 +684,14 @@ mod tests {
         let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().dev_pilot = Some("%planner%".to_string());
 
-        let inside = with_subagent_pilot(&config, "architect", || {
+        let inside = with_subagent_pilot(&config, "backlogger", || {
             config.read().dev_pilot.clone()
         });
-        assert_eq!(inside.as_deref(), Some("%architect%"));
+        assert_eq!(inside.as_deref(), Some("%backlogger%"));
         assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
 
-        let res: Result<()> = with_subagent_pilot(&config, "architect", || {
-            assert_eq!(config.read().dev_pilot.as_deref(), Some("%architect%"));
+        let res: Result<()> = with_subagent_pilot(&config, "backlogger", || {
+            assert_eq!(config.read().dev_pilot.as_deref(), Some("%backlogger%"));
             Err(anyhow::anyhow!("boom"))
         });
         assert!(res.is_err());
@@ -651,5 +712,18 @@ mod tests {
         let session = cfg.session.as_ref().unwrap();
         assert_eq!(session.subagent_usage_tokens(), (30, 2, 12));
         assert!((session.subagent_cost() - 0.003).abs() < 1e-9);
+    }
+
+    #[test]
+    fn c54_harness_usage_full_is_single_feeding_point() {
+        // C54 : record_harness_usage_full alimente harness_usage (in/cached/out/cost)
+        // sans double comptage.
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().record_harness_usage_full(10, 2, 5, 0.001);
+        config.write().record_harness_usage_full(20, 0, 7, 0.002);
+        let cfg = config.read();
+        let u = &cfg.harness_usage;
+        assert_eq!((u.input_tokens, u.cached_tokens, u.output_tokens), (30, 2, 12));
+        assert!((u.cost_usd - 0.003).abs() < 1e-9);
     }
 }

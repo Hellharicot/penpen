@@ -21,11 +21,11 @@ use crate::harness_close::{
     verdict_options, CloseAction, CloseOutcome,
 };
 use crate::harness_delegate::{eval_delegate_tool, run_subagent_session_with_abort};
-use crate::harness_state::Phase;
+use crate::harness_state::{Phase, Verdict};
 use std::path::Path;
+use crate::harness_backlog;
 use crate::harness_phases::{
-    all_tasks_done, commit_task_if_dirty, escalation_action,
-    mark_task_done, next_pending_task, plan_has_no_blocked_marker, read_blackboard_file,
+    commit_task_if_dirty, escalation_action, plan_has_no_blocked_marker, read_blackboard_file,
     Escalation,
 };
 use crate::harness_routing::{
@@ -49,6 +49,34 @@ pub async fn start_pilot_session(
     pilot: &str,
     kickoff: &str,
 ) -> Result<()> {
+    // Ne pas relancer un pilote dont les fichiers n'ont pas changé : on
+    // compare les checksums actuels avec `last_pilot_checksums`.
+    if let Ok(dir) = project_harness_dir() {
+        let phase_name = match pilot {
+            "%specifier%" => "specs",
+            "%auditor%" => "audit",
+            "%planner%" => "plan",
+            "%lead%" => "exec",
+            "%reviewer%" => "review",
+            _ => "",
+        };
+        if !phase_name.is_empty() {
+            let current = crate::harness_state::current_pilot_checksums(&dir, phase_name);
+            let state = crate::harness_state::load_state(&dir)?;
+            if let Some(last) = state.last_pilot_checksums.as_ref() {
+                let same = current.iter().all(|(k, v)| last.get(k) == Some(v))
+                    && last.keys().all(|k| current.contains_key(k));
+                if same && !current.is_empty() {
+                    println!("→ phase reprise, fichiers inchangés — on reste sur le pilote {pilot}.");
+                    return Ok(());
+                }
+            }
+            // Met à jour last_pilot_checksums pour le prochain lancement.
+            let mut state = state;
+            state.last_pilot_checksums = Some(current);
+            let _ = crate::harness_state::save_state(&dir, &state);
+        }
+    }
     run_pilot_message(config, abort_signal, pilot, kickoff).await
 }
 
@@ -90,36 +118,68 @@ async fn run_pilot_message(
         dimmed_text(&format!(">> pilote {pilot} résolu ({source:?}) — session 100 % RAM"))
     );
     set_execution_in_progress(true);
-    let result = run_subagent_session_with_abort(config, role, message, 16, Some(abort_signal.clone())).await;
+    // C58 : pilot_start. C63 : détail uniforme "début pilote %x%".
+    crate::harness_activity::log_event(config, role, "pilot_start", "", &format!("début pilote {pilot}"), "", 0, 0, 0, 0.0);
+    // CTRL+C : interruption de l'agent courant sans quitter — on annule la
+    // requête en cours, on rend la main au pilote de phase.
+    let result = tokio::select! {
+        biased;
+        _ = tokio::signal::ctrl_c() => {
+            abort_signal.set_ctrlc();
+            println!("⏸ interrompu — retour au pilote");
+            Err(anyhow::anyhow!("interrompu (CTRL+C)"))
+        }
+        ret = run_subagent_session_with_abort(config, role, message, config.read().max_rounds, Some(abort_signal.clone())) => ret,
+    };
     set_execution_in_progress(false);
+    // C58 : pilot_end (même en cas d'erreur, best-effort). C63 : détail
+    // uniforme "fin pilote %x%" ; en cas d'interruption CTRL+C, on loggue
+    // un événement distinct `interrupted` à la place de `pilot_end`.
+    if result.is_err() && abort_signal.aborted_ctrlc() {
+        crate::harness_activity::log_event(config, role, "interrupted", "", "CTRL+C", "", 0, 0, 0, 0.0);
+    } else {
+        crate::harness_activity::log_event(config, role, "pilot_end", "", &format!("fin pilote {pilot}"), "", 0, 0, 0, 0.0);
+    }
     let (text, in_tok, cached_tok, out_tok) = result?;
+    // C67 : resynchronise `dev_pilot` avec la phase courante déduite du
+    // blackboard (ex. `finish_plan` pousse Phase 4 -> le prompt redevient
+    // `[DEV/%lead%]` même si la session lancée était celle du `%planner%`).
+    if let Ok(dir) = project_harness_dir() {
+        if let Ok(phase) = crate::harness_state::current_phase(&dir) {
+            crate::harness::set_dev_pilot(
+                config,
+                crate::harness_routing::route_target_pilot(phase),
+            );
+        }
+    }
     let cost = {
         let cfg = config.read();
         let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
         model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
     };
-    config
-        .write()
-        .record_subagent_usage(in_tok, cached_tok, out_tok, cost);
-    config.write().record_harness_usage(in_tok, out_tok, cost);
-    if !text.is_empty() {
+    // C54 : point d'alimentation unique — seul `record_harness_usage_full`
+    // alimente `harness_usage` (le double comptage via
+    // `record_subagent_usage`, qui alimente déjà harness_usage en mode DEV,
+    // est supprimé ; la session pilote étant 100 % RAM, `session` est None
+    // en DEV et `record_subagent_usage` n'y alimentait que harness_usage).
+    config.write().record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
+    // C65 : en mode stream, `render_stream` a déjà affiché le texte en live
+    // (via `subagent_chat_completions`) — ne pas le réafficher en bloc.
+    if !text.is_empty() && !config.read().stream {
         println!("{text}");
     }
-    let (total_in, total_cached, total_out) = {
+    // Source unique de l'usage : `harness_usage` (total cumulé), jamais
+    // `session.subagent_usage_tokens()` qui retombe sur le dernier appel
+    // quand la session est None (session pilote 100 % RAM).
+    let (total_in, total_cached, total_out, total_cost) = {
         let cfg = config.read();
-        cfg.session
-            .as_ref()
-            .map(|s| s.subagent_usage_tokens())
-            .unwrap_or((in_tok, cached_tok, out_tok))
-    };
-    let total_cost = {
-        let cfg = config.read();
-        cfg.session.as_ref().map(|s| s.subagent_cost()).unwrap_or(cost)
+        let u = &cfg.harness_usage;
+        (u.input_tokens, u.cached_tokens, u.output_tokens, u.cost_usd)
     };
     println!(
         "{}",
         dimmed_text(&format!(
-            "(usage sous-agents: in={total_in} cached={total_cached} out={total_out} cost=${total_cost:.6})"
+            "(usage cumulé total: in={total_in} cached={total_cached} out={total_out} cost=${total_cost:.6})"
         ))
     );
     // C41 : prompt « Passer à la phase suivante ? » si la phase est terminée.
@@ -139,6 +199,8 @@ pub async fn run_phase4_loop(config: &GlobalConfig, abort_signal: AbortSignal) -
     // `:exec`/run_oracle doivent passer la barrière d'autorisation).
     crate::harness::set_dev_pilot(config, "%lead%");
     let dir = project_harness_dir()?;
+    // C79 : on vide le buffer explorations/ à chaque changement de tâche active.
+    let mut current_task: Option<String> = None;
     loop {
         if is_aborted(&abort_signal) {
             println!("(boucle Phase 4 interrompue — CTRL+C)");
@@ -149,12 +211,20 @@ pub async fn run_phase4_loop(config: &GlobalConfig, abort_signal: AbortSignal) -
             plan_has_no_blocked_marker(&plan_body),
             "plan.md ne doit jamais contenir de marqueur BLOCKED (Q7)"
         );
-        let Some(task) = next_pending_task(&plan_body) else {
-            println!("✓ Toutes les tâches du plan sont cochées.");
+        // C57b : les tâches vivent dans `backlog.yaml`.
+        let Some(task) = harness_backlog::next_pending_task(&dir)? else {
+            println!("✓ Toutes les tâches du backlog sont cochées.");
             break;
         };
         println!("→ tâche {} : {}", task.id, task.title);
-        let args = json!({"task_id": task.id, "instructions": task.title});
+        // C79 : changement de tâche active en Phase 4 -> explorations/ vidé.
+        if current_task.as_deref() != Some(task.id.as_str()) {
+            crate::harness_blackboard::clear_explorations(&dir);
+            current_task = Some(task.id.clone());
+        }
+        // C57e2 : seul le `task_id` est passé ; le contexte est construit par
+        // le harnais depuis `backlog.yaml`.
+        let args = json!({"task_id": task.id});
         let result = eval_delegate_tool(config, "dispatch_dev", &args, Some(abort_signal.clone())).await?;
         let response = result
             .and_then(|v| v.get("response").and_then(|r| r.as_str()).map(|s| s.to_string()))
@@ -169,23 +239,45 @@ pub async fn run_phase4_loop(config: &GlobalConfig, abort_signal: AbortSignal) -
                 }
                 Escalation::ConsultArchitect => {
                     let q = json!({"question": format!("La tâche {} est bloquée (BLOCKED #{n}). Quelle approche alternative ?", task.id)});
-                    eval_delegate_tool(config, "ask_architect", &q, Some(abort_signal.clone())).await?;
+                    eval_delegate_tool(config, "ask_backlogger", &q, Some(abort_signal.clone())).await?;
                 }
                 Escalation::Interrupt => {
+                    // C69 : escalade vers l'utilisateur AVANT le break — le
+                    // lead peut avoir rapporté BLOCKED sans appeler
+                    // escalate_user, la boucle harnais fait l'escalade elle-même.
+                    let message = format!(
+                        "Tâche {} bloquée après 3 échecs (BLOCKED #3).",
+                        task.id
+                    );
+                    let question = format!(
+                        "Diagnostic : la tâche {} ne peut pas aboutir via dispatch_dev. Que faire ? (reprise manuelle, modification du backlog, abandon...)",
+                        task.id
+                    );
+                    let _ = tokio::task::spawn_blocking(move || {
+                        use crate::harness_control::UserPrompter;
+                        let mut prompter = crate::harness_control::ReplPrompter;
+                        let _ = prompter.prompt(&format!("{message}\n{question}"));
+                    })
+                    .await;
                     println!("✗ BLOCKED #3 : interruption de la boucle, reprise manuelle nécessaire.");
                     break;
                 }
             }
         } else {
-            commit_task_if_dirty(&task)?;
-            mark_task_done(&dir, &task.id)?;
+            let plan_task = crate::harness_phases::PlanTask {
+                id: task.id.clone(),
+                title: task.title.clone(),
+                done: true,
+            };
+            commit_task_if_dirty(&plan_task)?;
+            harness_backlog::mark_task_done(&dir, &task.id)?;
             reset_blocked(&task.id);
             println!("✓ tâche {} terminée et cochée.", task.id);
         }
     }
     // C37 : plus de transition automatique après la boucle Phase 4 —
     // l'avancement vers la Phase 5 se fait manuellement (`:next` / `:review`).
-    let _ = all_tasks_done(&read_blackboard_file(&dir, "plan.md")?);
+    let _ = harness_backlog::all_tasks_done(&dir)?;
     Ok(())
 }
 
@@ -216,6 +308,19 @@ pub async fn close_pipeline_menu(config: &GlobalConfig) -> Result<()> {
                 }
             }
             if matches!(action, CloseAction::MergeAndClose | CloseAction::Abandon) {
+                // C58 : événement `close` (avant archivage, le fichier existe encore).
+                crate::harness_activity::log_event(
+                    config,
+                    config.read().dev_pilot.as_deref().unwrap_or("").trim_matches('%'),
+                    "close",
+                    "",
+                    &format!("clôture pipeline ({action:?})"),
+                    "",
+                    0,
+                    0,
+                    0,
+                    0.0,
+                );
                 if blackboard_root_is_empty(&dir) {
                     println!("(racine du blackboard vide après archivage)");
                 }
@@ -235,8 +340,16 @@ pub async fn close_pipeline_menu(config: &GlobalConfig) -> Result<()> {
 /// - P3 : `plan.md` APPROVED ; P4 : toutes les tâches cochées ;
 /// - P5 : review rendue (verdict != PENDING) ; fin de pipeline : toujours OK.
 pub fn phase_completion_blocker(dir: &Path) -> Result<Option<String>> {
-    use crate::harness_state::{audit_state, current_phase, simple_state, spec_state, Gate, Status, Verdict};
-    let phase = current_phase(dir)?;
+    phase_completion_blocker_with_pilot(dir, None)
+}
+
+/// Variante avec pilote actif : la phase courante réelle est celle du pilote
+/// si elle est antérieure à la phase déduite de `state.yaml` (point 5).
+pub fn phase_completion_blocker_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Option<String>> {
+    use crate::harness_state::{
+        audit_state, current_phase_with_pilot, simple_state, spec_state, Gate, Status, Verdict,
+    };
+    let phase = current_phase_with_pilot(dir, dev_pilot)?;
     match phase {
         Phase::EndOfPipeline => Ok(None),
         Phase::Phase1Spec => {
@@ -248,15 +361,15 @@ pub fn phase_completion_blocker(dir: &Path) -> Result<Option<String>> {
             }
         }
         Phase::Phase2Audit => {
+            // C66 : le gate est le vrai verrou de passage ; le verdict de
+            // l'audit est indicatif et n'est pas requis.
             let a = audit_state(dir)?;
-            let v = a.verdict.unwrap_or(Verdict::Pending);
             let g = a.gate.unwrap_or(Gate::Pending);
-            if v == Verdict::Go && g == Gate::Approved {
+            if g == Gate::Approved {
                 Ok(None)
             } else {
                 Ok(Some(format!(
-                    "Phase 2 non terminée : `audit.md` doit être verdict GO + gate APPROVED (courant : verdict {}, gate {})",
-                    v.as_str(),
+                    "Phase 2 non terminée : `audit.md` doit être gate APPROVED (courant : gate {})",
                     g.as_str()
                 )))
             }
@@ -273,11 +386,11 @@ pub fn phase_completion_blocker(dir: &Path) -> Result<Option<String>> {
             }
         }
         Phase::Phase4Exec => {
-            let body = read_blackboard_file(dir, "plan.md")?;
-            if all_tasks_done(&body) {
+            // C57b : les tâches sont dans `backlog.yaml`.
+            if harness_backlog::all_tasks_done(dir)? {
                 Ok(None)
             } else {
-                Ok(Some("Phase 4 non terminée : toutes les tâches de `plan.md` doivent être cochées `[x]`".to_string()))
+                Ok(Some("Phase 4 non terminée : toutes les tâches de `backlog.yaml` doivent être `done`".to_string()))
             }
         }
         Phase::Phase5Review => {
@@ -295,12 +408,60 @@ pub fn phase_completion_blocker(dir: &Path) -> Result<Option<String>> {
 /// la phase courante n'est pas terminée (message explicite du manquant).
 #[async_recursion::async_recursion]
 pub async fn next_phase(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<()> {
-    use crate::harness_state::current_phase;
+    use crate::harness_state::{current_phase_with_pilot, update_state_typed};
     let dir = project_harness_dir()?;
-    let phase = current_phase(&dir)?;
-    if let Some(missing) = phase_completion_blocker(&dir)? {
-        println!("✗ `:next` bloqué — {missing}");
-        return Ok(());
+    // Intégrité du blackboard avant toute transition (point 3).
+    let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+    for f in &tampered {
+        println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+    }
+    let dev_pilot = config.read().dev_pilot.clone();
+    let phase = current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
+    if let Some(missing) = phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())? {
+        // Point 1+4 : `:next` unifié verrouiller + avancer (sauf P4 bloquant).
+        if phase != Phase::Phase4Exec {
+            let (file, lock, _next_name) = match phase {
+                Phase::Phase1Spec => ("specs.md", "status LOCKED", "audit"),
+                Phase::Phase2Audit => ("audit.md", "gate APPROVED", "plan"),
+                Phase::Phase3Plan => ("plan.md", "status APPROVED", "exec"),
+                _ => unreachable!(),
+            };
+            let next_phase_name = match phase {
+                Phase::Phase1Spec => "Phase 2 (Audit)",
+                Phase::Phase2Audit => "Phase 3 (Plan)",
+                Phase::Phase3Plan => "Phase 4 (Exec)",
+                _ => unreachable!(),
+            };
+            match crate::utils::confirm(
+                &format!("Verrouiller {file} ({lock}) et passer à {next_phase_name} ?"),
+                true,
+            ) {
+                Some(true) => {
+                    match phase {
+                        Phase::Phase1Spec => {
+                            update_state_typed(&dir, "specs.md", &[("status", "LOCKED")])?;
+                        }
+                        Phase::Phase2Audit => {
+                            // C66 : gate APPROVED seul suffit à valider le
+                            // passage ; le verdict de l'audit reste indicatif.
+                            update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
+                        }
+                        Phase::Phase3Plan => {
+                            update_state_typed(&dir, "plan.md", &[("status", "APPROVED")])?;
+                        }
+                        _ => unreachable!(),
+                    }
+                    println!("✓ {file} verrouillé ({lock}).");
+                }
+                _ => {
+                    println!("✗ `:next` bloqué — {missing}");
+                    return Ok(());
+                }
+            }
+        } else {
+            println!("✗ `:next` bloqué — {missing}");
+            return Ok(());
+        }
     }
     let next = match phase {
         Phase::Phase1Spec => "audit",
@@ -308,6 +469,26 @@ pub async fn next_phase(config: &GlobalConfig, abort_signal: AbortSignal) -> Res
         Phase::Phase3Plan => "exec",
         Phase::Phase4Exec => "review",
         Phase::Phase5Review | Phase::EndOfPipeline => {
+            // C56 : en Phase 5, le verdict du review décide de la suite :
+            // CHANGES_REQUESTED -> retour Phase 1 (specifier), jamais de
+            // relance du reviewer ; APPROVED -> menu de clôture.
+            if phase == Phase::Phase5Review {
+                let verdict = crate::harness_close::current_review_verdict(&dir)?;
+                if verdict == Verdict::ChangesRequested {
+                    println!("→ verdict CHANGES_REQUESTED — retour en Phase 1 (specifier) :");
+                    let outcome = crate::harness_close::apply_close_action(&dir, CloseAction::BackToSpecs)?;
+                    if matches!(outcome, CloseOutcome::BackToPhase1) {
+                        println!("✓ `specs.md` remis DRAFT, audit PENDING, plan DRAFT — `review.md` conservé.");
+                    }
+                    crate::harness::apply_phase_command("specs")?;
+                    crate::harness_routing::purge_ram(config)?;
+                    crate::harness_routing::set_next_prompted(false);
+                    let start = crate::harness_phases::start_phase_pilot("specs")?;
+                    crate::harness::set_dev_pilot(config, start.pilot);
+                    start_pilot_session(config, abort_signal.clone(), start.pilot, start.kickoff).await?;
+                    return Ok(());
+                }
+            }
             println!("→ Phase 5 terminée — menu de clôture :");
             close_pipeline_menu(config).await?;
             return Ok(());
@@ -428,16 +609,28 @@ mod tests {
     }
 
     #[test]
-    fn c38_blocker_phase2_requires_go_and_approved() {
+    fn c38_blocker_phase2_requires_gate_approved_only() {
+        // C66 : gate APPROVED seul suffit, le verdict est indicatif.
         let dir = tmp_bb("p2");
         seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: PENDING\n  gate: PENDING\n");
         assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase2Audit);
         assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness_state::update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
-        // Phase déduite = Phase 3 -> blocker P3 (plan DRAFT), pas P2.
+        // verdict PENDING + gate APPROVED -> phase déduite Phase 3, plus de blocker P2.
+        crate::harness_state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")]).unwrap();
+        assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase3Plan);
         let a = crate::harness_state::audit_state(&dir).unwrap();
-        assert_eq!(a.verdict, Some(crate::harness_state::Verdict::Go));
+        assert_eq!(a.verdict, Some(crate::harness_state::Verdict::Pending));
         assert_eq!(a.gate, Some(crate::harness_state::Gate::Approved));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c66_gate_approved_alone_advances_to_phase3() {
+        // C66 : verdict GO non requis — gate APPROVED seul déduit Phase 3.
+        let dir = tmp_bb("c66");
+        seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: PENDING\n  gate: APPROVED\nplan:\n  status: DRAFT\n");
+        assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase3Plan);
+        assert!(phase_completion_blocker(&dir).unwrap().is_some()); // plan DRAFT
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -447,9 +640,9 @@ mod tests {
         seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nplan:\n  status: DRAFT\n");
         assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase3Plan);
         assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        std::fs::write(dir.join("plan.md"), "- [ ] T-1 : t\n").unwrap();
+        std::fs::write(dir.join("plan.md"), "# Plan\n").unwrap();
         crate::harness_state::update_state_typed(&dir, "plan.md", &[("status", "APPROVED")]).unwrap();
-        // Phase déduite = Phase 4 -> blocker P4 (tâche non cochée).
+        // Phase déduite = Phase 4 -> blocker P4 (backlog vide = non terminé, C57b).
         assert!(phase_completion_blocker(&dir).unwrap().is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -458,9 +651,25 @@ mod tests {
     fn c38_blocker_phase4_requires_all_tasks_done() {
         let dir = tmp_bb("p4");
         seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nplan:\n  status: APPROVED\n");
-        std::fs::write(dir.join("plan.md"), "- [ ] T-1 : t\n").unwrap();
+        // C57b : les tâches vivent dans backlog.yaml.
+        std::fs::write(dir.join("plan.md"), "# Plan\n").unwrap();
+        crate::harness_backlog::save_backlog(
+            &dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "t".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Pending,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        std::fs::write(dir.join("plan.md"), "- [x] T-1 : t\n").unwrap();
+        crate::harness_backlog::mark_task_done(&dir, "T-1").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -469,12 +678,53 @@ mod tests {
     fn c38_blocker_phase5_and_end_of_pipeline() {
         let dir = tmp_bb("p5");
         seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nplan:\n  status: APPROVED\nreview:\n  verdict: PENDING\n");
-        std::fs::write(dir.join("plan.md"), "- [x] T-1 : t\n").unwrap();
+        std::fs::write(dir.join("plan.md"), "# Plan\n").unwrap();
+        // C57b : tâche done dans backlog.yaml.
+        crate::harness_backlog::save_backlog(
+            &dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "t".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Done,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
         // Phase 4 (table de vérité) tant que review PENDING -> tâches cochées = OK.
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         crate::harness_state::update_state_typed(&dir, "review.md", &[("verdict", "APPROVED")]).unwrap();
         // Fin de pipeline -> plus de blocker.
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c56_deduce_phase_changes_requested_goes_phase1() {
+        // C56 : review CHANGES_REQUESTED + plan APPROVED -> Phase 1 (retour
+        // specifier), jamais Phase 5 (pas de boucle infinie reviewer).
+        let dir = tmp_bb("c56");
+        seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nplan:\n  status: APPROVED\nreview:\n  verdict: CHANGES_REQUESTED\n");
+        assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase1Spec);
+        // Après remise de specs en DRAFT (BackToSpecs), la phase déduite reste P1.
+        crate::harness_state::update_state_typed(&dir, "specs.md", &[("status", "DRAFT")]).unwrap();
+        assert_eq!(crate::harness_state::current_phase(&dir).unwrap(), Phase::Phase1Spec);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c67_route_target_pilot_matches_deduced_phase() {
+        // C67 : après finish_plan (Phase 4 déduite), le pilote synchronisé
+        // doit être celui de la phase courante, soit `%lead%`.
+        let dir = tmp_bb("c67");
+        seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: PENDING\n  gate: APPROVED\nplan:\n  status: APPROVED\n");
+        let phase = crate::harness_state::current_phase(&dir).unwrap();
+        assert_eq!(phase, Phase::Phase4Exec);
+        assert_eq!(crate::harness_routing::route_target_pilot(phase), "%lead%");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -485,5 +735,20 @@ mod tests {
         crate::harness_routing::set_next_prompted(true);
         assert!(crate::harness_routing::next_prompted());
         crate::harness_routing::set_next_prompted(false);
+    }
+
+    // --- Point 5 : phase courante réelle avec pilote ---
+
+    #[test]
+    fn blocker_uses_pilot_phase_when_earlier() {
+        let dir = tmp_bb("pilot5");
+        // state.yaml : phase déduite P3 (plan DRAFT), pilote %specifier% -> P1.
+        seed_state(&dir, "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nplan:\n  status: DRAFT\n");
+        // Sans pilote : blocker P3 (plan DRAFT).
+        assert!(phase_completion_blocker(&dir).unwrap().is_some());
+        // Avec pilote %specifier% (P1) : blocker P1 (specs LOCKED -> en fait OK,
+        // car specs est LOCKED ; on vérifie surtout que la phase réelle est P1).
+        assert!(phase_completion_blocker_with_pilot(&dir, Some("%specifier%")).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,3 +1,4 @@
+# File: /home/hellharicot/dev/penpen/assets/harness/agents/tester/messages.md
 <role>
 Écris et exécute des tests ciblés et adversariaux dans les fichiers de tests du dépôt pour éprouver les contrats et cas limites demandés, puis rapporte les résultats bruts.
 </role>

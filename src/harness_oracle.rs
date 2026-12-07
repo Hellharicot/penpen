@@ -1,12 +1,19 @@
 //! Outils natifs du harnais (backlog partie H, étape 29) :
 //!
-//! - `run_oracle` : exécute une commande shell non interactive avec
-//!   `cwd` = racine du projet courant, un timeout plafonné à
-//!   `Config::oracle_timeout_secs` (paramètre `timeout_secs` du tool call
-//!   plafonné à cette valeur), et remonte l'exit code + la sortie
-//!   (stdout + stderr) tronquée à `Config::max_tool_output_chars` ;
+//! - `run_read` : commande shell read-only (ls, rg, cat, git status/log/diff…),
+//!   exécutée SANS autorisation utilisateur ;
+//! - `run_write` : commande d'écriture (tout le reste), exécutée UNIQUEMENT
+//!   après autorisation utilisateur bloquante (fail-closed hors TTY) ;
+//! - `run_oracle` : commande "oracle" (tests/compilateurs : cargo, make, npm,
+//!   pytest, go…), exécutée sans autorisation ;
 //! - `get_git_diff` : retourne le diff git de la branche courante
 //!   (paramètre optionnel `file`), tronqué au même plafond.
+//!
+//! Les trois outils shell partagent la même exécution : commande shell non
+//! interactive avec `cwd` = racine du projet courant, un timeout plafonné à
+//! `Config::oracle_timeout_secs` (paramètre `timeout_secs` du tool call
+//! plafonné à cette valeur), et remontent l'exit code + la sortie
+//! (stdout + stderr) tronquée à `Config::max_tool_output_chars`.
 //!
 //! Le dispatch intervient dans `function::eval_tool_calls` avant toute
 //! exécution d'outil externe, comme les outils Blackboard.
@@ -22,14 +29,16 @@ use std::process::Stdio;
 use std::time::Duration;
 
 /// Noms des outils natifs exécutés en Rust par le harnais.
-pub const ORACLE_TOOLS: [&str; 2] = ["run_oracle", "get_git_diff"];
+pub const ORACLE_TOOLS: [&str; 4] = ["run_read", "run_write", "run_oracle", "get_git_diff"];
 
-/// `true` si `name` est `run_oracle` ou `get_git_diff`.
+/// `true` si `name` est un outil natif oracle (`run_read` / `run_write` /
+/// `run_oracle` / `get_git_diff`).
 pub fn is_oracle_tool(name: &str) -> bool {
     ORACLE_TOOLS.contains(&name)
 }
 
-/// Exécute `run_oracle` : commande shell non interactive, cwd = racine du
+/// Exécute une commande shell du harnais (`run_read` / `run_write` /
+/// `run_oracle`) : commande shell non interactive, cwd = racine du
 /// projet (`cwd`), timeout = `timeout_secs` plafonné à `max_timeout_secs`.
 ///
 /// Retourne un JSON `{exit_code, timed_out, output}` avec `output` tronquée
@@ -132,19 +141,29 @@ pub fn get_git_diff_in(
     }))
 }
 
-/// Classification d'une commande oracle (Q5) : `ReadOnly` si la commande est
-/// dans la liste blanche (exécutée librement), `Write` sinon (exige une
-/// autorisation utilisateur inline).
+/// Classification d'une commande shell (Q5, C78) : `Read` pour les commandes
+/// read-only (exécutées librement via `run_read`), `Oracle` pour les
+/// commandes "oracle" (tests/compilateurs, exécutées librement via
+/// `run_oracle`), `Write` pour tout le reste (exige une autorisation
+/// utilisateur inline via `run_write`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OracleCommandClass {
-    ReadOnly,
+    Read,
+    Oracle,
     Write,
 }
 
-/// Liste blanche des commandes read-only autorisées sans confirmation (Q5).
-const READ_ONLY_COMMANDS: [&str; 15] = [
-    "git", "cargo", "ls", "cat", "grep", "rg", "find", "head", "tail", "wc", "pwd", "echo",
-    "test", "true", "false",
+/// Liste blanche des commandes read-only (Q5, C78) : exécutées sans
+/// autorisation via `run_read`.
+const READ_ONLY_COMMANDS: [&str; 17] = [
+    "ls", "tree", "cat", "grep", "rg", "find", "head", "tail", "wc", "file", "du", "pwd",
+    "echo", "test", "true", "false", "git",
+];
+
+/// Liste blanche des commandes "oracle" (C78) : tests/compilateurs, exécutées
+/// sans autorisation via `run_oracle` (commandes sûres, read-only sur le code).
+const ORACLE_COMMANDS: [&str; 9] = [
+    "cargo", "make", "npm", "yarn", "pnpm", "pytest", "go", "rustc", "mvn",
 ];
 
 /// Découpe une commande shell sur les séparateurs `&&`, `||`, `|`, `;`, `&`.
@@ -202,9 +221,11 @@ fn is_local_executable(path: &str) -> bool {
     }
 }
 
-/// Classe un segment individuel (sans séparateurs) : read-only si le binaire
-/// invoqué est dans la liste blanche, ou un chemin relatif `./`/`../` vers un
-/// exécutable local.
+/// Classe un segment individuel (sans séparateurs) : `Read` si le binaire
+/// invoqué est dans la liste blanche read-only, `Oracle` s'il est dans la
+/// liste blanche oracle, `Write` sinon. Un chemin relatif `./`/`../` vers un
+/// exécutable local est traité comme `Read` ; toute redirection `>` rend le
+/// segment `Write`.
 fn classify_segment(segment: &str) -> OracleCommandClass {
     if segment_has_redirection(segment) {
         return OracleCommandClass::Write;
@@ -213,39 +234,65 @@ fn classify_segment(segment: &str) -> OracleCommandClass {
     if (raw_first.starts_with("./") || raw_first.starts_with("../"))
         && is_local_executable(raw_first)
     {
-        return OracleCommandClass::ReadOnly;
+        return OracleCommandClass::Read;
     }
     let first = raw_first.trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '-');
     // Normalise le basename (ex. /usr/bin/git -> git).
     let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
     if READ_ONLY_COMMANDS.contains(&base) {
-        OracleCommandClass::ReadOnly
+        OracleCommandClass::Read
+    } else if ORACLE_COMMANDS.contains(&base) {
+        OracleCommandClass::Oracle
     } else {
         OracleCommandClass::Write
     }
 }
 
-/// Classification d'une commande oracle (Q5, C21) : la commande est découpée
-/// sur `&&`, `||`, `|`, `;`, `&` et chaque segment est classé par son basename ;
-/// `ReadOnly` si TOUS les segments sont read-only, `Write` sinon. Toute
+/// Classification d'une commande shell (Q5, C21, C78) : la commande est
+/// découpée sur `&&`, `||`, `|`, `;`, `&` et chaque segment est classé par
+/// son basename. `Read` si TOUS les segments sont read-only, `Oracle` si
+/// tous sont read-only ou oracle (au moins un oracle), `Write` sinon. Toute
 /// redirection `>` dans un segment rend la commande `Write`.
 pub fn classify_oracle_command(command: &str) -> OracleCommandClass {
     let segments = split_command_segments(command);
     if segments.is_empty() {
         return OracleCommandClass::Write;
     }
-    if segments
+    let classes: Vec<OracleCommandClass> = segments.iter().map(|s| classify_segment(s)).collect();
+    if classes.iter().all(|c| *c == OracleCommandClass::Read) {
+        OracleCommandClass::Read
+    } else if classes
         .iter()
-        .all(|s| classify_segment(s) == OracleCommandClass::ReadOnly)
+        .all(|c| *c == OracleCommandClass::Read || *c == OracleCommandClass::Oracle)
+        && classes.contains(&OracleCommandClass::Oracle)
     {
-        OracleCommandClass::ReadOnly
+        OracleCommandClass::Oracle
     } else {
         OracleCommandClass::Write
     }
 }
 
-/// Exécute `run_oracle` de façon non bloquante pour l'executor tokio :
-/// délègue à `tokio::task::spawn_blocking` (étape 54).
+/// Classe une commande pour un outil donné (C78) : `run_read` n'accepte que
+/// `Read`, `run_oracle` n'accepte que `Oracle`, `run_write` accepte tout le
+/// reste (`Write`). Retourne `Ok(class)` si la commande est acceptée par
+/// l'outil, `Err(class)` sinon.
+pub fn classify_for_tool(tool: &str, command: &str) -> std::result::Result<OracleCommandClass, OracleCommandClass> {
+    let class = classify_oracle_command(command);
+    let accepted = match tool {
+        "run_read" => class == OracleCommandClass::Read,
+        "run_oracle" => class == OracleCommandClass::Oracle,
+        "run_write" => class == OracleCommandClass::Write,
+        _ => false,
+    };
+    if accepted {
+        Ok(class)
+    } else {
+        Err(class)
+    }
+}
+
+/// Exécute une commande shell du harnais de façon non bloquante pour
+/// l'executor tokio : délègue à `tokio::task::spawn_blocking` (étape 54).
 pub async fn run_oracle_blocking(
     cwd: PathBuf,
     command: String,
@@ -291,11 +338,13 @@ fn diff_base_for_current_phase() -> String {
     }
 }
 
-/// Exécute un outil natif oracle (`run_oracle` / `get_git_diff`) avec la
-/// config globale. Retourne `Ok(None)` si `tool` n'est pas un outil oracle.
+/// Exécute un outil natif oracle (`run_read` / `run_write` / `run_oracle` /
+/// `get_git_diff`) avec la config globale. Retourne `Ok(None)` si `tool`
+/// n'est pas un outil oracle.
 ///
-/// `run_oracle` est exécuté en `spawn_blocking` (non bloquant pour tokio) ;
-/// `get_git_diff` choisit sa base selon la phase (Q6).
+/// Les outils shell (`run_read` / `run_write` / `run_oracle`) sont exécutés
+/// en `spawn_blocking` (non bloquant pour tokio) ; `get_git_diff` choisit sa
+/// base selon la phase (Q6).
 pub async fn eval_oracle_tool(
     config: &GlobalConfig,
     tool: &str,
@@ -310,11 +359,18 @@ pub async fn eval_oracle_tool(
         (cfg.oracle_timeout_secs, cfg.max_tool_output_chars)
     };
     let result = match tool {
-        "run_oracle" => {
+        "run_read" | "run_write" | "run_oracle" => {
             let command = arguments
                 .get("command")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `command` for run_oracle"))?;
+                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `command` for {tool}"))?;
+            // C78 : chaque outil n'accepte que sa classe de commande.
+            if let Err(class) = classify_for_tool(tool, command) {
+                bail!(
+                    "Tool `{tool}` n'accepte pas la commande `{command}` (classée {class:?}) : \
+                     utilisez run_read (read-only), run_oracle (tests/compilateurs) ou run_write (écriture, avec autorisation)"
+                );
+            }
             let timeout_secs = arguments.get("timeout_secs").and_then(|v| v.as_u64());
             run_oracle_blocking(cwd, command.to_string(), timeout_secs, max_timeout, max_chars).await?
         }
@@ -447,25 +503,45 @@ mod tests {
     }
 
     #[test]
-    fn classify_oracle_command_read_only_vs_write() {
+    fn classify_oracle_command_read_oracle_write_c78() {
         use OracleCommandClass::*;
+        // Read : commandes read-only pures.
         for cmd in [
             "git status",
             "git log --oneline",
             "git diff HEAD",
             "git show HEAD:file",
+            "ls -la",
+            "cat src/main.rs",
+            "rg foo",
+            "grep -r foo .",
+            "tree src",
+            "head -n 10 f",
+            "tail -n 5 f",
+            "find . -name '*.rs'",
+            "wc -l f",
+            "file f",
+            "du -sh .",
+            "echo hello",
+            "/usr/bin/git status",
+        ] {
+            assert_eq!(classify_oracle_command(cmd), Read, "cmd: {cmd}");
+        }
+        // Oracle : tests/compilateurs.
+        for cmd in [
             "cargo test",
             "cargo build",
             "cargo check",
             "cargo clippy",
-            "ls -la",
-            "cat src/main.rs",
-            "grep -r foo .",
-            "echo hello",
-            "/usr/bin/git status",
+            "cargo fmt --check",
+            "make test",
+            "npm test",
+            "pytest",
+            "go test ./...",
         ] {
-            assert_eq!(classify_oracle_command(cmd), ReadOnly, "cmd: {cmd}");
+            assert_eq!(classify_oracle_command(cmd), Oracle, "cmd: {cmd}");
         }
+        // Write : tout le reste.
         for cmd in ["rm -rf /", "touch x", "mv a b", "sed -i s/a/b/ f", ">> out", "sudo apt update"] {
             assert_eq!(classify_oracle_command(cmd), Write, "cmd: {cmd}");
         }
@@ -483,24 +559,44 @@ mod tests {
             fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).unwrap();
         }
         let rel = "./penpen-test-local-bin";
-        // C21 : tous les segments read-only -> ReadOnly.
+        // C21 : tous les segments read-only -> Read.
         assert_eq!(
             classify_oracle_command(&format!("{rel} | grep -qx y")),
-            ReadOnly
+            Read
         );
+        // C78 : mélange read + oracle -> Oracle.
         assert_eq!(
             classify_oracle_command(&format!("cargo build && {rel}")),
-            ReadOnly
+            Oracle
         );
-        assert_eq!(classify_oracle_command("test -x ./a && echo ok"), ReadOnly);
-        assert_eq!(classify_oracle_command("true || false"), ReadOnly);
-        assert_eq!(classify_oracle_command("ls ; pwd | wc -l"), ReadOnly);
+        assert_eq!(classify_oracle_command("test -x ./a && echo ok"), Read);
+        assert_eq!(classify_oracle_command("true || false"), Read);
+        assert_eq!(classify_oracle_command("ls ; pwd | wc -l"), Read);
+        assert_eq!(classify_oracle_command("cargo test && ls"), Oracle);
         // Dès qu'un segment est Write -> Write.
         assert_eq!(classify_oracle_command("rm -rf x"), Write);
         assert_eq!(classify_oracle_command("echo hi > file"), Write);
         assert_eq!(classify_oracle_command("ls && rm -rf x"), Write);
         assert_eq!(classify_oracle_command("ls | tee out.txt"), Write);
+        assert_eq!(classify_oracle_command("cargo test && rm x"), Write);
         let _ = fs::remove_file(&bin);
+    }
+
+    #[test]
+    fn classify_for_tool_c78_accepts_only_its_class() {
+        use OracleCommandClass::*;
+        // run_read n'accepte que Read.
+        assert_eq!(classify_for_tool("run_read", "ls -la"), Ok(Read));
+        assert_eq!(classify_for_tool("run_read", "cargo test"), Err(Oracle));
+        assert_eq!(classify_for_tool("run_read", "rm -rf x"), Err(Write));
+        // run_oracle n'accepte que Oracle.
+        assert_eq!(classify_for_tool("run_oracle", "cargo test"), Ok(Oracle));
+        assert_eq!(classify_for_tool("run_oracle", "ls"), Err(Read));
+        assert_eq!(classify_for_tool("run_oracle", "rm x"), Err(Write));
+        // run_write n'accepte que Write.
+        assert_eq!(classify_for_tool("run_write", "rm -rf x"), Ok(Write));
+        assert_eq!(classify_for_tool("run_write", "ls"), Err(Read));
+        assert_eq!(classify_for_tool("run_write", "cargo test"), Err(Oracle));
     }
 
     #[test]
@@ -523,6 +619,8 @@ mod tests {
     async fn non_oracle_tool_returns_none() {
         let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         assert!(eval_oracle_tool(&config, "read_spec", &json!({})).await.unwrap().is_none());
+        assert!(is_oracle_tool("run_read"));
+        assert!(is_oracle_tool("run_write"));
         assert!(is_oracle_tool("run_oracle"));
         assert!(is_oracle_tool("get_git_diff"));
         assert!(!is_oracle_tool("code_read"));
@@ -537,5 +635,32 @@ mod tests {
         assert_eq!(out["exit_code"], 0);
         assert!(out["output"].as_str().unwrap().contains("spawn-ok"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn eval_oracle_tool_c78_rejects_wrong_class() {
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        // run_read sur commande write -> erreur.
+        let err = eval_oracle_tool(&config, "run_read", &json!({"command": "rm -rf /tmp/x"}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("run_read"), "err: {err}");
+        // run_oracle sur `ls` (read-only) -> erreur.
+        let err = eval_oracle_tool(&config, "run_oracle", &json!({"command": "ls"}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("run_oracle"), "err: {err}");
+        // run_write sur commande oracle -> erreur.
+        let err = eval_oracle_tool(&config, "run_write", &json!({"command": "cargo test"}))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("run_write"), "err: {err}");
+        // run_read sur commande read-only -> OK.
+        let out = eval_oracle_tool(&config, "run_read", &json!({"command": "echo c78-ok"}))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out["exit_code"], 0);
+        assert!(out["output"].as_str().unwrap().contains("c78-ok"));
     }
 }

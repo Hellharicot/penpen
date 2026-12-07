@@ -580,6 +580,7 @@ impl Session {
     }
 
     /// Usage tokens accumulé par les sous-agents (input, cached, output).
+    #[allow(dead_code)]
     pub fn subagent_usage_tokens(&self) -> (u64, u64, u64) {
         (
             self.subagent_input_tokens,
@@ -589,6 +590,7 @@ impl Session {
     }
 
     /// Coût USD accumulé par les sous-agents.
+    #[allow(dead_code)]
     pub fn subagent_cost(&self) -> f64 {
         self.subagent_cost_usd
     }
