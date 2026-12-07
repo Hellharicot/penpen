@@ -150,6 +150,27 @@ PenPen supports custom dark and light themes, which highlight response text and 
 
 ![penpen-themes](https://github.com/hellharicot/penpen/assets/4012553/29fa8b79-031e-405d-9caa-70d24fa0acf8)
 
+## Surcharger la configuration d'un agent du harnais
+
+Chaque agent du harnais (ex: `%specifier%`) peut être personnalisé sans modifier les fichiers embarqués : il suffit de créer un dossier dédié dans votre configuration utilisateur :
+
+```
+~/.config/penpen/agents/%<role>%/config.yaml
+```
+
+Par exemple, pour que `%specifier%` utilise Mistral Small au lieu du modèle par défaut (`dev_model`) :
+
+```yaml
+# ~/.config/penpen/agents/%specifier%/config.yaml
+model: mistral_think:mistral-small-latest
+```
+
+Les champs supportés dans ce `config.yaml` sont : `model`, `temperature`, `top_p`, `stream`, `use_tools`, `agent_prelude`, `instructions` et `variables`.
+
+Dans le même dossier `~/.config/penpen/agents/%<role>%/`, vous pouvez également surcharger la carte de l'agent (`agent.yaml`) ainsi que son fichier de messages (`messages.md`).
+
+Enfin, les variables d'environnement du type `%ROLE%_MODEL` (ex: `SPECIFIER_MODEL=mistral_think:mistral-small-latest`) fonctionnent également pour surcharger le modèle d'un rôle.
+
 ## Documentation
 
 - [Chat-REPL Guide](https://github.com/hellharicot/penpen/wiki/Chat-REPL-Guide)

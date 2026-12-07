@@ -8,7 +8,8 @@ use self::prompt::ReplPrompt;
 
 use crate::client::{call_chat_completions, call_chat_completions_streaming};
 use crate::config::{
-    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags, WorkingMode,
+    resolve_harness_agent_config, AgentVariables, AssertState, Config, GlobalConfig, Input,
+    LastMessage, StateFlags, WorkingMode,
 };
 use crate::render::render_error;
 use crate::utils::{
@@ -30,7 +31,7 @@ use std::{env, process};
 
 const MENU_NAME: &str = "completion_menu";
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 46]> = LazyLock::new(|| {
     [
         ReplCommand::new(":help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(":info", "Show system info", AssertState::pass()),
@@ -233,6 +234,11 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 45]> = LazyLock::new(|| {
         ReplCommand::new(
             ":reload",
             "Reload the harness from an archive",
+            AssertState::pass(),
+        ),
+        ReplCommand::new(
+            ":agent-config",
+            "Show resolved harness agent config file and model for a role",
             AssertState::pass(),
         ),
     ]
@@ -866,6 +872,28 @@ pub async fn run_repl_command(
             ":reload" => {
                 crate::harness::reload_archive(config, args).await?;
             }
+            ":agent-config" => {
+                let role = match args {
+                    Some(role) => role.trim().to_string(),
+                    None => config
+                        .read()
+                        .dev_pilot
+                        .clone()
+                        .unwrap_or_else(|| "dev_pilot".to_string()),
+                };
+                let path = Config::agent_config_file(&role);
+                let resolved = resolve_harness_agent_config(&role);
+                let model_id = resolved
+                    .as_ref()
+                    .and_then(|c| c.model_id.clone())
+                    .unwrap_or_else(|| "(aucun)".to_string());
+                let dev_model_id = config.read().dev_model_id().to_string();
+                println!("role           : {role}");
+                println!("config file    : {}", path.display());
+                println!("file exists    : {}", path.is_file());
+                println!("resolved model : {model_id}");
+                println!("dev_model_id   : {dev_model_id}");
+            }
             ":exit" | ":q" => match args {
                 Some("role") => {
                     config.write().exit_role()?;
@@ -1201,6 +1229,15 @@ mod tests {
         // :reload disponible dans les deux modes (sélecteur d'archives).
         assert!(find(":reload").is_valid(dev));
         assert!(find(":reload").is_valid(chat));
+    }
+
+    #[test]
+    fn test_agent_config_command_available_in_both_modes() {
+        let dev = StateFlags::DEV;
+        let chat = StateFlags::empty();
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        assert!(find(":agent-config").is_valid(dev));
+        assert!(find(":agent-config").is_valid(chat));
     }
 
     #[test]
