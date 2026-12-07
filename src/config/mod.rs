@@ -5,7 +5,7 @@ pub(crate) mod session;
 
 pub use self::agent::{
     complete_agent_variables, harness_role, is_reserved_agent_name, list_agents,
-    resolve_harness_agent, Agent, AgentVariables,
+    resolve_harness_agent, resolve_harness_agent_config, Agent, AgentVariables,
 };
 pub use self::input::Input;
 pub use self::role::{
@@ -126,7 +126,7 @@ __CONTEXT__
 __INPUT__
 </user_query>"#;
 
-const LEFT_PROMPT: &str = "{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
+const LEFT_PROMPT: &str = "{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} {model} ";
 const RIGHT_PROMPT: &str = "{color.purple}{?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}{color.reset}";
 
 static EDITOR: OnceLock<Option<String>> = OnceLock::new();
@@ -2244,6 +2244,10 @@ impl Config {
             output.insert("mode.dev", "true".to_string());
             if let Some(pilot) = &self.dev_pilot {
                 output.insert("dev_pilot", pilot.clone());
+                let model = resolve_harness_agent_config(pilot)
+                    .and_then(|c| c.model_id)
+                    .unwrap_or_else(|| self.dev_model_id().to_string());
+                output.insert("dev_pilot_model", model);
             }
             // Point 2 : en DEV sans session, les variables consume_* du
             // RIGHT_PROMPT sont alimentées depuis harness_usage (mêmes
@@ -2259,10 +2263,20 @@ impl Config {
             output.insert("mode.chat", "true".to_string());
         }
         let role = self.extract_role();
-        // En DEV, `{model}` doit refléter le modèle réellement utilisé par le
-        // harnais (dev_model), pas celui d'une éventuelle session CHAT active.
+        // `{model}` reflète toujours le modèle réellement utilisé en cours :
+        // en DEV avec un pilote actif, c'est le modèle résolu du harnais
+        // (fallback dev_model) ; sinon le modèle de base du mode (dev_model en
+        // DEV, chat_model en CHAT) — en l'absence de session/agent/rôle, c'est
+        // aussi celui du rôle extrait.
         if self.working_mode.is_dev() {
-            output.insert("model", self.base_model().id());
+            if let Some(pilot) = &self.dev_pilot {
+                let model = resolve_harness_agent_config(pilot)
+                    .and_then(|c| c.model_id)
+                    .unwrap_or_else(|| self.dev_model_id().to_string());
+                output.insert("model", model);
+            } else {
+                output.insert("model", self.base_model().id());
+            }
         } else {
             output.insert("model", role.model().id());
         }
@@ -3321,10 +3335,29 @@ mod tests {
         config.dev_pilot = Some("%specifier%".to_string());
         let ctx = config.generate_prompt_context();
         assert_eq!(ctx.get("dev_pilot").map(String::as_str), Some("%specifier%"));
+        assert!(ctx.contains_key("dev_pilot_model"));
+        // En DEV avec pilote, `{model}` reflète le modèle réellement utilisé :
+        // modèle résolu du harnais, fallback dev_model_id.
+        let expected = resolve_harness_agent_config("%specifier%")
+            .and_then(|c| c.model_id)
+            .unwrap_or_else(|| config.dev_model_id().to_string());
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some(expected.as_str()),
+            "DEV with pilot: model var must be the harness model (fallback dev_model)"
+        );
+
+        config.dev_pilot = None;
+        let ctx = config.generate_prompt_context();
+        assert!(!ctx.contains_key("dev_pilot_model"));
+        // Sans pilote en DEV, `{model}` reste le dev_model.
+        assert_eq!(ctx.get("model").map(String::as_str), Some(config.dev_model_id()));
 
         config.working_mode = WorkingMode::Repl;
+        config.dev_pilot = Some("%specifier%".to_string());
         let ctx = config.generate_prompt_context();
         assert!(!ctx.contains_key("dev_pilot"));
+        assert!(!ctx.contains_key("dev_pilot_model"));
     }
 
     #[test]

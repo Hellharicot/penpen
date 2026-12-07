@@ -639,6 +639,21 @@ pub fn resolve_harness_agent(name: &str) -> Option<(HarnessAgentSource, String, 
     resolve_harness_agent_with(&Config::agents_dir(), name)
 }
 
+/// Résout la configuration d'un agent harnais `%role%` depuis
+/// `agents_dir()/<name>/config.yaml` (via `Config::agent_config_file`), avec
+/// application des variables d'environnement `%ROLE%_MODEL` etc.
+/// Retourne `None` si le nom n'est pas réservé ou si le fichier n'existe pas.
+pub fn resolve_harness_agent_config(name: &str) -> Option<AgentConfig> {
+    harness_role(name)?;
+    let path = Config::agent_config_file(name);
+    if !path.is_file() {
+        return None;
+    }
+    let mut config = AgentConfig::load(&path).ok()?;
+    config.load_envs(name);
+    Some(config)
+}
+
 pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>)> {
     let index_path = Config::agent_card_file(agent_name);
     if !index_path.exists() {
@@ -664,6 +679,43 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
 mod harness_resolution_tests {
     use super::*;
     use crate::harness::assets::HARNESS_ROLES;
+
+    #[test]
+    fn diag_agent_config_resolution() {
+        use crate::utils::get_env_name;
+        let tmp = std::env::temp_dir().join(format!("penpen-diag-{}", std::process::id()));
+        let agent_dir = tmp.join("agents").join("%specifier%");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(agent_dir.join("config.yaml"), "model: test:model-x\n").unwrap();
+
+        let env_name = get_env_name("config_dir");
+        eprintln!("[diag] get_env_name(\"config_dir\") = {env_name}");
+        std::env::set_var(&env_name, &tmp);
+
+        let config_dir = Config::config_dir();
+        let agents_dir = Config::agents_dir();
+        let agent_dir_resolved = Config::agent_dir("%specifier%");
+        let config_file = Config::agent_config_file("%specifier%");
+        let expected = tmp.join("agents").join("%specifier%").join("config.yaml");
+
+        eprintln!("[diag] Config::config_dir()               = {}", config_dir.display());
+        eprintln!("[diag] Config::agents_dir()               = {}", agents_dir.display());
+        eprintln!("[diag] Config::agent_dir(\"%specifier%\")    = {}", agent_dir_resolved.display());
+        eprintln!("[diag] Config::agent_config_file(\"%specifier%\") = {}", config_file.display());
+        eprintln!("[diag] expected                            = {}", expected.display());
+        eprintln!("[diag] path == expected ?                  = {}", config_file == expected);
+        eprintln!("[diag] path.is_file()                      = {}", config_file.is_file());
+
+        let resolved = resolve_harness_agent_config("%specifier%");
+        eprintln!("[diag] resolve_harness_agent_config(\"%specifier%\").model_id = {:?}",
+            resolved.as_ref().and_then(|c| c.model_id.clone()));
+
+        assert_eq!(config_file, expected, "resolved path must match <tmp>/agents/%specifier%/config.yaml");
+        assert_eq!(resolved.and_then(|c| c.model_id).as_deref(), Some("test:model-x"));
+
+        std::env::remove_var(&env_name);
+        std::fs::remove_dir_all(&tmp).ok();
+    }
 
     #[test]
     fn harness_role_parses_reserved_names() {
@@ -751,6 +803,32 @@ mod harness_resolution_tests {
         assert!(agents.contains(&"listed-free".to_string()));
         assert!(!agents.iter().any(|a| is_reserved_agent_name(a)));
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn harness_agent_config_absent_returns_none() {
+        // Nom non réservé -> None, même si un fichier existait.
+        assert!(resolve_harness_agent_config("plain-agent").is_none());
+        // Nom réservé sans config.yaml -> None (répertoire temporaire vide).
+        let dir = std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("%dev%")).unwrap();
+        std::env::set_var("PENPEN_AGENTS_DIR", &dir);
+        assert!(resolve_harness_agent_config("%dev%").is_none());
+        std::env::remove_var("PENPEN_AGENTS_DIR");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn harness_agent_config_present_loads_model() {
+        let dir = std::env::temp_dir().join(format!("penpen-test-cfg-present-{}", std::process::id()));
+        let agent_dir = dir.join("%dev%");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        std::fs::write(agent_dir.join("config.yaml"), "model: openai:gpt-4o-mini\n").unwrap();
+        std::env::set_var("PENPEN_AGENTS_DIR", &dir);
+        let config = resolve_harness_agent_config("%dev%").expect("config must resolve");
+        assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
+        std::env::remove_var("PENPEN_AGENTS_DIR");
         std::fs::remove_dir_all(&dir).ok();
     }
 

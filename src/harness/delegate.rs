@@ -25,7 +25,7 @@ use crate::render::render_stream;
 use crate::utils::{wait_abort_signal, AbortSignal};
 use tokio::sync::mpsc::unbounded_channel;
 use crate::harness::assets::{
-    agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
+    filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
 
 use anyhow::{bail, Context, Result};
@@ -68,14 +68,32 @@ pub fn is_pilot_role(role: &str) -> bool {
     matches!(role, "specifier" | "auditor" | "planner" | "lead")
 }
 
-/// Construit le prompt système du rôle : carte d'agent + messages embarqués.
+/// Construit le prompt système du rôle : carte d'agent + messages résolus via
+/// `resolve_harness_agent` (surcharge utilisateur `~/.config/penpen/agents/%role%/`
+/// prioritaire, fallback sur les assets embarqués), préfixés si la config de
+/// l'agent définit `agent_prelude` puis `instructions`.
 ///
-/// Retourne une erreur si le rôle est inconnu des assets embarqués.
+/// Retourne une erreur si le rôle est inconnu.
 pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
-    let card = agent_card(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
-    let messages =
-        agent_messages(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
-    Ok(format!("{card}\n\n{messages}"))
+    let name = format!("%{role}%");
+    let (_source, card, messages) =
+        crate::config::resolve_harness_agent(&name)
+            .ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
+    let mut prompt = String::new();
+    if let Some(config) = crate::config::resolve_harness_agent_config(&name) {
+        if let Some(prelude) = config.agent_prelude.as_deref() {
+            prompt.push_str(prelude);
+            prompt.push_str("\n\n");
+        }
+        if let Some(instructions) = config.instructions.as_deref() {
+            prompt.push_str(instructions);
+            prompt.push_str("\n\n");
+        }
+    }
+    prompt.push_str(&card);
+    prompt.push_str("\n\n");
+    prompt.push_str(&messages);
+    Ok(prompt)
 }
 
 /// Construit la liste des déclarations de fonctions d'un sous-agent :
@@ -249,12 +267,17 @@ pub fn build_subagent_completion_data(
     config: &GlobalConfig,
     messages: &[Message],
     functions: &[FunctionDeclaration],
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+    stream: Option<bool>,
 ) -> ChatCompletionsData {
-    let stream = config.read().stream;
+    // Étape 3 : les valeurs du rôle priment sur les valeurs globales
+    // (stream global en fallback).
+    let stream = stream.unwrap_or_else(|| config.read().stream);
     ChatCompletionsData {
         messages: messages.to_vec(),
-        temperature: None,
-        top_p: None,
+        temperature,
+        top_p,
         functions: if functions.is_empty() {
             None
         } else {
@@ -373,15 +396,45 @@ pub(crate) async fn run_subagent_session_inner(
     max_rounds: usize,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
+    let agent_cfg = crate::config::resolve_harness_agent_config(&format!("%{role}%"));
     let model = {
         let cfg = config.read();
-        Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)
-            .context("Unable to resolve dev model for sub-agent")?
+        // Étape 2 : modèle spécifique au rôle si `model_id` est défini dans la
+        // config de l'agent `%role%`, sinon fallback sur le modèle dev.
+        let model_id = agent_cfg
+            .clone()
+            .and_then(|ac| ac.model_id)
+            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+        Model::retrieve_model(&cfg, &model_id, ModelType::Chat)
+            .context("Unable to resolve model for sub-agent")?
     };
     let client = init_client(config, Some(model.clone()))?;
 
     // Outils du sous-agent : plafond du rôle, jamais de délégation (anti-récursion).
-    let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
+    // Étape 4 : si la config du rôle définit `use_tools`, on intersecte avec le
+    // plafond du rôle (fail-closed) — même sémantique que `select_functions` :
+    // virgule-séparés, `all` = tout le cap, `*` = wildcard suffixe.
+    let cap = harness_role_tool_cap(role);
+    let requested: Vec<&str> = match agent_cfg.as_ref().and_then(|ac| ac.use_tools.as_deref()) {
+        Some(use_tools) if use_tools.trim() == "all" => cap.to_vec(),
+        Some(use_tools) => cap
+            .iter()
+            .copied()
+            .filter(|tool| {
+                use_tools.split(',').any(|pattern| {
+                    let pattern = pattern.trim();
+                    if pattern == "*" || pattern == *tool {
+                        true
+                    } else if let Some(prefix) = pattern.strip_suffix('*') {
+                        tool.starts_with(prefix)
+                    } else {
+                        false
+                    }
+                })
+            })
+            .collect(),
+        None => cap.to_vec(),
+    };
     let functions = {
         let cfg = config.read();
         build_subagent_functions(role, &requested, cfg.functions.declarations())
@@ -404,7 +457,14 @@ pub(crate) async fn run_subagent_session_inner(
             }
         }
         patch_messages(messages, &model);
-        let data = build_subagent_completion_data(config, &messages, &functions);
+        let data = build_subagent_completion_data(
+            config,
+            &messages,
+            &functions,
+            agent_cfg.as_ref().and_then(|ac| ac.temperature),
+            agent_cfg.as_ref().and_then(|ac| ac.top_p),
+            agent_cfg.as_ref().and_then(|ac| ac.stream),
+        );
         // CTRL+C : interruption de l'agent courant sans quitter le process —
         // on annule la requête en cours et on rend la main au pilote.
         let output = tokio::select! {
@@ -525,7 +585,13 @@ pub async fn eval_delegate_tool(
     crate::harness::activity::log_event(config, role, "delegate_end", tool, &format!("fin délégation retour de %{role}%"), "", in_tok, cached_tok, out_tok, 0.0);
     let cost = {
         let cfg = config.read();
-        let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
+        // Étape 6 : coût calculé avec le modèle réellement utilisé par le
+        // rôle (model_id de la config de l'agent, sinon dev_model_id).
+        let agent_cfg = crate::config::resolve_harness_agent_config(&format!("%{role}%"));
+        let model_id = agent_cfg
+            .and_then(|ac| ac.model_id)
+            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+        let model = Model::retrieve_model(&cfg, &model_id, ModelType::Chat)?;
         model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
     };
     // C54 : point d'alimentation unique — `record_harness_usage_full` (avec
@@ -740,19 +806,31 @@ mod tests {
         )];
         // stream: true (défaut) → propagé dans la requête du sous-agent.
         config.write().stream = true;
-        let data = build_subagent_completion_data(&config, &messages, &[]);
+        let data = build_subagent_completion_data(&config, &messages, &[], None, None, None);
         assert!(data.stream, "stream=true global doit être propagé");
         assert!(data.functions.is_none());
         // stream: false → propagé tel quel.
         config.write().stream = false;
-        let data = build_subagent_completion_data(&config, &messages, &[]);
+        let data = build_subagent_completion_data(&config, &messages, &[], None, None, None);
         assert!(!data.stream, "stream=false global doit être propagé");
         // Avec fonctions : Some(...) conservé.
         config.write().stream = true;
         let fns = vec![decl("run_oracle")];
-        let data = build_subagent_completion_data(&config, &messages, &fns);
+        let data = build_subagent_completion_data(&config, &messages, &fns, None, None, None);
         assert!(data.stream);
         assert_eq!(data.functions.as_ref().unwrap().len(), 1);
+        // Étape 3 : les valeurs du rôle priment sur le global.
+        let data = build_subagent_completion_data(
+            &config,
+            &messages,
+            &[],
+            Some(0.2),
+            Some(0.9),
+            Some(false),
+        );
+        assert!(!data.stream, "stream du rôle prime sur le global");
+        assert_eq!(data.temperature, Some(0.2));
+        assert_eq!(data.top_p, Some(0.9));
     }
 
     #[test]

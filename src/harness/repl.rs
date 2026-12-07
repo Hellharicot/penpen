@@ -255,7 +255,13 @@ async fn run_pilot_message(
     }
     let cost = {
         let cfg = config.read();
-        let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
+        // Étape 6 : coût calculé avec le modèle réellement utilisé par le
+        // pilote (model_id de la config de l'agent, sinon dev_model_id).
+        let agent_cfg = crate::config::resolve_harness_agent_config(&format!("%{role}%"));
+        let model_id = agent_cfg
+            .and_then(|ac| ac.model_id)
+            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+        let model = Model::retrieve_model(&cfg, &model_id, ModelType::Chat)?;
         model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
     };
     // C54 : point d'alimentation unique — seul `record_harness_usage_full`
