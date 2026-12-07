@@ -1,0 +1,6 @@
+name: read_architecture
+description: Lit le contenu actuel de architecture.md depuis le blackboard du harnais.
+parameters:
+  type: object
+  properties: {}
+  required: []

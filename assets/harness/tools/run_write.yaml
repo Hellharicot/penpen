@@ -1,0 +1,20 @@
+name: run_write
+description: >-
+  Exécute une commande shell d'ÉCRITURE (tout ce qui n'est ni read-only ni un
+  oracle test/compilateur), cwd = racine du projet. Exige une AUTORISATION
+  utilisateur bloquante (menu autoriser / refuser / précisions) avant exécution —
+  fail-closed hors TTY. Timeout plafonné à oracle_timeout_secs, sortie tronquée
+  à max_tool_output_chars.
+parameters:
+  type: object
+  properties:
+    command:
+      type: string
+      description: Commande d'écriture à exécuter après autorisation (ex. rm, mv, sed -i, redirection >).
+    timeout_secs:
+      type: integer
+      description: Timeout en secondes (défaut 600, max 600).
+      default: 600
+      maximum: 600
+  required:
+    - command

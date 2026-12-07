@@ -133,8 +133,19 @@ pub struct ReviewFrontmatter {
     pub verdict: Verdict,
 }
 
-/// Noms des 4 fichiers du Blackboard.
-pub const BLACKBOARD_FILES: [&str; 4] = ["specs.md", "audit.md", "plan.md", "review.md"];
+/// Noms des 8 fichiers du Blackboard (C57a : ajout de `architecture.md`).
+/// C57b : `backlog.yaml` (tâches) vit à côté de `state.yaml`, hors de cette
+/// liste des fichiers Markdown.
+pub const BLACKBOARD_FILES: [&str; 8] = [
+    "specs.md",
+    "audit.md",
+    "plan.md",
+    "review.md",
+    "exploration.md",
+    "test_report.md",
+    "fix.md",
+    "architecture.md",
+];
 
 // --- Étape 19 : parser manuel ---
 
@@ -306,7 +317,9 @@ pub fn deduce_phase(
             Gate::Approved => match plan.status {
                 Status::Draft => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
-                    Verdict::Pending | Verdict::ChangesRequested => Phase::Phase4Exec,
+                    // C56 : CHANGES_REQUESTED -> retour Phase 1 (specifier).
+                    Verdict::Pending => Phase::Phase4Exec,
+                    Verdict::ChangesRequested => Phase::Phase1Spec,
                     _ => Phase::Phase5Review,
                 },
                 Status::Locked => Phase::Phase3Plan,

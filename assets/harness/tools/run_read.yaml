@@ -1,0 +1,20 @@
+name: run_read
+description: >-
+  Exécute une commande shell READ-ONLY (ls, tree, rg, cat, head, tail,
+  git status/log/diff/show, find, wc, file, du…) SANS autorisation utilisateur,
+  cwd = racine du projet. Timeout plafonné à oracle_timeout_secs, sortie tronquée
+  à max_tool_output_chars. Toute commande d'écriture ou oracle est rejetée —
+  utiliser run_write ou run_oracle.
+parameters:
+  type: object
+  properties:
+    command:
+      type: string
+      description: Commande read-only à exécuter (ex. rg "pattern", git status, ls -la).
+    timeout_secs:
+      type: integer
+      description: Timeout en secondes (défaut 600, max 600).
+      default: 600
+      maximum: 600
+  required:
+    - command

@@ -721,10 +721,12 @@ pub async fn run_repl_command(
                 // Correction C6 : démarrage autonome du pilote — aucun
                 // prompt manuel, on injecte directement le kickoff Phase 1.
                 if config.read().working_mode.is_dev() {
-                    // Reprise : la phase courante est déduite de state.yaml
-                    // (table de vérité) pour choisir le pilote et le kickoff.
+                    // Reprise : la phase courante réelle (pilote actif pris en
+                    // compte, point 5) est déduite de state.yaml pour choisir le
+                    // pilote et le kickoff.
                     let dir = crate::harness::project_harness_dir()?;
-                    let phase = crate::harness_state::current_phase(&dir)?;
+                    let dev_pilot = config.read().dev_pilot.clone();
+                    let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
                     let pilot = phase.pilot();
                     if pilot.is_empty() {
                         println!("✓ Mode DEV actif. {} — aucun pilote actif.", phase.as_str());
@@ -783,15 +785,34 @@ pub async fn run_repl_command(
                     if !dir.join("audit.md").exists() {
                         match crate::utils::confirm("Aucun `audit.md` — sauter l'audit ?", false) {
                             Some(true) => {
+                                // C66 : le verdict de l'audit est indicatif, le
+                                // vrai verrou de passage est `gate: APPROVED`.
                                 crate::harness_state::update_state_typed(
                                     &dir,
                                     "audit.md",
-                                    &[("verdict", "GO"), ("gate", "APPROVED")],
+                                    &[("gate", "APPROVED")],
                                 )?;
-                                println!("✓ Audit sauté — `audit.md` verdict GO + gate APPROVED.");
+                                println!("✓ Audit sauté — `audit.md` gate APPROVED (verdict indicatif conservé).");
                             }
                             _ => bail!("`:plan` annulé — lancez d'abord `:audit`."),
                         }
+                    }
+                }
+                // C72 : guard `:review` — Phase 5 exige un plan APPROVED et
+                // toutes les tâches du backlog `done`.
+                if phase == "review" {
+                    let dir = crate::harness::project_harness_dir()?;
+                    if !dir.join("plan.md").exists() {
+                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — `plan.md` manquant. Lancez d'abord `%planner%` (`:plan`).");
+                    }
+                    let plan_status = crate::harness_state::simple_state(&dir, "plan.md")?
+                        .status
+                        .unwrap_or(crate::harness_state::Status::Draft);
+                    if plan_status != crate::harness_state::Status::Approved {
+                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — `plan.md` status: {}.", plan_status.as_str());
+                    }
+                    if !crate::harness_backlog::all_tasks_done(&dir)? {
+                        bail!("⚠ Phase 5 requiert un plan APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`.");
                     }
                 }
                 // C40 : guards `:exec`.

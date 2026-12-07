@@ -1,5 +1,9 @@
 name: run_oracle
-description: Exécute la commande oracle définie pour la tâche T-x courante (réservé à %dev%, verrouillé sur T-x). Timeout 600s.
+description: >-
+  Exécute une commande ORACLE (tests/compilateurs : cargo test/build/check/clippy/fmt,
+  make test, npm test, pytest, go test…) SANS autorisation utilisateur, cwd = racine du
+  projet. Timeout plafonné à oracle_timeout_secs, sortie tronquée à max_tool_output_chars.
+  Toute commande read-only ou d'écriture est rejetée — utiliser run_read ou run_write.
 parameters:
   type: object
   properties:

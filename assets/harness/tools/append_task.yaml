@@ -1,0 +1,24 @@
+name: append_task
+description: Ajoute une tâche atomique au backlog (backlog.yaml) avec un id auto T-N. Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Réservé à %architect%.
+parameters:
+  type: object
+  properties:
+    title:
+      type: string
+      description: Titre impératif court de la tâche.
+    description:
+      type: string
+      description: Description détaillée de la tâche.
+    oracle:
+      type: string
+      description: Critère de vérification (oracle) — comment prouver que la tâche est faite.
+    depends_on:
+      type: array
+      items:
+        type: string
+      description: Ids des tâches prérequises (ex. [T-1]), toutes done avant exécution.
+    notes:
+      type: string
+      description: Notes libres pour l'exécutant.
+  required:
+    - title

@@ -256,8 +256,11 @@ fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
 
 /// Résultat du bootstrap : succès (blackboard initialisé) ou retour en CHAT.
 pub enum BootstrapOutcome {
-    /// Bootstrap terminé, blackboard initialisé.
+    /// Bootstrap terminé, blackboard initialisé (nouveau projet).
     Initialized,
+    /// Reprise d'une session existante (specs.md existe déjà) : on ne doit
+    /// PAS reset `harness_usage` (le cumul continue).
+    Resumed,
     /// L'utilisateur a refusé/annulé : retour en mode CHAT, aucun effet de bord.
     BackToChat,
 }
@@ -298,7 +301,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             // Étape 48 : intégrité Git vérifiée avant toute reprise.
             ensure_git_integrity(&harness_dir)?;
             println!("✓ Reprise du harnais pour le projet `{project}` (specs.md existe déjà).");
-            return Ok(BootstrapOutcome::Initialized);
+            return Ok(BootstrapOutcome::Resumed);
         }
     }
 
@@ -405,25 +408,63 @@ pub fn set_dev_pilot(config: &GlobalConfig, pilot: &str) {
     config.write().dev_pilot = Some(pilot.to_string());
 }
 
+/// C59 : force `stream = true` UNIQUEMENT en mode DEV (jamais globalement),
+/// même si la config utilisateur a `stream: false`, afin que pilotes et
+/// sous-agents affichent leurs réponses en live via `render_stream`.
+pub(crate) fn force_stream_in_dev(config: &GlobalConfig) {
+    let mut cfg = config.write();
+    if cfg.working_mode.is_dev() {
+        cfg.stream = true;
+    }
+}
+
 /// Applique le bootstrap : si l'utilisateur revient en CHAT, bascule le mode.
 pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
     match bootstrap_dev().await? {
         BootstrapOutcome::Initialized => {
             config.write().set_working_mode(WorkingMode::Dev)?;
-            // Reset du compteur tokens/coût harnais à l'entrée de `:dev`.
+            // C59 : streaming effectif des réponses des agents en DEV.
+            force_stream_in_dev(config);
+            // Reset du compteur tokens/coût harnais UNIQUEMENT à l'init d'un
+            // nouveau projet — pas en reprise (BootstrapOutcome::Resumed),
+            // sinon le cumul `harness_usage` est perdu à chaque `:dev`.
             config.write().harness_usage = crate::config::HarnessUsage::default();
             clear_role_for_dev(config);
+            // Intégrité du blackboard à l'entrée en DEV (point 3).
+            let dir = crate::harness::project_harness_dir()?;
+            let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+            for f in &tampered {
+                println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+            }
             // Étape 47 : le prompt reflète le pilote de la phase courante dès
             // l'entrée en DEV — en cas de reprise, la phase est déduite de
             // `state.yaml` (table de vérité) et affichée.
-            let dir = crate::harness::project_harness_dir()?;
-            let phase = crate::harness_state::current_phase(&dir).unwrap_or(crate::harness_state::Phase::Phase1Spec);
+            let dev_pilot = config.read().dev_pilot.clone();
+            let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
+                .unwrap_or(crate::harness_state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
             if phase == crate::harness_state::Phase::Phase1Spec {
                 println!("✓ Mode DEV actif. Phase 1 (Spec) démarrée.");
             } else {
                 println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
             }
+        }
+        BootstrapOutcome::Resumed => {
+            config.write().set_working_mode(WorkingMode::Dev)?;
+            // C59 : idem branche reprise — streaming forcé en DEV uniquement.
+            force_stream_in_dev(config);
+            // Reprise : `harness_usage` conservé (pas de reset).
+            clear_role_for_dev(config);
+            let dir = crate::harness::project_harness_dir()?;
+            let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+            for f in &tampered {
+                println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+            }
+            let dev_pilot = config.read().dev_pilot.clone();
+            let phase = crate::harness_state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
+                .unwrap_or(crate::harness_state::Phase::Phase1Spec);
+            set_dev_pilot(config, phase.pilot());
+            println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
         }
         BootstrapOutcome::BackToChat => {
             config.write().set_working_mode(WorkingMode::Repl)?;
@@ -543,6 +584,11 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
 /// (backlog étape 23). Retourne le nom de la phase activée.
 pub fn apply_phase_command(phase: &str) -> Result<()> {
     let dir = project_harness_dir()?;
+    // Intégrité du blackboard avant toute transition (point 3).
+    let tampered = crate::harness_state::verify_blackboard_integrity(&dir)?;
+    for f in &tampered {
+        println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+    }
     let specs = dir.join("specs.md");
     if !specs.exists() {
         bail!("Blackboard non initialisé (`{}` manquant). Entrez d'abord en mode DEV.", specs.display());
@@ -551,14 +597,20 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     let phase_files: &[&str] = match phase {
         "specs" => &[],
         "audit" => &["audit.md", "exploration.md"],
-        "plan" => &["plan.md"],
+        "plan" => &["plan.md", "backlog.yaml"],
         "exec" => &["fix.md", "test_report.md"],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
     for f in phase_files {
-        ensure_blackboard_file(&dir, f)?;
+        if f.ends_with(".yaml") {
+            crate::harness_backlog::ensure_backlog_file(&dir)?;
+        } else {
+            ensure_blackboard_file(&dir, f)?;
+        }
     }
+    // C79 : à chaque transition de phase, on vide le buffer explorations/.
+    crate::harness_blackboard::clear_explorations(&dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             path.parent().unwrap_or(Path::new(".")),
@@ -653,15 +705,25 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
                         std::fs::copy(from, dest.join(name))?;
                     }
                 }
+                // C57b : backlog.yaml copié avec le blackboard.
+                let backlog_from = dir.join(crate::harness_backlog::BACKLOG_FILE);
+                if backlog_from.exists() {
+                    std::fs::copy(backlog_from, dest.join(crate::harness_backlog::BACKLOG_FILE))?;
+                }
                 let state_from = crate::harness_state::state_path(&dir);
                 if state_from.exists() {
                     std::fs::copy(state_from, dest.join("state.yaml"))?;
+                }
+                // C58 : activity.csv copié avec le blackboard.
+                let activity_from = dir.join(crate::harness_activity::ACTIVITY_FILE);
+                if activity_from.exists() {
+                    std::fs::copy(activity_from, dest.join(crate::harness_activity::ACTIVITY_FILE))?;
                 }
             }
             _ => bail!("Rechargement annulé."),
         }
     }
-    // Purge RAM complète (étape 40) + copie des 7 fichiers vers la racine
+    // Purge RAM complète (étape 40) + copie des 8 fichiers vers la racine
     // harness : la reprise se base uniquement sur le Blackboard.
     crate::harness_routing::purge_ram(config)?;
     create_dir_all(&dir)?;
@@ -672,11 +734,35 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
                 .with_context(|| format!("Unable to copy `{name}` from archive"))?;
         }
     }
+    // C57b : backlog.yaml rechargé depuis l'archive.
+    let backlog_from = src.join(crate::harness_backlog::BACKLOG_FILE);
+    if backlog_from.exists() {
+        std::fs::copy(backlog_from, dir.join(crate::harness_backlog::BACKLOG_FILE))
+            .with_context(|| "Unable to copy `backlog.yaml` from archive".to_string())?;
+    }
     let state_from = src.join("state.yaml");
     if state_from.exists() {
         std::fs::copy(state_from, crate::harness_state::state_path(&dir))
             .with_context(|| "Unable to copy `state.yaml` from archive".to_string())?;
     }
+    // C58 : activity.csv rechargé depuis l'archive + événement `reload`.
+    let activity_from = src.join(crate::harness_activity::ACTIVITY_FILE);
+    if activity_from.exists() {
+        std::fs::copy(&activity_from, dir.join(crate::harness_activity::ACTIVITY_FILE))
+            .with_context(|| "Unable to copy `activity.csv` from archive".to_string())?;
+    }
+    crate::harness_activity::log_event(
+        config,
+        config.read().dev_pilot.as_deref().unwrap_or(""),
+        "reload",
+        "",
+        &format!("reprise depuis l'archive `{ts}`"),
+        "",
+        0,
+        0,
+        0,
+        0.0,
+    );
     // Passage en DEV.
     config.write().set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
@@ -789,7 +875,7 @@ mod tests {
         let fm = read_state_file(&dir, "specs.md").unwrap();
         assert!(fm.contains(&("status".to_string(), "DRAFT".to_string())));
         assert!(fm.contains(&("base_branch".to_string(), "main".to_string())));
-        for name in ["audit.md", "plan.md", "review.md", "exploration.md", "test_report.md", "fix.md"] {
+        for name in ["audit.md", "plan.md", "review.md", "exploration.md", "test_report.md", "fix.md", "architecture.md"] {
             assert!(!dir.join(name).exists(), "{name} ne doit pas exister après init (C1)");
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -815,6 +901,8 @@ mod tests {
         assert!(ensure_blackboard_file(&dir, "exploration.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "test_report.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "fix.md").unwrap());
+        assert!(ensure_blackboard_file(&dir, "architecture.md").unwrap());
+        assert!(read_state_file(&dir, "architecture.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
         assert!(ensure_blackboard_file(&dir, "nope.md").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -865,6 +953,26 @@ mod tests {
     }
 
     #[test]
+    fn force_stream_in_dev_sets_stream_only_in_dev_mode() {
+        // C59 : `stream` forcé à true en DEV, même si la config utilisateur
+        // avait `stream: false` ; hors DEV, la valeur utilisateur est conservée.
+        let config: GlobalConfig =
+            std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
+
+        // Hors DEV (Repl) : stream=false conservé.
+        config.write().stream = false;
+        config.write().set_working_mode(WorkingMode::Repl).unwrap();
+        force_stream_in_dev(&config);
+        assert!(!config.read().stream, "stream ne doit pas être forcé hors DEV");
+
+        // En DEV : stream forcé à true.
+        config.write().stream = false;
+        config.write().set_working_mode(WorkingMode::Dev).unwrap();
+        force_stream_in_dev(&config);
+        assert!(config.read().stream, "stream doit être forcé à true en DEV");
+    }
+
+    #[test]
     fn clear_role_for_dev_drops_active_role_on_dev_entry() {
         // Étape 43 : un rôle actif (ex. `default` via prelude) ne doit pas
         // survivre à l'entrée en mode DEV ni au démarrage d'un pilote.
@@ -898,14 +1006,20 @@ mod tests {
         let phase_files: &[&str] = match phase {
             "specs" => &[],
             "audit" => &["audit.md", "exploration.md"],
-            "plan" => &["plan.md"],
+            "plan" => &["plan.md", "backlog.yaml"],
             "exec" => &["fix.md", "test_report.md"],
             "review" => &["review.md"],
             other => bail!("Unknown phase command `:{other}`"),
         };
         for f in phase_files {
-            ensure_blackboard_file(dir, f)?;
+            if f.ends_with(".yaml") {
+                crate::harness_backlog::ensure_backlog_file(dir)?;
+            } else {
+                ensure_blackboard_file(dir, f)?;
+            }
         }
+        // C79 : transition de phase -> buffer explorations/ vidé.
+        crate::harness_blackboard::clear_explorations(dir);
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(dir, file, updates)
         };
@@ -968,6 +1082,14 @@ mod tests {
         apply_phase_command_in(&dir, "exec").unwrap();
         let plan_fm = read_state_file(&dir, "plan.md").unwrap();
         assert!(plan_fm.contains(&("status".to_string(), "APPROVED".to_string())), "plan must be APPROVED: {plan_fm:?}");
+
+        // C79 : chaque transition de phase vide le buffer explorations/.
+        let expl = dir.join("explorations");
+        std::fs::create_dir_all(&expl).unwrap();
+        std::fs::write(expl.join("q1.md"), "réponse").unwrap();
+        apply_phase_command_in(&dir, "review").unwrap();
+        assert!(expl.is_dir());
+        assert_eq!(std::fs::read_dir(&expl).unwrap().count(), 0, "explorations/ vidé à la transition de phase (C79)");
         assert!(dir.join("fix.md").exists() && dir.join("test_report.md").exists(), "fix/test_report créés en Phase 4 (C1)");
 
         apply_phase_command_in(&dir, "review").unwrap();
@@ -1079,6 +1201,7 @@ mod tests {
         for name in crate::harness_state::BLACKBOARD_FILES {
             write(archive.join(name), "# x\n").unwrap();
         }
+        write(archive.join(crate::harness_backlog::BACKLOG_FILE), "tasks: []\n").unwrap();
         write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
         // Session courante présente à la racine (ne doit PAS être archivée).
         create_dir_all(&dir).unwrap();

@@ -42,6 +42,24 @@ static EXECUTION_IN_PROGRESS: Mutex<bool> = Mutex::new(false);
 /// message tant que l'état n'a pas changé. Reset à chaque avancement.
 static NEXT_PROMPTED: Mutex<bool> = Mutex::new(false);
 
+/// Pilote appelant (saved_pilot) posé par `SubagentPilotGuard::new` pendant
+/// l'exécution d'un sous-agent, restauré au Drop. Permet à `request_info` /
+/// `escalate_user` de router la question vers le pilote au lieu de bloquer
+/// sur l'utilisateur quand l'appel vient d'un sous-agent.
+static CALLER_PILOT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Pilote appelant courant (`Some(p)` pendant un sous-agent, `None` sinon).
+pub fn caller_pilot() -> Option<String> {
+    CALLER_PILOT.lock().ok().and_then(|g| g.clone())
+}
+
+/// Positionne le pilote appelant (interne : utilisé par le guard RAII).
+pub(crate) fn set_caller_pilot(pilot: Option<String>) {
+    if let Ok(mut g) = CALLER_PILOT.lock() {
+        *g = pilot;
+    }
+}
+
 /// `true` si le prompt « Passer à la phase suivante ? » a déjà été posé pour
 /// l'état courant du blackboard.
 pub fn next_prompted() -> bool {
@@ -251,6 +269,14 @@ mod tests {
         assert_eq!(pending_count(), 0);
         assert_eq!(blocked_count("T-1"), 0);
         assert!(config.read().session.is_none());
+    }
+
+    #[test]
+    fn caller_pilot_set_and_cleared() {
+        set_caller_pilot(Some("%lead%".to_string()));
+        assert_eq!(caller_pilot(), Some("%lead%".to_string()));
+        set_caller_pilot(None);
+        assert_eq!(caller_pilot(), None);
     }
 
     #[test]

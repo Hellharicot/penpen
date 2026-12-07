@@ -1,0 +1,6 @@
+name: read_tasks
+description: Lit le backlog des tâches atomiques (backlog.yaml) depuis le blackboard du harnais — entrées {id, title, description, oracle, status, depends_on, notes, history, review}.
+parameters:
+  type: object
+  properties: {}
+  required: []

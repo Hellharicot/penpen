@@ -14,12 +14,6 @@
 
 ## 3. Backlog de Tâches Atomiques
 
-### [ ] T-1 : [Titre impératif court]
-
-- **Objectif** : [Ce que cette tâche accomplit]
-- **Fichiers cibles** :
-  - `<chemin/fichier>` (création)
-- **Spécification technique** :
-  - [Signatures exactes, logique attendue, cas d'erreur]
-- **Oracle de validation** :
-  - `<commande non interactive>` (exit code 0)
+> Les tâches atomiques `T-x` vivent dans **`backlog.yaml`** (à côté de
+> `state.yaml`) — lire avec l'outil `read_tasks`. Ce fichier `plan.md`
+> conserve la vision globale de l'architecture, SANS les tâches.

@@ -1,4 +1,0 @@
-name: architect
-description: Conçoit l'architecture technique et le découpage en tâches atomiques (plan.md).
-version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."

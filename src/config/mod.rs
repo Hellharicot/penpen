@@ -52,6 +52,10 @@ pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 /// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
 pub const DEFAULT_MAX_ROUNDS: usize = 16;
+/// Log d'activité `activity.csv` activé par défaut (harnais DEV, C58).
+pub const DEFAULT_ACTIVITY_LOG: bool = true;
+/// Cap de lignes de `activity.csv` avant rotation (harnais DEV, C58).
+pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 
 fn default_oracle_timeout_secs() -> u64 {
     DEFAULT_ORACLE_TIMEOUT_SECS
@@ -63,6 +67,14 @@ fn default_max_tool_output_chars() -> usize {
 
 fn default_max_rounds() -> usize {
     DEFAULT_MAX_ROUNDS
+}
+
+fn default_activity_log() -> bool {
+    DEFAULT_ACTIVITY_LOG
+}
+
+fn default_activity_log_max_lines() -> usize {
+    DEFAULT_ACTIVITY_LOG_MAX_LINES
 }
 pub const TEMP_RAG_NAME: &str = "temp";
 pub const TEMP_SESSION_NAME: &str = "temp";
@@ -123,6 +135,7 @@ static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 pub struct HarnessUsage {
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cached_tokens: u64,
     pub cost_usd: f64,
 }
 
@@ -206,6 +219,12 @@ pub struct Config {
     /// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
     #[serde(default = "default_max_rounds")]
     pub max_rounds: usize,
+    /// Log d'activité `activity.csv` dans le blackboard (harnais DEV, C58).
+    #[serde(default = "default_activity_log")]
+    pub activity_log: bool,
+    /// Cap de lignes de `activity.csv` avant rotation `activity.csv.1` (C58).
+    #[serde(default = "default_activity_log_max_lines")]
+    pub activity_log_max_lines: usize,
 
     #[serde(skip)]
     pub info_flag: bool,
@@ -294,6 +313,8 @@ impl Default for Config {
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
             max_rounds: DEFAULT_MAX_ROUNDS,
+            activity_log: DEFAULT_ACTIVITY_LOG,
+            activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
 
             info_flag: false,
             agent_variables: None,
@@ -2083,16 +2104,15 @@ impl Config {
             if let Some(pilot) = &self.dev_pilot {
                 output.insert("dev_pilot", pilot.clone());
             }
-            let u = &self.harness_usage;
-            output.insert(
-                "harness_usage",
-                format!(
-                    "[DEV] {:.1}k/{:.1}k tok ~${:.3}",
-                    u.input_tokens as f64 / 1000.0,
-                    u.output_tokens as f64 / 1000.0,
-                    u.cost_usd
-                ),
-            );
+            // Point 2 : en DEV sans session, les variables consume_* du
+            // RIGHT_PROMPT sont alimentées depuis harness_usage (mêmes
+            // variables que la session), plus de variable `harness_usage`.
+            if self.session.is_none() {
+                let u = &self.harness_usage;
+                output.insert("consume_tokens", (u.input_tokens + u.output_tokens).to_string());
+                output.insert("consume_percent", "0".to_string());
+                output.insert("consume_cost", format!("{:.4}", u.cost_usd));
+            }
             output.insert("dev_branch", current_branch().unwrap_or_default());
         } else {
             output.insert("mode.chat", "true".to_string());
@@ -2223,6 +2243,21 @@ impl Config {
     /// Accumule l'usage tokens/coût du harnais DEV (compteur global RAM).
     pub fn record_harness_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
         self.harness_usage.add(input_tokens, output_tokens, cost_usd);
+    }
+
+    /// Variante avec tokens cachés : alimente aussi `cached_tokens` de
+    /// `harness_usage` (source unique de l'affichage post-tour pilote).
+    pub fn record_harness_usage_full(
+        &mut self,
+        input_tokens: u64,
+        cached_tokens: u64,
+        output_tokens: u64,
+        cost_usd: f64,
+    ) {
+        self.harness_usage.input_tokens += input_tokens;
+        self.harness_usage.cached_tokens += cached_tokens;
+        self.harness_usage.output_tokens += output_tokens;
+        self.harness_usage.cost_usd += cost_usd;
     }
 
     fn append_usage_ipc(
@@ -2878,6 +2913,19 @@ where
 mod tests {
     use super::*;
     use super::agent::AgentConfig;
+
+    #[test]
+    fn dev_mode_without_session_exposes_consume_vars_from_harness_usage() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.session = None;
+        config.harness_usage = HarnessUsage { input_tokens: 1200, output_tokens: 800, cached_tokens: 0, cost_usd: 0.0123 };
+        let vars = config.generate_prompt_context();
+        assert!(!vars.contains_key("harness_usage"), "plus de variable harness_usage");
+        assert_eq!(vars.get("consume_tokens").map(|s| s.as_str()), Some("2000"));
+        assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("0"));
+        assert_eq!(vars.get("consume_cost").map(|s| s.as_str()), Some("0.0123"));
+    }
 
     #[test]
     fn test_default_session_restored_by_use_role_obj_with_agent() {

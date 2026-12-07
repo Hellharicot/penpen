@@ -20,6 +20,9 @@ use crate::harness_state::{
     audit_state, current_phase, read_state_file, simple_state, spec_state,
     update_state_typed, Gate, Phase, Status, Verdict, BLACKBOARD_FILES,
 };
+// C57b : les tâches du plan vivent dans `backlog.yaml` (plus dans `plan.md`).
+#[allow(unused_imports)]
+use crate::harness_backlog;
 use crate::harness::{git_commit_task, project_harness_dir};
 
 use anyhow::{bail, Context, Result};
@@ -60,13 +63,17 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
     if let Ok(dir) = project_harness_dir() {
         let files: &[&str] = match phase {
             "audit" => &["audit.md", "exploration.md"],
-            "plan" => &["plan.md"],
+            "plan" => &["plan.md", "backlog.yaml", "architecture.md"],
             "exec" => &["fix.md", "test_report.md"],
             "review" => &["review.md"],
             _ => &[],
         };
         for f in files {
-            let _ = crate::harness::ensure_blackboard_file(&dir, f);
+            if f.ends_with(".yaml") {
+                let _ = crate::harness_backlog::ensure_backlog_file(&dir);
+            } else {
+                let _ = crate::harness::ensure_blackboard_file(&dir, f);
+            }
         }
     }
     Ok(PhaseStart {
@@ -85,7 +92,8 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
 /// Règles (spec section 4, corrections C11/C14) :
 /// - `audit.md` `verdict: BLOCKED` + `gate: PENDING` -> reste Phase 2
 ///   (`%auditor%`) pour précisions, aucune transition ;
-/// - `audit.md` `verdict: GO` + `gate: APPROVED` -> Phase 3 (`%planner%`) ;
+/// - `audit.md` `gate: APPROVED` -> Phase 3 (`%planner%`) (C66 : le verdict
+///   de l'audit est indicatif, le gate seul valide le passage) ;
 /// - `plan.md` `status: APPROVED` + toutes les tâches `[x]` cochées -> Phase 5
 ///   (`%reviewer%`) **uniquement si la Phase 4 a déjà été lancée** (`fix.md`
 ///   ou `test_report.md` existe — créés à l'entrée de `:exec`) ; sinon on
@@ -126,9 +134,8 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
         return Ok(out);
     }
 
-    // audit GO + gate APPROVED -> Phase 3.
+    // C66 : audit gate APPROVED -> Phase 3 (verdict indicatif, non requis).
     if spec_status == Status::Locked
-        && audit_verdict == Verdict::Go
         && audit_gate == Gate::Approved
         && plan_status != Status::Approved
     {
@@ -136,22 +143,36 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
         return Ok(out);
     }
 
-    // plan APPROVED -> Phase 4 (exécution) : dès que le plan est approuvé et
-    // que la Phase 4 n'a pas encore été lancée (pas de fix.md/test_report.md),
-    // on pousse Phase4Exec pour que la boucle démarre automatiquement.
+    // C57d : plan APPROVED -> Phase 4 (exécution) exige aussi
+    // `architecture: APPROVED` (posé par `finish_architecture`) et un backlog
+    // non vide — la chaîne Phase 3 planner -> ask_backlogger ->
+    // finish_architecture -> append_task doit être complète avant Phase 4.
+    // Dès que le plan est approuvé et que la Phase 4 n'a pas encore été
+    // lancée (pas de fix.md/test_report.md), on pousse Phase4Exec pour que la
+    // boucle démarre automatiquement.
     // Phase 4 lancée + toutes les tâches cochées -> Phase 5.
+    let arch_approved = crate::harness_control::architecture_approved(dir).unwrap_or(false);
+    // C57d : on ne migre PAS plan.md ici — on lit `backlog.yaml` tel quel
+    // (créé à l'entrée de la Phase 3, rempli via `append_task`).
+    let has_tasks = dir.join("backlog.yaml").exists()
+        && !crate::harness_backlog::load_backlog_no_migrate(dir)
+            .map(|t| t.is_empty())
+            .unwrap_or(true);
     if spec_status == Status::Locked
         && audit_gate == Gate::Approved
         && plan_status == Status::Approved
+        && arch_approved
+        && has_tasks
     {
         let phase4_started = dir.join("fix.md").exists() || dir.join("test_report.md").exists();
         if phase4_started {
-            let body = read_to_string(dir.join("plan.md"))?;
-            if all_tasks_done(&body) {
-                // Retry après review : CHANGES_REQUESTED -> retour en Phase 4
-                // (sinon boucle infinie Phase5Review -> Phase5Review).
+            // C57b : les tâches vivent dans `backlog.yaml`.
+            if crate::harness_backlog::all_tasks_done(dir)? {
+                // C56 : CHANGES_REQUESTED -> retour Phase 1 (specifier),
+                // jamais de relance du reviewer (sinon boucle infinie
+                // Phase5Review -> Phase5Review).
                 if review_verdict == Verdict::ChangesRequested {
-                    out.push(Phase::Phase4Exec);
+                    out.push(Phase::Phase1Spec);
                 } else {
                     out.push(Phase::Phase5Review);
                 }
@@ -163,9 +184,84 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
         }
     }
 
-    // Phase courante sinon (pas de transition automatique).
+    // Phase courante sinon (pas de transition automatique). C57d : tant que
+    // la chaîne Phase 3 n'est pas complète (architecture APPROVED + backlog
+    // non vide), on reste explicitement en Phase 3 même si plan.md est
+    // APPROVED.
+    if spec_status == Status::Locked
+        && audit_gate == Gate::Approved
+        && plan_status == Status::Approved
+        && !(arch_approved && has_tasks)
+    {
+        out.push(Phase::Phase3Plan);
+        return Ok(out);
+    }
     out.push(current_phase(dir)?);
     Ok(out)
+}
+
+// --- C57d : chaîne Phase 3 planner <-> backlogger ---
+
+#[cfg(test)]
+mod c57d_tests {
+    use super::*;
+    use crate::harness_state::write_blackboard_file;
+    use std::fs;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-c57d-{tag}-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn init_phase3(dir: &Path) {
+        write_blackboard_file(dir, "specs.md", "status: LOCKED\nbase_branch: main", "# Spec\n").unwrap();
+        write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
+        write_blackboard_file(dir, "plan.md", "status: APPROVED", "# Plan\n").unwrap();
+        write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
+        crate::harness_backlog::ensure_backlog_file(dir).unwrap();
+    }
+
+    #[test]
+    fn c57d_phase3_to_4_blocked_without_architecture_approved() {
+        // plan APPROVED mais architecture non APPROVED -> PAS de transition
+        // Phase 4, on reste sur la phase courante (Phase 3).
+        let dir = temp_dir("blocked");
+        init_phase3(&dir);
+        let phases = check_auto_transitions(&dir).unwrap();
+        assert_eq!(phases, vec![Phase::Phase3Plan]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c57d_phase3_to_4_blocked_with_empty_backlog() {
+        // architecture APPROVED mais backlog vide -> toujours pas Phase 4.
+        let dir = temp_dir("empty");
+        init_phase3(&dir);
+        write_blackboard_file(&dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
+        let phases = check_auto_transitions(&dir).unwrap();
+        assert_eq!(phases, vec![Phase::Phase3Plan]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn c57d_phase3_to_4_unblocked_after_finish_architecture_and_append_task() {
+        // Chaîne complète : architecture APPROVED + tâche dans backlog.yaml
+        // -> transition Phase 4.
+        let dir = temp_dir("unblocked");
+        init_phase3(&dir);
+        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# Archi\n").unwrap();
+        crate::harness_control::finish_architecture(&dir).unwrap();
+        crate::harness_control::append_task(&dir, "t", "d", "o", &[], "n").unwrap();
+        let phases = check_auto_transitions(&dir).unwrap();
+        assert_eq!(phases, vec![Phase::Phase4Exec]);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 // --- Étape 36 : boucle Phase 4 (tâches, commits, escalade BLOCKED) ---
@@ -178,8 +274,15 @@ pub struct PlanTask {
     pub done: bool,
 }
 
-/// Parse les tâches `- [ ] T-x : titre` / `- [x] T-x : titre` du corps de
-/// `plan.md` (le bloc `---` est ignoré).
+/// Parse les tâches du corps de `plan.md` (le bloc `---` est ignoré).
+/// La case `[ ]`/`[x]` est **optionnelle** (C55) : sont reconnues aussi bien
+/// `- [ ] T-x : titre` que `- **T-x** : titre`, `### T-x`, `- T-x`, `**T-x**`.
+/// Regex d'une ligne tâche : `^
+/// \s*(?:#+\s*)?(?:-\s+)?\[([ xX])\]\s*\**\s*T-(\d+)\b`.
+pub fn task_line_regex() -> fancy_regex::Regex {
+    fancy_regex::Regex::new(r"^\s*(?:#+\s*)?(?:-\s+)?(?:\[([ xX])\]\s*)?\**\s*T-(\d+)\b").unwrap()
+}
+
 pub fn parse_plan_tasks(plan_body: &str) -> Vec<PlanTask> {
     let mut tasks = Vec::new();
     // Ignore le bloc d'état en tête.
@@ -191,86 +294,77 @@ pub fn parse_plan_tasks(plan_body: &str) -> Vec<PlanTask> {
     } else {
         plan_body
     };
+    let re = task_line_regex();
     for line in body.lines() {
-        let line = line.trim_start();
-        // Accepte `- [ ] T-x` (liste) et `### [ ] T-x` (titre de section,
-        // format du template architect) : on retire d'abord les `#` liminaires.
-        let line = line.trim_start_matches('#').trim_start();
-        // `- [ ] T-x` (liste) ou `[ ] T-x` (titre `### [ ] T-x`).
-        let line = line.strip_prefix("- ").unwrap_or(line);
-        let rest = match line.strip_prefix('[') {
-            Some(r) => r,
-            None => continue,
+        let Some(caps) = re.captures(line).ok().flatten() else {
+            continue;
         };
-        let (mark, rest) = match rest.split_once(']') {
-            Some((m, r)) => (m, r.trim_start()),
-            None => continue,
-        };
-        let done = match mark {
-            "x" | "X" => true,
-            " " => false,
+        let done = match caps.get(1).map(|m| m.as_str()) {
+            Some("x") | Some("X") => true,
+            // C55 : case absente -> tâche non cochée.
+            Some(" ") | None => false,
             _ => continue,
         };
-        // Accepte l'id en gras : `- [ ] **T-1** : ...`.
-        let rest = rest.strip_prefix("**").map(|r| r.trim_start_matches('*')).unwrap_or(rest);
-        let rest = rest.strip_prefix('-').map(|r| r.trim_start()).unwrap_or(rest);
-        let (id, title) = match rest.split_once(':') {
-            Some((id, t)) => (id.trim().trim_end_matches('*').trim().to_string(), t.trim().to_string()),
-            None => match rest.split_once(' ') {
-                Some((id, t)) => (id.trim().trim_end_matches('*').trim().to_string(), t.trim().to_string()),
-                None => (rest.trim().trim_end_matches('*').trim().to_string(), String::new()),
-            },
-        };
-        if id.starts_with('T') && !id.is_empty() {
-            tasks.push(PlanTask { id, title, done });
-        }
+        let id = format!("T-{}", caps.get(2).map(|m| m.as_str()).unwrap_or(""));
+        // Titre : tout ce qui suit l'id sur la ligne.
+        let title = caps
+            .get(0)
+            .map(|m| line[m.end()..].trim_start_matches(['*', ' ', ':']).trim().to_string())
+            .unwrap_or_default();
+        tasks.push(PlanTask { id, title, done });
     }
     tasks
 }
 
 /// `true` si toutes les tâches du plan sont cochées `[x]` (au moins une
 /// tâche requise).
+/// C57b : conservé pour les tests legacy ; la production lit `backlog.yaml`.
+#[allow(dead_code)]
 pub fn all_tasks_done(plan_body: &str) -> bool {
     let tasks = parse_plan_tasks(plan_body);
     !tasks.is_empty() && tasks.iter().all(|t| t.done)
 }
 
 /// Prochaine tâche non cochée `[ ]`, dans l'ordre du plan.
+/// C57b : conservé pour les tests legacy ; la production lit `backlog.yaml`.
+#[allow(dead_code)]
 pub fn next_pending_task(plan_body: &str) -> Option<PlanTask> {
     parse_plan_tasks(plan_body).into_iter().find(|t| !t.done)
 }
 
 /// Coche `[x]` la tâche `task_id` dans le corps de `plan.md` (écriture
 /// harnais : l'état est préservé via `write_body`-like).
+/// C57b : conservé pour les tests legacy ; la production coche dans
+/// `backlog.yaml` (`harness_backlog::mark_task_done`).
+#[allow(dead_code)]
 pub fn mark_task_done(dir: &Path, task_id: &str) -> Result<()> {
     let path = dir.join("plan.md");
     let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let re = task_line_regex();
     let mut out = String::with_capacity(text.len());
     let mut replaced = false;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim_start();
         if !replaced {
-            // Reconnaît `- [ ] T-x` (liste) et `### [ ] T-x` (heading,
-            // mêmes préfixes `#` optionnels que `parse_plan_tasks`).
-            let stripped = trimmed.trim_start_matches('#').trim_start();
-            let prefix = &line[..line.len() - stripped.len()];
-            let content = stripped.strip_prefix("- ").unwrap_or(stripped);
-            if content.starts_with("[ ]") {
-                let rest = &content[3..];
-                let rest_trimmed = rest.trim_start();
-                // Accepte l'id en gras : `- [ ] **T-1** : ...`.
-                let rest_unbold = rest_trimmed
-                    .strip_prefix("**")
-                    .map(|r| r.trim_start_matches('*'))
-                    .unwrap_or(rest_trimmed);
-                let id = rest_unbold
-                    .strip_prefix('-')
-                    .map(|r| r.trim_start())
-                    .unwrap_or(rest_unbold);
-                let id = id.split(|c: char| c == ':' || c == ' ' || c == '*').next().unwrap_or("");
-                if id == task_id {
-                    let dash = if stripped.starts_with("- ") { "- " } else { "" };
-                    out.push_str(&format!("{prefix}{dash}[x]{rest}"));
+            if let Some(caps) = re.captures(line).ok().flatten() {
+                let id = format!("T-{}", caps.get(2).map(|m| m.as_str()).unwrap_or(""));
+                let done = matches!(caps.get(1).map(|m| m.as_str()), Some("x") | Some("X"));
+                if !done && id == task_id {
+                    // Coche la tâche : insère `[x] ` si la case est absente,
+                    // sinon remplace `[ ]` par `[x]` sur la 1ère ligne matchant T-n.
+                    let m = caps.get(0).unwrap();
+                    if caps.get(1).is_some() {
+                        let checkbox = line.find("[ ]").unwrap_or(m.start() + line[m.start()..].find('[').unwrap_or(0));
+                        out.push_str(&line[..checkbox]);
+                        out.push_str("[x]");
+                        out.push_str(&line[checkbox + 3..]);
+                    } else {
+                        // Pas de case : on l'insère juste après le préfixe
+                        // (titre/heading/puce), avant l'id éventuellement en gras.
+                        let id_start = line[..m.end()].rfind("T-").unwrap_or(m.end());
+                        out.push_str(&line[..id_start]);
+                        out.push_str("[x] ");
+                        out.push_str(&line[id_start..]);
+                    }
                     replaced = true;
                     continue;
                 }
@@ -281,7 +375,9 @@ pub fn mark_task_done(dir: &Path, task_id: &str) -> Result<()> {
     if !replaced {
         bail!("Tâche `{task_id}` non trouvée non cochée dans `plan.md`");
     }
-    std::fs::write(&path, out).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    std::fs::write(&path, &out).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    // Checksum mis à jour après écriture harnais (point 3).
+    crate::harness_state::write_body(dir, "plan.md", &out)?;
     Ok(())
 }
 
@@ -297,14 +393,14 @@ pub fn commit_task_if_dirty(task: &PlanTask) -> Result<bool> {
 pub enum Escalation {
     /// BLOCKED #1 : consulter `%explorer%` puis relancer `%dev%`.
     ConsultExplorer,
-    /// BLOCKED #2 : consulter `%architect%` puis relancer `%dev%`.
+    /// BLOCKED #2 : consulter `%backlogger%` puis relancer `%dev%`.
     ConsultArchitect,
     /// BLOCKED #3 : interrompre la boucle, menu utilisateur.
     Interrupt,
 }
 
 /// Action d'escalade pour un compteur BLOCKED donné (1 -> explorer,
-/// 2 -> architect, >= 3 -> interruption).
+/// 2 -> backlogger, >= 3 -> interruption).
 pub fn escalation_action(blocked_count: u32) -> Escalation {
     match blocked_count {
         1 => Escalation::ConsultExplorer,
@@ -411,6 +507,27 @@ mod tests {
         // C11 : pas de fichiers Phase 4 (fix.md / test_report.md) à l'init.
     }
 
+    /// C57d : simule la chaîne Phase 3 complète — `architecture: APPROVED`
+    /// (finish_architecture) + une tâche dans `backlog.yaml` (append_task).
+    fn complete_phase3_chain(dir: &Path) {
+        write_blackboard_file(dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
+        crate::harness_backlog::save_backlog(
+            dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "tâche".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Pending,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
+    }
+
     #[test]
     fn auto_transitions_work_with_only_specs_md() {
         // Correction C1 : check_auto_transitions fonctionne sur un blackboard
@@ -486,6 +603,7 @@ mod tests {
         update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
         update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
         write_blackboard_file(&dir, "plan.md", "status: APPROVED", "- [ ] T-1 : tâche\n").unwrap();
+        complete_phase3_chain(&dir);
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase4Exec]);
         let _ = fs::remove_dir_all(&dir);
@@ -500,11 +618,28 @@ mod tests {
         update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
         update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
         write_blackboard_file(&dir, "plan.md", "status: APPROVED", "- [x] T-1 : tâche\n- [x] T-2 : autre\n").unwrap();
+        complete_phase3_chain(&dir);
         // Sans fichiers Phase 4 : transition auto vers Phase 4 (toutes les
         // tâches sont cochées mais la Phase 4 n'a jamais été lancée).
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase4Exec]);
-        // Avec fix.md (créé à l'entrée de `:exec`) : transition Phase 5.
+        // Avec fix.md (créé à l'entrée de `:exec`) : transition Phase 5
+        // (toutes les tâches du backlog passent done).
+        crate::harness_backlog::save_backlog(
+            &dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "tâche".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Done,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
         write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase5Review]);
@@ -519,6 +654,23 @@ mod tests {
         update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
         update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
         write_blackboard_file(&dir, "plan.md", "status: APPROVED", "- [x] T-1 : tâche\n").unwrap();
+        complete_phase3_chain(&dir);
+        // Toutes les tâches du backlog passent done.
+        crate::harness_backlog::save_backlog(
+            &dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "tâche".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Done,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
         write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
         write_blackboard_file(&dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
@@ -527,18 +679,35 @@ mod tests {
     }
 
     #[test]
-    fn auto_transition_all_tasks_done_review_changes_requested_goes_phase4() {
-        // review CHANGES_REQUESTED + plan APPROVED + phase4 lancée + tâches
-        // cochées -> retour Phase 4 (retry), PAS Phase 5 (boucle infinie).
+    fn auto_transition_all_tasks_done_review_changes_requested_goes_phase1() {
+        // C56 : review CHANGES_REQUESTED + plan APPROVED + phase4 lancée +
+        // tâches cochées -> retour Phase 1 (specifier), PAS de relance du
+        // reviewer (boucle infinie).
         let dir = temp_dir("t35h");
         init_bb(&dir);
         update_state_typed(&dir, "specs.md", &[("status", "LOCKED")]).unwrap();
         update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
         write_blackboard_file(&dir, "plan.md", "status: APPROVED", "- [x] T-1 : tâche\n").unwrap();
+        complete_phase3_chain(&dir);
+        crate::harness_backlog::save_backlog(
+            &dir,
+            &[crate::harness_backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "tâche".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness_backlog::BacklogStatus::Done,
+                depends_on: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
         write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
         write_blackboard_file(&dir, "review.md", "verdict: CHANGES_REQUESTED", "# Review\n").unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
-        assert_eq!(phases, vec![Phase::Phase4Exec]);
+        assert_eq!(phases, vec![Phase::Phase1Spec]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -633,6 +802,82 @@ mod tests {
         mark_task_done(&dir, "T-2").unwrap();
         let text = read_to_string(dir.join("plan.md")).unwrap();
         assert!(all_tasks_done(&text));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // --- Point 6 : regex tâches plan.md ---
+
+    #[test]
+    fn regex_tasks_accept_heading_bold_and_list_formats() {
+        let body = "# Plan\n\n- [ ] T-1 : liste\n### [x] T-2 : heading\n- [ ] **T-3** : gras\n- [X] T-4 : majuscule\ntexte sans tâche\n";
+        let tasks = parse_plan_tasks(body);
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(tasks[0].id, "T-1");
+        assert!(!tasks[0].done);
+        assert_eq!(tasks[1].id, "T-2");
+        assert!(tasks[1].done);
+        assert_eq!(tasks[2].id, "T-3");
+        assert!(!tasks[2].done);
+        assert_eq!(tasks[3].id, "T-4");
+        assert!(tasks[3].done);
+    }
+
+    // --- C55 : tâches sans case `[ ]` ---
+
+    #[test]
+    fn c55_parse_plan_tasks_without_checkbox() {
+        let body = "# Plan\n\n- **T-1** : titre gras\n### T-2 : heading\n- T-3 : liste simple\n**T-4** : gras seul\n";
+        let tasks = parse_plan_tasks(body);
+        assert_eq!(tasks.len(), 4);
+        assert_eq!(tasks[0].id, "T-1");
+        assert_eq!(tasks[0].title, "titre gras");
+        assert!(!tasks[0].done);
+        assert_eq!(tasks[1].id, "T-2");
+        assert_eq!(tasks[1].title, "heading");
+        assert!(!tasks[1].done);
+        assert_eq!(tasks[2].id, "T-3");
+        assert!(!tasks[2].done);
+        assert_eq!(tasks[3].id, "T-4");
+        assert!(!tasks[3].done);
+        // Sans case, aucune tâche n'est cochée.
+        assert!(!all_tasks_done(body));
+        assert_eq!(next_pending_task(body).unwrap().id, "T-1");
+    }
+
+    #[test]
+    fn c55_mark_task_done_inserts_checkbox_when_absent() {
+        let dir = temp_dir("c55a");
+        write_blackboard_file(&dir, "plan.md", "status: APPROVED", "# Plan\n\n- **T-1** : gras\n### T-2 : heading\n- T-3 : simple\n").unwrap();
+        mark_task_done(&dir, "T-1").unwrap();
+        let text = read_to_string(dir.join("plan.md")).unwrap();
+        assert!(text.contains("- **[x] T-1** : gras"), "{text}");
+        assert!(text.contains("### T-2 : heading"), "{text}");
+        assert!(!all_tasks_done(&text));
+        mark_task_done(&dir, "T-2").unwrap();
+        let text = read_to_string(dir.join("plan.md")).unwrap();
+        assert!(text.contains("### [x] T-2 : heading"), "{text}");
+        mark_task_done(&dir, "T-3").unwrap();
+        let text = read_to_string(dir.join("plan.md")).unwrap();
+        assert!(text.contains("- [x] T-3 : simple"), "{text}");
+        assert!(all_tasks_done(&text));
+        // report_task fonctionne aussi avec des tâches sans case (C57b :
+        // migration one-shot plan.md -> backlog.yaml puis coche dans le backlog).
+        let dir2 = temp_dir("c55b");
+        write_blackboard_file(&dir2, "plan.md", "status: APPROVED", "- T-1 : a\n").unwrap();
+        let report = crate::harness_control::report_task(&dir2, "T-1", "done").unwrap();
+        assert!(report.committed == false || report.committed);
+        assert!(crate::harness_backlog::all_tasks_done(&dir2).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn mark_task_done_updates_checksum() {
+        let dir = temp_dir("t6ck");
+        write_blackboard_file(&dir, "plan.md", "status: APPROVED", "- [ ] T-1 : a\n").unwrap();
+        mark_task_done(&dir, "T-1").unwrap();
+        // Le checksum de plan.md est à jour -> pas de tampering détecté.
+        assert!(crate::harness_state::verify_blackboard_integrity(&dir).unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

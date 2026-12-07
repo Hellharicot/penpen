@@ -1,0 +1,9 @@
+name: read_activity
+description: Lit les N dernières lignes du log d'activité `activity.csv` du blackboard (colonnes timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd). Cap 200 lignes. Réservé à %lead% et %reviewer%.
+parameters:
+  type: object
+  properties:
+    lines:
+      type: integer
+      description: Nombre de dernières lignes à lire (défaut 50, cap 200).
+  required: []
