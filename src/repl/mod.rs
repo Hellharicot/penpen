@@ -1190,6 +1190,15 @@ mod tests {
         // :save session requiert une session active en CHAT, refusé en DEV
         assert!(!find(":save session").is_valid(dev));
         assert!(find(":save session").is_valid(StateFlags::SESSION));
+        // Raccourcis :w / :wq — même AssertState que ":save session"
+        for name in [":w", ":wq"] {
+            assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
+            assert!(find(name).is_valid(StateFlags::SESSION), "{name} doit être dispo avec session");
+            assert!(
+                find(name).is_valid(StateFlags::SESSION_EMPTY),
+                "{name} doit être dispo avec session empty"
+            );
+        }
         // Commandes conservées en mode DEV
         for name in [
             ":help",
@@ -1207,6 +1216,49 @@ mod tests {
         ] {
             assert!(find(name).is_valid(dev), "{name} doit rester dispo en DEV");
             assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+        }
+    }
+
+    #[test]
+    fn test_w_wq_parse_command() {
+        // :w / :wq sont capturés tels quels par parse_command (regex COMMAND_RE)
+        assert_eq!(parse_command(":w"), Some((":w", None)));
+        assert_eq!(parse_command("  :wq "), Some((":wq", None)));
+        // args capturés puis ignorés par les arms (comportement identique à ":q")
+        assert_eq!(parse_command(":w foo"), Some((":w", Some("foo"))));
+        assert_eq!(parse_command(":wq foo"), Some((":wq", Some("foo"))));
+    }
+
+    #[test]
+    fn test_w_wq_registered_in_repl_commands() {
+        // Présence dans REPL_COMMANDS => visibles dans :help et dans la complétion
+        // (completer.rs itère REPL_COMMANDS)
+        for name in [":w", ":wq"] {
+            assert!(
+                REPL_COMMANDS.iter().any(|c| c.name == name),
+                "{name} doit être enregistré dans REPL_COMMANDS"
+            );
+        }
+        // Le filtrage AssertState de :w / :wq est strictement identique à ":save session"
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        for flags in [
+            StateFlags::empty(),
+            StateFlags::SESSION,
+            StateFlags::SESSION_EMPTY,
+            StateFlags::SESSION | StateFlags::SESSION_EMPTY,
+            StateFlags::DEV,
+            StateFlags::DEV | StateFlags::SESSION,
+        ] {
+            assert_eq!(
+                find(":w").is_valid(flags),
+                find(":save session").is_valid(flags),
+                ":w doit avoir le même AssertState que :save session (flags={flags:?})"
+            );
+            assert_eq!(
+                find(":wq").is_valid(flags),
+                find(":save session").is_valid(flags),
+                ":wq doit avoir le même AssertState que :save session (flags={flags:?})"
+            );
         }
     }
 
