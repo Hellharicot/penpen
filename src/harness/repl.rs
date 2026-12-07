@@ -20,7 +20,9 @@ use crate::harness::close::{
     apply_close_action, blackboard_root_is_empty, close_action_label, current_review_verdict,
     verdict_options, CloseAction, CloseOutcome,
 };
-use crate::harness::delegate::{eval_delegate_tool, run_subagent_session_with_abort};
+use crate::harness::delegate::{eval_delegate_tool, run_subagent_session_inner};
+use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
+use crate::client::{Message, MessageContent, MessageRole};
 use crate::harness::state::{Phase, Verdict};
 use std::path::Path;
 use crate::harness::phases::{
@@ -90,7 +92,7 @@ pub async fn start_pilot_session(
             let _ = crate::harness::state::save_state(&dir, &state);
         }
     }
-    run_pilot_message(config, abort_signal, pilot, kickoff).await
+    run_pilot_message(config, abort_signal, pilot, kickoff, true).await
 }
 
 /// Envoie un message libre au pilote de la phase courante (étape 31) et
@@ -105,7 +107,7 @@ pub async fn route_and_run_free_message(
         "{}",
         dimmed_text(&format!(">> [DEV] message routé vers {pilot}"))
     );
-    run_pilot_message(config, abort_signal, &pilot, &message).await
+    run_pilot_message(config, abort_signal, &pilot, &message, false).await
 }
 
 /// Session RAM du pilote : résolution de l'agent embarqué, boucle LLM avec
@@ -116,6 +118,7 @@ async fn run_pilot_message(
     abort_signal: AbortSignal,
     pilot: &str,
     message: &str,
+    is_kickoff: bool,
 ) -> Result<()> {
     // Étape 43 : le pilote démarre en parallèle du rôle courant éventuel
     // (ex. `default` via prelude) — état role+agent simultané interdit en DEV :
@@ -136,16 +139,92 @@ async fn run_pilot_message(
     set_execution_in_progress(true);
     // C58 : pilot_start. C63 : détail uniforme "début pilote %x%".
     crate::harness::activity::log_event(config, role, "pilot_start", "", &format!("début pilote {pilot}"), "", 0, 0, 0, 0.0);
+    // Étape 4 : session persistante par phase. Au premier tour, on tente de
+    // recharger la session disque (reprise après fermeture de PenPen) ; à
+    // défaut, on crée une session neuve (jamais écrite dans `sessions/`,
+    // `save_session` forcé à false — Q12) avec le system prompt du rôle.
+    let phase_name = match pilot {
+        "%specifier%" => "specs",
+        "%auditor%" => "audit",
+        "%planner%" => "plan",
+        "%lead%" => "exec",
+        "%reviewer%" => "review",
+        _ => "",
+    };
+    let harness_dir = project_harness_dir().ok();
+    let is_new_session = config.read().pilot_session.is_none();
+    if is_new_session {
+        let loaded = harness_dir
+            .as_ref()
+            .filter(|_| !phase_name.is_empty())
+            .and_then(|dir| load_pilot_session(dir, phase_name));
+        let mut session = loaded.unwrap_or_default();
+        session.set_save_session(Some(false));
+        if session.messages_mut().is_empty() {
+            let system_prompt = crate::harness::delegate::build_subagent_system_prompt(role)?;
+            session.push_message(Message::new(
+                MessageRole::System,
+                MessageContent::Text(system_prompt),
+            ));
+        }
+        config.write().pilot_session = Some(session);
+    }
+    // Le kickoff n'est injecté que si la session est neuve (pas de reprise
+    // après fermeture de PenPen : le contexte est déjà dans la session).
+    let inject_message = !is_kickoff || is_new_session;
     // CTRL+C : interruption de l'agent courant sans quitter — on annule la
     // requête en cours, on rend la main au pilote de phase.
-    let result = tokio::select! {
-        biased;
-        _ = tokio::signal::ctrl_c() => {
-            abort_signal.set_ctrlc();
-            println!("⏸ interrompu — retour au pilote");
-            Err(anyhow::anyhow!("interrompu (CTRL+C)"))
+    let result = {
+        let user_msg = Message::new(
+            MessageRole::User,
+            MessageContent::Text(message.to_string()),
+        );
+        let result = tokio::select! {
+            biased;
+            _ = tokio::signal::ctrl_c() => {
+                abort_signal.set_ctrlc();
+                println!("⏸ interrompu — retour au pilote");
+                Err(anyhow::anyhow!("interrompu (CTRL+C)"))
+            }
+            ret = async {
+                let mut session = config.write().pilot_session.take().unwrap_or_default();
+                if inject_message {
+                    session.push_message(user_msg);
+                }
+                let max_rounds = config.read().max_rounds;
+                let ret = run_subagent_session_inner(
+                    config,
+                    role,
+                    session.messages_mut(),
+                    max_rounds,
+                    Some(abort_signal.clone()),
+                )
+                .await;
+                config.write().pilot_session = Some(session);
+                ret
+            } => ret,
+        };
+        // Pousse la réponse assistant finale dans la session persistante.
+        if let Ok((text, _, _, _, _)) = &result {
+            if !text.is_empty() {
+                if let Some(session) = config.write().pilot_session.as_mut() {
+                    session.push_message(Message::new(
+                        MessageRole::Assistant,
+                        MessageContent::Text(text.clone()),
+                    ));
+                }
+            }
         }
-        ret = run_subagent_session_with_abort(config, role, message, config.read().max_rounds, Some(abort_signal.clone())) => ret,
+        // Persiste la session de phase (best-effort).
+        if let (Some(dir), Some(session)) = (
+            harness_dir.as_ref(),
+            config.read().pilot_session.as_ref(),
+        ) {
+            if !phase_name.is_empty() {
+                let _ = save_pilot_session(dir, phase_name, session);
+            }
+        }
+        result
     };
     set_execution_in_progress(false);
     // C58 : pilot_end (même en cas d'erreur, best-effort). C63 : détail
@@ -156,7 +235,7 @@ async fn run_pilot_message(
     } else {
         crate::harness::activity::log_event(config, role, "pilot_end", "", &format!("fin pilote {pilot}"), "", 0, 0, 0, 0.0);
     }
-    let (text, in_tok, cached_tok, out_tok) = result?;
+    let (text, in_tok, cached_tok, out_tok, _new_messages) = result?;
     // C67 : resynchronise `dev_pilot` avec la phase courante déduite du
     // blackboard (ex. `:exec` pousse Phase 4 -> le prompt redevient
     // `[DEV/%lead%]` même si la session lancée était celle du `%planner%`).

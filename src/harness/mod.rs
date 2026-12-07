@@ -19,6 +19,7 @@ pub mod delegate;
 pub mod integration;
 pub mod oracle;
 pub mod phases;
+pub mod pilot_session;
 pub mod repl;
 pub mod routing;
 pub mod specs;
@@ -680,6 +681,17 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     if !specs.exists() {
         bail!("Blackboard non initialisé (`{}` manquant). Entrez d'abord en mode DEV.", specs.display());
     }
+    // Étape 5 : avant de changer de phase, on détruit la session persistante
+    // de l'ancienne phase (fichier `<phase>.yaml` + `pilot_session = None`),
+    // pour qu'un retour ultérieur sur cette phase démarre une session neuve.
+    if let Ok(old_phase) = crate::harness::state::current_phase(&dir) {
+        if let Some(name) = crate::harness::pilot_session::phase_session_name(old_phase) {
+            let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
+            // Étape 9 : on détruit aussi les sessions persistantes des
+            // sous-agents de l'ancienne phase (sous-répertoire `<phase>/`).
+            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
+        }
+    }
     // Correction C1 : création du fichier de la phase à son entrée.
     let phase_files: &[&str] = match phase {
         "specs" => &[],
@@ -1143,6 +1155,38 @@ mod tests {
             _ => unreachable!(),
         }
         Ok(())
+    }
+
+    #[test]
+    fn apply_phase_command_deletes_subagent_sessions_of_old_phase() {
+        // Étape 9 : apply_phase_command supprime le sous-répertoire
+        // `pilot_sessions/<old_phase>/` des sessions de sous-agents.
+        let root = env::temp_dir().join(format!("penpen-phase-subagent-{}-{}", std::process::id(), timestamp()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("bb");
+        init_blackboard(&dir, "main").unwrap();
+        let session = crate::config::session::Session::default();
+        crate::harness::pilot_session::save_subagent_session(&dir, "specs", "explorer", &session).unwrap();
+        crate::harness::pilot_session::save_subagent_session(&dir, "specs", "dev", &session).unwrap();
+        let subdir = dir.join("pilot_sessions").join("specs");
+        assert!(subdir.is_dir());
+
+        // Transition de phase réelle via apply_phase_command (cwd placé dans
+        // le projet pour que project_harness_dir() pointe sur `dir`).
+        let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
+        std::env::set_var("PENPEN_HARNESS_DIR", &root);
+        let cwd = env::current_dir().unwrap();
+        env::set_current_dir(&dir).unwrap();
+        let result = apply_phase_command("audit");
+        env::set_current_dir(cwd).unwrap();
+        match prev {
+            Some(v) => std::env::set_var("PENPEN_HARNESS_DIR", v),
+            None => std::env::remove_var("PENPEN_HARNESS_DIR"),
+        }
+        result.unwrap();
+        assert!(!subdir.exists(), "sous-répertoire <phase>/ supprimé au changement de phase");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
