@@ -2329,7 +2329,7 @@ impl Config {
 
         if self.highlight {
             output.insert("color.reset", "\u{1b}[0m".to_string());
-            output.insert("color.black", "\u{1b}[30m".to_string());
+            output.insert("color.black", "\u{1b}[38;2;26;27;38m".to_string());
             output.insert("color.dark_gray", "\u{1b}[90m".to_string());
             output.insert("color.red", "\u{1b}[31m".to_string());
             output.insert("color.light_red", "\u{1b}[91m".to_string());
@@ -2347,6 +2347,25 @@ impl Config {
             output.insert("color.light_cyan", "\u{1b}[96m".to_string());
             output.insert("color.white", "\u{1b}[37m".to_string());
             output.insert("color.light_gray", "\u{1b}[97m".to_string());
+            output.insert("background-color.reset", "\u{1b}[49m".to_string());
+            output.insert("background-color.black", "\u{1b}[48;2;26;27;38m".to_string());
+            output.insert("background-color.dark_gray", "\u{1b}[100m".to_string());
+            output.insert("background-color.red", "\u{1b}[41m".to_string());
+            output.insert("background-color.light_red", "\u{1b}[101m".to_string());
+            output.insert("background-color.green", "\u{1b}[42m".to_string());
+            output.insert("background-color.light_green", "\u{1b}[102m".to_string());
+            output.insert("background-color.yellow", "\u{1b}[43m".to_string());
+            output.insert("background-color.light_yellow", "\u{1b}[103m".to_string());
+            output.insert("background-color.blue", "\u{1b}[44m".to_string());
+            output.insert("background-color.light_blue", "\u{1b}[104m".to_string());
+            output.insert("background-color.purple", "\u{1b}[45m".to_string());
+            output.insert("background-color.light_purple", "\u{1b}[105m".to_string());
+            output.insert("background-color.magenta", "\u{1b}[45m".to_string());
+            output.insert("background-color.light_magenta", "\u{1b}[105m".to_string());
+            output.insert("background-color.cyan", "\u{1b}[46m".to_string());
+            output.insert("background-color.light_cyan", "\u{1b}[106m".to_string());
+            output.insert("background-color.white", "\u{1b}[47m".to_string());
+            output.insert("background-color.light_gray", "\u{1b}[107m".to_string());
         }
 
         output
@@ -3065,6 +3084,32 @@ mod tests {
     use super::agent::AgentConfig;
 
     #[test]
+    fn highlight_exposes_background_color_vars() {
+        let mut config = Config::default();
+        config.highlight = true;
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("background-color.red").map(|s| s.as_str()), Some("\u{1b}[41m"));
+        assert_eq!(vars.get("background-color.reset").map(|s| s.as_str()), Some("\u{1b}[49m"));
+
+        config.highlight = false;
+        let vars = config.generate_prompt_context();
+        assert!(!vars.contains_key("background-color.red"));
+        assert!(!vars.contains_key("background-color.reset"));
+    }
+
+    #[test]
+    fn background_color_combines_with_foreground_color_in_render_prompt() {
+        let mut config = Config::default();
+        config.highlight = true;
+        let vars = config.generate_prompt_context();
+        let rendered = crate::utils::render_prompt(
+            "{color.green}{background-color.red}X{background-color.reset}{color.reset}",
+            &vars,
+        );
+        assert_eq!(rendered, "\u{1b}[32m\u{1b}[41mX\u{1b}[49m\u{1b}[0m");
+    }
+
+    #[test]
     fn dev_mode_without_session_exposes_consume_vars_from_harness_usage() {
         let mut config = Config::default();
         config.working_mode = WorkingMode::Dev;
@@ -3287,6 +3332,19 @@ mod tests {
     }
 
     #[test]
+    fn test_render_prompt_left_named_black_color() {
+        let mut config = Config::default();
+        config.highlight = true;
+        config.left_prompt = Some("{color.black}X{color.reset}".to_string());
+        assert_eq!(
+            config.render_prompt_left(),
+            "\u{1b}[38;2;26;27;38mX\u{1b}[0m"
+        );
+
+        config.highlight = false;
+        assert_eq!(config.render_prompt_left(), "X");
+    }
+
     fn test_prompt_context_mode_variables() {
         let mut config = Config::default();
         config.working_mode = WorkingMode::Dev;
