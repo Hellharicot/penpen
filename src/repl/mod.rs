@@ -597,6 +597,13 @@ pub async fn run_repl_command(
             ":w" => {
                 save_session(None)?;
             }
+            // :wq = :save session puis :exit (même mécanisme que ":exit" : return Ok(true),
+            // la boucle Repl::run() appelle exit_session() en sortie — pas d'appel direct ici).
+            // Ordre impératif : save d'abord (si le save échoue, `?` propage et le REPL reste ouvert).
+            ":wq" => {
+                save_session(None)?;
+                return Ok(true);
+            }
             ":edit" => {
                 match args {
                     Some("config") => {
