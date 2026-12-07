@@ -472,6 +472,15 @@ pub async fn run_repl_command(
                 bail!("Command '{cmd}' is not available in DEV mode");
             }
         }
+        // Bloc save-session factorisé : utilisé par ":save session" et les raccourcis ":w" / ":wq"
+        // (même contenu, mêmes messages, même bail DEV — aucune duplication).
+        let save_session = |name: Option<&str>| -> Result<()> {
+            if config.read().working_mode.is_dev() {
+                bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
+            }
+            config.write().save_session(name)?;
+            Ok(())
+        };
         match cmd {
             ":help" => {
                 dump_repl_help();
@@ -578,15 +587,16 @@ pub async fn run_repl_command(
                     config.write().save_role(name)?;
                 }
                 Some(("session", name)) => {
-                    if config.read().working_mode.is_dev() {
-                        bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
-                    }
-                    config.write().save_session(name)?;
+                    save_session(name)?;
                 }
                 _ => {
                     println!(r#"Usage: :save <role|session> [name]"#)
                 }
             },
+            // :w = :save session (REPL reste ouvert : retour Ok(false) implicite)
+            ":w" => {
+                save_session(None)?;
+            }
             ":edit" => {
                 match args {
                     Some("config") => {
