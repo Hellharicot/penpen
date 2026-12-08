@@ -83,6 +83,7 @@ right_prompt:
 # ---- harness (DEV mode) ----
 oracle_timeout_secs: 600             # Max timeout (seconds) for the run_oracle harness tool
 max_tool_output_chars: 12000        # Max characters kept per tool output (truncation limit)
+max_rounds: -1                       # Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
 
 # ---- misc ----
 serve_addr: 127.0.0.1:8000                  # Server listening address 

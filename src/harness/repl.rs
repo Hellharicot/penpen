@@ -127,6 +127,8 @@ async fn run_pilot_message(
     crate::harness::clear_role_for_dev(config);
     let role = harness_role(pilot)
         .ok_or_else(|| anyhow::anyhow!("Nom de pilote harnais invalide `{pilot}`"))?;
+    // P6 : surcharge `agents/%role%/config.yaml` (model + température + top_p).
+    crate::harness::load_pilot_agent_override(config, pilot);
     let (source, _card, _messages) = resolve_harness_agent(pilot)
         .ok_or_else(|| anyhow::anyhow!("Agent harnais `{pilot}` introuvable (ni surcharge ni embarqué)"))?;
     println!(
@@ -255,7 +257,13 @@ async fn run_pilot_message(
     }
     let cost = {
         let cfg = config.read();
-        let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
+        // P6 : coût calculé sur le modèle réellement utilisé (surcharge agent
+        // du pilote actif si présente, sinon dev_model).
+        let model_id = cfg
+            .dev_pilot_model
+            .clone()
+            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+        let model = Model::retrieve_model(&cfg, &model_id, ModelType::Chat)?;
         model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
     };
     // C54 : point d'alimentation unique — seul `record_harness_usage_full`

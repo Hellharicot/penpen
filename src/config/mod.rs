@@ -5,7 +5,7 @@ pub(crate) mod session;
 
 pub use self::agent::{
     complete_agent_variables, harness_role, is_reserved_agent_name, list_agents,
-    resolve_harness_agent, Agent, AgentVariables,
+    resolve_harness_agent, Agent, AgentConfig, AgentVariables,
 };
 pub use self::input::Input;
 pub use self::role::{
@@ -52,7 +52,8 @@ pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 /// Plafond par défaut de troncature des sorties d'outils (caractères).
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 /// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
-pub const DEFAULT_MAX_ROUNDS: usize = 16;
+/// `-1` = illimité (CTRL+C reste le seul arrêt).
+pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 /// Log d'activité `activity.csv` activé par défaut (harnais DEV, C58).
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
 /// Cap de lignes de `activity.csv` avant rotation (harnais DEV, C58).
@@ -66,7 +67,7 @@ fn default_max_tool_output_chars() -> usize {
     DEFAULT_MAX_TOOL_OUTPUT_CHARS
 }
 
-fn default_max_rounds() -> usize {
+fn default_max_rounds() -> i64 {
     DEFAULT_MAX_ROUNDS
 }
 
@@ -225,8 +226,9 @@ pub struct Config {
     #[serde(default = "default_max_tool_output_chars")]
     pub max_tool_output_chars: usize,
     /// Nombre max de rounds d'une sous-session de délégation (harnais DEV, Q7).
+    /// `-1` = illimité.
     #[serde(default = "default_max_rounds")]
-    pub max_rounds: usize,
+    pub max_rounds: i64,
     /// Log d'activité `activity.csv` dans le blackboard (harnais DEV, C58).
     #[serde(default = "default_activity_log")]
     pub activity_log: bool,
@@ -254,6 +256,17 @@ pub struct Config {
     /// pilote (ex. `%specifier%`), exposé au prompt via la variable `dev_pilot`.
     #[serde(skip)]
     pub dev_pilot: Option<String>,
+    /// P6 : modèle résolu du pilote actif en DEV via la surcharge
+    /// `~/.config/penpen/agents/%role%/config.yaml` (`model:`), utilisé pour
+    /// `{model}` dans le prompt et pour les appels LLM du harnais.
+    #[serde(skip)]
+    pub dev_pilot_model: Option<String>,
+    /// P6 : température du pilote actif (surcharge agent `temperature:`).
+    #[serde(skip)]
+    pub dev_pilot_temperature: Option<f64>,
+    /// P6 : top_p du pilote actif (surcharge agent `top_p:`).
+    #[serde(skip)]
+    pub dev_pilot_top_p: Option<f64>,
     /// Usage tokens/coût cumulé du harnais DEV (RAM only, reset à l'entrée de `:dev`).
     #[serde(skip)]
     pub harness_usage: HarnessUsage,
@@ -353,6 +366,9 @@ impl Default for Config {
 
             role: None,
             dev_pilot: None,
+            dev_pilot_model: None,
+            dev_pilot_temperature: None,
+            dev_pilot_top_p: None,
             harness_usage: HarnessUsage::default(),
             session: None,
             pilot_session: None,
@@ -422,6 +438,9 @@ impl Clone for Config {
             last_message: self.last_message.clone(),
             role: self.role.clone(),
             dev_pilot: self.dev_pilot.clone(),
+            dev_pilot_model: self.dev_pilot_model.clone(),
+            dev_pilot_temperature: self.dev_pilot_temperature,
+            dev_pilot_top_p: self.dev_pilot_top_p,
             harness_usage: self.harness_usage.clone(),
             session: self.session.clone(),
             pilot_session: self.pilot_session.clone(),
@@ -2260,9 +2279,15 @@ impl Config {
         }
         let role = self.extract_role();
         // En DEV, `{model}` doit refléter le modèle réellement utilisé par le
-        // harnais (dev_model), pas celui d'une éventuelle session CHAT active.
+        // harnais : modèle surchargé du pilote actif (P6,
+        // `agents/%role%/config.yaml`), sinon dev_model — jamais celui d'une
+        // éventuelle session CHAT active.
         if self.working_mode.is_dev() {
-            output.insert("model", self.base_model().id());
+            let model_id = self
+                .dev_pilot_model
+                .clone()
+                .unwrap_or_else(|| self.base_model().id());
+            output.insert("model", model_id);
         } else {
             output.insert("model", role.model().id());
         }
@@ -3370,6 +3395,25 @@ mod tests {
         config.working_mode = WorkingMode::Repl;
         let prompt = config.render_prompt_left();
         assert!(!prompt.contains("[DEV]"), "CHAT prompt must not contain [DEV]: {prompt}");
+    }
+
+    #[test]
+    fn p6_prompt_context_uses_agent_override_model_when_set() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.dev_pilot = Some("%dev%".to_string());
+        config.dev_pilot_model = Some("openai:gpt-4o-mini".to_string());
+        let ctx = config.generate_prompt_context();
+        assert_eq!(ctx.get("model").map(String::as_str), Some("openai:gpt-4o-mini"));
+    }
+
+    #[test]
+    fn p6_prompt_context_falls_back_to_dev_model_without_override() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Dev;
+        config.dev_pilot = Some("%dev%".to_string());
+        let ctx = config.generate_prompt_context();
+        assert_eq!(ctx.get("model").map(String::as_str), Some(config.dev_model_id()));
     }
 
     #[test]
