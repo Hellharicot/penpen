@@ -8,8 +8,7 @@ use self::prompt::ReplPrompt;
 
 use crate::client::{call_chat_completions, call_chat_completions_streaming};
 use crate::config::{
-    resolve_harness_agent_config, AgentVariables, AssertState, Config, GlobalConfig, Input,
-    LastMessage, StateFlags, WorkingMode,
+    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags, WorkingMode,
 };
 use crate::render::render_error;
 use crate::utils::{
@@ -31,7 +30,7 @@ use std::{env, process};
 
 const MENU_NAME: &str = "completion_menu";
 
-static REPL_COMMANDS: LazyLock<[ReplCommand; 46]> = LazyLock::new(|| {
+static REPL_COMMANDS: LazyLock<[ReplCommand; 47]> = LazyLock::new(|| {
     [
         ReplCommand::new(":help", "Show this help guide", AssertState::pass()),
         ReplCommand::new(":info", "Show system info", AssertState::pass()),
@@ -102,6 +101,22 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 46]> = LazyLock::new(|| {
         ReplCommand::new(
             ":save session",
             "Save current session to file",
+            AssertState::TrueFalse(
+                StateFlags::SESSION_EMPTY | StateFlags::SESSION,
+                StateFlags::DEV,
+            ),
+        ),
+        ReplCommand::new(
+            ":w",
+            "Save current session to file (shortcut for :save session)",
+            AssertState::TrueFalse(
+                StateFlags::SESSION_EMPTY | StateFlags::SESSION,
+                StateFlags::DEV,
+            ),
+        ),
+        ReplCommand::new(
+            ":wq",
+            "Save current session then exit REPL (shortcut for :save session then :exit)",
             AssertState::TrueFalse(
                 StateFlags::SESSION_EMPTY | StateFlags::SESSION,
                 StateFlags::DEV,
@@ -234,11 +249,6 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 46]> = LazyLock::new(|| {
         ReplCommand::new(
             ":reload",
             "Reload the harness from an archive",
-            AssertState::pass(),
-        ),
-        ReplCommand::new(
-            ":agent-config",
-            "Show resolved harness agent config file and model for a role",
             AssertState::pass(),
         ),
     ]
@@ -462,6 +472,15 @@ pub async fn run_repl_command(
                 bail!("Command '{cmd}' is not available in DEV mode");
             }
         }
+        // Bloc save-session factorisé : utilisé par ":save session" et les raccourcis ":w" / ":wq"
+        // (même contenu, mêmes messages, même bail DEV — aucune duplication).
+        let save_session = |name: Option<&str>| -> Result<()> {
+            if config.read().working_mode.is_dev() {
+                bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
+            }
+            config.write().save_session(name)?;
+            Ok(())
+        };
         match cmd {
             ":help" => {
                 dump_repl_help();
@@ -568,15 +587,23 @@ pub async fn run_repl_command(
                     config.write().save_role(name)?;
                 }
                 Some(("session", name)) => {
-                    if config.read().working_mode.is_dev() {
-                        bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
-                    }
-                    config.write().save_session(name)?;
+                    save_session(name)?;
                 }
                 _ => {
                     println!(r#"Usage: :save <role|session> [name]"#)
                 }
             },
+            // :w = :save session (REPL reste ouvert : retour Ok(false) implicite)
+            ":w" => {
+                save_session(None)?;
+            }
+            // :wq = :save session puis :exit (même mécanisme que ":exit" : return Ok(true),
+            // la boucle Repl::run() appelle exit_session() en sortie — pas d'appel direct ici).
+            // Ordre impératif : save d'abord (si le save échoue, `?` propage et le REPL reste ouvert).
+            ":wq" => {
+                save_session(None)?;
+                return Ok(true);
+            }
             ":edit" => {
                 match args {
                     Some("config") => {
@@ -872,28 +899,6 @@ pub async fn run_repl_command(
             ":reload" => {
                 crate::harness::reload_archive(config, args).await?;
             }
-            ":agent-config" => {
-                let role = match args {
-                    Some(role) => role.trim().to_string(),
-                    None => config
-                        .read()
-                        .dev_pilot
-                        .clone()
-                        .unwrap_or_else(|| "dev_pilot".to_string()),
-                };
-                let path = Config::agent_config_file(&role);
-                let resolved = resolve_harness_agent_config(&role);
-                let model_id = resolved
-                    .as_ref()
-                    .and_then(|c| c.model_id.clone())
-                    .unwrap_or_else(|| "(aucun)".to_string());
-                let dev_model_id = config.read().dev_model_id().to_string();
-                println!("role           : {role}");
-                println!("config file    : {}", path.display());
-                println!("file exists    : {}", path.is_file());
-                println!("resolved model : {model_id}");
-                println!("dev_model_id   : {dev_model_id}");
-            }
             ":exit" | ":q" => match args {
                 Some("role") => {
                     config.write().exit_role()?;
@@ -1185,6 +1190,15 @@ mod tests {
         // :save session requiert une session active en CHAT, refusé en DEV
         assert!(!find(":save session").is_valid(dev));
         assert!(find(":save session").is_valid(StateFlags::SESSION));
+        // Raccourcis :w / :wq — même AssertState que ":save session"
+        for name in [":w", ":wq"] {
+            assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
+            assert!(find(name).is_valid(StateFlags::SESSION), "{name} doit être dispo avec session");
+            assert!(
+                find(name).is_valid(StateFlags::SESSION_EMPTY),
+                "{name} doit être dispo avec session empty"
+            );
+        }
         // Commandes conservées en mode DEV
         for name in [
             ":help",
@@ -1202,6 +1216,49 @@ mod tests {
         ] {
             assert!(find(name).is_valid(dev), "{name} doit rester dispo en DEV");
             assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+        }
+    }
+
+    #[test]
+    fn test_w_wq_parse_command() {
+        // :w / :wq sont capturés tels quels par parse_command (regex COMMAND_RE)
+        assert_eq!(parse_command(":w"), Some((":w", None)));
+        assert_eq!(parse_command("  :wq "), Some((":wq", None)));
+        // args capturés puis ignorés par les arms (comportement identique à ":q")
+        assert_eq!(parse_command(":w foo"), Some((":w", Some("foo"))));
+        assert_eq!(parse_command(":wq foo"), Some((":wq", Some("foo"))));
+    }
+
+    #[test]
+    fn test_w_wq_registered_in_repl_commands() {
+        // Présence dans REPL_COMMANDS => visibles dans :help et dans la complétion
+        // (completer.rs itère REPL_COMMANDS)
+        for name in [":w", ":wq"] {
+            assert!(
+                REPL_COMMANDS.iter().any(|c| c.name == name),
+                "{name} doit être enregistré dans REPL_COMMANDS"
+            );
+        }
+        // Le filtrage AssertState de :w / :wq est strictement identique à ":save session"
+        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
+        for flags in [
+            StateFlags::empty(),
+            StateFlags::SESSION,
+            StateFlags::SESSION_EMPTY,
+            StateFlags::SESSION | StateFlags::SESSION_EMPTY,
+            StateFlags::DEV,
+            StateFlags::DEV | StateFlags::SESSION,
+        ] {
+            assert_eq!(
+                find(":w").is_valid(flags),
+                find(":save session").is_valid(flags),
+                ":w doit avoir le même AssertState que :save session (flags={flags:?})"
+            );
+            assert_eq!(
+                find(":wq").is_valid(flags),
+                find(":save session").is_valid(flags),
+                ":wq doit avoir le même AssertState que :save session (flags={flags:?})"
+            );
         }
     }
 
@@ -1229,15 +1286,6 @@ mod tests {
         // :reload disponible dans les deux modes (sélecteur d'archives).
         assert!(find(":reload").is_valid(dev));
         assert!(find(":reload").is_valid(chat));
-    }
-
-    #[test]
-    fn test_agent_config_command_available_in_both_modes() {
-        let dev = StateFlags::DEV;
-        let chat = StateFlags::empty();
-        let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
-        assert!(find(":agent-config").is_valid(dev));
-        assert!(find(":agent-config").is_valid(chat));
     }
 
     #[test]

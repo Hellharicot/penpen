@@ -543,6 +543,12 @@ impl Functions {
     pub fn is_empty(&self) -> bool {
         self.declarations.is_empty()
     }
+
+    /// Enregistre une déclaration (tests uniquement).
+    #[cfg(test)]
+    pub fn add_for_test(&mut self, decl: FunctionDeclaration) {
+        self.declarations.push(decl);
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -993,11 +999,13 @@ mod tests {
     }
 
     #[test]
-    fn max_rounds_default_is_16_and_configurable() {
+    fn max_rounds_default_is_unlimited_and_configurable() {
         let cfg = Config::default();
-        assert_eq!(cfg.max_rounds, 16);
+        assert_eq!(cfg.max_rounds, -1);
         let parsed: Config = serde_yaml::from_str("max_rounds: 42\n").unwrap();
         assert_eq!(parsed.max_rounds, 42);
+        let parsed_unlimited: Config = serde_yaml::from_str("max_rounds: -1\n").unwrap();
+        assert_eq!(parsed_unlimited.max_rounds, -1);
     }
 
     #[tokio::test]
@@ -1015,6 +1023,39 @@ mod tests {
         assert_eq!(results.len(), 1);
         let err = results[0].output["error"].as_str().unwrap();
         assert!(err.contains("not declared for the current role"), "err: {err}");
+        assert!(err.contains("ask_explorer"), "err: {err}");
+        assert!(err.contains("%dev%"), "err: {err}");
+        assert!(err.contains("fail-closed"), "err: {err}");
+    }
+
+    #[tokio::test]
+    async fn p5_dev_ask_explorer_fail_closed_integration() {
+        // P5 non-régression : session %dev% + LLM (mock) tentant `ask_explorer`
+        // -> (a) build_subagent_functions("dev", ...) ne contient pas ask_explorer,
+        // (b) eval_tool_calls refuse fail-closed avec erreur explicite.
+        use crate::harness::delegate::build_subagent_functions;
+        let config = test_config();
+        config.write().dev_pilot = Some("%dev%".to_string());
+
+        // (a) la déclaration envoyée au LLM ne contient pas ask_explorer.
+        let requested: Vec<&str> = crate::harness::assets::harness_role_tool_cap("dev").to_vec();
+        let fns = build_subagent_functions("dev", &requested, &[]);
+        assert!(fns.iter().all(|f| f.name != "ask_explorer"));
+
+        // (b) si le modèle tente quand même ask_explorer -> refus fail-closed.
+        let results = eval_tool_calls(
+            &config,
+            vec![call("ask_explorer", json!({"question": "que contient src/ ?"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        let err = results[0].output["error"].as_str().unwrap();
+        assert!(
+            err.contains("Tool `ask_explorer` is not declared for the current role `%dev%`"),
+            "err: {err}"
+        );
     }
 
     #[tokio::test]
