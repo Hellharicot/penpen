@@ -483,6 +483,27 @@ pub fn clear_role_for_dev(config: &GlobalConfig) {
 /// prompt du REPL via la variable `dev_pilot` (ex. `[DEV/%specifier%]`).
 pub fn set_dev_pilot(config: &GlobalConfig, pilot: &str) {
     config.write().dev_pilot = Some(pilot.to_string());
+    // P6 : à chaque changement de pilote, on recharge la surcharge agent
+    // (model + température + top_p) associée.
+    load_pilot_agent_override(config, pilot);
+}
+
+/// P6 : charge la surcharge `~/.config/penpen/agents/%role%/config.yaml` du
+/// pilote actif et stocke `model` / `temperature` / `top_p` résolus sur
+/// `Config` (`dev_pilot_model`, `dev_pilot_temperature`, `dev_pilot_top_p`).
+/// Sans surcharge (fichier absent), les champs sont remis à `None`.
+pub fn load_pilot_agent_override(config: &GlobalConfig, pilot: &str) {
+    use crate::config::AgentConfig;
+    let path = crate::config::Config::agent_config_file(pilot);
+    let agent_config = if path.exists() {
+        AgentConfig::load(&path).ok()
+    } else {
+        None
+    };
+    let mut cfg = config.write();
+    cfg.dev_pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
+    cfg.dev_pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
+    cfg.dev_pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
 }
 
 /// C59 : force `stream = true` UNIQUEMENT en mode DEV (jamais globalement),
@@ -525,6 +546,8 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
+            // P6 : surcharge agent du pilote de phase au démarrage.
+            load_pilot_agent_override(config, phase.pilot());
             if phase == crate::harness::state::Phase::Phase1Spec {
                 println!("✓ Mode DEV actif. Phase 1 (Spec) démarrée.");
             } else {
@@ -548,6 +571,8 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
+            // P6 : surcharge agent du pilote de phase à la reprise.
+            load_pilot_agent_override(config, phase.pilot());
             println!("✓ Mode DEV actif. Reprise phase {} — pilote {}.", phase.as_str(), phase.pilot());
         }
         BootstrapOutcome::BackToChat => {

@@ -158,7 +158,7 @@ pub fn run_subagent_session<'a>(
     config: &'a GlobalConfig,
     role: &'a str,
     user_message: &'a str,
-    max_rounds: usize,
+    max_rounds: i64,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
     run_subagent_session_with_abort(config, role, user_message, max_rounds, None)
 }
@@ -169,7 +169,7 @@ pub fn run_subagent_session_with_abort<'a>(
     config: &'a GlobalConfig,
     role: &'a str,
     user_message: &'a str,
-    max_rounds: usize,
+    max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
     Box::pin(async move {
@@ -250,11 +250,15 @@ pub fn build_subagent_completion_data(
     messages: &[Message],
     functions: &[FunctionDeclaration],
 ) -> ChatCompletionsData {
-    let stream = config.read().stream;
+    let (stream, temperature, top_p) = {
+        let cfg = config.read();
+        // P6 : température/top_p de la surcharge agent du pilote actif.
+        (cfg.stream, cfg.dev_pilot_temperature, cfg.dev_pilot_top_p)
+    };
     ChatCompletionsData {
         messages: messages.to_vec(),
-        temperature: None,
-        top_p: None,
+        temperature,
+        top_p,
         functions: if functions.is_empty() {
             None
         } else {
@@ -264,21 +268,47 @@ pub fn build_subagent_completion_data(
     }
 }
 
-/// Appelle le LLM d'un sous-agent en respectant le flag `stream` global :
-/// si `stream` est actif, passe par le flux SSE (avec rendu live) et
-/// reconstruit un `ChatCompletionsOutput` depuis le handler ; sinon retombe
-/// sur l'appel non-streaming historique.
-async fn subagent_chat_completions(
+/// P4 : nombre max de tentatives pour un appel LLM de sous-agent
+/// (1 tentative initiale + 2 retries).
+const LLM_MAX_ATTEMPTS: u32 = 3;
+/// P4 : backoff court entre retries (500ms après la 1re erreur, 1s après la 2e).
+const LLM_RETRY_BACKOFF_MS: [u64; 2] = [500, 1000];
+
+/// P4 : `true` si l'erreur est transitoire et mérite un retry :
+/// réseau (connexion), timeout, ou HTTP 5xx. Jamais de retry sur HTTP 4xx.
+fn is_transient_llm_error(err: &anyhow::Error) -> bool {
+    static STATUS_RE: std::sync::LazyLock<fancy_regex::Regex> =
+        std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"status: (\d{3})").unwrap());
+    let mut saw_5xx = false;
+    for cause in err.chain() {
+        if let Some(req_err) = cause.downcast_ref::<reqwest::Error>() {
+            if req_err.is_timeout() || req_err.is_connect() {
+                return true; // réseau / timeout
+            }
+        }
+        let msg = cause.to_string();
+        for cap in STATUS_RE.captures_iter(&msg) {
+            if let Some(m) = cap.ok().and_then(|c| c.get(1)) {
+                if let Ok(code) = m.as_str().parse::<u16>() {
+                    if (500..600).contains(&code) {
+                        saw_5xx = true;
+                    } else if (400..500).contains(&code) {
+                        return false; // 4xx : jamais de retry
+                    }
+                }
+            }
+        }
+    }
+    saw_5xx
+}
+
+/// P4 : un appel LLM de sous-agent en flux SSE (une tentative).
+async fn subagent_stream_once(
     client: &dyn crate::client::Client,
     config: &GlobalConfig,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
 ) -> Result<crate::client::ChatCompletionsOutput> {
-    if !data.stream {
-        return chat_completions_with_data(client, data)
-            .await
-            .context("Sub-agent chat-completions call failed");
-    }
     let (tx, rx) = unbounded_channel();
     let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
     let mut handler = SseHandler::new(tx, signal.clone());
@@ -312,6 +342,57 @@ async fn subagent_chat_completions(
         output_tokens: usage.map(|(_, _, o)| o),
         cached_tokens: usage.map(|(_, c, _)| c),
     })
+}
+
+/// Appelle le LLM d'un sous-agent en respectant le flag `stream` global :
+/// si `stream` est actif, passe par le flux SSE (avec rendu live) et
+/// reconstruit un `ChatCompletionsOutput` depuis le handler ; sinon retombe
+/// sur l'appel non-streaming historique.
+///
+/// P4 : retry x2 (3 tentatives max) sur erreurs transitoires uniquement
+/// (réseau, timeout, HTTP 5xx — jamais 4xx), avec backoff 500ms puis 1s,
+/// que l'appel soit streaming ou non. Chaque retry est logué (`llm_retry`).
+async fn subagent_chat_completions(
+    client: &dyn crate::client::Client,
+    config: &GlobalConfig,
+    role: &str,
+    data: ChatCompletionsData,
+    abort_signal: Option<AbortSignal>,
+) -> Result<crate::client::ChatCompletionsOutput> {
+    let mut attempt: u32 = 0;
+    loop {
+        attempt += 1;
+        let result = if !data.stream {
+            chat_completions_with_data(client, data.clone())
+                .await
+                .context("Sub-agent chat-completions call failed")
+        } else {
+            subagent_stream_once(client, config, data.clone(), abort_signal.clone()).await
+        };
+        match result {
+            Ok(output) => return Ok(output),
+            Err(e) => {
+                if attempt < LLM_MAX_ATTEMPTS && is_transient_llm_error(&e) {
+                    let backoff = LLM_RETRY_BACKOFF_MS[(attempt - 1) as usize];
+                    crate::harness::activity::log_event(
+                        config,
+                        role,
+                        "llm_retry",
+                        "",
+                        &format!("tentative {attempt}/{LLM_MAX_ATTEMPTS} — erreur transitoire : {e} — retry dans {backoff}ms"),
+                        &client.model().id(),
+                        0,
+                        0,
+                        0,
+                        0.0,
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
+                    continue;
+                }
+                return Err(e);
+            }
+        }
+    }
 }
 
 /// Pose `dev_pilot = %{role}%` pendant l'exécution de `f`, puis restaure la
@@ -370,12 +451,19 @@ pub(crate) async fn run_subagent_session_inner(
     config: &GlobalConfig,
     role: &str,
     messages: &mut Vec<Message>,
-    max_rounds: usize,
+    max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
+    // P6 : surcharge `agents/%role%/config.yaml` du sous-agent (model +
+    // température + top_p), sinon dev_model global.
+    crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
     let model = {
         let cfg = config.read();
-        Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)
+        let model_id = cfg
+            .dev_pilot_model
+            .clone()
+            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+        Model::retrieve_model(&cfg, &model_id, ModelType::Chat)
             .context("Unable to resolve dev model for sub-agent")?
     };
     let client = init_client(config, Some(model.clone()))?;
@@ -396,7 +484,17 @@ pub(crate) async fn run_subagent_session_inner(
     // Correction C19 : pendant toute la boucle de rounds, le pilote actif est
     // celui du sous-agent (guard RAII restauré en sortie normale ET en erreur).
     let _pilot_guard = SubagentPilotGuard::new(config, role);
-    for _round in 0..max_rounds.max(1) {
+    // P2 : `max_rounds < 0` = illimité (pas de borne, CTRL+C seul arrêt).
+    let mut round: i64 = 0;
+    // P3 : `completed` distingue la sortie normale (réponse finale sans tool
+    // calls) de la sortie par atteinte de `max_rounds`.
+    let mut completed = false;
+    loop {
+        if max_rounds >= 0 && round >= max_rounds {
+            break;
+        }
+        let _round = round;
+        round += 1;
         // Étape 33 : CTRL+C global annule le sous-agent en cours.
         if let Some(ref signal) = abort_signal {
             if is_aborted(signal) {
@@ -416,7 +514,7 @@ pub(crate) async fn run_subagent_session_inner(
                 }
                 bail!("Sous-agent `%{role}%` interrompu (CTRL+C)")
             }
-            ret = subagent_chat_completions(&*client, config, data, abort_signal.clone()) => {
+            ret = subagent_chat_completions(&*client, config, role, data, abort_signal.clone()) => {
                 ret.context("Sub-agent chat-completions call failed")?
             }
         };
@@ -442,6 +540,7 @@ pub(crate) async fn run_subagent_session_inner(
         }
         if output.tool_calls.is_empty() {
             final_text = output.text;
+            completed = true;
             break;
         }
         // Boucle tool calls : évalue dans la sous-session RAM (jamais persistée).
@@ -489,6 +588,28 @@ pub(crate) async fn run_subagent_session_inner(
             new_messages.push(pending_msg);
         }
         final_text = output.text;
+    }
+
+    // P3 : sortie par atteinte de `max_rounds` sans réponse finale -> warning
+    // explicite + retour de la dernière réponse partielle (pas d'Err bloquant).
+    if !completed && max_rounds >= 0 {
+        let warning = format!(
+            "Sous-agent %{role}% a atteint la limite de {max_rounds} rounds — réponse partielle retournée ; augmentez max_rounds dans config.yaml pour aller plus loin"
+        );
+        println!("⚠ {warning}");
+        crate::harness::activity::log_event(
+            config,
+            role,
+            "max_rounds_reached",
+            "",
+            &format!("round {round}"),
+            &model.id(),
+            total_in,
+            total_cached,
+            total_out,
+            0.0,
+        );
+        final_text = format!("{final_text}\n\n⚠ {warning}");
     }
 
     Ok((final_text, total_in, total_cached, total_out, new_messages))
@@ -693,6 +814,20 @@ mod tests {
     }
 
     #[test]
+    fn p5_dev_never_gets_ask_explorer_even_if_available() {
+        // P5 non-régression : un schéma `ask_explorer` présent dans `available`
+        // (ex. ~/.config/penpen/tools/) ne doit JAMAIS fuiter vers %dev%, même
+        // si `requested` le contient — le cap du rôle filtre en amont.
+        let available = vec![decl("ask_explorer"), decl("run_read")];
+        let requested = vec!["ask_explorer", "run_read", "run_write", "run_oracle", "report_task", "read_architecture"];
+        let fns = build_subagent_functions("dev", &requested, &available);
+        let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
+        assert!(!names.contains(&"ask_explorer"), "fuite ask_explorer vers dev: {names:?}");
+        assert!(names.contains(&"run_read"));
+        assert_eq!(fns.len(), 5, "cap dev = 5 outils, got: {names:?}");
+    }
+
+    #[test]
     fn ask_fixer_is_a_delegate_tool_routed_to_fixer() {
         assert!(DELEGATE_TOOLS.contains(&"ask_fixer"));
         assert!(is_delegate_tool("ask_fixer"));
@@ -753,6 +888,164 @@ mod tests {
         let data = build_subagent_completion_data(&config, &messages, &fns);
         assert!(data.stream);
         assert_eq!(data.functions.as_ref().unwrap().len(), 1);
+    }
+
+    /// P4 : mock `Client` qui échoue N fois avec une erreur transitoire
+    /// (HTTP 503) puis réussit — vérifie le retry x2 (3 appels au total).
+    struct FlakyThenOkClient {
+        config: GlobalConfig,
+        model: Model,
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        failures: usize,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::client::Client for FlakyThenOkClient {
+        fn global_config(&self) -> &GlobalConfig {
+            &self.config
+        }
+        fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
+            None
+        }
+        fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
+            None
+        }
+        fn name(&self) -> &str {
+            "mock"
+        }
+        fn model(&self) -> &Model {
+            &self.model
+        }
+        fn model_mut(&mut self) -> &mut Model {
+            &mut self.model
+        }
+        async fn chat_completions_inner(
+            &self,
+            _client: &reqwest::Client,
+            _data: ChatCompletionsData,
+        ) -> Result<crate::client::ChatCompletionsOutput> {
+            let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if n <= self.failures {
+                bail!("Service Unavailable (status: 503)");
+            }
+            Ok(crate::client::ChatCompletionsOutput::new("ok après retry"))
+        }
+        async fn chat_completions_streaming_inner(
+            &self,
+            _client: &reqwest::Client,
+            _handler: &mut SseHandler,
+            _data: ChatCompletionsData,
+        ) -> Result<()> {
+            bail!("streaming non supporté par le mock")
+        }
+    }
+
+    #[tokio::test]
+    async fn p4_retry_x2_on_transient_then_success() {
+        // P4 : 2 échecs transitoires (503) puis succès -> 3 appels, Ok final.
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().stream = false;
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let client = FlakyThenOkClient {
+            config: config.clone(),
+            model: Model::new("mock", "mock-model"),
+            calls: calls.clone(),
+            failures: 2,
+        };
+        let data = ChatCompletionsData {
+            messages: vec![Message::new(
+                MessageRole::User,
+                MessageContent::Text("hello".to_string()),
+            )],
+            temperature: None,
+            top_p: None,
+            functions: None,
+            stream: false,
+        };
+        let out = subagent_chat_completions(&client, &config, "explorer", data, None)
+            .await
+            .expect("le 3e appel doit réussir");
+        assert_eq!(out.text, "ok après retry");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            3,
+            "1 tentative + 2 retries = 3 appels"
+        );
+    }
+
+    #[tokio::test]
+    async fn p4_no_retry_on_4xx() {
+        // P4 : HTTP 400 -> jamais de retry, l'erreur remonte immédiatement.
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().stream = false;
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        struct Always400 {
+            config: GlobalConfig,
+            model: Model,
+            calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        }
+        #[async_trait::async_trait]
+        impl crate::client::Client for Always400 {
+            fn global_config(&self) -> &GlobalConfig {
+                &self.config
+            }
+            fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
+                None
+            }
+            fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
+                None
+            }
+            fn name(&self) -> &str {
+                "mock"
+            }
+            fn model(&self) -> &Model {
+                &self.model
+            }
+            fn model_mut(&mut self) -> &mut Model {
+                &mut self.model
+            }
+            async fn chat_completions_inner(
+                &self,
+                _client: &reqwest::Client,
+                _data: ChatCompletionsData,
+            ) -> Result<crate::client::ChatCompletionsOutput> {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                bail!("Bad Request (status: 400)");
+            }
+            async fn chat_completions_streaming_inner(
+                &self,
+                _client: &reqwest::Client,
+                _handler: &mut SseHandler,
+                _data: ChatCompletionsData,
+            ) -> Result<()> {
+                bail!("streaming non supporté par le mock")
+            }
+        }
+        let client = Always400 {
+            config: config.clone(),
+            model: Model::new("mock", "mock-model"),
+            calls: calls.clone(),
+        };
+        let data = ChatCompletionsData {
+            messages: vec![Message::new(
+                MessageRole::User,
+                MessageContent::Text("hello".to_string()),
+            )],
+            temperature: None,
+            top_p: None,
+            functions: None,
+            stream: false,
+        };
+        let err = subagent_chat_completions(&client, &config, "explorer", data, None)
+            .await
+            .expect_err("400 ne doit pas être retenté");
+        let full = format!("{err:#}");
+        assert!(full.contains("400"), "got: {full}");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "aucun retry sur 4xx"
+        );
     }
 
     #[test]
@@ -823,6 +1116,205 @@ mod tests {
             .filter(|m| m.role == MessageRole::System)
             .count();
         assert_eq!(system_count, 1);
+    }
+
+    /// Mock LLM qui retourne toujours un tool call (jamais de réponse finale).
+    struct AlwaysToolCallClient {
+        config: GlobalConfig,
+        model: Model,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::client::Client for AlwaysToolCallClient {
+        fn global_config(&self) -> &GlobalConfig {
+            &self.config
+        }
+        fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
+            None
+        }
+        fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
+            None
+        }
+        fn name(&self) -> &str {
+            "mock"
+        }
+        fn model(&self) -> &Model {
+            &self.model
+        }
+        fn model_mut(&mut self) -> &mut Model {
+            &mut self.model
+        }
+        async fn chat_completions_inner(
+            &self,
+            _client: &reqwest::Client,
+            _data: ChatCompletionsData,
+        ) -> Result<crate::client::ChatCompletionsOutput> {
+            Ok(crate::client::ChatCompletionsOutput {
+                text: "réponse partielle".to_string(),
+                tool_calls: vec![crate::function::ToolCall::new(
+                    "read_spec".to_string(),
+                    json!({"spec_id": "S-1"}),
+                    Some(format!("call-{}", std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .as_nanos())),
+                )],
+                id: None,
+                input_tokens: Some(1),
+                output_tokens: Some(1),
+                cached_tokens: Some(0),
+            })
+        }
+        async fn chat_completions_streaming_inner(
+            &self,
+            _client: &reqwest::Client,
+            _handler: &mut SseHandler,
+            _data: ChatCompletionsData,
+        ) -> Result<()> {
+            bail!("streaming non supporté par le mock")
+        }
+    }
+
+    #[tokio::test]
+    async fn p3_max_rounds_reached_returns_partial_with_warning() {
+        // P3 : max_rounds = 1 + LLM qui retourne toujours des tool_calls ->
+        // la boucle s'arrête sur la limite, la dernière réponse partielle est
+        // retournée avec un warning explicite (pas d'Err bloquant).
+        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        config.write().stream = false;
+        config.write().chat_model = "mock:mock-model".to_string();
+        config.write().functions = {
+            let mut f = crate::function::Functions::default();
+            // Enregistre read_spec pour que eval_tool_calls ne baille pas.
+            let decl: FunctionDeclaration = serde_yaml::from_str(
+                "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
+            )
+            .unwrap();
+            f.add_for_test(decl);
+            f
+        };
+        let mut messages = vec![Message::new(
+            MessageRole::User,
+            MessageContent::Text("question test".to_string()),
+        )];
+        // On remplace init_client par un client mock via une closure interne :
+        // run_subagent_session_inner appelle init_client, donc on passe par
+        // un chemin de test dédié (voir p3_run_inner_with_mock ci-dessous).
+        let client = AlwaysToolCallClient {
+            config: config.clone(),
+            model: Model::new("mock", "mock-model"),
+        };
+        let (text, _in, _cached, _out, _new) =
+            p3_run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
+                .await
+                .expect("pas d'Err bloquant attendue");
+        assert!(
+            text.contains("réponse partielle"),
+            "la réponse partielle doit être retournée, got: {text}"
+        );
+        assert!(
+            text.contains("a atteint la limite de 1 rounds"),
+            "le warning explicite doit être présent, got: {text}"
+        );
+        assert!(
+            text.contains("max_rounds"),
+            "le warning doit mentionner max_rounds, got: {text}"
+        );
+    }
+
+    /// Variante testable de `run_subagent_session_inner` acceptant un client
+    /// mock (évite init_client qui requiert une config provider réelle).
+    async fn p3_run_inner_with_mock(
+        config: &GlobalConfig,
+        role: &str,
+        messages: &mut Vec<Message>,
+        max_rounds: i64,
+        abort_signal: Option<AbortSignal>,
+        client: &dyn crate::client::Client,
+    ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
+        let model = client.model().clone();
+        let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
+        let functions = {
+            let cfg = config.read();
+            build_subagent_functions(role, &requested, cfg.functions.declarations())
+        };
+        let mut new_messages: Vec<Message> = Vec::new();
+        let mut total_in = 0u64;
+        let mut total_cached = 0u64;
+        let mut total_out = 0u64;
+        let mut final_text = String::new();
+        let _pilot_guard = SubagentPilotGuard::new(config, role);
+        let mut round: i64 = 0;
+        let mut completed = false;
+        loop {
+            if max_rounds >= 0 && round >= max_rounds {
+                break;
+            }
+            let _round = round;
+            round += 1;
+            if let Some(ref signal) = abort_signal {
+                if is_aborted(signal) {
+                    bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
+                }
+            }
+            patch_messages(messages, &model);
+            let data = build_subagent_completion_data(config, &messages, &functions);
+            let output = chat_completions_with_data(client, data)
+                .await
+                .context("Sub-agent chat-completions call failed")?;
+            if let (Some(in_tok), Some(out_tok)) = (output.input_tokens, output.output_tokens) {
+                total_in += in_tok;
+                total_out += out_tok;
+                total_cached += output.cached_tokens.unwrap_or(0);
+            }
+            if output.tool_calls.is_empty() {
+                final_text = output.text;
+                completed = true;
+                break;
+            }
+            let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
+                .await
+                .context("Sub-agent tool call evaluation failed")?;
+            let results = if results.is_empty() {
+                output
+                    .tool_calls
+                    .iter()
+                    .map(|call| crate::function::ToolResult::new(call.clone(), json!("DONE")))
+                    .collect()
+            } else {
+                results
+            };
+            let assistant_msg = Message::new(
+                MessageRole::Assistant,
+                MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
+                    results,
+                    output.text.clone(),
+                )),
+            );
+            messages.push(assistant_msg.clone());
+            new_messages.push(assistant_msg);
+            final_text = output.text;
+        }
+        if !completed && max_rounds >= 0 {
+            let warning = format!(
+                "Sous-agent %{role}% a atteint la limite de {max_rounds} rounds — réponse partielle retournée ; augmentez max_rounds dans config.yaml pour aller plus loin"
+            );
+            println!("⚠ {warning}");
+            crate::harness::activity::log_event(
+                config,
+                role,
+                "max_rounds_reached",
+                "",
+                &format!("round {round}"),
+                &model.id(),
+                total_in,
+                total_cached,
+                total_out,
+                0.0,
+            );
+            final_text = format!("{final_text}\n\n⚠ {warning}");
+        }
+        Ok((final_text, total_in, total_cached, total_out, new_messages))
     }
 
     #[test]

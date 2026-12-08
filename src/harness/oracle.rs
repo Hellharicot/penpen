@@ -155,9 +155,9 @@ pub enum OracleCommandClass {
 
 /// Liste blanche des commandes read-only (Q5, C78) : exécutées sans
 /// autorisation via `run_read`.
-const READ_ONLY_COMMANDS: [&str; 17] = [
+const READ_ONLY_COMMANDS: [&str; 19] = [
     "ls", "tree", "cat", "grep", "rg", "find", "head", "tail", "wc", "file", "du", "pwd",
-    "echo", "test", "true", "false", "git",
+    "echo", "test", "true", "false", "git", "sort", "uniq",
 ];
 
 /// Liste blanche des commandes "oracle" (C78) : tests/compilateurs, exécutées
@@ -167,12 +167,18 @@ const ORACLE_COMMANDS: [&str; 9] = [
 ];
 
 /// Découpe une commande shell sur les séparateurs `&&`, `||`, `|`, `;`, `&`.
+/// Les `&` faisant partie d'une redirection (`2>&1`, `&> /dev/null`) ne sont
+/// PAS traités comme séparateurs.
 fn split_command_segments(command: &str) -> Vec<String> {
     let mut segments = Vec::new();
     let mut current = String::new();
     let mut chars = command.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
+            '&' if current.ends_with('>') || chars.peek() == Some(&'>') => {
+                // `2>&1` ou `&> ...` : redirection, pas un séparateur.
+                current.push(c);
+            }
             '&' | '|' | ';' => {
                 if chars.peek() == Some(&c) {
                     chars.next();
@@ -188,17 +194,34 @@ fn split_command_segments(command: &str) -> Vec<String> {
     segments
 }
 
-/// `true` si le segment contient une redirection (`>` ou `>>`) hors guillemets.
+/// `true` si le segment contient une redirection (`>` ou `>>`) hors guillemets
+/// vers une cible réelle (fichier). Les redirections vers le vide
+/// (`> /dev/null`, `2>/dev/null`, `2>&1`, `&> /dev/null`) sont autorisées
+/// et ne rendent pas le segment `Write`.
 fn segment_has_redirection(segment: &str) -> bool {
     let mut in_single = false;
     let mut in_double = false;
-    for c in segment.chars() {
+    let bytes = segment.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
         match c {
             '\'' if !in_double => in_single = !in_single,
             '"' if !in_single => in_double = !in_double,
-            '>' if !in_single && !in_double => return true,
+            '>' if !in_single && !in_double => {
+                // Cible de la redirection : token qui suit le `>`.
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j] == b' ' {
+                    j += 1;
+                }
+                let target = segment[j..].split_whitespace().next().unwrap_or("");
+                if target != "/dev/null" && target != "&1" {
+                    return true;
+                }
+            }
             _ => {}
         }
+        i += 1;
     }
     false
 }
@@ -224,9 +247,10 @@ fn is_local_executable(path: &str) -> bool {
 /// Classe un segment individuel (sans séparateurs) : `Read` si le binaire
 /// invoqué est dans la liste blanche read-only, `Oracle` s'il est dans la
 /// liste blanche oracle, `Write` sinon. Un chemin relatif `./`/`../` vers un
-/// exécutable local est traité comme `Read` ; toute redirection `>` rend le
-/// segment `Write`. Un segment `cd <dir>` (sans redirection) est un changement
-/// de répertoire neutre : `None` (ignoré pour la classification).
+/// exécutable local est traité comme `Read` ; une redirection `>` vers un vrai
+/// fichier rend le segment `Write` (les redirections vers `/dev/null` ou
+/// `2>&1` sont autorisées). Un segment `cd <dir>` (sans redirection) est un
+/// changement de répertoire neutre : `None` (ignoré pour la classification).
 fn classify_segment(segment: &str) -> Option<OracleCommandClass> {
     if segment_has_redirection(segment) {
         return Some(OracleCommandClass::Write);
@@ -258,7 +282,9 @@ fn classify_segment(segment: &str) -> Option<OracleCommandClass> {
 /// son basename. Les segments `cd <dir>` (changement de répertoire neutre)
 /// sont ignorés. `Read` si TOUS les segments restants sont read-only,
 /// `Oracle` si tous sont read-only ou oracle (au moins un oracle), `Write`
-/// sinon. Toute redirection `>` dans un segment rend la commande `Write`.
+/// sinon. Une redirection `>` vers un vrai fichier dans un segment rend la
+/// commande `Write` (les redirections vers `/dev/null` ou `2>&1` sont
+/// autorisées).
 pub fn classify_oracle_command(command: &str) -> OracleCommandClass {
     let segments = split_command_segments(command);
     if segments.is_empty() {
@@ -409,6 +435,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn classify_read_pipes_and_dev_null_redirections() {
+        assert_eq!(
+            classify_oracle_command("rg foo | sort | head"),
+            OracleCommandClass::Read
+        );
+        assert_eq!(
+            classify_oracle_command("git log 2>/dev/null"),
+            OracleCommandClass::Read
+        );
+        assert_eq!(
+            classify_oracle_command("ls 2>&1"),
+            OracleCommandClass::Read
+        );
+        assert_eq!(
+            classify_oracle_command("ls > /dev/null"),
+            OracleCommandClass::Read
+        );
+        assert_eq!(
+            classify_oracle_command("ls &> /dev/null"),
+            OracleCommandClass::Read
+        );
+        assert_eq!(
+            classify_oracle_command("ls > out.txt"),
+            OracleCommandClass::Write
+        );
     }
 
     #[test]
