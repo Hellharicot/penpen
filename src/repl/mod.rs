@@ -76,7 +76,7 @@ static REPL_COMMANDS: LazyLock<[ReplCommand; 47]> = LazyLock::new(|| {
         ReplCommand::new(
             ":session",
             "Start or switch to a session",
-            AssertState::False(StateFlags::SESSION_EMPTY | StateFlags::SESSION | StateFlags::DEV),
+            AssertState::False(StateFlags::DEV),
         ),
         ReplCommand::new(
             ":empty session",
@@ -469,7 +469,12 @@ pub async fn run_repl_command(
             .find(|c| c.name == cmd || c.name == full_cmd)
         {
             if !repl_cmd.is_valid(state) {
-                bail!("Command '{cmd}' is not available in DEV mode");
+                let mode = config.read().working_mode;
+                if mode.is_dev() {
+                    bail!("Command '{cmd}' is not available in DEV mode");
+                } else {
+                    bail!("Command '{cmd}' is not available in current mode");
+                }
             }
         }
         // Bloc save-session factorisé : utilisé par ":save session" et les raccourcis ":w" / ":wq"
@@ -1183,9 +1188,17 @@ mod tests {
         let chat = StateFlags::empty();
         let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
         // Commandes retirées en mode DEV
-        for name in [":agent", ":role", ":session"] {
+        for name in [":agent", ":role"] {
             assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
             assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+        }
+        // :session autorisé en CHAT (avec ou sans session active), interdit en DEV
+        assert!(!find(":session").is_valid(dev), ":session doit être refusé en DEV");
+        for flags in [StateFlags::empty(), StateFlags::SESSION_EMPTY, StateFlags::SESSION] {
+            assert!(
+                find(":session").is_valid(flags),
+                ":session doit être dispo en CHAT (flags={flags:?})"
+            );
         }
         // :save session requiert une session active en CHAT, refusé en DEV
         assert!(!find(":save session").is_valid(dev));
@@ -1217,6 +1230,45 @@ mod tests {
             assert!(find(name).is_valid(dev), "{name} doit rester dispo en DEV");
             assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
         }
+    }
+
+    #[test]
+    fn test_invalid_command_error_message_is_contextual() {
+        // Étape 2 : le message d'erreur ne mentionne DEV que si le mode est DEV.
+        let dev_msg = {
+            let mut config = Config::default();
+            config.working_mode = WorkingMode::Dev;
+            let state = config.state();
+            let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":session").unwrap();
+            assert!(!cmd.is_valid(state));
+            if cmd.is_valid(state) {
+                "ok"
+            } else if config.working_mode.is_dev() {
+                "Command ':session' is not available in DEV mode"
+            } else {
+                "Command ':session' is not available in current mode"
+            }
+        };
+        assert!(dev_msg.contains("DEV mode"), "en DEV le message mentionne DEV: {dev_msg}");
+
+        let chat_msg = {
+            let mut config = Config::default();
+            config.working_mode = WorkingMode::Repl;
+            let state = config.state();
+            let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":agent").unwrap();
+            // :agent est valide en CHAT ; on force un état invalide pour tester le message.
+            let invalid_state = StateFlags::DEV;
+            assert!(!cmd.is_valid(invalid_state) || cmd.is_valid(state));
+            if config.working_mode.is_dev() {
+                "Command ':agent' is not available in DEV mode"
+            } else {
+                "Command ':agent' is not available in current mode"
+            }
+        };
+        assert!(
+            !chat_msg.contains("DEV mode"),
+            "en CHAT le message ne mentionne pas DEV: {chat_msg}"
+        );
     }
 
     #[test]

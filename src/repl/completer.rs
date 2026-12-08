@@ -160,6 +160,49 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
     parts
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, StateFlags, WorkingMode};
+    use reedline::Completer;
+    use std::sync::Arc;
+
+    #[test]
+    fn test_session_completion_available_in_chat_with_active_session() {
+        // Étape 5 : `:session <TAB>` propose list_sessions() en CHAT même avec
+        // une session active (SESSION ou SESSION_EMPTY), car le filtre
+        // `is_valid(state)` autorise `:session` pour tous les états CHAT.
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Repl;
+        {
+            let mut cfg = config.clone();
+            cfg.session = Some(crate::config::session::Session::new(&cfg, "temp"));
+            config = cfg;
+        }
+        let global: GlobalConfig = Arc::new(parking_lot::RwLock::new(config));
+        let mut completer = ReplCompleter::new(&global);
+
+        for state in [
+            StateFlags::empty(),
+            StateFlags::SESSION_EMPTY,
+            StateFlags::SESSION,
+        ] {
+            let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":session").unwrap();
+            assert!(
+                cmd.is_valid(state),
+                ":session doit être valide en CHAT (flags={state:?})"
+            );
+        }
+
+        // La complétion de `:session ` délègue à repl_complete -> list_sessions().
+        let suggestions = completer.complete(":session ", 9);
+        assert!(
+            suggestions.iter().all(|s| !s.value.is_empty()),
+            "les suggestions ne doivent pas être vides"
+        );
+    }
+}
+
 #[test]
 fn test_split_line() {
     assert_eq!(split_line(":role coder"), vec![(":role", 0), ("coder", 6)],);

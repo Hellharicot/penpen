@@ -3343,6 +3343,54 @@ mod tests {
     }
 
     #[test]
+    fn test_use_session_q2_q3_q4() {
+        // Q2 : `:session` sans arg -> session `temp` fraîche (fichier temp supprimé).
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Repl;
+        config.use_session(None).unwrap();
+        assert_eq!(
+            config.session.as_ref().map(|s| s.name()),
+            Some(TEMP_SESSION_NAME)
+        );
+        assert!(config.session.as_ref().unwrap().is_empty());
+        assert!(!config.session_file(TEMP_SESSION_NAME).exists());
+
+        // Q3 : cible inexistante -> Session::new direct, sans confirmation.
+        config.use_session(Some("nonexistent-session")).unwrap();
+        assert_eq!(
+            config.session.as_ref().map(|s| s.name()),
+            Some("nonexistent-session")
+        );
+        assert!(config.session.as_ref().unwrap().is_empty());
+
+        // Q4 : session courante non vide + "non" à "Save session?" -> switch quand même.
+        // (exit_session -> Session::exit retourne Ok(()) sans sauvegarder, use_session continue.)
+        {
+            let mut cfg = config.clone();
+            let global = std::sync::Arc::new(parking_lot::RwLock::new(cfg.clone()));
+            let input = crate::config::Input::from_str(&global, "hello", None);
+            cfg.session.as_mut().unwrap().add_message(&input, "world").unwrap();
+            config = cfg;
+        }
+        assert!(!config.session.as_ref().unwrap().is_empty());
+        // Évite le prompt interactif "Save session?" : save_session = Some(false)
+        // emprunte le même chemin que la réponse "non" (return Ok(()) sans
+        // sauvegarder), puis use_session continue quand même (Q4).
+        config
+            .session
+            .as_mut()
+            .unwrap()
+            .set_save_session(Some(false));
+        config.use_session(Some("another-session")).unwrap();
+        assert_eq!(
+            config.session.as_ref().map(|s| s.name()),
+            Some("another-session"),
+            "Q4 : le switch doit avoir lieu même sans sauvegarde"
+        );
+        assert!(!config.session_file("nonexistent-session").exists());
+    }
+
+    #[test]
     fn test_dev_to_chat_exits_session_as_repl() {
         // Bug fix: DEV→CHAT must exit the active session with is_repl() == true
         // (mode changed BEFORE exit_session), so the session is properly closed.
