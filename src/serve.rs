@@ -566,7 +566,7 @@ impl Server {
             })
             .collect();
         let output = json!({
-            "id": uuid::Uuid::new_v4().to_string(),
+            "id": new_uuid_v4(),
             "results": results,
         });
         let res = Response::builder()

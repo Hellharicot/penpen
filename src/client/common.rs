@@ -21,6 +21,22 @@ use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::sync::mpsc::unbounded_channel;
 
+/// Merge a JSON patch object into `target` (RFC 7396 merge patch semantics).
+fn merge_json(target: &mut Value, patch: &Value) {
+    match (target, patch) {
+        (Value::Object(t), Value::Object(p)) => {
+            for (k, v) in p {
+                if v.is_null() {
+                    t.remove(k);
+                } else {
+                    merge_json(t.entry(k.clone()).or_insert(Value::Null), v);
+                }
+            }
+        }
+        (t, p) => *t = p.clone(),
+    }
+}
+
 const MODELS_YAML: &str = include_str!("../../models.yaml");
 
 pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
@@ -264,7 +280,7 @@ impl RequestData {
             self.url = patch_url.into();
         }
         if let Some(patch_body) = patch.get("body") {
-            json_patch::merge(&mut self.body, patch_body)
+            merge_json(&mut self.body, patch_body)
         }
         if let Some(patch_headers) = patch["headers"].as_object() {
             for (key, value) in patch_headers {

@@ -2,7 +2,6 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Result};
 use indexmap::IndexSet;
-use path_absolutize::Absolutize;
 
 pub fn safe_join_path<T1: AsRef<Path>, T2: AsRef<Path>>(
     base_path: T1,
@@ -73,7 +72,13 @@ pub fn get_patch_extension(path: &str) -> Option<String> {
 }
 
 pub fn to_absolute_path(path: &str) -> Result<String> {
-    Ok(Path::new(&path).absolutize()?.display().to_string())
+    let p = Path::new(&path);
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(p)
+    };
+    Ok(abs.display().to_string())
 }
 
 pub fn resolve_home_dir(path: &str) -> String {
