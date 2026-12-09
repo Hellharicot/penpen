@@ -955,7 +955,7 @@ mod tests {
 
     #[test]
     fn harness_dir_env_override() {
-        env::set_var("PENPEN_HARNESS_DIR", "/tmp/penpen-harness-test");
+        unsafe { env::set_var("PENPEN_HARNESS_DIR", "/tmp/penpen-harness-test") };
         assert_eq!(
             Config::harness_dir(),
             PathBuf::from("/tmp/penpen-harness-test")
@@ -964,7 +964,7 @@ mod tests {
             Config::harness_project_dir("my-proj"),
             PathBuf::from("/tmp/penpen-harness-test/my-proj")
         );
-        env::remove_var("PENPEN_HARNESS_DIR");
+        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
     }
 
     #[test]
@@ -1199,14 +1199,14 @@ mod tests {
         // Transition de phase réelle via apply_phase_command (cwd placé dans
         // le projet pour que project_harness_dir() pointe sur `dir`).
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
-        std::env::set_var("PENPEN_HARNESS_DIR", &root);
+        unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
         let cwd = env::current_dir().unwrap();
         env::set_current_dir(&dir).unwrap();
         let result = apply_phase_command("audit");
         env::set_current_dir(cwd).unwrap();
         match prev {
-            Some(v) => std::env::set_var("PENPEN_HARNESS_DIR", v),
-            None => std::env::remove_var("PENPEN_HARNESS_DIR"),
+            Some(v) => unsafe { std::env::set_var("PENPEN_HARNESS_DIR", v) },
+            None => unsafe { std::env::remove_var("PENPEN_HARNESS_DIR") },
         }
         result.unwrap();
         assert!(!subdir.exists(), "sous-répertoire <phase>/ supprimé au changement de phase");
@@ -1518,7 +1518,7 @@ mod tests {
         // Harness dir isolé avec une archive complète. Le nom de projet est
         // dérivé du cwd : on se place d'abord dans `repo` pour fixer le dir.
         let harness_root = root.join("harness");
-        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
@@ -1569,7 +1569,7 @@ mod tests {
             "working mode must be unchanged"
         );
 
-        env::remove_var("PENPEN_HARNESS_DIR");
+        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1578,7 +1578,7 @@ mod tests {
         let root = env::temp_dir().join(format!("penpen-orphan-arch-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&root);
         let harness_root = root.join("harness");
-        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = harness_root.join("my-proj");
         create_dir_all(dir.join("sub")).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
@@ -1595,7 +1595,7 @@ mod tests {
         assert!(archived.join("specs.yaml").exists());
         assert_eq!(std::fs::read_to_string(archived.join("sub").join("note.txt")).unwrap(), "data");
 
-        env::remove_var("PENPEN_HARNESS_DIR");
+        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1604,7 +1604,7 @@ mod tests {
         let root = env::temp_dir().join(format!("penpen-orphan-del-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&root);
         let harness_root = root.join("harness");
-        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = harness_root.join("my-proj");
         create_dir_all(&dir).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
@@ -1614,7 +1614,7 @@ mod tests {
         assert!(!dir.exists());
         assert!(!harness_root.join("archives").exists(), "aucune archive créée");
 
-        env::remove_var("PENPEN_HARNESS_DIR");
+        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1623,7 +1623,7 @@ mod tests {
         let root = env::temp_dir().join(format!("penpen-orphan-cancel-{}-{}", std::process::id(), timestamp()));
         let _ = std::fs::remove_dir_all(&root);
         let harness_root = root.join("harness");
-        env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = harness_root.join("my-proj");
         create_dir_all(&dir).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
@@ -1635,7 +1635,7 @@ mod tests {
             assert!(!harness_root.join("archives").exists());
         }
 
-        env::remove_var("PENPEN_HARNESS_DIR");
+        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
         let _ = std::fs::remove_dir_all(&root);
     }
 

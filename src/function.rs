@@ -1217,7 +1217,7 @@ mod tests {
         let config = test_config();
         config.write().dev_pilot = None;
         unsafe {
-            std::env::remove_var("TAVILY_API_KEY");
+            unsafe { std::env::remove_var("TAVILY_API_KEY") };
         }
         let results = eval_tool_calls(
             &config,
