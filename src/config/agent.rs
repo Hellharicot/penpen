@@ -97,11 +97,7 @@ impl Agent {
                 }
             }
         };
-        if model.data().reasoning.is_none() {
-            if let Some(reasoning) = &agent_config.reasoning {
-                model.data_mut().reasoning = Some(reasoning.clone());
-            }
-        }
+        apply_agent_reasoning(&mut model, &agent_config);
 
         let rag = if rag_path.exists() {
             Some(Arc::new(Rag::load(config, DEFAULT_AGENT_NAME, &rag_path)?))
@@ -552,9 +548,25 @@ pub struct AgentVariable {
     pub value: String,
 }
 
+/// Applique le champ `reasoning` de la config agent au modèle résolu, pour **tout**
+/// agent (harnais ou non). La config agent est la couche la plus spécifique : son
+/// `reasoning`, quand il est présent, prime sur celui défini sur le modèle
+/// (config globale models.yaml).
+fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
+    if let Some(reasoning) = &agent_config.reasoning {
+        model.data_mut().reasoning = Some(reasoning.clone());
+    }
+}
+
 /// Modèle par défaut d'un agent sans `model` explicite (étape 13) : un agent harnais
 /// `%role%` (nom réservé) utilise `dev_model` (fallback `chat_model`, décision Q2) ;
 /// un agent libre conserve le modèle courant.
+///
+/// Cause racine (OBJ-2) de l'ignorage passé du champ `reasoning` hors harnais : la
+/// résolution du modèle par défaut était conditionnée à `harness_role(name).is_some()`,
+/// ce qui restreignait l'application effective du champ `reasoning` de la config agent
+/// aux seuls agents du harnais. Depuis T-1, le `reasoning` est appliqué à tout modèle
+/// résolu via `apply_agent_reasoning` (appelé dans `Agent::init`), indépendamment du rôle.
 fn resolve_default_agent_model(config: &Config, name: &str) -> Result<Model> {
     if harness_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();
@@ -842,6 +854,79 @@ mod harness_resolution_tests {
         assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
         std::env::remove_var("PENPEN_AGENTS_DIR");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn free_agent_reasoning_high_is_applied_to_model() {
+        // Agent non-harnais (nom libre) avec `reasoning: high` : le champ doit être
+        // effectif sur le modèle résolu (ici le modèle courant), pas seulement pour
+        // les rôles harnais `%role%`.
+        let config = test_config_with_models();
+        let mut model = resolve_default_agent_model(&config, "my-agent").unwrap();
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
+    }
+
+    #[test]
+    fn agent_config_reasoning_overrides_model_reasoning() {
+        // La config agent est la couche la plus spécifique : son `reasoning`
+        // prime sur celui défini sur le modèle (models.yaml).
+        let mut model = Model::default();
+        model.data_mut().reasoning = Some(serde_json::json!({"reasoning_effort": "low"}));
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
+    }
+
+    #[test]
+    fn model_reasoning_kept_when_agent_config_has_none() {
+        // Sans champ `reasoning` dans la config agent, le modèle conserve son
+        // propre `reasoning`.
+        let mut model = Model::default();
+        model.data_mut().reasoning = Some(serde_json::json!({"reasoning_effort": "low"}));
+        let agent_config = AgentConfig::default();
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "low"}))
+        );
+    }
+
+    #[test]
+    fn diag_default_model_resolution_is_role_conditioned() {
+        // Diagnostic (OBJ-2) : la résolution du modèle par défaut distingue les rôles
+        // harnais `%role%` (dev_model) des agents libres (modèle courant). C'est cette
+        // condition `harness_role(name).is_some()` qui restreignait auparavant
+        // l'application effective du reasoning aux seuls agents du harnais.
+        let config = test_config_with_models();
+        let harness_model = resolve_default_agent_model(&config, "%dev%").unwrap();
+        let free_model = resolve_default_agent_model(&config, "my-agent").unwrap();
+        assert_eq!(harness_model.id(), "openai:gpt-4o-mini");
+        assert_eq!(free_model.id(), "openai:gpt-4o");
+    }
+
+    #[test]
+    fn harness_agent_specifier_keeps_custom_reasoning() {
+        // Non-régression OBJ-3 : un agent harnais (%specifier%) avec un champ
+        // `reasoning` personnalisé conserve ce niveau après la correction OBJ-1.
+        let config = test_config_with_models();
+        let mut model = resolve_default_agent_model(&config, "%specifier%").unwrap();
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
     }
 
     #[test]
