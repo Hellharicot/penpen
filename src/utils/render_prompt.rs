@@ -153,4 +153,15 @@ mod tests {
             "temp/coder)"
         );
     }
+
+    #[test]
+    fn test_render_conditional_reasoning() {
+        let prompt = "{?reasoning ({reasoning})}";
+        // reasoning non vide -> affiche "(contenu)"
+        assert_render!(prompt, [("reasoning", "pense fort"),], "(pense fort)");
+        // reasoning vide -> affiche rien
+        assert_render!(prompt, [("reasoning", ""),], "");
+        // reasoning absent du contexte -> affiche rien
+        assert_render!(prompt, [], "");
+    }
 }

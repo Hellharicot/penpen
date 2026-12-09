@@ -149,6 +149,11 @@ impl Session {
         self.tokens = self.model().total_tokens(&self.messages);
     }
 
+    /// Accès immutable aux messages de la session.
+    pub fn messages(&self) -> &Vec<Message> {
+        &self.messages
+    }
+
     /// Accès mutable aux messages (sessions temporaires du harnais, étape 4).
     pub fn messages_mut(&mut self) -> &mut Vec<Message> {
         &mut self.messages
@@ -707,7 +712,12 @@ impl RoleLike for Session {
     }
 
     fn set_model(&mut self, model: Model) {
-        if self.model().id() != model.id() {
+        // Toujours appliquer le modèle reçu : `:set reasoning` mute un clone
+        // du modèle courant (même id), donc un test sur l'id sauterait la
+        // mise à jour et le reasoning resterait invisible.
+        if self.model().id() != model.id()
+            || self.model().reasoning() != model.reasoning()
+        {
             self.model_id = model.id();
             self.model = model;
             self.dirty = true;

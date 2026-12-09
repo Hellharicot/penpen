@@ -38,6 +38,15 @@ Experience an interactive Chat-REPL with features like tab autocompletion, multi
 
 ![penpen-repl](https://github.com/user-attachments/assets/218fab08-cdae-4c3b-bcf8-39b6651f1362)
 
+#### Runtime settings (`:set`)
+
+In the REPL, `:set <key> <value>` modifies a runtime setting (`null` unsets the key):
+
+- `:set temperature <value>`, `:set top_p <value>`, `:set max_output_tokens <value>` — sampling parameters
+- `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set dry_run <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
+- `:set compress_threshold <value>`, `:set rag_top_k <value>`, `:set rag_reranker_model <value>` — session compression & RAG
+- `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
+
 ### Shell Assistant
 
 Elevate your command-line efficiency. Describe your tasks in natural language, and let PenPen transform them into precise shell commands. PenPen intelligently adjusts to your OS and shell environment.
@@ -165,7 +174,9 @@ Par exemple, pour que `%specifier%` utilise Mistral Small au lieu du modèle par
 model: mistral_think:mistral-small-latest
 ```
 
-Les champs supportés dans ce `config.yaml` sont : `model`, `temperature`, `top_p`, `stream`, `use_tools`, `agent_prelude`, `instructions` et `variables`.
+Les champs supportés dans ce `config.yaml` sont : `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` et `variables`.
+
+Dans les prompts REPL personnalisés (`left_prompt` / `right_prompt`), deux placeholders sont disponibles : `{reasoning}` = niveau de reasoning configuré du modèle (ex. `high`, via `reasoning_effort` dans `models.yaml` ; vide si aucun) et `{thinking}` = dernier bloc `<think>...</think>` du dernier message assistant (vide si aucun).
 
 Dans le même dossier `~/.config/penpen/agents/%<role>%/`, vous pouvez également surcharger la carte de l'agent (`agent.yaml`) ainsi que son fichier de messages (`messages.md`).
 
