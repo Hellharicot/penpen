@@ -2,16 +2,16 @@ use super::{ReplCommand, REPL_COMMANDS};
 
 use crate::{config::GlobalConfig, utils::fuzzy_filter};
 
-use reedline::{Completer, Span, Suggestion};
+use reedline::{Completer, CompletionResult, Span, Suggestion};
 use std::collections::HashMap;
 
 impl Completer for ReplCompleter {
-    fn complete(&mut self, line: &str, pos: usize) -> Vec<Suggestion> {
+    fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
         let mut suggestions = vec![];
         let line = &line[0..pos];
         let mut parts = split_line(line);
         if parts.is_empty() {
-            return suggestions;
+            return CompletionResult::fresh(suggestions);
         }
         if parts[0].0 == r#":::"# {
             parts.remove(0);
@@ -19,12 +19,12 @@ impl Completer for ReplCompleter {
 
         let parts_len = parts.len();
         if parts_len == 0 {
-            return suggestions;
+            return CompletionResult::fresh(suggestions);
         }
         let (cmd, cmd_start) = parts[0];
 
         if !cmd.starts_with(':') {
-            return suggestions;
+            return CompletionResult::fresh(suggestions);
         }
 
         if let Some(agent_prefix) = cmd.strip_prefix(":@") {
@@ -39,7 +39,7 @@ impl Completer for ReplCompleter {
                     .into_iter()
                     .map(|(value, description)| create_suggestion(&value, description, span)),
             );
-            return suggestions;
+            return CompletionResult::fresh(suggestions);
         }
 
         let state = self.config.read().state();
@@ -90,7 +90,7 @@ impl Completer for ReplCompleter {
                 create_suggestion(&name, description, span)
             }))
         }
-        suggestions
+        CompletionResult::fresh(suggestions)
     }
 }
 
@@ -131,11 +131,13 @@ fn create_suggestion(value: &str, description: &str, span: Span) -> Suggestion {
     };
     Suggestion {
         value: value.to_string(),
+        display_override: None,
         description,
         style: None,
         extra: None,
         span,
         append_whitespace: false,
+        match_indices: None,
     }
 }
 
@@ -195,7 +197,7 @@ mod tests {
         }
 
         // La complétion de `:session ` délègue à repl_complete -> list_sessions().
-        let suggestions = completer.complete(":session ", 9);
+        let suggestions = completer.complete(":session ", 9).suggestions().to_vec();
         assert!(
             suggestions.iter().all(|s| !s.value.is_empty()),
             "les suggestions ne doivent pas être vides"
