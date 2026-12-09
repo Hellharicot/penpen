@@ -902,6 +902,21 @@ mod harness_resolution_tests {
     }
 
     #[test]
+    fn harness_agent_specifier_keeps_custom_reasoning() {
+        // Non-régression OBJ-3 : un agent harnais (%specifier%) avec un champ
+        // `reasoning` personnalisé conserve ce niveau après la correction OBJ-1.
+        let config = test_config_with_models();
+        let mut model = resolve_default_agent_model(&config, "%specifier%").unwrap();
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
+    }
+
+    #[test]
     fn agent_config_deserializes_reasoning_yaml() {
         let yaml = "model: mistral:mistral-large-latest\nreasoning:\n  reasoning_effort: medium\n";
         let config: AgentConfig = serde_yaml::from_str(yaml).unwrap();
