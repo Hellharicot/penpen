@@ -563,6 +563,12 @@ fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
 /// Modèle par défaut d'un agent sans `model` explicite (étape 13) : un agent harnais
 /// `%role%` (nom réservé) utilise `dev_model` (fallback `chat_model`, décision Q2) ;
 /// un agent libre conserve le modèle courant.
+///
+/// Cause racine (OBJ-2) de l'ignorage passé du champ `reasoning` hors harnais : la
+/// résolution du modèle par défaut était conditionnée à `harness_role(name).is_some()`,
+/// ce qui restreignait l'application effective du champ `reasoning` de la config agent
+/// aux seuls agents du harnais. Depuis T-1, le `reasoning` est appliqué à tout modèle
+/// résolu via `apply_agent_reasoning` (appelé dans `Agent::init`), indépendamment du rôle.
 fn resolve_default_agent_model(config: &Config, name: &str) -> Result<Model> {
     if harness_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();
@@ -880,6 +886,19 @@ mod harness_resolution_tests {
             model.data().reasoning,
             Some(serde_json::json!({"reasoning_effort": "low"}))
         );
+    }
+
+    #[test]
+    fn diag_default_model_resolution_is_role_conditioned() {
+        // Diagnostic (OBJ-2) : la résolution du modèle par défaut distingue les rôles
+        // harnais `%role%` (dev_model) des agents libres (modèle courant). C'est cette
+        // condition `harness_role(name).is_some()` qui restreignait auparavant
+        // l'application effective du reasoning aux seuls agents du harnais.
+        let config = test_config_with_models();
+        let harness_model = resolve_default_agent_model(&config, "%dev%").unwrap();
+        let free_model = resolve_default_agent_model(&config, "my-agent").unwrap();
+        assert_eq!(harness_model.id(), "openai:gpt-4o-mini");
+        assert_eq!(free_model.id(), "openai:gpt-4o");
     }
 
     #[test]
