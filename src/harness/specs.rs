@@ -91,7 +91,7 @@ pub fn specs_path(dir: &Path) -> std::path::PathBuf {
 /// `state.yaml`.
 pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = serde_yaml::to_string(specs).context("Unable to serialize `specs.yaml`")?;
+    let text = serde_yaml_ng::to_string(specs).context("Unable to serialize `specs.yaml`")?;
     let path = specs_path(dir);
     write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
     record_checksum(dir, SPECS_FILE)?;
@@ -106,7 +106,7 @@ pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
         return Ok(SpecsYaml::default());
     }
     let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let specs: SpecsYaml = serde_yaml::from_str(&text)
+    let specs: SpecsYaml = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(specs)
 }

@@ -1,5 +1,4 @@
 use anyhow::{anyhow, Result};
-use chrono::Utc;
 use indexmap::IndexMap;
 use parking_lot::RwLock;
 use std::sync::LazyLock;
@@ -21,7 +20,7 @@ pub fn is_valid_access_token(client_name: &str) -> bool {
         Some(v) => v,
         None => return false,
     };
-    !token.is_empty() && Utc::now().timestamp() < *expires_at
+    !token.is_empty() && jiff::Timestamp::now().as_second() < *expires_at
 }
 
 pub fn set_access_token(client_name: &str, token: String, expires_at: i64) {

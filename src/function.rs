@@ -516,7 +516,7 @@ impl Functions {
                 for file in files {
                     let ctx = || format!("Failed to load tool declaration {}", file.display());
                     let content = fs::read_to_string(&file).with_context(&ctx)?;
-                    let decl: FunctionDeclaration = serde_yaml::from_str(&content).with_context(ctx)?;
+                    let decl: FunctionDeclaration = serde_yaml_ng::from_str(&content).with_context(ctx)?;
                     if declarations.iter().any(|d| d.name == decl.name) {
                         bail!("Duplicate tool declaration '{}' at {}", decl.name, file.display());
                     }
@@ -605,7 +605,7 @@ impl Toolkits {
         let map: IndexMap<String, Toolkit> = if path.exists() {
             let ctx = || format!("Failed to load toolkits at {}", path.display());
             let content = fs::read_to_string(path).with_context(ctx)?;
-            serde_yaml::from_str(&content).with_context(ctx)?
+            serde_yaml_ng::from_str(&content).with_context(ctx)?
         } else {
             IndexMap::new()
         };
@@ -1002,9 +1002,9 @@ mod tests {
     fn max_rounds_default_is_unlimited_and_configurable() {
         let cfg = Config::default();
         assert_eq!(cfg.max_rounds, -1);
-        let parsed: Config = serde_yaml::from_str("max_rounds: 42\n").unwrap();
+        let parsed: Config = serde_yaml_ng::from_str("max_rounds: 42\n").unwrap();
         assert_eq!(parsed.max_rounds, 42);
-        let parsed_unlimited: Config = serde_yaml::from_str("max_rounds: -1\n").unwrap();
+        let parsed_unlimited: Config = serde_yaml_ng::from_str("max_rounds: -1\n").unwrap();
         assert_eq!(parsed_unlimited.max_rounds, -1);
     }
 
@@ -1183,7 +1183,7 @@ mod tests {
     fn web_search_schema_is_valid_and_explorer_capped() {
         let schema = crate::harness::assets::harness_tool_schema("web_search")
             .expect("web_search schema missing");
-        let value: serde_yaml::Value = serde_yaml::from_str(schema).unwrap();
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema).unwrap();
         assert_eq!(value["name"].as_str(), Some("web_search"));
         assert_eq!(value["parameters"]["properties"]["query"]["type"].as_str(), Some("string"));
         assert_eq!(

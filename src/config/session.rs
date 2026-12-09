@@ -95,7 +95,7 @@ impl Session {
         let content = read_to_string(path)
             .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
         let mut session: Self =
-            serde_yaml::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
+            serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
         session.model = Model::retrieve_model(config, &session.model_id, ModelType::Chat)?;
 
@@ -216,7 +216,7 @@ impl Session {
         }
         data["messages"] = json!(self.messages);
 
-        let output = serde_yaml::to_string(&data)
+        let output = serde_yaml_ng::to_string(&data)
             .with_context(|| format!("Unable to show info about session '{}'", &self.name))?;
         Ok(output)
     }
@@ -484,8 +484,7 @@ impl Session {
                     format!("Failed to create directory '{}'", session_dir.display())
                 })?;
 
-                let now = chrono::Local::now();
-                session_name = now.format("%Y%m%dT%H%M%S").to_string();
+                session_name = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
                 if let Some(autoname) = self.autoname() {
                     session_name = format!("{session_name}-{autoname}")
                 }
@@ -501,7 +500,7 @@ impl Session {
 
         self.path = Some(session_path.display().to_string());
 
-        let content = serde_yaml::to_string(&self)
+        let content = serde_yaml_ng::to_string(&self)
             .with_context(|| format!("Failed to serde session '{}'", self.name))?;
         write(session_path, content).with_context(|| {
             format!(
@@ -649,7 +648,7 @@ impl Session {
 
     pub fn echo_messages(&self, input: &Input) -> String {
         let messages = self.build_messages(input);
-        serde_yaml::to_string(&messages).unwrap_or_else(|_| "Unable to echo message".into())
+        serde_yaml_ng::to_string(&messages).unwrap_or_else(|_| "Unable to echo message".into())
     }
 
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {

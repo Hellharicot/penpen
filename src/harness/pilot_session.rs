@@ -21,7 +21,7 @@ fn pilot_session_path(project_dir: &Path, phase: &str) -> PathBuf {
 pub fn load_pilot_session(project_dir: &Path, phase: &str) -> Option<Session> {
     let path = pilot_session_path(project_dir, phase);
     let content = read_to_string(&path).ok()?;
-    serde_yaml::from_str(&content).ok()
+    serde_yaml_ng::from_str(&content).ok()
 }
 
 /// Persiste la session de pilotage d'une phase (crée `pilot_sessions/` si besoin).
@@ -31,7 +31,7 @@ pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) ->
         create_dir_all(parent)
             .with_context(|| format!("Unable to create {}", parent.display()))?;
     }
-    let content = serde_yaml::to_string(session)
+    let content = serde_yaml_ng::to_string(session)
         .with_context(|| format!("Unable to serialize pilot session for phase {phase}"))?;
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
@@ -76,7 +76,7 @@ pub fn subagent_session_path(project_dir: &Path, phase: &str, role: &str) -> Pat
 pub fn load_subagent_session(project_dir: &Path, phase: &str, role: &str) -> Option<Session> {
     let path = subagent_session_path(project_dir, phase, role);
     let content = read_to_string(&path).ok()?;
-    serde_yaml::from_str(&content).ok()
+    serde_yaml_ng::from_str(&content).ok()
 }
 
 /// Persiste la session d'un sous-agent (crée `pilot_sessions/<phase>/` si besoin).
@@ -91,7 +91,7 @@ pub fn save_subagent_session(
         create_dir_all(parent)
             .with_context(|| format!("Unable to create {}", parent.display()))?;
     }
-    let content = serde_yaml::to_string(session)
+    let content = serde_yaml_ng::to_string(session)
         .with_context(|| format!("Unable to serialize subagent session for role {role}"))?;
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
@@ -146,8 +146,8 @@ mod tests {
         save_pilot_session(&dir, phase, &session).unwrap();
         assert!(pilot_session_path(&dir, phase).exists());
         let loaded = load_pilot_session(&dir, phase).expect("session should load");
-        let original = serde_yaml::to_string(&session).unwrap();
-        let reloaded = serde_yaml::to_string(&loaded).unwrap();
+        let original = serde_yaml_ng::to_string(&session).unwrap();
+        let reloaded = serde_yaml_ng::to_string(&loaded).unwrap();
         assert_eq!(original, reloaded);
 
         // Suppression, puis suppression à nouveau sans erreur.
@@ -182,8 +182,8 @@ mod tests {
         let path = dir.join("pilot_sessions").join(phase).join(format!("{role}.yaml"));
         assert!(path.exists());
         let loaded = load_subagent_session(&dir, phase, role).expect("session should load");
-        let original = serde_yaml::to_string(&session).unwrap();
-        let reloaded = serde_yaml::to_string(&loaded).unwrap();
+        let original = serde_yaml_ng::to_string(&session).unwrap();
+        let reloaded = serde_yaml_ng::to_string(&loaded).unwrap();
         assert_eq!(original, reloaded);
 
         // Suppression individuelle, puis suppression à nouveau sans erreur.

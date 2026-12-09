@@ -264,13 +264,14 @@ async fn shell_execute(
     }
     if *IS_STDOUT_TERMINAL {
         let options = ["execute", "revise", "describe", "copy", "quit"];
-        let command = color_text(eval_str.trim(), nu_ansi_term::Color::Rgb(255, 165, 0));
-        let first_letter_color = nu_ansi_term::Color::Cyan;
+        let command = color_text(eval_str.trim(), anstyle::Color::Rgb(anstyle::RgbColor(255, 165, 0)));
+        let first_letter_color = anstyle::Color::Ansi(anstyle::AnsiColor::Cyan);
         let prompt_text = options
             .iter()
             .map(|v| format!("{}{}", color_text(&v[0..1], first_letter_color), &v[1..]))
             .collect::<Vec<String>>()
             .join(&dimmed_text(" | "));
+        #[allow(clippy::never_loop)]
         loop {
             println!("{command}");
             let answer_char =

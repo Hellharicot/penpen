@@ -83,7 +83,7 @@ pub fn project_name(raw: &str) -> String {
 
 /// Timestamp compact `YYYY-MM-DDTHH-MM-SS` (compatible tous systèmes de fichiers).
 pub fn timestamp() -> String {
-    chrono::Local::now().format("%Y-%m-%dT%H-%M-%S").to_string()
+    jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
 }
 
 /// `project_name` dérivé du `basename` du dossier courant (`pwd`).
