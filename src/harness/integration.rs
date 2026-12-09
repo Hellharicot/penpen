@@ -689,7 +689,7 @@ mod tests {
         // Mutex global + env var + cwd projet (project_harness_dir lit le cwd).
         let _guard = cwd_guard();
         let prev_harness = std::env::var("PENPEN_HARNESS_DIR").ok();
-        std::env::set_var("PENPEN_HARNESS_DIR", &harness_root);
+        unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&repo).unwrap();
 
@@ -718,8 +718,8 @@ mod tests {
 
         let _ = std::env::set_current_dir(cwd);
         match prev_harness {
-            Some(v) => std::env::set_var("PENPEN_HARNESS_DIR", v),
-            None => std::env::remove_var("PENPEN_HARNESS_DIR"),
+            Some(v) => unsafe { std::env::set_var("PENPEN_HARNESS_DIR", v) },
+            None => unsafe { std::env::remove_var("PENPEN_HARNESS_DIR") },
         }
         drop(_guard);
         let _ = fs::remove_dir_all(&root);

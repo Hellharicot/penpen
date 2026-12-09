@@ -3002,7 +3002,9 @@ pub fn load_env_file() -> Result<()> {
             continue;
         }
         if let Some((key, value)) = line.split_once('=') {
-            env::set_var(key.trim(), value.trim());
+            // SAFETY: called once at startup, before any threads are spawned,
+            // and only mutates the process environment from the main thread.
+            unsafe { env::set_var(key.trim(), value.trim()) };
         }
     }
     Ok(())
