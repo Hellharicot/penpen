@@ -97,11 +97,7 @@ impl Agent {
                 }
             }
         };
-        if model.data().reasoning.is_none() {
-            if let Some(reasoning) = &agent_config.reasoning {
-                model.data_mut().reasoning = Some(reasoning.clone());
-            }
-        }
+        apply_agent_reasoning(&mut model, &agent_config);
 
         let rag = if rag_path.exists() {
             Some(Arc::new(Rag::load(config, DEFAULT_AGENT_NAME, &rag_path)?))
@@ -552,6 +548,18 @@ pub struct AgentVariable {
     pub value: String,
 }
 
+/// Applique le champ `reasoning` de la config agent au modèle résolu, pour **tout**
+/// agent (harnais ou non). La priorité reste au `reasoning` déjà présent sur le
+/// modèle (`model.data().reasoning.is_none()`), ce qui préserve le comportement
+/// des rôles harnais (OBJ-3).
+fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
+    if model.data().reasoning.is_none() {
+        if let Some(reasoning) = &agent_config.reasoning {
+            model.data_mut().reasoning = Some(reasoning.clone());
+        }
+    }
+}
+
 /// Modèle par défaut d'un agent sans `model` explicite (étape 13) : un agent harnais
 /// `%role%` (nom réservé) utilise `dev_model` (fallback `chat_model`, décision Q2) ;
 /// un agent libre conserve le modèle courant.
@@ -842,6 +850,36 @@ mod harness_resolution_tests {
         assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
         std::env::remove_var("PENPEN_AGENTS_DIR");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn free_agent_reasoning_high_is_applied_to_model() {
+        // Agent non-harnais (nom libre) avec `reasoning: high` : le champ doit être
+        // effectif sur le modèle résolu (ici le modèle courant), pas seulement pour
+        // les rôles harnais `%role%`.
+        let config = test_config_with_models();
+        let mut model = resolve_default_agent_model(&config, "my-agent").unwrap();
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
+    }
+
+    #[test]
+    fn model_reasoning_takes_priority_over_agent_config() {
+        // OBJ-3 : un reasoning déjà présent sur le modèle n'est pas écrasé.
+        let mut model = Model::default();
+        model.data_mut().reasoning = Some(serde_json::json!({"reasoning_effort": "low"}));
+        let mut agent_config = AgentConfig::default();
+        agent_config.reasoning = Some(serde_json::json!({"reasoning_effort": "high"}));
+        apply_agent_reasoning(&mut model, &agent_config);
+        assert_eq!(
+            model.data().reasoning,
+            Some(serde_json::json!({"reasoning_effort": "low"}))
+        );
     }
 
     #[test]
