@@ -82,7 +82,7 @@ impl Agent {
         }
         agent_config.load_envs(&definition.name);
 
-        let model = {
+        let mut model = {
             let config = config.read();
             match agent_config.model_id.as_ref() {
                 Some(model_id) => Model::retrieve_model(&config, model_id, ModelType::Chat)?,
@@ -97,6 +97,11 @@ impl Agent {
                 }
             }
         };
+        if model.data().reasoning.is_none() {
+            if let Some(reasoning) = &agent_config.reasoning {
+                model.data_mut().reasoning = Some(reasoning.clone());
+            }
+        }
 
         let rag = if rag_path.exists() {
             Some(Arc::new(Rag::load(config, DEFAULT_AGENT_NAME, &rag_path)?))
@@ -409,6 +414,8 @@ pub struct AgentConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub use_tools: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<bool>,
@@ -448,6 +455,11 @@ impl AgentConfig {
         }
         if let Some(v) = read_env_value::<f64>(&with_prefix("top_p")) {
             self.top_p = v;
+        }
+        if let Ok(v) = env::var(with_prefix("reasoning")) {
+            if let Ok(v) = serde_json::from_str(&v) {
+                self.reasoning = Some(v);
+            }
         }
         if let Some(v) = read_env_value::<String>(&with_prefix("use_tools")) {
             self.use_tools = v;
@@ -830,6 +842,29 @@ mod harness_resolution_tests {
         assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
         std::env::remove_var("PENPEN_AGENTS_DIR");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn agent_config_deserializes_reasoning_yaml() {
+        let yaml = "model: mistral:mistral-large-latest\nreasoning:\n  reasoning_effort: medium\n";
+        let config: AgentConfig = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(
+            config.reasoning,
+            Some(serde_json::json!({"reasoning_effort": "medium"}))
+        );
+    }
+
+    #[test]
+    fn agent_config_loads_reasoning_from_env() {
+        let env_name = normalize_env_name("myagent_reasoning");
+        std::env::set_var(&env_name, "{\"reasoning_effort\":\"high\"}");
+        let mut config = AgentConfig::default();
+        config.load_envs("myagent");
+        std::env::remove_var(&env_name);
+        assert_eq!(
+            config.reasoning,
+            Some(serde_json::json!({"reasoning_effort": "high"}))
+        );
     }
 
     #[test]

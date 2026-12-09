@@ -4,6 +4,7 @@
 model: openai:gpt-4o             # Specify the LLM to use
 temperature: null                # Set default temperature parameter, range (0, 1)
 top_p: null                      # Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
+reasoning: null                  # ex. {reasoning_effort: medium}
 use_tools: null                  # Which additional tools to use by agent. (e.g. 'fs,web_search')
 stream: null                     # Override the global `stream` setting for this agent (true|false)
 agent_prelude: null              # Set a session to use when starting the agent. (e.g. temp, default)

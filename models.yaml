@@ -286,10 +286,12 @@
       max_input_tokens: 131072
       input_price: 2
       output_price: 5
+      # reasoning: {reasoning_effort: high}   # ex. pour activer le raisonnement (modèles magistral)
     - name: magistral-small-latest
       max_input_tokens: 131072
       input_price: 0.5
       output_price: 1.5
+      # reasoning: {reasoning_effort: high}   # ex. pour activer le raisonnement (modèles magistral)
     - name: devstral-medium-latest
       max_input_tokens: 262144
       input_price: 0.4

@@ -202,6 +202,10 @@ impl Model {
         self.data.patch.as_ref()
     }
 
+    pub fn reasoning(&self) -> Option<&serde_json::Value> {
+        self.data.reasoning.as_ref()
+    }
+
     pub fn max_input_tokens(&self) -> Option<usize> {
         self.data.max_input_tokens
     }
@@ -333,6 +337,8 @@ pub struct ModelData {
     pub cache_read_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patch: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<serde_json::Value>,
 
     // chat-only properties
     #[serde(skip_serializing_if = "Option::is_none")]

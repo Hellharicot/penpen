@@ -687,6 +687,10 @@ impl Config {
             let model_id = self.base_model_id().to_string();
             if !model_id.is_empty() && self.model.id() != model_id {
                 self.set_model(&model_id)?;
+            } else {
+                // Le model est déjà résolu : on invalide juste le cache pour que
+                // la prochaine résolution reflète le nouveau mode (étape 14).
+                *self.base_model_cache.write().unwrap() = None;
             }
         }
         Ok(())
@@ -871,6 +875,10 @@ impl Config {
                     .map(|v| format!("{v} (current model)"))
                     .unwrap_or_else(|| "null".into()),
             ),
+            (
+                "reasoning",
+                crate::utils::reasoning_level(role.model().reasoning()),
+            ),
             ("save_session", format_option_value(&self.save_session)),
             ("compress_threshold", self.compress_threshold.to_string()),
             (
@@ -909,71 +917,80 @@ impl Config {
     }
 
     pub fn update(config: &GlobalConfig, data: &str) -> Result<()> {
-        let parts: Vec<&str> = data.split_whitespace().collect();
-        if parts.len() != 2 {
+        // `value` = tout le reste de la ligne (supporte le JSON avec espaces,
+        // ex. `:set reasoning {"reasoning_effort": "high"}`).
+        let (key, value) = match data.split_once(' ') {
+            Some((key, value)) => (key, value.trim()),
+            None => bail!("Usage: /set <key> <value>. If value is null, unset key."),
+        };
+        if value.is_empty() {
             bail!("Usage: /set <key> <value>. If value is null, unset key.");
         }
-        let key = parts[0];
-        let value = parts[1];
+        // Premier token pour les clés historiques qui n'acceptent qu'un seul
+        // token (comportement identique à l'ancien parsing par split_whitespace).
+        let token = value.split_whitespace().next().unwrap_or(value);
         match key {
             "temperature" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_temperature(value);
             }
             "top_p" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_top_p(value);
             }
             "use_tools" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_use_tools(value);
             }
             "max_output_tokens" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_max_output_tokens(value);
             }
             "save_session" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_save_session(value);
             }
             "compress_threshold" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 config.write().set_compress_threshold(value);
             }
             "rag_reranker_model" => {
-                let value = parse_value(value)?;
+                let value = parse_value(token)?;
                 Self::set_rag_reranker_model(config, value)?;
             }
             "rag_top_k" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 Self::set_rag_top_k(config, value)?;
             }
             "dry_run" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 config.write().dry_run = value;
             }
             "function_calling" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 if value && config.write().functions.is_empty() {
                     bail!("Function calling cannot be enabled because no functions are installed.")
                 }
                 config.write().function_calling = value;
             }
             "stream" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 config.write().stream = value;
             }
             "save" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 config.write().save = value;
             }
             "highlight" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 config.write().highlight = value;
             }
             "show_thinking" => {
-                let value = value.parse().with_context(|| "Invalid value")?;
+                let value = token.parse().with_context(|| "Invalid value")?;
                 config.write().show_thinking = value;
+            }
+            "reasoning" => {
+                config.write().set_reasoning(value)?;
             }
             _ => bail!("Unknown key '{key}'"),
         }
@@ -1139,11 +1156,67 @@ impl Config {
         };
     }
 
+    /// Définit le champ `reasoning` du modèle courant, à la volée.
+    /// Réservé aux modèles Mistral : `null` -> `None`, sinon la valeur est
+    /// parsée en JSON si possible (ex. `{"reasoning_effort": "high"}`),
+    /// injectée telle quelle sinon.
+    pub fn set_reasoning(&mut self, value: &str) -> Result<()> {
+        let client = self.current_model().client_name().to_string();
+        if client != "mistral" {
+            bail!("reasoning can only be set on Mistral models (current: '{client}')");
+        }
+        let parsed = if value == "null" {
+            None
+        } else {
+            match serde_json::from_str::<serde_json::Value>(value) {
+                Ok(v) => Some(v),
+                Err(_) => Some(serde_json::Value::String(value.to_string())),
+            }
+        };
+        match self.role_like_mut() {
+            Some(role_like) => {
+                let mut m = role_like.model().clone();
+                m.data_mut().reasoning = parsed;
+                role_like.set_model(m);
+            }
+            None => {
+                // Met à jour le modèle réellement servi quand aucun
+                // role/session/agent ne surcharge : le cache `base_model_cache`
+                // et, si base_model_id() == self.model.id(), `self.model`
+                // lui-même (sinon base_model() retombe dessus via le fallback).
+                *self.base_model_cache.write().unwrap() = None;
+                if self.base_model_id() == self.model.id() {
+                    self.model.data_mut().reasoning = parsed;
+                } else {
+                    // base_model() re-résout le modèle de base via
+                    // retrieve_model (copie fraîche, sans le reasoning) : on met
+                    // en cache une copie mutée pour que le reasoning soit visible
+                    // partout (extract_role, :info, {reasoning}, body Mistral).
+                    let mut base = self.base_model();
+                    base.data_mut().reasoning = parsed;
+                    *self.base_model_cache.write().unwrap() = Some(base);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn set_model(&mut self, model_id: &str) -> Result<()> {
         let model = Model::retrieve_model(self, model_id, ModelType::Chat)?;
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {
+                // Étape 14 : sans role/session/agent, `base_model_id()` (chat_model
+                // en CHAT, dev_model en DEV) doit rester synchronisé avec
+                // `self.model`, sinon `base_model()` sert une copie obsolète via
+                // `base_model_cache` et les mutations de `self.model`
+                // (set_reasoning, set_max_output_tokens) deviennent invisibles.
+                if self.working_mode.is_dev() {
+                    self.dev_model = Some(model_id.to_string());
+                } else {
+                    self.chat_model = model_id.to_string();
+                }
+                *self.base_model_cache.write().unwrap() = None;
                 self.model = model;
             }
         }
@@ -2076,6 +2149,7 @@ impl Config {
                         "save",
                         "highlight",
                         "show_thinking",
+                        "reasoning",
                     ];
                     values.sort_unstable();
                     values
@@ -2130,6 +2204,9 @@ impl Config {
                     .collect(),
                 "highlight" => complete_bool(self.highlight),
                 "show_thinking" => complete_bool(self.show_thinking),
+                // Pas de complétion de valeurs pour `reasoning` : n'importe
+                // quelle valeur tapée est acceptée (validée côté API Mistral).
+                "reasoning" => vec![],
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
@@ -2282,15 +2359,22 @@ impl Config {
         // harnais : modèle surchargé du pilote actif (P6,
         // `agents/%role%/config.yaml`), sinon dev_model — jamais celui d'une
         // éventuelle session CHAT active.
-        if self.working_mode.is_dev() {
-            let model_id = self
-                .dev_pilot_model
-                .clone()
-                .unwrap_or_else(|| self.base_model().id());
-            output.insert("model", model_id);
+        let prompt_model = if self.working_mode.is_dev() {
+            match &self.dev_pilot_model {
+                Some(model_id) => Model::retrieve_model(self, model_id, ModelType::Chat)
+                    .unwrap_or_else(|_| self.base_model()),
+                None => self.base_model(),
+            }
         } else {
-            output.insert("model", role.model().id());
-        }
+            role.model().clone()
+        };
+        output.insert("model", prompt_model.id());
+        // {reasoning} = niveau de reasoning configuré du modèle affiché
+        // (ex. "high" via reasoning_effort dans models.yaml), vide si aucun.
+        output.insert(
+            "reasoning",
+            crate::utils::reasoning_level(prompt_model.reasoning()),
+        );
         output.insert("client_name", role.model().client_name().to_string());
         output.insert("model_name", role.model().name().to_string());
         output.insert(
@@ -2344,6 +2428,30 @@ impl Config {
             output.insert("billed_input_tokens", billed_in.to_string());
             output.insert("billed_cached_tokens", billed_cached.to_string());
             output.insert("billed_output_tokens", billed_out.to_string());
+            // Dernier bloc <think>...</think> du dernier message assistant.
+            let thinking = session
+                .messages()
+                .iter()
+                .rev()
+                .find(|m| m.role.is_assistant())
+                .and_then(|m| match &m.content {
+                    crate::client::MessageContent::Text(text) => {
+                        crate::utils::extract_think_tag(text)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
+            output.insert("thinking", thinking);
+        } else if let Some(last_message) = &self.last_message {
+            // Hors session (CHAT sans session, DEV) : {thinking} est alimenté
+            // depuis le think du dernier output connu (last_message.output),
+            // qui contient le bloc <think>...</think> rendu par le client.
+            let thinking = crate::utils::extract_think_tag(&last_message.output)
+                .unwrap_or_default();
+            output.insert("thinking", thinking);
+        } else {
+            // Toujours insérer la clé, vide par défaut.
+            output.insert("thinking", String::new());
         }
         if let Some(rag) = &self.rag {
             output.insert("rag", rag.name().to_string());
@@ -2869,6 +2977,18 @@ impl Config {
     }
 }
 
+/// Charge le fichier `.env` utilisateur au démarrage (appelé depuis `main.rs:37`).
+///
+/// AUDIT (BACKLOG étape 13) : c'est le SEUL point de `std::env::set_var` global
+/// hors tests de tout le binaire — comportement voulu (chargement du .env utilisateur).
+/// Le chargement/exécution des tools personnalisés de ~/.config/penpen/tools
+/// (src/function.rs: `Functions::init` ~500, `run_llm_function_with_config` ~826-893)
+/// ne modifie JAMAIS l'env globale du process : les variables (PATH, LLM_OUTPUT,
+/// PENPEN_USAGE_FILE) sont injectées via une HashMap `envs` locale passée à
+/// `run_command` (src/utils/command.rs:81), qui les transmet au sous-processus via
+/// `Command::envs(...)` uniquement. Tous les autres set_var/remove_var du code
+/// (src/config/agent.rs, src/harness/*, src/function.rs:1220) sont dans des
+/// `#[cfg(test)] mod tests`.
 pub fn load_env_file() -> Result<()> {
     let env_file_path = Config::env_file();
     let contents = match read_to_string(&env_file_path) {
@@ -3145,6 +3265,439 @@ mod tests {
         assert_eq!(vars.get("consume_tokens").map(|s| s.as_str()), Some("2000"));
         assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("0"));
         assert_eq!(vars.get("consume_cost").map(|s| s.as_str()), Some("0.0123"));
+    }
+
+    #[test]
+    fn thinking_var_contains_last_think_block_of_last_assistant_message() {
+        let mut config = Config::default();
+        let mut session = crate::config::session::Session::new(&config, "test");
+        session.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::User,
+            crate::client::MessageContent::Text("hello".to_string()),
+        ));
+        session.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::Assistant,
+            crate::client::MessageContent::Text(
+                "<think>je réfléchis</think>réponse".to_string(),
+            ),
+        ));
+        config.session = Some(session);
+        let vars = config.generate_prompt_context();
+        assert_eq!(
+            vars.get("thinking").map(|s| s.as_str()),
+            Some("je réfléchis")
+        );
+    }
+
+    #[test]
+    fn thinking_var_from_last_message_without_session() {
+        // Hors session : {thinking} est extrait du think de last_message.output.
+        let mut config = Config::default();
+        config.session = None;
+        let global = Arc::new(RwLock::new(config));
+        let input = Input::from_str(&global, "hello", None);
+        {
+            let mut cfg = global.write();
+            cfg.last_message = Some(LastMessage::new(
+                input,
+                "<think>je réfléchis hors session</think>\n\nréponse".to_string(),
+            ));
+        }
+        let cfg = global.read();
+        let vars = cfg.generate_prompt_context();
+        assert_eq!(
+            vars.get("thinking").map(|s| s.as_str()),
+            Some("je réfléchis hors session")
+        );
+    }
+
+    #[test]
+    fn thinking_var_is_empty_key_without_session_and_last_message() {
+        // Sans session ni last_message : la clé existe, vide.
+        let mut config = Config::default();
+        config.session = None;
+        config.last_message = None;
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some(""));
+    }
+
+    #[test]
+    fn thinking_var_is_empty_without_think_block() {
+        let mut config = Config::default();
+        let mut session = crate::config::session::Session::new(&config, "test");
+        session.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::Assistant,
+            crate::client::MessageContent::Text("réponse sans think".to_string()),
+        ));
+        config.session = Some(session);
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some(""));
+    }
+
+    #[test]
+    fn thinking_var_full_flow_session_think_then_render_prompt() {
+        // Flux complet : session avec un message assistant contenant
+        // `<think>xxx</think>réponse` (texte brut stocké tel quel, sans
+        // strip_think_tag), puis generate_prompt_context + render_prompt.
+        let mut config = Config::default();
+        let mut session = crate::config::session::Session::new(&config, "temp");
+        session.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::User,
+            crate::client::MessageContent::Text("hello".to_string()),
+        ));
+        session.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::Assistant,
+            crate::client::MessageContent::Text("<think>xxx</think>réponse".to_string()),
+        ));
+        config.session = Some(session);
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some("xxx"));
+        let rendered = crate::utils::render_prompt("{?thinking ({thinking})}", &vars);
+        assert_eq!(rendered, "(xxx)");
+        // Sans thinking (session sans think), le bloc conditionnel disparaît.
+        let mut config2 = Config::default();
+        let mut session2 = crate::config::session::Session::new(&config2, "temp");
+        session2.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::Assistant,
+            crate::client::MessageContent::Text("réponse".to_string()),
+        ));
+        config2.session = Some(session2);
+        let vars2 = config2.generate_prompt_context();
+        assert_eq!(
+            crate::utils::render_prompt("{?thinking ({thinking})}", &vars2),
+            ""
+        );
+    }
+
+    #[test]
+    fn reasoning_var_is_model_level() {
+        // {reasoning} = niveau de reasoning configuré du modèle
+        // (reasoning_effort), PAS le contenu du think ; {thinking} reste vide.
+        let mut config = Config::default();
+        config.model = {
+            let mut m = Model::new("test", "test-model");
+            m.data_mut().reasoning = Some(json!({"reasoning_effort": "high"}));
+            m
+        };
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
+        assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some(""));
+        // Rendu via render_prompt : {?reasoning ({reasoning})} -> "(high)"
+        let rendered = crate::utils::render_prompt("{?reasoning ({reasoning})}", &vars);
+        assert_eq!(rendered, "(high)");
+    }
+
+    #[test]
+    fn reasoning_var_is_empty_when_model_has_no_reasoning() {
+        // Modèle sans champ reasoning -> {reasoning} existe mais est vide.
+        let config = Config::default();
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
+        assert_eq!(
+            crate::utils::render_prompt("{?reasoning ({reasoning})}", &vars),
+            ""
+        );
+    }
+
+    /// Config de test avec un modèle Mistral (client_name "mistral").
+    fn config_with_mistral_model() -> Config {
+        let mut config = Config::default();
+        config.chat_model = "mistral:mistral-large-latest".to_string();
+        config.model = Model::new("mistral", "mistral-large-latest");
+        config
+    }
+
+    /// Config de test avec un modèle non-Mistral (client_name "openai").
+    fn config_with_openai_model() -> Config {
+        let mut config = Config::default();
+        config.chat_model = "openai:gpt-4o".to_string();
+        config.model = Model::new("openai", "gpt-4o");
+        config
+    }
+
+    #[test]
+    fn set_reasoning_high_on_mistral_injects_string_as_is() {
+        let mut config = config_with_mistral_model();
+        config.set_reasoning("high").unwrap();
+        assert_eq!(
+            config.current_model().reasoning(),
+            Some(&json!("high")),
+            "la string 'high' doit être injectée telle quelle"
+        );
+    }
+
+    #[test]
+    fn set_reasoning_null_unsets_reasoning() {
+        let mut config = config_with_mistral_model();
+        config.model.data_mut().reasoning = Some(json!({"reasoning_effort": "high"}));
+        config.set_reasoning("null").unwrap();
+        assert_eq!(config.current_model().reasoning(), None);
+    }
+
+    #[test]
+    fn set_reasoning_json_with_spaces_via_update() {
+        let config = Arc::new(RwLock::new(config_with_mistral_model()));
+        Config::update(&config, "reasoning {\"reasoning_effort\": \"high\"}").unwrap();
+        let cfg = config.read();
+        assert_eq!(
+            cfg.current_model().reasoning(),
+            Some(&json!({"reasoning_effort": "high"})),
+            "le JSON avec espaces doit être parsé en objet"
+        );
+    }
+
+    #[test]
+    fn set_reasoning_refused_on_non_mistral_model() {
+        let mut config = config_with_openai_model();
+        let err = config.set_reasoning("high").unwrap_err();
+        assert!(
+            err.to_string().contains("Mistral"),
+            "le message d'erreur doit mentionner Mistral: {err}"
+        );
+        assert_eq!(config.current_model().reasoning(), None);
+    }
+
+    #[test]
+    fn update_multi_token_value_still_works_for_single_token_keys() {
+        // Régression du split_once : une clé historique n'accepte que le
+        // premier token de la valeur (ex. "0.5" dans "0.5 extra").
+        let config = Arc::new(RwLock::new(Config::default()));
+        Config::update(&config, "temperature 0.5").unwrap();
+        assert_eq!(config.read().temperature, Some(0.5));
+        // Valeur multi-token : seul le premier token est pris en compte.
+        Config::update(&config, "temperature 0.7 ignored").unwrap();
+        assert_eq!(config.read().temperature, Some(0.7));
+    }
+
+    #[test]
+    fn set_reasoning_reflected_in_generate_prompt_context() {
+        let mut config = config_with_mistral_model();
+        config.set_reasoning("high").unwrap();
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
+        let rendered = crate::utils::render_prompt("{?reasoning ({reasoning})}", &vars);
+        assert_eq!(rendered, "(high)");
+        // Après unset, la variable redevient vide.
+        config.set_reasoning("null").unwrap();
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
+    }
+
+    /// Étape 14 : `:set reasoning high` doit être visible partout (extract_role,
+    /// `:info`, prompt) même quand le cache `base_model_cache` a déjà été
+    /// rempli par un appel précédent à `base_model()`.
+    ///
+    /// Note : on ne passe PAS par `retrieve_model` (dépend du cache global
+    /// `ALL_MODELS` peuplé par les autres tests) ; on pose directement
+    /// `chat_model` à une valeur différente de `self.model.id()` pour forcer
+    /// `base_model()` à passer par le cache, comme dans le vrai scénario
+    /// `:model mistral:mistral-small-latest` suivi d'un changement de modèle.
+    #[test]
+    fn set_reasoning_invalidates_base_model_cache() {
+        let mut config = config_with_mistral_client(
+            "mistral:mistral-large-latest",
+            "mistral-large-latest",
+        );
+        // chat_model != self.model.id() simulé : base_model() passe par le cache.
+        config.chat_model = "mistral:mistral-small-latest".to_string();
+        let _ = config.current_model();
+        // set_reasoning mute self.model + invalide le cache (branche None).
+        config.set_reasoning("high").unwrap();
+        // extract_role() -> branche None -> base_model() doit voir le reasoning.
+        assert_eq!(
+            config.extract_role().model().reasoning(),
+            Some(&json!("high")),
+            "extract_role() doit refléter le reasoning après set_reasoning"
+        );
+        // Le prompt {reasoning} doit refléter le changement.
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
+        // `:info` (sysinfo) doit afficher la ligne reasoning.
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            ":info doit afficher une ligne 'reasoning high':\n{info}"
+        );
+        // Unset -> reasoning redevient invisible partout.
+        config.set_reasoning("null").unwrap();
+        assert_eq!(config.extract_role().model().reasoning(), None);
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info
+                .lines()
+                .any(|l| l.starts_with("reasoning") && l.trim_end() == "reasoning"),
+            ":info doit afficher 'reasoning' vide après unset:\n{info}"
+        );
+    }
+
+    /// Étape 14 : le cache ne doit pas figer un ancien reasoning quand
+    /// base_model() retombe sur self.model (id == chat_model).
+    #[test]
+    fn set_reasoning_visible_when_base_model_is_self_model() {
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Repl;
+        config.chat_model = "mistral:mistral-small-latest".to_string();
+        config.model = Model::new("mistral", "mistral-small-latest");
+        // Remplit le cache via un premier appel (id == self.model.id() -> self.model).
+        let _ = config.current_model();
+        config.set_reasoning("high").unwrap();
+        assert_eq!(
+            config.extract_role().model().reasoning(),
+            Some(&json!("high"))
+        );
+        assert_eq!(
+            config
+                .generate_prompt_context()
+                .get("reasoning")
+                .map(|s| s.as_str()),
+            Some("high")
+        );
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            ":info doit afficher 'reasoning high':\n{info}"
+        );
+    }
+
+    /// Étape 14 : config de test en mode CHAT avec un modèle Mistral connu de
+    /// models.yaml, enregistré via un client Mistral (pour que
+    /// `retrieve_model` résolve `mistral:mistral-small-latest` et
+    /// `mistral:mistral-large-latest`).
+    fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Config {
+        use crate::client::{ClientConfig, ModelData};
+
+        // Client Mistral minimal : `models` non vide -> `list_models` les expose
+        // (sinon retombe sur ALL_PROVIDER_MODELS, mises en cache globalement).
+        let models = vec![
+            ModelData::new("mistral-small-latest"),
+            ModelData::new("mistral-large-latest"),
+        ];
+        let mistral_client_yaml = serde_yaml::to_value(serde_json::json!({
+            "type": "mistral",
+            "models": models,
+        }))
+        .unwrap();
+        let mistral_config: ClientConfig = serde_yaml::from_value(mistral_client_yaml).unwrap();
+
+        let mut config = Config::default();
+        config.working_mode = WorkingMode::Repl;
+        config.chat_model = chat_model.to_string();
+        config.model = Model::new("mistral", model_name);
+        config.clients = vec![mistral_config];
+        config
+    }
+
+    /// Étape 14 : `:model mistral:mistral-large-latest` en CHAT sans
+    /// role/session/agent doit mettre à jour `chat_model` (donc `base_model_id()`)
+    /// même si `base_model_cache` était déjà peuplé, pour que
+    /// `extract_role().model().id()` reflète le nouveau modèle et que toute
+    /// mutation ultérieure de `self.model` (ex. set_reasoning) soit visible.
+    #[test]
+    fn set_model_updates_chat_model_and_invalidates_cache_in_chat() {
+        let mut config = config_with_mistral_client(
+            "mistral:mistral-small-latest",
+            "mistral-small-latest",
+        );
+        // Remplit le cache avec l'ancien modèle.
+        assert_eq!(config.current_model().id(), "mistral:mistral-small-latest");
+        config
+            .set_model("mistral:mistral-large-latest")
+            .unwrap();
+        assert_eq!(config.chat_model, "mistral:mistral-large-latest");
+        assert_eq!(config.base_model_id(), "mistral:mistral-large-latest");
+        assert_eq!(
+            config.extract_role().model().id(),
+            "mistral:mistral-large-latest",
+            "extract_role() doit voir le nouveau modèle même avec un cache pré-rempli"
+        );
+        // Le nouveau modèle est désormais la base : set_reasoning le voit.
+        config.set_reasoning("high").unwrap();
+        assert_eq!(
+            config.extract_role().model().reasoning(),
+            Some(&json!("high")),
+            "set_reasoning après :model doit être visible via extract_role()"
+        );
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info.lines().any(|l| l.starts_with("model") && l.contains("mistral-large-latest")),
+            ":info doit afficher le nouveau modèle:\n{info}"
+        );
+        assert!(
+            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            ":info doit afficher 'reasoning high':\n{info}"
+        );
+    }
+
+    /// Étape 14 : en mode DEV sans role/session/agent, `set_model` doit aussi
+    /// mettre à jour `dev_model` (cohérent avec setup_model).
+    #[test]
+    fn set_model_updates_dev_model_in_dev() {
+        let mut config = config_with_mistral_client(
+            "mistral:mistral-small-latest",
+            "mistral-small-latest",
+        );
+        config.working_mode = WorkingMode::Dev;
+        config.dev_model = Some("mistral:mistral-small-latest".to_string());
+        config
+            .set_model("mistral:mistral-large-latest")
+            .unwrap();
+        assert_eq!(
+            config.dev_model.as_deref(),
+            Some("mistral:mistral-large-latest")
+        );
+        assert_eq!(config.base_model_id(), "mistral:mistral-large-latest");
+        assert_eq!(
+            config.extract_role().model().id(),
+            "mistral:mistral-large-latest"
+        );
+    }
+
+    /// Étape 14 : scénario complet `:model X` puis `:set reasoning high` en
+    /// CHAT sans role/session/agent : le reasoning est visible dans
+    /// extract_role(), {reasoning} du prompt et `:info`.
+    ///
+    /// Note : on ne passe PAS par `set_model` ici car `retrieve_model` dépend
+    /// du cache global `ALL_MODELS` (peuplé par les autres tests du binaire) ;
+    /// on simule directement l'état atteint après `:model mistral:mistral-large-latest`
+    /// (chat_model + self.model synchronisés, branche None de set_model).
+    #[test]
+    fn set_reasoning_visible_after_set_model_in_chat() {
+        let mut config = config_with_mistral_client(
+            "mistral:mistral-large-latest",
+            "mistral-large-latest",
+        );
+        // Simule `:model mistral:mistral-large-latest` (branche None de set_model :
+        // chat_model et self.model déjà posés par le helper).
+        config.set_reasoning("high").unwrap();
+        assert_eq!(
+            config.extract_role().model().reasoning(),
+            Some(&json!("high"))
+        );
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
+        let rendered = crate::utils::render_prompt("{?reasoning ({reasoning})}", &vars);
+        assert_eq!(rendered, "(high)");
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            ":info doit afficher 'reasoning high':\n{info}"
+        );
+        // `:set reasoning null` -> reasoning None visible partout.
+        config.set_reasoning("null").unwrap();
+        assert_eq!(config.extract_role().model().reasoning(), None);
+        let vars = config.generate_prompt_context();
+        assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
+        let info = config.sysinfo().unwrap();
+        assert!(
+            info
+                .lines()
+                .any(|l| l.starts_with("reasoning") && l.trim_end() == "reasoning"),
+            ":info doit afficher 'reasoning' vide après unset:\n{info}"
+        );
     }
 
     #[test]
@@ -3685,5 +4238,42 @@ mod tests {
 
         config.working_mode = WorkingMode::Dev;
         assert_eq!(config.render_prompt_left(), "[DEV] ");
+    }
+}
+
+#[cfg(test)]
+mod e2e_tests_etape9 {
+    use super::*;
+
+    #[test]
+    fn e2e_flux_complet_hors_session_reasoning_dans_prompt() {
+        let mut config = Config::default();
+        config.session = None;
+        let global = Arc::new(RwLock::new(config));
+        let input = Input::from_str(&global, "question", None);
+        // Simule before_chat_completion puis after_chat_completion avec un
+        // output contenant un bloc think (comme le rend mistral_extract...).
+        {
+            let mut cfg = global.write();
+            cfg.before_chat_completion(&input).unwrap();
+        }
+        {
+            let mut cfg = global.write();
+            cfg.after_chat_completion(
+                &input,
+                "<think>analyse e2e</think>\n\nréponse e2e",
+                &[],
+            )
+            .unwrap();
+        }
+        let cfg = global.read();
+        let vars = cfg.generate_prompt_context();
+        assert_eq!(
+            vars.get("thinking").map(|s| s.as_str()),
+            Some("analyse e2e"),
+            "la variable thinking doit contenir le think du last_message hors session"
+        );
+        let rendered = crate::utils::render_prompt("R={thinking}", &vars);
+        assert_eq!(rendered, "R=analyse e2e");
     }
 }

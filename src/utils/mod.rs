@@ -95,6 +95,33 @@ pub fn strip_think_tag(text: &str) -> Cow<'_, str> {
     THINK_TAG_RE.replace_all(text, "")
 }
 
+pub fn extract_think_tag(text: &str) -> Option<String> {
+    static RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<think>(.*?)</think>").unwrap());
+    RE.captures_iter(text)
+        .filter_map(|c| c.ok())
+        .last()
+        .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
+}
+
+/// Niveau de reasoning configuré d'un modèle (`ModelData.reasoning`), sous
+/// forme de chaîne pour le placeholder `{reasoning}` du prompt.
+/// - `{"reasoning_effort": "high"}` -> `"high"`
+/// - `"none"` -> `"none"`
+/// - absent -> `""`
+pub fn reasoning_level(value: Option<&serde_json::Value>) -> String {
+    match value {
+        None => String::new(),
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Object(map)) => match map.get("reasoning_effort") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(v) => v.to_string(),
+            None => String::new(),
+        },
+        Some(v) => v.to_string(),
+    }
+}
+
 pub fn extract_code_block(text: &str) -> &str {
     CODE_BLOCK_RE
         .captures(text)
@@ -371,6 +398,39 @@ mod tests {
         assert_eq!(newline_prefix_for_col(0), "");
         assert_eq!(newline_prefix_for_col(1), "\n");
         assert_eq!(newline_prefix_for_col(42), "\n");
+    }
+
+    #[test]
+    fn test_extract_think_tag() {
+        assert_eq!(
+            extract_think_tag("hello <think>reasoning</think> world"),
+            Some("reasoning".to_string())
+        );
+        assert_eq!(
+            extract_think_tag("<think>first</think> mid <think>second</think>"),
+            Some("second".to_string())
+        );
+        assert_eq!(extract_think_tag("no think block here"), None);
+    }
+
+    #[test]
+    fn test_reasoning_level() {
+        // Object avec reasoning_effort -> la valeur du niveau
+        assert_eq!(
+            reasoning_level(Some(&serde_json::json!({"reasoning_effort": "high"}))),
+            "high"
+        );
+        // Object sans reasoning_effort -> vide
+        assert_eq!(
+            reasoning_level(Some(&serde_json::json!({"other": 1}))),
+            ""
+        );
+        // String -> telle quelle
+        assert_eq!(reasoning_level(Some(&serde_json::json!("none"))), "none");
+        // Number -> to_string
+        assert_eq!(reasoning_level(Some(&serde_json::json!(3))), "3");
+        // None -> vide
+        assert_eq!(reasoning_level(None), "");
     }
 
     #[test]

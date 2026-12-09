@@ -244,6 +244,21 @@ pub fn mistral_build_chat_completions_body(data: ChatCompletionsData, model: &Mo
     if let Some(v) = top_p {
         body["top_p"] = v.into();
     }
+    if let Some(reasoning) = model.reasoning() {
+        match reasoning {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    body[k] = v.clone();
+                }
+            }
+            Value::String(s) => {
+                body["reasoning_effort"] = s.clone().into();
+            }
+            other => {
+                body["reasoning"] = other.clone();
+            }
+        }
+    }
     if let Some(functions) = functions {
         if !functions.is_empty() {
             let tools: Vec<Value> = functions
@@ -282,6 +297,15 @@ pub fn mistral_extract_chat_completion(data: &Value) -> Result<ChatCompletionsOu
             text.push_str(v);
             Ok(())
         };
+        // Rendu du reasoning AVANT le content (comme le streaming, ~484-490) :
+        // l'API peut renvoyer le think dans message["reasoning_content"] ou
+        // message["reasoning"], sinon il est perdu en non-streaming.
+        for field in ["reasoning_content", "reasoning"] {
+            if let Some(reasoning) = message[field].as_str().filter(|v| !v.is_empty()) {
+                renderer.reasoning(reasoning, &mut out)?;
+                break;
+            }
+        }
         renderer.content(&message["content"], &mut out)?;
         renderer.finish(&mut out)?;
     }
@@ -685,6 +709,52 @@ mod tests {
     }
 
     #[test]
+    fn test_extract_chat_completion_with_reasoning_content() {
+        // Non-streaming : le reasoning renvoyé dans message["reasoning_content"]
+        // (ou message["reasoning"]) doit être rendu en <think> AVANT le content.
+        let data = json!({
+            "id": "chatcmpl_2",
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "reasoning_content": "je réfléchis étape par étape",
+                    "content": "Réponse."
+                }
+            }],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+        });
+        let output = mistral_extract_chat_completion(&data).unwrap();
+        assert_eq!(
+            output.text,
+            "<think>\nje réfléchis étape par étape\n</think>\n\nRéponse."
+        );
+        assert!(output.tool_calls.is_empty());
+
+        // Variante avec le champ "reasoning".
+        let data = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "reasoning": "autre think",
+                    "content": "OK."
+                }
+            }]
+        });
+        let output = mistral_extract_chat_completion(&data).unwrap();
+        assert_eq!(output.text, "<think>\nautre think\n</think>\n\nOK.");
+
+        // Sans reasoning : inchangé.
+        let data = json!({
+            "choices": [{
+                "message": {"role": "assistant", "content": "Hello."}
+            }]
+        });
+        let output = mistral_extract_chat_completion(&data).unwrap();
+        assert_eq!(output.text, "Hello.");
+    }
+
+    #[test]
     fn test_stream_events_with_usage() {
         let (tx, mut rx) = unbounded_channel();
         let mut handler = SseHandler::new(tx, create_abort_signal());
@@ -710,6 +780,40 @@ mod tests {
         assert_eq!(text, "<think>\nponder\n</think>\n\nHello");
         assert!(calls.is_empty());
         assert_eq!(usage, Some((120, 90, 15)));
+    }
+
+    #[test]
+    fn test_build_body_reasoning_object() {
+        let mut m = model();
+        m.data_mut().reasoning = Some(json!({"reasoning_effort": "medium"}));
+        let body = mistral_build_chat_completions_body(
+            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            &m,
+        );
+        assert_eq!(body["reasoning_effort"], "medium");
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn test_build_body_reasoning_string() {
+        let mut m = model();
+        m.data_mut().reasoning = Some(json!("none"));
+        let body = mistral_build_chat_completions_body(
+            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            &m,
+        );
+        assert_eq!(body["reasoning_effort"], "none");
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[test]
+    fn test_build_body_without_reasoning() {
+        let body = mistral_build_chat_completions_body(
+            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            &model(),
+        );
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("reasoning").is_none());
     }
 
     #[test]

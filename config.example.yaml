@@ -77,6 +77,7 @@ light_theme: false               # Activates a light color theme when true. env:
 left_prompt:
   '{?mode.dev [DEV] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
   # Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
+  # Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
 right_prompt:
   '{color.purple}{?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}{color.reset}'
 
