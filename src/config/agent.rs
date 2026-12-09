@@ -228,7 +228,7 @@ impl Agent {
             .display()
             .to_string()
             .into();
-        let data = serde_yaml::to_string(&value)?;
+        let data = serde_yaml_ng::to_string(&value)?;
         Ok(data)
     }
 
@@ -435,7 +435,7 @@ impl AgentConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let contents = read_to_string(path)
             .with_context(|| format!("Failed to read agent config file at '{}'", path.display()))?;
-        let config: Self = serde_yaml::from_str(&contents)
+        let config: Self = serde_yaml_ng::from_str(&contents)
             .with_context(|| format!("Failed to load agent config at '{}'", path.display()))?;
         Ok(config)
     }
@@ -502,7 +502,7 @@ impl AgentDefinition {
     pub fn load(path: &Path) -> Result<Self> {
         let contents = read_to_string(path)
             .with_context(|| format!("Failed to read agent index file at '{}'", path.display()))?;
-        let definition: Self = serde_yaml::from_str(&contents)
+        let definition: Self = serde_yaml_ng::from_str(&contents)
             .with_context(|| format!("Failed to load agent index at '{}'", path.display()))?;
         Ok(definition)
     }
@@ -932,7 +932,7 @@ mod harness_resolution_tests {
     #[test]
     fn agent_config_deserializes_reasoning_yaml() {
         let yaml = "model: mistral:mistral-large-latest\nreasoning:\n  reasoning_effort: medium\n";
-        let config: AgentConfig = serde_yaml::from_str(yaml).unwrap();
+        let config: AgentConfig = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(
             config.reasoning,
             Some(serde_json::json!({"reasoning_effort": "medium"}))

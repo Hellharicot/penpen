@@ -64,7 +64,7 @@ impl Role {
             ..Default::default()
         };
         if !metadata.is_empty() {
-            if let Ok(value) = serde_yaml::from_str::<Value>(metadata) {
+            if let Ok(value) = serde_yaml_ng::from_str::<Value>(metadata) {
                 if let Some(value) = value.as_object() {
                     for (key, value) in value {
                         match key.as_str() {

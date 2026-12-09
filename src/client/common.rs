@@ -26,7 +26,7 @@ const MODELS_YAML: &str = include_str!("../../models.yaml");
 pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
     Config::loal_models_override()
         .ok()
-        .unwrap_or_else(|| serde_yaml::from_str(MODELS_YAML).unwrap())
+        .unwrap_or_else(|| serde_yaml_ng::from_str(MODELS_YAML).unwrap())
 });
 
 static EMBEDDING_MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {

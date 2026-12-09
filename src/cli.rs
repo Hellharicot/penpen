@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use clap::Parser;
-use is_terminal::IsTerminal;
+use std::io::IsTerminal;
 use std::io::{stdin, Read};
 
 #[derive(Parser, Debug)]

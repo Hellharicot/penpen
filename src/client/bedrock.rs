@@ -6,7 +6,6 @@ use anyhow::{bail, Context, Result};
 use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 use aws_smithy_eventstream::smithy::parse_response_headers;
 use bytes::BytesMut;
-use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use indexmap::IndexMap;
 use reqwest::{Client as ReqwestClient, Method, RequestBuilder};
@@ -566,8 +565,7 @@ fn aws_fetch(
 
     let endpoint = format!("https://{host}{uri}");
 
-    let now: DateTime<Utc> = Utc::now();
-    let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let amz_date = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
     let date_stamp = amz_date[0..8].to_string();
     headers.insert("host".into(), host.clone());
     headers.insert("x-amz-date".into(), amz_date.clone());
