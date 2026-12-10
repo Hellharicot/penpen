@@ -250,3 +250,23 @@ fn config_only_depends_on_utils() {
         .collect();
     assert_eq!(dependencies, [&("config", "utils")]);
 }
+
+/// `providers` combines an auth and a format. Those two must not know each other, or
+/// who uses them.
+#[test]
+fn client_formats_and_auth_are_independent() {
+    for (folder, others) in [
+        ("formats", ["client::auth", "client::providers"]),
+        ("auth", ["client::formats", "client::providers"]),
+    ] {
+        let mut files = Vec::new();
+        rust_files(&src_dir().join("client").join(folder), &mut files);
+        assert!(!files.is_empty());
+        for file in files {
+            let code = production_code(&fs::read_to_string(&file).unwrap());
+            for other in others {
+                assert!(!code.contains(other), "{file:?} uses {other}");
+            }
+        }
+    }
+}

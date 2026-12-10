@@ -1,5 +1,6 @@
+use super::body::set_some;
+use super::format::{ChatFormat, StreamParser};
 use super::openai::{build_tool_call, build_tools, write_usage};
-use super::{ChatFormat, StreamParser, set_some};
 use crate::client::stream_writer::{StreamWriter, parse_arguments};
 use crate::client::thinking::{Sink, ThinkingBlock};
 use crate::client::{
