@@ -33,7 +33,7 @@ impl RequestData {
         let Self { url, headers, body } = self;
         debug!("Request {url} {body}");
         #[cfg(test)]
-        let url = super::provider_snapshots::redirect(url);
+        let url = super::provider_traffic_tests::redirect(url);
         let mut builder = client.post(url).body(body.to_string());
         for (name, value) in headers {
             builder = builder.header(name, value);

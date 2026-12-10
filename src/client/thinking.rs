@@ -4,7 +4,7 @@ use anyhow::Result;
 const OPEN: &str = "<think>\n";
 const CLOSE: &str = "\n</think>\n\n";
 
-type Sink<'a> = &'a mut dyn FnMut(&str) -> Result<()>;
+pub type Sink<'a> = &'a mut dyn FnMut(&str) -> Result<()>;
 
 /// Opens and closes the block as reasoning and answer text arrive in pieces.
 #[derive(Debug, Default)]

@@ -8,46 +8,82 @@ pub fn catch_error(data: &Value, status: u16) -> Result<()> {
         return Ok(());
     }
     debug!("Invalid response, status: {status}, data: {data}");
-    if let Some(error) = data["error"].as_object() {
-        if let (Some(typ), Some(message)) = (
-            json_str_from_map(error, "type"),
-            json_str_from_map(error, "message"),
-        ) {
-            bail!("{message} (type: {typ})");
-        } else if let (Some(typ), Some(message)) = (
-            json_str_from_map(error, "code"),
-            json_str_from_map(error, "message"),
-        ) {
-            bail!("{message} (code: {typ})");
-        }
-    } else if let Some(error) = data["errors"][0].as_object() {
-        if let (Some(code), Some(message)) = (
-            error.get("code").and_then(|v| v.as_u64()),
-            json_str_from_map(error, "message"),
-        ) {
-            bail!("{message} (status: {code})")
-        }
-    } else if let Some(error) = data[0]["error"].as_object() {
-        if let (Some(status), Some(message)) = (
-            json_str_from_map(error, "status"),
-            json_str_from_map(error, "message"),
-        ) {
-            bail!("{message} (status: {status})")
-        }
-    } else if let (Some(detail), Some(status)) = (data["detail"].as_str(), data["status"].as_i64())
-    {
-        bail!("{detail} (status: {status})");
-    } else if let Some(error) = data["error"].as_str() {
-        bail!("{error}");
-    } else if let Some(message) = data["message"].as_str() {
-        bail!("{message}");
+    match describe_error(data) {
+        Some(description) => bail!("{description}"),
+        None => bail!("Invalid response data: {data} (status: {status})"),
     }
-    bail!("Invalid response data: {data} (status: {status})");
 }
 
-fn json_str_from_map<'a>(
-    map: &'a serde_json::Map<String, Value>,
-    field_name: &str,
-) -> Option<&'a str> {
-    map.get(field_name).and_then(|v| v.as_str())
+/// Covers the error shapes of all the supported providers.
+fn describe_error(data: &Value) -> Option<String> {
+    let error = &data["error"];
+    if error.is_object() {
+        let message = error["message"].as_str()?;
+        if let Some(error_type) = error["type"].as_str() {
+            return Some(format!("{message} (type: {error_type})"));
+        }
+        let code = error["code"].as_str()?;
+        return Some(format!("{message} (code: {code})"));
+    }
+
+    let error = &data["errors"][0];
+    if error.is_object() {
+        let message = error["message"].as_str()?;
+        let code = error["code"].as_u64()?;
+        return Some(format!("{message} (status: {code})"));
+    }
+
+    let error = &data[0]["error"];
+    if error.is_object() {
+        let message = error["message"].as_str()?;
+        let status = error["status"].as_str()?;
+        return Some(format!("{message} (status: {status})"));
+    }
+
+    if let (Some(detail), Some(status)) = (data["detail"].as_str(), data["status"].as_i64()) {
+        return Some(format!("{detail} (status: {status})"));
+    }
+    let message = data["error"].as_str().or_else(|| data["message"].as_str());
+    message.map(|v| v.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::catch_error;
+
+    use serde_json::json;
+
+    #[test]
+    fn every_known_error_shape_is_readable() {
+        for (reply, expected) in [
+            (
+                json!({"error": {"type": "t", "code": "c", "message": "m"}}),
+                "m (type: t)",
+            ),
+            (
+                json!({"error": {"type": null, "code": "c", "message": "m"}}),
+                "m (code: c)",
+            ),
+            (
+                json!({"errors": [{"code": 7, "message": "m"}]}),
+                "m (status: 7)",
+            ),
+            (
+                json!([{"error": {"status": "S", "message": "m"}}]),
+                "m (status: S)",
+            ),
+            (json!({"detail": "d", "status": 9}), "d (status: 9)"),
+            (json!({"error": "e"}), "e"),
+            (json!({"message": "m"}), "m"),
+            (
+                json!({"error": {"message": "m"}, "message": "other"}),
+                "Invalid response data: {\"error\":{\"message\":\"m\"},\"message\":\"other\"} (status: 400)",
+            ),
+            (json!({}), "Invalid response data: {} (status: 400)"),
+        ] {
+            let err = catch_error(&reply, 400).unwrap_err();
+            assert_eq!(err.to_string(), expected);
+        }
+        assert!(catch_error(&json!({"error": "e"}), 200).is_ok());
+    }
 }

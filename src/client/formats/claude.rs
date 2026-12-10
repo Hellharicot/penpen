@@ -4,8 +4,8 @@ use super::{
 use crate::client::stream_writer::StreamWriter;
 use crate::client::thinking::with_thinking;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, Model, ToolCall, extract_system_message,
+    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, Message, MessageContent,
+    MessageContentPart, MessageContentToolCalls, Model, ToolCall, extract_system_message,
 };
 use crate::utils::strip_think_tag;
 
@@ -50,16 +50,7 @@ impl ChatFormat for ClaudeFormat {
             body["stream"] = true.into();
         }
         if let Some(functions) = functions {
-            body["tools"] = functions
-                .iter()
-                .map(|v| {
-                    json!({
-                        "name": v.name,
-                        "description": v.description,
-                        "input_schema": v.parameters,
-                    })
-                })
-                .collect();
+            body["tools"] = functions.iter().map(build_tool).collect();
         }
         Ok(body)
     }
@@ -72,15 +63,7 @@ impl ChatFormat for ClaudeFormat {
             match item["type"].as_str() {
                 Some("thinking") => thinking = item["thinking"].as_str().or(thinking),
                 Some("text") => texts.extend(item["text"].as_str().filter(|v| !v.is_empty())),
-                Some("tool_use") => {
-                    if let (Some(name), Some(input), Some(id)) = (
-                        item["name"].as_str(),
-                        item.get("input"),
-                        item["id"].as_str(),
-                    ) {
-                        tool_calls.push(ToolCall::new(name.into(), input.clone(), Some(id.into())));
-                    }
-                }
+                Some("tool_use") => tool_calls.extend(parse_tool_use(item)),
                 _ => {}
             }
         }
@@ -146,6 +129,21 @@ impl StreamParser for ClaudeStream {
     }
 }
 
+fn parse_tool_use(item: &Value) -> Option<ToolCall> {
+    let name = item["name"].as_str()?;
+    let input = item.get("input")?;
+    let id = item["id"].as_str()?;
+    Some(ToolCall::new(name.into(), input.clone(), Some(id.into())))
+}
+
+fn build_tool(function: &FunctionDeclaration) -> Value {
+    json!({
+        "name": function.name,
+        "description": function.description,
+        "input_schema": function.parameters,
+    })
+}
+
 fn build_message(message: Message, is_last: bool) -> Vec<Value> {
     let Message { role, content } = message;
     match content {
@@ -157,33 +155,36 @@ fn build_message(message: Message, is_last: bool) -> Vec<Value> {
             let content: Vec<Value> = parts.into_iter().map(build_part).collect();
             vec![json!({ "role": role, "content": content })]
         }
-        MessageContent::ToolCalls(MessageContentToolCalls {
-            tool_results, text, ..
-        }) => {
-            let mut assistant_parts = vec![];
-            let mut user_parts = vec![];
-            if !text.is_empty() {
-                assistant_parts.push(json!({ "type": "text", "text": text }));
-            }
-            for tool_result in tool_results {
-                assistant_parts.push(json!({
-                    "type": "tool_use",
-                    "id": tool_result.call.id,
-                    "name": tool_result.call.name,
-                    "input": tool_result.call.arguments,
-                }));
-                user_parts.push(json!({
-                    "type": "tool_result",
-                    "tool_use_id": tool_result.call.id,
-                    "content": tool_result.output.to_string(),
-                }));
-            }
-            vec![
-                json!({ "role": "assistant", "content": assistant_parts }),
-                json!({ "role": "user", "content": user_parts }),
-            ]
-        }
+        MessageContent::ToolCalls(calls) => build_tool_exchange(calls),
     }
+}
+
+fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<Value> {
+    let MessageContentToolCalls {
+        tool_results, text, ..
+    } = calls;
+    let mut assistant_parts = vec![];
+    let mut user_parts = vec![];
+    if !text.is_empty() {
+        assistant_parts.push(json!({ "type": "text", "text": text }));
+    }
+    for tool_result in tool_results {
+        assistant_parts.push(json!({
+            "type": "tool_use",
+            "id": tool_result.call.id,
+            "name": tool_result.call.name,
+            "input": tool_result.call.arguments,
+        }));
+        user_parts.push(json!({
+            "type": "tool_result",
+            "tool_use_id": tool_result.call.id,
+            "content": tool_result.output.to_string(),
+        }));
+    }
+    vec![
+        json!({ "role": "assistant", "content": assistant_parts }),
+        json!({ "role": "user", "content": user_parts }),
+    ]
 }
 
 fn build_part(part: MessageContentPart) -> Value {
