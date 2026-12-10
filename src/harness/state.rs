@@ -285,7 +285,7 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
     let path = state_path(dir);
     if path.exists() {
         let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-        let mut state: BlackboardState = serde_yaml::from_str(&text)
+        let mut state: BlackboardState = serde_yaml_ng::from_str(&text)
             .with_context(|| format!("Malformed `{}`", path.display()))?;
         migrate_legacy_header(dir, &mut state)?;
         migrate_legacy_plan(dir, &mut state)?;
@@ -318,7 +318,7 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
 /// Écrit `state.yaml` (harnais seul).
 pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = serde_yaml::to_string(state).context("Unable to serialize `state.yaml`")?;
+    let text = serde_yaml_ng::to_string(state).context("Unable to serialize `state.yaml`")?;
     write(state_path(dir), text).with_context(|| format!("Unable to write `{}`", state_path(dir).display()))?;
     Ok(())
 }
@@ -679,7 +679,7 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     let state_path = state_path(dir);
     let mut state: BlackboardState = if state_path.exists() {
         let text = read_to_string(&state_path).with_context(|| format!("Unable to read `{}`", state_path.display()))?;
-        serde_yaml::from_str(&text).with_context(|| format!("Malformed `{}`", state_path.display()))?
+        serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", state_path.display()))?
     } else {
         BlackboardState::default()
     };

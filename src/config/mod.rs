@@ -1612,13 +1612,13 @@ impl Config {
             return;
         }
         let color = if config.read().light_theme() {
-            nu_ansi_term::Color::LightGray
+            anstyle::Color::Ansi(anstyle::AnsiColor::White)
         } else {
-            nu_ansi_term::Color::DarkGray
+            anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
         };
         print!(
             "\n📢 {}\n",
-            color.italic().paint("Compressing the session."),
+            format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).effects(anstyle::Effects::ITALIC).render(), "Compressing the session.", anstyle::Reset),
         );
         tokio::spawn(async move {
             if let Err(err) = Config::compress_session(&config).await {
@@ -1682,11 +1682,11 @@ impl Config {
             return;
         }
         let color = if config.read().light_theme() {
-            nu_ansi_term::Color::LightGray
+            anstyle::Color::Ansi(anstyle::AnsiColor::White)
         } else {
-            nu_ansi_term::Color::DarkGray
+            anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
         };
-        print!("\n📢 {}\n", color.italic().paint("Autonaming the session."),);
+        print!("\n📢 {}\n", format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).effects(anstyle::Effects::ITALIC).render(), "Autonaming the session.", anstyle::Reset),);
         tokio::spawn(async move {
             if let Err(err) = Config::autoname_session(&config).await {
                 warn!("Failed to autonaming the session: {err}");
@@ -2234,14 +2234,14 @@ impl Config {
             .await
             .with_context(|| format!("Failed to fetch '{url}'"))?;
         println!("✓ Fetched '{url}'");
-        let list = serde_yaml::from_str::<Vec<ProviderModels>>(&content)
+        let list = serde_yaml_ng::from_str::<Vec<ProviderModels>>(&content)
             .with_context(|| "Failed to parse models.yaml")?;
         let models_override = ModelsOverride {
             version: env!("CARGO_PKG_VERSION").to_string(),
             list,
         };
         let models_override_data =
-            serde_yaml::to_string(&models_override).with_context(|| "Failed to serde {}")?;
+            serde_yaml_ng::to_string(&models_override).with_context(|| "Failed to serde {}")?;
 
         let model_override_path = Self::models_override_file();
         ensure_parent_exists(&model_override_path)?;
@@ -2260,7 +2260,7 @@ impl Config {
             )
         };
         let content = read_to_string(&model_override_path).with_context(err)?;
-        let models_override: ModelsOverride = serde_yaml::from_str(&content).with_context(err)?;
+        let models_override: ModelsOverride = serde_yaml_ng::from_str(&content).with_context(err)?;
         if models_override.version != env!("CARGO_PKG_VERSION") {
             bail!("Incompatible version")
         }
@@ -2743,7 +2743,7 @@ impl Config {
     fn load_from_file(config_path: &Path) -> Result<Self> {
         let err = || format!("Failed to load config at '{}'", config_path.display());
         let content = read_to_string(config_path).with_context(err)?;
-        if let Ok(value) = serde_yaml::from_str::<serde_yaml::Value>(&content) {
+        if let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content) {
             if value.get("model").is_some() {
                 bail!(
                     "Invalid config: the field `model` is no longer supported. \
@@ -2752,7 +2752,7 @@ impl Config {
                 );
             }
         }
-        let config: Self = serde_yaml::from_str(&content)
+        let config: Self = serde_yaml_ng::from_str(&content)
             .map_err(|err| {
                 let err_msg = err.to_string();
                 let err_msg = if err_msg.starts_with(&format!("{CLIENTS_FIELD}: ")) {
@@ -3002,7 +3002,9 @@ pub fn load_env_file() -> Result<()> {
             continue;
         }
         if let Some((key, value)) = line.split_once('=') {
-            env::set_var(key.trim(), value.trim());
+            // SAFETY: called once at startup, before any threads are spawned,
+            // and only mutates the process environment from the main thread.
+            unsafe { env::set_var(key.trim(), value.trim()) };
         }
     }
     Ok(())
@@ -3055,15 +3057,51 @@ impl LastMessage {
     }
 }
 
-bitflags::bitflags! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-    pub struct StateFlags: u32 {
-        const ROLE = 1 << 0;
-        const SESSION_EMPTY = 1 << 1;
-        const SESSION = 1 << 2;
-        const RAG = 1 << 3;
-        const AGENT = 1 << 4;
-        const DEV = 1 << 5;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StateFlags(u32);
+
+impl StateFlags {
+    pub const ROLE: Self = Self(1 << 0);
+    pub const SESSION_EMPTY: Self = Self(1 << 1);
+    pub const SESSION: Self = Self(1 << 2);
+    pub const RAG: Self = Self(1 << 3);
+    pub const AGENT: Self = Self(1 << 4);
+    pub const DEV: Self = Self(1 << 5);
+
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl std::ops::BitOr for StateFlags {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitAnd for StateFlags {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for StateFlags {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
     }
 }
 
@@ -3116,7 +3154,7 @@ async fn create_config_file(config_path: &Path) -> Result<()> {
     config["chat_model"] = model.into();
     config[CLIENTS_FIELD] = clients_config;
 
-    let config_data = serde_yaml::to_string(&config).with_context(|| "Failed to create config")?;
+    let config_data = serde_yaml_ng::to_string(&config).with_context(|| "Failed to create config")?;
     let config_data = format!(
         "# see https://github.com/hellharicot/penpen/blob/main/config.example.yaml\n\n{config_data}"
     );
@@ -3574,12 +3612,12 @@ mod tests {
             ModelData::new("mistral-small-latest"),
             ModelData::new("mistral-large-latest"),
         ];
-        let mistral_client_yaml = serde_yaml::to_value(serde_json::json!({
+        let mistral_client_yaml = serde_yaml_ng::to_value(serde_json::json!({
             "type": "mistral",
             "models": models,
         }))
         .unwrap();
-        let mistral_config: ClientConfig = serde_yaml::from_value(mistral_client_yaml).unwrap();
+        let mistral_config: ClientConfig = serde_yaml_ng::from_value(mistral_client_yaml).unwrap();
 
         let mut config = Config::default();
         config.working_mode = WorkingMode::Repl;
@@ -3765,26 +3803,26 @@ mod tests {
         // A config containing the legacy `model` field must be detected so that
         // load_from_file rejects it with an explicit migration message.
         let yaml = "model: openai:gpt-4o\nclients: []\n";
-        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).unwrap();
         assert!(
             value.get("model").is_some(),
             "legacy `model` field must be detected for rejection"
         );
         // And a config without `model` must not trigger the rejection.
         let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
-        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).unwrap();
         assert!(value.get("model").is_none());
     }
 
     #[test]
     fn test_chat_dev_model_deserialize() {
         let yaml = "chat_model: openai:gpt-4o\ndev_model: openai:gpt-4o-mini\nclients: []\n";
-        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(config.chat_model, "openai:gpt-4o");
         assert_eq!(config.dev_model.as_deref(), Some("openai:gpt-4o-mini"));
 
         let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
-        let config: Config = serde_yaml::from_str(yaml).unwrap();
+        let config: Config = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(config.chat_model, "openai:gpt-4o");
         assert!(config.dev_model.is_none());
     }

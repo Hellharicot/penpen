@@ -2,7 +2,7 @@ use crate::{client::*, config::*, function::*, rag::*, utils::*};
 
 use anyhow::{anyhow, bail, Result};
 use bytes::Bytes;
-use chrono::{Timelike, Utc};
+
 use futures_util::StreamExt;
 use http::{Method, Response, StatusCode};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
@@ -308,7 +308,7 @@ impl Server {
         let http_client = client.build_client()?;
 
         let completion_id = generate_completion_id();
-        let created = Utc::now().timestamp();
+        let created = jiff::Timestamp::now().as_second();
 
         patch_messages(&mut messages, client.model());
 
@@ -566,7 +566,7 @@ impl Server {
             })
             .collect();
         let output = json!({
-            "id": uuid::Uuid::new_v4().to_string(),
+            "id": new_uuid_v4(),
             "results": results,
         });
         let res = Response::builder()
@@ -630,7 +630,7 @@ async fn shutdown_signal() {
 }
 
 fn generate_completion_id() -> String {
-    let random_id = chrono::Utc::now().nanosecond();
+    let random_id = jiff::Timestamp::now().subsec_nanosecond();
     format!("chatcmpl-{random_id}")
 }
 

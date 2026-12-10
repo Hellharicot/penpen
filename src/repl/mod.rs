@@ -21,7 +21,7 @@ use fancy_regex::Regex;
 use reedline::CursorConfig;
 use reedline::{
     default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
-    ColumnarMenu, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
+    default_vi_visual_keybindings, ColumnarMenu, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
     ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi,
 };
 use reedline::{MenuBuilder, Signal};
@@ -314,7 +314,7 @@ Type ":help" for additional help.
                         }
                     }
                 }
-                Ok(Signal::CtrlC) => {
+                Ok(Signal::CtrlC(_)) => {
                     // Étape 33 : CTRL+C global en mode DEV annule l'appel LLM /
                     // outil / sous-agent en cours via l'AbortSignal partagé et
                     // rend la main au REPL sans quitter.
@@ -345,7 +345,11 @@ Type ":help" for additional help.
         let cursor_config = CursorConfig {
             vi_insert: Some(SetCursorStyle::BlinkingBar),
             vi_normal: Some(SetCursorStyle::SteadyBlock),
+            vi_visual: None,
             emacs: None,
+            hx_insert: None,
+            hx_normal: None,
+            hx_select: None,
         };
         let mut editor = Reedline::create()
             .with_completer(Box::new(completer))
@@ -398,7 +402,11 @@ Type ":help" for additional help.
         let edit_mode: Box<dyn EditMode> = if config.read().keybindings == "vi" {
             let mut insert_keybindings = default_vi_insert_keybindings();
             Self::extra_keybindings(&mut insert_keybindings);
-            Box::new(Vi::new(insert_keybindings, default_vi_normal_keybindings()))
+            Box::new(Vi::new(
+                insert_keybindings,
+                default_vi_normal_keybindings(),
+                default_vi_visual_keybindings(),
+            ))
         } else {
             let mut keybindings = default_emacs_keybindings();
             Self::extra_keybindings(&mut keybindings);

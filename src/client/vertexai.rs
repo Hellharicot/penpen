@@ -4,7 +4,6 @@ use super::openai::*;
 use super::*;
 
 use anyhow::{anyhow, bail, Context, Result};
-use chrono::{Duration, Utc};
 use reqwest::{Client as ReqwestClient, RequestBuilder};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -457,10 +456,9 @@ pub async fn prepare_gcloud_access_token(
         let (token, expires_in) = fetch_access_token(client, adc_file)
             .await
             .with_context(|| "Failed to fetch access token")?;
-        let expires_at = Utc::now()
-            + Duration::try_seconds(expires_in)
-                .ok_or_else(|| anyhow!("Failed to parse expires_in of access_token"))?;
-        set_access_token(client_name, token, expires_at.timestamp())
+        let expires_at = jiff::Timestamp::now()
+            + jiff::SignedDuration::new(expires_in, 0);
+        set_access_token(client_name, token, expires_at.as_second())
     }
     Ok(())
 }

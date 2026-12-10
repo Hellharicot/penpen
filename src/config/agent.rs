@@ -228,7 +228,7 @@ impl Agent {
             .display()
             .to_string()
             .into();
-        let data = serde_yaml::to_string(&value)?;
+        let data = serde_yaml_ng::to_string(&value)?;
         Ok(data)
     }
 
@@ -435,7 +435,7 @@ impl AgentConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let contents = read_to_string(path)
             .with_context(|| format!("Failed to read agent config file at '{}'", path.display()))?;
-        let config: Self = serde_yaml::from_str(&contents)
+        let config: Self = serde_yaml_ng::from_str(&contents)
             .with_context(|| format!("Failed to load agent config at '{}'", path.display()))?;
         Ok(config)
     }
@@ -502,7 +502,7 @@ impl AgentDefinition {
     pub fn load(path: &Path) -> Result<Self> {
         let contents = read_to_string(path)
             .with_context(|| format!("Failed to read agent index file at '{}'", path.display()))?;
-        let definition: Self = serde_yaml::from_str(&contents)
+        let definition: Self = serde_yaml_ng::from_str(&contents)
             .with_context(|| format!("Failed to load agent index at '{}'", path.display()))?;
         Ok(definition)
     }
@@ -714,7 +714,7 @@ mod harness_resolution_tests {
 
         let env_name = get_env_name("config_dir");
         eprintln!("[diag] get_env_name(\"config_dir\") = {env_name}");
-        std::env::set_var(&env_name, &tmp);
+        unsafe { std::env::set_var(&env_name, &tmp) };
 
         let config_dir = Config::config_dir();
         let agents_dir = Config::agents_dir();
@@ -737,7 +737,7 @@ mod harness_resolution_tests {
         assert_eq!(config_file, expected, "resolved path must match <tmp>/agents/%specifier%/config.yaml");
         assert_eq!(resolved.and_then(|c| c.model_id).as_deref(), Some("test:model-x"));
 
-        std::env::remove_var(&env_name);
+        unsafe { std::env::remove_var(&env_name) };
         std::fs::remove_dir_all(&tmp).ok();
     }
 
@@ -837,9 +837,9 @@ mod harness_resolution_tests {
         // Nom réservé sans config.yaml -> None (répertoire temporaire vide).
         let dir = std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("%dev%")).unwrap();
-        std::env::set_var("PENPEN_AGENTS_DIR", &dir);
+        unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
         assert!(resolve_harness_agent_config("%dev%").is_none());
-        std::env::remove_var("PENPEN_AGENTS_DIR");
+        unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -849,10 +849,10 @@ mod harness_resolution_tests {
         let agent_dir = dir.join("%dev%");
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("config.yaml"), "model: openai:gpt-4o-mini\n").unwrap();
-        std::env::set_var("PENPEN_AGENTS_DIR", &dir);
+        unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
         let config = resolve_harness_agent_config("%dev%").expect("config must resolve");
         assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
-        std::env::remove_var("PENPEN_AGENTS_DIR");
+        unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -932,7 +932,7 @@ mod harness_resolution_tests {
     #[test]
     fn agent_config_deserializes_reasoning_yaml() {
         let yaml = "model: mistral:mistral-large-latest\nreasoning:\n  reasoning_effort: medium\n";
-        let config: AgentConfig = serde_yaml::from_str(yaml).unwrap();
+        let config: AgentConfig = serde_yaml_ng::from_str(yaml).unwrap();
         assert_eq!(
             config.reasoning,
             Some(serde_json::json!({"reasoning_effort": "medium"}))
@@ -942,10 +942,10 @@ mod harness_resolution_tests {
     #[test]
     fn agent_config_loads_reasoning_from_env() {
         let env_name = normalize_env_name("myagent_reasoning");
-        std::env::set_var(&env_name, "{\"reasoning_effort\":\"high\"}");
+        unsafe { std::env::set_var(&env_name, "{\"reasoning_effort\":\"high\"}") };
         let mut config = AgentConfig::default();
         config.load_envs("myagent");
-        std::env::remove_var(&env_name);
+        unsafe { std::env::remove_var(&env_name) };
         assert_eq!(
             config.reasoning,
             Some(serde_json::json!({"reasoning_effort": "high"}))

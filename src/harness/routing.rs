@@ -312,7 +312,7 @@ mod tests {
         assert!(dir.join("pilot_sessions").join("specs").join("explorer.yaml").exists());
 
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
-        std::env::set_var("PENPEN_HARNESS_DIR", &root);
+        unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
         let config: crate::config::GlobalConfig =
             std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().pilot_session = Some(crate::config::session::Session::default());
@@ -328,8 +328,8 @@ mod tests {
         std::env::set_current_dir(cwd).unwrap();
         result.unwrap();
         match prev {
-            Some(v) => std::env::set_var("PENPEN_HARNESS_DIR", v),
-            None => std::env::remove_var("PENPEN_HARNESS_DIR"),
+            Some(v) => unsafe { std::env::set_var("PENPEN_HARNESS_DIR", v) },
+            None => unsafe { std::env::remove_var("PENPEN_HARNESS_DIR") },
         }
 
         assert!(!dir.join("pilot_sessions").join("specs.yaml").exists());

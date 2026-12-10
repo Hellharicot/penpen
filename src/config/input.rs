@@ -520,10 +520,19 @@ async fn load_documents(
     let mut data_urls = HashMap::new();
 
     for cmd in external_cmds {
-        let output = duct::cmd(&SHELL.cmd, &[&SHELL.arg, &cmd])
-            .stderr_to_stdout()
-            .unchecked()
-            .read()
+        let output = std::process::Command::new(&SHELL.cmd)
+            .args([&SHELL.arg, &cmd])
+            .output()
+            .map(|o| {
+                let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+                if !o.stderr.is_empty() {
+                    if !s.is_empty() && !s.ends_with('\n') {
+                        s.push('\n');
+                    }
+                    s.push_str(&String::from_utf8_lossy(&o.stderr));
+                }
+                s
+            })
             .unwrap_or_else(|err| err.to_string());
         files.push(("CMD", cmd, output));
     }

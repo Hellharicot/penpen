@@ -94,7 +94,7 @@ pub fn build_subagent_functions(
             continue; // anti-récursion : jamais de délégation dans un sous-agent non-pilote
         }
         if let Some(schema) = harness_tool_schema(name) {
-            if let Ok(decl) = serde_yaml::from_str::<FunctionDeclaration>(schema) {
+            if let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema) {
                 out.push(decl);
                 continue;
             }
@@ -698,7 +698,7 @@ mod tests {
     use crate::function::FunctionDeclaration;
 
     fn decl(name: &str) -> FunctionDeclaration {
-        serde_yaml::from_str(&format!(
+        serde_yaml_ng::from_str(&format!(
             "name: {name}\ndescription: test\nparameters:\n  type: object\n  properties: {{}}\n  required: []\n"
         ))
         .unwrap()
@@ -1186,7 +1186,7 @@ mod tests {
         config.write().functions = {
             let mut f = crate::function::Functions::default();
             // Enregistre read_spec pour que eval_tool_calls ne baille pas.
-            let decl: FunctionDeclaration = serde_yaml::from_str(
+            let decl: FunctionDeclaration = serde_yaml_ng::from_str(
                 "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
             )
             .unwrap();
