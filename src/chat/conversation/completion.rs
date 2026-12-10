@@ -112,8 +112,7 @@ impl Conversation {
                         values.push("all".to_string());
                     }
                     values.extend(
-                        self.settings
-                            .tools
+                        self.tool_registry
                             .read()
                             .functions
                             .declarations()

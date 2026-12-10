@@ -1,10 +1,10 @@
 use crate::chat::{AppContext, Conversation, Role};
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, Message, MessageContent,
-    MessageContentToolCalls, MessageRole, Model, ModelType, RerankData, SseEvent, SseHandler,
-    ToolCall, init_client, list_all_models, patch_messages,
+    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
+    Message, MessageContent, MessageContentToolCalls, MessageRole, Model, ModelType, RerankData,
+    SseEvent, SseHandler, ToolCall, ToolResult, init_client, list_all_models, patch_messages,
 };
-use crate::function::{FunctionDeclaration, Functions, ToolResult};
+use crate::function::Functions;
 use crate::rag::Rag;
 use crate::utils::{create_abort_signal, new_uuid_v4};
 
@@ -73,7 +73,7 @@ struct Server {
 impl Server {
     fn new(config: &AppContext) -> Self {
         let config = config.fork();
-        config.settings.tools.write().functions = Functions::default();
+        config.tool_registry.write().functions = Functions::default();
         let mut models = list_all_models(&config.settings.providers.read());
         let mut default_model = config.conversation.read().model.clone();
         default_model.data_mut().name = DEFAULT_MODEL_NAME.into();

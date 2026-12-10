@@ -4,11 +4,10 @@
 //! `Conversation` may read settings while its own lock is held, so the lock
 //! graph has no cycle.
 use crate::client::ClientConfig;
-use crate::function::{Functions, Toolkits};
 
 use parking_lot::RwLock;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub type Shared<T> = Arc<RwLock<T>>;
@@ -158,13 +157,10 @@ impl Default for RagSettings {
     }
 }
 
-/// Installed tools and the limits applied to them.
+/// Whether tools may run, and the limits applied to them.
 #[derive(Debug, Clone)]
 pub struct ToolSettings {
     pub function_calling: bool,
-    pub functions: Functions,
-    pub toolkits: Toolkits,
-    pub active_toolkits: HashSet<String>,
     pub max_tool_output_chars: usize,
 }
 
@@ -172,9 +168,6 @@ impl Default for ToolSettings {
     fn default() -> Self {
         Self {
             function_calling: true,
-            functions: Default::default(),
-            toolkits: Default::default(),
-            active_toolkits: Default::default(),
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
         }
     }

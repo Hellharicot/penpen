@@ -14,7 +14,8 @@ use crate::chat::Conversation;
 use crate::chat::Input;
 use crate::chat::LastMessage;
 use crate::chat::StateFlags;
-use crate::client::{call_chat_completions, call_chat_completions_streaming};
+use crate::chat::call_chat_completions;
+use crate::chat::call_chat_completions_streaming;
 use crate::config::WorkingMode;
 use crate::render::render_error;
 use crate::utils::{

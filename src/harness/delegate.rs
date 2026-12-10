@@ -11,14 +11,13 @@
 //! (`ask_*`, `dispatch_dev` sont retirés de sa liste d'outils, et `delegate_agent`
 //! n'est jamais exposé — étape 27).
 //!
-//! Le dispatch intervient dans `function::eval_tool_calls` comme les outils
+//! Le dispatch intervient dans `chat::eval_tool_calls` comme les outils
 //! Blackboard (étape 28) et oracle (étape 29).
-use crate::chat::AppContext;
+use crate::chat::{AppContext, eval_tool_calls};
 use crate::client::{
-    ChatCompletionsData, Message, MessageContent, MessageRole, Model, ModelType, SseHandler,
-    chat_completions_with_data, init_client, patch_messages,
+    ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
+    ModelType, SseHandler, chat_completions_with_data, init_client, patch_messages,
 };
-use crate::function::{FunctionDeclaration, eval_tool_calls};
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
@@ -495,7 +494,7 @@ pub(crate) async fn run_subagent_session_inner(
         build_subagent_functions(
             role,
             &requested,
-            cfg.settings.tools.read().functions.declarations(),
+            cfg.tool_registry.read().functions.declarations(),
         )
     };
 
@@ -586,7 +585,7 @@ pub(crate) async fn run_subagent_session_inner(
             output
                 .tool_calls
                 .iter()
-                .map(|call| crate::function::ToolResult::new(call.clone(), json!("DONE")))
+                .map(|call| crate::client::ToolResult::new(call.clone(), json!("DONE")))
                 .collect()
         } else {
             results
@@ -780,8 +779,8 @@ mod tests {
         is_aborted, is_delegate_tool, is_pilot_role, json, patch_messages, prepare_delegate_call,
         subagent_chat_completions, with_subagent_pilot,
     };
+    use crate::client::FunctionDeclaration;
     use crate::config::ClientContext;
-    use crate::function::FunctionDeclaration;
     use anyhow::Context;
 
     fn decl(name: &str) -> FunctionDeclaration {
@@ -989,7 +988,8 @@ mod tests {
 
     #[test]
     fn subagent_completion_data_propagates_global_stream() {
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         let messages = vec![Message::new(
             MessageRole::User,
             MessageContent::Text("hello".to_string()),
@@ -1064,7 +1064,8 @@ mod tests {
     #[tokio::test]
     async fn p4_retry_x2_on_transient_then_success() {
         // P4 : 2 échecs transitoires (503) puis succès -> 3 appels, Ok final.
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = FlakyThenOkClient {
@@ -1097,7 +1098,8 @@ mod tests {
     #[tokio::test]
     async fn p4_no_retry_on_4xx() {
         // P4 : HTTP 400 -> jamais de retry, l'erreur remonte immédiatement.
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         struct Always400 {
@@ -1173,7 +1175,8 @@ mod tests {
     fn with_subagent_pilot_sets_and_restores_pilot() {
         // C19 : à l'intérieur, dev_pilot vaut le rôle du sous-agent ; après,
         // il est restauré — même si la closure retourne Err.
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.conversation.write().dev.pilot = Some("%planner%".to_string());
 
         let inside = with_subagent_pilot(&config, "backlogger", || {
@@ -1202,7 +1205,8 @@ mod tests {
     #[test]
     fn record_subagent_usage_accumulates() {
         use crate::chat::session::Session;
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         {
             let mut cfg = config.conversation.write();
             cfg.session = Some(Session::new(&cfg, "test-subagent"));
@@ -1291,7 +1295,7 @@ mod tests {
         ) -> Result<crate::client::ChatCompletionsOutput> {
             Ok(crate::client::ChatCompletionsOutput {
                 text: "réponse partielle".to_string(),
-                tool_calls: vec![crate::function::ToolCall::new(
+                tool_calls: vec![crate::client::ToolCall::new(
                     "read_spec".to_string(),
                     json!({"spec_id": "S-1"}),
                     Some(format!(
@@ -1323,10 +1327,11 @@ mod tests {
         // P3 : max_rounds = 1 + LLM qui retourne toujours des tool_calls ->
         // la boucle s'arrête sur la limite, la dernière réponse partielle est
         // retournée avec un warning explicite (pas d'Err bloquant).
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
         config.conversation.write().chat_model = "mock:mock-model".to_string();
-        config.settings.tools.write().functions = {
+        config.tool_registry.write().functions = {
             let mut f = crate::function::Functions::default();
             // Enregistre read_spec pour que eval_tool_calls ne baille pas.
             let decl: FunctionDeclaration = serde_yaml_ng::from_str(
@@ -1382,7 +1387,7 @@ mod tests {
             build_subagent_functions(
                 role,
                 &requested,
-                cfg.settings.tools.read().functions.declarations(),
+                cfg.tool_registry.read().functions.declarations(),
             )
         };
         let mut new_messages: Vec<Message> = Vec::new();
@@ -1426,7 +1431,7 @@ mod tests {
                 output
                     .tool_calls
                     .iter()
-                    .map(|call| crate::function::ToolResult::new(call.clone(), json!("DONE")))
+                    .map(|call| crate::client::ToolResult::new(call.clone(), json!("DONE")))
                     .collect()
             } else {
                 results
@@ -1468,7 +1473,8 @@ mod tests {
     fn c54_harness_usage_full_is_single_feeding_point() {
         // C54 : record_harness_usage_full alimente harness_usage (in/cached/out/cost)
         // sans double comptage.
-        let config = AppContext::default();
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config
             .conversation
             .write()

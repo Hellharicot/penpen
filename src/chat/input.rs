@@ -1,11 +1,10 @@
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::Session;
-use crate::chat::{AppContext, Conversation, LastMessage};
+use crate::chat::{AppContext, Conversation, LastMessage, chat_completions};
 use crate::client::{
     ChatCompletionsData, Client, ImageUrl, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, init_client, patch_messages,
+    MessageContentToolCalls, MessageRole, Model, ToolResult, init_client, patch_messages,
 };
-use crate::function::ToolResult;
 use crate::utils::{
     AbortSignal, MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, base64_encode,
     expand_glob_paths, fetch_with_loaders, get_patch_extension, is_loader_protocol, is_url,
@@ -250,7 +249,7 @@ impl Input {
 
     pub async fn fetch_chat_text(&self) -> Result<String> {
         let client = self.create_client()?;
-        let text = client.chat_completions(self.clone()).await?.text;
+        let text = chat_completions(client.as_ref(), self).await?.text;
         let text = strip_think_tag(&text).to_string();
         Ok(text)
     }

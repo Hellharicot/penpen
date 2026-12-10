@@ -378,9 +378,6 @@ impl ConfigFile {
             }),
             tools: shared(ToolSettings {
                 function_calling: self.function_calling,
-                functions: Default::default(),
-                toolkits: Default::default(),
-                active_toolkits: Default::default(),
                 max_tool_output_chars: self.max_tool_output_chars,
             }),
             harness: shared(HarnessSettings {

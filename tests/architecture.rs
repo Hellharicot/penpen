@@ -5,8 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Dependencies between top-level modules that exist today, including known
-/// cycles still to be removed. A new edge fails the suite, so coupling cannot
+/// Dependencies between top-level modules. A new edge fails the suite, so coupling cannot
 /// grow by accident. Removing a dependency also requires deleting it here, so
 /// the list can only shrink.
 const ALLOWED_EDGES: &[(&str, &str)] = &[
@@ -16,20 +15,15 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("chat", "rag"),
     ("chat", "render"),
     ("chat", "utils"),
-    ("client", "chat"),
     ("client", "config"),
-    ("client", "function"),
-    ("client", "render"),
     ("client", "utils"),
     ("config", "client"),
-    ("config", "function"),
     ("config", "utils"),
     ("first_run", "client"),
     ("first_run", "config"),
     ("first_run", "utils"),
-    ("function", "chat"),
+    ("function", "client"),
     ("function", "config"),
-    ("function", "harness"),
     ("function", "utils"),
     ("harness", "chat"),
     ("harness", "client"),
@@ -52,7 +46,6 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("render", "config"),
     ("render", "utils"),
     ("repl", "chat"),
-    ("repl", "client"),
     ("repl", "config"),
     ("repl", "harness"),
     ("repl", "render"),
@@ -208,6 +201,8 @@ fn macros_are_imported_by_name() {
 fn leaf_modules_do_not_take_the_whole_app_context() {
     let leaf_paths = [
         "client/",
+        "config/",
+        "function/",
         "render/",
         "rag/",
         "repl/prompt.rs",
@@ -228,4 +223,30 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         .filter(|file| production_code(&fs::read_to_string(file).unwrap()).contains("AppContext"))
         .collect();
     assert!(offenders.is_empty(), "AppContext used in {offenders:?}");
+}
+
+/// The only upward dependency left: settings store provider configs whose types
+/// `client` defines.
+const KNOWN_UPWARD_EDGE: (&str, &str) = ("config", "client");
+
+#[test]
+fn module_graph_has_no_cycle() {
+    let mut edges: BTreeSet<(&str, &str)> = ALLOWED_EDGES.iter().copied().collect();
+    assert!(
+        edges.remove(&KNOWN_UPWARD_EDGE),
+        "{KNOWN_UPWARD_EDGE:?} is gone, delete the exception"
+    );
+    // Repeatedly drop modules that depend on nothing that is left.
+    loop {
+        let blocked: BTreeSet<&str> = edges.iter().map(|(from, _)| *from).collect();
+        let before = edges.len();
+        edges.retain(|(_, to)| blocked.contains(to));
+        if edges.len() == before {
+            break;
+        }
+    }
+    assert!(
+        edges.is_empty(),
+        "cycle among these dependencies: {edges:?}"
+    );
 }

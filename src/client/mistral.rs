@@ -1,15 +1,14 @@
-use log::debug;
-use super::openai::{openai_build_embeddings_body, openai_embeddings};
-use super::macros::{config_get_fn, impl_client_trait};
-use super::{ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, ExtraConfig, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MistralClient, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, noop_prepare_rerank, noop_rerank, sse_stream};
-
 use crate::utils::strip_think_tag;
+use super::{ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, ExtraConfig, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MistralClient, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, noop_prepare_rerank, noop_rerank, sse_stream};
+use super::macros::{config_get_fn, impl_client_trait};
+use super::openai::{openai_build_embeddings_body, openai_embeddings};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use indexmap::IndexMap;
+use log::debug;
 use reqwest::RequestBuilder;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const API_BASE: &str = "https://api.mistral.ai/v1";
 
@@ -541,7 +540,8 @@ impl StreamState {
 mod tests {
     use crate::client::{ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall};
     use super::{StreamState, json, mistral_build_chat_completions_body, mistral_extract_chat_completion};
-    use crate::function::{FunctionDeclaration, ToolResult};
+    use crate::client::FunctionDeclaration;
+    use crate::client::ToolResult;
     use crate::utils::create_abort_signal;
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc::unbounded_channel;

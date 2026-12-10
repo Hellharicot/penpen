@@ -58,7 +58,7 @@ impl Conversation {
     pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
         let functions = Functions::init(&paths::tools_dir())?;
         let toolkits = Toolkits::init(&paths::toolkits_file())?;
-        let mut tools = self.settings.tools.write();
+        let mut tools = self.tool_registry.write();
         tools.functions = functions;
         tools.toolkits = toolkits;
         Ok(())

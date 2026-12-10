@@ -118,7 +118,7 @@ impl Conversation {
             let sessions_dir = self.sessions_dir();
             session.exit(&sessions_dir, self.working_mode.is_repl())?;
             self.discontinuous_last_message();
-            self.settings.tools.write().active_toolkits.clear();
+            self.tool_registry.write().active_toolkits.clear();
             self.default_session = None;
         }
         Ok(())
@@ -177,7 +177,7 @@ impl Conversation {
             bail!("No session")
         }
         self.discontinuous_last_message();
-        self.settings.tools.write().active_toolkits.clear();
+        self.tool_registry.write().active_toolkits.clear();
         Ok(())
     }
 

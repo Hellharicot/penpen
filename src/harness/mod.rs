@@ -25,6 +25,7 @@ pub mod repl;
 pub mod routing;
 pub mod specs;
 pub mod state;
+pub mod tools;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;

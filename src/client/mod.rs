@@ -5,13 +5,14 @@ mod message;
 mod model;
 mod models_override;
 mod stream;
+mod tool;
 
 pub use self::common::{
     ALL_PROVIDER_MODELS, ApiPatch, ChatCompletionsData, ChatCompletionsOutput, Client,
     EmbeddingsData, EmbeddingsOutput, ExtraConfig, PromptAction, RequestData, RequestPatch,
-    RerankData, RerankOutput, call_chat_completions, call_chat_completions_streaming, catch_error,
-    chat_completions_with_data, create_config, create_openai_compatible_client_config,
-    json_str_from_map, noop_embeddings, noop_prepare_embeddings, noop_prepare_rerank, noop_rerank,
+    RerankData, RerankOutput, catch_error, chat_completions_with_data, create_config,
+    create_openai_compatible_client_config, json_str_from_map, noop_embeddings,
+    noop_prepare_embeddings, noop_prepare_rerank, noop_rerank,
 };
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
@@ -20,7 +21,8 @@ pub use self::message::{
 pub use self::model::{Model, ModelData, ModelType, ProviderModels};
 pub use self::models_override::{load_models_override, sync_models};
 pub use self::stream::{SseEvent, SseHandler, SseMmessage, json_stream, sse_stream};
-pub use crate::function::ToolCall;
+
+pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
 
 macros::register_client!(
     (openai, "openai", OpenAIConfig, OpenAIClient),
