@@ -12,10 +12,10 @@
 //!   exécution est en cours.
 //!
 //! Aucune fonction de ce module ne persiste le mode DEV ni de session disque.
-
-use crate::client::{Message, MessageContent, MessageRole};
-use crate::client::{Model, ModelType};
-use crate::config::{GlobalConfig, WorkingMode, harness_role, resolve_harness_agent};
+use crate::chat::{AppContext, harness_role};
+use crate::client::{Message, MessageContent, MessageRole, Model, ModelType};
+use crate::config::WorkingMode;
+use crate::harness::agents::resolve_harness_agent;
 use crate::harness::close::{
     CloseAction, CloseOutcome, apply_close_action, blackboard_root_is_empty, close_action_label,
     current_review_verdict, verdict_options,
@@ -30,11 +30,12 @@ use crate::harness::routing::{
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{project_harness_dir, timestamp};
 use crate::utils::{AbortSignal, dimmed_text, select_menu};
-use std::path::Path;
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
 use serde_json::json;
+
+use std::path::Path;
 
 /// Pilote à activer après la resynchronisation C67 de `run_pilot_message`.
 ///
@@ -56,7 +57,7 @@ pub fn pilot_after_phase_sync(phase: Phase) -> Option<&'static str> {
 /// prioritaire, sinon assets embarqués). La session est 100 % RAM : aucune
 /// persistance disque (`save_session` reste interdit en mode DEV).
 pub async fn start_pilot_session(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     pilot: &str,
     kickoff: &str,
@@ -97,7 +98,7 @@ pub async fn start_pilot_session(
 /// Envoie un message libre au pilote de la phase courante (étape 31) et
 /// démarre sa session RAM.
 pub async fn route_and_run_free_message(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     message: &str,
 ) -> Result<()> {
@@ -113,7 +114,7 @@ pub async fn route_and_run_free_message(
 /// `AbortSignal`, usage remonté via `record_subagent_usage` (RAM only).
 #[async_recursion::async_recursion]
 async fn run_pilot_message(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     pilot: &str,
     message: &str,
@@ -143,7 +144,7 @@ async fn run_pilot_message(
     set_execution_in_progress(true);
     // C58 : pilot_start. C63 : détail uniforme "début pilote %x%".
     crate::harness::activity::log_event(
-        config,
+        &config.settings.harness,
         role,
         "pilot_start",
         "",
@@ -167,7 +168,7 @@ async fn run_pilot_message(
         _ => "",
     };
     let harness_dir = project_harness_dir().ok();
-    let is_new_session = config.read().pilot_session.is_none();
+    let is_new_session = config.conversation.read().dev.pilot_session.is_none();
     if is_new_session {
         let loaded = harness_dir
             .as_ref()
@@ -182,7 +183,7 @@ async fn run_pilot_message(
                 MessageContent::Text(system_prompt),
             ));
         }
-        config.write().pilot_session = Some(session);
+        config.conversation.write().dev.pilot_session = Some(session);
     }
     // Le kickoff n'est injecté que si la session est neuve (pas de reprise
     // après fermeture de PenPen : le contexte est déjà dans la session).
@@ -199,11 +200,11 @@ async fn run_pilot_message(
                 Err(anyhow::anyhow!("interrompu (CTRL+C)"))
             }
             ret = async {
-                let mut session = config.write().pilot_session.take().unwrap_or_default();
+                let mut session = config.conversation.write().dev.pilot_session.take().unwrap_or_default();
                 if inject_message {
                     session.push_message(user_msg);
                 }
-                let max_rounds = config.read().max_rounds;
+                let max_rounds = config.settings.harness.read().max_rounds;
                 let ret = run_subagent_session_inner(
                     config,
                     role,
@@ -212,14 +213,14 @@ async fn run_pilot_message(
                     Some(abort_signal.clone()),
                 )
                 .await;
-                config.write().pilot_session = Some(session);
+                config.conversation.write().dev.pilot_session = Some(session);
                 ret
             } => ret,
         };
         // Pousse la réponse assistant finale dans la session persistante.
         if let Ok((text, _, _, _, _)) = &result
             && !text.is_empty()
-            && let Some(session) = config.write().pilot_session.as_mut()
+            && let Some(session) = config.conversation.write().dev.pilot_session.as_mut()
         {
             session.push_message(Message::new(
                 MessageRole::Assistant,
@@ -227,9 +228,10 @@ async fn run_pilot_message(
             ));
         }
         // Persiste la session de phase (best-effort).
-        if let (Some(dir), Some(session)) =
-            (harness_dir.as_ref(), config.read().pilot_session.as_ref())
-            && !phase_name.is_empty()
+        if let (Some(dir), Some(session)) = (
+            harness_dir.as_ref(),
+            config.conversation.read().dev.pilot_session.as_ref(),
+        ) && !phase_name.is_empty()
         {
             let _ = save_pilot_session(dir, phase_name, session);
         }
@@ -241,7 +243,7 @@ async fn run_pilot_message(
     // un événement distinct `interrupted` à la place de `pilot_end`.
     if result.is_err() && abort_signal.aborted_ctrlc() {
         crate::harness::activity::log_event(
-            config,
+            &config.settings.harness,
             role,
             "interrupted",
             "",
@@ -254,7 +256,7 @@ async fn run_pilot_message(
         );
     } else {
         crate::harness::activity::log_event(
-            config,
+            &config.settings.harness,
             role,
             "pilot_end",
             "",
@@ -284,14 +286,16 @@ async fn run_pilot_message(
         crate::harness::set_dev_pilot(config, pilot);
     }
     let cost = {
-        let cfg = config.read();
+        let cfg = config.conversation.read();
         // P6 : coût calculé sur le modèle réellement utilisé (surcharge agent
         // du pilote actif si présente, sinon dev_model).
         let model_id = cfg
-            .dev_pilot_model
+            .dev
+            .pilot_model
             .clone()
             .unwrap_or_else(|| cfg.dev_model_id().to_string());
-        let model = Model::retrieve_model(&cfg, &model_id, ModelType::Chat)?;
+        let model =
+            Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)?;
         model
             .calculate_cost(in_tok, cached_tok, out_tok)
             .unwrap_or(0.0)
@@ -302,19 +306,20 @@ async fn run_pilot_message(
     // est supprimé ; la session pilote étant 100 % RAM, `session` est None
     // en DEV et `record_subagent_usage` n'y alimentait que harness_usage).
     config
+        .conversation
         .write()
         .record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
     // C65 : en mode stream, `render_stream` a déjà affiché le texte en live
     // (via `subagent_chat_completions`) — ne pas le réafficher en bloc.
-    if !text.is_empty() && !config.read().stream {
+    if !text.is_empty() && !config.settings.run.read().stream {
         println!("{text}");
     }
     // Source unique de l'usage : `harness_usage` (total cumulé), jamais
     // `session.subagent_usage_tokens()` qui retombe sur le dernier appel
     // quand la session est None (session pilote 100 % RAM).
     let (total_in, total_cached, total_out, total_cost) = {
-        let cfg = config.read();
-        let u = &cfg.harness_usage;
+        let cfg = config.conversation.read();
+        let u = &cfg.dev.usage;
         (u.input_tokens, u.cached_tokens, u.output_tokens, u.cost_usd)
     };
     // Toujours à la ligne : si le curseur n'est pas en colonne 0 (texte
@@ -342,7 +347,7 @@ async fn run_pilot_message(
 /// Boucle Phase 4 (étape 36) : enchaîne les tâches `[ ] T-x` via
 /// `dispatch_dev`, commit auto + coche `[x]` en cas de succès, protocole
 /// d'escalade BLOCKED #1/#2/#3 (compteur purement RAM, Q7).
-pub async fn run_phase4_loop(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<()> {
+pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     // C22 : la boucle Phase 4 s'exécute sous le pilote %lead% (les appels
     // `:exec`/run_oracle doivent passer la barrière d'autorisation).
     crate::harness::set_dev_pilot(config, "%lead%");
@@ -437,7 +442,7 @@ pub async fn run_phase4_loop(config: &GlobalConfig, abort_signal: AbortSignal) -
 /// Menu de clôture Phase 5 (étape 37) : liste de sélection à 3 options selon
 /// le verdict de `review.md`, puis application de l'action choisie.
 /// C38 : exposé pour `:next` en Phase 5 (review rendue).
-pub async fn close_pipeline_menu(config: &GlobalConfig) -> Result<()> {
+pub async fn close_pipeline_menu(config: &AppContext) -> Result<()> {
     let dir = project_harness_dir()?;
     let verdict = current_review_verdict(&dir)?;
     let actions: Vec<CloseAction> = verdict_options(verdict);
@@ -475,10 +480,12 @@ pub async fn close_pipeline_menu(config: &GlobalConfig) -> Result<()> {
             if matches!(action, CloseAction::MergeAndClose | CloseAction::Abandon) {
                 // C58 : événement `close` (avant archivage, le fichier existe encore).
                 crate::harness::activity::log_event(
-                    config,
+                    &config.settings.harness,
                     config
+                        .conversation
                         .read()
-                        .dev_pilot
+                        .dev
+                        .pilot
                         .as_deref()
                         .unwrap_or("")
                         .trim_matches('%'),
@@ -494,7 +501,10 @@ pub async fn close_pipeline_menu(config: &GlobalConfig) -> Result<()> {
                 if blackboard_root_is_empty(&dir) {
                     println!("(racine du blackboard vide après archivage)");
                 }
-                config.write().set_working_mode(WorkingMode::Repl)?;
+                config
+                    .conversation
+                    .write()
+                    .set_working_mode(WorkingMode::Repl)?;
                 println!("✓ Retour en mode CHAT.");
             }
         }
@@ -622,7 +632,7 @@ pub fn phase_completion_blocker_with_pilot(
 /// C38 : commande `:next` — avance d'une phase 1→2→3→4→5→clôture, bloquée si
 /// la phase courante n'est pas terminée (message explicite du manquant).
 #[async_recursion::async_recursion]
-pub async fn next_phase(config: &GlobalConfig, abort_signal: AbortSignal) -> Result<()> {
+pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     use crate::harness::state::{current_phase_with_pilot, update_state_typed};
     let dir = project_harness_dir()?;
     // Intégrité du blackboard avant toute transition (point 3).
@@ -630,7 +640,7 @@ pub async fn next_phase(config: &GlobalConfig, abort_signal: AbortSignal) -> Res
     for f in &tampered {
         println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
     }
-    let dev_pilot = config.read().dev_pilot.clone();
+    let dev_pilot = config.conversation.read().dev.pilot.clone();
     let phase = current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     if let Some(missing) = phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())? {
         // Point 1+4 : `:next` unifié verrouiller + avancer (sauf P4 bloquant).
@@ -739,16 +749,13 @@ pub async fn next_phase(config: &GlobalConfig, abort_signal: AbortSignal) -> Res
 /// C41 : après un retour de session pilote, si la phase courante est
 /// terminée, demande une seule fois (flag RAM) « Passer à la phase suivante ? ».
 #[async_recursion::async_recursion]
-pub async fn maybe_prompt_next_phase(
-    config: &GlobalConfig,
-    abort_signal: AbortSignal,
-) -> Result<()> {
+pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     use crate::harness::routing::{next_prompted, set_next_prompted};
     if next_prompted() {
         return Ok(());
     }
     let dir = project_harness_dir()?;
-    let dev_pilot = config.read().dev_pilot.clone();
+    let dev_pilot = config.conversation.read().dev.pilot.clone();
     if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() {
         return Ok(());
     }

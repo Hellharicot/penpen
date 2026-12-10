@@ -11,19 +11,19 @@
 //!
 //! Les trois outils shell partagent la même exécution : commande shell non
 //! interactive avec `cwd` = racine du projet courant, un timeout plafonné à
-//! `Config::oracle_timeout_secs` (paramètre `timeout_secs` du tool call
+//! `Conversation::oracle_timeout_secs` (paramètre `timeout_secs` du tool call
 //! plafonné à cette valeur), et remontent l'exit code + la sortie
-//! (stdout + stderr) tronquée à `Config::max_tool_output_chars`.
+//! (stdout + stderr) tronquée à `Conversation::max_tool_output_chars`.
 //!
 //! Le dispatch intervient dans `function::eval_tool_calls` avant toute
 //! exécution d'outil externe, comme les outils Blackboard.
-
-use crate::config::GlobalConfig;
+use crate::config::settings::Settings;
 use crate::function::truncate_tool_output_with;
 use crate::utils::SHELL;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -399,7 +399,7 @@ fn diff_base_for_current_phase() -> String {
 /// en `spawn_blocking` (non bloquant pour tokio) ; `get_git_diff` choisit sa
 /// base selon la phase (Q6).
 pub async fn eval_oracle_tool(
-    config: &GlobalConfig,
+    settings: &Settings,
     tool: &str,
     arguments: &Value,
 ) -> Result<Option<Value>> {
@@ -407,10 +407,8 @@ pub async fn eval_oracle_tool(
         return Ok(None);
     }
     let cwd = std::env::current_dir().context("Unable to read current directory")?;
-    let (max_timeout, max_chars) = {
-        let cfg = config.read();
-        (cfg.oracle_timeout_secs, cfg.max_tool_output_chars)
-    };
+    let max_timeout = settings.harness.read().oracle_timeout_secs;
+    let max_chars = settings.tools.read().max_tool_output_chars;
     let result = match tool {
         "run_read" | "run_write" | "run_oracle" => {
             let command = arguments
@@ -453,6 +451,7 @@ mod tests {
         get_git_diff_in, is_oracle_tool, json, run_command_with_output_in, run_oracle_blocking,
         run_oracle_in, truncate_tool_output_with,
     };
+    use crate::chat::AppContext;
     use std::fs;
     use std::path::PathBuf;
 
@@ -732,10 +731,9 @@ mod tests {
 
     #[tokio::test]
     async fn non_oracle_tool_returns_none() {
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config = AppContext::default();
         assert!(
-            eval_oracle_tool(&config, "read_spec", &json!({}))
+            eval_oracle_tool(&config.settings, "read_spec", &json!({}))
                 .await
                 .unwrap()
                 .is_none()
@@ -760,28 +758,39 @@ mod tests {
 
     #[tokio::test]
     async fn eval_oracle_tool_c78_rejects_wrong_class() {
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config = AppContext::default();
         // run_read sur commande write -> erreur.
-        let err = eval_oracle_tool(&config, "run_read", &json!({"command": "rm -rf /tmp/x"}))
-            .await
-            .unwrap_err();
+        let err = eval_oracle_tool(
+            &config.settings,
+            "run_read",
+            &json!({"command": "rm -rf /tmp/x"}),
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("run_read"), "err: {err}");
         // run_oracle sur `ls` (read-only) -> erreur.
-        let err = eval_oracle_tool(&config, "run_oracle", &json!({"command": "ls"}))
+        let err = eval_oracle_tool(&config.settings, "run_oracle", &json!({"command": "ls"}))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("run_oracle"), "err: {err}");
         // run_write sur commande oracle -> erreur.
-        let err = eval_oracle_tool(&config, "run_write", &json!({"command": "cargo test"}))
-            .await
-            .unwrap_err();
+        let err = eval_oracle_tool(
+            &config.settings,
+            "run_write",
+            &json!({"command": "cargo test"}),
+        )
+        .await
+        .unwrap_err();
         assert!(err.to_string().contains("run_write"), "err: {err}");
         // run_read sur commande read-only -> OK.
-        let out = eval_oracle_tool(&config, "run_read", &json!({"command": "echo c78-ok"}))
-            .await
-            .unwrap()
-            .unwrap();
+        let out = eval_oracle_tool(
+            &config.settings,
+            "run_read",
+            &json!({"command": "echo c78-ok"}),
+        )
+        .await
+        .unwrap()
+        .unwrap();
         assert_eq!(out["exit_code"], 0);
         assert!(out["output"].as_str().unwrap().contains("c78-ok"));
     }

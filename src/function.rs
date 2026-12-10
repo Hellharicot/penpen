@@ -1,6 +1,6 @@
-use crate::config::Agent;
-use crate::config::Config;
-use crate::config::GlobalConfig;
+use crate::chat::{Agent, AppContext};
+use crate::config::paths;
+use crate::config::settings::{DisplaySettings, Shared, ToolSettings};
 use crate::utils::{
     IS_STDOUT_TERMINAL, dimmed_text, ensure_newline_if_needed, run_command, temp_file,
     tool_call_text,
@@ -10,12 +10,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
 const PATH_SEP: &str = ";";
@@ -23,7 +22,7 @@ const PATH_SEP: &str = ";";
 const PATH_SEP: &str = ":";
 
 /// Troncature des sorties d'outils au plafond configuré
-/// (`Config::max_tool_output_chars`, défaut 12 000 caractères).
+/// (`Conversation::max_tool_output_chars`, défaut 12 000 caractères).
 pub fn truncate_tool_output_with(output: String, max_chars: usize) -> String {
     match output.char_indices().nth(max_chars) {
         Some((byte_idx, _)) => {
@@ -39,8 +38,8 @@ pub fn truncate_tool_output_with(output: String, max_chars: usize) -> String {
     }
 }
 
-fn truncate_tool_output(output: String, config: &GlobalConfig) -> String {
-    let max_chars = config.read().max_tool_output_chars;
+fn truncate_tool_output(output: String, tools: &Shared<ToolSettings>) -> String {
+    let max_chars = tools.read().max_tool_output_chars;
     truncate_tool_output_with(output, max_chars)
 }
 
@@ -48,7 +47,7 @@ fn truncate_tool_output(output: String, config: &GlobalConfig) -> String {
 /// (`https://api.tavily.com/search`) avec `Authorization: Bearer $TAVILY_API_KEY`.
 /// Erreur explicite si la clé est absente ; la réponse est tronquée au plafond
 /// `max_tool_output_chars`.
-async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Value> {
+async fn eval_web_search(config: &AppContext, arguments: &Value) -> Result<Value> {
     let query = arguments
         .get("query")
         .and_then(|v| v.as_str())
@@ -95,7 +94,7 @@ async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Val
         serde_json::from_str(&body).context("web_search: invalid JSON in Tavily API response")?;
     let output = truncate_tool_output(
         serde_json::to_string_pretty(&parsed).unwrap_or(body),
-        config,
+        &config.settings.tools,
     );
     Ok(
         json!({"tool": "web_search", "query": query, "results": parsed["results"].clone(), "raw": output}),
@@ -103,8 +102,8 @@ async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Val
 }
 
 /// Affiche `>> tool <name> <args>` dans le REPL avec la couleur configurée
-/// (`Config::tool_color`, dimmed par défaut), args tronqués à 120 caractères.
-pub fn print_tool_call(config: &GlobalConfig, name: &str, args: &serde_json::Value) {
+/// (`Conversation::tool_color`, dimmed par défaut), args tronqués à 120 caractères.
+pub fn print_tool_call(display: &Shared<DisplaySettings>, name: &str, args: &serde_json::Value) {
     let raw = args.to_string();
     let chars: Vec<char> = raw.chars().collect();
     let args_preview = if chars.len() > 120 {
@@ -119,7 +118,7 @@ pub fn print_tool_call(config: &GlobalConfig, name: &str, args: &serde_json::Val
         "{}",
         tool_call_text(
             &format!(">> tool {name} {args_preview}"),
-            config.read().tool_color.as_deref()
+            display.read().tool_color.as_deref()
         )
     );
     // C96/C99 : ligne vide inconditionnelle après le tool call affiché —
@@ -132,7 +131,7 @@ pub fn print_tool_call(config: &GlobalConfig, name: &str, args: &serde_json::Val
 }
 
 pub async fn eval_tool_calls(
-    config: &GlobalConfig,
+    config: &AppContext,
     mut calls: Vec<ToolCall>,
     abort_signal: Option<crate::utils::AbortSignal>,
 ) -> Result<Vec<ToolResult>> {
@@ -157,12 +156,18 @@ pub async fn eval_tool_calls(
                 raw
             }
         };
-        print_tool_call(config, &call.name, &call.arguments);
+        print_tool_call(&config.settings.display, &call.name, &call.arguments);
         // C58 : log `tool_call` (point unique, avant évaluation).
         {
-            let pilot = config.read().dev_pilot.clone().unwrap_or_default();
+            let pilot = config
+                .conversation
+                .read()
+                .dev
+                .pilot
+                .clone()
+                .unwrap_or_default();
             crate::harness::activity::log_event(
-                config,
+                &config.settings.harness,
                 pilot.trim_matches('%'),
                 "tool_call",
                 &call.name,
@@ -189,8 +194,10 @@ pub async fn eval_tool_calls(
             // C23 + C27 : bannière visuelle encadrant chaque intervention
             // utilisateur requise.
             let pilot = config
+                .conversation
                 .read()
-                .dev_pilot
+                .dev
+                .pilot
                 .clone()
                 .unwrap_or_else(|| "%lead%".to_string());
             if call.name == "run_write" {
@@ -223,7 +230,7 @@ pub async fn eval_tool_calls(
         // != dev_pilot) ne bloque pas sur l'utilisateur, la question est mise
         // en file et transmise au pilote.
         if call.name == "request_info" || call.name == "escalate_user" {
-            let dev_pilot = config.read().dev_pilot.clone();
+            let dev_pilot = config.conversation.read().dev.pilot.clone();
             if let Some(p) = crate::harness::routing::caller_pilot()
                 && dev_pilot.as_deref() != Some(p.as_str())
             {
@@ -250,7 +257,7 @@ pub async fn eval_tool_calls(
         // avec erreur explicite (un sous-agent ne peut pas déclencher `ask_*`
         // ou tout outil hors cap).
         if crate::harness::assets::HARNESS_TOOLS.contains(&call.name.as_str()) {
-            let pilot = config.read().dev_pilot.clone();
+            let pilot = config.conversation.read().dev.pilot.clone();
             if let Some(pilot) = pilot {
                 let role = pilot.trim_matches('%');
                 if !crate::harness::assets::harness_role_tool_cap(role)
@@ -356,7 +363,7 @@ pub async fn eval_tool_calls(
                     match decision {
                         Ok(Some(0)) => {
                             match crate::harness::oracle::eval_oracle_tool(
-                                config,
+                                &config.settings,
                                 &call.name,
                                 &call.arguments,
                             )
@@ -390,8 +397,12 @@ pub async fn eval_tool_calls(
                     }
                 }
             } else {
-                match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments)
-                    .await
+                match crate::harness::oracle::eval_oracle_tool(
+                    &config.settings,
+                    &call.name,
+                    &call.arguments,
+                )
+                .await
                 {
                     Ok(Some(result)) => result,
                     Ok(None) => Value::Null,
@@ -451,15 +462,19 @@ pub async fn eval_tool_calls(
                 .get("name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let mut cfg = config.write();
-            let result = match cfg.toolkits.get(tk_name) {
-                Some(tk) => {
-                    let tools = tk.tools.clone();
-                    cfg.active_toolkits.insert(tk_name.to_string());
+            let mut tool_settings = config.settings.tools.write();
+            let tools = tool_settings
+                .toolkits
+                .get(tk_name)
+                .map(|tk| tk.tools.clone());
+            let result = match tools {
+                Some(tools) => {
+                    tool_settings.active_toolkits.insert(tk_name.to_string());
                     json!({"status": "loaded", "toolkit": tk_name, "tools": tools})
                 }
                 None => json!({"error": format!("Unknown toolkit '{tk_name}'")}),
             };
+            drop(tool_settings);
             is_all_null = false;
             output.push(ToolResult::new(call, result));
             continue;
@@ -477,7 +492,13 @@ pub async fn eval_tool_calls(
     }
     // C58 : log `tool_result` pour chaque résultat produit (point unique).
     for res in &output {
-        let pilot = config.read().dev_pilot.clone().unwrap_or_default();
+        let pilot = config
+            .conversation
+            .read()
+            .dev
+            .pilot
+            .clone()
+            .unwrap_or_default();
         let detail = {
             let raw = res.output.to_string();
             let chars: Vec<char> = raw.chars().collect();
@@ -488,7 +509,7 @@ pub async fn eval_tool_calls(
             }
         };
         crate::harness::activity::log_event(
-            config,
+            &config.settings.harness,
             pilot.trim_matches('%'),
             "tool_result",
             &res.call.name,
@@ -767,8 +788,8 @@ impl ToolCall {
         }
     }
 
-    pub fn eval(&self, config: &GlobalConfig) -> Result<Value> {
-        let (call_name, cmd_name, mut cmd_args, envs) = match &config.read().agent {
+    pub fn eval(&self, config: &AppContext) -> Result<Value> {
+        let (call_name, cmd_name, mut cmd_args, envs) = match &config.conversation.read().agent {
             Some(agent) => self.extract_call_config_from_agent(config, agent)?,
             None => self.extract_call_config_from_config(config)?,
         };
@@ -791,14 +812,14 @@ impl ToolCall {
 
         let output = match run_llm_function_with_config(cmd_name, cmd_args, envs, Some(config))? {
             (0, Some(contents)) => {
-                let contents = truncate_tool_output(contents, config);
+                let contents = truncate_tool_output(contents, &config.settings.tools);
                 serde_json::from_str(&contents)
                     .ok()
                     .unwrap_or_else(|| json!({"output": contents}))
             }
             (0, None) => Value::Null,
             (exit_code, contents) => {
-                let contents = contents.map(|c| truncate_tool_output(c, config));
+                let contents = contents.map(|c| truncate_tool_output(c, &config.settings.tools));
                 json!({"error": format!("Tool call exit with {exit_code}"), "output": contents})
             }
         };
@@ -808,7 +829,7 @@ impl ToolCall {
 
     fn extract_call_config_from_agent(
         &self,
-        config: &GlobalConfig,
+        config: &AppContext,
         agent: &Agent,
     ) -> Result<CallConfig> {
         let function_name = self.name.clone();
@@ -835,9 +856,15 @@ impl ToolCall {
         }
     }
 
-    fn extract_call_config_from_config(&self, config: &GlobalConfig) -> Result<CallConfig> {
+    fn extract_call_config_from_config(&self, config: &AppContext) -> Result<CallConfig> {
         let function_name = self.name.clone();
-        match config.read().functions.contains(&function_name) {
+        match config
+            .settings
+            .tools
+            .read()
+            .functions
+            .contains(&function_name)
+        {
             true => Ok((
                 function_name.clone(),
                 function_name,
@@ -861,7 +888,7 @@ fn run_llm_function_with_config(
     cmd_name: String,
     cmd_args: Vec<String>,
     mut envs: HashMap<String, String>,
-    config: Option<&GlobalConfig>,
+    config: Option<&AppContext>,
 ) -> Result<(i32, Option<String>)> {
     let prompt = format!("Call {cmd_name} {}", cmd_args.join(" "));
     let cmd_args: Vec<String> = cmd_args
@@ -886,7 +913,7 @@ fn run_llm_function_with_config(
 
     let mut bin_dirs: Vec<PathBuf> = vec![];
     if cmd_args.len() > 1 {
-        let dir = Config::agent_tools_dir(&cmd_name);
+        let dir = paths::agent_tools_dir(&cmd_name);
         if dir.exists() {
             bin_dirs.push(dir);
         }
@@ -896,7 +923,7 @@ fn run_llm_function_with_config(
     {
         bin_dirs.insert(0, exe_dir.to_path_buf());
     }
-    if let Ok(entries) = fs::read_dir(Config::tools_dir()) {
+    if let Ok(entries) = fs::read_dir(paths::tools_dir()) {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
@@ -943,8 +970,12 @@ fn run_llm_function_with_config(
                 }
             }
             if has_any && let Some(cfg) = config {
-                cfg.write()
-                    .record_subagent_usage(total_in, total_cached, total_out, total_cost);
+                cfg.conversation.write().record_subagent_usage(
+                    total_in,
+                    total_cached,
+                    total_out,
+                    total_cost,
+                );
             }
         }
         let _ = fs::remove_file(&usage_file);
@@ -995,11 +1026,10 @@ fn polyfill_cmd_name<T: AsRef<Path>>(cmd_name: &str, bin_dir: &[T]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, GlobalConfig, ToolCall, Value, eval_tool_calls, json};
-    use std::sync::Arc;
+    use super::{AppContext, ToolCall, Value, eval_tool_calls, json};
 
-    fn test_config() -> GlobalConfig {
-        Arc::new(parking_lot::RwLock::new(Config::default()))
+    fn test_config() -> AppContext {
+        AppContext::default()
     }
 
     fn call(name: &str, args: Value) -> ToolCall {
@@ -1026,21 +1056,11 @@ mod tests {
         assert_eq!(ToolCall::dedup(with_id).len(), 1);
     }
 
-    #[test]
-    fn max_rounds_default_is_unlimited_and_configurable() {
-        let cfg = Config::default();
-        assert_eq!(cfg.max_rounds, -1);
-        let parsed: Config = serde_yaml_ng::from_str("max_rounds: 42\n").unwrap();
-        assert_eq!(parsed.max_rounds, 42);
-        let parsed_unlimited: Config = serde_yaml_ng::from_str("max_rounds: -1\n").unwrap();
-        assert_eq!(parsed_unlimited.max_rounds, -1);
-    }
-
     #[tokio::test]
     async fn harness_tool_outside_role_cap_is_refused() {
         let config = test_config();
         // Pilote %dev% : son cap = [run_oracle, report_task] ; ask_explorer est hors cap.
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("ask_explorer", json!({"question": "x"}))],
@@ -1066,7 +1086,7 @@ mod tests {
         // (b) eval_tool_calls refuse fail-closed avec erreur explicite.
         use crate::harness::delegate::build_subagent_functions;
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
 
         // (a) la déclaration envoyée au LLM ne contient pas ask_explorer.
         let requested: Vec<&str> = crate::harness::assets::harness_role_tool_cap("dev").to_vec();
@@ -1097,7 +1117,7 @@ mod tests {
         // C26/C78 : sans réponse utilisateur explicite (test sans TTY -> prompt
         // indisponible), la commande write via run_write est refusée (fail-closed).
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_write", json!({"command": "echo x | tee /tmp/penpen-c68-teeT > /dev/null     && echo done &"}))],
@@ -1117,7 +1137,7 @@ mod tests {
     async fn run_oracle_oracle_command_executes_freely() {
         // C78 : run_oracle accepte une commande oracle (cargo) sans autorisation.
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_oracle", json!({"command": "cargo --version"}))],
@@ -1139,7 +1159,7 @@ mod tests {
     async fn run_read_read_only_command_executes_freely() {
         // C78 : run_read accepte une commande read-only sans autorisation.
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_read", json!({"command": "echo hello-readonly"}))],
@@ -1161,7 +1181,7 @@ mod tests {
     async fn run_read_rejects_write_command_c78() {
         // C78 : run_read sur une commande write -> erreur explicite.
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call(
@@ -1181,7 +1201,7 @@ mod tests {
     async fn run_oracle_rejects_read_command_c78() {
         // C78 : run_oracle sur `ls` (read-only) -> erreur explicite.
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_oracle", json!({"command": "ls"}))],
@@ -1200,7 +1220,7 @@ mod tests {
         // C15 : get_git_diff n'est plus dans le cap auditor ; on teste via %dev%
         // (seul rôle à qui l'outil peut encore être demandé hors cap refusé) —
         // en l'occurrence on retire le pilote pour tester la validation du chemin.
-        config.write().dev_pilot = None;
+        config.conversation.write().dev.pilot = None;
         let results = eval_tool_calls(
             &config,
             vec![call("get_git_diff", json!({"file": "../x"}))],
@@ -1265,7 +1285,7 @@ mod tests {
         // On retire le pilote pour passer le contrôle de cap, et on s'assure
         // que TAVILY_API_KEY est absent : l'erreur doit être explicite.
         let config = test_config();
-        config.write().dev_pilot = None;
+        config.conversation.write().dev.pilot = None;
         unsafe { std::env::remove_var("TAVILY_API_KEY") };
         let results = eval_tool_calls(
             &config,
@@ -1285,7 +1305,7 @@ mod tests {
         // request_info ne bloque pas, la question est en file et le tool
         // result indique le routage.
         let config = test_config();
-        config.write().dev_pilot = Some("%dev%".to_string());
+        config.conversation.write().dev.pilot = Some("%dev%".to_string());
         crate::harness::routing::set_caller_pilot(Some("%lead%".to_string()));
         let before = crate::harness::routing::pending_count();
         let results = eval_tool_calls(
@@ -1310,5 +1330,27 @@ mod tests {
                 .unwrap()
                 .contains("[request_info de %lead%] quelle approche ?")
         );
+    }
+
+    #[tokio::test]
+    async fn load_toolkit_activates_the_toolkit() {
+        let config = test_config();
+        let dir = std::env::temp_dir().join(format!("penpen-toolkit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("toolkits.yaml");
+        std::fs::write(&path, "web:\n  description: Web tools\n  tools: [fetch]\n").unwrap();
+        config.settings.tools.write().toolkits = crate::function::Toolkits::init(&path).unwrap();
+
+        let results = eval_tool_calls(
+            &config,
+            vec![call("load_toolkit", json!({"name": "web"}))],
+            None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results[0].output["status"], "loaded");
+        assert!(config.settings.tools.read().active_toolkits.contains("web"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

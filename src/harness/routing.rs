@@ -14,13 +14,13 @@
 //! Aucune de ces fonctions ne fait d'appel LLM réel : le routage se contente
 //! de déterminer le pilote cible et de pousser le message dans la session RAM
 //! du pilote (ou dans la file d'attente).
-
-use crate::config::GlobalConfig;
+use crate::chat::AppContext;
 use crate::harness::phases::BlockedCounter;
 use crate::harness::state::{Phase, current_phase};
 use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
+
 use std::sync::{LazyLock, Mutex};
 
 /// File d'attente globale des messages saisis pendant une exécution en cours
@@ -142,8 +142,8 @@ pub fn format_pending_for_pilot(messages: &[String]) -> String {
 /// `(pilote, message à injecter)`.
 ///
 /// Ne fait aucun appel LLM. Erreur si le Blackboard n'est pas initialisé.
-pub fn route_free_message(config: &GlobalConfig, message: &str) -> Result<(String, String)> {
-    if !config.read().working_mode.is_dev() {
+pub fn route_free_message(config: &AppContext, message: &str) -> Result<(String, String)> {
+    if !config.conversation.read().working_mode.is_dev() {
         bail!("Le routage harnais ne s'applique qu'en mode DEV");
     }
     let dir = crate::harness::project_harness_dir()?;
@@ -204,9 +204,9 @@ pub fn reset_blocked(task_id: &str) {
 /// Blackboard (les 4 fichiers sur disque).
 ///
 /// Appelée à chaque transition de phase et à `:reload`.
-pub fn purge_ram(config: &GlobalConfig) -> Result<()> {
+pub fn purge_ram(config: &AppContext) -> Result<()> {
     // 1. Destruction de la session pilote (RAM uniquement en mode DEV).
-    config.write().exit_session()?;
+    config.conversation.write().exit_session()?;
     // 1b. Étape 5 : on détruit aussi la session persistante de la phase
     // courante (fichier `<phase>.yaml`), pour qu'un retour ultérieur sur la
     // phase démarre une session neuve (on perd la mémoire au changement de
@@ -220,8 +220,8 @@ pub fn purge_ram(config: &GlobalConfig) -> Result<()> {
         // sous-agents de la phase (sous-répertoire `<phase>/`).
         let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
     }
-    config.write().pilot_session = None;
-    config.write().subagent_sessions.clear();
+    config.conversation.write().dev.pilot_session = None;
+    config.conversation.write().dev.subagent_sessions.clear();
     // 2. File d'attente des messages saisis pendant une exécution.
     let _ = drain_pending_messages();
     // 3. Compteur BLOCKED (purement RAM, Q7).
@@ -238,6 +238,7 @@ mod tests {
         format_pending_for_pilot, is_aborted, pending_count, purge_ram, record_blocked,
         route_target_pilot, set_caller_pilot, trigger_global_abort,
     };
+    use crate::chat::AppContext;
 
     #[test]
     fn route_target_pilot_maps_each_phase() {
@@ -281,15 +282,14 @@ mod tests {
         assert!(pending_count() > 0);
         assert!(blocked_count("T-1") > 0);
 
-        let config: crate::config::GlobalConfig =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config: crate::chat::AppContext = AppContext::default();
         purge_ram(&config).unwrap();
 
         assert_eq!(pending_count(), 0);
         assert_eq!(blocked_count("T-1"), 0);
-        assert!(config.read().session.is_none());
+        assert!(config.conversation.read().session.is_none());
         // Étape 5 : la purge remet aussi `pilot_session` à None.
-        assert!(config.read().pilot_session.is_none());
+        assert!(config.conversation.read().dev.pilot_session.is_none());
     }
 
     #[test]
@@ -307,7 +307,7 @@ mod tests {
         // `project_harness_dir()` pointe dessus.
         let dir = root.join("bb");
         crate::harness::init_blackboard(&dir, "main").unwrap();
-        let session = crate::config::session::Session::default();
+        let session = crate::chat::session::Session::default();
         crate::harness::pilot_session::save_pilot_session(&dir, "specs", &session).unwrap();
         assert!(dir.join("pilot_sessions").join("specs.yaml").exists());
         // Étape 9 : sous-répertoire des sessions de sous-agents de la phase.
@@ -322,12 +322,12 @@ mod tests {
 
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
         unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
-        let config: crate::config::GlobalConfig =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().pilot_session = Some(crate::config::session::Session::default());
-        config.write().subagent_sessions.insert(
+        let config: crate::chat::AppContext = AppContext::default();
+        config.conversation.write().dev.pilot_session =
+            Some(crate::chat::session::Session::default());
+        config.conversation.write().dev.subagent_sessions.insert(
             "explorer".to_string(),
-            crate::config::session::Session::default(),
+            crate::chat::session::Session::default(),
         );
         // Le nom de projet est dérivé du cwd : on se place dans un sous-dossier
         // du harness root pour que `project_harness_dir()` pointe sur `dir`.
@@ -346,8 +346,8 @@ mod tests {
             !dir.join("pilot_sessions").join("specs").exists(),
             "sous-répertoire <phase>/ des sous-agents supprimé (étape 9)"
         );
-        assert!(config.read().pilot_session.is_none());
-        assert!(config.read().subagent_sessions.is_empty());
+        assert!(config.conversation.read().dev.pilot_session.is_none());
+        assert!(config.conversation.read().dev.subagent_sessions.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

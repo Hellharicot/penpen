@@ -5,7 +5,7 @@
 //!   le prompt système du rôle depuis les assets embarqués avec les outils filtrés
 //!   par `harness_role_tool_cap` / `filter_tools_for_role`, bouclent appels LLM +
 //!   tool calls jusqu'à la réponse finale, détruisent la sous-session, et remontent
-//!   la réponse + l'usage tokens via `Config::record_subagent_usage`.
+//!   la réponse + l'usage tokens via `Conversation::record_subagent_usage`.
 //!
 //! **Pas de récursion** : un sous-agent n'a jamais accès aux outils de délégation
 //! (`ask_*`, `dispatch_dev` sont retirés de sa liste d'outils, et `delegate_agent`
@@ -13,12 +13,11 @@
 //!
 //! Le dispatch intervient dans `function::eval_tool_calls` comme les outils
 //! Blackboard (étape 28) et oracle (étape 29).
-
+use crate::chat::AppContext;
 use crate::client::{
     ChatCompletionsData, Message, MessageContent, MessageRole, Model, ModelType, SseHandler,
     chat_completions_with_data, init_client, patch_messages,
 };
-use crate::config::GlobalConfig;
 use crate::function::{FunctionDeclaration, eval_tool_calls};
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
@@ -26,10 +25,10 @@ use crate::harness::assets::{
 use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, wait_abort_signal};
-use tokio::sync::mpsc::unbounded_channel;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::unbounded_channel;
 
 type SubagentFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
@@ -161,7 +160,7 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
 /// `run_subagent_session_with_abort` avec le signal global, étape 41).
 #[allow(dead_code)]
 pub fn run_subagent_session<'a>(
-    config: &'a GlobalConfig,
+    config: &'a AppContext,
     role: &'a str,
     user_message: &'a str,
     max_rounds: i64,
@@ -172,7 +171,7 @@ pub fn run_subagent_session<'a>(
 /// Variante avec `AbortSignal` (étape 33) : le signal global est propagé à
 /// la boucle du sous-agent pour annuler appel LLM + outils en cours.
 pub fn run_subagent_session_with_abort<'a>(
-    config: &'a GlobalConfig,
+    config: &'a AppContext,
     role: &'a str,
     user_message: &'a str,
     max_rounds: i64,
@@ -191,8 +190,8 @@ pub fn run_subagent_session_with_abort<'a>(
         });
         // 1. Résolution de la session du rôle : RAM d'abord, puis disque.
         let mut session = {
-            let cfg = config.read();
-            cfg.subagent_sessions.get(role).cloned()
+            let cfg = config.conversation.read();
+            cfg.dev.subagent_sessions.get(role).cloned()
         };
         if session.is_none() {
             session = harness_dir
@@ -242,14 +241,16 @@ pub fn run_subagent_session_with_abort<'a>(
             Err(e) => Err(e),
         };
         config
+            .conversation
             .write()
+            .dev
             .subagent_sessions
             .insert(role.to_string(), session);
         // 3. En sortie (succès ET erreur/abort) : on persiste la session pour
         // ne pas perdre l'historique.
         if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
-            let cfg = config.read();
-            if let Some(session) = cfg.subagent_sessions.get(role) {
+            let cfg = config.conversation.read();
+            if let Some(session) = cfg.dev.subagent_sessions.get(role) {
                 let _ =
                     crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
             }
@@ -262,14 +263,18 @@ pub fn run_subagent_session_with_abort<'a>(
 /// config globale (étape 49) afin que les agents du harnais streamtent comme
 /// le mode CHAT quand `stream: true`.
 pub fn build_subagent_completion_data(
-    config: &GlobalConfig,
+    config: &AppContext,
     messages: &[Message],
     functions: &[FunctionDeclaration],
 ) -> ChatCompletionsData {
     let (stream, temperature, top_p) = {
-        let cfg = config.read();
+        let cfg = config.conversation.read();
         // P6 : température/top_p de la surcharge agent du pilote actif.
-        (cfg.stream, cfg.dev_pilot_temperature, cfg.dev_pilot_top_p)
+        (
+            cfg.settings.run.read().stream,
+            cfg.dev.pilot_temperature,
+            cfg.dev.pilot_top_p,
+        )
     };
     ChatCompletionsData {
         messages: messages.to_vec(),
@@ -321,7 +326,7 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
 /// P4 : un appel LLM de sous-agent en flux SSE (une tentative).
 async fn subagent_stream_once(
     client: &dyn crate::client::Client,
-    config: &GlobalConfig,
+    config: &AppContext,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
 ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -342,7 +347,7 @@ async fn subagent_stream_once(
                 }
             }
         },
-        render_stream(rx, config, signal.clone()),
+        render_stream(rx, &config.settings.display, signal.clone()),
     );
     if handler.abort().aborted() {
         bail!("Sous-agent interrompu (CTRL+C)");
@@ -370,7 +375,7 @@ async fn subagent_stream_once(
 /// que l'appel soit streaming ou non. Chaque retry est logué (`llm_retry`).
 async fn subagent_chat_completions(
     client: &dyn crate::client::Client,
-    config: &GlobalConfig,
+    config: &AppContext,
     role: &str,
     data: ChatCompletionsData,
     abort_signal: Option<AbortSignal>,
@@ -391,7 +396,7 @@ async fn subagent_chat_completions(
                 if attempt < LLM_MAX_ATTEMPTS && is_transient_llm_error(&e) {
                     let backoff = LLM_RETRY_BACKOFF_MS[(attempt - 1) as usize];
                     crate::harness::activity::log_event(
-                        config,
+                        &config.settings.harness,
                         role,
                         "llm_retry",
                         "",
@@ -420,28 +425,24 @@ async fn subagent_chat_completions(
 /// sous-agent, sinon les outils du rôle (ex. `add_task` pour `%backlogger%`)
 /// sont refusés.
 #[allow(dead_code)]
-pub(crate) fn with_subagent_pilot<R>(
-    config: &GlobalConfig,
-    role: &str,
-    f: impl FnOnce() -> R,
-) -> R {
-    let saved_pilot = config.read().dev_pilot.clone();
+pub(crate) fn with_subagent_pilot<R>(config: &AppContext, role: &str, f: impl FnOnce() -> R) -> R {
+    let saved_pilot = config.conversation.read().dev.pilot.clone();
     crate::harness::set_dev_pilot(config, &format!("%{role}%"));
     let res = f();
-    config.write().dev_pilot = saved_pilot;
+    config.conversation.write().dev.pilot = saved_pilot;
     res
 }
 
 /// Guard RAII : restaure `dev_pilot` au `Drop`, donc en sortie normale comme
 /// en cas d'erreur propagée par `?` dans une fonction async.
 struct SubagentPilotGuard {
-    config: GlobalConfig,
+    config: AppContext,
     saved_pilot: Option<String>,
 }
 
 impl SubagentPilotGuard {
-    fn new(config: &GlobalConfig, role: &str) -> Self {
-        let saved_pilot = config.read().dev_pilot.clone();
+    fn new(config: &AppContext, role: &str) -> Self {
+        let saved_pilot = config.conversation.read().dev.pilot.clone();
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
         // Le pilote appelant (saved_pilot) est exposé globalement pour que
         // request_info/escalate_user d'un sous-agent routent vers lui.
@@ -455,7 +456,7 @@ impl SubagentPilotGuard {
 
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
-        self.config.write().dev_pilot = self.saved_pilot.clone();
+        self.config.conversation.write().dev.pilot = self.saved_pilot.clone();
         crate::harness::routing::set_caller_pilot(None);
     }
 }
@@ -466,7 +467,7 @@ impl Drop for SubagentPilotGuard {
 /// tool results, messages pending) — l'appelant peut ainsi les accumuler
 /// dans sa propre session persistante.
 pub(crate) async fn run_subagent_session_inner(
-    config: &GlobalConfig,
+    config: &AppContext,
     role: &str,
     messages: &mut Vec<Message>,
     max_rounds: i64,
@@ -476,21 +477,26 @@ pub(crate) async fn run_subagent_session_inner(
     // température + top_p), sinon dev_model global.
     crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
     let model = {
-        let cfg = config.read();
+        let cfg = config.conversation.read();
         let model_id = cfg
-            .dev_pilot_model
+            .dev
+            .pilot_model
             .clone()
             .unwrap_or_else(|| cfg.dev_model_id().to_string());
-        Model::retrieve_model(&cfg, &model_id, ModelType::Chat)
+        Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)
             .context("Unable to resolve dev model for sub-agent")?
     };
-    let client = init_client(config, Some(model.clone()))?;
+    let client = init_client(&config.settings.client_context(), model.clone())?;
 
     // Outils du sous-agent : plafond du rôle, jamais de délégation (anti-récursion).
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
     let functions = {
-        let cfg = config.read();
-        build_subagent_functions(role, &requested, cfg.functions.declarations())
+        let cfg = config.conversation.read();
+        build_subagent_functions(
+            role,
+            &requested,
+            cfg.settings.tools.read().functions.declarations(),
+        )
     };
 
     let mut new_messages: Vec<Message> = Vec::new();
@@ -544,7 +550,7 @@ pub(crate) async fn run_subagent_session_inner(
             let cached = output.cached_tokens.unwrap_or(0);
             let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
             crate::harness::activity::log_event(
-                config,
+                &config.settings.harness,
                 role,
                 "llm_round",
                 "",
@@ -616,7 +622,7 @@ pub(crate) async fn run_subagent_session_inner(
         );
         println!("⚠ {warning}");
         crate::harness::activity::log_event(
-            config,
+            &config.settings.harness,
             role,
             "max_rounds_reached",
             "",
@@ -639,7 +645,7 @@ pub(crate) async fn run_subagent_session_inner(
 ///
 /// Retourne `Ok(None)` si `tool` n'est pas un outil de délégation.
 pub async fn eval_delegate_tool(
-    config: &GlobalConfig,
+    config: &AppContext,
     tool: &str,
     arguments: &Value,
     abort_signal: Option<AbortSignal>,
@@ -649,10 +655,10 @@ pub async fn eval_delegate_tool(
     }
     let role = delegate_role(tool)?;
     let user_message = build_delegate_user_message(tool, arguments)?;
-    let max_rounds = config.read().max_rounds;
+    let max_rounds = config.settings.harness.read().max_rounds;
     // C58 : delegate_start. C63 : détail uniforme "début délégation vers %x%".
     crate::harness::activity::log_event(
-        config,
+        &config.settings.harness,
         role,
         "delegate_start",
         tool,
@@ -680,7 +686,7 @@ pub async fn eval_delegate_tool(
             .unwrap_or(false)
     {
         crate::harness::activity::log_event(
-            config,
+            &config.settings.harness,
             role,
             "interrupted",
             tool,
@@ -696,7 +702,7 @@ pub async fn eval_delegate_tool(
     let (text, in_tok, cached_tok, out_tok) = session?;
     // C58 : delegate_end. C63 : détail uniforme "fin délégation retour de %x%".
     crate::harness::activity::log_event(
-        config,
+        &config.settings.harness,
         role,
         "delegate_end",
         tool,
@@ -708,8 +714,12 @@ pub async fn eval_delegate_tool(
         0.0,
     );
     let cost = {
-        let cfg = config.read();
-        let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
+        let cfg = config.conversation.read();
+        let model = Model::retrieve_model(
+            &cfg.settings.providers.read(),
+            cfg.dev_model_id(),
+            ModelType::Chat,
+        )?;
         model
             .calculate_cost(in_tok, cached_tok, out_tok)
             .unwrap_or(0.0)
@@ -719,6 +729,7 @@ pub async fn eval_delegate_tool(
     // `record_subagent_usage` (double comptage en mode DEV, et la
     // sous-session étant stateless/RAM, `session` est None en DEV).
     config
+        .conversation
         .write()
         .record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
     // Étape 8 : la sous-session est persistante (par phase et par rôle),
@@ -762,13 +773,14 @@ pub fn prepare_delegate_call(tool: &str, arguments: &Value) -> Result<(&'static 
 #[cfg(test)]
 mod tests {
     use super::{
-        AbortSignal, ChatCompletionsData, DELEGATE_TOOLS, GlobalConfig, Message, MessageContent,
+        AbortSignal, AppContext, ChatCompletionsData, DELEGATE_TOOLS, Message, MessageContent,
         MessageRole, Model, Result, SseHandler, SubagentPilotGuard, bail,
         build_subagent_completion_data, build_subagent_functions, build_subagent_system_prompt,
         chat_completions_with_data, delegate_role, eval_tool_calls, harness_role_tool_cap,
         is_aborted, is_delegate_tool, is_pilot_role, json, patch_messages, prepare_delegate_call,
         subagent_chat_completions, with_subagent_pilot,
     };
+    use crate::config::ClientContext;
     use crate::function::FunctionDeclaration;
     use anyhow::Context;
 
@@ -977,23 +989,22 @@ mod tests {
 
     #[test]
     fn subagent_completion_data_propagates_global_stream() {
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config = AppContext::default();
         let messages = vec![Message::new(
             MessageRole::User,
             MessageContent::Text("hello".to_string()),
         )];
         // stream: true (défaut) → propagé dans la requête du sous-agent.
-        config.write().stream = true;
+        config.settings.run.write().stream = true;
         let data = build_subagent_completion_data(&config, &messages, &[]);
         assert!(data.stream, "stream=true global doit être propagé");
         assert!(data.functions.is_none());
         // stream: false → propagé tel quel.
-        config.write().stream = false;
+        config.settings.run.write().stream = false;
         let data = build_subagent_completion_data(&config, &messages, &[]);
         assert!(!data.stream, "stream=false global doit être propagé");
         // Avec fonctions : Some(...) conservé.
-        config.write().stream = true;
+        config.settings.run.write().stream = true;
         let fns = vec![decl("run_oracle")];
         let data = build_subagent_completion_data(&config, &messages, &fns);
         assert!(data.stream);
@@ -1003,7 +1014,7 @@ mod tests {
     /// P4 : mock `Client` qui échoue N fois avec une erreur transitoire
     /// (HTTP 503) puis réussit — vérifie le retry x2 (3 appels au total).
     struct FlakyThenOkClient {
-        config: GlobalConfig,
+        context: ClientContext,
         model: Model,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         failures: usize,
@@ -1011,8 +1022,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl crate::client::Client for FlakyThenOkClient {
-        fn global_config(&self) -> &GlobalConfig {
-            &self.config
+        fn context(&self) -> &ClientContext {
+            &self.context
         }
         fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
             None
@@ -1053,12 +1064,11 @@ mod tests {
     #[tokio::test]
     async fn p4_retry_x2_on_transient_then_success() {
         // P4 : 2 échecs transitoires (503) puis succès -> 3 appels, Ok final.
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().stream = false;
+        let config = AppContext::default();
+        config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = FlakyThenOkClient {
-            config: config.clone(),
+            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
             calls: calls.clone(),
             failures: 2,
@@ -1087,19 +1097,18 @@ mod tests {
     #[tokio::test]
     async fn p4_no_retry_on_4xx() {
         // P4 : HTTP 400 -> jamais de retry, l'erreur remonte immédiatement.
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().stream = false;
+        let config = AppContext::default();
+        config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         struct Always400 {
-            config: GlobalConfig,
+            context: ClientContext,
             model: Model,
             calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         }
         #[async_trait::async_trait]
         impl crate::client::Client for Always400 {
-            fn global_config(&self) -> &GlobalConfig {
-                &self.config
+            fn context(&self) -> &ClientContext {
+                &self.context
             }
             fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
                 None
@@ -1134,7 +1143,7 @@ mod tests {
             }
         }
         let client = Always400 {
-            config: config.clone(),
+            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
             calls: calls.clone(),
         };
@@ -1164,34 +1173,49 @@ mod tests {
     fn with_subagent_pilot_sets_and_restores_pilot() {
         // C19 : à l'intérieur, dev_pilot vaut le rôle du sous-agent ; après,
         // il est restauré — même si la closure retourne Err.
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().dev_pilot = Some("%planner%".to_string());
+        let config = AppContext::default();
+        config.conversation.write().dev.pilot = Some("%planner%".to_string());
 
-        let inside = with_subagent_pilot(&config, "backlogger", || config.read().dev_pilot.clone());
+        let inside = with_subagent_pilot(&config, "backlogger", || {
+            config.conversation.read().dev.pilot.clone()
+        });
         assert_eq!(inside.as_deref(), Some("%backlogger%"));
-        assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
+        assert_eq!(
+            config.conversation.read().dev.pilot.as_deref(),
+            Some("%planner%")
+        );
 
         let res: Result<()> = with_subagent_pilot(&config, "backlogger", || {
-            assert_eq!(config.read().dev_pilot.as_deref(), Some("%backlogger%"));
+            assert_eq!(
+                config.conversation.read().dev.pilot.as_deref(),
+                Some("%backlogger%")
+            );
             Err(anyhow::anyhow!("boom"))
         });
         assert!(res.is_err());
-        assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
+        assert_eq!(
+            config.conversation.read().dev.pilot.as_deref(),
+            Some("%planner%")
+        );
     }
 
     #[test]
     fn record_subagent_usage_accumulates() {
-        use crate::config::session::Session;
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        use crate::chat::session::Session;
+        let config = AppContext::default();
         {
-            let mut cfg = config.write();
+            let mut cfg = config.conversation.write();
             cfg.session = Some(Session::new(&cfg, "test-subagent"));
         }
-        config.write().record_subagent_usage(10, 2, 5, 0.001);
-        config.write().record_subagent_usage(20, 0, 7, 0.002);
-        let cfg = config.read();
+        config
+            .conversation
+            .write()
+            .record_subagent_usage(10, 2, 5, 0.001);
+        config
+            .conversation
+            .write()
+            .record_subagent_usage(20, 0, 7, 0.002);
+        let cfg = config.conversation.read();
         let session = cfg.session.as_ref().unwrap();
         assert_eq!(session.subagent_usage_tokens(), (30, 2, 12));
         assert!((session.subagent_cost() - 0.003).abs() < 1e-9);
@@ -1201,7 +1225,7 @@ mod tests {
     fn subagent_system_prompt_pushed_only_once_on_reload() {
         // Étape 10 : quand une session non vide est rechargée (reprise), le
         // system prompt ne doit PAS être poussé une seconde fois.
-        use crate::config::session::Session;
+        use crate::chat::session::Session;
         let mut session = Session::default();
         session.set_save_session(Some(false));
         // Session rechargée non vide : un system prompt + un échange déjà présents.
@@ -1236,14 +1260,14 @@ mod tests {
 
     /// Mock LLM qui retourne toujours un tool call (jamais de réponse finale).
     struct AlwaysToolCallClient {
-        config: GlobalConfig,
+        context: ClientContext,
         model: Model,
     }
 
     #[async_trait::async_trait]
     impl crate::client::Client for AlwaysToolCallClient {
-        fn global_config(&self) -> &GlobalConfig {
-            &self.config
+        fn context(&self) -> &ClientContext {
+            &self.context
         }
         fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
             None
@@ -1299,11 +1323,10 @@ mod tests {
         // P3 : max_rounds = 1 + LLM qui retourne toujours des tool_calls ->
         // la boucle s'arrête sur la limite, la dernière réponse partielle est
         // retournée avec un warning explicite (pas d'Err bloquant).
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().stream = false;
-        config.write().chat_model = "mock:mock-model".to_string();
-        config.write().functions = {
+        let config = AppContext::default();
+        config.settings.run.write().stream = false;
+        config.conversation.write().chat_model = "mock:mock-model".to_string();
+        config.settings.tools.write().functions = {
             let mut f = crate::function::Functions::default();
             // Enregistre read_spec pour que eval_tool_calls ne baille pas.
             let decl: FunctionDeclaration = serde_yaml_ng::from_str(
@@ -1321,7 +1344,7 @@ mod tests {
         // run_subagent_session_inner appelle init_client, donc on passe par
         // un chemin de test dédié (voir p3_run_inner_with_mock ci-dessous).
         let client = AlwaysToolCallClient {
-            config: config.clone(),
+            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
         };
         let (text, _in, _cached, _out, _new) =
@@ -1345,7 +1368,7 @@ mod tests {
     /// Variante testable de `run_subagent_session_inner` acceptant un client
     /// mock (évite init_client qui requiert une config provider réelle).
     async fn p3_run_inner_with_mock(
-        config: &GlobalConfig,
+        config: &AppContext,
         role: &str,
         messages: &mut Vec<Message>,
         max_rounds: i64,
@@ -1355,8 +1378,12 @@ mod tests {
         let model = client.model().clone();
         let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
         let functions = {
-            let cfg = config.read();
-            build_subagent_functions(role, &requested, cfg.functions.declarations())
+            let cfg = config.conversation.read();
+            build_subagent_functions(
+                role,
+                &requested,
+                cfg.settings.tools.read().functions.declarations(),
+            )
         };
         let mut new_messages: Vec<Message> = Vec::new();
         let mut total_in = 0u64;
@@ -1421,7 +1448,7 @@ mod tests {
             );
             println!("⚠ {warning}");
             crate::harness::activity::log_event(
-                config,
+                &config.settings.harness,
                 role,
                 "max_rounds_reached",
                 "",
@@ -1441,12 +1468,17 @@ mod tests {
     fn c54_harness_usage_full_is_single_feeding_point() {
         // C54 : record_harness_usage_full alimente harness_usage (in/cached/out/cost)
         // sans double comptage.
-        let config =
-            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
-        config.write().record_harness_usage_full(10, 2, 5, 0.001);
-        config.write().record_harness_usage_full(20, 0, 7, 0.002);
-        let cfg = config.read();
-        let u = &cfg.harness_usage;
+        let config = AppContext::default();
+        config
+            .conversation
+            .write()
+            .record_harness_usage_full(10, 2, 5, 0.001);
+        config
+            .conversation
+            .write()
+            .record_harness_usage_full(20, 0, 7, 0.002);
+        let cfg = config.conversation.read();
+        let u = &cfg.dev.usage;
         assert_eq!(
             (u.input_tokens, u.cached_tokens, u.output_tokens),
             (30, 2, 12)

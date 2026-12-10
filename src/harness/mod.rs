@@ -10,6 +10,7 @@
 //! ici (partie F).
 
 pub mod activity;
+pub mod agents;
 pub mod assets;
 pub mod backlog;
 pub mod blackboard;
@@ -25,10 +26,14 @@ pub mod routing;
 pub mod specs;
 pub mod state;
 
-use crate::config::{Config, GlobalConfig, WorkingMode};
+use crate::chat::AppContext;
+use crate::config::WorkingMode;
+use crate::config::paths;
 use crate::harness::assets::blackboard_template;
 use crate::harness::state::{read_state_file, update_state_typed};
-use crate::utils::{confirm, run_command_with_output, select_menu};
+use crate::utils::current_branch;
+use crate::utils::git;
+use crate::utils::{confirm, select_menu};
 
 use anyhow::{Context, Result, bail};
 use std::env;
@@ -95,7 +100,7 @@ pub fn current_project_name() -> Result<String> {
 
 /// Chemin du dossier harness du projet courant.
 pub fn project_harness_dir() -> Result<PathBuf> {
-    Ok(Config::harness_project_dir(&current_project_name()?))
+    Ok(paths::harness_project_dir(&current_project_name()?))
 }
 
 /// Chemin du dossier d'archive horodaté : `<harness>/<project>/archive/<timestamp>/`.
@@ -104,11 +109,6 @@ pub fn archive_dir(ts: &str) -> Result<PathBuf> {
 }
 
 // --- Helpers Git (exécutés dans le cwd courant) ---
-
-fn git(args: &[&str]) -> Result<(bool, String, String)> {
-    run_command_with_output("git", args, None)
-        .with_context(|| format!("Unable to run `git {}`", args.join(" ")))
-}
 
 fn git_ok(args: &[&str]) -> Result<bool> {
     Ok(git(args)?.0)
@@ -123,16 +123,6 @@ pub fn is_git_repo() -> bool {
 pub fn is_git_dirty() -> Result<bool> {
     let (ok, stdout, _) = git(&["status", "--porcelain"])?;
     Ok(ok && !stdout.trim().is_empty())
-}
-
-/// Branche courante, ou chaîne vide en cas d'erreur.
-pub fn current_branch() -> Result<String> {
-    let (ok, stdout, _) = git(&["branch", "--show-current"])?;
-    Ok(if ok {
-        stdout.trim().to_string()
-    } else {
-        String::new()
-    })
 }
 
 /// `true` si la branche `penpen` existe localement.
@@ -225,7 +215,7 @@ fn apply_orphan_session_choice(
     choice: Option<usize>,
 ) -> Result<Option<()>> {
     apply_orphan_session_choice_in(
-        &Config::harness_dir().join("archives"),
+        &paths::harness_dir().join("archives"),
         harness_dir,
         project,
         choice,
@@ -333,7 +323,7 @@ fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
 /// Chaque refus/annulation ramène en mode CHAT sans effet de bord.
 pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     let project = current_project_name()?;
-    let harness_dir = Config::harness_project_dir(&project);
+    let harness_dir = paths::harness_project_dir(&project);
     let specs_path = harness_dir.join("specs.yaml");
 
     // Reprise : specs.yaml existe déjà -> on reprend (hydratation partie F).
@@ -510,8 +500,8 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
 /// est 100 % RAM/purgée, donc `exit_role()` échouerait si la session contient
 /// des messages. On vide donc le rôle directement, que la session existe ou non,
 /// pour garantir l'état « role + agent simultané » interdit.
-pub fn clear_role_for_dev(config: &GlobalConfig) {
-    let mut cfg = config.write();
+pub fn clear_role_for_dev(config: &AppContext) {
+    let mut cfg = config.conversation.write();
     cfg.role = None;
     if let Some(session) = cfg.session.as_mut() {
         session.clear_role();
@@ -520,8 +510,8 @@ pub fn clear_role_for_dev(config: &GlobalConfig) {
 
 /// Enregistre le pilote actif de la phase courante (étape 47) : exposé au
 /// prompt du REPL via la variable `dev_pilot` (ex. `[DEV/%specifier%]`).
-pub fn set_dev_pilot(config: &GlobalConfig, pilot: &str) {
-    config.write().dev_pilot = Some(pilot.to_string());
+pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
+    config.conversation.write().dev.pilot = Some(pilot.to_string());
     // P6 : à chaque changement de pilote, on recharge la surcharge agent
     // (model + température + top_p) associée.
     load_pilot_agent_override(config, pilot);
@@ -529,48 +519,51 @@ pub fn set_dev_pilot(config: &GlobalConfig, pilot: &str) {
 
 /// P6 : charge la surcharge `~/.config/penpen/agents/%role%/config.yaml` du
 /// pilote actif et stocke `model` / `temperature` / `top_p` résolus sur
-/// `Config` (`dev_pilot_model`, `dev_pilot_temperature`, `dev_pilot_top_p`).
+/// `Conversation` (`dev_pilot_model`, `dev_pilot_temperature`, `dev_pilot_top_p`).
 /// Sans surcharge (fichier absent), les champs sont remis à `None`.
-pub fn load_pilot_agent_override(config: &GlobalConfig, pilot: &str) {
-    use crate::config::AgentConfig;
-    let path = crate::config::Config::agent_config_file(pilot);
+pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
+    use crate::chat::AgentConfig;
+    let path = crate::config::paths::agent_config_file(pilot);
     let agent_config = if path.exists() {
         AgentConfig::load(&path).ok()
     } else {
         None
     };
-    let mut cfg = config.write();
-    cfg.dev_pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
-    cfg.dev_pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
-    cfg.dev_pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
+    let mut cfg = config.conversation.write();
+    cfg.dev.pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
+    cfg.dev.pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
+    cfg.dev.pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
 }
 
 /// C59 : force `stream = true` UNIQUEMENT en mode DEV (jamais globalement),
 /// même si la config utilisateur a `stream: false`, afin que pilotes et
 /// sous-agents affichent leurs réponses en live via `render_stream`.
-pub(crate) fn force_stream_in_dev(config: &GlobalConfig) {
-    let mut cfg = config.write();
+pub(crate) fn force_stream_in_dev(config: &AppContext) {
+    let cfg = config.conversation.write();
     if cfg.working_mode.is_dev() {
-        cfg.stream = true;
+        cfg.settings.run.write().stream = true;
     }
 }
 
 /// Applique le bootstrap : si l'utilisateur revient en CHAT, bascule le mode.
-pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
+pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     match bootstrap_dev().await? {
         BootstrapOutcome::Initialized => {
-            config.write().set_working_mode(WorkingMode::Dev)?;
+            config
+                .conversation
+                .write()
+                .set_working_mode(WorkingMode::Dev)?;
             // Quitte proprement une éventuelle session CHAT active : en DEV il
             // ne doit rester que des sessions pilotes 100 % RAM (exit_session
             // force save_session=false en mode Dev, aucune proposition de
             // sauvegarde car working_mode n'est pas Repl).
-            config.write().exit_session()?;
+            config.conversation.write().exit_session()?;
             // C59 : streaming effectif des réponses des agents en DEV.
             force_stream_in_dev(config);
             // Reset du compteur tokens/coût harnais UNIQUEMENT à l'init d'un
             // nouveau projet — pas en reprise (BootstrapOutcome::Resumed),
             // sinon le cumul `harness_usage` est perdu à chaque `:dev`.
-            config.write().harness_usage = crate::config::HarnessUsage::default();
+            config.conversation.write().dev.usage = crate::chat::HarnessUsage::default();
             clear_role_for_dev(config);
             // Intégrité du blackboard à l'entrée en DEV (point 3).
             let dir = crate::harness::project_harness_dir()?;
@@ -581,7 +574,7 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             // Étape 47 : le prompt reflète le pilote de la phase courante dès
             // l'entrée en DEV — en cas de reprise, la phase est déduite de
             // `state.yaml` (table de vérité) et affichée.
-            let dev_pilot = config.read().dev_pilot.clone();
+            let dev_pilot = config.conversation.read().dev.pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
@@ -598,9 +591,12 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             }
         }
         BootstrapOutcome::Resumed => {
-            config.write().set_working_mode(WorkingMode::Dev)?;
+            config
+                .conversation
+                .write()
+                .set_working_mode(WorkingMode::Dev)?;
             // Idem : aucune session CHAT active ne doit persister en DEV.
-            config.write().exit_session()?;
+            config.conversation.write().exit_session()?;
             // C59 : idem branche reprise — streaming forcé en DEV uniquement.
             force_stream_in_dev(config);
             // Reprise : `harness_usage` conservé (pas de reset).
@@ -610,7 +606,7 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             for f in &tampered {
                 println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
             }
-            let dev_pilot = config.read().dev_pilot.clone();
+            let dev_pilot = config.conversation.read().dev.pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
@@ -623,7 +619,10 @@ pub async fn enter_dev_mode(config: &GlobalConfig) -> Result<()> {
             );
         }
         BootstrapOutcome::BackToChat => {
-            config.write().set_working_mode(WorkingMode::Repl)?;
+            config
+                .conversation
+                .write()
+                .set_working_mode(WorkingMode::Repl)?;
         }
     }
     Ok(())
@@ -849,7 +848,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 }
 
 /// `:reload [timestamp]` (backlog étape 24) : reprise depuis une archive.
-pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Result<()> {
+pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result<()> {
     let dir = project_harness_dir()?;
     let archive_root = dir.join("archive");
     let ts = match ts_arg {
@@ -959,8 +958,14 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
         .with_context(|| "Unable to copy `activity.csv` from archive".to_string())?;
     }
     crate::harness::activity::log_event(
-        config,
-        config.read().dev_pilot.as_deref().unwrap_or(""),
+        &config.settings.harness,
+        config
+            .conversation
+            .read()
+            .dev
+            .pilot
+            .as_deref()
+            .unwrap_or(""),
         "reload",
         "",
         &format!("reprise depuis l'archive `{ts}`"),
@@ -971,7 +976,10 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
         0.0,
     );
     // Passage en DEV.
-    config.write().set_working_mode(WorkingMode::Dev)?;
+    config
+        .conversation
+        .write()
+        .set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
     // Étape 47 : hydratation du pilote de phase depuis state.yaml.
     if let Ok(phase) = crate::harness::state::current_phase(&dir) {
@@ -1008,14 +1016,16 @@ pub async fn reload_archive(config: &GlobalConfig, ts_arg: Option<&str>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::{
-        CWD_TEST_LOCK, Config, GlobalConfig, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
+        AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
         apply_orphan_session_choice_in, apply_phase_command, bail, blackboard_file_content,
         clear_role_for_dev, create_dir_all, current_repo_fingerprint, ensure_blackboard_file,
         force_stream_in_dev, init_blackboard, penpen_has_phase4_commits, phase_kickoff,
         project_harness_dir, project_name, read_state_file, reload_archive, rev_list_count_beyond,
-        run_command_with_output, strip_leading_delimiter, timestamp, update_state_typed,
-        verify_git_integrity, write,
+        strip_leading_delimiter, timestamp, update_state_typed, verify_git_integrity, write,
     };
+    use crate::utils::run_command_with_output;
+
+    use crate::config::paths;
     use std::env;
 
     #[test]
@@ -1053,11 +1063,11 @@ mod tests {
     fn harness_dir_env_override() {
         unsafe { env::set_var("PENPEN_HARNESS_DIR", "/tmp/penpen-harness-test") };
         assert_eq!(
-            Config::harness_dir(),
+            paths::harness_dir(),
             PathBuf::from("/tmp/penpen-harness-test")
         );
         assert_eq!(
-            Config::harness_project_dir("my-proj"),
+            paths::harness_project_dir("my-proj"),
             PathBuf::from("/tmp/penpen-harness-test/my-proj")
         );
         unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
@@ -1242,47 +1252,68 @@ mod tests {
     fn force_stream_in_dev_sets_stream_only_in_dev_mode() {
         // C59 : `stream` forcé à true en DEV, même si la config utilisateur
         // avait `stream: false` ; hors DEV, la valeur utilisateur est conservée.
-        let config: GlobalConfig = std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
+        let config: AppContext = AppContext::default();
 
         // Hors DEV (Repl) : stream=false conservé.
-        config.write().stream = false;
-        config.write().set_working_mode(WorkingMode::Repl).unwrap();
+        config.settings.run.write().stream = false;
+        config
+            .conversation
+            .write()
+            .set_working_mode(WorkingMode::Repl)
+            .unwrap();
         force_stream_in_dev(&config);
         assert!(
-            !config.read().stream,
+            !config.settings.run.read().stream,
             "stream ne doit pas être forcé hors DEV"
         );
 
         // En DEV : stream forcé à true.
-        config.write().stream = false;
-        config.write().set_working_mode(WorkingMode::Dev).unwrap();
+        config.settings.run.write().stream = false;
+        config
+            .conversation
+            .write()
+            .set_working_mode(WorkingMode::Dev)
+            .unwrap();
         force_stream_in_dev(&config);
-        assert!(config.read().stream, "stream doit être forcé à true en DEV");
+        assert!(
+            config.settings.run.read().stream,
+            "stream doit être forcé à true en DEV"
+        );
     }
 
     #[test]
     fn clear_role_for_dev_drops_active_role_on_dev_entry() {
         // Étape 43 : un rôle actif (ex. `default` via prelude) ne doit pas
         // survivre à l'entrée en mode DEV ni au démarrage d'un pilote.
-        use crate::config::StateFlags;
+        use crate::chat::StateFlags;
 
-        let config: GlobalConfig = std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
-        let role = crate::config::Role::new("default", "Tu es le rôle default");
-        config.write().use_role_obj(role).unwrap();
-        assert!(config.read().state().contains(StateFlags::ROLE));
-        assert_eq!(config.read().extract_role().name(), "default");
+        let config: AppContext = AppContext::default();
+        let role = crate::chat::Role::new("default", "Tu es le rôle default");
+        config.conversation.write().use_role_obj(role).unwrap();
+        assert!(
+            config
+                .conversation
+                .read()
+                .state()
+                .contains(StateFlags::ROLE)
+        );
+        assert_eq!(config.conversation.read().extract_role().name(), "default");
 
         // Simulation de l'entrée en DEV (enter_dev_mode / reload_archive).
-        config.write().set_working_mode(WorkingMode::Dev).unwrap();
+        config
+            .conversation
+            .write()
+            .set_working_mode(WorkingMode::Dev)
+            .unwrap();
         clear_role_for_dev(&config);
 
-        let state = config.read().state();
+        let state = config.conversation.read().state();
         assert!(
             !state.contains(StateFlags::ROLE),
             "ROLE flag must be gone: {state:?}"
         );
         assert!(state.contains(StateFlags::DEV));
-        assert_ne!(config.read().extract_role().name(), "default");
+        assert_ne!(config.conversation.read().extract_role().name(), "default");
     }
 
     /// Variante testable de `apply_phase_command` sur un dossier explicite
@@ -1364,7 +1395,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("bb");
         init_blackboard(&dir, "main").unwrap();
-        let session = crate::config::session::Session::default();
+        let session = crate::chat::session::Session::default();
         crate::harness::pilot_session::save_subagent_session(&dir, "specs", "explorer", &session)
             .unwrap();
         crate::harness::pilot_session::save_subagent_session(&dir, "specs", "dev", &session)
@@ -1823,8 +1854,12 @@ mod tests {
         create_dir_all(&dir).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
 
-        let config: GlobalConfig = std::sync::Arc::new(parking_lot::RwLock::new(Config::default()));
-        config.write().set_working_mode(WorkingMode::Repl).unwrap();
+        let config: AppContext = AppContext::default();
+        config
+            .conversation
+            .write()
+            .set_working_mode(WorkingMode::Repl)
+            .unwrap();
 
         // Exécution depuis le dépôt sale : `is_git_dirty()` tourne dans le cwd.
         let res = {
@@ -1851,7 +1886,7 @@ mod tests {
         let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
         assert_eq!(archives, 1, "only the pre-existing archive must remain");
         assert_eq!(
-            config.read().working_mode,
+            config.conversation.read().working_mode,
             WorkingMode::Repl,
             "working mode must be unchanged"
         );

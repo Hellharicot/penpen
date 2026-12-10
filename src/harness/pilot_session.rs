@@ -4,10 +4,10 @@
 //! `<project_dir>/pilot_sessions/<phase>.yaml` afin de la recharger à la
 //! reprise. On réutilise la sérialisation YAML existante de `Session`
 //! (serde_yaml), sans toucher au répertoire `sessions/`.
-
-use crate::config::session::Session;
+use crate::chat::session::Session;
 
 use anyhow::{Context, Result};
+
 use std::fs::{create_dir_all, read_to_string, remove_dir_all, remove_file, write};
 use std::path::{Path, PathBuf};
 

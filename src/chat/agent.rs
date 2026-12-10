@@ -1,23 +1,27 @@
-use super::AGENT_CARD_FILE_NAME;
-use super::{
-    Arc, Config, Confirm, GlobalConfig, HashMap, IndexMap, MESSAGES_FILE_NAME, ModelType, Rag,
-    Role, RoleLike, anyhow, bail, env, json, read_env_bool, read_env_value,
-};
+use crate::chat::role::{Role, RoleLike};
+use crate::chat::{AppContext, Conversation};
+use crate::client::{Model, ModelType};
+use crate::config::env::{read_env_bool, read_env_value};
+use crate::config::paths;
+use crate::function::{Functions, run_llm_function};
+use crate::rag::Rag;
 use crate::utils::{
     AbortSignal, IS_STDOUT_TERMINAL, interpolate_variables, is_url, normalize_env_name,
     safe_join_path,
 };
 
-use crate::{
-    client::Model,
-    function::{Functions, run_llm_function},
-};
-
-use anyhow::{Context, Result};
-use inquire::{Text, validator::Validation};
-use std::{fs::read_to_string, path::Path};
-
+use anyhow::{Context, Result, anyhow, bail};
+use indexmap::IndexMap;
+use inquire::validator::Validation;
+use inquire::{Confirm, Text};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use std::collections::HashMap;
+use std::env;
+use std::fs::read_to_string;
+use std::path::Path;
+use std::sync::Arc;
 
 const DEFAULT_AGENT_NAME: &str = "rag";
 
@@ -59,25 +63,21 @@ impl Agent {
         }
     }
 
-    pub async fn init(
-        config: &GlobalConfig,
-        name: &str,
-        abort_signal: AbortSignal,
-    ) -> Result<Self> {
-        let agent_dir = Config::agent_dir(name);
-        let definition_file_path = Config::agent_card_file(name);
+    pub async fn init(config: &AppContext, name: &str, abort_signal: AbortSignal) -> Result<Self> {
+        let agent_dir = paths::agent_dir(name);
+        let definition_file_path = paths::agent_card_file(name);
         if !definition_file_path.exists() {
             bail!("Unknown agent `{name}`");
         }
-        let rag_path = Config::agent_rag_file(name, DEFAULT_AGENT_NAME);
-        let config_path = Config::agent_config_file(name);
+        let rag_path = paths::agent_rag_file(name, DEFAULT_AGENT_NAME);
+        let config_path = paths::agent_config_file(name);
         let mut agent_config = if config_path.exists() {
             AgentConfig::load(&config_path)?
         } else {
-            AgentConfig::new(&config.read())
+            AgentConfig::new(&config.conversation.read())
         };
         if agent_config.agent_prelude.is_none() {
-            agent_config.agent_prelude = config.read().agent_prelude.clone();
+            agent_config.agent_prelude = config.settings.repl.read().agent_prelude.clone();
         }
         let definition = AgentDefinition::load(&definition_file_path)?;
         if (agent_config.use_tools.is_none()
@@ -89,9 +89,13 @@ impl Agent {
         agent_config.load_envs(&definition.name);
 
         let mut model = {
-            let config = config.read();
+            let config = config.conversation.read();
             match agent_config.model_id.as_ref() {
-                Some(model_id) => Model::retrieve_model(&config, model_id, ModelType::Chat)?,
+                Some(model_id) => Model::retrieve_model(
+                    &config.settings.providers.read(),
+                    model_id,
+                    ModelType::Chat,
+                )?,
                 None => {
                     if agent_config.temperature.is_none() {
                         agent_config.temperature = config.temperature;
@@ -106,8 +110,12 @@ impl Agent {
         apply_agent_reasoning(&mut model, &agent_config);
 
         let rag = if rag_path.exists() {
-            Some(Arc::new(Rag::load(config, DEFAULT_AGENT_NAME, &rag_path)?))
-        } else if !definition.documents.is_empty() && !config.read().info_flag {
+            Some(Arc::new(Rag::load(
+                &config.settings.rag_context(),
+                DEFAULT_AGENT_NAME,
+                &rag_path,
+            )?))
+        } else if !definition.documents.is_empty() && !config.conversation.read().info_flag {
             let mut ans = false;
             if *IS_STDOUT_TERMINAL {
                 ans = Confirm::new("The agent has the documents, init RAG?")
@@ -125,8 +133,14 @@ impl Agent {
                         document_paths.push(new_path.display().to_string())
                     }
                 }
-                let rag =
-                    Rag::init(config, "rag", &rag_path, &document_paths, abort_signal).await?;
+                let rag = Rag::init(
+                    &config.settings.rag_context(),
+                    "rag",
+                    &rag_path,
+                    &document_paths,
+                    abort_signal,
+                )
+                .await?;
                 Some(Arc::new(rag))
             } else {
                 None
@@ -222,12 +236,12 @@ impl Agent {
         let mut definition = self.definition.clone();
         definition.instructions = self.interpolated_instructions();
         value["definition"] = json!(definition);
-        value["agent_dir"] = Config::agent_dir(&self.name).display().to_string().into();
-        value["tools_dir"] = Config::agent_tools_dir(&self.name)
+        value["agent_dir"] = paths::agent_dir(&self.name).display().to_string().into();
+        value["tools_dir"] = paths::agent_tools_dir(&self.name)
             .display()
             .to_string()
             .into();
-        value["config_file"] = Config::agent_config_file(&self.name)
+        value["config_file"] = paths::agent_config_file(&self.name)
             .display()
             .to_string()
             .into();
@@ -427,10 +441,10 @@ pub struct AgentConfig {
 }
 
 impl AgentConfig {
-    pub fn new(config: &Config) -> Self {
+    pub fn new(config: &Conversation) -> Self {
         Self {
             use_tools: config.use_tools.clone(),
-            agent_prelude: config.agent_prelude.clone(),
+            agent_prelude: config.settings.repl.read().agent_prelude.clone(),
             ..Default::default()
         }
     }
@@ -569,10 +583,14 @@ fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
 /// ce qui restreignait l'application effective du champ `reasoning` de la config agent
 /// aux seuls agents du harnais. Depuis T-1, le `reasoning` est appliqué à tout modèle
 /// résolu via `apply_agent_reasoning` (appelé dans `Agent::init`), indépendamment du rôle.
-fn resolve_default_agent_model(config: &Config, name: &str) -> Result<Model> {
+fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if harness_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();
-        Model::retrieve_model(config, &dev_model_id, ModelType::Chat)
+        Model::retrieve_model(
+            &config.settings.providers.read(),
+            &dev_model_id,
+            ModelType::Chat,
+        )
     } else {
         Ok(config.current_model().clone())
     }
@@ -590,7 +608,7 @@ fn list_agents_from(agents_dir: &Path) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir()
-                && path.join(AGENT_CARD_FILE_NAME).is_file()
+                && path.join(paths::AGENT_CARD_FILE_NAME).is_file()
                 && let Some(name) = path.file_name().and_then(|n| n.to_str())
             {
                 // Les noms `%...%` sont réservés au harnais : non listables (étape 12).
@@ -615,7 +633,7 @@ fn list_agents_from(agents_dir: &Path) -> Vec<String> {
 }
 
 pub fn list_agents() -> Vec<String> {
-    list_agents_from(&Config::agents_dir())
+    list_agents_from(&paths::agents_dir())
 }
 
 /// Extrait le rôle d'un nom d'agent harnais de la forme `%role%`.
@@ -626,54 +644,14 @@ pub fn harness_role(name: &str) -> Option<&str> {
         .filter(|role| !role.is_empty() && !role.contains('%'))
 }
 
-/// Source résolue d'un agent harnais `%role%`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HarnessAgentSource {
-    /// Surcharge utilisateur depuis `~/.config/penpen/agents/%role%/` (prioritaire).
-    UserOverride,
-    /// Assets embarqués dans le binaire (`assets/harness`, décision Q4).
-    Embedded,
-}
-
-/// Résout un agent harnais `%role%` contre un répertoire d'agents donné :
-/// surcharge utilisateur prioritaire, sinon fallback sur les assets embarqués.
-/// Retourne `(source, agent_card, messages)` ou `None` si le rôle est inconnu.
-pub fn resolve_harness_agent_with(
-    agents_dir: &Path,
-    name: &str,
-) -> Option<(HarnessAgentSource, String, String)> {
-    let role = harness_role(name)?;
-    let card_path = agents_dir.join(name).join(AGENT_CARD_FILE_NAME);
-    if card_path.is_file() {
-        let card = read_to_string(&card_path).ok()?;
-        let messages_path = agents_dir.join(name).join(MESSAGES_FILE_NAME);
-        let messages = read_to_string(&messages_path).unwrap_or_default();
-        Some((HarnessAgentSource::UserOverride, card, messages))
-    } else {
-        let card = crate::harness::assets::agent_card(role)?;
-        let messages = crate::harness::assets::agent_messages(role)?;
-        Some((
-            HarnessAgentSource::Embedded,
-            card.to_string(),
-            messages.to_string(),
-        ))
-    }
-}
-
-/// Résout un agent harnais `%role%` : surcharge `~/.config/penpen/agents/%role%/`
-/// prioritaire, fallback sur les assets embarqués (étape 11).
-pub fn resolve_harness_agent(name: &str) -> Option<(HarnessAgentSource, String, String)> {
-    resolve_harness_agent_with(&Config::agents_dir(), name)
-}
-
 /// Résout la configuration d'un agent harnais `%role%` depuis
-/// `agents_dir()/<name>/config.yaml` (via `Config::agent_config_file`), avec
+/// `agents_dir()/<name>/config.yaml` (via `Conversation::agent_config_file`), avec
 /// application des variables d'environnement `%ROLE%_MODEL` etc.
 /// Retourne `None` si le nom n'est pas réservé ou si le fichier n'existe pas.
 #[cfg(test)]
 pub fn resolve_harness_agent_config(name: &str) -> Option<AgentConfig> {
     harness_role(name)?;
-    let path = Config::agent_config_file(name);
+    let path = paths::agent_config_file(name);
     if !path.is_file() {
         return None;
     }
@@ -683,7 +661,7 @@ pub fn resolve_harness_agent_config(name: &str) -> Option<AgentConfig> {
 }
 
 pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>)> {
-    let index_path = Config::agent_card_file(agent_name);
+    let index_path = paths::agent_card_file(agent_name);
     if !index_path.exists() {
         return vec![];
     }
@@ -706,12 +684,15 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
 #[cfg(test)]
 mod harness_resolution_tests {
     use super::{
-        AGENT_CARD_FILE_NAME, AgentConfig, HarnessAgentSource, apply_agent_reasoning, harness_role,
-        is_reserved_agent_name, list_agents_from, resolve_default_agent_model,
-        resolve_harness_agent_config, resolve_harness_agent_with,
+        AgentConfig, apply_agent_reasoning, harness_role, is_reserved_agent_name, list_agents_from,
+        resolve_default_agent_model, resolve_harness_agent_config,
     };
-    use crate::config::{Config, MESSAGES_FILE_NAME, Model, WorkingMode, normalize_env_name};
-    use crate::harness::assets::HARNESS_ROLES;
+    use crate::chat::Conversation;
+    use crate::client::Model;
+    use crate::config::WorkingMode;
+    use crate::config::paths;
+
+    use crate::utils::normalize_env_name;
 
     #[test]
     fn diag_agent_config_resolution() {
@@ -725,26 +706,26 @@ mod harness_resolution_tests {
         eprintln!("[diag] get_env_name(\"config_dir\") = {env_name}");
         unsafe { std::env::set_var(&env_name, &tmp) };
 
-        let config_dir = Config::config_dir();
-        let agents_dir = Config::agents_dir();
-        let agent_dir_resolved = Config::agent_dir("%specifier%");
-        let config_file = Config::agent_config_file("%specifier%");
+        let config_dir = paths::config_dir();
+        let agents_dir = paths::agents_dir();
+        let agent_dir_resolved = paths::agent_dir("%specifier%");
+        let config_file = paths::agent_config_file("%specifier%");
         let expected = tmp.join("agents").join("%specifier%").join("config.yaml");
 
         eprintln!(
-            "[diag] Config::config_dir()               = {}",
+            "[diag] paths::config_dir()               = {}",
             config_dir.display()
         );
         eprintln!(
-            "[diag] Config::agents_dir()               = {}",
+            "[diag] paths::agents_dir()               = {}",
             agents_dir.display()
         );
         eprintln!(
-            "[diag] Config::agent_dir(\"%specifier%\")    = {}",
+            "[diag] paths::agent_dir(\"%specifier%\")    = {}",
             agent_dir_resolved.display()
         );
         eprintln!(
-            "[diag] Config::agent_config_file(\"%specifier%\") = {}",
+            "[diag] paths::agent_config_file(\"%specifier%\") = {}",
             config_file.display()
         );
         eprintln!(
@@ -788,30 +769,10 @@ mod harness_resolution_tests {
         assert_eq!(harness_role("%a%b%"), None);
     }
 
-    #[test]
-    fn all_ten_roles_resolve_from_embedded_assets() {
-        let empty_dir = std::env::temp_dir().join("penpen-test-no-such-agents-dir");
-        for role in HARNESS_ROLES {
-            let name = format!("%{role}%");
-            let (source, card, messages) =
-                resolve_harness_agent_with(&empty_dir, &name).expect("role must resolve");
-            assert_eq!(source, HarnessAgentSource::Embedded);
-            assert!(card.contains("name:"), "card for {role}");
-            assert!(!messages.is_empty(), "messages for {role}");
-        }
-    }
-
-    #[test]
-    fn unknown_role_does_not_resolve() {
-        let empty_dir = std::env::temp_dir().join("penpen-test-no-such-agents-dir");
-        assert!(resolve_harness_agent_with(&empty_dir, "%nope%").is_none());
-        assert!(resolve_harness_agent_with(&empty_dir, "plain").is_none());
-    }
-
-    fn test_config_with_models() -> Config {
+    fn test_config_with_models() -> Conversation {
         use crate::client::{ClientConfig, ModelData};
 
-        let mut config = Config::default();
+        let mut config = Conversation::default();
         config.chat_model = "openai:gpt-4o".into();
         config.dev_model = Some("openai:gpt-4o-mini".into());
         config.working_mode = WorkingMode::Repl;
@@ -823,7 +784,7 @@ mod harness_resolution_tests {
             }
             other => other,
         };
-        config.clients = vec![openai_config];
+        config.settings.providers.write().clients = vec![openai_config];
         config
     }
 
@@ -856,8 +817,12 @@ mod harness_resolution_tests {
         let reserved_dir = dir.join("%dev%");
         std::fs::create_dir_all(&free_dir).unwrap();
         std::fs::create_dir_all(&reserved_dir).unwrap();
-        std::fs::write(free_dir.join(AGENT_CARD_FILE_NAME), "name: free\n").unwrap();
-        std::fs::write(reserved_dir.join(AGENT_CARD_FILE_NAME), "name: dev\n").unwrap();
+        std::fs::write(free_dir.join(paths::AGENT_CARD_FILE_NAME), "name: free\n").unwrap();
+        std::fs::write(
+            reserved_dir.join(paths::AGENT_CARD_FILE_NAME),
+            "name: dev\n",
+        )
+        .unwrap();
         std::fs::write(dir.join("agents.txt"), "listed-free\n%tester%\n").unwrap();
 
         let agents = list_agents_from(&dir);
@@ -999,28 +964,5 @@ mod harness_resolution_tests {
         assert!(!is_reserved_agent_name("dev"));
         assert!(!is_reserved_agent_name("%dev"));
         assert!(!is_reserved_agent_name("%%"));
-    }
-
-    #[test]
-    fn user_override_takes_priority_over_embedded() {
-        let dir = std::env::temp_dir().join(format!("penpen-test-override-{}", std::process::id()));
-        let agent_dir = dir.join("%dev%");
-        std::fs::create_dir_all(&agent_dir).unwrap();
-        std::fs::write(agent_dir.join(AGENT_CARD_FILE_NAME), "name: custom-dev\n").unwrap();
-        std::fs::write(agent_dir.join(MESSAGES_FILE_NAME), "custom messages\n").unwrap();
-
-        let (source, card, messages) =
-            resolve_harness_agent_with(&dir, "%dev%").expect("override must resolve");
-        assert_eq!(source, HarnessAgentSource::UserOverride);
-        assert!(card.contains("custom-dev"));
-        assert_eq!(messages, "custom messages\n");
-
-        // Sans surcharge, on retombe sur l'embarqué.
-        let (source, card, _) =
-            resolve_harness_agent_with(&dir, "%tester%").expect("embedded must resolve");
-        assert_eq!(source, HarnessAgentSource::Embedded);
-        assert!(card.contains("name:"));
-
-        std::fs::remove_dir_all(&dir).ok();
     }
 }

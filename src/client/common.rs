@@ -1,16 +1,9 @@
 use super::{ClientConfig, Message, Model, OpenAICompatibleClient, ProviderModels, SseHandler};
-use crate::client::OpenAIConfig;
-use crate::config::RoleLike;
-use log::debug;
-
-use crate::config::Config;
-use crate::config::GlobalConfig;
-use crate::config::Input;
-use crate::function::FunctionDeclaration;
-use crate::function::ToolCall;
-use crate::function::ToolResult;
-use crate::function::eval_tool_calls;
-use crate::render::render_stream;
+use crate::chat::{Input, RoleLike};
+use crate::client::{OpenAIConfig, load_models_override};
+use crate::config::ClientContext;
+use crate::function::{FunctionDeclaration, ToolCall, ToolResult, eval_tool_calls};
+use crate::render::{print_markdown, render_stream};
 use crate::utils::{
     AbortSignal, abortable_run_with_spinner, create_abort_signal, extract_code_block, fetch_models,
     get_env_name, set_proxy, strip_think_tag, wait_abort_signal,
@@ -19,15 +12,17 @@ use crate::utils::{
 use anyhow::{Context, Result, bail};
 use fancy_regex::Regex;
 use indexmap::IndexMap;
-use inquire::{
-    MultiSelect, Select, Text, list_option::ListOption, required, validator::Validation,
-};
+use inquire::list_option::ListOption;
+use inquire::validator::Validation;
+use inquire::{MultiSelect, Select, Text, required};
+use log::debug;
 use reqwest::{Client as ReqwestClient, RequestBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::mpsc::unbounded_channel;
+
 use std::sync::LazyLock;
 use std::time::Duration;
-use tokio::sync::mpsc::unbounded_channel;
 
 /// Merge a JSON patch object into `target` (RFC 7396 merge patch semantics).
 fn merge_json(target: &mut Value, patch: &Value) {
@@ -48,7 +43,7 @@ fn merge_json(target: &mut Value, patch: &Value) {
 const MODELS_YAML: &str = include_str!("../../models.yaml");
 
 pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
-    Config::loal_models_override()
+    load_models_override()
         .ok()
         .unwrap_or_else(|| serde_yaml_ng::from_str(MODELS_YAML).unwrap())
 });
@@ -61,7 +56,7 @@ static ESCAPE_SLASH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?<!\\)/
 
 #[async_trait::async_trait]
 pub trait Client: Sync + Send {
-    fn global_config(&self) -> &GlobalConfig;
+    fn context(&self) -> &ClientContext;
 
     fn extra_config(&self) -> Option<&ExtraConfig>;
 
@@ -80,7 +75,7 @@ pub trait Client: Sync + Send {
         if let Some(proxy) = extra.and_then(|v| v.proxy.as_deref()) {
             builder = set_proxy(builder, proxy)?;
         }
-        if let Some(user_agent) = self.global_config().read().user_agent.as_ref() {
+        if let Some(user_agent) = self.context().user_agent() {
             builder = builder.user_agent(user_agent);
         }
         let client = builder
@@ -91,7 +86,7 @@ pub trait Client: Sync + Send {
     }
 
     async fn chat_completions(&self, input: Input) -> Result<ChatCompletionsOutput> {
-        if self.global_config().read().dry_run {
+        if self.context().dry_run() {
             let content = input.echo_messages();
             return Ok(ChatCompletionsOutput::new(&content));
         }
@@ -111,7 +106,7 @@ pub trait Client: Sync + Send {
         let input = input.clone();
         tokio::select! {
             ret = async {
-                if self.global_config().read().dry_run {
+                if self.context().dry_run() {
                     let content = input.echo_messages();
                     handler.text(&content)?;
                     return Ok(());
@@ -467,7 +462,7 @@ pub async fn call_chat_completions(
                 ..
             } = ret;
             if let (Some(in_tok), Some(out_tok)) = (input_tokens, output_tokens) {
-                client.global_config().write().record_token_usage(
+                input.context().conversation.write().record_token_usage(
                     input.role().model(),
                     in_tok,
                     cached_tokens.unwrap_or(0),
@@ -479,17 +474,12 @@ pub async fn call_chat_completions(
                     text = extract_code_block(&strip_think_tag(&text)).to_string();
                 }
                 if print {
-                    client.global_config().read().print_markdown(&text)?;
+                    print_markdown(&input.context().settings.display.read(), &text)?;
                 }
             }
             Ok((
                 text,
-                eval_tool_calls(
-                    client.global_config(),
-                    tool_calls,
-                    Some(abort_signal.clone()),
-                )
-                .await?,
+                eval_tool_calls(input.context(), tool_calls, Some(abort_signal.clone())).await?,
             ))
         }
         Err(err) => Err(err),
@@ -506,7 +496,7 @@ pub async fn call_chat_completions_streaming(
 
     let (send_ret, render_ret) = tokio::join!(
         client.chat_completions_streaming(input, &mut handler),
-        render_stream(rx, client.global_config(), abort_signal.clone()),
+        render_stream(rx, &input.context().settings.display, abort_signal.clone()),
     );
 
     if handler.abort().aborted() {
@@ -519,7 +509,7 @@ pub async fn call_chat_completions_streaming(
     match send_ret {
         Ok(_) => {
             if let Some((in_tok, cached_tok, out_tok)) = usage {
-                client.global_config().write().record_token_usage(
+                input.context().conversation.write().record_token_usage(
                     input.role().model(),
                     in_tok,
                     cached_tok,
@@ -531,12 +521,7 @@ pub async fn call_chat_completions_streaming(
             }
             Ok((
                 text,
-                eval_tool_calls(
-                    client.global_config(),
-                    tool_calls,
-                    Some(abort_signal.clone()),
-                )
-                .await?,
+                eval_tool_calls(input.context(), tool_calls, Some(abort_signal.clone())).await?,
             ))
         }
         Err(err) => {
@@ -755,26 +740,28 @@ mod tests {
         ChatCompletionsData, ChatCompletionsOutput, Client, ExtraConfig, Model, RequestPatch,
         SseHandler, ToolCall, call_chat_completions, call_chat_completions_streaming,
     };
-    use crate::config::{Config, GlobalConfig, Input, WorkingMode};
+    use crate::chat::AppContext;
+    use crate::chat::Input;
+    use crate::config::ClientContext;
+    use crate::config::WorkingMode;
     use crate::utils::create_abort_signal;
 
     use anyhow::{Result, bail};
-    use parking_lot::RwLock;
+
     use reqwest::Client as ReqwestClient;
     use serde_json::json;
-    use std::sync::Arc;
 
     /// Replays a fixed reply; fails if a provider call is not expected.
     struct ScriptedClient {
-        config: GlobalConfig,
+        context: ClientContext,
         model: Model,
         reply: Option<ChatCompletionsOutput>,
     }
 
     #[async_trait::async_trait]
     impl Client for ScriptedClient {
-        fn global_config(&self) -> &GlobalConfig {
-            &self.config
+        fn context(&self) -> &ClientContext {
+            &self.context
         }
         fn extra_config(&self) -> Option<&ExtraConfig> {
             None
@@ -821,11 +808,11 @@ mod tests {
         }
     }
 
-    fn fixture(reply: Option<ChatCompletionsOutput>) -> (GlobalConfig, ScriptedClient, Input) {
-        let config: GlobalConfig = Arc::new(RwLock::new(Config::default()));
-        config.write().stream = false;
+    fn fixture(reply: Option<ChatCompletionsOutput>) -> (AppContext, ScriptedClient, Input) {
+        let config = AppContext::default();
+        config.settings.run.write().stream = false;
         let client = ScriptedClient {
-            config: config.clone(),
+            context: config.settings.client_context(),
             model: Model::new("scripted", "scripted-model"),
             reply,
         };
@@ -867,11 +854,11 @@ mod tests {
             ..ChatCompletionsOutput::new("answer")
         };
         let (config, client, input) = fixture(Some(reply));
-        config.write().working_mode = WorkingMode::Dev;
+        config.conversation.write().working_mode = WorkingMode::Dev;
         call_chat_completions(&input, false, false, &client, create_abort_signal())
             .await
             .unwrap();
-        let usage = config.read().harness_usage.clone();
+        let usage = config.conversation.read().dev.usage.clone();
         assert_eq!((usage.input_tokens, usage.output_tokens), (10, 5));
     }
 
@@ -901,21 +888,21 @@ mod tests {
             ..ChatCompletionsOutput::new("streamed")
         };
         let (config, client, input) = fixture(Some(reply));
-        config.write().working_mode = WorkingMode::Dev;
+        config.conversation.write().working_mode = WorkingMode::Dev;
         let (text, tool_results) =
             call_chat_completions_streaming(&input, &client, create_abort_signal())
                 .await
                 .unwrap();
         assert_eq!(text, "streamed");
         assert_eq!(tool_results.len(), 1);
-        let usage = config.read().harness_usage.clone();
+        let usage = config.conversation.read().dev.usage.clone();
         assert_eq!((usage.input_tokens, usage.output_tokens), (7, 3));
     }
 
     #[tokio::test]
     async fn dry_run_never_reaches_the_provider() {
         let (config, client, input) = fixture(None);
-        config.write().dry_run = true;
+        config.settings.run.write().dry_run = true;
         let (text, _) = call_chat_completions(&input, false, false, &client, create_abort_signal())
             .await
             .unwrap();

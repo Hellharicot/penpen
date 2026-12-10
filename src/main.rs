@@ -1,8 +1,10 @@
 #![cfg_attr(test, allow(clippy::field_reassign_with_default))]
 
+mod chat;
 mod cli;
 mod client;
 mod config;
+mod first_run;
 mod function;
 mod harness;
 mod rag;
@@ -11,14 +13,21 @@ mod repl;
 mod serve;
 mod utils;
 
+use crate::chat::AppContext;
+use crate::chat::Conversation;
+use crate::chat::Input;
+use crate::chat::TEMP_SESSION_NAME;
+use crate::chat::list_agents;
 use crate::cli::Cli;
+use crate::client::sync_models;
 use crate::client::{
     ModelType, call_chat_completions, call_chat_completions_streaming, list_models,
 };
-use crate::config::{
-    Config, GlobalConfig, Input, TEMP_SESSION_NAME, WorkingMode, ensure_parent_exists, list_agents,
-    load_env_file,
-};
+use crate::config::WorkingMode;
+use crate::config::ensure_parent_exists;
+use crate::config::load_env_file;
+use crate::config::log_config;
+use crate::render::print_markdown;
 use crate::render::render_error;
 use crate::repl::Repl;
 use crate::utils::{
@@ -30,9 +39,8 @@ use log::debug;
 use anyhow::{Result, bail};
 use clap::Parser;
 use inquire::Text;
-use parking_lot::RwLock;
 use simplelog::{ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger, format_description};
-use std::{env, process, sync::Arc};
+use std::{env, process};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -63,7 +71,8 @@ async fn main() -> Result<()> {
         WorkingMode::Cmd
     };
     setup_logger(working_mode.is_serve())?;
-    let config = Arc::new(RwLock::new(Config::init(working_mode, info_flag).await?));
+    first_run::ensure_config_file().await?;
+    let config = AppContext::new(Conversation::init(working_mode, info_flag)?);
     if let Err(err) = run(config, cli, text).await {
         render_error(err);
         std::process::exit(1);
@@ -71,22 +80,22 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()> {
+async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
     let abort_signal = create_abort_signal();
 
     if cli.sync_models {
-        let url = config.read().sync_models_url();
-        return Config::sync_models(&url, abort_signal.clone()).await;
+        let url = config.settings.providers.read().sync_models_url();
+        return sync_models(&url, abort_signal.clone()).await;
     }
 
     if cli.list_models {
-        for model in list_models(&config.read(), ModelType::Chat) {
+        for model in list_models(&config.settings.providers.read(), ModelType::Chat) {
             println!("{}", model.id());
         }
         return Ok(());
     }
     if cli.list_roles {
-        let roles = Config::list_roles(true).join("\n");
+        let roles = Conversation::list_roles(true).join("\n");
         println!("{roles}");
         return Ok(());
     }
@@ -96,13 +105,13 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         return Ok(());
     }
     if cli.list_rags {
-        let rags = Config::list_rags().join("\n");
+        let rags = Conversation::list_rags().join("\n");
         println!("{rags}");
         return Ok(());
     }
 
     if cli.dry_run {
-        config.write().dry_run = true;
+        config.settings.run.write().dry_run = true;
     }
 
     if let Some(agent) = &cli.agent {
@@ -111,7 +120,7 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
             None => TEMP_SESSION_NAME,
         });
         if !cli.agent_variable.is_empty() {
-            config.write().agent_variables = Some(
+            config.conversation.write().agent_variables = Some(
                 cli.agent_variable
                     .chunks(2)
                     .map(|v| (v[0].to_string(), v[1].to_string()))
@@ -119,14 +128,14 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
             );
         }
 
-        let ret = Config::use_agent(&config, agent, session, abort_signal.clone()).await;
-        config.write().agent_variables = None;
+        let ret = Conversation::use_agent(&config, agent, session, abort_signal.clone()).await;
+        config.conversation.write().agent_variables = None;
         ret?;
     } else {
         if let Some(prompt) = &cli.prompt {
-            config.write().use_prompt(prompt)?;
+            config.conversation.write().use_prompt(prompt)?;
         } else if let Some(name) = &cli.role {
-            config.write().use_role(name)?;
+            config.conversation.write().use_role(name)?;
         } else if cli.execute {
             bail!("--execute requires a role: builtin roles have been removed");
         } else if cli.code {
@@ -134,42 +143,43 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         }
         if let Some(session) = &cli.session {
             config
+                .conversation
                 .write()
                 .use_session(session.as_ref().map(|v| v.as_str()))?;
         }
         if let Some(rag) = &cli.rag {
-            Config::use_rag(&config, Some(rag), abort_signal.clone()).await?;
+            Conversation::use_rag(&config, Some(rag), abort_signal.clone()).await?;
         }
     }
     if cli.list_sessions {
-        let sessions = config.read().list_sessions().join("\n");
+        let sessions = config.conversation.read().list_sessions().join("\n");
         println!("{sessions}");
         return Ok(());
     }
     if let Some(model_id) = &cli.model {
-        config.write().set_model(model_id)?;
+        config.conversation.write().set_model(model_id)?;
     }
     if cli.no_stream {
-        config.write().stream = false;
+        config.settings.run.write().stream = false;
     }
     if cli.empty_session {
-        config.write().empty_session()?;
+        config.conversation.write().empty_session()?;
     }
     if cli.save_session {
-        config.write().set_save_session_this_time()?;
+        config.conversation.write().set_save_session_this_time()?;
     }
     if cli.info {
-        let info = config.read().info()?;
+        let info = config.conversation.read().info()?;
         println!("{info}");
         return Ok(());
     }
     if let Some(addr) = cli.serve {
         return serve::run(config, addr).await;
     }
-    let mode = config.read().working_mode;
+    let mode = config.conversation.read().working_mode;
     let is_repl = mode.is_repl() || mode.is_dev();
     if cli.rebuild_rag {
-        Config::rebuild_rag(&config, abort_signal.clone()).await?;
+        Conversation::rebuild_rag(&config, abort_signal.clone()).await?;
         if is_repl {
             return Ok(());
         }
@@ -179,7 +189,7 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         shell_execute(&config, &SHELL, input, abort_signal.clone()).await?;
         return Ok(());
     }
-    config.write().apply_prelude()?;
+    config.conversation.write().apply_prelude()?;
     match is_repl {
         false => {
             let mut input = create_input(&config, text, &cli.file, abort_signal.clone()).await?;
@@ -197,14 +207,14 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
 
 #[async_recursion::async_recursion]
 async fn start_directive(
-    config: &GlobalConfig,
+    config: &AppContext,
     input: Input,
     code_mode: bool,
     abort_signal: AbortSignal,
 ) -> Result<()> {
     let client = input.create_client()?;
     let extract_code = !*IS_STDOUT_TERMINAL && code_mode;
-    config.write().before_chat_completion(&input)?;
+    config.conversation.write().before_chat_completion(&input)?;
     let (output, tool_results) = if !input.stream() || extract_code {
         call_chat_completions(
             &input,
@@ -218,6 +228,7 @@ async fn start_directive(
         call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
     };
     config
+        .conversation
         .write()
         .after_chat_completion(&input, &output, &tool_results)?;
 
@@ -231,12 +242,12 @@ async fn start_directive(
         .await?;
     }
 
-    config.write().exit_session()?;
+    config.conversation.write().exit_session()?;
     Ok(())
 }
 
-async fn start_interactive(config: &GlobalConfig) -> Result<()> {
-    if config.read().working_mode.is_dev() {
+async fn start_interactive(config: &AppContext) -> Result<()> {
+    if config.conversation.read().working_mode.is_dev() {
         crate::harness::enter_dev_mode(config).await?;
     }
     let mut repl: Repl = Repl::init(config)?;
@@ -245,24 +256,25 @@ async fn start_interactive(config: &GlobalConfig) -> Result<()> {
 
 #[async_recursion::async_recursion]
 async fn shell_execute(
-    config: &GlobalConfig,
+    config: &AppContext,
     shell: &Shell,
     mut input: Input,
     abort_signal: AbortSignal,
 ) -> Result<()> {
     let client = input.create_client()?;
-    config.write().before_chat_completion(&input)?;
+    config.conversation.write().before_chat_completion(&input)?;
     let (eval_str, _) =
         call_chat_completions(&input, false, true, client.as_ref(), abort_signal.clone()).await?;
 
     config
+        .conversation
         .write()
         .after_chat_completion(&input, &eval_str, &[])?;
     if eval_str.is_empty() {
         bail!("No command generated");
     }
-    if config.read().dry_run {
-        config.read().print_markdown(&eval_str)?;
+    if config.settings.run.read().dry_run {
+        print_markdown(&config.settings.display.read(), &eval_str)?;
         return Ok(());
     }
     if *IS_STDOUT_TERMINAL {
@@ -287,7 +299,7 @@ async fn shell_execute(
                 'e' => {
                     debug!("{} {:?}", shell.cmd, [&shell.arg, &eval_str]);
                     let code = run_command(&shell.cmd, &[&shell.arg, &eval_str], None)?;
-                    if code == 0 && config.read().save_shell_history {
+                    if code == 0 && config.settings.repl.read().save_shell_history {
                         let _ = append_to_shell_history(&shell.name, &eval_str, code);
                     }
                     process::exit(code);
@@ -316,7 +328,7 @@ async fn shell_execute(
 }
 
 async fn create_input(
-    config: &GlobalConfig,
+    config: &AppContext,
     text: Option<String>,
     file: &[String],
     abort_signal: AbortSignal,
@@ -340,7 +352,7 @@ async fn create_input(
 }
 
 fn setup_logger(is_serve: bool) -> Result<()> {
-    let (log_level, log_path) = Config::log_config(is_serve)?;
+    let (log_level, log_path) = log_config(is_serve)?;
     if log_level == LevelFilter::Off {
         return Ok(());
     }

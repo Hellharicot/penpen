@@ -2,6 +2,7 @@ mod abort_signal;
 mod clipboard;
 mod command;
 mod crypto;
+mod git;
 mod html_to_md;
 mod input;
 mod loader;
@@ -22,6 +23,7 @@ pub use self::command::{
 };
 pub use self::crypto::{base64_decode, base64_encode, encode_uri, hex_encode, hmac_sha256, sha256};
 
+pub use self::git::{current_branch, git};
 pub use self::input::read_single_key;
 pub use self::loader::{
     DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,

@@ -1,8 +1,10 @@
 use super::{REPL_COMMANDS, ReplCommand};
-
-use crate::{config::GlobalConfig, utils::fuzzy_filter};
+use crate::chat::Conversation;
+use crate::config::settings::Shared;
+use crate::utils::fuzzy_filter;
 
 use reedline::{Completer, CompletionResult, Span, Suggestion};
+
 use std::collections::HashMap;
 
 impl Completer for ReplCompleter {
@@ -28,7 +30,7 @@ impl Completer for ReplCompleter {
         }
 
         if let Some(agent_prefix) = cmd.strip_prefix(":@") {
-            let agents = crate::config::list_agents()
+            let agents = crate::chat::list_agents()
                 .into_iter()
                 .filter(|name| name.starts_with(agent_prefix))
                 .map(|name| (format!(":@{name} "), ""))
@@ -42,7 +44,7 @@ impl Completer for ReplCompleter {
             return CompletionResult::fresh(suggestions);
         }
 
-        let state = self.config.read().state();
+        let state = self.conversation.read().state();
 
         let command_filter = parts
             .iter()
@@ -65,7 +67,7 @@ impl Completer for ReplCompleter {
             let args_line = &line[parts[1].1..];
             let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
             suggestions.extend(
-                self.config
+                self.conversation
                     .read()
                     .repl_complete(cmd, &args, args_line)
                     .iter()
@@ -95,13 +97,13 @@ impl Completer for ReplCompleter {
 }
 
 pub struct ReplCompleter {
-    config: GlobalConfig,
+    conversation: Shared<Conversation>,
     commands: Vec<ReplCommand>,
     groups: HashMap<&'static str, usize>,
 }
 
 impl ReplCompleter {
-    pub fn new(config: &GlobalConfig) -> Self {
+    pub fn new(conversation: &Shared<Conversation>) -> Self {
         let mut groups = HashMap::new();
 
         let commands: Vec<ReplCommand> = REPL_COMMANDS.to_vec();
@@ -116,7 +118,7 @@ impl ReplCompleter {
         }
 
         Self {
-            config: config.clone(),
+            conversation: conversation.clone(),
             commands,
             groups,
         }
@@ -164,25 +166,27 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{GlobalConfig, REPL_COMMANDS, ReplCompleter};
-    use crate::config::{Config, StateFlags, WorkingMode};
+    use super::{REPL_COMMANDS, ReplCompleter};
+    use crate::chat::AppContext;
+    use crate::chat::Conversation;
+    use crate::chat::StateFlags;
+    use crate::config::WorkingMode;
     use reedline::Completer;
-    use std::sync::Arc;
 
     #[test]
     fn test_session_completion_available_in_chat_with_active_session() {
         // Étape 5 : `:session <TAB>` propose list_sessions() en CHAT même avec
         // une session active (SESSION ou SESSION_EMPTY), car le filtre
         // `is_valid(state)` autorise `:session` pour tous les états CHAT.
-        let mut config = Config::default();
+        let mut config = Conversation::default();
         config.working_mode = WorkingMode::Repl;
         {
             let mut cfg = config.clone();
-            cfg.session = Some(crate::config::session::Session::new(&cfg, "temp"));
+            cfg.session = Some(crate::chat::session::Session::new(&cfg, "temp"));
             config = cfg;
         }
-        let global: GlobalConfig = Arc::new(parking_lot::RwLock::new(config));
-        let mut completer = ReplCompleter::new(&global);
+        let global: AppContext = AppContext::new(config);
+        let mut completer = ReplCompleter::new(&global.conversation);
 
         for state in [
             StateFlags::empty(),

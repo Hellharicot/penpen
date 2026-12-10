@@ -5,11 +5,17 @@ mod prompt;
 use self::completer::ReplCompleter;
 use self::highlighter::ReplHighlighter;
 use self::prompt::ReplPrompt;
+use crate::render::print_markdown;
 
+use crate::chat::AgentVariables;
+use crate::chat::AppContext;
+use crate::chat::AssertState;
+use crate::chat::Conversation;
+use crate::chat::Input;
+use crate::chat::LastMessage;
+use crate::chat::StateFlags;
 use crate::client::{call_chat_completions, call_chat_completions_streaming};
-use crate::config::{
-    AgentVariables, AssertState, Config, GlobalConfig, Input, LastMessage, StateFlags, WorkingMode,
-};
+use crate::config::WorkingMode;
 use crate::render::render_error;
 use crate::utils::{
     AbortSignal, abortable_run_with_spinner, create_abort_signal, dimmed_text, set_text, temp_file,
@@ -260,17 +266,17 @@ static MULTILINE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^\s*:::\s*(.*)\s*:::\s*$").unwrap());
 
 pub struct Repl {
-    config: GlobalConfig,
+    config: AppContext,
     editor: Reedline,
     prompt: ReplPrompt,
     abort_signal: AbortSignal,
 }
 
 impl Repl {
-    pub fn init(config: &GlobalConfig) -> Result<Self> {
+    pub fn init(config: &AppContext) -> Result<Self> {
         let editor = Self::create_editor(config)?;
 
-        let prompt = ReplPrompt::new(config);
+        let prompt = ReplPrompt::new(&config.conversation);
         let abort_signal = create_abort_signal();
 
         Ok(Self {
@@ -283,7 +289,7 @@ impl Repl {
 
     pub async fn run(&mut self) -> Result<()> {
         if AssertState::False(StateFlags::AGENT | StateFlags::RAG)
-            .assert(self.config.read().state())
+            .assert(self.config.conversation.read().state())
         {
             print!(
                 r#"Welcome to {} {}
@@ -318,7 +324,7 @@ Type ":help" for additional help.
                     // Étape 33 : CTRL+C global en mode DEV annule l'appel LLM /
                     // outil / sous-agent en cours via l'AbortSignal partagé et
                     // rend la main au REPL sans quitter.
-                    if self.config.read().working_mode.is_dev() {
+                    if self.config.conversation.read().working_mode.is_dev() {
                         crate::harness::routing::trigger_global_abort(&self.abort_signal);
                         println!(
                             "(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n"
@@ -335,13 +341,13 @@ Type ":help" for additional help.
                 _ => {}
             }
         }
-        self.config.write().exit_session()?;
+        self.config.conversation.write().exit_session()?;
         Ok(())
     }
 
-    fn create_editor(config: &GlobalConfig) -> Result<Reedline> {
-        let completer = ReplCompleter::new(config);
-        let highlighter = ReplHighlighter::new(config);
+    fn create_editor(config: &AppContext) -> Result<Reedline> {
+        let completer = ReplCompleter::new(&config.conversation);
+        let highlighter = ReplHighlighter::new();
         let menu = Self::create_menu();
         let edit_mode = Self::create_edit_mode(config);
         let cursor_config = CursorConfig {
@@ -365,7 +371,7 @@ Type ":help" for additional help.
             .with_validator(Box::new(ReplValidator))
             .with_ansi_colors(true);
 
-        if let Ok(cmd) = config.read().editor() {
+        if let Ok(cmd) = config.settings.repl.read().editor() {
             let temp_file = temp_file("-repl-", ".md");
             let command = process::Command::new(cmd);
             editor = editor.with_buffer_editor(command, temp_file);
@@ -400,8 +406,8 @@ Type ":help" for additional help.
         );
     }
 
-    fn create_edit_mode(config: &GlobalConfig) -> Box<dyn EditMode> {
-        let edit_mode: Box<dyn EditMode> = if config.read().keybindings == "vi" {
+    fn create_edit_mode(config: &AppContext) -> Box<dyn EditMode> {
+        let edit_mode: Box<dyn EditMode> = if config.settings.repl.read().keybindings == "vi" {
             let mut insert_keybindings = default_vi_insert_keybindings();
             Self::extra_keybindings(&mut insert_keybindings);
             Box::new(Vi::new(
@@ -459,7 +465,7 @@ impl Validator for ReplValidator {
 }
 
 pub async fn run_repl_command(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     mut line: &str,
 ) -> Result<bool> {
@@ -469,7 +475,7 @@ pub async fn run_repl_command(
         line = text_match.as_str();
     }
     if let Some((cmd, args)) = parse_command(line) {
-        let state = config.read().state();
+        let state = config.conversation.read().state();
         let full_cmd = match args.and_then(|a| a.split_once(' ')) {
             Some((first, _)) => format!("{cmd} {first}"),
             None => cmd.to_string(),
@@ -479,7 +485,7 @@ pub async fn run_repl_command(
             .find(|c| c.name == cmd || c.name == full_cmd)
             && !repl_cmd.is_valid(state)
         {
-            let mode = config.read().working_mode;
+            let mode = config.conversation.read().working_mode;
             if mode.is_dev() {
                 bail!("Command '{cmd}' is not available in DEV mode");
             } else {
@@ -489,12 +495,12 @@ pub async fn run_repl_command(
         // Bloc save-session factorisé : utilisé par ":save session" et les raccourcis ":w" / ":wq"
         // (même contenu, mêmes messages, même bail DEV — aucune duplication).
         let save_session = |name: Option<&str>| -> Result<()> {
-            if config.read().working_mode.is_dev() {
+            if config.conversation.read().working_mode.is_dev() {
                 bail!(
                     ":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité)."
                 );
             }
-            config.write().save_session(name)?;
+            config.conversation.write().save_session(name)?;
             Ok(())
         };
         match cmd {
@@ -503,52 +509,52 @@ pub async fn run_repl_command(
             }
             ":info" => match args {
                 Some("role") => {
-                    let info = config.read().role_info()?;
+                    let info = config.conversation.read().role_info()?;
                     print!("{info}");
                 }
                 Some("session") => {
-                    let info = config.read().session_info()?;
+                    let info = config.conversation.read().session_info()?;
                     print!("{info}");
                 }
                 Some("rag") => {
-                    let info = config.read().rag_info()?;
+                    let info = config.conversation.read().rag_info()?;
                     print!("{info}");
                 }
                 Some("agent") => {
-                    let info = config.read().agent_info()?;
+                    let info = config.conversation.read().agent_info()?;
                     print!("{info}");
                 }
                 Some(_) => unknown_command()?,
                 None => {
-                    let output = config.read().sysinfo()?;
+                    let output = config.conversation.read().sysinfo()?;
                     print!("{output}");
                 }
             },
             ":model" => match args {
                 Some(name) => {
-                    config.write().set_model(name)?;
+                    config.conversation.write().set_model(name)?;
                 }
                 None => println!("Usage: :model <name>"),
             },
             ":prompt" => match args {
                 Some(text) => {
-                    config.write().use_prompt(text)?;
+                    config.conversation.write().use_prompt(text)?;
                 }
                 None => println!("Usage: :prompt <text>..."),
             },
             ":role" => match args {
                 Some(args) => match args.split_once(['\n', ' ']) {
                     Some((name, text)) => {
-                        let role = config.read().retrieve_role(name.trim())?;
+                        let role = config.conversation.read().retrieve_role(name.trim())?;
                         let input = Input::from_str(config, text, Some(role));
                         ask(config, abort_signal.clone(), input, false).await?;
                     }
                     None => {
                         let name = args;
-                        if !Config::has_role(name) {
-                            config.write().new_role(name)?;
+                        if !Conversation::has_role(name) {
+                            config.conversation.write().new_role(name)?;
                         }
-                        config.write().use_role(name)?;
+                        config.conversation.write().use_role(name)?;
                     }
                 },
                 None => println!(
@@ -558,11 +564,11 @@ pub async fn run_repl_command(
                 ),
             },
             ":session" => {
-                config.write().use_session(args)?;
-                Config::maybe_autoname_session(config.clone());
+                config.conversation.write().use_session(args)?;
+                Conversation::maybe_autoname_session(config.clone());
             }
             ":rag" => {
-                Config::use_rag(config, args, abort_signal.clone()).await?;
+                Conversation::use_rag(config, args, abort_signal.clone()).await?;
             }
             ":agent" => match split_first_arg(args) {
                 Some((agent_name, args)) => {
@@ -575,7 +581,7 @@ pub async fn run_repl_command(
             ":starter" => match args {
                 Some(id) => {
                     let mut text = None;
-                    if let Some(agent) = config.read().agent.as_ref() {
+                    if let Some(agent) = config.conversation.read().agent.as_ref() {
                         for (i, value) in agent.conversation_staters().iter().enumerate() {
                             if (i + 1).to_string() == id {
                                 text = Some(value.clone());
@@ -594,13 +600,13 @@ pub async fn run_repl_command(
                     }
                 }
                 None => {
-                    let banner = config.read().agent_banner()?;
-                    config.read().print_markdown(&banner)?;
+                    let banner = config.conversation.read().agent_banner()?;
+                    print_markdown(&config.settings.display.read(), &banner)?;
                 }
             },
             ":save" => match split_first_arg(args) {
                 Some(("role", name)) => {
-                    config.write().save_role(name)?;
+                    config.conversation.write().save_role(name)?;
                 }
                 Some(("session", name)) => {
                     save_session(name)?;
@@ -622,19 +628,19 @@ pub async fn run_repl_command(
             }
             ":edit" => match args {
                 Some("config") => {
-                    config.read().edit_config()?;
+                    config.settings.repl.read().edit_config()?;
                 }
                 Some("role") => {
-                    config.write().edit_role()?;
+                    config.conversation.write().edit_role()?;
                 }
                 Some("session") => {
-                    config.write().edit_session()?;
+                    config.conversation.write().edit_session()?;
                 }
                 Some("rag-docs") => {
-                    Config::edit_rag_docs(config, abort_signal.clone()).await?;
+                    Conversation::edit_rag_docs(config, abort_signal.clone()).await?;
                 }
                 Some("agent-config") => {
-                    config.write().edit_agent_config()?;
+                    config.conversation.write().edit_agent_config()?;
                 }
                 _ => {
                     println!(r#"Usage: :edit <config|role|session|rag-docs|agent-config>"#)
@@ -643,7 +649,7 @@ pub async fn run_repl_command(
             ":compress" => match args {
                 Some("session") => {
                     abortable_run_with_spinner(
-                        Config::compress_session(config),
+                        Conversation::compress_session(config),
                         "Compressing",
                         abort_signal.clone(),
                     )
@@ -656,7 +662,7 @@ pub async fn run_repl_command(
             },
             ":empty" => match args {
                 Some("session") => {
-                    config.write().empty_session()?;
+                    config.conversation.write().empty_session()?;
                 }
                 _ => {
                     println!(r#"Usage: :empty session"#)
@@ -664,7 +670,7 @@ pub async fn run_repl_command(
             },
             ":rebuild" => match args {
                 Some("rag") => {
-                    Config::rebuild_rag(config, abort_signal.clone()).await?;
+                    Conversation::rebuild_rag(config, abort_signal.clone()).await?;
                 }
                 _ => {
                     println!(r#"Usage: :rebuild rag"#)
@@ -672,7 +678,7 @@ pub async fn run_repl_command(
             },
             ":sources" => match args {
                 Some("rag") => {
-                    let output = Config::rag_sources(config)?;
+                    let output = Conversation::rag_sources(config)?;
                     println!("{output}");
                 }
                 _ => {
@@ -708,6 +714,7 @@ pub async fn run_repl_command(
                 let LastMessage {
                     mut input, output, ..
                 } = match config
+                    .conversation
                     .read()
                     .last_message
                     .as_ref()
@@ -722,6 +729,7 @@ pub async fn run_repl_command(
             }
             ":regenerate" => {
                 let LastMessage { mut input, .. } = match config
+                    .conversation
                     .read()
                     .last_message
                     .as_ref()
@@ -736,7 +744,7 @@ pub async fn run_repl_command(
             }
             ":set" => match args {
                 Some(args) => {
-                    Config::update(config, args)?;
+                    Conversation::update(config, args)?;
                 }
                 _ => {
                     println!("Usage: :set <key> <value>...")
@@ -744,7 +752,7 @@ pub async fn run_repl_command(
             },
             ":delete" => match args {
                 Some(args) => {
-                    Config::delete(config, args)?;
+                    Conversation::delete(config, args)?;
                 }
                 _ => {
                     println!("Usage: :delete <role|session|rag|agent-data>")
@@ -752,6 +760,7 @@ pub async fn run_repl_command(
             },
             ":copy" => {
                 let output = match config
+                    .conversation
                     .read()
                     .last_message
                     .as_ref()
@@ -767,12 +776,12 @@ pub async fn run_repl_command(
                 crate::harness::enter_dev_mode(config).await?;
                 // Correction C6 : démarrage autonome du pilote — aucun
                 // prompt manuel, on injecte directement le kickoff Phase 1.
-                if config.read().working_mode.is_dev() {
+                if config.conversation.read().working_mode.is_dev() {
                     // Reprise : la phase courante réelle (pilote actif pris en
                     // compte, point 5) est déduite de state.yaml pour choisir le
                     // pilote et le kickoff.
                     let dir = crate::harness::project_harness_dir()?;
-                    let dev_pilot = config.read().dev_pilot.clone();
+                    let dev_pilot = config.conversation.read().dev.pilot.clone();
                     let phase = crate::harness::state::current_phase_with_pilot(
                         &dir,
                         dev_pilot.as_deref(),
@@ -808,12 +817,15 @@ pub async fn run_repl_command(
                 }
             }
             ":chat" => {
-                let usage = config.read().harness_usage.clone();
-                config.write().set_working_mode(WorkingMode::Repl)?;
+                let usage = config.conversation.read().dev.usage.clone();
+                config
+                    .conversation
+                    .write()
+                    .set_working_mode(WorkingMode::Repl)?;
                 // Appliquer le `repl_prelude` (ex. `temp:default`) après être
                 // revenu en CHAT : `set_working_mode` a quitté la session DEV,
                 // l'état est donc vide et `apply_prelude` peut s'appliquer.
-                config.write().apply_prelude()?;
+                config.conversation.write().apply_prelude()?;
                 println!(
                     "✓ Switched back to CHAT mode. Usage harnais DEV : {:.1}k/{:.1}k tok ~${:.3}",
                     usage.input_tokens as f64 / 1000.0,
@@ -937,20 +949,20 @@ pub async fn run_repl_command(
             }
             ":exit" | ":q" => match args {
                 Some("role") => {
-                    config.write().exit_role()?;
+                    config.conversation.write().exit_role()?;
                 }
                 Some("session") => {
-                    if config.read().agent.is_some() {
-                        config.write().exit_agent_session()?;
+                    if config.conversation.read().agent.is_some() {
+                        config.conversation.write().exit_agent_session()?;
                     } else {
-                        config.write().exit_session()?;
+                        config.conversation.write().exit_session()?;
                     }
                 }
                 Some("rag") => {
-                    config.write().exit_rag()?;
+                    config.conversation.write().exit_rag()?;
                 }
                 Some("agent") => {
-                    config.write().exit_agent()?;
+                    config.conversation.write().exit_agent()?;
                 }
                 Some(_) => unknown_command()?,
                 None => {
@@ -969,7 +981,7 @@ pub async fn run_repl_command(
             }
             _ => unknown_command()?,
         }
-    } else if config.read().working_mode.is_dev() {
+    } else if config.conversation.read().working_mode.is_dev() {
         // Étape 32 + 41 : si une exécution harnais est en cours, le message
         // saisi est mis en file d'attente (injecté au retour du sous-agent).
         if crate::harness::repl::queue_message_while_running(line) {
@@ -1002,7 +1014,7 @@ pub async fn run_repl_command(
 
 #[async_recursion::async_recursion]
 async fn ask(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     mut input: Input,
     with_embeddings: bool,
@@ -1013,18 +1025,19 @@ async fn ask(
     if with_embeddings {
         input.use_embeddings(abort_signal.clone()).await?;
     }
-    while config.read().is_compressing_session() {
+    while config.conversation.read().is_compressing_session() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 
     let client = input.create_client()?;
-    config.write().before_chat_completion(&input)?;
+    config.conversation.write().before_chat_completion(&input)?;
     let (output, tool_results) = if input.stream() {
         call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
     } else {
         call_chat_completions(&input, true, false, client.as_ref(), abort_signal.clone()).await?
     };
     config
+        .conversation
         .write()
         .after_chat_completion(&input, &output, &tool_results)?;
     if !tool_results.is_empty() {
@@ -1036,19 +1049,19 @@ async fn ask(
         )
         .await
     } else {
-        Config::maybe_autoname_session(config.clone());
-        Config::maybe_compress_session(config.clone());
+        Conversation::maybe_autoname_session(config.clone());
+        Conversation::maybe_compress_session(config.clone());
         Ok(())
     }
 }
 
 async fn use_agent(
-    config: &GlobalConfig,
+    config: &AppContext,
     abort_signal: AbortSignal,
     agent_name: &str,
     args: Option<&str>,
 ) -> Result<()> {
-    if crate::config::is_reserved_agent_name(agent_name) {
+    if crate::chat::is_reserved_agent_name(agent_name) {
         bail!(
             "`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé."
         );
@@ -1068,10 +1081,10 @@ async fn use_agent(
         bail!("Some variable values are not key=value pairs");
     }
     if !variables.is_empty() {
-        config.write().agent_variables = Some(variables);
+        config.conversation.write().agent_variables = Some(variables);
     }
-    let ret = Config::use_agent(config, agent_name, session_name, abort_signal.clone()).await;
-    config.write().agent_variables = None;
+    let ret = Conversation::use_agent(config, agent_name, session_name, abort_signal.clone()).await;
+    config.conversation.write().agent_variables = None;
     ret?;
     Ok(())
 }
@@ -1189,7 +1202,8 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
 #[cfg(test)]
 mod tests {
     use super::{
-        AGENT_RE, Config, REPL_COMMANDS, StateFlags, WorkingMode, parse_command, split_args_text,
+        AGENT_RE, Conversation, REPL_COMMANDS, StateFlags, WorkingMode, parse_command,
+        split_args_text,
     };
 
     #[test]
@@ -1293,7 +1307,7 @@ mod tests {
     fn test_invalid_command_error_message_is_contextual() {
         // Étape 2 : le message d'erreur ne mentionne DEV que si le mode est DEV.
         let dev_msg = {
-            let mut config = Config::default();
+            let mut config = Conversation::default();
             config.working_mode = WorkingMode::Dev;
             let state = config.state();
             let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":session").unwrap();
@@ -1312,7 +1326,7 @@ mod tests {
         );
 
         let chat_msg = {
-            let mut config = Config::default();
+            let mut config = Conversation::default();
             config.working_mode = WorkingMode::Repl;
             let state = config.state();
             let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":agent").unwrap();

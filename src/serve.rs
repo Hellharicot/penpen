@@ -1,45 +1,35 @@
+use crate::chat::{AppContext, Conversation, Role};
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, Message, MessageContent,
     MessageContentToolCalls, MessageRole, Model, ModelType, RerankData, SseEvent, SseHandler,
     ToolCall, init_client, list_all_models, patch_messages,
 };
-use crate::config::{Config, GlobalConfig, Role};
 use crate::function::{FunctionDeclaration, Functions, ToolResult};
 use crate::rag::Rag;
 use crate::utils::{create_abort_signal, new_uuid_v4};
-use log::{debug, error, info};
 
 use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
-
 use futures_util::StreamExt;
 use http::{Method, Response, StatusCode};
-use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
-use hyper::{
-    body::{Frame, Incoming},
-    service::service_fn,
-};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, StreamBody};
+use hyper::body::{Frame, Incoming};
+use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use parking_lot::RwLock;
+use log::{debug, error, info};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{
-    convert::Infallible,
-    net::IpAddr,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-use tokio::{
-    net::TcpListener,
-    sync::{
-        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-        oneshot,
-    },
-};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use tokio_graceful::Shutdown;
 use tokio_stream::wrappers::UnboundedReceiverStream;
+
+use std::convert::Infallible;
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const DEFAULT_MODEL_NAME: &str = "default";
 const PLAYGROUND_HTML: &[u8] = include_bytes!("../assets/playground.html");
@@ -47,7 +37,7 @@ const ARENA_HTML: &[u8] = include_bytes!("../assets/arena.html");
 
 type AppResponse = Response<BoxBody<Bytes, Infallible>>;
 
-pub async fn run(config: GlobalConfig, addr: Option<String>) -> Result<()> {
+pub async fn run(config: AppContext, addr: Option<String>) -> Result<()> {
     let addr = match addr {
         Some(addr) => {
             if let Ok(port) = addr.parse::<u16>() {
@@ -58,7 +48,7 @@ pub async fn run(config: GlobalConfig, addr: Option<String>) -> Result<()> {
                 addr
             }
         }
-        None => config.read().serve_addr(),
+        None => config.settings.serve.read().serve_addr(),
     };
     let server = Arc::new(Server::new(&config));
     let listener = TcpListener::bind(&addr).await?;
@@ -74,18 +64,18 @@ pub async fn run(config: GlobalConfig, addr: Option<String>) -> Result<()> {
 }
 
 struct Server {
-    config: Config,
+    config: AppContext,
     models: Vec<Value>,
     roles: Vec<Role>,
     rags: Vec<String>,
 }
 
 impl Server {
-    fn new(config: &GlobalConfig) -> Self {
-        let mut config = config.read().clone();
-        config.functions = Functions::default();
-        let mut models = list_all_models(&config);
-        let mut default_model = config.model.clone();
+    fn new(config: &AppContext) -> Self {
+        let config = config.fork();
+        config.settings.tools.write().functions = Functions::default();
+        let mut models = list_all_models(&config.settings.providers.read());
+        let mut default_model = config.conversation.read().model.clone();
         default_model.data_mut().name = DEFAULT_MODEL_NAME.into();
         models.insert(0, &default_model);
         let models: Vec<Value> = models
@@ -110,8 +100,8 @@ impl Server {
         Self {
             config,
             models,
-            roles: Config::all_roles(),
-            rags: Config::list_rags(),
+            roles: Conversation::all_roles(),
+            rags: Conversation::list_rags(),
         }
     }
 
@@ -251,14 +241,14 @@ impl Server {
         let SearchRagReqBody { name, input } = serde_json::from_value(req_body)
             .map_err(|err| anyhow!("Invalid request body, {err}"))?;
 
-        let config = Arc::new(RwLock::new(self.config.clone()));
+        let config = self.config.fork();
 
         let abort_signal = create_abort_signal();
 
-        let rag_path = config.read().rag_file(&name);
-        let rag = Rag::load(&config, &name, &rag_path)?;
+        let rag_path = config.conversation.read().rag_file(&name);
+        let rag = Rag::load(&config.settings.rag_context(), &name, &rag_path)?;
 
-        let rag_result = Config::search_rag(&config, &rag, &input, abort_signal).await?;
+        let rag_result = Conversation::search_rag(&config, &rag, &input, abort_signal).await?;
 
         let data = json!({ "data": rag_result });
         let res = Response::builder()
@@ -291,11 +281,9 @@ impl Server {
 
         let functions = parse_tools(tools).map_err(|err| anyhow!("Invalid request body, {err}"))?;
 
-        let config = self.config.clone();
+        let config = self.config.fork();
 
-        let default_model = config.model.clone();
-
-        let config = Arc::new(RwLock::new(config));
+        let default_model = config.conversation.read().model.clone();
 
         let (model_name, change) = if model == DEFAULT_MODEL_NAME {
             (default_model.id(), true)
@@ -306,10 +294,11 @@ impl Server {
         };
 
         if change {
-            config.write().set_model(&model_name)?;
+            config.conversation.write().set_model(&model_name)?;
         }
 
-        let mut client = init_client(&config, None)?;
+        let model = config.conversation.read().model.clone();
+        let mut client = init_client(&config.settings.client_context(), model)?;
         if max_tokens.is_some() {
             client.model_mut().set_max_tokens(max_tokens, true);
         }
@@ -490,16 +479,19 @@ impl Server {
             model: embedding_model_id,
         } = req_body;
 
-        let config = Arc::new(RwLock::new(self.config.clone()));
+        let config = self.config.fork();
 
-        let embedding_model =
-            Model::retrieve_model(&config.read(), &embedding_model_id, ModelType::Embedding)?;
+        let embedding_model = Model::retrieve_model(
+            &config.settings.providers.read(),
+            &embedding_model_id,
+            ModelType::Embedding,
+        )?;
 
         let texts = match input {
             EmbeddingsReqBodyInput::Single(v) => vec![v],
             EmbeddingsReqBodyInput::Multiple(v) => v,
         };
-        let client = init_client(&config, Some(embedding_model))?;
+        let client = init_client(&config.settings.client_context(), embedding_model)?;
         let data = client
             .embeddings(&EmbeddingsData {
                 query: false,
@@ -550,12 +542,15 @@ impl Server {
 
         let top_n = top_n.unwrap_or(documents.len());
 
-        let config = Arc::new(RwLock::new(self.config.clone()));
+        let config = self.config.fork();
 
-        let reranker_model =
-            Model::retrieve_model(&config.read(), &reranker_model_id, ModelType::Reranker)?;
+        let reranker_model = Model::retrieve_model(
+            &config.settings.providers.read(),
+            &reranker_model_id,
+            ModelType::Reranker,
+        )?;
 
-        let client = init_client(&config, Some(reranker_model))?;
+        let client = init_client(&config.settings.client_context(), reranker_model)?;
         let data = client
             .rerank(&RerankData {
                 query,

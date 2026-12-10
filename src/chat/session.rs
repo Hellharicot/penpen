@@ -1,19 +1,20 @@
-use super::input::{Input, resolve_data_url};
-use super::{
-    Agent, AgentVariables, Config, Model, ModelType, Role, RoleLike, TEMP_SESSION_NAME,
-    ensure_parent_exists,
-};
-use crate::utils::convert_option_string;
-
-use crate::client::{Message, MessageContent, MessageRole};
+use crate::chat::agent::{Agent, AgentVariables};
+use crate::chat::input::{Input, resolve_data_url};
+use crate::chat::role::{Role, RoleLike};
+use crate::chat::{Conversation, TEMP_SESSION_NAME};
+use crate::client::{Message, MessageContent, MessageRole, Model, ModelType};
+use crate::config::ensure_parent_exists;
 use crate::render::MarkdownRender;
+use crate::utils::convert_option_string;
 
 use anyhow::{Context, Result, bail};
 use fancy_regex::Regex;
 use indexmap::IndexMap;
-use inquire::{Confirm, Text, validator::Validation};
+use inquire::validator::Validation;
+use inquire::{Confirm, Text};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
 use std::collections::HashMap;
 use std::fs::{read_to_string, write};
 use std::path::Path;
@@ -84,11 +85,11 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(config: &Config, name: &str) -> Self {
+    pub fn new(config: &Conversation, name: &str) -> Self {
         let role = config.extract_role();
         let mut session = Self {
             name: name.to_string(),
-            save_session: config.save_session,
+            save_session: config.settings.sessions.read().save_session,
             ..Default::default()
         };
         session.set_role(role);
@@ -96,13 +97,17 @@ impl Session {
         session
     }
 
-    pub fn load(config: &Config, name: &str, path: &Path) -> Result<Self> {
+    pub fn load(config: &Conversation, name: &str, path: &Path) -> Result<Self> {
         let content = read_to_string(path)
             .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
         let mut session: Self =
             serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
-        session.model = Model::retrieve_model(config, &session.model_id, ModelType::Chat)?;
+        session.model = Model::retrieve_model(
+            &config.settings.providers.read(),
+            &session.model_id,
+            ModelType::Chat,
+        )?;
 
         if let Some(autoname) = name.strip_prefix("_/") {
             session.name = TEMP_SESSION_NAME.to_string();
