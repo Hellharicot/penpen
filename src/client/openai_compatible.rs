@@ -1,12 +1,19 @@
 use super::Client;
-use super::openai::{openai_build_chat_completions_body, openai_build_embeddings_body, openai_chat_completions, openai_chat_completions_streaming, openai_embeddings};
 use super::macros::{config_get_fn, impl_client_trait};
-use super::{ChatCompletionsData, EmbeddingsData, ExtraConfig, Model, ModelData, OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleClient, PromptAction, RequestData, RequestPatch, RerankData, RerankOutput, catch_error};
+use super::openai::{
+    openai_build_chat_completions_body, openai_build_embeddings_body, openai_chat_completions,
+    openai_chat_completions_streaming, openai_embeddings,
+};
+use super::{
+    ChatCompletionsData, EmbeddingsData, ExtraConfig, Model, ModelData,
+    OPENAI_COMPATIBLE_PROVIDERS, OpenAICompatibleClient, PromptAction, RequestData, RequestPatch,
+    RerankData, RerankOutput, catch_error,
+};
 
 use anyhow::{Context, Result};
 use reqwest::RequestBuilder;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct OpenAICompatibleConfig {
@@ -126,11 +133,13 @@ pub async fn generic_rerank(builder: RequestBuilder, _model: &Model) -> Result<R
     if !status.is_success() {
         catch_error(&data, status.as_u16())?;
     }
-    if data.get("results").is_none() && data.get("data").is_some()
+    if data.get("results").is_none()
+        && data.get("data").is_some()
         && let Some(data_obj) = data.as_object_mut()
-            && let Some(value) = data_obj.remove("data") {
-                data_obj.insert("results".to_string(), value);
-            }
+        && let Some(value) = data_obj.remove("data")
+    {
+        data_obj.insert("results".to_string(), value);
+    }
     let res_body: GenericRerankResBody =
         serde_json::from_value(data).context("Invalid rerank data")?;
     Ok(res_body.results)

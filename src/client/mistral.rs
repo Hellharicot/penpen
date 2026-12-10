@@ -1,7 +1,12 @@
-use crate::utils::strip_think_tag;
-use super::{ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, ExtraConfig, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MistralClient, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, noop_prepare_rerank, noop_rerank, sse_stream};
 use super::macros::{config_get_fn, impl_client_trait};
 use super::openai::{openai_build_embeddings_body, openai_embeddings};
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, ExtraConfig, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MistralClient, Model, ModelData,
+    PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error,
+    noop_prepare_rerank, noop_rerank, sse_stream,
+};
+use crate::utils::strip_think_tag;
 
 use anyhow::{Context, Result, bail};
 use indexmap::IndexMap;
@@ -261,18 +266,19 @@ pub fn mistral_build_chat_completions_body(data: ChatCompletionsData, model: &Mo
         }
     }
     if let Some(functions) = functions
-        && !functions.is_empty() {
-            let tools: Vec<Value> = functions
-                .iter()
-                .map(|v| {
-                    json!({
-                        "type": "function",
-                        "function": v,
-                    })
+        && !functions.is_empty()
+    {
+        let tools: Vec<Value> = functions
+            .iter()
+            .map(|v| {
+                json!({
+                    "type": "function",
+                    "function": v,
                 })
-                .collect();
-            body["tools"] = tools.into();
-        }
+            })
+            .collect();
+        body["tools"] = tools.into();
+    }
     if stream {
         body["stream"] = true.into();
         body["stream_options"] = json!({
@@ -492,8 +498,7 @@ impl StreamState {
 
         for field in ["reasoning_content", "reasoning"] {
             if let Some(text) = delta[field].as_str().filter(|v| !v.is_empty()) {
-                self.renderer
-                    .reasoning(text, &mut |v| handler.text(v))?;
+                self.renderer.reasoning(text, &mut |v| handler.text(v))?;
                 break;
             }
         }
@@ -538,10 +543,15 @@ impl StreamState {
 
 #[cfg(test)]
 mod tests {
-    use crate::client::{ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall};
-    use super::{StreamState, json, mistral_build_chat_completions_body, mistral_extract_chat_completion};
+    use super::{
+        StreamState, json, mistral_build_chat_completions_body, mistral_extract_chat_completion,
+    };
     use crate::client::FunctionDeclaration;
     use crate::client::ToolResult;
+    use crate::client::{
+        ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart,
+        MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall,
+    };
     use crate::utils::create_abort_signal;
     use pretty_assertions::assert_eq;
     use tokio::sync::mpsc::unbounded_channel;
@@ -596,12 +606,14 @@ mod tests {
             ),
         ];
         let mut data = data(messages, true);
-        data.functions = Some(vec![serde_json::from_value::<FunctionDeclaration>(json!({
-            "name": "get_weather",
-            "description": "Get weather",
-            "parameters": {"type": "object", "properties": {}}
-        }))
-        .unwrap()]);
+        data.functions = Some(vec![
+            serde_json::from_value::<FunctionDeclaration>(json!({
+                "name": "get_weather",
+                "description": "Get weather",
+                "parameters": {"type": "object", "properties": {}}
+            }))
+            .unwrap(),
+        ]);
         let body = mistral_build_chat_completions_body(data, &model());
         assert_eq!(body["model"], "mistral-large-latest");
         assert_eq!(body["stream"], true);
@@ -789,7 +801,13 @@ mod tests {
         let mut m = model();
         m.data_mut().reasoning = Some(json!({"reasoning_effort": "medium"}));
         let body = mistral_build_chat_completions_body(
-            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            data(
+                vec![Message::new(
+                    MessageRole::User,
+                    MessageContent::Text("Hi".into()),
+                )],
+                false,
+            ),
             &m,
         );
         assert_eq!(body["reasoning_effort"], "medium");
@@ -801,7 +819,13 @@ mod tests {
         let mut m = model();
         m.data_mut().reasoning = Some(json!("none"));
         let body = mistral_build_chat_completions_body(
-            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            data(
+                vec![Message::new(
+                    MessageRole::User,
+                    MessageContent::Text("Hi".into()),
+                )],
+                false,
+            ),
             &m,
         );
         assert_eq!(body["reasoning_effort"], "none");
@@ -811,7 +835,13 @@ mod tests {
     #[test]
     fn test_build_body_without_reasoning() {
         let body = mistral_build_chat_completions_body(
-            data(vec![Message::new(MessageRole::User, MessageContent::Text("Hi".into()))], false),
+            data(
+                vec![Message::new(
+                    MessageRole::User,
+                    MessageContent::Text("Hi".into()),
+                )],
+                false,
+            ),
             &model(),
         );
         assert!(body.get("reasoning_effort").is_none());

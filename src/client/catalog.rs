@@ -1,3 +1,4 @@
+//! Known models per provider: the bundled `models.yaml`, or the synced override.
 use crate::client::ProviderModels;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::{AbortSignal, abortable_run_with_spinner, fetch};
@@ -7,6 +8,15 @@ use serde::{Deserialize, Serialize};
 
 use std::env;
 use std::fs::read_to_string;
+use std::sync::LazyLock;
+
+const MODELS_YAML: &str = include_str!("../../models.yaml");
+
+pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
+    load_models_override()
+        .ok()
+        .unwrap_or_else(|| serde_yaml_ng::from_str(MODELS_YAML).unwrap())
+});
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelsOverride {

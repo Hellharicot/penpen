@@ -1,14 +1,23 @@
-use log::debug;
 use super::access_token::{get_access_token, is_valid_access_token, set_access_token};
-use super::claude::{claude_build_chat_completions_body, claude_chat_completions, claude_chat_completions_streaming};
-use super::openai::{openai_build_chat_completions_body, openai_chat_completions, openai_chat_completions_streaming};
+use super::claude::{
+    claude_build_chat_completions_body, claude_chat_completions, claude_chat_completions_streaming,
+};
 use super::macros::{client_common_fns, config_get_fn, unsupported_model};
-use super::{ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, EmbeddingsOutput, ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, ToolCall, VertexAIClient, catch_error, extract_system_message, json_stream};
+use super::openai::{
+    openai_build_chat_completions_body, openai_chat_completions, openai_chat_completions_streaming,
+};
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, EmbeddingsOutput,
+    ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls,
+    MessageRole, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, ToolCall,
+    VertexAIClient, catch_error, extract_system_message, json_stream,
+};
+use log::debug;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use reqwest::{Client as ReqwestClient, RequestBuilder};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{path::PathBuf, str::FromStr};
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -100,9 +109,13 @@ fn prepare_chat_completions(
     let access_token = get_access_token(self_.name())?;
 
     let base_url = if location == "global" {
-        format!("https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global/publishers")
+        format!(
+            "https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global/publishers"
+        )
     } else {
-        format!("https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}/locations/{location}/publishers")
+        format!(
+            "https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}/locations/{location}/publishers"
+        )
     };
 
     let model_name = self_.model.real_name();
@@ -159,9 +172,13 @@ fn prepare_embeddings(self_: &VertexAIClient, data: &EmbeddingsData) -> Result<R
     let access_token = get_access_token(self_.name())?;
 
     let base_url = if location == "global" {
-        format!("https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global/publishers")
+        format!(
+            "https://aiplatform.googleapis.com/v1/projects/{project_id}/locations/global/publishers"
+        )
     } else {
-        format!("https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}/locations/{location}/publishers")
+        format!(
+            "https://{location}-aiplatform.googleapis.com/v1/projects/{project_id}/locations/{location}/publishers"
+        )
     };
     let url = format!(
         "{base_url}/google/models/{}:predict",
@@ -458,8 +475,7 @@ pub async fn prepare_gcloud_access_token(
         let (token, expires_in) = fetch_access_token(client, adc_file)
             .await
             .with_context(|| "Failed to fetch access token")?;
-        let expires_at = jiff::Timestamp::now()
-            + jiff::SignedDuration::new(expires_in, 0);
+        let expires_at = jiff::Timestamp::now() + jiff::SignedDuration::new(expires_in, 0);
         set_access_token(client_name, token, expires_at.as_second())
     }
     Ok(())

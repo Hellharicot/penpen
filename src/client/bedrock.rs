@@ -1,10 +1,15 @@
-use log::debug;
 use super::macros::{client_common_fns, config_get_fn};
-use super::{BedrockClient, ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, EmbeddingsOutput, ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, ToolCall, catch_error, extract_system_message, json_str_from_map};
+use super::{
+    BedrockClient, ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData,
+    EmbeddingsOutput, ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart,
+    MessageContentToolCalls, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler,
+    ToolCall, catch_error, extract_system_message, json_str_from_map,
+};
+use log::debug;
 
 use crate::utils::{base64_decode, encode_uri, hex_encode, hmac_sha256, sha256, strip_think_tag};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
 use aws_smithy_eventstream::smithy::parse_response_headers;
 use bytes::BytesMut;
@@ -12,7 +17,7 @@ use futures_util::StreamExt;
 use indexmap::IndexMap;
 use reqwest::{Client as ReqwestClient, Method, RequestBuilder};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct BedrockConfig {
@@ -227,25 +232,26 @@ async fn chat_completions_streaming(
                                 && let (Some(id), Some(name)) = (
                                     json_str_from_map(tool_use, "toolUseId"),
                                     json_str_from_map(tool_use, "name"),
-                                ) {
-                                    if !function_name.is_empty() {
-                                        if function_arguments.is_empty() {
-                                            function_arguments = String::from("{}");
-                                        }
-                                        let arguments: Value =
+                                )
+                            {
+                                if !function_name.is_empty() {
+                                    if function_arguments.is_empty() {
+                                        function_arguments = String::from("{}");
+                                    }
+                                    let arguments: Value =
                                         function_arguments.parse().with_context(|| {
                                             format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
                                         })?;
-                                        handler.tool_call(ToolCall::new(
-                                            function_name.clone(),
-                                            arguments,
-                                            Some(function_id.clone()),
-                                        ))?;
-                                    }
-                                    function_arguments.clear();
-                                    function_name = name.into();
-                                    function_id = id.into();
+                                    handler.tool_call(ToolCall::new(
+                                        function_name.clone(),
+                                        arguments,
+                                        Some(function_id.clone()),
+                                    ))?;
                                 }
+                                function_arguments.clear();
+                                function_name = name.into();
+                                function_id = id.into();
+                            }
                         }
                         "contentBlockDelta" => {
                             if let Some(text) = data["delta"]["text"].as_str() {
@@ -291,7 +297,9 @@ async fn chat_completions_streaming(
                     bail!("Invalid response data: {data} (smithy_type: {smithy_type})")
                 }
                 _ => {
-                    bail!("Unrecognized message, message_type: {message_type}, smithy_type: {smithy_type}",);
+                    bail!(
+                        "Unrecognized message, message_type: {message_type}, smithy_type: {smithy_type}",
+                    );
                 }
             }
         }
@@ -499,13 +507,14 @@ fn extract_chat_completions(data: &Value) -> Result<ChatCompletionsOutput> {
                     json_str_from_map(tool_use, "toolUseId"),
                     json_str_from_map(tool_use, "name"),
                     tool_use.get("input"),
-                ) {
-                    tool_calls.push(ToolCall::new(
-                        name.to_string(),
-                        input.clone(),
-                        Some(id.to_string()),
-                    ))
-                }
+                )
+            {
+                tool_calls.push(ToolCall::new(
+                    name.to_string(),
+                    input.clone(),
+                    Some(id.to_string()),
+                ))
+            }
         }
     }
 
@@ -565,7 +574,9 @@ fn aws_fetch(
 
     let endpoint = format!("https://{host}{uri}");
 
-    let amz_date = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ").to_string();
+    let amz_date = jiff::Timestamp::now()
+        .strftime("%Y%m%dT%H%M%SZ")
+        .to_string();
     let date_stamp = amz_date[0..8].to_string();
     headers.insert("host".into(), host.clone());
     headers.insert("x-amz-date".into(), amz_date.clone());
