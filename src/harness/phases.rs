@@ -17,15 +17,15 @@
 
 use crate::harness::phase_kickoff;
 use crate::harness::state::{
-    audit_state, current_phase, read_state_file, simple_state, spec_state,
-    update_state_typed, Gate, Phase, Status, Verdict,
+    Gate, Phase, Status, Verdict, audit_state, current_phase, read_state_file, simple_state,
+    spec_state, update_state_typed,
 };
 // C57b : les tâches du plan vivent dans `backlog.yaml`.
 #[allow(unused_imports)]
 use crate::harness::backlog;
 use crate::harness::{git_commit_task, project_harness_dir};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -116,8 +116,12 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
     let audit_s = audit_state(dir)?;
     let audit_verdict = audit_s.verdict.unwrap_or(Verdict::Pending);
     let audit_gate = audit_s.gate.unwrap_or(Gate::Pending);
-    let plan_status = simple_state(dir, "backlog.yaml")?.status.unwrap_or(Status::Draft);
-    let review_verdict = simple_state(dir, "review.md")?.verdict.unwrap_or(Verdict::Pending);
+    let plan_status = simple_state(dir, "backlog.yaml")?
+        .status
+        .unwrap_or(Status::Draft);
+    let review_verdict = simple_state(dir, "review.md")?
+        .verdict
+        .unwrap_or(Verdict::Pending);
 
     // Fin de pipeline : review APPROVED -> attente action utilisateur.
     if review_verdict == Verdict::Approved {
@@ -208,7 +212,7 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
 
 #[cfg(test)]
 mod c57d_tests {
-    use super::*;
+    use super::{Path, Phase, check_auto_transitions, update_state_typed};
     use crate::harness::state::write_blackboard_file;
     use std::fs;
 
@@ -224,7 +228,13 @@ mod c57d_tests {
     }
 
     fn init_phase3(dir: &Path) {
-        write_blackboard_file(dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            "status: LOCKED\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
@@ -297,7 +307,12 @@ mod c57d_tests {
         init_phase3(&dir);
         // verdict audit BLOCKED mais gate APPROVED : le passage Phase 3->4
         // reste possible (le gate seul valide, C66).
-        update_state_typed(&dir, "audit.md", &[("verdict", "BLOCKED"), ("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &dir,
+            "audit.md",
+            &[("verdict", "BLOCKED"), ("gate", "APPROVED")],
+        )
+        .unwrap();
         write_blackboard_file(&dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
         crate::harness::backlog::save_backlog(
             &dir,
@@ -367,7 +382,12 @@ pub fn parse_plan_tasks(plan_body: &str) -> Vec<PlanTask> {
         // Titre : tout ce qui suit l'id sur la ligne.
         let title = caps
             .get(0)
-            .map(|m| line[m.end()..].trim_start_matches(['*', ' ', ':']).trim().to_string())
+            .map(|m| {
+                line[m.end()..]
+                    .trim_start_matches(['*', ' ', ':'])
+                    .trim()
+                    .to_string()
+            })
             .unwrap_or_default();
         tasks.push(PlanTask { id, title, done });
     }
@@ -477,7 +497,11 @@ pub fn project_state(file: &str) -> Result<Vec<(String, String)>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BlockedCounter, Escalation, Path, Phase, all_tasks_done, check_auto_transitions,
+        escalation_action, next_pending_task, parse_plan_tasks, start_phase_pilot,
+        update_state_typed,
+    };
     use crate::harness::state::write_blackboard_file;
     use std::env;
     use std::fs;
@@ -495,8 +519,20 @@ mod tests {
     }
 
     fn init_bb(dir: &Path) {
-        write_blackboard_file(&dir, "specs.yaml", "status: DRAFT\nbase_branch: main", "objectives: []\n").unwrap();
-        write_blackboard_file(dir, "audit.md", "verdict: PENDING\ngate: PENDING", "# Audit\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            "status: DRAFT\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
+        write_blackboard_file(
+            dir,
+            "audit.md",
+            "verdict: PENDING\ngate: PENDING",
+            "# Audit\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "backlog.yaml", "status: DRAFT", "tasks: []\n").unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
         // C11 : pas de fichiers Phase 4 (fix.md) à l'init.
@@ -529,7 +565,13 @@ mod tests {
         // Correction C1 : check_auto_transitions fonctionne sur un blackboard
         // frais (seul specs.md existe).
         let dir = temp_dir("c1");
-        write_blackboard_file(&dir, "specs.yaml", "status: DRAFT\nbase_branch: main", "objectives: []\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "specs.yaml",
+            "status: DRAFT\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase1Spec]);
         let _ = fs::remove_dir_all(&dir);
@@ -569,7 +611,12 @@ mod tests {
         let dir = temp_dir("t35e");
         init_bb(&dir);
         update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
-        update_state_typed(&dir, "audit.md", &[("verdict", "BLOCKED"), ("gate", "PENDING")]).unwrap();
+        update_state_typed(
+            &dir,
+            "audit.md",
+            &[("verdict", "BLOCKED"), ("gate", "PENDING")],
+        )
+        .unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase2Audit]);
         let _ = fs::remove_dir_all(&dir);
@@ -582,7 +629,12 @@ mod tests {
         let dir = temp_dir("t35f");
         init_bb(&dir);
         update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
-        update_state_typed(&dir, "audit.md", &[("verdict", "BLOCKED"), ("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &dir,
+            "audit.md",
+            &[("verdict", "BLOCKED"), ("gate", "APPROVED")],
+        )
+        .unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
         // Comportement inchangé : gate APPROVED + plan DRAFT -> Phase 3.
         assert_eq!(phases, vec![Phase::Phase3Plan]);
@@ -704,7 +756,13 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
-        write_blackboard_file(&dir, "review.md", "verdict: CHANGES_REQUESTED", "# Review\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "review.md",
+            "verdict: CHANGES_REQUESTED",
+            "# Review\n",
+        )
+        .unwrap();
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase1Spec]);
         let _ = fs::remove_dir_all(&dir);

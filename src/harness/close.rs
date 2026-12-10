@@ -6,6 +6,7 @@
 //!   - `APPROVED` : merge & clôture / reprendre `:specs` / abandonner ;
 //!   - `CHANGES_REQUESTED` : reprendre `:specs` (décision Q9) / forcer le merge /
 //!     abandonner.
+//!
 //!   Le merge `penpen` -> `base_branch` produit un commit de merge ; en cas de
 //!   conflit, abort propre + message explicite, jamais de résolution
 //!   automatique (décision Q10).
@@ -14,12 +15,12 @@
 //!
 //! Aucune fonction de ce module ne fait d'appel LLM.
 
-use crate::harness::{timestamp, PENPEN_BRANCH};
 use crate::harness::state::{
-    read_state_file, simple_state, update_state_typed, Verdict, BLACKBOARD_FILES,
+    BLACKBOARD_FILES, Verdict, read_state_file, simple_state, update_state_typed,
 };
+use crate::harness::{PENPEN_BRANCH, timestamp};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use std::fs::create_dir_all;
 use std::path::{Path, PathBuf};
 
@@ -92,7 +93,11 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
         CloseAction::BackToSpecs => {
             // Q9 : CHANGES_REQUESTED -> retour à :specs (Phase 1), review.md conservé.
             update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
-            update_state_typed(dir, "audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+            update_state_typed(
+                dir,
+                "audit.md",
+                &[("verdict", "PENDING"), ("gate", "PENDING")],
+            )?;
             update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
             Ok(CloseOutcome::BackToPhase1)
         }
@@ -114,7 +119,14 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
 /// résolution automatique.
 pub fn merge_penpen_into_base(base_branch: &str) -> Result<()> {
     git(&["checkout", base_branch])?;
-    let (ok, _, stderr) = git(&["merge", "--no-ff", PENPEN_BRANCH, "-m", &format!("Merge branch '{PENPEN_BRANCH}' into {base_branch}")]).map_err(|e| e.context("merge"))?;
+    let (ok, _, stderr) = git(&[
+        "merge",
+        "--no-ff",
+        PENPEN_BRANCH,
+        "-m",
+        &format!("Merge branch '{PENPEN_BRANCH}' into {base_branch}"),
+    ])
+    .map_err(|e| e.context("merge"))?;
     if !ok {
         // Abort propre + message explicite (Q10).
         let _ = git(&["merge", "--abort"]);
@@ -131,7 +143,10 @@ pub fn delete_penpen_branch(base_branch: &str) -> Result<()> {
     git(&["checkout", base_branch])?;
     let (ok, _, stderr) = git(&["branch", "-D", PENPEN_BRANCH])?;
     if !ok {
-        bail!("Échec de la suppression de la branche `{PENPEN_BRANCH}` : {}", stderr.trim());
+        bail!(
+            "Échec de la suppression de la branche `{PENPEN_BRANCH}` : {}",
+            stderr.trim()
+        );
     }
     Ok(())
 }
@@ -146,7 +161,10 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
     let dest = dir.join("archive").join(ts);
     create_dir_all(&dest).with_context(|| format!("Unable to create `{}`", dest.display()))?;
     if !dir.join("specs.yaml").exists() {
-        bail!("Fichier blackboard `specs.yaml` manquant dans `{}` : archivage impossible", dir.display());
+        bail!(
+            "Fichier blackboard `specs.yaml` manquant dans `{}` : archivage impossible",
+            dir.display()
+        );
     }
     for name in BLACKBOARD_FILES {
         let src = dir.join(name);
@@ -158,8 +176,11 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
     // C57b : backlog.yaml est archivé avec le blackboard.
     let backlog_src = dir.join(crate::harness::backlog::BACKLOG_FILE);
     if backlog_src.exists() {
-        std::fs::rename(&backlog_src, dest.join(crate::harness::backlog::BACKLOG_FILE))
-            .with_context(|| "Unable to move `backlog.yaml` to archive".to_string())?;
+        std::fs::rename(
+            &backlog_src,
+            dest.join(crate::harness::backlog::BACKLOG_FILE),
+        )
+        .with_context(|| "Unable to move `backlog.yaml` to archive".to_string())?;
     }
     // state.yaml est archivé avec le blackboard.
     let state_src = crate::harness::state::state_path(dir);
@@ -170,8 +191,11 @@ pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
     // C58 : activity.csv est archivé avec le blackboard.
     let activity_src = dir.join(crate::harness::activity::ACTIVITY_FILE);
     if activity_src.exists() {
-        std::fs::rename(&activity_src, dest.join(crate::harness::activity::ACTIVITY_FILE))
-            .with_context(|| "Unable to move `activity.csv` to archive".to_string())?;
+        std::fs::rename(
+            &activity_src,
+            dest.join(crate::harness::activity::ACTIVITY_FILE),
+        )
+        .with_context(|| "Unable to move `activity.csv` to archive".to_string())?;
     }
     Ok(dest)
 }
@@ -186,7 +210,9 @@ pub fn blackboard_root_is_empty(dir: &Path) -> bool {
 
 /// Verdict courant de `review` dans `state.yaml` (dossier `dir`).
 pub fn current_review_verdict(dir: &Path) -> Result<Verdict> {
-    Ok(simple_state(dir, "review.md")?.verdict.unwrap_or(Verdict::Pending))
+    Ok(simple_state(dir, "review.md")?
+        .verdict
+        .unwrap_or(Verdict::Pending))
 }
 
 // --- Helpers git locaux (évite d'exposer `git` privé de harness.rs) ---
@@ -198,7 +224,11 @@ fn git(args: &[&str]) -> Result<(bool, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CloseAction, CloseOutcome, PENPEN_BRANCH, Path, Verdict, apply_close_action,
+        archive_blackboard, blackboard_root_is_empty, current_review_verdict,
+        merge_penpen_into_base, read_state_file, update_state_typed, verdict_options,
+    };
     use crate::harness::state::write_blackboard_file;
     use std::env;
     use std::fs;
@@ -217,7 +247,13 @@ mod tests {
     }
 
     fn init_bb(dir: &Path, base_branch: &str) {
-        write_blackboard_file(dir, "specs.yaml", &format!("status: LOCKED\nbase_branch: {base_branch}"), "objectives: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            &format!("status: LOCKED\nbase_branch: {base_branch}"),
+            "objectives: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
@@ -233,7 +269,7 @@ mod tests {
         (
             out.status.success(),
             String::from_utf8_lossy(&out.stdout).trim().to_string()
-                + &String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                + String::from_utf8_lossy(&out.stderr).trim(),
         )
     }
 
@@ -298,7 +334,10 @@ mod tests {
         let backlog = read_state_file(&dir, "backlog.yaml").unwrap();
         let review = read_state_file(&dir, "review.md").unwrap();
         assert!(specs.contains(&("status".to_string(), "DRAFT".to_string())));
-        assert!(audit.contains(&("verdict".to_string(), "PENDING".to_string())) && audit.contains(&("gate".to_string(), "PENDING".to_string())));
+        assert!(
+            audit.contains(&("verdict".to_string(), "PENDING".to_string()))
+                && audit.contains(&("gate".to_string(), "PENDING".to_string()))
+        );
         assert!(backlog.contains(&("status".to_string(), "DRAFT".to_string())));
         // review conservé et lisible dans state.yaml.
         assert!(review.contains(&("verdict".to_string(), "CHANGES_REQUESTED".to_string())));
@@ -359,7 +398,10 @@ mod tests {
             }
             other => panic!("attendu AbandonedAndArchived, reçu {other:?}"),
         }
-        let (ok, _) = git_in(&repo, &["show-ref", "--verify", "--quiet", "refs/heads/penpen"]);
+        let (ok, _) = git_in(
+            &repo,
+            &["show-ref", "--verify", "--quiet", "refs/heads/penpen"],
+        );
         assert!(!ok, "la branche penpen doit être supprimée");
         assert!(blackboard_root_is_empty(&bb));
         let _ = fs::remove_dir_all(&repo);
@@ -378,8 +420,14 @@ mod tests {
         assert_eq!(dest, dir.join("archive").join("2024-01-01T00-00-00"));
         assert!(dest.join("specs.yaml").exists());
         assert!(dest.join("audit.md").exists());
-        assert!(dest.join("state.yaml").exists(), "state.yaml archivé avec le blackboard");
-        assert!(!dest.join("backlog.yaml").exists(), "backlog.yaml absent -> non archivé");
+        assert!(
+            dest.join("state.yaml").exists(),
+            "state.yaml archivé avec le blackboard"
+        );
+        assert!(
+            !dest.join("backlog.yaml").exists(),
+            "backlog.yaml absent -> non archivé"
+        );
         assert!(blackboard_root_is_empty(&dir));
         let _ = fs::remove_dir_all(&dir);
     }

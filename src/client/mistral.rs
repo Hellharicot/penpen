@@ -1,5 +1,7 @@
-use super::openai::*;
-use super::*;
+use log::debug;
+use super::openai::{openai_build_embeddings_body, openai_embeddings};
+use super::macros::{config_get_fn, impl_client_trait};
+use super::{ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, ExtraConfig, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MistralClient, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, noop_prepare_rerank, noop_rerank, sse_stream};
 
 use crate::utils::strip_think_tag;
 
@@ -259,8 +261,8 @@ pub fn mistral_build_chat_completions_body(data: ChatCompletionsData, model: &Mo
             }
         }
     }
-    if let Some(functions) = functions {
-        if !functions.is_empty() {
+    if let Some(functions) = functions
+        && !functions.is_empty() {
             let tools: Vec<Value> = functions
                 .iter()
                 .map(|v| {
@@ -272,7 +274,6 @@ pub fn mistral_build_chat_completions_body(data: ChatCompletionsData, model: &Mo
                 .collect();
             body["tools"] = tools.into();
         }
-    }
     if stream {
         body["stream"] = true.into();
         body["stream_options"] = json!({
@@ -538,7 +539,8 @@ impl StreamState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::client::{ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall};
+    use super::{StreamState, json, mistral_build_chat_completions_body, mistral_extract_chat_completion};
     use crate::function::{FunctionDeclaration, ToolResult};
     use crate::utils::create_abort_signal;
     use pretty_assertions::assert_eq;

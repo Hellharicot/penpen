@@ -16,11 +16,11 @@
 //! du pilote (ou dans la file d'attente).
 
 use crate::config::GlobalConfig;
-use crate::harness::state::{current_phase, Phase};
 use crate::harness::phases::BlockedCounter;
+use crate::harness::state::{Phase, current_phase};
 use crate::utils::AbortSignal;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use std::sync::{LazyLock, Mutex};
 
 /// File d'attente globale des messages saisis pendant une exécution en cours
@@ -211,15 +211,14 @@ pub fn purge_ram(config: &GlobalConfig) -> Result<()> {
     // courante (fichier `<phase>.yaml`), pour qu'un retour ultérieur sur la
     // phase démarre une session neuve (on perd la mémoire au changement de
     // phase). Phase inconnue (fin de pipeline) : rien à supprimer.
-    if let Ok(dir) = crate::harness::project_harness_dir() {
-        if let Ok(phase) = current_phase(&dir) {
-            if let Some(name) = crate::harness::pilot_session::phase_session_name(phase) {
-                let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
-                // Étape 9 : on détruit aussi les sessions persistantes des
-                // sous-agents de la phase (sous-répertoire `<phase>/`).
-                let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
-            }
-        }
+    if let Ok(dir) = crate::harness::project_harness_dir()
+        && let Ok(phase) = current_phase(&dir)
+        && let Some(name) = crate::harness::pilot_session::phase_session_name(phase)
+    {
+        let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
+        // Étape 9 : on détruit aussi les sessions persistantes des
+        // sous-agents de la phase (sous-répertoire `<phase>/`).
+        let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
     }
     config.write().pilot_session = None;
     config.write().subagent_sessions.clear();
@@ -234,7 +233,11 @@ pub fn purge_ram(config: &GlobalConfig) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Phase, blocked_count, caller_pilot, drain_pending_messages, enqueue_pending_message,
+        format_pending_for_pilot, is_aborted, pending_count, purge_ram, record_blocked,
+        route_target_pilot, set_caller_pilot, trigger_global_abort,
+    };
 
     #[test]
     fn route_target_pilot_maps_each_phase() {
@@ -308,8 +311,14 @@ mod tests {
         crate::harness::pilot_session::save_pilot_session(&dir, "specs", &session).unwrap();
         assert!(dir.join("pilot_sessions").join("specs.yaml").exists());
         // Étape 9 : sous-répertoire des sessions de sous-agents de la phase.
-        crate::harness::pilot_session::save_subagent_session(&dir, "specs", "explorer", &session).unwrap();
-        assert!(dir.join("pilot_sessions").join("specs").join("explorer.yaml").exists());
+        crate::harness::pilot_session::save_subagent_session(&dir, "specs", "explorer", &session)
+            .unwrap();
+        assert!(
+            dir.join("pilot_sessions")
+                .join("specs")
+                .join("explorer.yaml")
+                .exists()
+        );
 
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
         unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
@@ -333,7 +342,10 @@ mod tests {
         }
 
         assert!(!dir.join("pilot_sessions").join("specs.yaml").exists());
-        assert!(!dir.join("pilot_sessions").join("specs").exists(), "sous-répertoire <phase>/ des sous-agents supprimé (étape 9)");
+        assert!(
+            !dir.join("pilot_sessions").join("specs").exists(),
+            "sous-répertoire <phase>/ des sous-agents supprimé (étape 9)"
+        );
         assert!(config.read().pilot_session.is_none());
         assert!(config.read().subagent_sessions.is_empty());
         let _ = std::fs::remove_dir_all(&root);

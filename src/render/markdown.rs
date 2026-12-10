@@ -1,6 +1,6 @@
 use crate::utils::{decode_bin, thinking_text};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use crossterm::style::{Color, Stylize};
 use crossterm::terminal;
 use std::collections::HashMap;
@@ -163,10 +163,10 @@ impl MarkdownRender {
                     line_type = LineType::CodeEnd;
                     code_syntax = None;
                 } else {
-                    if code_syntax.is_none() {
-                        if let Some(syntax) = self.syntax_set.find_syntax_by_first_line(line) {
-                            code_syntax = Some(syntax.clone());
-                        }
+                    if code_syntax.is_none()
+                        && let Some(syntax) = self.syntax_set.find_syntax_by_first_line(line)
+                    {
+                        code_syntax = Some(syntax.clone());
                     }
                     line_type = LineType::CodeInner;
                 }
@@ -294,12 +294,22 @@ fn as_terminal_escaped(ranges: &[(Style, &str)], truecolor: bool) -> String {
 /// Convert an RGB color to the nearest xterm 256-color palette index.
 fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
     fn to_6(v: u8) -> u8 {
-        if v < 48 { 0 } else if v < 115 { 1 } else { (v - 35) / 40 }
+        if v < 48 {
+            0
+        } else if v < 115 {
+            1
+        } else {
+            (v - 35) / 40
+        }
     }
     let cube = 16 + 36 * to_6(r) + 6 * to_6(g) + to_6(b);
     // grayscale ramp
     let gray_avg = (r as u16 + g as u16 + b as u16) / 3;
-    let gray = if gray_avg > 238 { 23 } else { ((gray_avg - 8) / 10) as u8 };
+    let gray = if gray_avg > 238 {
+        23
+    } else {
+        ((gray_avg - 8) / 10) as u8
+    };
     let gray_idx = 232 + gray;
     let dr = (r as i16 - [0, 95, 135, 175, 215, 255][to_6(r) as usize] as i16).abs();
     let dg = (g as i16 - [0, 95, 135, 175, 215, 255][to_6(g) as usize] as i16).abs();
@@ -307,7 +317,11 @@ fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
     let gray_dist = (r as i16 - gray_avg as i16).abs()
         + (g as i16 - gray_avg as i16).abs()
         + (b as i16 - gray_avg as i16).abs();
-    if gray_dist < dr + dg + db { gray_idx } else { cube }
+    if gray_dist < dr + dg + db {
+        gray_idx
+    } else {
+        cube
+    }
 }
 
 fn convert_color(c: SyntectColor, truecolor: bool) -> Color {
@@ -360,9 +374,9 @@ fn detect_code_block(line: &str) -> Option<String> {
 fn detect_think_tag(line: &str) -> Option<bool> {
     let line = line.trim_start();
     if line.starts_with("<think>") {
-        return Some(true);
+        Some(true)
     } else if line.contains("</think>") {
-        return Some(false);
+        Some(false)
     } else {
         None
     }
@@ -382,7 +396,12 @@ fn get_code_color(theme: &Theme, truecolor: bool) -> Color {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
+    use super::detect_code_block;
+
+    use crate::render::MarkdownRender;
+
+    use crate::render::RenderOptions;
 
     const TEXT: &str = r#"
 To unzip a file in Rust, you can use the `zip` crate. Here's an example code that shows how to unzip a file:

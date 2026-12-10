@@ -1,18 +1,26 @@
 mod access_token;
 mod common;
-mod message;
-#[macro_use]
 mod macros;
+mod message;
 mod model;
 mod stream;
 
+pub use self::common::{
+    ALL_PROVIDER_MODELS, ApiPatch, ChatCompletionsData, ChatCompletionsOutput, Client,
+    EmbeddingsData, EmbeddingsOutput, ExtraConfig, PromptAction, RequestData, RequestPatch,
+    RerankData, RerankOutput, call_chat_completions, call_chat_completions_streaming, catch_error,
+    chat_completions_with_data, create_config, create_openai_compatible_client_config,
+    json_str_from_map, noop_embeddings, noop_prepare_embeddings, noop_prepare_rerank, noop_rerank,
+};
+pub use self::message::{
+    ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
+    extract_system_message, patch_messages,
+};
+pub use self::model::{Model, ModelData, ModelType, ProviderModels};
+pub use self::stream::{SseEvent, SseHandler, SseMmessage, json_stream, sse_stream};
 pub use crate::function::ToolCall;
-pub use common::*;
-pub use message::*;
-pub use model::*;
-pub use stream::*;
 
-register_client!(
+macros::register_client!(
     (openai, "openai", OpenAIConfig, OpenAIClient),
     (
         openai_compatible,

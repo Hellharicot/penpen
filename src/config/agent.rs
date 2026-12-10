@@ -1,13 +1,20 @@
-use super::*;
 use super::AGENT_CARD_FILE_NAME;
+use super::{
+    Arc, Config, Confirm, GlobalConfig, HashMap, IndexMap, MESSAGES_FILE_NAME, ModelType, Rag,
+    Role, RoleLike, anyhow, bail, env, json, read_env_bool, read_env_value,
+};
+use crate::utils::{
+    AbortSignal, IS_STDOUT_TERMINAL, interpolate_variables, is_url, normalize_env_name,
+    safe_join_path,
+};
 
 use crate::{
     client::Model,
-    function::{run_llm_function, Functions},
+    function::{Functions, run_llm_function},
 };
 
 use anyhow::{Context, Result};
-use inquire::{validator::Validation, Text};
+use inquire::{Text, validator::Validation};
 use std::{fs::read_to_string, path::Path};
 
 use serde::{Deserialize, Serialize};
@@ -73,12 +80,11 @@ impl Agent {
             agent_config.agent_prelude = config.read().agent_prelude.clone();
         }
         let definition = AgentDefinition::load(&definition_file_path)?;
-        if agent_config.use_tools.is_none()
-            || (!config_path.exists() && definition.use_tools.is_some())
+        if (agent_config.use_tools.is_none()
+            || (!config_path.exists() && definition.use_tools.is_some()))
+            && let Some(use_tools) = &definition.use_tools
         {
-            if let Some(use_tools) = &definition.use_tools {
-                agent_config.use_tools = Some(use_tools.clone());
-            }
+            agent_config.use_tools = Some(use_tools.clone());
         }
         agent_config.load_envs(&definition.name);
 
@@ -216,10 +222,7 @@ impl Agent {
         let mut definition = self.definition.clone();
         definition.instructions = self.interpolated_instructions();
         value["definition"] = json!(definition);
-        value["agent_dir"] = Config::agent_dir(&self.name)
-            .display()
-            .to_string()
-            .into();
+        value["agent_dir"] = Config::agent_dir(&self.name).display().to_string().into();
         value["tools_dir"] = Config::agent_tools_dir(&self.name)
             .display()
             .to_string()
@@ -452,10 +455,10 @@ impl AgentConfig {
         if let Some(v) = read_env_value::<f64>(&with_prefix("top_p")) {
             self.top_p = v;
         }
-        if let Ok(v) = env::var(with_prefix("reasoning")) {
-            if let Ok(v) = serde_json::from_str(&v) {
-                self.reasoning = Some(v);
-            }
+        if let Ok(v) = env::var(with_prefix("reasoning"))
+            && let Ok(v) = serde_json::from_str(&v)
+        {
+            self.reasoning = Some(v);
         }
         if let Some(v) = read_env_value::<String>(&with_prefix("use_tools")) {
             self.use_tools = v;
@@ -469,10 +472,10 @@ impl AgentConfig {
         if let Some(v) = read_env_value::<String>(&with_prefix("instructions")) {
             self.instructions = v;
         }
-        if let Ok(v) = env::var(with_prefix("variables")) {
-            if let Ok(v) = serde_json::from_str(&v) {
-                self.variables = v;
-            }
+        if let Ok(v) = env::var(with_prefix("variables"))
+            && let Ok(v) = serde_json::from_str(&v)
+        {
+            self.variables = v;
         }
     }
 }
@@ -535,7 +538,6 @@ impl AgentDefinition {
 {description}{starters}"#
         )
     }
-
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -587,12 +589,13 @@ fn list_agents_from(agents_dir: &Path) -> Vec<String> {
     if let Ok(entries) = std::fs::read_dir(agents_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_dir() && path.join(AGENT_CARD_FILE_NAME).is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    // Les noms `%...%` sont réservés au harnais : non listables (étape 12).
-                    if !is_reserved_agent_name(name) {
-                        agents.insert(name.to_string());
-                    }
+            if path.is_dir()
+                && path.join(AGENT_CARD_FILE_NAME).is_file()
+                && let Some(name) = path.file_name().and_then(|n| n.to_str())
+            {
+                // Les noms `%...%` sont réservés au harnais : non listables (étape 12).
+                if !is_reserved_agent_name(name) {
+                    agents.insert(name.to_string());
                 }
             }
         }
@@ -667,6 +670,7 @@ pub fn resolve_harness_agent(name: &str) -> Option<(HarnessAgentSource, String, 
 /// `agents_dir()/<name>/config.yaml` (via `Config::agent_config_file`), avec
 /// application des variables d'environnement `%ROLE%_MODEL` etc.
 /// Retourne `None` si le nom n'est pas réservé ou si le fichier n'existe pas.
+#[cfg(test)]
 pub fn resolve_harness_agent_config(name: &str) -> Option<AgentConfig> {
     harness_role(name)?;
     let path = Config::agent_config_file(name);
@@ -701,7 +705,12 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
 
 #[cfg(test)]
 mod harness_resolution_tests {
-    use super::*;
+    use super::{
+        AGENT_CARD_FILE_NAME, AgentConfig, HarnessAgentSource, apply_agent_reasoning, harness_role,
+        is_reserved_agent_name, list_agents_from, resolve_default_agent_model,
+        resolve_harness_agent_config, resolve_harness_agent_with,
+    };
+    use crate::config::{Config, MESSAGES_FILE_NAME, Model, WorkingMode, normalize_env_name};
     use crate::harness::assets::HARNESS_ROLES;
 
     #[test]
@@ -722,20 +731,49 @@ mod harness_resolution_tests {
         let config_file = Config::agent_config_file("%specifier%");
         let expected = tmp.join("agents").join("%specifier%").join("config.yaml");
 
-        eprintln!("[diag] Config::config_dir()               = {}", config_dir.display());
-        eprintln!("[diag] Config::agents_dir()               = {}", agents_dir.display());
-        eprintln!("[diag] Config::agent_dir(\"%specifier%\")    = {}", agent_dir_resolved.display());
-        eprintln!("[diag] Config::agent_config_file(\"%specifier%\") = {}", config_file.display());
-        eprintln!("[diag] expected                            = {}", expected.display());
-        eprintln!("[diag] path == expected ?                  = {}", config_file == expected);
-        eprintln!("[diag] path.is_file()                      = {}", config_file.is_file());
+        eprintln!(
+            "[diag] Config::config_dir()               = {}",
+            config_dir.display()
+        );
+        eprintln!(
+            "[diag] Config::agents_dir()               = {}",
+            agents_dir.display()
+        );
+        eprintln!(
+            "[diag] Config::agent_dir(\"%specifier%\")    = {}",
+            agent_dir_resolved.display()
+        );
+        eprintln!(
+            "[diag] Config::agent_config_file(\"%specifier%\") = {}",
+            config_file.display()
+        );
+        eprintln!(
+            "[diag] expected                            = {}",
+            expected.display()
+        );
+        eprintln!(
+            "[diag] path == expected ?                  = {}",
+            config_file == expected
+        );
+        eprintln!(
+            "[diag] path.is_file()                      = {}",
+            config_file.is_file()
+        );
 
         let resolved = resolve_harness_agent_config("%specifier%");
-        eprintln!("[diag] resolve_harness_agent_config(\"%specifier%\").model_id = {:?}",
-            resolved.as_ref().and_then(|c| c.model_id.clone()));
+        eprintln!(
+            "[diag] resolve_harness_agent_config(\"%specifier%\").model_id = {:?}",
+            resolved.as_ref().and_then(|c| c.model_id.clone())
+        );
 
-        assert_eq!(config_file, expected, "resolved path must match <tmp>/agents/%specifier%/config.yaml");
-        assert_eq!(resolved.and_then(|c| c.model_id).as_deref(), Some("test:model-x"));
+        assert_eq!(
+            config_file, expected,
+            "resolved path must match <tmp>/agents/%specifier%/config.yaml"
+        );
+        assert_eq!(
+            resolved.and_then(|c| c.model_id).as_deref(),
+            Some("test:model-x")
+        );
 
         unsafe { std::env::remove_var(&env_name) };
         std::fs::remove_dir_all(&tmp).ok();
@@ -835,7 +873,8 @@ mod harness_resolution_tests {
         // Nom non réservé -> None, même si un fichier existait.
         assert!(resolve_harness_agent_config("plain-agent").is_none());
         // Nom réservé sans config.yaml -> None (répertoire temporaire vide).
-        let dir = std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("%dev%")).unwrap();
         unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
         assert!(resolve_harness_agent_config("%dev%").is_none());
@@ -845,7 +884,8 @@ mod harness_resolution_tests {
 
     #[test]
     fn harness_agent_config_present_loads_model() {
-        let dir = std::env::temp_dir().join(format!("penpen-test-cfg-present-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("penpen-test-cfg-present-{}", std::process::id()));
         let agent_dir = dir.join("%dev%");
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("config.yaml"), "model: openai:gpt-4o-mini\n").unwrap();

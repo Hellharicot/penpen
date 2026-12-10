@@ -1,4 +1,4 @@
-use super::{ReplCommand, REPL_COMMANDS};
+use super::{REPL_COMMANDS, ReplCommand};
 
 use crate::{config::GlobalConfig, utils::fuzzy_filter};
 
@@ -164,7 +164,7 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{GlobalConfig, REPL_COMMANDS, ReplCompleter};
     use crate::config::{Config, StateFlags, WorkingMode};
     use reedline::Completer;
     use std::sync::Arc;

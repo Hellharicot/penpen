@@ -1,11 +1,20 @@
-use crate::{client::*, config::*, function::*, rag::*, utils::*};
+use crate::client::{
+    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, Message, MessageContent,
+    MessageContentToolCalls, MessageRole, Model, ModelType, RerankData, SseEvent, SseHandler,
+    ToolCall, init_client, list_all_models, patch_messages,
+};
+use crate::config::{Config, GlobalConfig, Role};
+use crate::function::{FunctionDeclaration, Functions, ToolResult};
+use crate::rag::Rag;
+use crate::utils::{create_abort_signal, new_uuid_v4};
+use log::{debug, error, info};
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{Result, anyhow, bail};
 use bytes::Bytes;
 
 use futures_util::StreamExt;
 use http::{Method, Response, StatusCode};
-use http_body_util::{combinators::BoxBody, BodyExt, Full, StreamBody};
+use http_body_util::{BodyExt, Full, StreamBody, combinators::BoxBody};
 use hyper::{
     body::{Frame, Incoming},
     service::service_fn,
@@ -13,19 +22,19 @@ use hyper::{
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use parking_lot::RwLock;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     convert::Infallible,
     net::IpAddr,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 use tokio::{
     net::TcpListener,
     sync::{
-        mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
         oneshot,
     },
 };
@@ -882,7 +891,7 @@ fn parse_messages(message: Vec<Value>) -> Result<Vec<Message>> {
                     if tool_calls.len() == tool_values.len() {
                         let mut list = vec![];
                         for ((id, name, arguments), (value, tool_call_id)) in
-                            tool_calls.into_iter().zip(tool_values.into_iter())
+                            tool_calls.into_iter().zip(tool_values)
                         {
                             if id != tool_call_id {
                                 return Err(err());

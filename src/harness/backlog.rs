@@ -12,7 +12,7 @@
 
 use crate::harness::state::record_checksum;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
@@ -47,7 +47,9 @@ impl BacklogStatus {
             "pending" => Ok(BacklogStatus::Pending),
             "done" => Ok(BacklogStatus::Done),
             "blocked" => Ok(BacklogStatus::Blocked),
-            other => bail!("Invalid backlog task status `{other}` (expected pending | done | blocked)"),
+            other => {
+                bail!("Invalid backlog task status `{other}` (expected pending | done | blocked)")
+            }
         }
     }
 }
@@ -93,7 +95,8 @@ pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
     let backlog: Backlog = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(backlog.tasks)
@@ -105,7 +108,8 @@ pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
     let backlog: Backlog = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(backlog.tasks)
@@ -115,7 +119,9 @@ pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
 /// `state.yaml`.
 pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let backlog = Backlog { tasks: tasks.to_vec() };
+    let backlog = Backlog {
+        tasks: tasks.to_vec(),
+    };
     let text = serde_yaml_ng::to_string(&backlog).context("Unable to serialize `backlog.yaml`")?;
     let path = backlog_path(dir);
     write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
@@ -148,9 +154,11 @@ pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
         .iter()
         .find(|t| {
             t.status == BacklogStatus::Pending
-                && t.depends_on
-                    .iter()
-                    .all(|dep| tasks.iter().any(|o| o.id == *dep && o.status == BacklogStatus::Done))
+                && t.depends_on.iter().all(|dep| {
+                    tasks
+                        .iter()
+                        .any(|o| o.id == *dep && o.status == BacklogStatus::Done)
+                })
         })
         .cloned())
 }
@@ -212,8 +220,7 @@ pub fn update_task(
     };
     if let Some(s) = status {
         let status = BacklogStatus::parse(s)?;
-        task.history
-            .push(format!("status -> {}", status.as_str()));
+        task.history.push(format!("status -> {}", status.as_str()));
         task.status = status;
     }
     if let Some(d) = depends_on {
@@ -228,10 +235,10 @@ pub fn update_task(
     if let Some(c) = covers {
         task.covers = c.to_vec();
     }
-    if let Some(n) = notes {
-        if !n.trim().is_empty() {
-            task.notes = n.to_string();
-        }
+    if let Some(n) = notes
+        && !n.trim().is_empty()
+    {
+        task.notes = n.to_string();
     }
     save_backlog(dir, &tasks)
 }
@@ -247,8 +254,13 @@ pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
     if task.status == BacklogStatus::Done {
         bail!("Tâche `{task_id}` verrouillée : statut `done`, suppression interdite");
     }
-    if tasks.iter().any(|t| t.id != task_id && t.depends_on.iter().any(|d| d == task_id)) {
-        bail!("Tâche `{task_id}` référencée dans les `depends_on` d'une autre tâche, suppression interdite");
+    if tasks
+        .iter()
+        .any(|t| t.id != task_id && t.depends_on.iter().any(|d| d == task_id))
+    {
+        bail!(
+            "Tâche `{task_id}` référencée dans les `depends_on` d'une autre tâche, suppression interdite"
+        );
     }
     tasks.retain(|t| t.id != task_id);
     save_backlog(dir, &tasks)
@@ -279,7 +291,11 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
     let unresolved: Vec<&str> = task
         .depends_on
         .iter()
-        .filter(|dep| !tasks.iter().any(|o| o.id == **dep && o.status == BacklogStatus::Done))
+        .filter(|dep| {
+            !tasks
+                .iter()
+                .any(|o| o.id == **dep && o.status == BacklogStatus::Done)
+        })
         .map(|s| s.as_str())
         .collect();
     if !unresolved.is_empty() {
@@ -296,13 +312,22 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
 pub fn build_task_context(task: &BacklogTask) -> String {
     let mut ctx = format!("## Tâche {}\n\n**Titre** : {}\n", task.id, task.title);
     if !task.description.trim().is_empty() {
-        ctx.push_str(&format!("\n**Description** :\n{}\n", task.description.trim()));
+        ctx.push_str(&format!(
+            "\n**Description** :\n{}\n",
+            task.description.trim()
+        ));
     }
     if !task.oracle.trim().is_empty() {
-        ctx.push_str(&format!("\n**Oracle (critère de réussite)** :\n{}\n", task.oracle.trim()));
+        ctx.push_str(&format!(
+            "\n**Oracle (critère de réussite)** :\n{}\n",
+            task.oracle.trim()
+        ));
     }
     if !task.depends_on.is_empty() {
-        ctx.push_str(&format!("\n**Dépendances** : {}\n", task.depends_on.join(", ")));
+        ctx.push_str(&format!(
+            "\n**Dépendances** : {}\n",
+            task.depends_on.join(", ")
+        ));
     }
     if !task.notes.trim().is_empty() {
         ctx.push_str(&format!("\n**Notes** :\n{}\n", task.notes.trim()));
@@ -328,13 +353,20 @@ pub fn mark_task_done(dir: &Path, task_id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BacklogStatus, BacklogTask, all_tasks_done, build_task_context, load_backlog,
+        mark_task_done, next_pending_task, save_backlog, validate_dispatch_task,
+    };
     use std::env;
     use std::fs;
     use std::path::PathBuf;
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        let d = env::temp_dir().join(format!("penpen-backlog-{tag}-{}-{}", std::process::id(), crate::harness::timestamp()));
+        let d = env::temp_dir().join(format!(
+            "penpen-backlog-{tag}-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -401,7 +433,10 @@ mod tests {
         assert_eq!(task.id, "T-2");
         // Contexte construit depuis backlog.yaml.
         let ctx = build_task_context(&task);
-        assert!(ctx.contains("T-2") && ctx.contains("tâche deux"), "ctx: {ctx}");
+        assert!(
+            ctx.contains("T-2") && ctx.contains("tâche deux"),
+            "ctx: {ctx}"
+        );
         let ctx1 = build_task_context(&validate_dispatch_task(&dir, "T-2").unwrap());
         assert!(!ctx1.contains("Oracle"), "pas d'oracle vide: {ctx1}");
         let _ = fs::remove_dir_all(&dir);
@@ -500,7 +535,11 @@ mod tests {
         mark_task_done(&dir, "T-1").unwrap();
         assert_eq!(load_backlog(&dir).unwrap()[0].status, BacklogStatus::Done);
         // Checksum à jour -> pas de tampering détecté.
-        assert!(crate::harness::state::verify_blackboard_integrity(&dir).unwrap().is_empty());
+        assert!(
+            crate::harness::state::verify_blackboard_integrity(&dir)
+                .unwrap()
+                .is_empty()
+        );
         assert!(mark_task_done(&dir, "T-9").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -546,7 +585,7 @@ mod tests {
             history: vec!["2024-01-01: créé".into()],
             review: Some("OK".into()),
         };
-        save_backlog(&dir, &[task.clone()]).unwrap();
+        save_backlog(&dir, std::slice::from_ref(&task)).unwrap();
         assert_eq!(load_backlog(&dir).unwrap(), vec![task]);
         let _ = fs::remove_dir_all(&dir);
     }

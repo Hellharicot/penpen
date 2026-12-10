@@ -1,4 +1,4 @@
-use base64::{engine::general_purpose::STANDARD, Engine};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 
@@ -36,7 +36,7 @@ fn percent_encode(s: &str) -> String {
 
 pub fn encode_uri(uri: &str) -> String {
     uri.split('/')
-        .map(|v| percent_encode(v))
+        .map(percent_encode)
         .collect::<Vec<_>>()
         .join("/")
 }

@@ -4,7 +4,7 @@ mod stream;
 pub use self::markdown::{MarkdownRender, RenderOptions};
 use self::stream::{markdown_stream, raw_stream};
 
-use crate::utils::{error_text, pretty_error, AbortSignal, IS_STDOUT_TERMINAL};
+use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, error_text, pretty_error};
 use crate::{client::SseEvent, config::GlobalConfig};
 
 use anyhow::Result;
@@ -25,7 +25,9 @@ pub async fn render_stream(
         tokio::spawn(async move {
             while let Some(evt) = rx.recv().await {
                 let evt = match evt {
-                    SseEvent::Text(t) => SseEvent::Text(crate::utils::strip_think_tag(&t).into_owned()),
+                    SseEvent::Text(t) => {
+                        SseEvent::Text(crate::utils::strip_think_tag(&t).into_owned())
+                    }
                     other => other,
                 };
                 if tx.send(evt).is_err() {

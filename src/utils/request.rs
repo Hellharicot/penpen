@@ -1,8 +1,12 @@
-use super::*;
+use super::{
+    base64_encode, error_text, get_patch_extension, pretty_error, run_loader_command, temp_file,
+    warning_text,
+};
+use crate::utils::html_to_md::html_to_md;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use fancy_regex::Regex;
-use futures_util::{stream, StreamExt};
+use futures_util::{StreamExt, stream};
 use http::header::CONTENT_TYPE;
 use reqwest::Url;
 use scraper::{Html, Selector};

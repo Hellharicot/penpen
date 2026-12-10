@@ -22,13 +22,8 @@ pub const HARNESS_ROLES: [&str; 10] = [
 /// Templates du blackboard. API volontaire pour tests (étape 41).
 /// C91 : `spec` (specs.md) retiré — `specs.yaml` seul.
 #[allow(dead_code)]
-pub const BLACKBOARD_TEMPLATES: [&str; 5] = [
-    "architecture",
-    "audit",
-    "exploration",
-    "fix",
-    "review",
-];
+pub const BLACKBOARD_TEMPLATES: [&str; 5] =
+    ["architecture", "audit", "exploration", "fix", "review"];
 
 macro_rules! harness_asset {
     ($name:ident, $path:literal) => {
@@ -359,7 +354,13 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "remove_task",
             "read_activity",
         ],
-        "dev" => &["read_architecture", "run_read", "run_write", "run_oracle", "report_task"],
+        "dev" => &[
+            "read_architecture",
+            "run_read",
+            "run_write",
+            "run_oracle",
+            "report_task",
+        ],
         "fixer" => &[
             "read_exploration",
             "read_architecture",
@@ -411,7 +412,35 @@ pub fn filter_tools_for_role(role: &str, requested: &[&str]) -> Vec<&'static str
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BLACKBOARD_TEMPLATES, HARNESS_ROLES, HARNESS_TOOLS, agent_card, agent_messages,
+        blackboard_template, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
+    };
+    use crate::harness::assets::AGENT_CARD_AUDITOR;
+    use crate::harness::assets::AGENT_CARD_BACKLOGGER;
+    use crate::harness::assets::AGENT_CARD_DEV;
+    use crate::harness::assets::AGENT_CARD_EXPLORER;
+    use crate::harness::assets::AGENT_CARD_FIXER;
+    use crate::harness::assets::AGENT_CARD_LEAD;
+    use crate::harness::assets::AGENT_CARD_PLANNER;
+    use crate::harness::assets::AGENT_CARD_REVIEWER;
+    use crate::harness::assets::AGENT_CARD_SPECIFIER;
+    use crate::harness::assets::AGENT_CARD_TESTER;
+    use crate::harness::assets::BLACKBOARD_ARCHITECTURE;
+    use crate::harness::assets::BLACKBOARD_AUDIT;
+    use crate::harness::assets::BLACKBOARD_EXPLORATION;
+    use crate::harness::assets::BLACKBOARD_FIX;
+    use crate::harness::assets::BLACKBOARD_REVIEW;
+    use crate::harness::assets::MESSAGES_AUDITOR;
+    use crate::harness::assets::MESSAGES_BACKLOGGER;
+    use crate::harness::assets::MESSAGES_DEV;
+    use crate::harness::assets::MESSAGES_EXPLORER;
+    use crate::harness::assets::MESSAGES_FIXER;
+    use crate::harness::assets::MESSAGES_LEAD;
+    use crate::harness::assets::MESSAGES_PLANNER;
+    use crate::harness::assets::MESSAGES_REVIEWER;
+    use crate::harness::assets::MESSAGES_SPECIFIER;
+    use crate::harness::assets::MESSAGES_TESTER;
 
     #[test]
     fn all_agent_cards_non_empty() {
@@ -479,7 +508,8 @@ mod tests {
     #[test]
     fn all_harness_tool_schemas_are_valid_yaml() {
         for name in HARNESS_TOOLS {
-            let schema = harness_tool_schema(name).unwrap_or_else(|| panic!("outil {name} manquant"));
+            let schema =
+                harness_tool_schema(name).unwrap_or_else(|| panic!("outil {name} manquant"));
             assert!(!schema.is_empty());
             let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema)
                 .unwrap_or_else(|e| panic!("YAML invalide pour {name}: {e}"));
@@ -564,7 +594,13 @@ mod tests {
         );
         assert_eq!(
             harness_role_tool_cap("dev"),
-            &["read_architecture", "run_read", "run_write", "run_oracle", "report_task"]
+            &[
+                "read_architecture",
+                "run_read",
+                "run_write",
+                "run_oracle",
+                "report_task"
+            ]
         );
         // Chaque rôle reçoit exactement son plafond.
         for role in HARNESS_ROLES {
@@ -586,20 +622,35 @@ mod tests {
         }
         assert!(!harness_role_tool_cap("backlogger").contains(&"read_exploration"));
         // read_fix/write_fix : fixer (+ lead en lecture seule).
-        assert!(harness_role_tool_cap("fixer").contains(&"read_fix") == false);
+        assert!(!harness_role_tool_cap("fixer").contains(&"read_fix"));
         assert!(harness_role_tool_cap("fixer").contains(&"write_fix"));
         assert!(harness_role_tool_cap("lead").contains(&"read_fix"));
         assert!(!harness_role_tool_cap("lead").contains(&"write_fix"));
         for role in HARNESS_ROLES {
             if role != "fixer" && role != "lead" {
-                assert!(!harness_role_tool_cap(role).contains(&"read_fix"), "read_fix pour {role}");
-                assert!(!harness_role_tool_cap(role).contains(&"write_fix"), "write_fix pour {role}");
+                assert!(
+                    !harness_role_tool_cap(role).contains(&"read_fix"),
+                    "read_fix pour {role}"
+                );
+                assert!(
+                    !harness_role_tool_cap(role).contains(&"write_fix"),
+                    "write_fix pour {role}"
+                );
             }
         }
         // Plafond fixer : aucune délégation ask_* ; request_info exposé.
         let cap = harness_role_tool_cap("fixer");
-        assert!(cap.contains(&"request_info"), "request_info doit être exposé au fixer");
-        for t in ["ask_explorer", "ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
+        assert!(
+            cap.contains(&"request_info"),
+            "request_info doit être exposé au fixer"
+        );
+        for t in [
+            "ask_explorer",
+            "ask_backlogger",
+            "ask_tester",
+            "ask_fixer",
+            "dispatch_dev",
+        ] {
             assert!(!cap.contains(&t), "délégation {t} exposée au fixer");
         }
         // Isolation des ask_* : auditor → ask_explorer seul ; planner → ask_backlogger + ask_explorer ;
@@ -615,7 +666,11 @@ mod tests {
             assert!(!planner.contains(&t), "délégation {t} exposée au planner");
         }
         let lead = harness_role_tool_cap("lead");
-        assert!(lead.contains(&"ask_explorer") && lead.contains(&"ask_fixer") && lead.contains(&"dispatch_dev"));
+        assert!(
+            lead.contains(&"ask_explorer")
+                && lead.contains(&"ask_fixer")
+                && lead.contains(&"dispatch_dev")
+        );
         for t in ["ask_backlogger", "ask_tester"] {
             assert!(!lead.contains(&t), "délégation {t} exposée au lead");
         }
@@ -625,9 +680,19 @@ mod tests {
     fn filter_tools_drops_out_of_cap_tools() {
         let kept = filter_tools_for_role(
             "dev",
-            &["run_read", "run_write", "run_oracle", "add_spec", "fs_write", "report_task"],
+            &[
+                "run_read",
+                "run_write",
+                "run_oracle",
+                "add_spec",
+                "fs_write",
+                "report_task",
+            ],
         );
-        assert_eq!(kept, vec!["run_read", "run_write", "run_oracle", "report_task"]);
+        assert_eq!(
+            kept,
+            vec!["run_read", "run_write", "run_oracle", "report_task"]
+        );
     }
 
     #[test]
@@ -650,8 +715,28 @@ mod tests {
     fn isp_matrix_exhaustive_10_roles_x_39_tools() {
         // Accès attendu outil par outil (rôles autorisés), conforme spec §5.
         let expected: &[(&str, &[&str])] = &[
-            ("read_spec", &["specifier", "auditor", "planner", "backlogger", "lead", "reviewer"]),
-            ("read_specs", &["specifier", "auditor", "planner", "backlogger", "lead", "reviewer"]),
+            (
+                "read_spec",
+                &[
+                    "specifier",
+                    "auditor",
+                    "planner",
+                    "backlogger",
+                    "lead",
+                    "reviewer",
+                ],
+            ),
+            (
+                "read_specs",
+                &[
+                    "specifier",
+                    "auditor",
+                    "planner",
+                    "backlogger",
+                    "lead",
+                    "reviewer",
+                ],
+            ),
             ("add_spec", &["specifier"]),
             ("update_spec", &["specifier"]),
             ("remove_spec", &["specifier"]),
@@ -659,7 +744,20 @@ mod tests {
             ("read_review", &["specifier", "reviewer"]),
             ("read_exploration", &["auditor", "planner", "lead", "fixer"]),
             ("read_fix", &["lead"]),
-            ("read_architecture", &["specifier", "explorer", "planner", "backlogger", "lead", "dev", "fixer", "reviewer", "tester"]),
+            (
+                "read_architecture",
+                &[
+                    "specifier",
+                    "explorer",
+                    "planner",
+                    "backlogger",
+                    "lead",
+                    "dev",
+                    "fixer",
+                    "reviewer",
+                    "tester",
+                ],
+            ),
             ("read_tasks", &["specifier", "backlogger", "lead"]),
             ("read_task", &["backlogger", "lead"]),
             ("add_task", &["backlogger"]),
@@ -683,9 +781,24 @@ mod tests {
             ("finish_backlog", &["planner"]),
             ("escalate_user", &["lead", "tester"]),
             ("request_info", &["fixer"]),
-            ("run_read", &["dev", "auditor", "explorer", "planner", "backlogger", "fixer", "reviewer", "tester"]),
+            (
+                "run_read",
+                &[
+                    "dev",
+                    "auditor",
+                    "explorer",
+                    "planner",
+                    "backlogger",
+                    "fixer",
+                    "reviewer",
+                    "tester",
+                ],
+            ),
             ("run_write", &["dev", "tester"]),
-            ("run_oracle", &["dev", "auditor", "tester", "fixer", "reviewer"]),
+            (
+                "run_oracle",
+                &["dev", "auditor", "tester", "fixer", "reviewer"],
+            ),
             // get_git_diff = reviewer + fixer (read-only, base base_branch en Phase 5).
             ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
@@ -693,7 +806,10 @@ mod tests {
         ];
         assert_eq!(expected.len(), HARNESS_TOOLS.len());
         for (tool, _) in expected {
-            assert!(HARNESS_TOOLS.contains(tool), "outil {tool} absent de HARNESS_TOOLS");
+            assert!(
+                HARNESS_TOOLS.contains(tool),
+                "outil {tool} absent de HARNESS_TOOLS"
+            );
         }
         // Pour chaque outil × chaque rôle : accès == appartenance à la liste attendue.
         for tool in HARNESS_TOOLS {
@@ -724,24 +840,46 @@ mod tests {
         // planner/lead sans read_audit, délégation jamais aux sous-agents non-pilotes.
         assert!(!harness_role_tool_cap("backlogger").contains(&"read_exploration"));
         for tool in ["read_exploration", "read_fix", "write_fix"] {
-            assert!(!harness_role_tool_cap("specifier").contains(&tool), "specifier aveugle violé : {tool}");
+            assert!(
+                !harness_role_tool_cap("specifier").contains(&tool),
+                "specifier aveugle violé : {tool}"
+            );
         }
         for role in ["planner", "lead"] {
-            assert!(!harness_role_tool_cap(role).contains(&"read_audit"), "read_audit pour {role}");
+            assert!(
+                !harness_role_tool_cap(role).contains(&"read_audit"),
+                "read_audit pour {role}"
+            );
         }
         for role in ["explorer", "dev", "tester", "specifier", "backlogger"] {
-            for t in ["ask_explorer", "ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
-                assert!(!harness_role_tool_cap(role).contains(&t), "délégation {t} exposée à {role}");
+            for t in [
+                "ask_explorer",
+                "ask_backlogger",
+                "ask_tester",
+                "ask_fixer",
+                "dispatch_dev",
+            ] {
+                assert!(
+                    !harness_role_tool_cap(role).contains(&t),
+                    "délégation {t} exposée à {role}"
+                );
             }
         }
         // Le fixer a ask_explorer seul, aucune autre délégation.
         for t in ["ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
-            assert!(!harness_role_tool_cap("fixer").contains(&t), "délégation {t} exposée au fixer");
+            assert!(
+                !harness_role_tool_cap("fixer").contains(&t),
+                "délégation {t} exposée au fixer"
+            );
         }
         // C57b/C57e2/C81 : read_tasks = specifier + backlogger + lead uniquement (dev/fixer fail-closed).
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"read_tasks");
-            assert_eq!(has, role == "specifier" || role == "backlogger" || role == "lead", "read_tasks pour {role}");
+            assert_eq!(
+                has,
+                role == "specifier" || role == "backlogger" || role == "lead",
+                "read_tasks pour {role}"
+            );
         }
         // C57e2 : dev et fixer n'ont explicitement PAS read_tasks.
         assert!(!harness_role_tool_cap("dev").contains(&"read_tasks"));
@@ -771,13 +909,21 @@ mod tests {
         for tool in ["update_task", "remove_task"] {
             for role in HARNESS_ROLES {
                 let has = harness_role_tool_cap(role).contains(&tool);
-                assert_eq!(has, role == "backlogger" || role == "lead", "{tool} pour {role}");
+                assert_eq!(
+                    has,
+                    role == "backlogger" || role == "lead",
+                    "{tool} pour {role}"
+                );
             }
         }
         // C58 : read_activity = lead + reviewer uniquement.
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"read_activity");
-            assert_eq!(has, role == "lead" || role == "reviewer", "read_activity pour {role}");
+            assert_eq!(
+                has,
+                role == "lead" || role == "reviewer",
+                "read_activity pour {role}"
+            );
         }
         // Fail-closed sur rôle inconnu.
         assert!(harness_role_tool_cap("rôle-inconnu").is_empty());
@@ -802,7 +948,10 @@ mod tests {
                     "fail-closed violé : {tool} retourné pour {role} hors du plafond"
                 );
             }
-            assert_eq!(kept, cap, "filter doit retourner exactement le plafond pour {role}");
+            assert_eq!(
+                kept, cap,
+                "filter doit retourner exactement le plafond pour {role}"
+            );
             // Aucun outil refusé par la matrice ne doit réapparaître via le filtre.
             for tool in HARNESS_TOOLS {
                 if !cap.contains(&tool) {

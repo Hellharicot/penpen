@@ -16,7 +16,7 @@
 
 use crate::harness::state::record_checksum;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
@@ -70,7 +70,10 @@ impl SpecsYaml {
         let max_present = self
             .objectives
             .iter()
-            .filter_map(|o| o.id.strip_prefix("OBJ-").and_then(|n| n.parse::<u64>().ok()))
+            .filter_map(|o| {
+                o.id.strip_prefix("OBJ-")
+                    .and_then(|n| n.parse::<u64>().ok())
+            })
             .max()
             .unwrap_or(0);
         if self.next_id <= max_present {
@@ -105,7 +108,8 @@ pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
     if !path.exists() {
         return Ok(SpecsYaml::default());
     }
-    let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
     let specs: SpecsYaml = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(specs)
@@ -137,8 +141,13 @@ pub fn migrate_legacy_specs_md(dir: &Path) -> Result<()> {
         return Ok(());
     }
     let archive = dir.join(LEGACY_SPECS_MD_ARCHIVE);
-    std::fs::rename(&legacy, &archive)
-        .with_context(|| format!("Unable to archive `{}` -> `{}`", legacy.display(), archive.display()))?;
+    std::fs::rename(&legacy, &archive).with_context(|| {
+        format!(
+            "Unable to archive `{}` -> `{}`",
+            legacy.display(),
+            archive.display()
+        )
+    })?;
     ensure_specs_file(dir)?;
     Ok(())
 }
@@ -237,13 +246,21 @@ pub fn read_specs(dir: &Path) -> Result<Vec<SpecObjective>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        LEGACY_SPECS_MD_ARCHIVE, SPECS_FILE, SpecObjective, SpecsYaml, add_spec, ensure_specs_file,
+        load_specs_yaml, migrate_legacy_specs_md, persist_specs_yaml, read_spec, read_specs,
+        remove_spec, update_spec,
+    };
     use std::env;
     use std::fs;
     use std::path::PathBuf;
 
     fn tmp_dir(tag: &str) -> PathBuf {
-        let d = env::temp_dir().join(format!("penpen-specs-{tag}-{}-{}", std::process::id(), crate::harness::timestamp()));
+        let d = env::temp_dir().join(format!(
+            "penpen-specs-{tag}-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
@@ -280,7 +297,11 @@ mod tests {
         persist_specs_yaml(&dir, &specs).unwrap();
         assert_eq!(load_specs_yaml(&dir).unwrap(), specs);
         // Checksum enregistré -> pas de tampering détecté.
-        assert!(crate::harness::state::verify_blackboard_integrity(&dir).unwrap().is_empty());
+        assert!(
+            crate::harness::state::verify_blackboard_integrity(&dir)
+                .unwrap()
+                .is_empty()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -335,7 +356,16 @@ mod tests {
     fn c91_update_spec_replaces_fields_and_unknown_id_errors() {
         let dir = tmp_dir("c91-upd");
         add_spec(&dir, "t1", "g", "w", "t", &[]).unwrap();
-        update_spec(&dir, "OBJ-1", Some("t1b"), None, Some("w2"), None, Some(&["OBJ-9".to_string()])).unwrap();
+        update_spec(
+            &dir,
+            "OBJ-1",
+            Some("t1b"),
+            None,
+            Some("w2"),
+            None,
+            Some(&["OBJ-9".to_string()]),
+        )
+        .unwrap();
         let obj = read_spec(&dir, "OBJ-1").unwrap();
         assert_eq!(obj.title, "t1b");
         assert_eq!(obj.given, "g", "champ non fourni conservé");

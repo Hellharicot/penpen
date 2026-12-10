@@ -21,11 +21,11 @@
 //! Aucune fonction de ce module ne fait d'appel LLM réel.
 #![allow(dead_code)]
 
-use crate::harness::state::{update_state_typed, Phase, Status};
-use crate::harness::phases::{commit_task_if_dirty, escalation_action, Escalation};
+use crate::harness::phases::{Escalation, commit_task_if_dirty, escalation_action};
 use crate::harness::routing::{record_blocked, reset_blocked};
+use crate::harness::state::{Phase, Status, update_state_typed};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
 
@@ -92,34 +92,48 @@ pub fn eval_control_tool_in(
             let verdict = arguments
                 .get("verdict")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `verdict` for finish_audit"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `verdict` for finish_audit")
+                })?;
             let transitions = finish_audit(dir, verdict)?;
             log_phase_transition(tool, &format!("verdict={verdict}"));
-            Ok(json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}))
+            Ok(
+                json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
+            )
         }
         "finish_review" => {
             let verdict = arguments
                 .get("verdict")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `verdict` for finish_review"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `verdict` for finish_review")
+                })?;
             let transitions = finish_review(dir, verdict)?;
             log_phase_transition(tool, &format!("verdict={verdict}"));
-            Ok(json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}))
+            Ok(
+                json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
+            )
         }
         "finish_execution" => {
             let transitions = finish_execution(dir)?;
             log_phase_transition(tool, "execution terminée");
-            Ok(json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}))
+            Ok(
+                json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
+            )
         }
         "report_task" => {
             let task_id = arguments
                 .get("task_id")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for report_task"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `task_id` for report_task")
+                })?;
             let status = arguments
                 .get("status")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `status` for report_task"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `status` for report_task")
+                })?;
             let report = report_task(dir, task_id, status)?;
             Ok(json!({
                 "tool": tool,
@@ -134,11 +148,15 @@ pub fn eval_control_tool_in(
             let message = arguments
                 .get("message")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `message` for escalate_user"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `message` for escalate_user")
+                })?;
             let question = arguments
                 .get("question")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `question` for escalate_user"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `question` for escalate_user")
+                })?;
             let result = escalate_user(prompter, message, question)?;
             Ok(json!({"tool": tool, "message": result.message, "answer": result.answer}))
         }
@@ -146,41 +164,76 @@ pub fn eval_control_tool_in(
             let question = arguments
                 .get("question")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `question` for request_info"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `question` for request_info")
+                })?;
             let result = request_info(prompter, question)?;
             Ok(json!({"tool": tool, "message": result.message, "answer": result.answer}))
         }
         "finish_architecture" => {
             let transitions = finish_architecture(dir)?;
             log_phase_transition(tool, "architecture APPROVED");
-            Ok(json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}))
+            Ok(
+                json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
+            )
         }
         "add_task" => {
             let title = arguments
                 .get("title")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `title` for add_task"))?;
-            let description = arguments.get("description").and_then(|v| v.as_str()).unwrap_or("");
-            let oracle = arguments.get("oracle").and_then(|v| v.as_str()).unwrap_or("");
-            let notes = arguments.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `title` for add_task")
+                })?;
+            let description = arguments
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let oracle = arguments
+                .get("oracle")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let notes = arguments
+                .get("notes")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let depends_on: Vec<String> = arguments
                 .get("depends_on")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             let covers: Vec<String> = arguments
                 .get("covers")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             let id = add_task(dir, title, description, oracle, &depends_on, &covers, notes)?;
             Ok(json!({"tool": tool, "task_id": id, "covers": covers}))
         }
         "finish_backlog" => {
-            let notes = arguments.get("notes").and_then(|v| v.as_str()).unwrap_or("");
+            let notes = arguments
+                .get("notes")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
             let transitions = finish_backlog(dir)?;
-            log_phase_transition(tool, if notes.is_empty() { "backlog APPROVED" } else { notes });
-            Ok(json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}))
+            log_phase_transition(
+                tool,
+                if notes.is_empty() {
+                    "backlog APPROVED"
+                } else {
+                    notes
+                },
+            );
+            Ok(
+                json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
+            )
         }
         other => bail!("Not a control tool: {other}"),
     }
@@ -239,7 +292,9 @@ pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
     let body = std::fs::read_to_string(&path)
         .with_context(|| format!("Unable to read `{}`", path.display()))?;
     if body.trim().is_empty() {
-        bail!("`finish_architecture` exige un `architecture.md` non vide — appelez `write_architecture` d'abord");
+        bail!(
+            "`finish_architecture` exige un `architecture.md` non vide — appelez `write_architecture` d'abord"
+        );
     }
     update_state_typed(dir, "architecture.md", &[("status", "APPROVED")])?;
     // C37 : plus de transition automatique.
@@ -330,14 +385,20 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     }
     let audit = crate::harness::state::audit_state(dir)?;
     if audit.gate != Some(crate::harness::state::Gate::Approved) {
-        bail!("`finish_backlog` verrouillé : exige `gate: APPROVED` dans `state.yaml` (jamais `audit: APPROVED` — l'audit GO+APPROVED ne suffit pas)");
+        bail!(
+            "`finish_backlog` verrouillé : exige `gate: APPROVED` dans `state.yaml` (jamais `audit: APPROVED` — l'audit GO+APPROVED ne suffit pas)"
+        );
     }
     if !architecture_approved(dir)? {
-        bail!("`finish_backlog` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)");
+        bail!(
+            "`finish_backlog` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)"
+        );
     }
     let tasks = crate::harness::backlog::load_backlog(dir)?;
     if tasks.is_empty() {
-        bail!("`finish_backlog` verrouillé : `backlog.yaml` est vide — ajoutez au moins une tâche via `add_task`");
+        bail!(
+            "`finish_backlog` verrouillé : `backlog.yaml` est vide — ajoutez au moins une tâche via `add_task`"
+        );
     }
     let objectives = specs_yaml_objectives(dir)?;
     if !objectives.is_empty() {
@@ -361,7 +422,11 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
 /// de l'état.
 pub fn finish_execution(dir: &Path) -> Result<Vec<Phase>> {
     let tasks = crate::harness::backlog::load_backlog(dir)?;
-    if !tasks.is_empty() && !tasks.iter().all(|t| t.status == crate::harness::backlog::BacklogStatus::Done) {
+    if !tasks.is_empty()
+        && !tasks
+            .iter()
+            .all(|t| t.status == crate::harness::backlog::BacklogStatus::Done)
+    {
         let pending: Vec<&str> = tasks
             .iter()
             .filter(|t| t.status != crate::harness::backlog::BacklogStatus::Done)
@@ -431,10 +496,9 @@ pub fn report_task(dir: &Path, task_id: &str, status: &str) -> Result<TaskReport
             // C57b : la coche vit dans `backlog.yaml`.
             crate::harness::backlog::mark_task_done(dir, task_id)?;
             let tasks = crate::harness::backlog::load_backlog(dir)?;
-            let task = tasks
-                .into_iter()
-                .find(|t| t.id == task_id)
-                .ok_or_else(|| anyhow::anyhow!("Tâche `{task_id}` introuvable dans `backlog.yaml`"))?;
+            let task = tasks.into_iter().find(|t| t.id == task_id).ok_or_else(|| {
+                anyhow::anyhow!("Tâche `{task_id}` introuvable dans `backlog.yaml`")
+            })?;
             let plan_task = crate::harness::phases::PlanTask {
                 id: task.id.clone(),
                 title: task.title.clone(),
@@ -486,7 +550,9 @@ impl UserPrompter for ReplPrompter {
         // échoue ou retourne une valeur par défaut ; on ne doit jamais
         // produire une autorisation implicite.
         if !*crate::utils::IS_STDIN_TERMINAL {
-            bail!("prompt utilisateur indisponible : stdin n'est pas un terminal (refus fail-closed)");
+            bail!(
+                "prompt utilisateur indisponible : stdin n'est pas un terminal (refus fail-closed)"
+            );
         }
         use inquire::Text;
         Text::new(question).prompt().map_err(|e| anyhow::anyhow!(e))
@@ -542,8 +608,15 @@ pub fn request_info(prompter: &mut dyn UserPrompter, question: &str) -> Result<B
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::harness::backlog::{all_tasks_done as backlog_all_done, mark_task_done, next_pending_task};
+    use super::{
+        Escalation, Path, ReplPrompter, Result, TaskStatus, UserPrompter, add_task,
+        architecture_approved, backlog_approved, escalate_user, finish_architecture, finish_audit,
+        finish_backlog, finish_execution, finish_review, is_valid_task_id, report_task,
+        request_info, reset_blocked, update_state_typed,
+    };
+    use crate::harness::backlog::{
+        all_tasks_done as backlog_all_done, mark_task_done, next_pending_task,
+    };
     use crate::harness::state::write_blackboard_file;
     use std::env;
     use std::fs;
@@ -560,10 +633,7 @@ mod tests {
         }
         let mut prompter = ReplPrompter;
         let err = prompter.prompt("question ?").unwrap_err();
-        assert!(
-            err.to_string().contains("fail-closed"),
-            "err: {err}"
-        );
+        assert!(err.to_string().contains("fail-closed"), "err: {err}");
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -581,7 +651,13 @@ mod tests {
     /// backlog APPROVED, review PENDING) avec une tâche T-1 pending dans
     /// `backlog.yaml` (C57b) et `architecture: APPROVED` (C57d).
     fn phase4_blackboard(dir: &Path) {
-        write_blackboard_file(dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            "status: LOCKED\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
         // C57d : chaîne Phase 3 complète (architecture APPROVED).
@@ -644,10 +720,18 @@ mod tests {
         let dir = temp_dir("audit-ok");
         phase4_blackboard(&dir);
         // Remet audit en attente pour observer la transition.
-        update_state_typed(&dir, "audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")]).unwrap();
+        update_state_typed(
+            &dir,
+            "audit.md",
+            &[("verdict", "PENDING"), ("gate", "PENDING")],
+        )
+        .unwrap();
         let phases = finish_audit(&dir, "GO").unwrap();
         let fm = crate::harness::state::read_state_file(&dir, "audit.md").unwrap();
-        assert!(fm.contains(&("verdict".to_string(), "GO".to_string())), "state.yaml must contain GO: {fm:?}");
+        assert!(
+            fm.contains(&("verdict".to_string(), "GO".to_string())),
+            "state.yaml must contain GO: {fm:?}"
+        );
         // C37 : plus de transition automatique retournée.
         assert!(phases.is_empty());
         let _ = fs::remove_dir_all(&dir);
@@ -661,7 +745,10 @@ mod tests {
         assert!(err.to_string().contains("GO | BLOCKED"), "got: {err}");
         // Aucun verdict écrit.
         let fm = crate::harness::state::read_state_file(&dir, "audit.md").unwrap();
-        assert!(fm.contains(&("verdict".to_string(), "GO".to_string())), "verdict must be unchanged: {fm:?}");
+        assert!(
+            fm.contains(&("verdict".to_string(), "GO".to_string())),
+            "verdict must be unchanged: {fm:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -671,7 +758,10 @@ mod tests {
         phase4_blackboard(&dir);
         let phases = finish_review(&dir, "APPROVED").unwrap();
         let fm = crate::harness::state::read_state_file(&dir, "review.md").unwrap();
-        assert!(fm.contains(&("verdict".to_string(), "APPROVED".to_string())), "got: {fm:?}");
+        assert!(
+            fm.contains(&("verdict".to_string(), "APPROVED".to_string())),
+            "got: {fm:?}"
+        );
         // C37 : plus de transition automatique retournée.
         assert!(phases.is_empty());
         let _ = fs::remove_dir_all(&dir);
@@ -683,7 +773,10 @@ mod tests {
         phase4_blackboard(&dir);
         // REJECTED est dans le schéma YAML embarqué mais hors vocabulaire fermé Q8.
         let err = finish_review(&dir, "REJECTED").unwrap_err();
-        assert!(err.to_string().contains("APPROVED | CHANGES_REQUESTED"), "got: {err}");
+        assert!(
+            err.to_string().contains("APPROVED | CHANGES_REQUESTED"),
+            "got: {err}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -720,7 +813,10 @@ mod tests {
         let dir = temp_dir("task-badid");
         phase4_blackboard(&dir);
         for bad in ["T-x", "t-1", "T-", "T-1a", "X-1", "T--1"] {
-            assert!(report_task(&dir, bad, "done").is_err(), "id {bad} must be rejected");
+            assert!(
+                report_task(&dir, bad, "done").is_err(),
+                "id {bad} must be rejected"
+            );
         }
         assert!(is_valid_task_id("T-1"));
         assert!(is_valid_task_id("T-42"));
@@ -745,7 +841,11 @@ mod tests {
         assert!(!report.committed, "clean tree must not produce a commit");
         // Tâche cochée dans backlog.yaml + compteur reset (C57b).
         let tasks = crate::harness::backlog::load_backlog(&dir).unwrap();
-        assert_eq!(tasks[0].status, crate::harness::backlog::BacklogStatus::Done, "task must be done in backlog.yaml");
+        assert_eq!(
+            tasks[0].status,
+            crate::harness::backlog::BacklogStatus::Done,
+            "task must be done in backlog.yaml"
+        );
         assert_eq!(crate::harness::routing::blocked_count("T-1"), 0);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&repo);
@@ -777,7 +877,11 @@ mod tests {
 
         let tasks = crate::harness::backlog::load_backlog(&dir).unwrap();
         let t1 = tasks.iter().find(|t| t.id == "T-1").unwrap();
-        assert_eq!(t1.status, crate::harness::backlog::BacklogStatus::Done, "task must be done in backlog.yaml");
+        assert_eq!(
+            t1.status,
+            crate::harness::backlog::BacklogStatus::Done,
+            "task must be done in backlog.yaml"
+        );
         assert!(backlog_all_done(&dir).unwrap(), "all tasks done");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -820,13 +924,17 @@ mod tests {
         .unwrap();
 
         // Entrée Phase 4 : la première tâche pending est T-1 (dispatch auto).
-        let first = next_pending_task(&dir).unwrap().expect("une tâche pending doit être dispatchée");
+        let first = next_pending_task(&dir)
+            .unwrap()
+            .expect("une tâche pending doit être dispatchée");
         assert_eq!(first.id, "T-1");
         assert_eq!(first.title, "Implémenter le flag");
 
         // Après validation (report done -> coche), la boucle enchaîne sur T-2.
         mark_task_done(&dir, "T-1").unwrap();
-        let next = next_pending_task(&dir).unwrap().expect("T-2 doit être la suivante");
+        let next = next_pending_task(&dir)
+            .unwrap()
+            .expect("T-2 doit être la suivante");
         assert_eq!(next.id, "T-2");
 
         // Plus de pending -> fin de boucle Phase 4.
@@ -888,7 +996,13 @@ mod tests {
     /// Blackboard Phase 3 complet : specs LOCKED, gate APPROVED, architecture
     /// APPROVED, backlog non vide couvrant tous les OBJ-x de specs.yaml.
     fn phase3_blackboard(dir: &Path) {
-        write_blackboard_file(dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            "status: LOCKED\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
         crate::harness::specs::persist_specs_yaml(
@@ -964,7 +1078,12 @@ mod tests {
         let dir = temp_dir("c84-gate");
         phase3_blackboard(&dir);
         // audit GO+APPROVED (verdict APPROVED) mais gate PENDING : refusé.
-        update_state_typed(&dir, "audit.md", &[("verdict", "APPROVED"), ("gate", "PENDING")]).unwrap();
+        update_state_typed(
+            &dir,
+            "audit.md",
+            &[("verdict", "APPROVED"), ("gate", "PENDING")],
+        )
+        .unwrap();
         let err = finish_backlog(&dir).unwrap_err();
         assert!(err.to_string().contains("gate: APPROVED"), "got: {err}");
         assert!(err.to_string().contains("audit: APPROVED"), "got: {err}");
@@ -978,7 +1097,10 @@ mod tests {
         phase3_blackboard(&dir);
         write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# Archi\n").unwrap();
         let err = finish_backlog(&dir).unwrap_err();
-        assert!(err.to_string().contains("architecture: APPROVED"), "got: {err}");
+        assert!(
+            err.to_string().contains("architecture: APPROVED"),
+            "got: {err}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1002,8 +1124,14 @@ mod tests {
         crate::harness::backlog::save_backlog(&dir, &tasks).unwrap();
         let err = finish_backlog(&dir).unwrap_err();
         assert!(err.to_string().contains("OBJ-2"), "got: {err}");
-        assert!(!err.to_string().contains("OBJ-1,"), "OBJ-1 est couvert: {err}");
-        assert!(!err.to_string().contains("architect"), "phrase parasite supprimée (C90): {err}");
+        assert!(
+            !err.to_string().contains("OBJ-1,"),
+            "OBJ-1 est couvert: {err}"
+        );
+        assert!(
+            !err.to_string().contains("architect"),
+            "phrase parasite supprimée (C90): {err}"
+        );
         assert!(!backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1016,15 +1144,29 @@ mod tests {
         assert!(phases.is_empty());
         assert!(backlog_approved(&dir).unwrap());
         let fm = crate::harness::state::read_state_file(&dir, "backlog.yaml").unwrap();
-        assert!(fm.contains(&("status".to_string(), "APPROVED".to_string())), "got: {fm:?}");
+        assert!(
+            fm.contains(&("status".to_string(), "APPROVED".to_string())),
+            "got: {fm:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     // --- C90 : couverture déterministe par le champ `covers` (volet tokens supprimé) ---
 
     /// Blackboard Phase 3 avec un objectif OBJ-1 et une tâche couvrant `covers`.
-    fn phase3_blackboard_semantic(dir: &Path, task_title: &str, task_desc: &str, covers: Vec<String>) {
-        write_blackboard_file(dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
+    fn phase3_blackboard_semantic(
+        dir: &Path,
+        task_title: &str,
+        task_desc: &str,
+        covers: Vec<String>,
+    ) {
+        write_blackboard_file(
+            dir,
+            "specs.yaml",
+            "status: LOCKED\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
         crate::harness::specs::persist_specs_yaml(
@@ -1074,8 +1216,14 @@ mod tests {
         let dir = temp_dir("c90-missing");
         phase3_blackboard_semantic(&dir, "Implémenter la livraison", "", vec!["OBJ-99".into()]);
         let err = finish_backlog(&dir).unwrap_err();
-        assert!(err.to_string().contains("OBJ-1"), "objectif non listé attendu: {err}");
-        assert!(err.to_string().contains("non couverts"), "message clair attendu: {err}");
+        assert!(
+            err.to_string().contains("OBJ-1"),
+            "objectif non listé attendu: {err}"
+        );
+        assert!(
+            err.to_string().contains("non couverts"),
+            "message clair attendu: {err}"
+        );
         assert!(!backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1083,8 +1231,15 @@ mod tests {
     #[test]
     fn c90_rejects_cover_all_task_over_five_objectives() {
         let dir = temp_dir("c90-coverall");
-        write_blackboard_file(&dir, "specs.yaml", "status: LOCKED\nbase_branch: main", "objectives: []\n").unwrap();
-        write_blackboard_file(&dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "specs.yaml",
+            "status: LOCKED\nbase_branch: main",
+            "objectives: []\n",
+        )
+        .unwrap();
+        write_blackboard_file(&dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n")
+            .unwrap();
         write_blackboard_file(&dir, "architecture.md", "status: APPROVED", "# Archi\n").unwrap();
         let objectives: Vec<crate::harness::specs::SpecObjective> = (1..=6)
             .map(|i| crate::harness::specs::SpecObjective {
@@ -1096,7 +1251,14 @@ mod tests {
                 covers: Vec::new(),
             })
             .collect();
-        crate::harness::specs::persist_specs_yaml(&dir, &crate::harness::specs::SpecsYaml { objectives, next_id: 7 }).unwrap();
+        crate::harness::specs::persist_specs_yaml(
+            &dir,
+            &crate::harness::specs::SpecsYaml {
+                objectives,
+                next_id: 7,
+            },
+        )
+        .unwrap();
         // Une seule tâche couvre les 6 objectifs (> 5) : couverture invalide.
         crate::harness::backlog::save_backlog(
             &dir,
@@ -1116,9 +1278,15 @@ mod tests {
         .unwrap();
         let err = finish_backlog(&dir).unwrap_err();
         for i in 1..=6 {
-            assert!(err.to_string().contains(&format!("OBJ-{i}")), "OBJ-{i} attendu: {err}");
+            assert!(
+                err.to_string().contains(&format!("OBJ-{i}")),
+                "OBJ-{i} attendu: {err}"
+            );
         }
-        assert!(err.to_string().contains("non couverts"), "message clair attendu: {err}");
+        assert!(
+            err.to_string().contains("non couverts"),
+            "message clair attendu: {err}"
+        );
         assert!(!backlog_approved(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1134,7 +1302,10 @@ mod tests {
         let err = add_task(&dir, "Nouvelle tâche", "", "", &[], &[], "").unwrap_err();
         assert!(err.to_string().contains("APPROVED"), "got: {err}");
         // Aucune tâche ajoutée.
-        assert_eq!(crate::harness::backlog::load_backlog(&dir).unwrap().len(), 1);
+        assert_eq!(
+            crate::harness::backlog::load_backlog(&dir).unwrap().len(),
+            1
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1153,12 +1324,27 @@ mod tests {
     fn finish_architecture_then_add_task_auto_id() {
         let dir = temp_dir("c57c-arch-ok");
         phase4_blackboard(&dir);
-        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# Architecture\n\nDécisions.\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "architecture.md",
+            "status: DRAFT",
+            "# Architecture\n\nDécisions.\n",
+        )
+        .unwrap();
         let phases = finish_architecture(&dir).unwrap();
         assert!(phases.is_empty());
         assert!(architecture_approved(&dir).unwrap());
         // Verrou levé : add_task fonctionne, id auto T-2 (T-1 existe déjà).
-        let id = add_task(&dir, "Ajouter le flag", "détails", "cargo test vert", &["T-1".to_string()], &["OBJ-1".to_string()], "notes").unwrap();
+        let id = add_task(
+            &dir,
+            "Ajouter le flag",
+            "détails",
+            "cargo test vert",
+            &["T-1".to_string()],
+            &["OBJ-1".to_string()],
+            "notes",
+        )
+        .unwrap();
         assert_eq!(id, "T-2");
         let tasks = crate::harness::backlog::load_backlog(&dir).unwrap();
         let t2 = tasks.iter().find(|t| t.id == "T-2").unwrap();
@@ -1169,7 +1355,11 @@ mod tests {
         assert_eq!(t2.status, crate::harness::backlog::BacklogStatus::Pending);
         assert_eq!(t2.review, None, "migration / création : review=null");
         // Checksum à jour.
-        assert!(crate::harness::state::verify_blackboard_integrity(&dir).unwrap().is_empty());
+        assert!(
+            crate::harness::state::verify_blackboard_integrity(&dir)
+                .unwrap()
+                .is_empty()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1177,19 +1367,43 @@ mod tests {
     fn update_task_updates_status_notes_history_and_checksum() {
         let dir = temp_dir("c57c-status");
         phase4_blackboard(&dir);
-        crate::harness::backlog::update_task(&dir, "T-1", Some("blocked"), None, None, None, Some("attente spec")).unwrap();
-        let t = crate::harness::backlog::load_backlog(&dir).unwrap().remove(0);
+        crate::harness::backlog::update_task(
+            &dir,
+            "T-1",
+            Some("blocked"),
+            None,
+            None,
+            None,
+            Some("attente spec"),
+        )
+        .unwrap();
+        let t = crate::harness::backlog::load_backlog(&dir)
+            .unwrap()
+            .remove(0);
         assert_eq!(t.status, crate::harness::backlog::BacklogStatus::Blocked);
         assert_eq!(t.notes, "attente spec");
         assert_eq!(t.history, vec!["status -> blocked".to_string()]);
-        crate::harness::backlog::update_task(&dir, "T-1", Some("done"), None, None, None, None).unwrap();
-        let t = crate::harness::backlog::load_backlog(&dir).unwrap().remove(0);
+        crate::harness::backlog::update_task(&dir, "T-1", Some("done"), None, None, None, None)
+            .unwrap();
+        let t = crate::harness::backlog::load_backlog(&dir)
+            .unwrap()
+            .remove(0);
         assert_eq!(t.status, crate::harness::backlog::BacklogStatus::Done);
         assert_eq!(t.notes, "attente spec", "notes conservées si non fournies");
         assert_eq!(t.history.len(), 2);
-        assert!(crate::harness::state::verify_blackboard_integrity(&dir).unwrap().is_empty());
-        assert!(crate::harness::backlog::update_task(&dir, "T-9", Some("done"), None, None, None, None).is_err());
-        assert!(crate::harness::backlog::update_task(&dir, "T-1", Some("wip"), None, None, None, None).is_err());
+        assert!(
+            crate::harness::state::verify_blackboard_integrity(&dir)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            crate::harness::backlog::update_task(&dir, "T-9", Some("done"), None, None, None, None)
+                .is_err()
+        );
+        assert!(
+            crate::harness::backlog::update_task(&dir, "T-1", Some("wip"), None, None, None, None)
+                .is_err()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1197,12 +1411,33 @@ mod tests {
     fn update_task_writes_review_field() {
         let dir = temp_dir("c57c-review");
         phase4_blackboard(&dir);
-        crate::harness::backlog::update_task(&dir, "T-1", None, None, Some("OK, tests verts"), None, None).unwrap();
-        let t = crate::harness::backlog::load_backlog(&dir).unwrap().remove(0);
+        crate::harness::backlog::update_task(
+            &dir,
+            "T-1",
+            None,
+            None,
+            Some("OK, tests verts"),
+            None,
+            None,
+        )
+        .unwrap();
+        let t = crate::harness::backlog::load_backlog(&dir)
+            .unwrap()
+            .remove(0);
         assert_eq!(t.review.as_deref(), Some("OK, tests verts"));
-        assert!(crate::harness::state::verify_blackboard_integrity(&dir).unwrap().is_empty());
-        assert!(crate::harness::backlog::update_task(&dir, "T-9", None, None, Some("x"), None, None).is_err());
-        assert!(crate::harness::backlog::update_task(&dir, "T-1", None, None, Some("  "), None, None).is_err());
+        assert!(
+            crate::harness::state::verify_blackboard_integrity(&dir)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            crate::harness::backlog::update_task(&dir, "T-9", None, None, Some("x"), None, None)
+                .is_err()
+        );
+        assert!(
+            crate::harness::backlog::update_task(&dir, "T-1", None, None, Some("  "), None, None)
+                .is_err()
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1221,7 +1456,10 @@ mod tests {
         // On vérifie la logique de capture : la phase est lue avant la mutation.
         let phase_before = crate::harness::activity::current_phase_str(&dir);
         update_state_typed(&dir, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
-        assert_eq!(phase_before, "Phase 3 (Plan)", "phase source capturée avant mutation");
+        assert_eq!(
+            phase_before, "Phase 3 (Plan)",
+            "phase source capturée avant mutation"
+        );
         // Phase 4 non lancée explicitement (pas de active_phase=exec) : la
         // phase courante reste Phase 3 après la mutation.
         assert_eq!(
