@@ -1,11 +1,10 @@
 use super::message::{Message, MessageContent, MessageContentPart};
-use super::{ApiPatch, MessageContentToolCalls, RequestPatch, list_all_models, list_client_names};
+use super::{MessageContentToolCalls, list_all_models, list_client_names};
+use crate::config::providers::ModelData;
 use crate::config::settings::ProviderSettings;
 use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use std::fmt::Display;
 
@@ -67,9 +66,7 @@ impl Model {
                         bail!("Model '{model_id}' is not a {model_type} model")
                     }
                 }
-                if list_client_names(config)
-                    .into_iter()
-                    .any(|v| *v == client_name)
+                if list_client_names(config).iter().any(|v| *v == client_name)
                     && model_type.can_create_from_name()
                 {
                     let mut new_model = Self::new(client_name, model_name);
@@ -199,10 +196,6 @@ impl Model {
         )
     }
 
-    pub fn patch(&self) -> Option<&Value> {
-        self.data.patch.as_ref()
-    }
-
     pub fn reasoning(&self) -> Option<&serde_json::Value> {
         self.data.reasoning.as_ref()
     }
@@ -321,71 +314,6 @@ impl Model {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ModelData {
-    pub name: String,
-    #[serde(default = "default_model_type", rename = "type")]
-    pub model_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub real_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_input_tokens: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input_price: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub output_price: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_read_price: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub patch: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<serde_json::Value>,
-
-    // chat-only properties
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_output_tokens: Option<isize>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub require_max_tokens: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub supports_vision: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub supports_function_calling: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    no_stream: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    no_system_message: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system_prompt_prefix: Option<String>,
-
-    // embedding-only properties
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_tokens_per_chunk: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_chunk_size: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_batch_size: Option<usize>,
-}
-
-impl ModelData {
-    pub fn new(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            model_type: default_model_type(),
-            ..Default::default()
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProviderModels {
-    pub provider: String,
-    pub models: Vec<ModelData>,
-}
-
-fn default_model_type() -> String {
-    "chat".into()
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ModelType {
     Chat,
@@ -409,22 +337,6 @@ impl ModelType {
             ModelType::Chat => true,
             ModelType::Embedding => false,
             ModelType::Reranker => true,
-        }
-    }
-
-    pub fn api_name(self) -> &'static str {
-        match self {
-            ModelType::Chat => "chat_completions",
-            ModelType::Embedding => "embeddings",
-            ModelType::Reranker => "rerank",
-        }
-    }
-
-    pub fn extract_patch(self, patch: &RequestPatch) -> Option<&ApiPatch> {
-        match self {
-            ModelType::Chat => patch.chat_completions.as_ref(),
-            ModelType::Embedding => patch.embeddings.as_ref(),
-            ModelType::Reranker => patch.rerank.as_ref(),
         }
     }
 }

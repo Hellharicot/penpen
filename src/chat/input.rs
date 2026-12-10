@@ -241,10 +241,7 @@ impl Input {
     }
 
     pub fn create_client(&self) -> Result<Box<dyn Client>> {
-        init_client(
-            &self.config.settings.client_context(),
-            self.role().model().clone(),
-        )
+        init_client(&self.config.settings.providers, self.role().model().clone())
     }
 
     pub async fn fetch_chat_text(&self) -> Result<String> {

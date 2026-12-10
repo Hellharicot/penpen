@@ -5,12 +5,13 @@ pub(crate) mod file;
 mod logging;
 mod mode;
 pub mod paths;
+pub mod providers;
 pub mod settings;
 
 #[cfg(test)]
 mod tests;
 
-pub use self::context::{ClientContext, RagContext};
+pub use self::context::RagContext;
 pub use self::env::load_env_file;
 pub use self::logging::log_config;
 pub use self::mode::WorkingMode;

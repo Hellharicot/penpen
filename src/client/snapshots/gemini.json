@@ -3,8 +3,8 @@
     "request": {
       "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
       "headers": {
-        "x-goog-api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "x-goog-api-key": "key"
       },
       "body": {
         "contents": [
@@ -205,8 +205,8 @@
     "request": {
       "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:streamGenerateContent",
       "headers": {
-        "x-goog-api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "x-goog-api-key": "key"
       },
       "body": {
         "contents": [
@@ -395,15 +395,19 @@
           "id": null
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        0,
+        20
+      ]
     }
   },
   "chat_error": {
     "request": {
       "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
       "headers": {
-        "x-goog-api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "x-goog-api-key": "key"
       },
       "body": {
         "contents": [
@@ -431,8 +435,8 @@
     "request": {
       "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
       "headers": {
-        "x-goog-api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "x-goog-api-key": "key"
       },
       "body": {
         "contents": [
@@ -458,9 +462,10 @@
   },
   "embeddings": {
     "request": {
-      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:batchEmbedContents?key=key",
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:batchEmbedContents",
       "headers": {
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "x-goog-api-key": "key"
       },
       "body": {
         "requests": [

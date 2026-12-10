@@ -298,12 +298,11 @@ impl Server {
         }
 
         let model = config.conversation.read().model.clone();
-        let mut client = init_client(&config.settings.client_context(), model)?;
+        let mut client = init_client(&config.settings.providers, model)?;
         if max_tokens.is_some() {
             client.model_mut().set_max_tokens(max_tokens, true);
         }
         let abort_signal = create_abort_signal();
-        let http_client = client.build_client()?;
 
         let completion_id = generate_completion_id();
         let created = jiff::Timestamp::now().as_second();
@@ -347,7 +346,6 @@ impl Server {
                 }
                 async fn chat_completions(
                     client: &dyn Client,
-                    http_client: &reqwest::Client,
                     handler: &mut SseHandler,
                     mut data: ChatCompletionsData,
                     tx: &UnboundedSender<ResEvent>,
@@ -355,7 +353,7 @@ impl Server {
                 ) {
                     if client.model().no_stream() {
                         data.stream = false;
-                        let ret = client.chat_completions_inner(http_client, data).await;
+                        let ret = client.chat_completions(data).await;
                         match ret {
                             Ok(output) => {
                                 let ChatCompletionsOutput {
@@ -374,9 +372,7 @@ impl Server {
                             }
                         };
                     } else {
-                        let ret = client
-                            .chat_completions_streaming_inner(http_client, handler, data)
-                            .await;
+                        let ret = client.chat_completions_streaming(handler, data).await;
                         let first = match ret {
                             Ok(()) => None,
                             Err(err) => Some(format!("{err:?}")),
@@ -394,14 +390,7 @@ impl Server {
                 }
                 tokio::join!(
                     map_event(sse_rx, &tx, is_first.clone()),
-                    chat_completions(
-                        client.as_ref(),
-                        &http_client,
-                        &mut handler,
-                        data,
-                        &tx,
-                        is_first
-                    ),
+                    chat_completions(client.as_ref(), &mut handler, data, &tx, is_first),
                 );
             });
 
@@ -449,7 +438,7 @@ impl Server {
                 .body(BodyExt::boxed(StreamBody::new(stream)))?;
             Ok(res)
         } else {
-            let output = client.chat_completions_inner(&http_client, data).await?;
+            let output = client.chat_completions(data).await?;
             let res = Response::builder()
                 .header("Content-Type", "application/json")
                 .body(
@@ -491,7 +480,7 @@ impl Server {
             EmbeddingsReqBodyInput::Single(v) => vec![v],
             EmbeddingsReqBodyInput::Multiple(v) => v,
         };
-        let client = init_client(&config.settings.client_context(), embedding_model)?;
+        let client = init_client(&config.settings.providers, embedding_model)?;
         let data = client
             .embeddings(&EmbeddingsData {
                 query: false,
@@ -550,7 +539,7 @@ impl Server {
             ModelType::Reranker,
         )?;
 
-        let client = init_client(&config.settings.client_context(), reranker_model)?;
+        let client = init_client(&config.settings.providers, reranker_model)?;
         let data = client
             .rerank(&RerankData {
                 query,

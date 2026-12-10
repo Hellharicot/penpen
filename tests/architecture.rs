@@ -17,7 +17,6 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("chat", "utils"),
     ("client", "config"),
     ("client", "utils"),
-    ("config", "client"),
     ("config", "utils"),
     ("first_run", "client"),
     ("first_run", "config"),
@@ -225,17 +224,9 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
     assert!(offenders.is_empty(), "AppContext used in {offenders:?}");
 }
 
-/// The only upward dependency left: settings store provider configs whose types
-/// `client` defines.
-const KNOWN_UPWARD_EDGE: (&str, &str) = ("config", "client");
-
 #[test]
 fn module_graph_has_no_cycle() {
     let mut edges: BTreeSet<(&str, &str)> = ALLOWED_EDGES.iter().copied().collect();
-    assert!(
-        edges.remove(&KNOWN_UPWARD_EDGE),
-        "{KNOWN_UPWARD_EDGE:?} is gone, delete the exception"
-    );
     // Repeatedly drop modules that depend on nothing that is left.
     loop {
         let blocked: BTreeSet<&str> = edges.iter().map(|(from, _)| *from).collect();
@@ -249,4 +240,13 @@ fn module_graph_has_no_cycle() {
         edges.is_empty(),
         "cycle among these dependencies: {edges:?}"
     );
+}
+
+#[test]
+fn config_only_depends_on_utils() {
+    let dependencies: Vec<_> = ALLOWED_EDGES
+        .iter()
+        .filter(|(from, _)| *from == "config")
+        .collect();
+    assert_eq!(dependencies, [&("config", "utils")]);
 }

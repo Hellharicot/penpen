@@ -3,8 +3,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -178,8 +178,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -356,8 +356,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -380,8 +380,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -539,8 +539,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/embeddings",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "input": [
@@ -565,8 +565,8 @@
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",

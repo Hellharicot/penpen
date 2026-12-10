@@ -3,8 +3,8 @@
     "request": {
       "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
       "headers": {
-        "api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "api-key": "key"
       },
       "body": {
         "model": "test-model",
@@ -172,8 +172,8 @@
     "request": {
       "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
       "headers": {
-        "api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "api-key": "key"
       },
       "body": {
         "model": "test-model",
@@ -281,6 +281,9 @@
         "temperature": 0.5,
         "top_p": 0.25,
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tools": [
           {
             "type": "function",
@@ -330,15 +333,19 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        40,
+        20
+      ]
     }
   },
   "chat_error": {
     "request": {
       "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
       "headers": {
-        "api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "api-key": "key"
       },
       "body": {
         "model": "test-model",
@@ -361,8 +368,8 @@
     "request": {
       "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
       "headers": {
-        "api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "api-key": "key"
       },
       "body": {
         "model": "test-model",
@@ -470,6 +477,9 @@
         "temperature": 0.5,
         "top_p": 0.25,
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tools": [
           {
             "type": "function",
@@ -511,8 +521,8 @@
     "request": {
       "url": "https://res.openai.azure.test/openai/deployments/test-model/embeddings?api-version=2024-10-21",
       "headers": {
-        "api-key": "key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "api-key": "key"
       },
       "body": {
         "input": [

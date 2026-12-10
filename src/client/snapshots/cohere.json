@@ -3,8 +3,8 @@
     "request": {
       "url": "https://api.cohere.ai/v2/chat",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -167,8 +167,8 @@
     "request": {
       "url": "https://api.cohere.ai/v2/chat",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -320,15 +320,19 @@
           "id": "c1"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        0,
+        20
+      ]
     }
   },
   "chat_error": {
     "request": {
       "url": "https://api.cohere.ai/v2/chat",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -351,8 +355,8 @@
     "request": {
       "url": "https://api.cohere.ai/v2/embed",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -379,8 +383,8 @@
     "request": {
       "url": "https://api.cohere.ai/v2/rerank",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",

@@ -450,7 +450,11 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        0,
+        20
+      ]
     }
   },
   "chat_error": {

@@ -123,7 +123,7 @@ impl Rag {
         let hnsw = data.build_hnsw();
         let bm25 = data.build_bm25();
         let embedding_model = Model::retrieve_model(
-            &context.client.providers.read(),
+            &context.providers.read(),
             &data.embedding_model,
             ModelType::Embedding,
         )?;
@@ -180,7 +180,7 @@ impl Rag {
                 value
             }
             None => {
-                let models = list_models(&context.client.providers.read(), ModelType::Embedding);
+                let models = list_models(&context.providers.read(), ModelType::Embedding);
                 if models.is_empty() {
                     bail!("No available embedding model");
                 }
@@ -188,7 +188,7 @@ impl Rag {
             }
         };
         let embedding_model = Model::retrieve_model(
-            &context.client.providers.read(),
+            &context.providers.read(),
             &embedding_model_id,
             ModelType::Embedding,
         )?;
@@ -548,11 +548,11 @@ impl Rag {
         let ids = match rerank_model {
             Some(model_id) => {
                 let model = Model::retrieve_model(
-                    &self.context.client.providers.read(),
+                    &self.context.providers.read(),
                     model_id,
                     ModelType::Reranker,
                 )?;
-                let client = init_client(&self.context.client, model)?;
+                let client = init_client(&self.context.providers, model)?;
                 let ids: IndexSet<DocumentId> = [vector_search_ids, keyword_search_ids]
                     .concat()
                     .into_iter()
@@ -655,7 +655,7 @@ impl Rag {
         data: EmbeddingsData,
         spinner: Option<Spinner>,
     ) -> Result<EmbeddingsOutput> {
-        let embedding_client = init_client(&self.context.client, self.embedding_model.clone())?;
+        let embedding_client = init_client(&self.context.providers, self.embedding_model.clone())?;
         let EmbeddingsData { texts, query } = data;
         let batch_size = self
             .data

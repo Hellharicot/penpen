@@ -3,8 +3,8 @@
     "request": {
       "url": "https://compat.test/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -172,8 +172,8 @@
     "request": {
       "url": "https://compat.test/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -330,15 +330,19 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        40,
+        20
+      ]
     }
   },
   "chat_error": {
     "request": {
       "url": "https://compat.test/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -361,8 +365,8 @@
     "request": {
       "url": "https://compat.test/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -511,8 +515,8 @@
     "request": {
       "url": "https://compat.test/v1/embeddings",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "input": [
@@ -537,8 +541,8 @@
     "request": {
       "url": "https://compat.test/v1/rerank",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -561,8 +565,8 @@
     "request": {
       "url": "https://compat.test/v1/rerankers",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -585,8 +589,8 @@
     "request": {
       "url": "https://compat.test/v1/rerank",
       "headers": {
-        "authorization": "Bearer key",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",

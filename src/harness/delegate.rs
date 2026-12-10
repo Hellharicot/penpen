@@ -16,7 +16,7 @@
 use crate::chat::{AppContext, eval_tool_calls};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
-    ModelType, SseHandler, chat_completions_with_data, init_client, patch_messages,
+    ModelType, SseHandler, init_client, patch_messages,
 };
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
@@ -332,11 +332,10 @@ async fn subagent_stream_once(
     let (tx, rx) = unbounded_channel();
     let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
     let mut handler = SseHandler::new(tx, signal.clone());
-    let reqwest = client.build_client()?;
     let (send_ret, render_ret) = tokio::join!(
         async {
             tokio::select! {
-                ret = client.chat_completions_streaming_inner(&reqwest, &mut handler, data) => {
+                ret = client.chat_completions_streaming(&mut handler, data) => {
                     handler.done();
                     ret
                 }
@@ -383,8 +382,10 @@ async fn subagent_chat_completions(
     loop {
         attempt += 1;
         let result = if !data.stream {
-            chat_completions_with_data(client, data.clone())
+            client
+                .chat_completions(data.clone())
                 .await
+                .context("Failed to call chat-completions api")
                 .context("Sub-agent chat-completions call failed")
         } else {
             subagent_stream_once(client, config, data.clone(), abort_signal.clone()).await
@@ -485,7 +486,7 @@ pub(crate) async fn run_subagent_session_inner(
         Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)
             .context("Unable to resolve dev model for sub-agent")?
     };
-    let client = init_client(&config.settings.client_context(), model.clone())?;
+    let client = init_client(&config.settings.providers, model.clone())?;
 
     // Outils du sous-agent : plafond du rôle, jamais de délégation (anti-récursion).
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
@@ -775,12 +776,11 @@ mod tests {
         AbortSignal, AppContext, ChatCompletionsData, DELEGATE_TOOLS, Message, MessageContent,
         MessageRole, Model, Result, SseHandler, SubagentPilotGuard, bail,
         build_subagent_completion_data, build_subagent_functions, build_subagent_system_prompt,
-        chat_completions_with_data, delegate_role, eval_tool_calls, harness_role_tool_cap,
-        is_aborted, is_delegate_tool, is_pilot_role, json, patch_messages, prepare_delegate_call,
-        subagent_chat_completions, with_subagent_pilot,
+        delegate_role, eval_tool_calls, harness_role_tool_cap, is_aborted, is_delegate_tool,
+        is_pilot_role, json, patch_messages, prepare_delegate_call, subagent_chat_completions,
+        with_subagent_pilot,
     };
     use crate::client::FunctionDeclaration;
-    use crate::config::ClientContext;
     use anyhow::Context;
 
     fn decl(name: &str) -> FunctionDeclaration {
@@ -1014,7 +1014,6 @@ mod tests {
     /// P4 : mock `Client` qui échoue N fois avec une erreur transitoire
     /// (HTTP 503) puis réussit — vérifie le retry x2 (3 appels au total).
     struct FlakyThenOkClient {
-        context: ClientContext,
         model: Model,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         failures: usize,
@@ -1022,27 +1021,14 @@ mod tests {
 
     #[async_trait::async_trait]
     impl crate::client::Client for FlakyThenOkClient {
-        fn context(&self) -> &ClientContext {
-            &self.context
-        }
-        fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
-            None
-        }
-        fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
-            None
-        }
-        fn name(&self) -> &str {
-            "mock"
-        }
         fn model(&self) -> &Model {
             &self.model
         }
         fn model_mut(&mut self) -> &mut Model {
             &mut self.model
         }
-        async fn chat_completions_inner(
+        async fn chat_completions(
             &self,
-            _client: &reqwest::Client,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
             let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -1051,9 +1037,8 @@ mod tests {
             }
             Ok(crate::client::ChatCompletionsOutput::new("ok après retry"))
         }
-        async fn chat_completions_streaming_inner(
+        async fn chat_completions_streaming(
             &self,
-            _client: &reqwest::Client,
             _handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
@@ -1069,7 +1054,6 @@ mod tests {
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = FlakyThenOkClient {
-            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
             calls: calls.clone(),
             failures: 2,
@@ -1103,41 +1087,26 @@ mod tests {
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         struct Always400 {
-            context: ClientContext,
             model: Model,
             calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         }
         #[async_trait::async_trait]
         impl crate::client::Client for Always400 {
-            fn context(&self) -> &ClientContext {
-                &self.context
-            }
-            fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
-                None
-            }
-            fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
-                None
-            }
-            fn name(&self) -> &str {
-                "mock"
-            }
             fn model(&self) -> &Model {
                 &self.model
             }
             fn model_mut(&mut self) -> &mut Model {
                 &mut self.model
             }
-            async fn chat_completions_inner(
+            async fn chat_completions(
                 &self,
-                _client: &reqwest::Client,
                 _data: ChatCompletionsData,
             ) -> Result<crate::client::ChatCompletionsOutput> {
                 self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 bail!("Bad Request (status: 400)");
             }
-            async fn chat_completions_streaming_inner(
+            async fn chat_completions_streaming(
                 &self,
-                _client: &reqwest::Client,
                 _handler: &mut SseHandler,
                 _data: ChatCompletionsData,
             ) -> Result<()> {
@@ -1145,7 +1114,6 @@ mod tests {
             }
         }
         let client = Always400 {
-            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
             calls: calls.clone(),
         };
@@ -1264,33 +1232,19 @@ mod tests {
 
     /// Mock LLM qui retourne toujours un tool call (jamais de réponse finale).
     struct AlwaysToolCallClient {
-        context: ClientContext,
         model: Model,
     }
 
     #[async_trait::async_trait]
     impl crate::client::Client for AlwaysToolCallClient {
-        fn context(&self) -> &ClientContext {
-            &self.context
-        }
-        fn extra_config(&self) -> Option<&crate::client::ExtraConfig> {
-            None
-        }
-        fn patch_config(&self) -> Option<&crate::client::RequestPatch> {
-            None
-        }
-        fn name(&self) -> &str {
-            "mock"
-        }
         fn model(&self) -> &Model {
             &self.model
         }
         fn model_mut(&mut self) -> &mut Model {
             &mut self.model
         }
-        async fn chat_completions_inner(
+        async fn chat_completions(
             &self,
-            _client: &reqwest::Client,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
             Ok(crate::client::ChatCompletionsOutput {
@@ -1312,9 +1266,8 @@ mod tests {
                 cached_tokens: Some(0),
             })
         }
-        async fn chat_completions_streaming_inner(
+        async fn chat_completions_streaming(
             &self,
-            _client: &reqwest::Client,
             _handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
@@ -1349,7 +1302,6 @@ mod tests {
         // run_subagent_session_inner appelle init_client, donc on passe par
         // un chemin de test dédié (voir p3_run_inner_with_mock ci-dessous).
         let client = AlwaysToolCallClient {
-            context: config.settings.client_context(),
             model: Model::new("mock", "mock-model"),
         };
         let (text, _in, _cached, _out, _new) =
@@ -1411,7 +1363,8 @@ mod tests {
             }
             patch_messages(messages, &model);
             let data = build_subagent_completion_data(config, messages, &functions);
-            let output = chat_completions_with_data(client, data)
+            let output = client
+                .chat_completions(data)
                 .await
                 .context("Sub-agent chat-completions call failed")?;
             if let (Some(in_tok), Some(out_tok)) = (output.input_tokens, output.output_tokens) {

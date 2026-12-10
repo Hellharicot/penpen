@@ -3,7 +3,7 @@
 //! Locking rule: holders of a settings guard must not take another lock. Only
 //! `Conversation` may read settings while its own lock is held, so the lock
 //! graph has no cycle.
-use crate::client::ClientConfig;
+use crate::config::providers::ProviderEntry;
 
 use parking_lot::RwLock;
 
@@ -36,7 +36,7 @@ pub struct ModelDefaults {
 /// LLM providers and how to reach them.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderSettings {
-    pub clients: Vec<ClientConfig>,
+    pub clients: Vec<ProviderEntry>,
     pub user_agent: Option<String>,
     pub sync_models_url: Option<String>,
 }

@@ -103,20 +103,16 @@ clients:
   #       max_input_tokens: 100000
   #       supports_vision: true
   #       supports_function_calling: true
+  #       reasoning: high                             # Mistral: an effort. Claude and Bedrock: `{ budget_tokens: 16000 }`
+  #       use_max_completion_tokens: true             # For OpenAI models that reject `max_tokens`
   #     - name: xxxx                                  # Embedding model
   #       type: embedding
   #       default_chunk_size: 1500                        
   #       max_batch_size: 100
   #     - name: xxxx                                  # Reranker model
   #       type: reranker 
-  #   patch:                                          # Patch api
-  #     chat_completions:                             # Api type, possible values: chat_completions, embeddings, and rerank
-  #       <regex>:                                    # The regex to match model names, e.g. '.*' 'gpt-4o' 'gpt-4o|gpt-4-.*'
-  #         url: ''                                   # Patch request url
-  #         body:                                     # Patch request body
-  #           <json>
-  #         headers:                                  # Patch request headers
-  #           <key>: <value>
+  #   extensions:                                     # Fields added to the body of chat requests. Objects merge and lists append;
+  #     <json>                                        # they cannot replace what PenPen sends. A model can have its own `extensions`
   #   extra:
   #     proxy: socks5://127.0.0.1:1080                # Set proxy
   #     connect_timeout: 10                           # Set timeout in seconds for connect to api
@@ -150,19 +146,16 @@ clients:
   - type: gemini
     api_base: https://generativelanguage.googleapis.com/v1beta
     api_key: xxx
-    patch:
-      chat_completions:
-        '.*':
-          body:
-            safetySettings:
-              - category: HARM_CATEGORY_HARASSMENT
-                threshold: BLOCK_NONE
-              - category: HARM_CATEGORY_HATE_SPEECH
-                threshold: BLOCK_NONE
-              - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
-                threshold: BLOCK_NONE
-              - category: HARM_CATEGORY_DANGEROUS_CONTENT
-                threshold: BLOCK_NONE
+    extensions:
+      safetySettings:
+        - category: HARM_CATEGORY_HARASSMENT
+          threshold: BLOCK_NONE
+        - category: HARM_CATEGORY_HATE_SPEECH
+          threshold: BLOCK_NONE
+        - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
+          threshold: BLOCK_NONE
+        - category: HARM_CATEGORY_DANGEROUS_CONTENT
+          threshold: BLOCK_NONE
 
   # See https://docs.anthropic.com/claude/reference/getting-started-with-the-api
   - type: claude
@@ -174,8 +167,6 @@ clients:
     name: mistral
     api_base: https://api.mistral.ai/v1               # Optional
     api_key: xxx
-    builtin_tools:                                    # Optional: function, web_search, web_search_premium, code_interpreter, image_generation, document_library, connector
-      - web_search
 
   # See https://docs.x.ai/docs
   - type: openai-compatible
@@ -224,19 +215,21 @@ clients:
     # Run `gcloud auth application-default login` to init the adc file
     # see https://cloud.google.com/docs/authentication/external/set-up-adc
     adc_file: <gcloud-config-dir>/application_default_credentials.json>  # Optional field
-    patch:
-      chat_completions:
-        'gemini-.*':
-          body:
-            safetySettings:
-              - category: HARM_CATEGORY_HARASSMENT
-                threshold: BLOCK_ONLY_HIGH
-              - category: HARM_CATEGORY_HATE_SPEECH
-                threshold: BLOCK_ONLY_HIGH
-              - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
-                threshold: BLOCK_ONLY_HIGH
-              - category: HARM_CATEGORY_DANGEROUS_CONTENT
-                threshold: BLOCK_ONLY_HIGH
+    models:
+      - name: gemini-2.5-pro
+        max_input_tokens: 1048576
+        supports_vision: true
+        supports_function_calling: true
+        extensions:                                   # Only for this model: Vertex AI also serves Claude and Mistral
+          safetySettings:
+            - category: HARM_CATEGORY_HARASSMENT
+              threshold: BLOCK_ONLY_HIGH
+            - category: HARM_CATEGORY_HATE_SPEECH
+              threshold: BLOCK_ONLY_HIGH
+            - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
+              threshold: BLOCK_ONLY_HIGH
+            - category: HARM_CATEGORY_DANGEROUS_CONTENT
+              threshold: BLOCK_ONLY_HIGH
 
   # See https://docs.aws.amazon.com/bedrock/latest/userguide/
   - type: bedrock

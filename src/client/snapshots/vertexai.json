@@ -3,8 +3,8 @@
     "request": {
       "url": "https://aiplatform.googleapis.com/v1/projects/proj/locations/global/publishers/google/models/gemini-test:generateContent",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "contents": [
@@ -205,8 +205,8 @@
     "request": {
       "url": "https://aiplatform.googleapis.com/v1/projects/proj/locations/global/publishers/google/models/gemini-test:streamGenerateContent",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "contents": [
@@ -395,15 +395,19 @@
           "id": null
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        0,
+        20
+      ]
     }
   },
   "claude_chat": {
     "request": {
       "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/anthropic/models/claude-test@2025:streamRawPredict",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "tools": [
@@ -577,8 +581,8 @@
     "request": {
       "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/anthropic/models/claude-test@2025:streamRawPredict",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "tools": [
@@ -741,15 +745,19 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        0,
+        20
+      ]
     }
   },
   "mistral_chat": {
     "request": {
       "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/mistralai/models/mistral-test@2025:rawPredict",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "model": "mistral-test",
@@ -917,8 +925,8 @@
     "request": {
       "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/mistralai/models/mistral-test@2025:streamRawPredict",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "model": "mistral-test",
@@ -1075,15 +1083,19 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        40,
+        20
+      ]
     }
   },
   "embeddings": {
     "request": {
       "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/google/models/text-embedding:predict",
       "headers": {
-        "authorization": "Bearer google-token",
-        "content-type": "application/json"
+        "content-type": "application/json",
+        "authorization": "Bearer google-token"
       },
       "body": {
         "instances": [
