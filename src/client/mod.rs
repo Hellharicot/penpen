@@ -2,7 +2,6 @@ mod access_token;
 mod api;
 mod azure_openai;
 mod bedrock;
-mod catalog;
 mod claude;
 mod cohere;
 mod gemini;
@@ -12,24 +11,28 @@ mod mistral;
 mod model;
 mod openai;
 mod openai_compatible;
+mod provider_models;
+mod provider_setup;
 mod request;
 mod response;
 mod stream;
 mod tool;
 mod types;
 mod vertexai;
-mod wizard;
 
 pub use self::api::{
     Client, chat_completions_with_data, noop_embeddings, noop_prepare_embeddings,
     noop_prepare_rerank, noop_rerank,
 };
-pub use self::catalog::{ALL_PROVIDER_MODELS, sync_models};
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
     extract_system_message, patch_messages,
 };
 pub use self::model::{Model, ModelData, ModelType, ProviderModels};
+pub use self::provider_models::{ALL_PROVIDER_MODELS, sync_models};
+pub use self::provider_setup::{
+    PromptAction, create_config, create_openai_compatible_client_config,
+};
 pub use self::request::{ApiPatch, ExtraConfig, RequestData, RequestPatch};
 pub use self::response::{catch_error, json_str_from_map};
 pub use self::stream::{SseEvent, SseHandler, SseMmessage, json_stream, sse_stream};
@@ -37,7 +40,6 @@ pub use self::types::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, RerankData,
     RerankOutput,
 };
-pub use self::wizard::{PromptAction, create_config, create_openai_compatible_client_config};
 
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
 
