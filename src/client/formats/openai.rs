@@ -1,4 +1,5 @@
-use super::{ChatFormat, EmbeddingsFormat, RerankFormat, StreamParser, parse_embeddings, set_some};
+use super::body::{parse_embeddings, set_some};
+use super::format::{ChatFormat, EmbeddingsFormat, RerankFormat, StreamParser};
 use crate::client::stream_writer::{StreamWriter, parse_arguments};
 use crate::client::thinking::with_thinking;
 use crate::client::{

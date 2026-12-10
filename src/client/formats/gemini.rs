@@ -1,7 +1,5 @@
-use super::{
-    ChatFormat, EmbeddingsFormat, Framing, StreamParser, parse_embeddings, reject_network_images,
-    set_some, split_data_url,
-};
+use super::body::{parse_embeddings, reject_network_images, set_some, split_data_url};
+use super::format::{ChatFormat, EmbeddingsFormat, Framing, StreamParser};
 use crate::client::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput,

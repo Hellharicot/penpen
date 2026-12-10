@@ -1,60 +1,16 @@
-//! Every provider type PenPen knows. Adding one that speaks an existing format and
-//! uses an API key only takes an entry in this file.
-use super::bedrock::Bedrock;
-use super::formats::{
+//! The providers reached with an API key. Adding one that speaks an existing format
+//! only takes an entry in this file.
+use super::provider::{Api, Provider, SetupPrompt};
+use crate::client::formats::{
     ChatFormat, ClaudeFormat, CohereEmbeddings, CohereFormat, CommonRerank, EmbeddingsFormat,
     GeminiEmbeddings, GeminiFormat, MistralFormat, OpenAiEmbeddings, OpenAiFormat, RerankFormat,
 };
-use super::vertexai::VertexAi;
-use super::{Model, RequestData};
+use crate::client::{Model, RequestData};
 use crate::config::providers::ProviderEntry;
 
 use anyhow::{Result, anyhow};
 use reqwest::Client as ReqwestClient;
 use serde_json::Value;
-
-/// The API a request is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Api {
-    Chat { stream: bool },
-    Embeddings,
-    Rerank,
-}
-
-/// A setting the first-run setup asks for.
-pub struct SetupPrompt {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub help: Option<&'static str>,
-}
-
-/// Where requests go and how they are authorized, plus the formats spoken there.
-#[async_trait::async_trait]
-pub trait Provider: Send + Sync {
-    /// The `type` in `config.yaml`.
-    fn kind(&self) -> &'static str;
-
-    fn setup_prompts(&self) -> &'static [SetupPrompt];
-
-    fn chat_format(&self, model: &Model) -> Result<&'static dyn ChatFormat>;
-
-    fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
-        None
-    }
-
-    fn rerank_format(&self) -> Option<&'static dyn RerankFormat> {
-        None
-    }
-
-    async fn request(
-        &self,
-        http: &ReqwestClient,
-        entry: &ProviderEntry,
-        model: &Model,
-        api: Api,
-        body: Value,
-    ) -> Result<RequestData>;
-}
 
 enum Auth {
     Bearer,
@@ -64,7 +20,7 @@ enum Auth {
 
 /// A provider reached with an API key. Paths are relative to the API base, and
 /// `{model}` stands for the model name.
-struct ApiKeyProvider {
+pub struct ApiKeyProvider {
     kind: &'static str,
     default_api_base: Option<&'static str>,
     auth: Auth,
@@ -108,22 +64,22 @@ const COMMON: ApiKeyProvider = ApiKeyProvider {
 
 pub const OPENAI_COMPATIBLE: &str = "openai-compatible";
 
-static PROVIDERS: [&dyn Provider; 9] = [
-    &ApiKeyProvider {
+pub static API_KEY_PROVIDERS: [ApiKeyProvider; 7] = [
+    ApiKeyProvider {
         kind: "openai",
         default_api_base: Some("https://api.openai.com/v1"),
         setting_headers: &[("OpenAI-Organization", "organization_id")],
         chat: &OpenAiFormat { stream_usage: true },
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: OPENAI_COMPATIBLE,
         key_required: false,
         rerank: Some((&CommonRerank, "/rerank")),
         setup_prompts: &[],
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: "gemini",
         default_api_base: Some("https://generativelanguage.googleapis.com/v1beta"),
         auth: Auth::Header("x-goog-api-key"),
@@ -133,7 +89,7 @@ static PROVIDERS: [&dyn Provider; 9] = [
         embeddings: Some((&GeminiEmbeddings, "/models/{model}:batchEmbedContents")),
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: "claude",
         default_api_base: Some("https://api.anthropic.com/v1"),
         auth: Auth::Header("x-api-key"),
@@ -143,7 +99,7 @@ static PROVIDERS: [&dyn Provider; 9] = [
         embeddings: None,
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: "cohere",
         default_api_base: Some("https://api.cohere.ai/v2"),
         chat: &CohereFormat,
@@ -152,7 +108,7 @@ static PROVIDERS: [&dyn Provider; 9] = [
         rerank: Some((&CommonRerank, "/rerank")),
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: "azure-openai",
         auth: Auth::Header("api-key"),
         chat: &OpenAiFormat { stream_usage: true },
@@ -171,14 +127,12 @@ static PROVIDERS: [&dyn Provider; 9] = [
         ],
         ..COMMON
     },
-    &ApiKeyProvider {
+    ApiKeyProvider {
         kind: "mistral",
         default_api_base: Some("https://api.mistral.ai/v1"),
         chat: &MistralFormat,
         ..COMMON
     },
-    &VertexAi,
-    &Bedrock,
 ];
 
 /// Known hosts for `openai-compatible`. Their names also work as a `type`.
@@ -209,24 +163,9 @@ pub const OPENAI_COMPATIBLE_HOSTS: [(&str, &str); 17] = [
     ("voyageai", "https://api.voyageai.com/v1"),
 ];
 
-pub fn find_provider(kind: &str) -> Option<&'static dyn Provider> {
-    let kind = match compatible_host(kind) {
-        Some(_) => OPENAI_COMPATIBLE,
-        None => kind,
-    };
-    PROVIDERS.iter().copied().find(|v| v.kind() == kind)
-}
-
 pub fn compatible_host(name: &str) -> Option<&'static str> {
     let host = OPENAI_COMPATIBLE_HOSTS.iter().find(|(v, _)| *v == name);
     host.map(|(_, api_base)| *api_base)
-}
-
-/// What the first-run setup can offer.
-pub fn list_client_types() -> Vec<&'static str> {
-    let kinds = PROVIDERS.iter().map(|v| v.kind());
-    let hosts = OPENAI_COMPATIBLE_HOSTS.iter().map(|(name, _)| *name);
-    kinds.chain(hosts).collect()
 }
 
 impl ApiKeyProvider {

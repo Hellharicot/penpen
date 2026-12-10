@@ -1,5 +1,6 @@
+use super::body::parse_embeddings;
+use super::format::{ChatFormat, EmbeddingsFormat, StreamParser};
 use super::openai::{OpenAiFormat, parse_tool_calls};
-use super::{ChatFormat, EmbeddingsFormat, StreamParser, parse_embeddings};
 use crate::client::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,

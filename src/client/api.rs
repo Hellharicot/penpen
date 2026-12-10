@@ -1,12 +1,11 @@
 //! The client the rest of PenPen talks to, and its one implementation.
-use super::bedrock::read_aws_events;
 use super::extensions::apply_extensions;
 use super::formats::{Framing, StreamParser};
 use super::providers::{Api, Provider, find_provider};
 use super::stream_writer::StreamWriter;
 use super::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
-    RerankData, RerankOutput, SseHandler, catch_error, json_stream, sse_stream,
+    RerankData, RerankOutput, SseHandler, catch_error, json_stream, read_aws_events, sse_stream,
 };
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{ProviderSettings, Shared};
