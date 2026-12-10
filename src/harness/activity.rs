@@ -8,8 +8,10 @@
 //! - archivé avec le blackboard (`archive_blackboard`) et restauré au `:reload`.
 //!
 //! Aucun appel LLM dans ce module.
+use crate::config::settings::{HarnessSettings, Shared};
 
 use anyhow::{Context, Result};
+
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -162,20 +164,20 @@ pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
 }
 
 /// `true` si le log d'activité est activé (`harness.activity_log`, défaut true).
-pub fn activity_log_enabled(config: &crate::config::GlobalConfig) -> bool {
-    config.read().activity_log
+pub fn activity_log_enabled(harness: &Shared<HarnessSettings>) -> bool {
+    harness.read().activity_log
 }
 
 /// Cap de lignes configuré (`harness.activity_log_max_lines`, défaut 50k).
-pub fn activity_log_max_lines(config: &crate::config::GlobalConfig) -> usize {
-    config.read().activity_log_max_lines
+pub fn activity_log_max_lines(harness: &Shared<HarnessSettings>) -> usize {
+    harness.read().activity_log_max_lines
 }
 
 /// Log best-effort d'un événement d'activité (jamais d'erreur propagée :
 /// un échec de log ne doit pas casser le harnais).
 #[allow(clippy::too_many_arguments)]
 pub fn log_event(
-    config: &crate::config::GlobalConfig,
+    harness: &Shared<HarnessSettings>,
     role: &str,
     event: &str,
     tool: &str,
@@ -186,7 +188,7 @@ pub fn log_event(
     output_tokens: u64,
     cost_usd: f64,
 ) {
-    if !activity_log_enabled(config) {
+    if !activity_log_enabled(harness) {
         return;
     }
     let Ok(dir) = crate::harness::project_harness_dir() else {
@@ -198,7 +200,7 @@ pub fn log_event(
         .saturating_add(output_tokens);
     let _ = append_activity(
         &dir,
-        activity_log_max_lines(config),
+        activity_log_max_lines(harness),
         &phase,
         role,
         event,

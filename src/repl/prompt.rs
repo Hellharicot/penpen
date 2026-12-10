@@ -1,28 +1,30 @@
-use crate::config::GlobalConfig;
+use crate::chat::Conversation;
+use crate::config::settings::Shared;
 
 use reedline::{Prompt, PromptHistorySearch, PromptHistorySearchStatus};
+
 use std::borrow::Cow;
 
 #[derive(Clone)]
 pub struct ReplPrompt {
-    config: GlobalConfig,
+    conversation: Shared<Conversation>,
 }
 
 impl ReplPrompt {
-    pub fn new(config: &GlobalConfig) -> Self {
+    pub fn new(conversation: &Shared<Conversation>) -> Self {
         Self {
-            config: config.clone(),
+            conversation: conversation.clone(),
         }
     }
 }
 
 impl Prompt for ReplPrompt {
     fn render_prompt_left(&self) -> Cow<'_, str> {
-        Cow::Owned(self.config.read().render_prompt_left())
+        Cow::Owned(self.conversation.read().render_prompt_left())
     }
 
     fn render_prompt_right(&self) -> Cow<'_, str> {
-        Cow::Owned(self.config.read().render_prompt_right())
+        Cow::Owned(self.conversation.read().render_prompt_right())
     }
 
     fn render_prompt_indicator(&self, _prompt_mode: reedline::PromptEditMode) -> Cow<'_, str> {

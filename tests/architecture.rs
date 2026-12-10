@@ -1,0 +1,231 @@
+//! Architecture rules for `src/`. The crate is a single binary, so the compiler
+//! does not stop modules from depending on each other in any direction.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Dependencies between top-level modules that exist today, including known
+/// cycles still to be removed. A new edge fails the suite, so coupling cannot
+/// grow by accident. Removing a dependency also requires deleting it here, so
+/// the list can only shrink.
+const ALLOWED_EDGES: &[(&str, &str)] = &[
+    ("chat", "client"),
+    ("chat", "config"),
+    ("chat", "function"),
+    ("chat", "rag"),
+    ("chat", "render"),
+    ("chat", "utils"),
+    ("client", "chat"),
+    ("client", "config"),
+    ("client", "function"),
+    ("client", "render"),
+    ("client", "utils"),
+    ("config", "client"),
+    ("config", "function"),
+    ("config", "utils"),
+    ("first_run", "client"),
+    ("first_run", "config"),
+    ("first_run", "utils"),
+    ("function", "chat"),
+    ("function", "config"),
+    ("function", "harness"),
+    ("function", "utils"),
+    ("harness", "chat"),
+    ("harness", "client"),
+    ("harness", "config"),
+    ("harness", "function"),
+    ("harness", "render"),
+    ("harness", "utils"),
+    ("main", "chat"),
+    ("main", "cli"),
+    ("main", "client"),
+    ("main", "config"),
+    ("main", "harness"),
+    ("main", "render"),
+    ("main", "repl"),
+    ("main", "utils"),
+    ("rag", "client"),
+    ("rag", "config"),
+    ("rag", "utils"),
+    ("render", "client"),
+    ("render", "config"),
+    ("render", "utils"),
+    ("repl", "chat"),
+    ("repl", "client"),
+    ("repl", "config"),
+    ("repl", "harness"),
+    ("repl", "render"),
+    ("repl", "utils"),
+    ("serve", "chat"),
+    ("serve", "client"),
+    ("serve", "function"),
+    ("serve", "rag"),
+    ("serve", "utils"),
+];
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            rust_files(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn src_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
+}
+
+fn top_level_module(file: &Path) -> String {
+    let relative = file.strip_prefix(src_dir()).unwrap();
+    let first = relative.components().next().unwrap();
+    let name = first.as_os_str().to_str().unwrap();
+    name.strip_suffix(".rs").unwrap_or(name).to_string()
+}
+
+/// Removes `//` comments and the bodies of top-level `#[cfg(test)] mod` blocks.
+/// Relies on rustfmt placing the closing brace of those blocks in column 0.
+fn production_code(source: &str) -> String {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut kept = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        let is_test_mod = lines[index].trim() == "#[cfg(test)]"
+            && lines
+                .get(index + 1)
+                .is_some_and(|next| next.starts_with("mod ") || next.starts_with("pub mod "));
+        if is_test_mod && lines[index + 1].trim_end().ends_with('{') {
+            index += 2;
+            while index < lines.len() && !lines[index].starts_with('}') {
+                index += 1;
+            }
+        } else if !lines[index].trim_start().starts_with("//") {
+            kept.push(lines[index]);
+        }
+        index += 1;
+    }
+    kept.join("\n")
+}
+
+fn word_at(text: &str) -> String {
+    text.chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect()
+}
+
+/// Top-level modules named by `crate::x` paths and `use crate::{x::..., y}` lists.
+fn referenced_modules(code: &str) -> BTreeSet<String> {
+    let mut modules = BTreeSet::new();
+    for (position, _) in code.match_indices("crate::") {
+        let rest = &code[position + "crate::".len()..];
+        if let Some(group) = rest.strip_prefix('{') {
+            let mut depth = 0;
+            let mut at_item_start = true;
+            for (offset, c) in group.char_indices() {
+                match c {
+                    '{' => depth += 1,
+                    '}' if depth == 0 => break,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        at_item_start = true;
+                        continue;
+                    }
+                    c if c.is_whitespace() => continue,
+                    _ if depth == 0 && at_item_start => {
+                        modules.insert(word_at(&group[offset..]));
+                        at_item_start = false;
+                    }
+                    _ => {}
+                }
+            }
+        } else {
+            let word = word_at(rest);
+            if !word.is_empty() {
+                modules.insert(word);
+            }
+        }
+    }
+    modules
+}
+
+#[test]
+fn module_dependencies_match_the_allowed_list() {
+    let mut files = Vec::new();
+    rust_files(&src_dir(), &mut files);
+    let module_names: BTreeSet<String> = files.iter().map(|f| top_level_module(f)).collect();
+
+    let mut actual = BTreeSet::new();
+    for file in &files {
+        let from = top_level_module(file);
+        let code = production_code(&fs::read_to_string(file).unwrap());
+        for to in referenced_modules(&code) {
+            if to != from && module_names.contains(&to) {
+                actual.insert((from.clone(), to));
+            }
+        }
+    }
+
+    let allowed: BTreeSet<(String, String)> = ALLOWED_EDGES
+        .iter()
+        .map(|(from, to)| (from.to_string(), to.to_string()))
+        .collect();
+    let added: Vec<_> = actual.difference(&allowed).collect();
+    let removed: Vec<_> = allowed.difference(&actual).collect();
+    assert!(
+        added.is_empty(),
+        "new module dependencies are not allowed: {added:?}"
+    );
+    assert!(
+        removed.is_empty(),
+        "these dependencies are gone, delete them from ALLOWED_EDGES: {removed:?}"
+    );
+}
+
+/// `#[macro_use]` is a glob import for macros, and clippy has no lint for the
+/// local-module form. Wildcard `use` statements are denied by clippy itself.
+#[test]
+fn macros_are_imported_by_name() {
+    let mut files = Vec::new();
+    rust_files(&src_dir(), &mut files);
+    let offenders: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            fs::read_to_string(file).unwrap().lines().any(|line| {
+                let line = line.trim();
+                line.starts_with("#[macro_use") || line.starts_with("#[macro_export")
+            })
+        })
+        .collect();
+    assert!(offenders.is_empty(), "macro_use found in {offenders:?}");
+}
+
+/// `AppContext` bundles every settings part, for code that coordinates several.
+/// These modules each need one or two parts, so they must ask for just those.
+#[test]
+fn leaf_modules_do_not_take_the_whole_app_context() {
+    let leaf_paths = [
+        "client/",
+        "render/",
+        "rag/",
+        "repl/prompt.rs",
+        "repl/completer.rs",
+        "repl/highlighter.rs",
+        "harness/activity.rs",
+        "harness/oracle.rs",
+    ];
+    let mut files = Vec::new();
+    rust_files(&src_dir(), &mut files);
+    let offenders: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            let relative = file.strip_prefix(src_dir()).unwrap();
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            leaf_paths.iter().any(|leaf| relative.starts_with(leaf))
+        })
+        .filter(|file| production_code(&fs::read_to_string(file).unwrap()).contains("AppContext"))
+        .collect();
+    assert!(offenders.is_empty(), "AppContext used in {offenders:?}");
+}

@@ -3,6 +3,7 @@ mod common;
 mod macros;
 mod message;
 mod model;
+mod models_override;
 mod stream;
 
 pub use self::common::{
@@ -17,6 +18,7 @@ pub use self::message::{
     extract_system_message, patch_messages,
 };
 pub use self::model::{Model, ModelData, ModelType, ProviderModels};
+pub use self::models_override::{load_models_override, sync_models};
 pub use self::stream::{SseEvent, SseHandler, SseMmessage, json_stream, sse_stream};
 pub use crate::function::ToolCall;
 

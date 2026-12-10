@@ -1,18 +1,21 @@
 use self::splitter::{
     DEFAULT_SEPARATES, RecursiveCharacterTextSplitter, SplitterChunkHeaderOptions, get_separators,
 };
-use log::debug;
-
 use crate::client::{
     EmbeddingsData, EmbeddingsOutput, Model, ModelType, RerankData, init_client, list_models,
 };
-use crate::config::{GlobalConfig, TEMP_RAG_NAME, ensure_parent_exists};
+use crate::config::RagContext;
+use crate::config::ensure_parent_exists;
 use crate::utils::{
     AbortSignal, DEFAULT_EXTENSION, DocumentMetadata, EXTENSION_METADATA, IS_STDOUT_TERMINAL,
     LoadedDocument, Spinner, abortable_run_with_spinner, abortable_run_with_spinner_rx,
     expand_glob_paths, get_env_name, is_loader_protocol, is_url, load_file, load_protocol_path,
     load_recursive_url, load_url, resolve_home_dir, sha256, to_absolute_path, warning_text,
 };
+
+use log::debug;
+
+pub const TEMP_RAG_NAME: &str = "temp";
 
 mod serde_vectors;
 mod splitter;
@@ -29,7 +32,7 @@ use std::{collections::HashMap, env, fmt::Debug, fs, hash::Hash, path::Path, tim
 use tokio::time::sleep;
 
 pub struct Rag {
-    config: GlobalConfig,
+    context: RagContext,
     name: String,
     path: String,
     embedding_model: Model,
@@ -53,7 +56,7 @@ impl Debug for Rag {
 impl Clone for Rag {
     fn clone(&self) -> Self {
         Self {
-            config: self.config.clone(),
+            context: self.context.clone(),
             name: self.name.clone(),
             path: self.path.clone(),
             embedding_model: self.embedding_model.clone(),
@@ -67,7 +70,7 @@ impl Clone for Rag {
 
 impl Rag {
     pub async fn init(
-        config: &GlobalConfig,
+        context: &RagContext,
         name: &str,
         save_path: &Path,
         doc_paths: &[String],
@@ -77,10 +80,10 @@ impl Rag {
             bail!("Failed to init rag in non-interactive mode");
         }
         println!("⚙ Initializing RAG...");
-        let (embedding_model, chunk_size, chunk_overlap) = Self::create_config(config)?;
+        let (embedding_model, chunk_size, chunk_overlap) = Self::create_config(context)?;
         let (reranker_model, top_k) = {
-            let config = config.read();
-            (config.rag_reranker_model.clone(), config.rag_top_k)
+            let settings = context.settings.read();
+            (settings.reranker_model.clone(), settings.top_k)
         };
         let data = RagData::new(
             embedding_model.id(),
@@ -90,12 +93,12 @@ impl Rag {
             top_k,
             embedding_model.max_batch_size(),
         );
-        let mut rag = Self::create(config, name, save_path, data)?;
+        let mut rag = Self::create(context, name, save_path, data)?;
         let mut paths = doc_paths.to_vec();
         if paths.is_empty() {
             paths = add_documents()?;
         };
-        let loaders = config.read().document_loaders.clone();
+        let loaders = context.settings.read().document_loaders.clone();
         let (spinner, spinner_rx) = Spinner::create("");
         abortable_run_with_spinner_rx(
             rag.sync_documents(&paths, true, loaders, Some(spinner)),
@@ -109,20 +112,23 @@ impl Rag {
         Ok(rag)
     }
 
-    pub fn load(config: &GlobalConfig, name: &str, path: &Path) -> Result<Self> {
+    pub fn load(context: &RagContext, name: &str, path: &Path) -> Result<Self> {
         let err = || format!("Failed to load rag '{name}' at '{}'", path.display());
         let content = fs::read_to_string(path).with_context(err)?;
         let data: RagData = serde_yaml_ng::from_str(&content).with_context(err)?;
-        Self::create(config, name, path, data)
+        Self::create(context, name, path, data)
     }
 
-    pub fn create(config: &GlobalConfig, name: &str, path: &Path, data: RagData) -> Result<Self> {
+    pub fn create(context: &RagContext, name: &str, path: &Path, data: RagData) -> Result<Self> {
         let hnsw = data.build_hnsw();
         let bm25 = data.build_bm25();
-        let embedding_model =
-            Model::retrieve_model(&config.read(), &data.embedding_model, ModelType::Embedding)?;
+        let embedding_model = Model::retrieve_model(
+            &context.client.providers.read(),
+            &data.embedding_model,
+            ModelType::Embedding,
+        )?;
         let rag = Rag {
-            config: config.clone(),
+            context: context.clone(),
             name: name.to_string(),
             path: path.display().to_string(),
             data,
@@ -142,10 +148,10 @@ impl Rag {
         &mut self,
         document_paths: &[String],
         refresh: bool,
-        config: &GlobalConfig,
+        context: &RagContext,
         abort_signal: AbortSignal,
     ) -> Result<()> {
-        let loaders = config.read().document_loaders.clone();
+        let loaders = context.settings.read().document_loaders.clone();
         let (spinner, spinner_rx) = Spinner::create("");
         abortable_run_with_spinner_rx(
             self.sync_documents(document_paths, refresh, loaders, Some(spinner)),
@@ -159,13 +165,13 @@ impl Rag {
         Ok(())
     }
 
-    pub fn create_config(config: &GlobalConfig) -> Result<(Model, usize, usize)> {
+    pub fn create_config(context: &RagContext) -> Result<(Model, usize, usize)> {
         let (embedding_model_id, chunk_size, chunk_overlap) = {
-            let config = config.read();
+            let settings = context.settings.read();
             (
-                config.rag_embedding_model.clone(),
-                config.rag_chunk_size,
-                config.rag_chunk_overlap,
+                settings.embedding_model.clone(),
+                settings.chunk_size,
+                settings.chunk_overlap,
             )
         };
         let embedding_model_id = match embedding_model_id {
@@ -174,15 +180,18 @@ impl Rag {
                 value
             }
             None => {
-                let models = list_models(&config.read(), ModelType::Embedding);
+                let models = list_models(&context.client.providers.read(), ModelType::Embedding);
                 if models.is_empty() {
                     bail!("No available embedding model");
                 }
                 select_embedding_model(&models)?
             }
         };
-        let embedding_model =
-            Model::retrieve_model(&config.read(), &embedding_model_id, ModelType::Embedding)?;
+        let embedding_model = Model::retrieve_model(
+            &context.client.providers.read(),
+            &embedding_model_id,
+            ModelType::Embedding,
+        )?;
 
         let chunk_size = match chunk_size {
             Some(value) => {
@@ -538,9 +547,12 @@ impl Rag {
 
         let ids = match rerank_model {
             Some(model_id) => {
-                let model =
-                    Model::retrieve_model(&self.config.read(), model_id, ModelType::Reranker)?;
-                let client = init_client(&self.config, Some(model))?;
+                let model = Model::retrieve_model(
+                    &self.context.client.providers.read(),
+                    model_id,
+                    ModelType::Reranker,
+                )?;
+                let client = init_client(&self.context.client, model)?;
                 let ids: IndexSet<DocumentId> = [vector_search_ids, keyword_search_ids]
                     .concat()
                     .into_iter()
@@ -643,7 +655,7 @@ impl Rag {
         data: EmbeddingsData,
         spinner: Option<Spinner>,
     ) -> Result<EmbeddingsOutput> {
-        let embedding_client = init_client(&self.config, Some(self.embedding_model.clone()))?;
+        let embedding_client = init_client(&self.context.client, self.embedding_model.clone())?;
         let EmbeddingsData { texts, query } = data;
         let batch_size = self
             .data

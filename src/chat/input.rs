@@ -1,29 +1,31 @@
-use super::{Config, GlobalConfig, LastMessage, Role, Session};
-use crate::config::role::RoleLike;
-use crate::utils::{
-    MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, expand_glob_paths, fetch_with_loaders,
-    get_patch_extension, is_url, load_file, load_protocol_path, resolve_home_dir, strip_think_tag,
-    to_absolute_path,
-};
-
+use crate::chat::role::{Role, RoleLike};
+use crate::chat::session::Session;
+use crate::chat::{AppContext, Conversation, LastMessage};
 use crate::client::{
     ChatCompletionsData, Client, ImageUrl, Message, MessageContent, MessageContentPart,
     MessageContentToolCalls, MessageRole, Model, init_client, patch_messages,
 };
 use crate::function::ToolResult;
-use crate::utils::{AbortSignal, base64_encode, is_loader_protocol, sha256};
+use crate::utils::{
+    AbortSignal, MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, base64_encode,
+    expand_glob_paths, fetch_with_loaders, get_patch_extension, is_loader_protocol, is_url,
+    load_file, load_protocol_path, resolve_home_dir, sha256, strip_think_tag, to_absolute_path,
+};
 
 use anyhow::{Context, Result, bail};
 use indexmap::IndexSet;
-use std::{collections::HashMap, fs::File, io::Read};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
 
 const IMAGE_EXTS: [&str; 5] = ["png", "jpeg", "jpg", "webp", "gif"];
 const SUMMARY_MAX_WIDTH: usize = 80;
 
 #[derive(Debug, Clone)]
 pub struct Input {
-    config: GlobalConfig,
+    config: AppContext,
     text: String,
     raw: (String, Vec<String>),
     patched_text: Option<String>,
@@ -40,8 +42,8 @@ pub struct Input {
 }
 
 impl Input {
-    pub fn from_str(config: &GlobalConfig, text: &str, role: Option<Role>) -> Self {
-        let (role, with_session, with_agent) = resolve_role(&config.read(), role);
+    pub fn from_str(config: &AppContext, text: &str, role: Option<Role>) -> Self {
+        let (role, with_session, with_agent) = resolve_role(&config.conversation.read(), role);
         Self {
             config: config.clone(),
             text: text.to_string(),
@@ -61,12 +63,12 @@ impl Input {
     }
 
     pub async fn from_files(
-        config: &GlobalConfig,
+        config: &AppContext,
         raw_text: &str,
         paths: Vec<String>,
         role: Option<Role>,
     ) -> Result<Self> {
-        let loaders = config.read().document_loaders.clone();
+        let loaders = config.settings.rag.read().document_loaders.clone();
         let (raw_paths, local_paths, remote_urls, external_cmds, protocol_paths, with_last_reply) =
             resolve_paths(&loaders, paths)?;
         let mut last_reply = None;
@@ -84,7 +86,9 @@ impl Input {
             texts.push(raw_text.to_string());
         };
         if with_last_reply {
-            if let Some(LastMessage { input, output, .. }) = config.read().last_message.as_ref() {
+            if let Some(LastMessage { input, output, .. }) =
+                config.conversation.read().last_message.as_ref()
+            {
                 if !output.is_empty() {
                     last_reply = Some(output.clone())
                 } else if let Some(v) = input.last_reply.as_ref() {
@@ -108,7 +112,7 @@ impl Input {
                 ));
             }
         }
-        let (role, with_session, with_agent) = resolve_role(&config.read(), role);
+        let (role, with_session, with_agent) = resolve_role(&config.conversation.read(), role);
         Ok(Self {
             config: config.clone(),
             text: texts.join("\n"),
@@ -128,7 +132,7 @@ impl Input {
     }
 
     pub async fn from_files_with_spinner(
-        config: &GlobalConfig,
+        config: &AppContext,
         raw_text: &str,
         paths: Vec<String>,
         role: Option<Role>,
@@ -170,12 +174,12 @@ impl Input {
     }
 
     pub fn stream(&self) -> bool {
-        let config = self.config.read();
+        let config = self.config.conversation.read();
         // Étape 13 / Q16 : l'override `stream` de l'agent (y compris `%agent%`) prime
         // sur le `stream` global de config.yaml.
         let stream = match &config.agent {
-            Some(agent) => agent.stream().unwrap_or(config.stream),
-            None => config.stream,
+            Some(agent) => agent.stream().unwrap_or(config.settings.run.read().stream),
+            None => config.settings.run.read().stream,
         };
         stream && !self.role().model().no_stream()
     }
@@ -197,7 +201,7 @@ impl Input {
     }
 
     pub fn set_regenerate(&mut self) {
-        let role = self.config.read().extract_role();
+        let role = self.config.conversation.read().extract_role();
         if role.name() == self.role().name() {
             self.role = role;
         }
@@ -209,9 +213,10 @@ impl Input {
         if self.text.is_empty() {
             return Ok(());
         }
-        let rag = self.config.read().rag.clone();
+        let rag = self.config.conversation.read().rag.clone();
         if let Some(rag) = rag {
-            let result = Config::search_rag(&self.config, &rag, &self.text, abort_signal).await?;
+            let result =
+                Conversation::search_rag(&self.config, &rag, &self.text, abort_signal).await?;
             self.patched_text = Some(result);
             self.rag_name = Some(rag.name().to_string());
         }
@@ -232,8 +237,15 @@ impl Input {
         self
     }
 
+    pub fn context(&self) -> &AppContext {
+        &self.config
+    }
+
     pub fn create_client(&self) -> Result<Box<dyn Client>> {
-        init_client(&self.config, Some(self.role().model().clone()))
+        init_client(
+            &self.config.settings.client_context(),
+            self.role().model().clone(),
+        )
     }
 
     pub async fn fetch_chat_text(&self) -> Result<String> {
@@ -252,7 +264,11 @@ impl Input {
         patch_messages(&mut messages, model);
         model.guard_max_input_tokens(&messages)?;
         let (temperature, top_p) = (self.role().temperature(), self.role().top_p());
-        let functions = self.config.read().select_functions(self.role());
+        let functions = self
+            .config
+            .conversation
+            .read()
+            .select_functions(self.role());
         Ok(ChatCompletionsData {
             messages,
             temperature,
@@ -263,11 +279,12 @@ impl Input {
     }
 
     pub fn build_messages(&self) -> Result<Vec<Message>> {
-        let mut messages = if let Some(session) = self.session(&self.config.read().session) {
-            session.build_messages(self)
-        } else {
-            self.role().build_messages(self)
-        };
+        let mut messages =
+            if let Some(session) = self.session(&self.config.conversation.read().session) {
+                session.build_messages(self)
+            } else {
+                self.role().build_messages(self)
+            };
         if let Some(tool_calls) = &self.tool_calls {
             messages.push(Message::new(
                 MessageRole::Assistant,
@@ -278,7 +295,7 @@ impl Input {
     }
 
     pub fn echo_messages(&self) -> String {
-        if let Some(session) = self.session(&self.config.read().session) {
+        if let Some(session) = self.session(&self.config.conversation.read().session) {
             session.echo_messages(self)
         } else {
             self.role().echo_messages(self)
@@ -387,7 +404,7 @@ impl Input {
     }
 }
 
-fn resolve_role(config: &Config, role: Option<Role>) -> (Role, bool, bool) {
+fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool) {
     match role {
         Some(v) => (v, false, false),
         None => (
@@ -564,16 +581,16 @@ fn read_media_to_data_url(image_path: &str) -> Result<String> {
 #[cfg(test)]
 mod stream_inheritance_tests {
     use super::Input;
-    use crate::config::agent::Agent;
-    use crate::config::{Config, GlobalConfig, Model};
-    use parking_lot::RwLock;
-    use std::sync::Arc;
+    use crate::chat::AppContext;
+    use crate::chat::Conversation;
+    use crate::chat::agent::Agent;
+    use crate::client::Model;
 
-    fn test_global_config(stream: bool) -> GlobalConfig {
-        let mut config = Config::default();
-        config.stream = stream;
+    fn test_global_config(stream: bool) -> AppContext {
+        let mut config = Conversation::default();
+        config.settings.run.write().stream = stream;
         config.model = Model::new("openai", "gpt-4o");
-        Arc::new(RwLock::new(config))
+        AppContext::new(config)
     }
 
     #[test]
@@ -581,7 +598,7 @@ mod stream_inheritance_tests {
         // Global true, override agent false -> false.
         let global = test_global_config(true);
         {
-            let mut config = global.write();
+            let mut config = global.conversation.write();
             let mut agent = Agent::mock();
             agent.set_stream(Some(false));
             config.agent = Some(agent);
@@ -592,7 +609,7 @@ mod stream_inheritance_tests {
         // Global false, override agent true -> true.
         let global = test_global_config(false);
         {
-            let mut config = global.write();
+            let mut config = global.conversation.write();
             let mut agent = Agent::mock();
             agent.set_stream(Some(true));
             config.agent = Some(agent);
@@ -605,7 +622,7 @@ mod stream_inheritance_tests {
     fn agent_without_stream_uses_global() {
         let global = test_global_config(true);
         {
-            let mut config = global.write();
+            let mut config = global.conversation.write();
             config.agent = Some(Agent::mock());
         }
         let input = Input::from_str(&global, "hi", None);
@@ -613,7 +630,7 @@ mod stream_inheritance_tests {
 
         let global = test_global_config(false);
         {
-            let mut config = global.write();
+            let mut config = global.conversation.write();
             config.agent = Some(Agent::mock());
         }
         let input = Input::from_str(&global, "hi", None);

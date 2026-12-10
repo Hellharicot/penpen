@@ -1,14 +1,12 @@
-use super::{
-    ApiPatch, MessageContentToolCalls, RequestPatch, list_all_models, list_client_names,
-    message::{Message, MessageContent, MessageContentPart},
-};
-
-use crate::config::Config;
+use super::message::{Message, MessageContent, MessageContentPart};
+use super::{ApiPatch, MessageContentToolCalls, RequestPatch, list_all_models, list_client_names};
+use crate::config::settings::ProviderSettings;
 use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
 use std::fmt::Display;
 
 const PER_MESSAGES_TOKENS: usize = 5;
@@ -44,7 +42,11 @@ impl Model {
             .collect()
     }
 
-    pub fn retrieve_model(config: &Config, model_id: &str, model_type: ModelType) -> Result<Self> {
+    pub fn retrieve_model(
+        config: &ProviderSettings,
+        model_id: &str,
+        model_type: ModelType,
+    ) -> Result<Self> {
         let models = list_all_models(config);
         let (client_name, model_name) = match model_id.split_once(':') {
             Some((client_name, model_name)) => {

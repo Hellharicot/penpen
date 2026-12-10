@@ -1,21 +1,25 @@
+mod display;
 mod markdown;
 mod stream;
 
+pub use self::display::{print_markdown, render_options};
 pub use self::markdown::{MarkdownRender, RenderOptions};
 use self::stream::{markdown_stream, raw_stream};
 
+use crate::client::SseEvent;
+use crate::config::settings::DisplaySettings;
+use crate::config::settings::Shared;
 use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, error_text, pretty_error};
-use crate::{client::SseEvent, config::GlobalConfig};
 
 use anyhow::Result;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 pub async fn render_stream(
     rx: UnboundedReceiver<SseEvent>,
-    config: &GlobalConfig,
+    display: &Shared<DisplaySettings>,
     abort_signal: AbortSignal,
 ) -> Result<()> {
-    let show_thinking = config.read().show_thinking;
+    let show_thinking = display.read().show_thinking;
     let rx = if show_thinking {
         rx
     } else {
@@ -37,8 +41,8 @@ pub async fn render_stream(
         });
         rx2
     };
-    let ret = if *IS_STDOUT_TERMINAL && config.read().highlight {
-        let render_options = config.read().render_options()?;
+    let ret = if *IS_STDOUT_TERMINAL && display.read().highlight {
+        let render_options = render_options(&display.read())?;
         let mut render = MarkdownRender::init(render_options)?;
         markdown_stream(rx, &mut render, &abort_signal).await
     } else {
