@@ -1,9 +1,9 @@
 use super::{ToolCall, catch_error};
 use crate::utils::AbortSignal;
-use log::warn;
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{Stream, StreamExt};
+use log::warn;
 use reqwest::RequestBuilder;
 use reqwest_eventsource::{Error as EventSourceError, Event, RequestBuilderExt};
 use serde_json::Value;
@@ -93,62 +93,45 @@ pub enum SseEvent {
     Done,
 }
 
-#[derive(Debug)]
-pub struct SseMmessage {
-    #[allow(unused)]
-    pub event: String,
-    pub data: String,
-}
-
+/// Calls `handle` with the data of each event, until it returns `true`.
 pub async fn sse_stream<F>(builder: RequestBuilder, mut handle: F) -> Result<()>
 where
-    F: FnMut(SseMmessage) -> Result<bool>,
+    F: FnMut(&str) -> Result<bool>,
 {
-    let mut es = builder.eventsource()?;
-    while let Some(event) = es.next().await {
-        match event {
-            Ok(Event::Open) => {}
-            Ok(Event::Message(message)) => {
-                let message = SseMmessage {
-                    event: message.event,
-                    data: message.data,
-                };
-                if handle(message)? {
-                    break;
-                }
-            }
-            Err(err) => {
-                match err {
-                    EventSourceError::StreamEnded => {}
-                    EventSourceError::InvalidStatusCode(status, res) => {
-                        let text = res.text().await?;
-                        let data: Value = match text.parse() {
-                            Ok(data) => data,
-                            Err(_) => {
-                                bail!(
-                                    "Invalid response data: {text} (status: {})",
-                                    status.as_u16()
-                                );
-                            }
-                        };
-                        catch_error(&data, status.as_u16())?;
-                    }
-                    EventSourceError::InvalidContentType(header_value, res) => {
-                        let text = res.text().await?;
-                        bail!(
-                            "Invalid response event-stream. content-type: {}, data: {text}",
-                            header_value.to_str().unwrap_or_default()
-                        );
-                    }
-                    _ => {
-                        bail!("{}", err);
-                    }
-                }
-                es.close();
-            }
+    let mut events = builder.eventsource()?;
+    while let Some(event) = events.next().await {
+        let message = match event {
+            Ok(Event::Open) => continue,
+            Ok(Event::Message(message)) => message,
+            Err(EventSourceError::StreamEnded) => break,
+            Err(err) => return explain_sse_error(err).await,
+        };
+        if handle(&message.data)? {
+            break;
         }
     }
     Ok(())
+}
+
+async fn explain_sse_error(err: EventSourceError) -> Result<()> {
+    match err {
+        EventSourceError::InvalidStatusCode(status, res) => {
+            let text = res.text().await?;
+            let status = status.as_u16();
+            let Ok(data) = text.parse::<Value>() else {
+                bail!("Invalid response data: {text} (status: {status})");
+            };
+            catch_error(&data, status)
+        }
+        EventSourceError::InvalidContentType(header_value, res) => {
+            let text = res.text().await?;
+            bail!(
+                "Invalid response event-stream. content-type: {}, data: {text}",
+                header_value.to_str().unwrap_or_default()
+            )
+        }
+        err => bail!("{err}"),
+    }
 }
 
 pub async fn json_stream<S, F, E>(mut stream: S, mut handle: F) -> Result<()>
@@ -163,15 +146,12 @@ where
         let chunk_bytes =
             chunk_bytes.map_err(|err| anyhow!("Failed to read json stream, {err}"))?;
         unparsed_bytes.extend(chunk_bytes);
-        match std::str::from_utf8(&unparsed_bytes) {
-            Ok(text) => {
-                parser.process(text, &mut handle)?;
-                unparsed_bytes.clear();
-            }
-            Err(_) => {
-                continue;
-            }
-        }
+        // A chunk can end in the middle of a character.
+        let Ok(text) = std::str::from_utf8(&unparsed_bytes) else {
+            continue;
+        };
+        parser.process(text, &mut handle)?;
+        unparsed_bytes.clear();
     }
     if !unparsed_bytes.is_empty() {
         let text = std::str::from_utf8(&unparsed_bytes)?;
@@ -199,51 +179,52 @@ impl JsonStreamParser {
         self.buffer.extend(text.chars());
 
         for i in self.cursor..self.buffer.len() {
-            let ch = self.buffer[i];
-            if self.quoting {
-                if ch == '\\' {
-                    self.escape = !self.escape;
-                } else {
-                    if !self.escape && ch == '"' {
-                        self.quoting = false;
-                    }
-                    self.escape = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => {
-                    self.quoting = true;
-                    self.escape = false;
-                }
-                '{' => {
-                    if self.balances.is_empty() {
-                        self.start = Some(i);
-                    }
-                    self.balances.push(ch);
-                }
-                '[' => {
-                    if self.start.is_some() {
-                        self.balances.push(ch);
-                    }
-                }
-                '}' => {
-                    self.balances.pop();
-                    if self.balances.is_empty()
-                        && let Some(start) = self.start.take()
-                    {
-                        let value: String = self.buffer[start..=i].iter().collect();
-                        handle(&value)?;
-                    }
-                }
-                ']' => {
-                    self.balances.pop();
-                }
-                _ => {}
+            if let Some(value) = self.read_char(i) {
+                handle(&value)?;
             }
         }
         self.cursor = self.buffer.len();
         Ok(())
+    }
+
+    /// Returns a top-level object when the character at `i` completes one.
+    fn read_char(&mut self, i: usize) -> Option<String> {
+        let ch = self.buffer[i];
+        if self.quoting {
+            self.read_quoted(ch);
+            return None;
+        }
+        if ch == '{' && self.balances.is_empty() {
+            self.start = Some(i);
+        }
+        match ch {
+            '"' => self.quoting = true,
+            '{' => self.balances.push(ch),
+            '[' if self.start.is_some() => self.balances.push(ch),
+            ']' => drop(self.balances.pop()),
+            '}' => {
+                self.balances.pop();
+                return self.take_value(i);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn read_quoted(&mut self, ch: char) {
+        if ch == '"' && !self.escape {
+            self.quoting = false;
+        }
+        self.escape = ch == '\\' && !self.escape;
+    }
+
+    /// The object that ends at `end`, unless it is nested in another one.
+    fn take_value(&mut self, end: usize) -> Option<String> {
+        if !self.balances.is_empty() {
+            return None;
+        }
+        let start = self.start.take()?;
+        Some(self.buffer[start..=end].iter().collect())
     }
 }
 

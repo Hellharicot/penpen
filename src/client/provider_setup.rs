@@ -7,7 +7,7 @@ use anyhow::{Result, bail};
 use fancy_regex::Regex;
 use inquire::list_option::ListOption;
 use inquire::validator::Validation;
-use inquire::{MultiSelect, Select, Text, required};
+use inquire::{CustomUserError, MultiSelect, Select, Text, required};
 use serde_json::{Value, json};
 
 use std::sync::LazyLock;
@@ -67,107 +67,91 @@ fn ask_compatible_settings(client: &str) -> Result<(String, Value)> {
     Ok((name, config))
 }
 
+/// Adds the models to the config unless PenPen already knows them, and returns the
+/// default one.
 async fn set_client_models_config(client_config: &mut Value, client: &str) -> Result<String> {
     if let Some(provider) = ALL_PROVIDER_MODELS.iter().find(|v| v.provider == client) {
-        let models: Vec<String> = provider
-            .models
-            .iter()
-            .filter(|v| v.model_type == "chat")
-            .map(|v| v.name.clone())
-            .collect();
-        let model_name = select_model(models)?;
+        let chat_models = provider.models.iter().filter(|v| v.model_type == "chat");
+        let model_name = select_model(chat_models.map(|v| v.name.clone()).collect())?;
         return Ok(format!("{client}:{model_name}"));
     }
-    let mut model_names = vec![];
-    if let (Some(true), Some(api_base), api_key) = (
-        client_config["type"]
-            .as_str()
-            .map(|v| v == OPENAI_COMPATIBLE),
-        client_config["api_base"].as_str(),
-        client_config["api_key"]
-            .as_str()
-            .map(|v| v.to_string())
-            .or_else(|| {
-                let env_name = format!("{client}_api_key").to_ascii_uppercase();
-                std::env::var(&env_name).ok()
-            }),
-    ) {
-        match abortable_run_with_spinner(
-            fetch_models(api_base, api_key.as_deref()),
-            "Fetching models",
-            create_abort_signal(),
-        )
-        .await
-        {
-            Ok(fetched_models) => {
-                model_names = MultiSelect::new("LLMs to include (required):", fetched_models)
-                    .with_validator(|list: &[ListOption<&String>]| {
-                        if list.is_empty() {
-                            Ok(Validation::Invalid(
-                                "At least one item must be selected".into(),
-                            ))
-                        } else {
-                            Ok(Validation::Valid)
-                        }
-                    })
-                    .prompt()?;
-            }
-            Err(err) => {
-                eprintln!("✗ Fetch models failed: {err}");
-            }
-        }
-    }
+    let mut model_names = fetch_model_names(client_config, client).await?;
     if model_names.is_empty() {
-        model_names = prompt_input_string(
-            "LLMs to add",
-            true,
-            Some("Separated by commas, e.g. llama3.3,qwen2.5"),
-        )?
-        .split(',')
-        .filter_map(|v| {
-            let v = v.trim();
-            if v.is_empty() {
-                None
-            } else {
-                Some(v.to_string())
-            }
-        })
-        .collect::<Vec<_>>();
+        model_names = ask_model_names()?;
     }
     if model_names.is_empty() {
         bail!("No models");
     }
-    let models: Vec<Value> = model_names
-        .iter()
-        .map(|v| {
-            let l = v.to_lowercase();
-            if l.contains("rank") {
-                json!({
-                    "name": v,
-                    "type": "reranker",
-                })
-            } else if let Ok(true) = EMBEDDING_MODEL_RE.is_match(&l) {
-                json!({
-                    "name": v,
-                    "type": "embedding",
-                    "default_chunk_size": 1000,
-                    "max_batch_size": 100
-                })
-            } else if v.contains("vision") {
-                json!({
-                    "name": v,
-                    "supports_vision": true
-                })
-            } else {
-                json!({
-                    "name": v,
-                })
-            }
-        })
-        .collect();
-    client_config["models"] = models.into();
+    client_config["models"] = model_names.iter().map(|v| guess_model(v)).collect();
     let model_name = select_model(model_names)?;
     Ok(format!("{client}:{model_name}"))
+}
+
+/// Lets the user pick among the models the server lists. Empty when it cannot tell.
+async fn fetch_model_names(client_config: &Value, client: &str) -> Result<Vec<String>> {
+    let Some(api_base) = client_config["api_base"].as_str() else {
+        return Ok(vec![]);
+    };
+    if client_config["type"] != OPENAI_COMPATIBLE {
+        return Ok(vec![]);
+    }
+    let api_key = client_config["api_key"]
+        .as_str()
+        .map(|v| v.to_string())
+        .or_else(|| std::env::var(format!("{client}_api_key").to_ascii_uppercase()).ok());
+
+    let fetched = abortable_run_with_spinner(
+        fetch_models(api_base, api_key.as_deref()),
+        "Fetching models",
+        create_abort_signal(),
+    )
+    .await;
+    match fetched {
+        Ok(models) => Ok(MultiSelect::new("LLMs to include (required):", models)
+            .with_validator(require_selection)
+            .prompt()?),
+        Err(err) => {
+            eprintln!("✗ Fetch models failed: {err}");
+            Ok(vec![])
+        }
+    }
+}
+
+fn require_selection(list: &[ListOption<&String>]) -> Result<Validation, CustomUserError> {
+    Ok(match list.is_empty() {
+        true => Validation::Invalid("At least one item must be selected".into()),
+        false => Validation::Valid,
+    })
+}
+
+fn ask_model_names() -> Result<Vec<String>> {
+    let help = "Separated by commas, e.g. llama3.3,qwen2.5";
+    let names = prompt_input_string("LLMs to add", true, Some(help))?;
+    let names = names.split(',').map(|v| v.trim());
+    Ok(names
+        .filter(|v| !v.is_empty())
+        .map(|v| v.to_string())
+        .collect())
+}
+
+/// What the name of a model tells about it.
+fn guess_model(name: &str) -> Value {
+    let lowercase = name.to_lowercase();
+    if lowercase.contains("rank") {
+        return json!({ "name": name, "type": "reranker" });
+    }
+    if EMBEDDING_MODEL_RE.is_match(&lowercase).unwrap_or_default() {
+        return json!({
+            "name": name,
+            "type": "embedding",
+            "default_chunk_size": 1000,
+            "max_batch_size": 100
+        });
+    }
+    if name.contains("vision") {
+        return json!({ "name": name, "supports_vision": true });
+    }
+    json!({ "name": name })
 }
 
 fn select_model(model_names: Vec<String>) -> Result<String> {
@@ -201,4 +185,20 @@ fn prompt_input_string(
     }
     let text = text.prompt()?;
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guess_model;
+
+    #[test]
+    fn model_properties_are_guessed_from_the_name() {
+        assert_eq!(guess_model("BGE-Reranker")["type"], "reranker");
+        assert_eq!(guess_model("nomic-embed-text")["type"], "embedding");
+        assert_eq!(guess_model("llama3.2-vision")["supports_vision"], true);
+        assert_eq!(
+            guess_model("llama3.3"),
+            serde_json::json!({"name": "llama3.3"})
+        );
+    }
 }

@@ -8,7 +8,7 @@ mod model;
 mod provider_models;
 mod provider_setup;
 #[cfg(test)]
-mod provider_snapshots;
+mod provider_traffic_tests;
 mod providers;
 mod request;
 mod response;

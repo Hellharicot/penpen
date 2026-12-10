@@ -17,13 +17,13 @@ pub use self::openai::{CommonRerank, OpenAiEmbeddings, OpenAiFormat};
 
 use crate::client::stream_writer::StreamWriter;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Message,
-    MessageContent, MessageContentPart, Model, RerankData, RerankOutput,
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Message, Model,
+    RerankData, RerankOutput,
 };
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 pub trait ChatFormat: Send + Sync {
     fn build_body(&self, data: ChatCompletionsData, model: &Model) -> Result<Value>;
@@ -74,18 +74,11 @@ fn parse_embeddings<T: DeserializeOwned>(reply: Value) -> Result<T> {
 
 /// For the formats that only take images as inline data.
 fn reject_network_images(messages: &[Message]) -> Result<()> {
-    let mut urls = vec![];
-    for message in messages {
-        if let MessageContent::Array(parts) = &message.content {
-            for part in parts {
-                if let MessageContentPart::ImageUrl { image_url } = part
-                    && split_data_url(&image_url.url).is_none()
-                {
-                    urls.push(&image_url.url);
-                }
-            }
-        }
-    }
+    let urls: Vec<&str> = messages
+        .iter()
+        .flat_map(|v| v.content.image_urls())
+        .filter(|v| split_data_url(v).is_none())
+        .collect();
     if !urls.is_empty() {
         bail!("The model does not support network images: {urls:?}");
     }
@@ -106,8 +99,4 @@ fn set_some<T: Into<Value>>(object: &mut Value, key: &str, value: Option<T>) {
     if let Some(value) = value {
         object[key] = value.into();
     }
-}
-
-fn str_field<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
-    map.get(key)?.as_str()
 }

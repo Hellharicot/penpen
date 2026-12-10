@@ -153,22 +153,26 @@ pub async fn read_aws_events(
         buffer.extend_from_slice(&chunk?);
         while let DecodedFrame::Complete(message) = decoder.decode_frame(&mut buffer)? {
             let headers = parse_response_headers(&message)?;
-            let message_type = headers.message_type.as_str();
-            let smithy_type = headers.smithy_type.as_str();
-            match message_type {
-                "event" => on_event(smithy_type, std::str::from_utf8(message.payload())?)?,
-                "exception" => {
-                    let payload = base64_decode(message.payload())?;
-                    let data = String::from_utf8_lossy(&payload);
-                    bail!("Invalid response data: {data} (smithy_type: {smithy_type})")
-                }
-                _ => bail!(
-                    "Unrecognized message, message_type: {message_type}, smithy_type: {smithy_type}",
-                ),
-            }
+            let event_type = headers.smithy_type.as_str();
+            check_message_type(headers.message_type.as_str(), event_type, message.payload())?;
+            on_event(event_type, std::str::from_utf8(message.payload())?)?;
         }
     }
     Ok(())
+}
+
+fn check_message_type(message_type: &str, smithy_type: &str, payload: &[u8]) -> Result<()> {
+    match message_type {
+        "event" => Ok(()),
+        "exception" => {
+            let payload = base64_decode(payload)?;
+            let data = String::from_utf8_lossy(&payload);
+            bail!("Invalid response data: {data} (smithy_type: {smithy_type})")
+        }
+        _ => {
+            bail!("Unrecognized message, message_type: {message_type}, smithy_type: {smithy_type}",)
+        }
+    }
 }
 
 #[cfg(test)]

@@ -173,14 +173,11 @@ async fn read_stream(
         parser.on_event(event_type, &data, writer)
     };
     if framing == Framing::Sse {
-        return sse_stream(request, |message| {
-            if message.data == "[DONE]" {
-                return Ok(true);
-            }
-            on_event("", &message.data)?;
-            Ok(false)
-        })
-        .await;
+        let handle = |data: &str| match data {
+            "[DONE]" => Ok(true),
+            data => on_event("", data).map(|_| false),
+        };
+        return sse_stream(request, handle).await;
     }
     let response = request.send().await?;
     let status = response.status();

@@ -136,32 +136,35 @@ fn build_message(message: Message) -> Vec<Value> {
             let parts: Vec<Value> = parts.into_iter().map(build_part).collect();
             vec![json!({ "role": role, "parts": parts })]
         }
-        MessageContent::ToolCalls(MessageContentToolCalls { tool_results, .. }) => {
-            let mut model_parts = vec![];
-            let mut function_parts = vec![];
-            for tool_result in tool_results {
-                model_parts.push(json!({
-                    "functionCall": {
-                        "name": tool_result.call.name,
-                        "args": tool_result.call.arguments,
-                    }
-                }));
-                function_parts.push(json!({
-                    "functionResponse": {
-                        "name": tool_result.call.name,
-                        "response": {
-                            "name": tool_result.call.name,
-                            "content": tool_result.output,
-                        }
-                    }
-                }));
-            }
-            vec![
-                json!({ "role": "model", "parts": model_parts }),
-                json!({ "role": "function", "parts": function_parts }),
-            ]
-        }
+        MessageContent::ToolCalls(calls) => build_tool_exchange(calls),
     }
+}
+
+fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<Value> {
+    let MessageContentToolCalls { tool_results, .. } = calls;
+    let mut model_parts = vec![];
+    let mut function_parts = vec![];
+    for tool_result in tool_results {
+        model_parts.push(json!({
+            "functionCall": {
+                "name": tool_result.call.name,
+                "args": tool_result.call.arguments,
+            }
+        }));
+        function_parts.push(json!({
+            "functionResponse": {
+                "name": tool_result.call.name,
+                "response": {
+                    "name": tool_result.call.name,
+                    "content": tool_result.output,
+                }
+            }
+        }));
+    }
+    vec![
+        json!({ "role": "model", "parts": model_parts }),
+        json!({ "role": "function", "parts": function_parts }),
+    ]
 }
 
 fn build_part(part: MessageContentPart) -> Value {

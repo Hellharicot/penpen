@@ -1,5 +1,6 @@
-use super::message::{Message, MessageContent, MessageContentPart};
-use super::{MessageContentToolCalls, list_all_models, list_client_names};
+use super::message::{Message, MessageContent};
+use super::{list_all_models, list_client_names};
+use crate::client::ToolResult;
 use crate::config::providers::ModelData;
 use crate::config::settings::ProviderSettings;
 use crate::utils::{estimate_token_length, strip_think_tag};
@@ -47,43 +48,32 @@ impl Model {
         model_type: ModelType,
     ) -> Result<Self> {
         let models = list_all_models(config);
-        let (client_name, model_name) = match model_id.split_once(':') {
-            Some((client_name, model_name)) => {
-                if model_name.is_empty() {
-                    (client_name, None)
-                } else {
-                    (client_name, Some(model_name))
-                }
+        let (client_name, model_name) = model_id.split_once(':').unwrap_or((model_id, ""));
+
+        if model_name.is_empty() {
+            let first = models
+                .iter()
+                .find(|v| v.client_name == client_name && v.model_type() == model_type);
+            return match first {
+                Some(model) => Ok((*model).clone()),
+                None => bail!("Unknown {model_type} model '{model_id}'"),
+            };
+        }
+
+        if let Some(model) = models.iter().find(|v| v.id() == model_id) {
+            if model.model_type() != model_type {
+                bail!("Model '{model_id}' is not a {model_type} model")
             }
-            None => (model_id, None),
-        };
-        match model_name {
-            Some(model_name) => {
-                if let Some(model) = models.iter().find(|v| v.id() == model_id) {
-                    if model.model_type() == model_type {
-                        return Ok((*model).clone());
-                    } else {
-                        bail!("Model '{model_id}' is not a {model_type} model")
-                    }
-                }
-                if list_client_names(config).iter().any(|v| *v == client_name)
-                    && model_type.can_create_from_name()
-                {
-                    let mut new_model = Self::new(client_name, model_name);
-                    new_model.data.model_type = model_type.to_string();
-                    return Ok(new_model);
-                }
-            }
-            None => {
-                if let Some(found) = models
-                    .iter()
-                    .find(|v| v.client_name == client_name && v.model_type() == model_type)
-                {
-                    return Ok((*found).clone());
-                }
-            }
-        };
-        bail!("Unknown {model_type} model '{model_id}'")
+            return Ok((*model).clone());
+        }
+
+        let is_known_client = list_client_names(config).iter().any(|v| v == client_name);
+        if !is_known_client || !model_type.can_create_from_name() {
+            bail!("Unknown {model_type} model '{model_id}'")
+        }
+        let mut model = Self::new(client_name, model_name);
+        model.data.model_type = model_type.to_string();
+        Ok(model)
     }
 
     pub fn id(&self) -> String {
@@ -254,39 +244,11 @@ impl Model {
     }
 
     pub fn messages_tokens(&self, messages: &[Message]) -> usize {
-        let messages_len = messages.len();
+        let last = messages.len().saturating_sub(1);
         messages
             .iter()
             .enumerate()
-            .map(|(i, v)| match &v.content {
-                MessageContent::Text(text) => {
-                    if v.role.is_assistant() && i != messages_len - 1 {
-                        estimate_token_length(&strip_think_tag(text))
-                    } else {
-                        estimate_token_length(text)
-                    }
-                }
-                MessageContent::Array(list) => list
-                    .iter()
-                    .map(|v| match v {
-                        MessageContentPart::Text { text } => estimate_token_length(text),
-                        MessageContentPart::ImageUrl { .. } => 0,
-                    })
-                    .sum(),
-                MessageContent::ToolCalls(MessageContentToolCalls {
-                    tool_results, text, ..
-                }) => {
-                    estimate_token_length(text)
-                        + tool_results
-                            .iter()
-                            .map(|v| {
-                                serde_json::to_string(v)
-                                    .map(|v| estimate_token_length(&v))
-                                    .unwrap_or_default()
-                            })
-                            .sum::<usize>()
-                }
-            })
+            .map(|(i, message)| message_tokens(message, i == last))
             .sum()
     }
 
@@ -312,6 +274,29 @@ impl Model {
         }
         Ok(())
     }
+}
+
+/// Reasoning is only sent back for the last message, so it only counts there.
+fn message_tokens(message: &Message, is_last: bool) -> usize {
+    match &message.content {
+        MessageContent::Text(text) if message.role.is_assistant() && !is_last => {
+            estimate_token_length(&strip_think_tag(text))
+        }
+        MessageContent::Text(text) => estimate_token_length(text),
+        MessageContent::Array(parts) => parts
+            .iter()
+            .filter_map(|v| v.as_text())
+            .map(estimate_token_length)
+            .sum(),
+        MessageContent::ToolCalls(calls) => {
+            let results = calls.tool_results.iter().map(tool_result_tokens);
+            estimate_token_length(&calls.text) + results.sum::<usize>()
+        }
+    }
+}
+
+fn tool_result_tokens(result: &ToolResult) -> usize {
+    serde_json::to_string(result).map_or(0, |v| estimate_token_length(&v))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -348,5 +333,42 @@ where
     match value {
         Some(value) => value.to_string(),
         None => "-".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Model;
+    use crate::client::{Message, ToolCall, ToolResult};
+    use crate::utils::estimate_token_length;
+
+    use serde_json::json;
+
+    #[test]
+    fn tokens_are_counted_for_every_kind_of_content() {
+        let call = ToolCall::new("t".into(), json!({"city": "Paris"}), None);
+        let result = ToolResult::new(call, json!("sunny today"));
+        let thought = "<think>\na long thought here\n</think>\n\nshort answer";
+        let messages: Vec<Message> = serde_json::from_value(json!([
+            {"role": "assistant", "content": thought},
+            {"role": "user", "content": [
+                {"type": "text", "text": "two words"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
+            ]},
+            {"role": "assistant", "content": {
+                "tool_results": [result], "text": "let me look", "sequence": false,
+            }},
+            {"role": "assistant", "content": thought},
+        ]))
+        .unwrap();
+        // Reasoning only counts in the last message.
+        let expected = estimate_token_length("short answer")
+            + estimate_token_length("two words")
+            + estimate_token_length("let me look")
+            + estimate_token_length(&json!(result).to_string())
+            + estimate_token_length(thought);
+        let model = Model::new("c", "m");
+        assert_eq!(model.messages_tokens(&messages), expected);
+        assert_eq!(model.messages_tokens(&[]), 0);
     }
 }

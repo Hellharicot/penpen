@@ -1,5 +1,5 @@
 //! Snapshots of every provider's wire traffic: the exact request PenPen sends, and
-//! what it makes of canned responses. One JSON file per provider in `snapshots/`.
+//! what it makes of canned responses. One JSON file per provider in `tests/provider_traffic/`.
 //!
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
@@ -323,7 +323,7 @@ async fn rerank_case(client: &dyn Client, reply: Reply) -> Value {
 fn check(name: &str, cases: Vec<(&str, Value)>) {
     *SERVER.lock() = None;
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/client/snapshots")
+        .join("tests/provider_traffic")
         .join(format!("{name}.json"));
     let cases: Map<String, Value> = cases.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
     let actual = serde_json::to_string_pretty(&cases).unwrap() + "\n";
