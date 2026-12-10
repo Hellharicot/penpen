@@ -1,0 +1,511 @@
+{
+  "chat": {
+    "request": {
+      "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/converse",
+      "headers": {
+        "host": "bedrock-runtime.us-east-1.amazonaws.com",
+        "x-amz-security-token": "session",
+        "authorization": "AWS4 SignedHeaders=host;x-amz-date;x-amz-security-token"
+      },
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Hi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "image": {
+                  "format": "png",
+                  "source": {
+                    "bytes": "QUJD"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Let me check."
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-1",
+                  "name": "weather",
+                  "input": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-2",
+                  "name": "weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "toolResult": {
+                  "toolUseId": "call-1",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "toolResult": {
+                  "toolUseId": "call-2",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Let me check."
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-3",
+                  "name": "weather",
+                  "input": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-4",
+                  "name": "weather",
+                  "input": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "toolResult": {
+                  "toolUseId": "call-3",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "toolResult": {
+                  "toolUseId": "call-4",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "Be brief."
+          }
+        ],
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "name": "weather",
+                "description": "Current weather",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "toolSpec": {
+                "name": "now",
+                "description": "Current time",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        }
+      ],
+      "id": null,
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "chat_stream": {
+    "request": {
+      "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/converse-stream",
+      "headers": {
+        "host": "bedrock-runtime.us-east-1.amazonaws.com",
+        "x-amz-security-token": "session",
+        "authorization": "AWS4 SignedHeaders=host;x-amz-date;x-amz-security-token"
+      },
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Hi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "image": {
+                  "format": "png",
+                  "source": {
+                    "bytes": "QUJD"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Let me check."
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-1",
+                  "name": "weather",
+                  "input": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-2",
+                  "name": "weather",
+                  "input": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "toolResult": {
+                  "toolUseId": "call-1",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "toolResult": {
+                  "toolUseId": "call-2",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "text": "Let me check."
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-3",
+                  "name": "weather",
+                  "input": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "toolUse": {
+                  "toolUseId": "call-4",
+                  "name": "weather",
+                  "input": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "toolResult": {
+                  "toolUseId": "call-3",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "toolResult": {
+                  "toolUseId": "call-4",
+                  "content": [
+                    {
+                      "json": {
+                        "sky": "clear"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "system": [
+          {
+            "text": "Be brief."
+          }
+        ],
+        "toolConfig": {
+          "tools": [
+            {
+              "toolSpec": {
+                "name": "weather",
+                "description": "Current weather",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {
+                      "city": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "city"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "toolSpec": {
+                "name": "now",
+                "description": "Current time",
+                "inputSchema": {
+                  "json": {
+                    "type": "object",
+                    "properties": {}
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": null
+    }
+  },
+  "chat_error": {
+    "request": {
+      "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/converse",
+      "headers": {
+        "host": "bedrock-runtime.us-east-1.amazonaws.com",
+        "x-amz-security-token": "session",
+        "authorization": "AWS4 SignedHeaders=host;x-amz-date;x-amz-security-token"
+      },
+      "body": {
+        "inferenceConfig": {
+          "maxTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "text": "Hello"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  },
+  "embeddings": {
+    "request": {
+      "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/test-model/invoke",
+      "headers": {
+        "host": "bedrock-runtime.us-east-1.amazonaws.com",
+        "x-amz-security-token": "session",
+        "authorization": "AWS4 SignedHeaders=host;x-amz-date;x-amz-security-token"
+      },
+      "body": {
+        "texts": [
+          "one",
+          "two"
+        ],
+        "input_type": "search_query"
+      }
+    },
+    "result": [
+      [
+        0.5
+      ],
+      [
+        1.0
+      ]
+    ]
+  }
+}

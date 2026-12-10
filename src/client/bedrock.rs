@@ -636,6 +636,8 @@ fn aws_fetch(
 
     debug!("Request {endpoint} {body}");
 
+    #[cfg(test)]
+    let endpoint = super::provider_snapshots::redirect(endpoint);
     let mut request_builder = client.request(method, endpoint).body(body);
 
     for (key, value) in &headers {

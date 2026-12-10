@@ -1,0 +1,609 @@
+{
+  "chat": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief."
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "call-2",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-2",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-3",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Rome\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-3",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-4",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Bern\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-4",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "description": "Current weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "now",
+              "description": "Current time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        40,
+        20
+      ]
+    }
+  },
+  "chat_stream": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief."
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "call-2",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-2",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-3",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Rome\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-3",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-4",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Bern\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-4",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "description": "Current weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "now",
+              "description": "Current time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": [
+        100,
+        40,
+        20
+      ]
+    }
+  },
+  "chat_error": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  },
+  "stream_error": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief."
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "call-2",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-2",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-3",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Rome\"}"
+                }
+              }
+            ],
+            "content": "Let me check."
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-3",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-4",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Bern\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "call-4",
+            "name": "weather",
+            "content": "{\"sky\":\"clear\"}"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "description": "Current weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "now",
+              "description": "Current time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        }
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  },
+  "embeddings": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/embeddings",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "input": [
+          "one",
+          "two"
+        ],
+        "model": "test-model"
+      }
+    },
+    "result": [
+      [
+        0.5,
+        1.0
+      ],
+      [
+        2.0,
+        4.0
+      ]
+    ]
+  },
+  "chat_reasoning": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/chat/completions",
+      "headers": {
+        "authorization": "Bearer key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "reasoning_effort": "high"
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        40,
+        20
+      ]
+    }
+  }
+}
