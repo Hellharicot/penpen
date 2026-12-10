@@ -38,8 +38,14 @@ pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
             }
         })
         .collect();
-    let title = format!("{title} (raccourcis 1-{}, ↑/↓ + Entrée)", options.len().min(9));
-    match Select::new(&title, hinted.clone()).with_vim_mode(true).prompt() {
+    let title = format!(
+        "{title} (raccourcis 1-{}, ↑/↓ + Entrée)",
+        options.len().min(9)
+    );
+    match Select::new(&title, hinted.clone())
+        .with_vim_mode(true)
+        .prompt()
+    {
         Ok(choice) => hinted.iter().position(|o| *o == choice),
         Err(InquireError::OperationCanceled) | Err(InquireError::OperationInterrupted) => None,
         Err(e) => {
@@ -85,7 +91,7 @@ pub fn confirm(prompt: &str, default_yes: bool) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{confirm_hint, menu_shortcut, shortcut_to_index};
 
     #[test]
     fn shortcut_maps_digits_to_zero_based_index() {

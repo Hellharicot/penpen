@@ -15,21 +15,25 @@
 //! Blackboard (étape 28) et oracle (étape 29).
 
 use crate::client::{
-    chat_completions_with_data, init_client, patch_messages, ChatCompletionsData, Message,
-    MessageContent, MessageRole, Model, ModelType, SseHandler,
+    ChatCompletionsData, Message, MessageContent, MessageRole, Model, ModelType, SseHandler,
+    chat_completions_with_data, init_client, patch_messages,
 };
 use crate::config::GlobalConfig;
-use crate::function::{eval_tool_calls, FunctionDeclaration};
-use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
-use crate::render::render_stream;
-use crate::utils::{wait_abort_signal, AbortSignal};
-use tokio::sync::mpsc::unbounded_channel;
+use crate::function::{FunctionDeclaration, eval_tool_calls};
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
+use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
+use crate::render::render_stream;
+use crate::utils::{AbortSignal, wait_abort_signal};
+use tokio::sync::mpsc::unbounded_channel;
 
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+type SubagentFuture<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
+>;
 
 /// Noms des 4 outils natifs de délégation du harnais.
 pub const DELEGATE_TOOLS: [&str; 5] = [
@@ -93,11 +97,11 @@ pub fn build_subagent_functions(
         if !is_pilot_role(role) && is_delegate_tool_name(name) {
             continue; // anti-récursion : jamais de délégation dans un sous-agent non-pilote
         }
-        if let Some(schema) = harness_tool_schema(name) {
-            if let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema) {
-                out.push(decl);
-                continue;
-            }
+        if let Some(schema) = harness_tool_schema(name)
+            && let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema)
+        {
+            out.push(decl);
+            continue;
         }
         if let Some(decl) = available.iter().find(|d| d.name == name) {
             out.push(decl.clone());
@@ -139,7 +143,9 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
                 .get("question")
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.trim().is_empty())
-                .ok_or_else(|| anyhow::anyhow!("Missing required parameter `question` for {tool}"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `question` for {tool}")
+                })?;
             Ok(question.to_string())
         }
     }
@@ -159,7 +165,7 @@ pub fn run_subagent_session<'a>(
     role: &'a str,
     user_message: &'a str,
     max_rounds: i64,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
+) -> SubagentFuture<'a> {
     run_subagent_session_with_abort(config, role, user_message, max_rounds, None)
 }
 
@@ -171,7 +177,7 @@ pub fn run_subagent_session_with_abort<'a>(
     user_message: &'a str,
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>> {
+) -> SubagentFuture<'a> {
     Box::pin(async move {
         // Étape 8 : session temporaire persistante par rôle et par phase,
         // rechargée à la reprise et accumulée à chaque appel (jamais dans
@@ -215,8 +221,14 @@ pub fn run_subagent_session_with_abort<'a>(
         // on sort la session de la map le temps de l'appel (le write guard
         // n'est pas Send, donc jamais maintenu à travers un .await).
         let mut session = session;
-        let result =
-            run_subagent_session_inner(config, role, session.messages_mut(), max_rounds, abort_signal).await;
+        let result = run_subagent_session_inner(
+            config,
+            role,
+            session.messages_mut(),
+            max_rounds,
+            abort_signal,
+        )
+        .await;
         let result = match result {
             Ok((text, in_tok, cached_tok, out_tok, _new)) => {
                 if !text.is_empty() {
@@ -229,13 +241,17 @@ pub fn run_subagent_session_with_abort<'a>(
             }
             Err(e) => Err(e),
         };
-        config.write().subagent_sessions.insert(role.to_string(), session);
+        config
+            .write()
+            .subagent_sessions
+            .insert(role.to_string(), session);
         // 3. En sortie (succès ET erreur/abort) : on persiste la session pour
         // ne pas perdre l'historique.
         if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
             let cfg = config.read();
             if let Some(session) = cfg.subagent_sessions.get(role) {
-                let _ = crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
+                let _ =
+                    crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
             }
         }
         let (text, in_tok, cached_tok, out_tok) = result?;
@@ -281,20 +297,20 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
         std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"status: (\d{3})").unwrap());
     let mut saw_5xx = false;
     for cause in err.chain() {
-        if let Some(req_err) = cause.downcast_ref::<reqwest::Error>() {
-            if req_err.is_timeout() || req_err.is_connect() {
-                return true; // réseau / timeout
-            }
+        if let Some(req_err) = cause.downcast_ref::<reqwest::Error>()
+            && (req_err.is_timeout() || req_err.is_connect())
+        {
+            return true; // réseau / timeout
         }
         let msg = cause.to_string();
         for cap in STATUS_RE.captures_iter(&msg) {
-            if let Some(m) = cap.ok().and_then(|c| c.get(1)) {
-                if let Ok(code) = m.as_str().parse::<u16>() {
-                    if (500..600).contains(&code) {
-                        saw_5xx = true;
-                    } else if (400..500).contains(&code) {
-                        return false; // 4xx : jamais de retry
-                    }
+            if let Some(m) = cap.ok().and_then(|c| c.get(1))
+                && let Ok(code) = m.as_str().parse::<u16>()
+            {
+                if (500..600).contains(&code) {
+                    saw_5xx = true;
+                } else if (400..500).contains(&code) {
+                    return false; // 4xx : jamais de retry
                 }
             }
         }
@@ -379,7 +395,9 @@ async fn subagent_chat_completions(
                         role,
                         "llm_retry",
                         "",
-                        &format!("tentative {attempt}/{LLM_MAX_ATTEMPTS} — erreur transitoire : {e} — retry dans {backoff}ms"),
+                        &format!(
+                            "tentative {attempt}/{LLM_MAX_ATTEMPTS} — erreur transitoire : {e} — retry dans {backoff}ms"
+                        ),
                         &client.model().id(),
                         0,
                         0,
@@ -496,13 +514,13 @@ pub(crate) async fn run_subagent_session_inner(
         let _round = round;
         round += 1;
         // Étape 33 : CTRL+C global annule le sous-agent en cours.
-        if let Some(ref signal) = abort_signal {
-            if is_aborted(signal) {
-                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
-            }
+        if let Some(ref signal) = abort_signal
+            && is_aborted(signal)
+        {
+            bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
         }
         patch_messages(messages, &model);
-        let data = build_subagent_completion_data(config, &messages, &functions);
+        let data = build_subagent_completion_data(config, messages, &functions);
         // CTRL+C : interruption de l'agent courant sans quitter le process —
         // on annule la requête en cours et on rend la main au pilote.
         let output = tokio::select! {
@@ -633,27 +651,76 @@ pub async fn eval_delegate_tool(
     let user_message = build_delegate_user_message(tool, arguments)?;
     let max_rounds = config.read().max_rounds;
     // C58 : delegate_start. C63 : détail uniforme "début délégation vers %x%".
-    crate::harness::activity::log_event(config, role, "delegate_start", tool, &format!("début délégation vers %{role}%"), "", 0, 0, 0, 0.0);
-    let session = run_subagent_session_with_abort(config, role, &user_message, max_rounds, abort_signal.clone()).await;
+    crate::harness::activity::log_event(
+        config,
+        role,
+        "delegate_start",
+        tool,
+        &format!("début délégation vers %{role}%"),
+        "",
+        0,
+        0,
+        0,
+        0.0,
+    );
+    let session = run_subagent_session_with_abort(
+        config,
+        role,
+        &user_message,
+        max_rounds,
+        abort_signal.clone(),
+    )
+    .await;
     // C63 : interruption CTRL+C -> événement distinct `interrupted`, pas de
     // `delegate_end` standard.
-    if session.is_err() && abort_signal.as_ref().map(|s| s.aborted_ctrlc()).unwrap_or(false) {
-        crate::harness::activity::log_event(config, role, "interrupted", tool, "CTRL+C", "", 0, 0, 0, 0.0);
-        return session.map(|_| None).map_err(|e| e);
+    if session.is_err()
+        && abort_signal
+            .as_ref()
+            .map(|s| s.aborted_ctrlc())
+            .unwrap_or(false)
+    {
+        crate::harness::activity::log_event(
+            config,
+            role,
+            "interrupted",
+            tool,
+            "CTRL+C",
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
+        return session.map(|_| None);
     }
     let (text, in_tok, cached_tok, out_tok) = session?;
     // C58 : delegate_end. C63 : détail uniforme "fin délégation retour de %x%".
-    crate::harness::activity::log_event(config, role, "delegate_end", tool, &format!("fin délégation retour de %{role}%"), "", in_tok, cached_tok, out_tok, 0.0);
+    crate::harness::activity::log_event(
+        config,
+        role,
+        "delegate_end",
+        tool,
+        &format!("fin délégation retour de %{role}%"),
+        "",
+        in_tok,
+        cached_tok,
+        out_tok,
+        0.0,
+    );
     let cost = {
         let cfg = config.read();
         let model = Model::retrieve_model(&cfg, cfg.dev_model_id(), ModelType::Chat)?;
-        model.calculate_cost(in_tok, cached_tok, out_tok).unwrap_or(0.0)
+        model
+            .calculate_cost(in_tok, cached_tok, out_tok)
+            .unwrap_or(0.0)
     };
     // C54 : point d'alimentation unique — `record_harness_usage_full` (avec
     // cached) alimente `harness_usage` ; on ne se repose plus sur
     // `record_subagent_usage` (double comptage en mode DEV, et la
     // sous-session étant stateless/RAM, `session` est None en DEV).
-    config.write().record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
+    config
+        .write()
+        .record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
     // Étape 8 : la sous-session est persistante (par phase et par rôle),
     // plus « stateless ».
     let phase = crate::harness::project_harness_dir()
@@ -694,8 +761,16 @@ pub fn prepare_delegate_call(tool: &str, arguments: &Value) -> Result<(&'static 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AbortSignal, ChatCompletionsData, DELEGATE_TOOLS, GlobalConfig, Message, MessageContent,
+        MessageRole, Model, Result, SseHandler, SubagentPilotGuard, bail,
+        build_subagent_completion_data, build_subagent_functions, build_subagent_system_prompt,
+        chat_completions_with_data, delegate_role, eval_tool_calls, harness_role_tool_cap,
+        is_aborted, is_delegate_tool, is_pilot_role, json, patch_messages, prepare_delegate_call,
+        subagent_chat_completions, with_subagent_pilot,
+    };
     use crate::function::FunctionDeclaration;
+    use anyhow::Context;
 
     fn decl(name: &str) -> FunctionDeclaration {
         serde_yaml_ng::from_str(&format!(
@@ -748,10 +823,21 @@ mod tests {
             "run_oracle",
         ];
         let available = vec![decl("code_read"), decl("fs_write")];
-        for role in ["explorer", "backlogger", "tester", "dev", "fixer", "reviewer"] {
+        for role in [
+            "explorer",
+            "backlogger",
+            "tester",
+            "dev",
+            "fixer",
+            "reviewer",
+        ] {
             let fns = build_subagent_functions(role, &requested, &available);
             for f in &fns {
-                assert!(!is_delegate_tool(&f.name), "délégation exposée à {role}: {}", f.name);
+                assert!(
+                    !is_delegate_tool(&f.name),
+                    "délégation exposée à {role}: {}",
+                    f.name
+                );
                 assert_ne!(f.name, "delegate_agent");
             }
         }
@@ -763,8 +849,14 @@ mod tests {
         let planner_cap = harness_role_tool_cap("planner");
         let fns = build_subagent_functions("planner", planner_cap, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
-        assert!(names.contains(&"ask_backlogger"), "planner doit garder ask_backlogger");
-        assert!(names.contains(&"ask_explorer"), "planner doit garder ask_explorer");
+        assert!(
+            names.contains(&"ask_backlogger"),
+            "planner doit garder ask_backlogger"
+        );
+        assert!(
+            names.contains(&"ask_explorer"),
+            "planner doit garder ask_explorer"
+        );
 
         let lead_cap = harness_role_tool_cap("lead");
         let fns = build_subagent_functions("lead", lead_cap, &[]);
@@ -788,7 +880,14 @@ mod tests {
     #[test]
     fn subagent_functions_respect_role_cap() {
         // dev : plafond = run_read + run_write + run_oracle + report_task ; read_spec demandé mais hors plafond.
-        let requested = vec!["read_spec", "run_read", "run_write", "run_oracle", "report_task", "fs_write"];
+        let requested = vec![
+            "read_spec",
+            "run_read",
+            "run_write",
+            "run_oracle",
+            "report_task",
+            "fs_write",
+        ];
         let fns = build_subagent_functions("dev", &requested, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"run_read"));
@@ -819,10 +918,20 @@ mod tests {
         // (ex. ~/.config/penpen/tools/) ne doit JAMAIS fuiter vers %dev%, même
         // si `requested` le contient — le cap du rôle filtre en amont.
         let available = vec![decl("ask_explorer"), decl("run_read")];
-        let requested = vec!["ask_explorer", "run_read", "run_write", "run_oracle", "report_task", "read_architecture"];
+        let requested = vec![
+            "ask_explorer",
+            "run_read",
+            "run_write",
+            "run_oracle",
+            "report_task",
+            "read_architecture",
+        ];
         let fns = build_subagent_functions("dev", &requested, &available);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
-        assert!(!names.contains(&"ask_explorer"), "fuite ask_explorer vers dev: {names:?}");
+        assert!(
+            !names.contains(&"ask_explorer"),
+            "fuite ask_explorer vers dev: {names:?}"
+        );
         assert!(names.contains(&"run_read"));
         assert_eq!(fns.len(), 5, "cap dev = 5 outils, got: {names:?}");
     }
@@ -868,7 +977,8 @@ mod tests {
 
     #[test]
     fn subagent_completion_data_propagates_global_stream() {
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         let messages = vec![Message::new(
             MessageRole::User,
             MessageContent::Text("hello".to_string()),
@@ -943,7 +1053,8 @@ mod tests {
     #[tokio::test]
     async fn p4_retry_x2_on_transient_then_success() {
         // P4 : 2 échecs transitoires (503) puis succès -> 3 appels, Ok final.
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let client = FlakyThenOkClient {
@@ -976,7 +1087,8 @@ mod tests {
     #[tokio::test]
     async fn p4_no_retry_on_4xx() {
         // P4 : HTTP 400 -> jamais de retry, l'erreur remonte immédiatement.
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         struct Always400 {
@@ -1052,12 +1164,11 @@ mod tests {
     fn with_subagent_pilot_sets_and_restores_pilot() {
         // C19 : à l'intérieur, dev_pilot vaut le rôle du sous-agent ; après,
         // il est restauré — même si la closure retourne Err.
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().dev_pilot = Some("%planner%".to_string());
 
-        let inside = with_subagent_pilot(&config, "backlogger", || {
-            config.read().dev_pilot.clone()
-        });
+        let inside = with_subagent_pilot(&config, "backlogger", || config.read().dev_pilot.clone());
         assert_eq!(inside.as_deref(), Some("%backlogger%"));
         assert_eq!(config.read().dev_pilot.as_deref(), Some("%planner%"));
 
@@ -1072,7 +1183,8 @@ mod tests {
     #[test]
     fn record_subagent_usage_accumulates() {
         use crate::config::session::Session;
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         {
             let mut cfg = config.write();
             cfg.session = Some(Session::new(&cfg, "test-subagent"));
@@ -1109,7 +1221,11 @@ mod tests {
                 MessageContent::Text(build_subagent_system_prompt("explorer").unwrap()),
             ));
         }
-        assert_eq!(session.messages_mut().len(), before, "pas de system prompt dupliqué au rechargement");
+        assert_eq!(
+            session.messages_mut().len(),
+            before,
+            "pas de system prompt dupliqué au rechargement"
+        );
         let system_count = session
             .messages_mut()
             .iter()
@@ -1154,10 +1270,13 @@ mod tests {
                 tool_calls: vec![crate::function::ToolCall::new(
                     "read_spec".to_string(),
                     json!({"spec_id": "S-1"}),
-                    Some(format!("call-{}", std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .unwrap()
-                        .as_nanos())),
+                    Some(format!(
+                        "call-{}",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap()
+                            .as_nanos()
+                    )),
                 )],
                 id: None,
                 input_tokens: Some(1),
@@ -1180,7 +1299,8 @@ mod tests {
         // P3 : max_rounds = 1 + LLM qui retourne toujours des tool_calls ->
         // la boucle s'arrête sur la limite, la dernière réponse partielle est
         // retournée avec un warning explicite (pas d'Err bloquant).
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().stream = false;
         config.write().chat_model = "mock:mock-model".to_string();
         config.write().functions = {
@@ -1252,13 +1372,13 @@ mod tests {
             }
             let _round = round;
             round += 1;
-            if let Some(ref signal) = abort_signal {
-                if is_aborted(signal) {
-                    bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
-                }
+            if let Some(ref signal) = abort_signal
+                && is_aborted(signal)
+            {
+                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
             }
             patch_messages(messages, &model);
-            let data = build_subagent_completion_data(config, &messages, &functions);
+            let data = build_subagent_completion_data(config, messages, &functions);
             let output = chat_completions_with_data(client, data)
                 .await
                 .context("Sub-agent chat-completions call failed")?;
@@ -1321,12 +1441,16 @@ mod tests {
     fn c54_harness_usage_full_is_single_feeding_point() {
         // C54 : record_harness_usage_full alimente harness_usage (in/cached/out/cost)
         // sans double comptage.
-        let config = std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
+        let config =
+            std::sync::Arc::new(parking_lot::RwLock::new(crate::config::Config::default()));
         config.write().record_harness_usage_full(10, 2, 5, 0.001);
         config.write().record_harness_usage_full(20, 0, 7, 0.002);
         let cfg = config.read();
         let u = &cfg.harness_usage;
-        assert_eq!((u.input_tokens, u.cached_tokens, u.output_tokens), (30, 2, 12));
+        assert_eq!(
+            (u.input_tokens, u.cached_tokens, u.output_tokens),
+            (30, 2, 12)
+        );
         assert!((u.cost_usd - 0.003).abs() < 1e-9);
     }
 }

@@ -12,17 +12,17 @@ use crate::config::{
 };
 use crate::render::render_error;
 use crate::utils::{
-    abortable_run_with_spinner, create_abort_signal, dimmed_text, set_text, temp_file, AbortSignal,
+    AbortSignal, abortable_run_with_spinner, create_abort_signal, dimmed_text, set_text, temp_file,
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use crossterm::cursor::SetCursorStyle;
 use fancy_regex::Regex;
 use reedline::CursorConfig;
 use reedline::{
-    default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
-    default_vi_visual_keybindings, ColumnarMenu, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
-    ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi,
+    ColumnarMenu, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
+    ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi, default_emacs_keybindings,
+    default_vi_insert_keybindings, default_vi_normal_keybindings, default_vi_visual_keybindings,
 };
 use reedline::{MenuBuilder, Signal};
 use std::sync::LazyLock;
@@ -320,7 +320,9 @@ Type ":help" for additional help.
                     // rend la main au REPL sans quitter.
                     if self.config.read().working_mode.is_dev() {
                         crate::harness::routing::trigger_global_abort(&self.abort_signal);
-                        println!("(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n");
+                        println!(
+                            "(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n"
+                        );
                     } else {
                         self.abort_signal.set_ctrlc();
                         println!("(To exit, press Ctrl+D or enter \":exit\")\n");
@@ -461,10 +463,10 @@ pub async fn run_repl_command(
     abort_signal: AbortSignal,
     mut line: &str,
 ) -> Result<bool> {
-    if let Ok(Some(captures)) = MULTILINE_RE.captures(line) {
-        if let Some(text_match) = captures.get(1) {
-            line = text_match.as_str();
-        }
+    if let Ok(Some(captures)) = MULTILINE_RE.captures(line)
+        && let Some(text_match) = captures.get(1)
+    {
+        line = text_match.as_str();
     }
     if let Some((cmd, args)) = parse_command(line) {
         let state = config.read().state();
@@ -475,21 +477,22 @@ pub async fn run_repl_command(
         if let Some(repl_cmd) = REPL_COMMANDS
             .iter()
             .find(|c| c.name == cmd || c.name == full_cmd)
+            && !repl_cmd.is_valid(state)
         {
-            if !repl_cmd.is_valid(state) {
-                let mode = config.read().working_mode;
-                if mode.is_dev() {
-                    bail!("Command '{cmd}' is not available in DEV mode");
-                } else {
-                    bail!("Command '{cmd}' is not available in current mode");
-                }
+            let mode = config.read().working_mode;
+            if mode.is_dev() {
+                bail!("Command '{cmd}' is not available in DEV mode");
+            } else {
+                bail!("Command '{cmd}' is not available in current mode");
             }
         }
         // Bloc save-session factorisé : utilisé par ":save session" et les raccourcis ":w" / ":wq"
         // (même contenu, mêmes messages, même bail DEV — aucune duplication).
         let save_session = |name: Option<&str>| -> Result<()> {
             if config.read().working_mode.is_dev() {
-                bail!(":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité).");
+                bail!(
+                    ":save session est interdit en mode DEV (le Blackboard est l'unique source de vérité)."
+                );
             }
             config.write().save_session(name)?;
             Ok(())
@@ -617,28 +620,26 @@ pub async fn run_repl_command(
                 save_session(None)?;
                 return Ok(true);
             }
-            ":edit" => {
-                match args {
-                    Some("config") => {
-                        config.read().edit_config()?;
-                    }
-                    Some("role") => {
-                        config.write().edit_role()?;
-                    }
-                    Some("session") => {
-                        config.write().edit_session()?;
-                    }
-                    Some("rag-docs") => {
-                        Config::edit_rag_docs(config, abort_signal.clone()).await?;
-                    }
-                    Some("agent-config") => {
-                        config.write().edit_agent_config()?;
-                    }
-                    _ => {
-                        println!(r#"Usage: :edit <config|role|session|rag-docs|agent-config>"#)
-                    }
+            ":edit" => match args {
+                Some("config") => {
+                    config.read().edit_config()?;
                 }
-            }
+                Some("role") => {
+                    config.write().edit_role()?;
+                }
+                Some("session") => {
+                    config.write().edit_session()?;
+                }
+                Some("rag-docs") => {
+                    Config::edit_rag_docs(config, abort_signal.clone()).await?;
+                }
+                Some("agent-config") => {
+                    config.write().edit_agent_config()?;
+                }
+                _ => {
+                    println!(r#"Usage: :edit <config|role|session|rag-docs|agent-config>"#)
+                }
+            },
             ":compress" => match args {
                 Some("session") => {
                     abortable_run_with_spinner(
@@ -772,7 +773,10 @@ pub async fn run_repl_command(
                     // pilote et le kickoff.
                     let dir = crate::harness::project_harness_dir()?;
                     let dev_pilot = config.read().dev_pilot.clone();
-                    let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
+                    let phase = crate::harness::state::current_phase_with_pilot(
+                        &dir,
+                        dev_pilot.as_deref(),
+                    )?;
                     let pilot = phase.pilot();
                     if pilot.is_empty() {
                         println!("✓ Mode DEV actif. {} — aucun pilote actif.", phase.as_str());
@@ -786,7 +790,11 @@ pub async fn run_repl_command(
                             crate::harness::state::Phase::EndOfPipeline => "specs",
                         };
                         if phase != crate::harness::state::Phase::Phase1Spec {
-                            println!("✓ Mode DEV actif. Reprise {} — pilote {}.", phase.as_str(), pilot);
+                            println!(
+                                "✓ Mode DEV actif. Reprise {} — pilote {}.",
+                                phase.as_str(),
+                                pilot
+                            );
                         }
                         crate::harness::set_dev_pilot(config, pilot);
                         crate::harness::repl::start_pilot_session(
@@ -833,7 +841,8 @@ pub async fn run_repl_command(
                 if phase == "plan" {
                     let dir = crate::harness::project_harness_dir()?;
                     if !dir.join("audit.md").exists() {
-                        match crate::utils::confirm("Aucun `audit.md` — sauter l'audit ?", false) {
+                        match crate::utils::confirm("Aucun `audit.md` — sauter l'audit ?", false)
+                        {
                             Some(true) => {
                                 // C66 : le verdict de l'audit est indicatif, le
                                 // vrai verrou de passage est `gate: APPROVED`.
@@ -842,7 +851,9 @@ pub async fn run_repl_command(
                                     "audit.md",
                                     &[("gate", "APPROVED")],
                                 )?;
-                                println!("✓ Audit sauté — `audit.md` gate APPROVED (verdict indicatif conservé).");
+                                println!(
+                                    "✓ Audit sauté — `audit.md` gate APPROVED (verdict indicatif conservé)."
+                                );
                             }
                             _ => bail!("`:plan` annulé — lancez d'abord `:audit`."),
                         }
@@ -853,23 +864,32 @@ pub async fn run_repl_command(
                 if phase == "review" {
                     let dir = crate::harness::project_harness_dir()?;
                     if !dir.join("backlog.yaml").exists() {
-                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` manquant. Lancez d'abord `%planner%` (`:plan`).");
+                        bail!(
+                            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` manquant. Lancez d'abord `%planner%` (`:plan`)."
+                        );
                     }
                     let backlog_status = crate::harness::state::simple_state(&dir, "backlog.yaml")?
                         .status
                         .unwrap_or(crate::harness::state::Status::Draft);
                     if backlog_status != crate::harness::state::Status::Approved {
-                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` status: {}.", backlog_status.as_str());
+                        bail!(
+                            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` status: {}.",
+                            backlog_status.as_str()
+                        );
                     }
                     if !crate::harness::backlog::all_tasks_done(&dir)? {
-                        bail!("⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`.");
+                        bail!(
+                            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`."
+                        );
                     }
                 }
                 // C40 : guards `:exec`.
                 if phase == "exec" {
                     let dir = crate::harness::project_harness_dir()?;
                     if !dir.join("specs.yaml").exists() {
-                        bail!("⚠ Phase 4 requiert `specs.yaml` + `backlog.yaml` — aucun `specs.yaml` trouvé. Lancez d'abord `%specifier%` (`:specs`).");
+                        bail!(
+                            "⚠ Phase 4 requiert `specs.yaml` + `backlog.yaml` — aucun `specs.yaml` trouvé. Lancez d'abord `%specifier%` (`:specs`)."
+                        );
                     }
                     if !dir.join("backlog.yaml").exists() {
                         bail!("⚠ `backlog.yaml` manquant — lancez d'abord `%planner%` (`:plan`).");
@@ -878,7 +898,10 @@ pub async fn run_repl_command(
                         .status
                         .unwrap_or(crate::harness::state::Status::Draft);
                     if backlog_status != crate::harness::state::Status::Approved {
-                        bail!("⚠ `backlog.yaml` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.", backlog_status.as_str());
+                        bail!(
+                            "⚠ `backlog.yaml` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.",
+                            backlog_status.as_str()
+                        );
                     }
                 }
                 crate::harness::apply_phase_command(phase)?;
@@ -955,7 +978,13 @@ pub async fn run_repl_command(
             // Étape 31 + 41 : en mode DEV, tout message libre est routé vers
             // le pilote de la phase courante (fin de pipeline -> :specs, Q6)
             // et envoyé dans une vraie session RAM pilote.
-            match crate::harness::repl::route_and_run_free_message(config, abort_signal.clone(), line).await {
+            match crate::harness::repl::route_and_run_free_message(
+                config,
+                abort_signal.clone(),
+                line,
+            )
+            .await
+            {
                 Ok(()) => {}
                 Err(err) => render_error(err),
             }
@@ -1020,7 +1049,9 @@ async fn use_agent(
     args: Option<&str>,
 ) -> Result<()> {
     if crate::config::is_reserved_agent_name(agent_name) {
-        bail!("`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé.");
+        bail!(
+            "`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé."
+        );
     }
     let (new_args, _) = split_args_text(args.unwrap_or_default(), cfg!(windows));
     let (session_name, variable_pairs) = match new_args.first() {
@@ -1157,7 +1188,9 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        AGENT_RE, Config, REPL_COMMANDS, StateFlags, WorkingMode, parse_command, split_args_text,
+    };
 
     #[test]
     fn test_process_command_line() {
@@ -1198,11 +1231,21 @@ mod tests {
         // Commandes retirées en mode DEV
         for name in [":agent", ":role"] {
             assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
-            assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+            assert!(
+                find(name).is_valid(chat),
+                "{name} doit rester dispo en CHAT"
+            );
         }
         // :session autorisé en CHAT (avec ou sans session active), interdit en DEV
-        assert!(!find(":session").is_valid(dev), ":session doit être refusé en DEV");
-        for flags in [StateFlags::empty(), StateFlags::SESSION_EMPTY, StateFlags::SESSION] {
+        assert!(
+            !find(":session").is_valid(dev),
+            ":session doit être refusé en DEV"
+        );
+        for flags in [
+            StateFlags::empty(),
+            StateFlags::SESSION_EMPTY,
+            StateFlags::SESSION,
+        ] {
             assert!(
                 find(":session").is_valid(flags),
                 ":session doit être dispo en CHAT (flags={flags:?})"
@@ -1214,7 +1257,10 @@ mod tests {
         // Raccourcis :w / :wq — même AssertState que ":save session"
         for name in [":w", ":wq"] {
             assert!(!find(name).is_valid(dev), "{name} doit être refusé en DEV");
-            assert!(find(name).is_valid(StateFlags::SESSION), "{name} doit être dispo avec session");
+            assert!(
+                find(name).is_valid(StateFlags::SESSION),
+                "{name} doit être dispo avec session"
+            );
             assert!(
                 find(name).is_valid(StateFlags::SESSION_EMPTY),
                 "{name} doit être dispo avec session empty"
@@ -1236,7 +1282,10 @@ mod tests {
             ":q",
         ] {
             assert!(find(name).is_valid(dev), "{name} doit rester dispo en DEV");
-            assert!(find(name).is_valid(chat), "{name} doit rester dispo en CHAT");
+            assert!(
+                find(name).is_valid(chat),
+                "{name} doit rester dispo en CHAT"
+            );
         }
     }
 
@@ -1257,7 +1306,10 @@ mod tests {
                 "Command ':session' is not available in current mode"
             }
         };
-        assert!(dev_msg.contains("DEV mode"), "en DEV le message mentionne DEV: {dev_msg}");
+        assert!(
+            dev_msg.contains("DEV mode"),
+            "en DEV le message mentionne DEV: {dev_msg}"
+        );
 
         let chat_msg = {
             let mut config = Config::default();
@@ -1331,7 +1383,10 @@ mod tests {
         assert!(find(":dev").is_valid(chat), ":dev doit être dispo en CHAT");
         assert!(!find(":dev").is_valid(dev), ":dev doit être refusé en DEV");
         assert!(find(":chat").is_valid(dev), ":chat doit être dispo en DEV");
-        assert!(!find(":chat").is_valid(chat), ":chat doit être refusé en CHAT");
+        assert!(
+            !find(":chat").is_valid(chat),
+            ":chat doit être refusé en CHAT"
+        );
     }
 
     #[test]
@@ -1341,7 +1396,10 @@ mod tests {
         let find = |name: &str| REPL_COMMANDS.iter().find(|c| c.name == name).unwrap();
         for name in [":specs", ":audit", ":plan", ":exec", ":review", ":next"] {
             assert!(find(name).is_valid(dev), "{name} doit être dispo en DEV");
-            assert!(!find(name).is_valid(chat), "{name} doit être refusé en CHAT");
+            assert!(
+                !find(name).is_valid(chat),
+                "{name} doit être refusé en CHAT"
+            );
         }
         // :reload disponible dans les deux modes (sélecteur d'archives).
         assert!(find(":reload").is_valid(dev));

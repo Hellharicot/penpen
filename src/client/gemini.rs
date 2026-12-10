@@ -1,5 +1,6 @@
-use super::vertexai::*;
-use super::*;
+use super::vertexai::{gemini_build_chat_completions_body, gemini_chat_completions, gemini_chat_completions_streaming};
+use super::macros::{config_get_fn, impl_client_trait};
+use super::{ChatCompletionsData, EmbeddingsData, EmbeddingsOutput, ExtraConfig, GeminiClient, Model, ModelData, PromptAction, RequestData, RequestPatch, catch_error, noop_prepare_rerank, noop_rerank};
 
 use anyhow::{Context, Result};
 use reqwest::RequestBuilder;

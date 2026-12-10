@@ -1,17 +1,16 @@
-use super::*;
+use super::{SHELL, env, now};
 use fancy_regex::{Captures, Regex};
 use std::sync::LazyLock;
 
-
 /// Best-effort OS distribution name (Linux: /etc/os-release PRETTY_NAME).
 fn os_distro() -> String {
-    if env::consts::OS == "linux" {
-        if let Ok(content) = std::fs::read_to_string("/etc/os-release") {
-            for line in content.lines() {
-                if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-                    let v = v.trim_matches('"');
-                    return format!("{v} (linux)");
-                }
+    if env::consts::OS == "linux"
+        && let Ok(content) = std::fs::read_to_string("/etc/os-release")
+    {
+        for line in content.lines() {
+            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
+                let v = v.trim_matches('"');
+                return format!("{v} (linux)");
             }
         }
     }

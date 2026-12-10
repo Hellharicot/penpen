@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(clippy::field_reassign_with_default))]
+
 mod cli;
 mod client;
 mod config;
@@ -7,29 +9,29 @@ mod rag;
 mod render;
 mod repl;
 mod serve;
-#[macro_use]
 mod utils;
-
-#[macro_use]
-extern crate log;
 
 use crate::cli::Cli;
 use crate::client::{
-    call_chat_completions, call_chat_completions_streaming, list_models, ModelType,
+    ModelType, call_chat_completions, call_chat_completions_streaming, list_models,
 };
 use crate::config::{
-    ensure_parent_exists, list_agents, load_env_file, Config, GlobalConfig, Input, WorkingMode,
-    TEMP_SESSION_NAME,
+    Config, GlobalConfig, Input, TEMP_SESSION_NAME, WorkingMode, ensure_parent_exists, list_agents,
+    load_env_file,
 };
 use crate::render::render_error;
 use crate::repl::Repl;
-use crate::utils::*;
+use crate::utils::{
+    AbortSignal, IS_STDOUT_TERMINAL, SHELL, Shell, append_to_shell_history, color_text,
+    create_abort_signal, dimmed_text, get_env_name, read_single_key, run_command, set_text,
+};
+use log::debug;
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use clap::Parser;
 use inquire::Text;
 use parking_lot::RwLock;
-use simplelog::{format_description, ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger};
+use simplelog::{ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger, format_description};
 use std::{env, process, sync::Arc};
 
 #[tokio::main]
@@ -45,7 +47,9 @@ async fn main() -> Result<()> {
         || cli.list_rags
         || cli.list_sessions;
     if cli.dev && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag) {
-        bail!("--dev is only available when starting the REPL (no one-shot text, files, --serve or info flags)");
+        bail!(
+            "--dev is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
+        );
     }
     let working_mode = if cli.serve.is_some() {
         WorkingMode::Serve
@@ -96,7 +100,6 @@ async fn run(config: GlobalConfig, cli: Cli, text: Option<String>) -> Result<()>
         println!("{rags}");
         return Ok(());
     }
-
 
     if cli.dry_run {
         config.write().dry_run = true;
@@ -264,7 +267,10 @@ async fn shell_execute(
     }
     if *IS_STDOUT_TERMINAL {
         let options = ["execute", "revise", "describe", "copy", "quit"];
-        let command = color_text(eval_str.trim(), anstyle::Color::Rgb(anstyle::RgbColor(255, 165, 0)));
+        let command = color_text(
+            eval_str.trim(),
+            anstyle::Color::Rgb(anstyle::RgbColor(255, 165, 0)),
+        );
         let first_letter_color = anstyle::Color::Ansi(anstyle::AnsiColor::Cyan);
         let prompt_text = options
             .iter()
@@ -279,7 +285,7 @@ async fn shell_execute(
 
             match answer_char {
                 'e' => {
-                    debug!("{} {:?}", shell.cmd, &[&shell.arg, &eval_str]);
+                    debug!("{} {:?}", shell.cmd, [&shell.arg, &eval_str]);
                     let code = run_command(&shell.cmd, &[&shell.arg, &eval_str], None)?;
                     if code == 0 && config.read().save_shell_history {
                         let _ = append_to_shell_history(&shell.name, &eval_str, code);

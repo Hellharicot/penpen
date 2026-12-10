@@ -1,5 +1,6 @@
-use super::openai::*;
-use super::*;
+use super::openai::{openai_build_chat_completions_body, openai_build_embeddings_body, openai_chat_completions, openai_chat_completions_streaming, openai_embeddings};
+use super::macros::{config_get_fn, impl_client_trait};
+use super::{AzureOpenAIClient, ChatCompletionsData, EmbeddingsData, ExtraConfig, ModelData, PromptAction, RequestData, RequestPatch, noop_prepare_rerank, noop_rerank};
 
 use anyhow::Result;
 use serde::Deserialize;
@@ -49,7 +50,7 @@ fn prepare_chat_completions(
 
     let url = format!(
         "{}/openai/deployments/{}/chat/completions?api-version=2024-12-01-preview",
-        &api_base,
+        api_base,
         self_.model.real_name()
     );
 
@@ -68,7 +69,7 @@ fn prepare_embeddings(self_: &AzureOpenAIClient, data: &EmbeddingsData) -> Resul
 
     let url = format!(
         "{}/openai/deployments/{}/embeddings?api-version=2024-10-21",
-        &api_base,
+        api_base,
         self_.model.real_name()
     );
 

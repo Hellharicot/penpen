@@ -25,8 +25,7 @@ pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
 /// Header CSV (idempotent : réécrit uniquement si le fichier est vide).
-pub const ACTIVITY_HEADER: &str =
-    "timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
+pub const ACTIVITY_HEADER: &str = "timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
 
 /// Mutex global sérialisant tous les appends (process-wide).
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
@@ -42,6 +41,7 @@ pub fn csv_escape(field: &str) -> String {
 }
 
 /// Sérialise une ligne d'activité en CSV (12 colonnes).
+#[allow(clippy::too_many_arguments)]
 pub fn activity_row(
     timestamp: &str,
     phase: &str,
@@ -56,15 +56,7 @@ pub fn activity_row(
     total_tokens: u64,
     cost_usd: f64,
 ) -> String {
-    let fields = [
-        timestamp,
-        phase,
-        role,
-        event,
-        tool,
-        detail,
-        model,
-    ];
+    let fields = [timestamp, phase, role, event, tool, detail, model];
     let mut row = fields
         .iter()
         .map(|f| csv_escape(f))
@@ -92,6 +84,7 @@ fn count_lines(path: &Path) -> Result<usize> {
 
 /// Ajoute une ligne à `activity.csv` dans `dir` (header idempotent + rotation
 /// `activity.csv.1` au-delà de `max_lines`). Sérialisé par Mutex global.
+#[allow(clippy::too_many_arguments)]
 pub fn append_activity(
     dir: &Path,
     max_lines: usize,
@@ -127,8 +120,18 @@ pub fn append_activity(
     }
     let ts = crate::harness::timestamp();
     let row = activity_row(
-        &ts, phase, role, event, tool, detail, model,
-        input_tokens, cached_tokens, output_tokens, total_tokens, cost_usd,
+        &ts,
+        phase,
+        role,
+        event,
+        tool,
+        detail,
+        model,
+        input_tokens,
+        cached_tokens,
+        output_tokens,
+        total_tokens,
+        cost_usd,
     );
     writeln!(file, "{row}").context("Unable to append activity row")?;
     Ok(())
@@ -151,7 +154,9 @@ pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
     }
     let cap = n.clamp(1, READ_ACTIVITY_MAX_LINES);
     let file = File::open(&path).with_context(|| format!("Unable to open `{}`", path.display()))?;
-    let lines: Vec<String> = BufReader::new(file).lines().collect::<std::io::Result<_>>()?;
+    let lines: Vec<String> = BufReader::new(file)
+        .lines()
+        .collect::<std::io::Result<_>>()?;
     let start = lines.len().saturating_sub(cap);
     Ok(lines[start..].join("\n"))
 }
@@ -168,6 +173,7 @@ pub fn activity_log_max_lines(config: &crate::config::GlobalConfig) -> usize {
 
 /// Log best-effort d'un événement d'activité (jamais d'erreur propagée :
 /// un échec de log ne doit pas casser le harnais).
+#[allow(clippy::too_many_arguments)]
 pub fn log_event(
     config: &crate::config::GlobalConfig,
     role: &str,
@@ -187,7 +193,9 @@ pub fn log_event(
         return;
     };
     let phase = current_phase_str(&dir);
-    let total = input_tokens.saturating_add(cached_tokens).saturating_add(output_tokens);
+    let total = input_tokens
+        .saturating_add(cached_tokens)
+        .saturating_add(output_tokens);
     let _ = append_activity(
         &dir,
         activity_log_max_lines(config),
@@ -207,7 +215,10 @@ pub fn log_event(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ACTIVITY_HEADER, activity_path, activity_row, append_activity, csv_escape,
+        read_activity_tail,
+    };
     use std::fs;
     use std::path::PathBuf;
 
@@ -234,20 +245,38 @@ mod tests {
     #[test]
     fn activity_row_has_12_columns() {
         let row = activity_row(
-            "2024-01-01T00-00-00", "Phase 1", "%lead%", "llm_round", "", "d,etail", "m1",
-            1, 2, 3, 6, 0.5,
+            "2024-01-01T00-00-00",
+            "Phase 1",
+            "%lead%",
+            "llm_round",
+            "",
+            "d,etail",
+            "m1",
+            1,
+            2,
+            3,
+            6,
+            0.5,
         );
         // 7 champs texte + 5 numériques = 12 colonnes (le détail contient
         // une virgule mais est quoté, donc ne compte pas comme séparateur).
         assert_eq!(row.matches(',').count(), 12);
-        assert!(row.starts_with("2024-01-01T00-00-00,Phase 1,%lead%,llm_round,,\"d,etail\",m1,1,2,3,6,0.500000"));
+        assert!(row.starts_with(
+            "2024-01-01T00-00-00,Phase 1,%lead%,llm_round,,\"d,etail\",m1,1,2,3,6,0.500000"
+        ));
     }
 
     #[test]
     fn append_writes_idempotent_header() {
         let dir = temp_dir("header");
-        append_activity(&dir, 100, "Phase 1", "%lead%", "close", "", "", "", 0, 0, 0, 0, 0.0).unwrap();
-        append_activity(&dir, 100, "Phase 1", "%lead%", "reload", "", "", "", 0, 0, 0, 0, 0.0).unwrap();
+        append_activity(
+            &dir, 100, "Phase 1", "%lead%", "close", "", "", "", 0, 0, 0, 0, 0.0,
+        )
+        .unwrap();
+        append_activity(
+            &dir, 100, "Phase 1", "%lead%", "reload", "", "", "", 0, 0, 0, 0, 0.0,
+        )
+        .unwrap();
         let content = fs::read_to_string(activity_path(&dir)).unwrap();
         let header_count = content.matches(ACTIVITY_HEADER).count();
         assert_eq!(header_count, 1, "header idempotent: {content}");
@@ -264,10 +293,19 @@ mod tests {
         // 5 lignes (header + 4) atteinte au 5e append -> le 5e déclenche la rotation.
         append_activity(&dir, 5, "p", "r", "e", "", "", "", 99, 0, 0, 99, 0.0).unwrap();
         let rotated = dir.join("activity.csv.1");
-        assert!(rotated.exists(), "activity.csv.1 doit exister après rotation");
+        assert!(
+            rotated.exists(),
+            "activity.csv.1 doit exister après rotation"
+        );
         let current = fs::read_to_string(activity_path(&dir)).unwrap();
-        assert!(current.starts_with(ACTIVITY_HEADER), "header réécrit après rotation");
-        assert!(current.contains("99"), "la ligne post-rotation est dans le fichier courant");
+        assert!(
+            current.starts_with(ACTIVITY_HEADER),
+            "header réécrit après rotation"
+        );
+        assert!(
+            current.contains("99"),
+            "la ligne post-rotation est dans le fichier courant"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

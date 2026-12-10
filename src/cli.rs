@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::io::IsTerminal;
-use std::io::{stdin, Read};
+use std::io::{Read, stdin};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]

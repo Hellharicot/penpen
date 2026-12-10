@@ -1,6 +1,8 @@
-use super::openai::*;
-use super::openai_compatible::*;
-use super::*;
+use log::debug;
+use super::openai::{openai_build_chat_completions_body};
+use super::openai_compatible::{generic_build_rerank_body, generic_rerank};
+use super::macros::{config_get_fn, impl_client_trait};
+use super::{ChatCompletionsData, ChatCompletionsOutput, CohereClient, EmbeddingsData, EmbeddingsOutput, ExtraConfig, Model, ModelData, PromptAction, RequestData, RequestPatch, RerankData, SseHandler, SseMmessage, ToolCall, catch_error, sse_stream};
 
 use anyhow::{bail, Context, Result};
 use reqwest::RequestBuilder;
@@ -49,11 +51,10 @@ fn prepare_chat_completions(
 
     let url = format!("{}/chat", api_base.trim_end_matches('/'));
     let mut body = openai_build_chat_completions_body(data, &self_.model);
-    if let Some(obj) = body.as_object_mut() {
-        if let Some(top_p) = obj.remove("top_p") {
+    if let Some(obj) = body.as_object_mut()
+        && let Some(top_p) = obj.remove("top_p") {
             obj.insert("p".to_string(), top_p);
         }
-    }
 
     let mut request_data = RequestData::new(url, body);
 
@@ -218,11 +219,10 @@ fn extract_chat_completions(data: &Value) -> Result<ChatCompletionsOutput> {
 
     let mut tool_calls = vec![];
     if let Some(calls) = data["message"]["tool_calls"].as_array() {
-        if text.is_empty() {
-            if let Some(tool_plain) = data["message"]["tool_plan"].as_str() {
+        if text.is_empty()
+            && let Some(tool_plain) = data["message"]["tool_plan"].as_str() {
                 text = tool_plain.to_string();
             }
-        }
         for call in calls {
             if let (Some(name), Some(arguments), Some(id)) = (
                 call["function"]["name"].as_str(),

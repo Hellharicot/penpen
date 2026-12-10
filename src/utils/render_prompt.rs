@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 /// Render REPL prompt
 ///
@@ -130,7 +129,7 @@ enum BlockType {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{HashMap, render_prompt};
 
     macro_rules! assert_render {
         ($template:expr, [$(($key:literal, $value:literal),)*], $expect:literal) => {

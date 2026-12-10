@@ -1,4 +1,3 @@
-#[macro_export]
 macro_rules! register_client {
     (
         $(($module:ident, $name:literal, $config:ident, $client:ident),)+
@@ -32,7 +31,7 @@ macro_rules! register_client {
             impl $client {
                 pub const NAME: &'static str = $name;
 
-                pub fn init(global_config: &$crate::config::GlobalConfig, model: &$crate::client::Model) -> Option<Box<dyn Client>> {
+                pub fn init(global_config: &$crate::config::GlobalConfig, model: &$crate::client::Model) -> Option<Box<dyn $crate::client::Client>> {
                     let config = global_config.read().clients.iter().find_map(|client_config| {
                         if let ClientConfig::$config(c) = client_config {
                             if Self::name(c) == model.client_name() {
@@ -49,19 +48,19 @@ macro_rules! register_client {
                     }))
                 }
 
-                pub fn list_models(local_config: &$config) -> Vec<Model> {
+                pub fn list_models(local_config: &$config) -> Vec<$crate::client::Model> {
                     let client_name = Self::name(local_config);
                     if local_config.models.is_empty() {
                         if let Some(v) = $crate::client::ALL_PROVIDER_MODELS.iter().find(|v| {
                             v.provider == $name ||
-                                ($name == OpenAICompatibleClient::NAME
+                                ($name == $crate::client::OpenAICompatibleClient::NAME
                                     && local_config.name.as_ref().map(|name| name.starts_with(&v.provider)).unwrap_or_default())
                         }) {
-                            return Model::from_config(client_name, &v.models);
+                            return $crate::client::Model::from_config(client_name, &v.models);
                         }
                         vec![]
                     } else {
-                        Model::from_config(client_name, &local_config.models)
+                        $crate::client::Model::from_config(client_name, &local_config.models)
                     }
                 }
 
@@ -72,7 +71,7 @@ macro_rules! register_client {
 
         )+
 
-        pub fn init_client(config: &$crate::config::GlobalConfig, model: Option<$crate::client::Model>) -> anyhow::Result<Box<dyn Client>> {
+        pub fn init_client(config: &$crate::config::GlobalConfig, model: Option<$crate::client::Model>) -> anyhow::Result<Box<dyn $crate::client::Client>> {
             let model = model.unwrap_or_else(|| config.read().model.clone());
             None
             $(.or_else(|| $client::init(config, &model)))+
@@ -90,10 +89,10 @@ macro_rules! register_client {
         pub async fn create_client_config(client: &str) -> anyhow::Result<(String, serde_json::Value)> {
             $(
                 if client == $client::NAME && client != $crate::client::OpenAICompatibleClient::NAME {
-                    return create_config(&$client::PROMPTS, $client::NAME).await
+                    return $crate::client::create_config(&$client::PROMPTS, $client::NAME).await
                 }
             )+
-            if let Some(ret) = create_openai_compatible_client_config(client).await? {
+            if let Some(ret) = $crate::client::create_openai_compatible_client_config(client).await? {
                 return Ok(ret);
             }
             anyhow::bail!("Unknown client '{}'", client)
@@ -137,7 +136,6 @@ macro_rules! register_client {
     };
 }
 
-#[macro_export]
 macro_rules! client_common_fns {
     () => {
         fn global_config(&self) -> &$crate::config::GlobalConfig {
@@ -156,17 +154,16 @@ macro_rules! client_common_fns {
             Self::name(&self.config)
         }
 
-        fn model(&self) -> &Model {
+        fn model(&self) -> &$crate::client::Model {
             &self.model
         }
 
-        fn model_mut(&mut self) -> &mut Model {
+        fn model_mut(&mut self) -> &mut $crate::client::Model {
             &mut self.model
         }
     };
 }
 
-#[macro_export]
 macro_rules! impl_client_trait {
     (
         $client:ident,
@@ -176,7 +173,7 @@ macro_rules! impl_client_trait {
     ) => {
         #[async_trait::async_trait]
         impl $crate::client::Client for $crate::client::$client {
-            client_common_fns!();
+            $crate::client::macros::client_common_fns!();
 
             async fn chat_completions_inner(
                 &self,
@@ -193,7 +190,7 @@ macro_rules! impl_client_trait {
                 client: &reqwest::Client,
                 handler: &mut $crate::client::SseHandler,
                 data: $crate::client::ChatCompletionsData,
-            ) -> Result<()> {
+            ) -> anyhow::Result<()> {
                 let request_data = $prepare_chat_completions(self, data)?;
                 let builder = self.request_builder(client, request_data);
                 $chat_completions_streaming(builder, handler, self.model()).await
@@ -203,7 +200,7 @@ macro_rules! impl_client_trait {
                 &self,
                 client: &reqwest::Client,
                 data: &$crate::client::EmbeddingsData,
-            ) -> Result<$crate::client::EmbeddingsOutput> {
+            ) -> anyhow::Result<$crate::client::EmbeddingsOutput> {
                 let request_data = $prepare_embeddings(self, data)?;
                 let builder = self.request_builder(client, request_data);
                 $embeddings(builder, self.model()).await
@@ -213,7 +210,7 @@ macro_rules! impl_client_trait {
                 &self,
                 client: &reqwest::Client,
                 data: &$crate::client::RerankData,
-            ) -> Result<$crate::client::RerankOutput> {
+            ) -> anyhow::Result<$crate::client::RerankOutput> {
                 let request_data = $prepare_rerank(self, data)?;
                 let builder = self.request_builder(client, request_data);
                 $rerank(builder, self.model()).await
@@ -222,7 +219,6 @@ macro_rules! impl_client_trait {
     };
 }
 
-#[macro_export]
 macro_rules! config_get_fn {
     ($field_name:ident, $fn_name:ident) => {
         fn $fn_name(&self) -> anyhow::Result<String> {
@@ -237,9 +233,14 @@ macro_rules! config_get_fn {
     };
 }
 
-#[macro_export]
 macro_rules! unsupported_model {
     ($name:expr) => {
         anyhow::bail!("Unsupported model '{}'", $name)
     };
 }
+
+pub(crate) use client_common_fns;
+pub(crate) use config_get_fn;
+pub(crate) use impl_client_trait;
+pub(crate) use register_client;
+pub(crate) use unsupported_model;

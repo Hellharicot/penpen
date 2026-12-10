@@ -1,17 +1,27 @@
-use self::splitter::*;
+use self::splitter::{
+    DEFAULT_SEPARATES, RecursiveCharacterTextSplitter, SplitterChunkHeaderOptions, get_separators,
+};
+use log::debug;
 
-use crate::client::*;
-use crate::config::*;
-use crate::utils::*;
+use crate::client::{
+    EmbeddingsData, EmbeddingsOutput, Model, ModelType, RerankData, init_client, list_models,
+};
+use crate::config::{GlobalConfig, TEMP_RAG_NAME, ensure_parent_exists};
+use crate::utils::{
+    AbortSignal, DEFAULT_EXTENSION, DocumentMetadata, EXTENSION_METADATA, IS_STDOUT_TERMINAL,
+    LoadedDocument, Spinner, abortable_run_with_spinner, abortable_run_with_spinner_rx,
+    expand_glob_paths, get_env_name, is_loader_protocol, is_url, load_file, load_protocol_path,
+    load_recursive_url, load_url, resolve_home_dir, sha256, to_absolute_path, warning_text,
+};
 
 mod serde_vectors;
 mod splitter;
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use bm25::{Language, SearchEngine, SearchEngineBuilder};
-use hnsw_rs::prelude::*;
+use hnsw_rs::prelude::{DistCosine, Hnsw};
 use indexmap::{IndexMap, IndexSet};
-use inquire::{required, validator::Validation, Confirm, Select, Text};
+use inquire::{Confirm, Select, Text, required, validator::Validation};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -434,19 +444,18 @@ impl Rag {
         } in loaded_documents
         {
             let hash = sha256(&contents);
-            if let Some(file_ids) = to_deleted.get_mut(&hash) {
-                if let Some((i, _)) = file_ids
+            if let Some(file_ids) = to_deleted.get_mut(&hash)
+                && let Some((i, _)) = file_ids
                     .iter()
                     .enumerate()
                     .find(|(_, v)| self.data.files[*v].path == path)
-                {
-                    if file_ids.len() == 1 {
-                        to_deleted.swap_remove(&hash);
-                    } else {
-                        file_ids.remove(i);
-                    }
-                    continue;
+            {
+                if file_ids.len() == 1 {
+                    to_deleted.swap_remove(&hash);
+                } else {
+                    file_ids.remove(i);
                 }
+                continue;
             }
             let extension = metadata
                 .swap_remove(EXTENSION_METADATA)
@@ -679,7 +688,7 @@ impl Rag {
                     Err(e) => {
                         return Err(e).with_context(|| {
                             format!("Failed to create embedding after {retry_limit} attempts")
-                        })?
+                        })?;
                     }
                 }
             };
@@ -926,11 +935,7 @@ fn add_documents() -> Result<Vec<String>> {
         .split(';')
         .filter_map(|v| {
             let v = v.trim().to_string();
-            if v.is_empty() {
-                None
-            } else {
-                Some(v)
-            }
+            if v.is_empty() { None } else { Some(v) }
         })
         .collect();
     Ok(paths)
@@ -994,10 +999,7 @@ fn reciprocal_rank_fusion(
 ) -> Vec<DocumentId> {
     let rrf_k = top_k * 2;
     let mut map: IndexMap<DocumentId, f32> = IndexMap::new();
-    for (document_ids, weight) in list_of_document_ids
-        .into_iter()
-        .zip(list_of_weights.into_iter())
-    {
+    for (document_ids, weight) in list_of_document_ids.into_iter().zip(list_of_weights) {
         for (index, &item) in document_ids.iter().enumerate() {
             *map.entry(item).or_default() += (1.0 / ((rrf_k + index + 1) as f32)) * weight;
         }

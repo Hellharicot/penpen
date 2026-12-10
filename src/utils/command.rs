@@ -1,4 +1,5 @@
-use super::*;
+use super::{get_env_name, now_timestamp, temp_file};
+use log::debug;
 
 use std::{
     collections::HashMap,
@@ -10,7 +11,7 @@ use std::{
     process::Command,
 };
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use dirs::home_dir;
 use std::sync::LazyLock;
 
@@ -148,7 +149,9 @@ fn shell_split(s: &str) -> Result<Vec<String>> {
 fn shell_join(args: &[String]) -> String {
     args.iter()
         .map(|a| {
-            if a.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+            if a.chars()
+                .any(|c| c.is_whitespace() || c == '"' || c == '\'')
+            {
                 format!("'{}'", a.replace('\'', "'\\''"))
             } else {
                 a.clone()

@@ -12,25 +12,41 @@ mod request;
 mod spinner;
 mod variables;
 
-pub use self::abort_signal::*;
+pub use self::abort_signal::{
+    AbortSignal, create_abort_signal, poll_abort_signal, wait_abort_signal,
+};
 pub use self::clipboard::set_text;
-pub use self::command::*;
-pub use self::crypto::*;
-pub use self::html_to_md::*;
-pub use self::input::*;
-pub use self::loader::*;
-pub use self::menu::*;
-pub use self::path::*;
+pub use self::command::{
+    SHELL, Shell, append_to_shell_history, edit_file, run_command, run_command_with_output,
+    run_loader_command,
+};
+pub use self::crypto::{base64_decode, base64_encode, encode_uri, hex_encode, hmac_sha256, sha256};
+
+pub use self::input::read_single_key;
+pub use self::loader::{
+    DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,
+    load_protocol_path, load_recursive_url, load_url,
+};
+pub use self::menu::{confirm, select_menu};
+pub use self::path::{
+    expand_glob_paths, get_patch_extension, list_file_names, resolve_home_dir, safe_join_path,
+    to_absolute_path,
+};
 pub use self::render_prompt::render_prompt;
-pub use self::request::*;
-pub use self::spinner::*;
-pub use self::variables::*;
+pub use self::request::{
+    CrawlOptions, DEFAULT_EXTENSION, MEDIA_URL_EXTENSION, Page, RECURSIVE_URL_LOADER,
+    crawl_website, fetch, fetch_models, fetch_with_loaders,
+};
+pub use self::spinner::{
+    Spinner, abortable_run_with_spinner, abortable_run_with_spinner_rx, spawn_spinner,
+};
+pub use self::variables::interpolate_variables;
 
 use anyhow::{Context, Result};
 use fancy_regex::Regex;
-use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
-use std::io::IsTerminal;
+use fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 use std::borrow::Cow;
+use std::io::IsTerminal;
 use std::sync::LazyLock;
 use std::{env, path::PathBuf, process};
 use unicode_segmentation::UnicodeSegmentation;
@@ -96,8 +112,7 @@ pub fn strip_think_tag(text: &str) -> Cow<'_, str> {
 }
 
 pub fn extract_think_tag(text: &str) -> Option<String> {
-    static RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)<think>(.*?)</think>").unwrap());
+    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<think>(.*?)</think>").unwrap());
     RE.captures_iter(text)
         .filter_map(|c| c.ok())
         .last()
@@ -150,7 +165,7 @@ where
             Some((v, score))
         })
         .collect();
-    list.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    list.sort_unstable_by_key(|item| std::cmp::Reverse(item.1));
     list.into_iter().map(|(v, _)| v).collect()
 }
 
@@ -193,23 +208,31 @@ pub fn color_text(input: &str, color: anstyle::Color) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).render(), input, anstyle::Reset)
+    format!(
+        "{}{}{}",
+        anstyle::Style::new().fg_color(Some(color)).render(),
+        input,
+        anstyle::Reset
+    )
 }
 
 pub fn dimmed_text(input: &str) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::DIMMED).render(), input, anstyle::Reset)
+    format!(
+        "{}{}{}",
+        anstyle::Style::new()
+            .effects(anstyle::Effects::DIMMED)
+            .render(),
+        input,
+        anstyle::Reset
+    )
 }
 
 /// Retourne `"\n"` si `col != 0`, `""` sinon (variante pure, testable).
 pub fn newline_prefix_for_col(col: u16) -> &'static str {
-    if col == 0 {
-        ""
-    } else {
-        "\n"
-    }
+    if col == 0 { "" } else { "\n" }
 }
 
 /// Si le curseur n'est pas en colonne 0 (ex. texte streamé sans retour
@@ -227,7 +250,14 @@ pub fn thinking_text(input: &str) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED).render(), input, anstyle::Reset)
+    format!(
+        "{}{}{}",
+        anstyle::Style::new()
+            .effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED)
+            .render(),
+        input,
+        anstyle::Reset
+    )
 }
 
 fn parse_color(name: &str) -> Option<anstyle::Color> {
@@ -256,14 +286,16 @@ fn parse_color(name: &str) -> Option<anstyle::Color> {
                     .filter_map(|p| p.trim().parse::<u8>().ok())
                     .collect();
                 if parts.len() == 3 {
-                    Some(anstyle::Color::Rgb(anstyle::RgbColor(parts[0], parts[1], parts[2])))
+                    Some(anstyle::Color::Rgb(anstyle::RgbColor(
+                        parts[0], parts[1], parts[2],
+                    )))
                 } else {
                     None
                 }
             } else {
                 None
             }
-        },
+        }
     }
 }
 
@@ -272,7 +304,12 @@ pub fn tool_call_text(input: &str, color: Option<&str>) -> String {
         return input.to_string();
     }
     if let Some(c) = color.and_then(parse_color) {
-        return format!("{}{}{}", anstyle::Style::new().fg_color(Some(c)).render(), input, anstyle::Reset);
+        return format!(
+            "{}{}{}",
+            anstyle::Style::new().fg_color(Some(c)).render(),
+            input,
+            anstyle::Reset
+        );
     }
     dimmed_text(input)
 }
@@ -312,8 +349,22 @@ pub fn new_uuid_v4() -> String {
     bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15]
     )
 }
 
@@ -349,7 +400,10 @@ pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        PathBuf, extract_think_tag, newline_prefix_for_col, parse_color, reasoning_level,
+        safe_join_path, thinking_text, tool_call_text,
+    };
 
     #[test]
     #[cfg(not(target_os = "windows"))]
@@ -386,21 +440,42 @@ mod tests {
 
     #[test]
     fn test_tool_call_text_red_ansi() {
-        let style = anstyle::Style::new().fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
+        let style =
+            anstyle::Style::new().fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
         let out = format!("{}{}{}", style.render(), ">> tool x", anstyle::Reset);
-        assert!(out.contains("\u{1b}[31m"), "expected red ANSI code: {out:?}");
+        assert!(
+            out.contains("\u{1b}[31m"),
+            "expected red ANSI code: {out:?}"
+        );
         assert!(out.contains(">> tool x"));
     }
 
     #[test]
     fn test_tool_call_text_none_is_dimmed_ansi() {
-        let out = format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::DIMMED).render(), ">> tool x", anstyle::Reset);
-        assert!(out.contains("\u{1b}[2m"), "expected dimmed ANSI code: {out:?}");
+        let out = format!(
+            "{}{}{}",
+            anstyle::Style::new()
+                .effects(anstyle::Effects::DIMMED)
+                .render(),
+            ">> tool x",
+            anstyle::Reset
+        );
+        assert!(
+            out.contains("\u{1b}[2m"),
+            "expected dimmed ANSI code: {out:?}"
+        );
     }
 
     #[test]
     fn test_thinking_text_style_ansi() {
-        let out = format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED).render(), "pensée", anstyle::Reset);
+        let out = format!(
+            "{}{}{}",
+            anstyle::Style::new()
+                .effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED)
+                .render(),
+            "pensée",
+            anstyle::Reset
+        );
         // anstyle combine les attributs : "\u{1b}[2;3m" = dimmed + italic
         assert!(out.contains("3m"), "expected italic ANSI code: {out:?}");
         assert!(out.contains("2"), "expected dimmed ANSI code: {out:?}");
@@ -435,10 +510,7 @@ mod tests {
             "high"
         );
         // Object sans reasoning_effort -> vide
-        assert_eq!(
-            reasoning_level(Some(&serde_json::json!({"other": 1}))),
-            ""
-        );
+        assert_eq!(reasoning_level(Some(&serde_json::json!({"other": 1}))), "");
         // String -> telle quelle
         assert_eq!(reasoning_level(Some(&serde_json::json!("none"))), "none");
         // Number -> to_string
@@ -449,10 +521,22 @@ mod tests {
 
     #[test]
     fn test_parse_color_names() {
-        assert_eq!(parse_color("Red"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
-        assert_eq!(parse_color("cyan"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan)));
-        assert_eq!(parse_color("Magenta"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta)));
-        assert_eq!(parse_color("fixed42"), Some(anstyle::Color::Ansi256(anstyle::Ansi256Color::from(42u8))));
+        assert_eq!(
+            parse_color("Red"),
+            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red))
+        );
+        assert_eq!(
+            parse_color("cyan"),
+            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan))
+        );
+        assert_eq!(
+            parse_color("Magenta"),
+            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta))
+        );
+        assert_eq!(
+            parse_color("fixed42"),
+            Some(anstyle::Color::Ansi256(anstyle::Ansi256Color::from(42u8)))
+        );
         assert_eq!(
             parse_color("rgb(1,2,3)"),
             Some(anstyle::Color::Rgb(anstyle::RgbColor(1, 2, 3)))

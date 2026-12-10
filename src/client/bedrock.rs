@@ -1,4 +1,6 @@
-use super::*;
+use log::debug;
+use super::macros::{client_common_fns, config_get_fn};
+use super::{BedrockClient, ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, EmbeddingsOutput, ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, ToolCall, catch_error, extract_system_message, json_str_from_map};
 
 use crate::utils::{base64_decode, encode_uri, hex_encode, hmac_sha256, sha256, strip_think_tag};
 
@@ -221,8 +223,8 @@ async fn chat_completions_streaming(
                     debug!("stream-data: {smithy_type} {data}");
                     match smithy_type {
                         "contentBlockStart" => {
-                            if let Some(tool_use) = data["start"]["toolUse"].as_object() {
-                                if let (Some(id), Some(name)) = (
+                            if let Some(tool_use) = data["start"]["toolUse"].as_object()
+                                && let (Some(id), Some(name)) = (
                                     json_str_from_map(tool_use, "toolUseId"),
                                     json_str_from_map(tool_use, "name"),
                                 ) {
@@ -244,7 +246,6 @@ async fn chat_completions_streaming(
                                     function_name = name.into();
                                     function_id = id.into();
                                 }
-                            }
                         }
                         "contentBlockDelta" => {
                             if let Some(text) = data["delta"]["text"].as_str() {
@@ -493,8 +494,8 @@ fn extract_chat_completions(data: &Value) -> Result<ChatCompletionsOutput> {
                 if let Some(text) = json_str_from_map(reasoning_text, "text") {
                     reasoning = Some(text.to_string());
                 }
-            } else if let Some(tool_use) = item["toolUse"].as_object() {
-                if let (Some(id), Some(name), Some(input)) = (
+            } else if let Some(tool_use) = item["toolUse"].as_object()
+                && let (Some(id), Some(name), Some(input)) = (
                     json_str_from_map(tool_use, "toolUseId"),
                     json_str_from_map(tool_use, "name"),
                     tool_use.get("input"),
@@ -505,7 +506,6 @@ fn extract_chat_completions(data: &Value) -> Result<ChatCompletionsOutput> {
                         Some(id.to_string()),
                     ))
                 }
-            }
         }
     }
 

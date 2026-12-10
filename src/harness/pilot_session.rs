@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 /// Chemin du fichier de session de pilotage pour une phase donnée :
 /// `<project_dir>/pilot_sessions/<phase>.yaml`.
 fn pilot_session_path(project_dir: &Path, phase: &str) -> PathBuf {
-    project_dir.join("pilot_sessions").join(format!("{phase}.yaml"))
+    project_dir
+        .join("pilot_sessions")
+        .join(format!("{phase}.yaml"))
 }
 
 /// Charge la session de pilotage d'une phase, ou `None` si le fichier est absent.
@@ -28,8 +30,7 @@ pub fn load_pilot_session(project_dir: &Path, phase: &str) -> Option<Session> {
 pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) -> Result<()> {
     let path = pilot_session_path(project_dir, phase);
     if let Some(parent) = path.parent() {
-        create_dir_all(parent)
-            .with_context(|| format!("Unable to create {}", parent.display()))?;
+        create_dir_all(parent).with_context(|| format!("Unable to create {}", parent.display()))?;
     }
     let content = serde_yaml_ng::to_string(session)
         .with_context(|| format!("Unable to serialize pilot session for phase {phase}"))?;
@@ -88,8 +89,7 @@ pub fn save_subagent_session(
 ) -> Result<()> {
     let path = subagent_session_path(project_dir, phase, role);
     if let Some(parent) = path.parent() {
-        create_dir_all(parent)
-            .with_context(|| format!("Unable to create {}", parent.display()))?;
+        create_dir_all(parent).with_context(|| format!("Unable to create {}", parent.display()))?;
     }
     let content = serde_yaml_ng::to_string(session)
         .with_context(|| format!("Unable to serialize subagent session for role {role}"))?;
@@ -97,6 +97,7 @@ pub fn save_subagent_session(
 }
 
 /// Supprime la session persistante d'un sous-agent si elle existe (pas d'erreur sinon).
+#[cfg(test)]
 pub fn delete_subagent_session(project_dir: &Path, phase: &str, role: &str) -> Result<()> {
     let path = subagent_session_path(project_dir, phase, role);
     match remove_file(&path) {
@@ -119,7 +120,11 @@ pub fn delete_subagent_sessions_for_phase(project_dir: &Path, phase: &str) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        PathBuf, Session, delete_pilot_session, delete_subagent_session,
+        delete_subagent_sessions_for_phase, load_pilot_session, load_subagent_session,
+        pilot_session_path, save_pilot_session, save_subagent_session,
+    };
     use std::fs;
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -179,7 +184,10 @@ mod tests {
         // Sauvegarde puis rechargement (crée le sous-répertoire <phase>/).
         let session = Session::default();
         save_subagent_session(&dir, phase, role, &session).unwrap();
-        let path = dir.join("pilot_sessions").join(phase).join(format!("{role}.yaml"));
+        let path = dir
+            .join("pilot_sessions")
+            .join(phase)
+            .join(format!("{role}.yaml"));
         assert!(path.exists());
         let loaded = load_subagent_session(&dir, phase, role).expect("session should load");
         let original = serde_yaml_ng::to_string(&session).unwrap();

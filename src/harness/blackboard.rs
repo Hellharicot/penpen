@@ -12,8 +12,8 @@
 use crate::harness::project_harness_dir;
 use crate::harness::state::write_body;
 
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 use std::fs::read_to_string;
 
 /// Noms des outils Blackboard natifs du harnais (C57b : `read_tasks`,
@@ -87,10 +87,15 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
             .map(|v| v as usize)
             .unwrap_or(50);
         let content = crate::harness::activity::read_activity_tail(dir, n)?;
-        return Ok(json!({"file": crate::harness::activity::ACTIVITY_FILE, "lines": n.min(crate::harness::activity::READ_ACTIVITY_MAX_LINES), "content": content}));
+        return Ok(
+            json!({"file": crate::harness::activity::ACTIVITY_FILE, "lines": n.min(crate::harness::activity::READ_ACTIVITY_MAX_LINES), "content": content}),
+        );
     }
     // C91 : CRUD des specs sur `specs.yaml`.
-    if matches!(tool, "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec") {
+    if matches!(
+        tool,
+        "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec"
+    ) {
         return eval_specs_tool_in(dir, tool, arguments);
     }
     // C92 : CRUD des tâches sur `backlog.yaml`.
@@ -108,7 +113,9 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     if tool.starts_with("read_") {
         if !path.exists() {
             let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("inconnue");
-            bail!("`{file}` n'a pas encore été créé — il le sera automatiquement à l'entrée de {phase}. Ne bloque pas dessus : poursuis avec les documents disponibles.");
+            bail!(
+                "`{file}` n'a pas encore été créé — il le sera automatiquement à l'entrée de {phase}. Ne bloque pas dessus : poursuis avec les documents disponibles."
+            );
         }
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
@@ -116,7 +123,9 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     } else {
         if !path.exists() {
             let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("inconnue");
-            bail!("`{file}` n'a pas encore été créé — il est initialisé automatiquement à l'entrée de {phase} (commande `:next`). N'essaie pas de le créer toi-même.");
+            bail!(
+                "`{file}` n'a pas encore été créé — il est initialisé automatiquement à l'entrée de {phase} (commande `:next`). N'essaie pas de le créer toi-même."
+            );
         }
         let body = arguments
             .get("body")
@@ -141,13 +150,20 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             .ok_or_else(|| anyhow::anyhow!("Missing required parameter `{name}` for {tool}"))
     };
     let opt_str_arg = |name: &str| -> Option<String> {
-        arguments.get(name).and_then(|v| v.as_str()).map(|s| s.to_string())
+        arguments
+            .get(name)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
     };
     let covers_arg = |name: &str| -> Vec<String> {
         arguments
             .get(name)
             .and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
             .unwrap_or_default()
     };
     let obj_json = |o: &hs::SpecObjective| {
@@ -175,7 +191,9 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         "update_spec" => {
             let id = str_arg("id")?;
             let covers = arguments.get("covers").and_then(|v| v.as_array()).map(|a| {
-                a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect::<Vec<_>>()
+                a.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
             });
             hs::update_spec(
                 dir,
@@ -225,11 +243,16 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             .ok_or_else(|| anyhow::anyhow!("Missing required parameter `{name}` for {tool}"))
     };
     let opt_str_arg = |name: &str| -> Option<String> {
-        arguments.get(name).and_then(|v| v.as_str()).map(|s| s.to_string())
+        arguments
+            .get(name)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
     };
     let opt_vec_arg = |name: &str| -> Option<Vec<String>> {
         arguments.get(name).and_then(|v| v.as_array()).map(|a| {
-            a.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect::<Vec<_>>()
+            a.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect::<Vec<_>>()
         })
     };
     let task_json = |t: &hb::BacklogTask| {
@@ -254,7 +277,9 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         }
         "update_task" => {
             if !architecture_approved(dir)? {
-                bail!("`update_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)");
+                bail!(
+                    "`update_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)"
+                );
             }
             let id = str_arg("task_id")?;
             let status = opt_str_arg("status");
@@ -275,7 +300,9 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         }
         "remove_task" => {
             if !architecture_approved(dir)? {
-                bail!("`remove_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)");
+                bail!(
+                    "`remove_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)"
+                );
             }
             let id = str_arg("task_id")?;
             hb::remove_task(dir, &id)?;
@@ -294,11 +321,14 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
 /// refusés).
 fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     let explorations = dir.join("explorations");
-    let name = arguments.get("name").and_then(|v| v.as_str()).map(|s| s.to_string());
-    if let Some(n) = &name {
-        if n.contains('/') || n.contains("..") || n.is_empty() {
-            bail!("Invalid `name` for {tool}: must be a plain file name without `/` or `..`");
-        }
+    let name = arguments
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    if let Some(n) = &name
+        && (n.contains('/') || n.contains("..") || n.is_empty())
+    {
+        bail!("Invalid `name` for {tool}: must be a plain file name without `/` or `..`");
     }
     if tool == "read_exploration" {
         std::fs::create_dir_all(&explorations)
@@ -318,24 +348,26 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
             .map(|e| e.path())
             .filter(|p| {
                 p.is_file()
-                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        n.starts_with("explorations-") && n.ends_with(".md")
-                    })
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("explorations-") && n.ends_with(".md"))
             })
             .collect();
         files.sort();
         let mut content = String::new();
         for p in &files {
             let fname = p.file_name().unwrap().to_string_lossy().to_string();
-            let body = read_to_string(p)
-                .with_context(|| format!("Unable to read `{}`", p.display()))?;
+            let body =
+                read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
             content.push_str(&format!("## {fname}\n\n{body}"));
             if !body.ends_with('\n') {
                 content.push('\n');
             }
             content.push('\n');
         }
-        return Ok(json!({"file": "explorations/", "files": files.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), "content": content}));
+        return Ok(
+            json!({"file": "explorations/", "files": files.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), "content": content}),
+        );
     }
     // write_exploration
     let body = arguments
@@ -349,13 +381,18 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         None => {
             // Auto-incrément : max N des explorations-N.md existants + 1.
             let mut max_n = 0usize;
-            for entry in std::fs::read_dir(&explorations).into_iter().flatten().flatten() {
-                if let Some(fname) = entry.file_name().to_str() {
-                    if let Some(rest) = fname.strip_prefix("explorations-").and_then(|r| r.strip_suffix(".md")) {
-                        if let Ok(n) = rest.parse::<usize>() {
-                            max_n = max_n.max(n);
-                        }
-                    }
+            for entry in std::fs::read_dir(&explorations)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if let Some(fname) = entry.file_name().to_str()
+                    && let Some(rest) = fname
+                        .strip_prefix("explorations-")
+                        .and_then(|r| r.strip_suffix(".md"))
+                    && let Ok(n) = rest.parse::<usize>()
+                {
+                    max_n = max_n.max(n);
                 }
             }
             format!("explorations-{}.md", max_n + 1)
@@ -400,7 +437,10 @@ pub fn eval_blackboard_tool(tool: &str, arguments: &Value) -> Result<Option<Valu
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BLACKBOARD_TOOLS, blackboard_file, clear_explorations, eval_blackboard_tool,
+        eval_blackboard_tool_in, is_blackboard_tool, json, read_to_string,
+    };
     use crate::harness::state::{read_state_file, write_blackboard_file};
     use std::env;
     use std::fs;
@@ -422,13 +462,20 @@ mod tests {
     #[test]
     fn c91_specs_crud_tools_are_dispatched() {
         let dir = temp_harness_dir("c91-crud");
-        let out = eval_blackboard_tool_in(&dir, "add_spec", &json!({"title": "t", "given": "g", "when": "w", "then": "t"})).unwrap();
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "add_spec",
+            &json!({"title": "t", "given": "g", "when": "w", "then": "t"}),
+        )
+        .unwrap();
         assert_eq!(out["id"], "OBJ-1");
         let out = eval_blackboard_tool_in(&dir, "read_spec", &json!({"id": "OBJ-1"})).unwrap();
         assert_eq!(out["objective"]["title"], "t");
         let out = eval_blackboard_tool_in(&dir, "read_specs", &json!({})).unwrap();
         assert_eq!(out["objectives"].as_array().unwrap().len(), 1);
-        let out = eval_blackboard_tool_in(&dir, "update_spec", &json!({"id": "OBJ-1", "title": "t2"})).unwrap();
+        let out =
+            eval_blackboard_tool_in(&dir, "update_spec", &json!({"id": "OBJ-1", "title": "t2"}))
+                .unwrap();
         assert_eq!(out["status"], "updated");
         let out = eval_blackboard_tool_in(&dir, "remove_spec", &json!({"id": "OBJ-1"})).unwrap();
         assert_eq!(out["status"], "removed");
@@ -465,14 +512,23 @@ mod tests {
         assert!(msg.contains("audit.md"), "err: {msg}");
         assert!(msg.contains("n'a pas encore été créé"), "err: {msg}");
         assert!(msg.contains("Phase 2"), "err: {msg}");
-        assert!(msg.contains("N'essaie pas de le créer toi-même"), "err: {msg}");
+        assert!(
+            msg.contains("N'essaie pas de le créer toi-même"),
+            "err: {msg}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn write_missing_body_param_is_error() {
         let dir = temp_harness_dir("nobody");
-        write_blackboard_file(&dir, "audit.md", "verdict: PENDING\ngate: PENDING", "corps\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "audit.md",
+            "verdict: PENDING\ngate: PENDING",
+            "corps\n",
+        )
+        .unwrap();
         let err = eval_blackboard_tool_in(&dir, "write_audit", &json!({})).unwrap_err();
         assert!(err.to_string().contains("body"), "err: {err}");
         let _ = fs::remove_dir_all(&dir);
@@ -487,7 +543,11 @@ mod tests {
         fs::write(expl.join("q2.md"), "réponse 2").unwrap();
         clear_explorations(&dir);
         assert!(expl.is_dir(), "le répertoire explorations/ est conservé");
-        assert_eq!(fs::read_dir(&expl).unwrap().count(), 0, "explorations/ doit être vide");
+        assert_eq!(
+            fs::read_dir(&expl).unwrap().count(),
+            0,
+            "explorations/ doit être vide"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -502,7 +562,11 @@ mod tests {
 
     #[test]
     fn non_blackboard_tool_returns_none() {
-        assert!(eval_blackboard_tool("code_read", &json!({})).unwrap().is_none());
+        assert!(
+            eval_blackboard_tool("code_read", &json!({}))
+                .unwrap()
+                .is_none()
+        );
         assert!(is_blackboard_tool("read_spec"));
         assert!(is_blackboard_tool("read_specs"));
         assert!(is_blackboard_tool("add_spec"));
@@ -515,7 +579,11 @@ mod tests {
         let expl = dir.join("explorations");
         fs::create_dir_all(&expl).unwrap();
         fs::write(expl.join("explorations-2.md"), "réponse 2\n").unwrap();
-        fs::write(expl.join("explorations-1.md"), "# Exploration 1\n\nCorps.\n").unwrap();
+        fs::write(
+            expl.join("explorations-1.md"),
+            "# Exploration 1\n\nCorps.\n",
+        )
+        .unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_exploration", &json!({})).unwrap();
         assert_eq!(out["file"], "explorations/");
         let content = out["content"].as_str().unwrap();
@@ -536,7 +604,9 @@ mod tests {
         fs::create_dir_all(&expl).unwrap();
         fs::write(expl.join("explorations-1.md"), "un\n").unwrap();
         fs::write(expl.join("explorations-2.md"), "deux\n").unwrap();
-        let out = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "explorations-2"})).unwrap();
+        let out =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "explorations-2"}))
+                .unwrap();
         assert_eq!(out["file"], "explorations/explorations-2.md");
         assert_eq!(out["content"].as_str().unwrap(), "deux\n");
         let _ = fs::remove_dir_all(&dir);
@@ -545,25 +615,41 @@ mod tests {
     #[test]
     fn write_exploration_auto_increments() {
         let dir = temp_harness_dir("write-exploration");
-        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Un\n"})).unwrap();
+        let out =
+            eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Un\n"})).unwrap();
         assert_eq!(out["file"], "explorations/explorations-1.md");
-        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Deux\n"})).unwrap();
+        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Deux\n"}))
+            .unwrap();
         assert_eq!(out["file"], "explorations/explorations-2.md");
         let text = read_to_string(dir.join("explorations/explorations-1.md")).unwrap();
         assert!(text.contains("# Un"));
-        assert!(!dir.join("exploration.md").exists(), "exploration.md ne doit plus être écrit");
+        assert!(
+            !dir.join("exploration.md").exists(),
+            "exploration.md ne doit plus être écrit"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn write_exploration_with_name_and_rejects_bad_names() {
         let dir = temp_harness_dir("write-exploration-name");
-        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "x\n", "name": "ma-recherche"})).unwrap();
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "x\n", "name": "ma-recherche"}),
+        )
+        .unwrap();
         assert_eq!(out["file"], "explorations/ma-recherche.md");
         assert!(dir.join("explorations/ma-recherche.md").exists());
-        let err = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "x\n", "name": "../evil"})).unwrap_err();
+        let err = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "x\n", "name": "../evil"}),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
-        let err = eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "a/b"})).unwrap_err();
+        let err =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "a/b"})).unwrap_err();
         assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -583,11 +669,16 @@ mod tests {
     fn write_fix_preserves_state() {
         let dir = temp_harness_dir("write-fix");
         write_blackboard_file(&dir, "fix.md", "status: DRAFT", "ancien corps\n").unwrap();
-        let out = eval_blackboard_tool_in(&dir, "write_fix", &json!({"body": "# Nouveau\n"})).unwrap();
+        let out =
+            eval_blackboard_tool_in(&dir, "write_fix", &json!({"body": "# Nouveau\n"})).unwrap();
         assert_eq!(out["status"], "written");
         let text = read_to_string(dir.join("fix.md")).unwrap();
         assert!(!text.contains("---"), "Markdown pur: {text}");
-        assert!(read_state_file(&dir, "fix.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
+        assert!(
+            read_state_file(&dir, "fix.md")
+                .unwrap()
+                .contains(&("status".to_string(), "DRAFT".to_string()))
+        );
         assert!(text.contains("# Nouveau"));
         assert!(!text.contains("ancien corps"));
         let _ = fs::remove_dir_all(&dir);
@@ -606,10 +697,14 @@ mod tests {
         // C79 : read_exploration/write_exploration sont gérés à part (dossier explorations/).
         assert!(blackboard_file("read_activity").is_err());
         for tool in BLACKBOARD_TOOLS {
-            let is_specs_tool = matches!(tool, "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec");
+            let is_specs_tool = matches!(
+                tool,
+                "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec"
+            );
             let is_task_tool = matches!(tool, "read_task" | "update_task" | "remove_task");
             let is_exploration_tool = matches!(tool, "read_exploration" | "write_exploration");
-            if *tool != *"read_activity" && !is_specs_tool && !is_task_tool && !is_exploration_tool {
+            if *tool != *"read_activity" && !is_specs_tool && !is_task_tool && !is_exploration_tool
+            {
                 assert!(blackboard_file(tool).is_ok(), "{tool} must map to a file");
             }
         }
@@ -621,7 +716,22 @@ mod tests {
     fn read_activity_returns_last_lines_capped() {
         let dir = temp_harness_dir("read-activity");
         for i in 0..5 {
-            crate::harness::activity::append_activity(&dir, 1000, "Phase 1", "lead", "tool_call", "read_spec", &format!("arg{i}"), "", 0, 0, 0, 0, 0.0).unwrap();
+            crate::harness::activity::append_activity(
+                &dir,
+                1000,
+                "Phase 1",
+                "lead",
+                "tool_call",
+                "read_spec",
+                &format!("arg{i}"),
+                "",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            )
+            .unwrap();
         }
         let out = eval_blackboard_tool_in(&dir, "read_activity", &json!({"lines": 2})).unwrap();
         assert_eq!(out["file"], "activity.csv");
@@ -638,7 +748,13 @@ mod tests {
     #[test]
     fn read_architecture_returns_body() {
         let dir = temp_harness_dir("read-architecture");
-        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# Architecture\n\nCorps.\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "architecture.md",
+            "status: DRAFT",
+            "# Architecture\n\nCorps.\n",
+        )
+        .unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
         assert_eq!(out["file"], "architecture.md");
         let content = out["content"].as_str().unwrap();
@@ -651,11 +767,20 @@ mod tests {
     fn write_architecture_preserves_state() {
         let dir = temp_harness_dir("write-architecture");
         write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "ancien corps\n").unwrap();
-        let out = eval_blackboard_tool_in(&dir, "write_architecture", &json!({"body": "# Nouveau\n\ncorps\n"})).unwrap();
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "write_architecture",
+            &json!({"body": "# Nouveau\n\ncorps\n"}),
+        )
+        .unwrap();
         assert_eq!(out["status"], "written");
         let text = read_to_string(dir.join("architecture.md")).unwrap();
         assert!(!text.contains("---"), "Markdown pur: {text}");
-        assert!(read_state_file(&dir, "architecture.md").unwrap().contains(&("status".to_string(), "DRAFT".to_string())));
+        assert!(
+            read_state_file(&dir, "architecture.md")
+                .unwrap()
+                .contains(&("status".to_string(), "DRAFT".to_string()))
+        );
         assert!(text.contains("# Nouveau"));
         assert!(!text.contains("ancien corps"));
         let _ = fs::remove_dir_all(&dir);

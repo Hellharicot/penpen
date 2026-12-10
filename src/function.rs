@@ -1,12 +1,15 @@
-use crate::{
-    config::{Agent, Config, GlobalConfig},
-    utils::*,
+use crate::config::Agent;
+use crate::config::Config;
+use crate::config::GlobalConfig;
+use crate::utils::{
+    IS_STDOUT_TERMINAL, dimmed_text, ensure_newline_if_needed, run_command, temp_file,
+    tool_call_text,
 };
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -83,7 +86,10 @@ async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Val
         .await
         .context("web_search: failed to read Tavily API response body")?;
     if !status.is_success() {
-        bail!("web_search: Tavily API returned HTTP {status}: {}", truncate_tool_output_with(body, 500));
+        bail!(
+            "web_search: Tavily API returned HTTP {status}: {}",
+            truncate_tool_output_with(body, 500)
+        );
     }
     let parsed: Value =
         serde_json::from_str(&body).context("web_search: invalid JSON in Tavily API response")?;
@@ -91,7 +97,9 @@ async fn eval_web_search(config: &GlobalConfig, arguments: &Value) -> Result<Val
         serde_json::to_string_pretty(&parsed).unwrap_or(body),
         config,
     );
-    Ok(json!({"tool": "web_search", "query": query, "results": parsed["results"].clone(), "raw": output}))
+    Ok(
+        json!({"tool": "web_search", "query": query, "results": parsed["results"].clone(), "raw": output}),
+    )
 }
 
 /// Affiche `>> tool <name> <args>` dans le REPL avec la couleur configurée
@@ -180,7 +188,11 @@ pub async fn eval_tool_calls(
         if is_blocking {
             // C23 + C27 : bannière visuelle encadrant chaque intervention
             // utilisateur requise.
-            let pilot = config.read().dev_pilot.clone().unwrap_or_else(|| "%lead%".to_string());
+            let pilot = config
+                .read()
+                .dev_pilot
+                .clone()
+                .unwrap_or_else(|| "%lead%".to_string());
             if call.name == "run_write" {
                 let cmd = call
                     .arguments
@@ -189,7 +201,9 @@ pub async fn eval_tool_calls(
                     .unwrap_or("");
                 println!("\n───── INTERVENTION REQUISE ─────");
                 println!("{pilot} souhaite utiliser run_write : `{cmd}`");
-                println!("Choix : [1] ✅ autoriser · [2] ❌ refuser · [3] ✏️ apporter des précisions");
+                println!(
+                    "Choix : [1] ✅ autoriser · [2] ❌ refuser · [3] ✏️ apporter des précisions"
+                );
                 println!("────────────────────────────────");
                 println!("> ");
             } else {
@@ -210,25 +224,25 @@ pub async fn eval_tool_calls(
         // en file et transmise au pilote.
         if call.name == "request_info" || call.name == "escalate_user" {
             let dev_pilot = config.read().dev_pilot.clone();
-            if let Some(p) = crate::harness::routing::caller_pilot() {
-                if dev_pilot.as_deref() != Some(p.as_str()) {
-                    let question = call
-                        .arguments
-                        .get("question")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("");
-                    crate::harness::routing::enqueue_pending_message(&format!(
-                        "[request_info de {p}] {question}"
-                    ));
-                    let result = json!({
-                        "routed_to": p,
-                        "status": "pending",
-                        "answer": "(question transmise au pilote ; sa réponse sera injectée au prochain tour)"
-                    });
-                    is_all_null = false;
-                    output.push(ToolResult::new(call, result));
-                    continue;
-                }
+            if let Some(p) = crate::harness::routing::caller_pilot()
+                && dev_pilot.as_deref() != Some(p.as_str())
+            {
+                let question = call
+                    .arguments
+                    .get("question")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                crate::harness::routing::enqueue_pending_message(&format!(
+                    "[request_info de {p}] {question}"
+                ));
+                let result = json!({
+                    "routed_to": p,
+                    "status": "pending",
+                    "answer": "(question transmise au pilote ; sa réponse sera injectée au prochain tour)"
+                });
+                is_all_null = false;
+                output.push(ToolResult::new(call, result));
+                continue;
             }
         }
         // Anti fail-open (étape 54) : en mode DEV, un outil natif du harnais
@@ -239,7 +253,9 @@ pub async fn eval_tool_calls(
             let pilot = config.read().dev_pilot.clone();
             if let Some(pilot) = pilot {
                 let role = pilot.trim_matches('%');
-                if !crate::harness::assets::harness_role_tool_cap(role).contains(&call.name.as_str()) {
+                if !crate::harness::assets::harness_role_tool_cap(role)
+                    .contains(&call.name.as_str())
+                {
                     let name = call.name.clone();
                     let result = json!({"error": format!(
                         "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
@@ -268,7 +284,9 @@ pub async fn eval_tool_calls(
                         Err(err) => json!({"error": err.to_string()}),
                     }
                 }
-                Err(_) => json!({"error": format!("Unable to evaluate control tool `{}`", call.name)}),
+                Err(_) => {
+                    json!({"error": format!("Unable to evaluate control tool `{}`", call.name)})
+                }
             };
             if result.is_null() {
                 result = json!("DONE");
@@ -281,11 +299,13 @@ pub async fn eval_tool_calls(
         // Outils natifs Blackboard du harnais (étape 28) : exécutés en Rust,
         // jamais délégués à un binaire externe.
         if crate::harness::blackboard::is_blackboard_tool(&call.name) {
-            let mut result = match crate::harness::blackboard::eval_blackboard_tool(&call.name, &call.arguments) {
-                Ok(Some(result)) => result,
-                Ok(None) => Value::Null,
-                Err(err) => json!({"error": err.to_string()}),
-            };
+            let mut result =
+                match crate::harness::blackboard::eval_blackboard_tool(&call.name, &call.arguments)
+                {
+                    Ok(Some(result)) => result,
+                    Ok(None) => Value::Null,
+                    Err(err) => json!({"error": err.to_string()}),
+                };
             if result.is_null() {
                 result = json!("DONE");
             } else {
@@ -308,8 +328,7 @@ pub async fn eval_tool_calls(
                     .is_some_and(|cmd| {
                         crate::harness::oracle::classify_oracle_command(cmd)
                             == crate::harness::oracle::OracleCommandClass::Write
-                    })
-            {
+                    }) {
                 // C68 : commande write — prompt bloquant à 3 options (autoriser /
                 // refuser / apporter des précisions) avant exécution, défaut
                 // NO (fail-closed). C73 : sans TTY sur stdin (test/CI, EOF),
@@ -321,51 +340,59 @@ pub async fn eval_tool_calls(
                 if !*crate::utils::IS_STDIN_TERMINAL {
                     json!({"error": "commande refusée par l'utilisateur (NO)"})
                 } else {
-                // Menu interactif inquire::Select (comme les autres menus du
-                // REPL) exécuté sur un thread dédié via spawn_blocking.
-                let decision = tokio::task::spawn_blocking(move || {
-                    crate::utils::select_menu(
-                        "run_write : autoriser l'exécution de la commande write ?",
-                        vec![
-                            "✅ autoriser".to_string(),
-                            "❌ refuser  [défaut]".to_string(),
-                            "✏️ apporter des précisions".to_string(),
-                        ],
-                    )
-                })
-                .await;
-                match decision {
-                    Ok(Some(0)) => {
-                        match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
-                            Ok(Some(result)) => result,
-                            Ok(None) => Value::Null,
-                            Err(err) => json!({"error": err.to_string()}),
+                    // Menu interactif inquire::Select (comme les autres menus du
+                    // REPL) exécuté sur un thread dédié via spawn_blocking.
+                    let decision = tokio::task::spawn_blocking(move || {
+                        crate::utils::select_menu(
+                            "run_write : autoriser l'exécution de la commande write ?",
+                            vec![
+                                "✅ autoriser".to_string(),
+                                "❌ refuser  [défaut]".to_string(),
+                                "✏️ apporter des précisions".to_string(),
+                            ],
+                        )
+                    })
+                    .await;
+                    match decision {
+                        Ok(Some(0)) => {
+                            match crate::harness::oracle::eval_oracle_tool(
+                                config,
+                                &call.name,
+                                &call.arguments,
+                            )
+                            .await
+                            {
+                                Ok(Some(result)) => result,
+                                Ok(None) => Value::Null,
+                                Err(err) => json!({"error": err.to_string()}),
+                            }
                         }
-                    }
-                    Ok(Some(2)) => {
-                        // Précisions : on saisit la remarque, puis on la
-                        // retourne comme feedback pour que le modèle corrige.
-                        let feedback = tokio::task::spawn_blocking(move || {
-                            use crate::harness::control::UserPrompter;
-                            crate::harness::control::ReplPrompter
-                                .prompt("Précisions à transmettre au modèle :")
-                        })
-                        .await;
-                        match feedback {
-                            Ok(Ok(text)) if !text.trim().is_empty() => json!({
-                                "error": "commande refusée",
-                                "user_feedback": text.trim(),
-                            }),
-                            // Saisie vide/annulée -> refus simple (fail-closed).
-                            _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
+                        Ok(Some(2)) => {
+                            // Précisions : on saisit la remarque, puis on la
+                            // retourne comme feedback pour que le modèle corrige.
+                            let feedback = tokio::task::spawn_blocking(move || {
+                                use crate::harness::control::UserPrompter;
+                                crate::harness::control::ReplPrompter
+                                    .prompt("Précisions à transmettre au modèle :")
+                            })
+                            .await;
+                            match feedback {
+                                Ok(Ok(text)) if !text.trim().is_empty() => json!({
+                                    "error": "commande refusée",
+                                    "user_feedback": text.trim(),
+                                }),
+                                // Saisie vide/annulée -> refus simple (fail-closed).
+                                _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
+                            }
                         }
+                        // Refus (NO) ou menu annulé/interrompu -> défaut NO.
+                        _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
                     }
-                    // Refus (NO) ou menu annulé/interrompu -> défaut NO.
-                    _ => json!({"error": "commande refusée par l'utilisateur (NO)"}),
-                }
                 }
             } else {
-                match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments).await {
+                match crate::harness::oracle::eval_oracle_tool(config, &call.name, &call.arguments)
+                    .await
+                {
                     Ok(Some(result)) => result,
                     Ok(None) => Value::Null,
                     Err(err) => json!({"error": err.to_string()}),
@@ -515,10 +542,15 @@ impl Functions {
                 files.sort();
                 for file in files {
                     let ctx = || format!("Failed to load tool declaration {}", file.display());
-                    let content = fs::read_to_string(&file).with_context(&ctx)?;
-                    let decl: FunctionDeclaration = serde_yaml_ng::from_str(&content).with_context(ctx)?;
+                    let content = fs::read_to_string(&file).with_context(ctx)?;
+                    let decl: FunctionDeclaration =
+                        serde_yaml_ng::from_str(&content).with_context(ctx)?;
                     if declarations.iter().any(|d| d.name == decl.name) {
-                        bail!("Duplicate tool declaration '{}' at {}", decl.name, file.display());
+                        bail!(
+                            "Duplicate tool declaration '{}' at {}",
+                            decl.name,
+                            file.display()
+                        );
                     }
                     declarations.push(decl);
                 }
@@ -673,7 +705,9 @@ impl Toolkits {
 
         Some(FunctionDeclaration {
             name: "load_toolkit".to_string(),
-            description: format!("Load a toolkit to unlock its tools for the current session.\nAvailable toolkits:\n{summary}"),
+            description: format!(
+                "Load a toolkit to unlock its tools for the current session.\nAvailable toolkits:\n{summary}"
+            ),
             parameters: JsonSchema {
                 type_value: Some("object".to_string()),
                 description: None,
@@ -833,18 +867,18 @@ fn run_llm_function_with_config(
     let cmd_args: Vec<String> = cmd_args
         .iter()
         .flat_map(|a| {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(a) {
-                if let Some(obj) = v.as_object() {
-                    let mut out = vec![];
-                    for (k, val) in obj {
-                        out.push(format!("--{}", k.replace('_', "-")));
-                        out.push(match val {
-                            serde_json::Value::String(s) => s.clone(),
-                            other => other.to_string(),
-                        });
-                    }
-                    return out;
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(a)
+                && let Some(obj) = v.as_object()
+            {
+                let mut out = vec![];
+                for (k, val) in obj {
+                    out.push(format!("--{}", k.replace('_', "-")));
+                    out.push(match val {
+                        serde_json::Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    });
                 }
+                return out;
             }
             vec![a.clone()]
         })
@@ -857,10 +891,10 @@ fn run_llm_function_with_config(
             bin_dirs.push(dir);
         }
     }
-    if let Ok(exe_path) = std::env::current_exe() {
-        if let Some(exe_dir) = exe_path.parent() {
-            bin_dirs.insert(0, exe_dir.to_path_buf());
-        }
+    if let Ok(exe_path) = std::env::current_exe()
+        && let Some(exe_dir) = exe_path.parent()
+    {
+        bin_dirs.insert(0, exe_dir.to_path_buf());
     }
     if let Ok(entries) = fs::read_dir(Config::tools_dir()) {
         for entry in entries.flatten() {
@@ -908,15 +942,9 @@ fn run_llm_function_with_config(
                     has_any = true;
                 }
             }
-            if has_any {
-                if let Some(cfg) = config {
-                    cfg.write().record_subagent_usage(
-                        total_in,
-                        total_cached,
-                        total_out,
-                        total_cost,
-                    );
-                }
+            if has_any && let Some(cfg) = config {
+                cfg.write()
+                    .record_subagent_usage(total_in, total_cached, total_out, total_cost);
             }
         }
         let _ = fs::remove_file(&usage_file);
@@ -967,7 +995,7 @@ fn polyfill_cmd_name<T: AsRef<Path>>(cmd_name: &str, bin_dir: &[T]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Config, GlobalConfig, ToolCall, Value, eval_tool_calls, json};
     use std::sync::Arc;
 
     fn test_config() -> GlobalConfig {
@@ -1022,7 +1050,10 @@ mod tests {
         .unwrap();
         assert_eq!(results.len(), 1);
         let err = results[0].output["error"].as_str().unwrap();
-        assert!(err.contains("not declared for the current role"), "err: {err}");
+        assert!(
+            err.contains("not declared for the current role"),
+            "err: {err}"
+        );
         assert!(err.contains("ask_explorer"), "err: {err}");
         assert!(err.contains("%dev%"), "err: {err}");
         assert!(err.contains("fail-closed"), "err: {err}");
@@ -1045,7 +1076,10 @@ mod tests {
         // (b) si le modèle tente quand même ask_explorer -> refus fail-closed.
         let results = eval_tool_calls(
             &config,
-            vec![call("ask_explorer", json!({"question": "que contient src/ ?"}))],
+            vec![call(
+                "ask_explorer",
+                json!({"question": "que contient src/ ?"}),
+            )],
             None,
         )
         .await
@@ -1093,7 +1127,12 @@ mod tests {
         .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].output["exit_code"], 0);
-        assert!(results[0].output["output"].as_str().unwrap().contains("cargo"));
+        assert!(
+            results[0].output["output"]
+                .as_str()
+                .unwrap()
+                .contains("cargo")
+        );
     }
 
     #[tokio::test]
@@ -1110,7 +1149,12 @@ mod tests {
         .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].output["exit_code"], 0);
-        assert!(results[0].output["output"].as_str().unwrap().contains("hello-readonly"));
+        assert!(
+            results[0].output["output"]
+                .as_str()
+                .unwrap()
+                .contains("hello-readonly")
+        );
     }
 
     #[tokio::test]
@@ -1120,7 +1164,10 @@ mod tests {
         config.write().dev_pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
-            vec![call("run_read", json!({"command": "rm -rf /tmp/penpen-c78"}))],
+            vec![call(
+                "run_read",
+                json!({"command": "rm -rf /tmp/penpen-c78"}),
+            )],
             None,
         )
         .await
@@ -1185,7 +1232,10 @@ mod tests {
             .expect("web_search schema missing");
         let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema).unwrap();
         assert_eq!(value["name"].as_str(), Some("web_search"));
-        assert_eq!(value["parameters"]["properties"]["query"]["type"].as_str(), Some("string"));
+        assert_eq!(
+            value["parameters"]["properties"]["query"]["type"].as_str(),
+            Some("string")
+        );
         assert_eq!(
             value["parameters"]["properties"]["max_results"]["type"].as_str(),
             Some("integer")
@@ -1216,9 +1266,7 @@ mod tests {
         // que TAVILY_API_KEY est absent : l'erreur doit être explicite.
         let config = test_config();
         config.write().dev_pilot = None;
-        unsafe {
-            unsafe { std::env::remove_var("TAVILY_API_KEY") };
-        }
+        unsafe { std::env::remove_var("TAVILY_API_KEY") };
         let results = eval_tool_calls(
             &config,
             vec![call("web_search", json!({"query": "rust async"}))],
@@ -1242,7 +1290,10 @@ mod tests {
         let before = crate::harness::routing::pending_count();
         let results = eval_tool_calls(
             &config,
-            vec![call("request_info", json!({"question": "quelle approche ?"}))],
+            vec![call(
+                "request_info",
+                json!({"question": "quelle approche ?"}),
+            )],
             None,
         )
         .await
@@ -1253,7 +1304,11 @@ mod tests {
         assert_eq!(results[0].output["status"], "pending");
         assert_eq!(crate::harness::routing::pending_count(), before + 1);
         let drained = crate::harness::routing::drain_pending_messages();
-        assert!(drained.last().unwrap().contains("[request_info de %lead%] quelle approche ?"));
+        assert!(
+            drained
+                .last()
+                .unwrap()
+                .contains("[request_info de %lead%] quelle approche ?")
+        );
     }
-
 }

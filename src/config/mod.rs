@@ -4,28 +4,31 @@ mod role;
 pub(crate) mod session;
 
 pub use self::agent::{
-    complete_agent_variables, harness_role, is_reserved_agent_name, list_agents,
-    resolve_harness_agent, Agent, AgentConfig, AgentVariables,
+    Agent, AgentConfig, AgentVariables, complete_agent_variables, harness_role,
+    is_reserved_agent_name, list_agents, resolve_harness_agent,
 };
 pub use self::input::Input;
-pub use self::role::{
-    Role, RoleLike,
-};
+pub use self::role::{Role, RoleLike};
 use self::session::Session;
+use log::{debug, warn};
 
 use crate::client::{
-    create_client_config, list_client_types, list_models, ClientConfig, MessageContentToolCalls,
-    Model, ModelType, ProviderModels, OPENAI_COMPATIBLE_PROVIDERS,
+    ClientConfig, MessageContentToolCalls, Model, ModelType, OPENAI_COMPATIBLE_PROVIDERS,
+    ProviderModels, create_client_config, list_client_types, list_models,
 };
 use crate::function::{FunctionDeclaration, Functions, ToolResult, Toolkits};
 use crate::harness::current_branch;
 use crate::rag::Rag;
 use crate::render::{MarkdownRender, RenderOptions};
-use crate::utils::*;
+use crate::utils::{
+    AbortSignal, IS_STDOUT_TERMINAL, NO_COLOR, abortable_run_with_spinner, decode_bin, edit_file,
+    fetch, fuzzy_filter, get_env_name, list_file_names, normalize_env_name, now, parse_bool,
+    render_prompt, strip_think_tag, temp_file,
+};
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use indexmap::IndexMap;
-use inquire::{list_option::ListOption, validator::Validation, Confirm, MultiSelect, Select, Text};
+use inquire::{Confirm, MultiSelect, Select, Text, list_option::ListOption, validator::Validation};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -35,7 +38,7 @@ use std::collections::{HashMap, HashSet};
 use std::{
     env,
     fs::{
-        create_dir_all, read_dir, read_to_string, remove_dir_all, remove_file, File, OpenOptions,
+        File, OpenOptions, create_dir_all, read_dir, read_to_string, remove_dir_all, remove_file,
     },
     io::Write,
     path::{Path, PathBuf},
@@ -43,7 +46,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 use syntect::highlighting::ThemeSet;
-use terminal_colorsaurus::{color_scheme, ColorScheme, QueryOptions};
+use terminal_colorsaurus::{ColorScheme, QueryOptions, color_scheme};
 
 pub const TEMP_ROLE_NAME: &str = "%%";
 
@@ -385,7 +388,7 @@ impl Clone for Config {
         Self {
             chat_model: self.chat_model.clone(),
             dev_model: self.dev_model.clone(),
-            legacy_model: self.legacy_model.clone(),
+            legacy_model: self.legacy_model,
             temperature: self.temperature,
             top_p: self.top_p,
             dry_run: self.dry_run,
@@ -403,7 +406,7 @@ impl Clone for Config {
             repl_prelude: self.repl_prelude.clone(),
             cmd_prelude: self.cmd_prelude.clone(),
             agent_prelude: self.agent_prelude.clone(),
-            save_session: self.save_session.clone(),
+            save_session: self.save_session,
             compress_threshold: self.compress_threshold,
             summarize_prompt: self.summarize_prompt.clone(),
             summary_prompt: self.summary_prompt.clone(),
@@ -428,7 +431,7 @@ impl Clone for Config {
             oracle_timeout_secs: self.oracle_timeout_secs,
             max_tool_output_chars: self.max_tool_output_chars,
             max_rounds: self.max_rounds,
-            activity_log: self.activity_log.clone(),
+            activity_log: self.activity_log,
             activity_log_max_lines: self.activity_log_max_lines,
             info_flag: self.info_flag,
             agent_variables: self.agent_variables.clone(),
@@ -501,11 +504,8 @@ impl Config {
     pub fn config_dir() -> PathBuf {
         if let Ok(v) = env::var(get_env_name("config_dir")) {
             PathBuf::from(v)
-        } else if let Ok(v) = env::var("XDG_CONFIG_HOME") {
-            PathBuf::from(v).join(env!("CARGO_CRATE_NAME"))
         } else {
-            let dir = dirs::config_dir().expect("No user's config directory");
-            dir.join(env!("CARGO_CRATE_NAME"))
+            default_config_dir()
         }
     }
 
@@ -544,7 +544,9 @@ impl Config {
                 Ok(value) => PathBuf::from(value),
                 Err(_) => Self::local_path(MESSAGES_FILE_NAME),
             },
-            Some(agent) => Self::local_path(SESSIONS_DIR_NAME).join(agent.name()).join(MESSAGES_FILE_NAME),
+            Some(agent) => Self::local_path(SESSIONS_DIR_NAME)
+                .join(agent.name())
+                .join(MESSAGES_FILE_NAME),
         }
     }
 
@@ -781,10 +783,10 @@ impl Config {
         }
         {
             let cache = self.base_model_cache.read().unwrap();
-            if let Some(model) = cache.as_ref() {
-                if model.id() == id {
-                    return model.clone();
-                }
+            if let Some(model) = cache.as_ref()
+                && model.id() == id
+            {
+                return model.clone();
             }
         }
         match Model::retrieve_model(self, id, ModelType::Chat) {
@@ -1238,10 +1240,10 @@ impl Config {
         let default_session = self.default_session.clone();
         if self.agent.is_some() {
             self.exit_agent()?;
-            if let Some(name) = default_session {
-                if self.session.is_none() {
-                    self.use_session(Some(&name))?;
-                }
+            if let Some(name) = default_session
+                && self.session.is_none()
+            {
+                self.use_session(Some(&name))?;
             }
         }
         if let Some(session) = self.session.as_mut() {
@@ -1456,27 +1458,24 @@ impl Config {
             }
         }
         let mut new_session = false;
-        if let Some(session) = session.as_mut() {
-            if session.is_empty() {
-                new_session = true;
-                if let Some(LastMessage {
-                    input,
-                    output,
-                    continuous,
-                }) = &self.last_message
-                {
-                    if (*continuous && !output.is_empty())
-                        && self.agent.is_some() == input.with_agent()
-                    {
-                        let ans = Confirm::new(
-                            "Start a session that incorporates the last question and answer?",
-                        )
+        if let Some(session) = session.as_mut()
+            && session.is_empty()
+        {
+            new_session = true;
+            if let Some(LastMessage {
+                input,
+                output,
+                continuous,
+            }) = &self.last_message
+                && (*continuous && !output.is_empty())
+                && self.agent.is_some() == input.with_agent()
+            {
+                let ans =
+                    Confirm::new("Start a session that incorporates the last question and answer?")
                         .with_default(false)
                         .prompt()?;
-                        if ans {
-                            session.add_message(input, output)?;
-                        }
-                    }
+                if ans {
+                    session.add_message(input, output)?;
                 }
             }
         }
@@ -1523,7 +1522,9 @@ impl Config {
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
         // Q12 (étape 39) : aucune sauvegarde de session en mode DEV.
         if self.working_mode.is_dev() {
-            bail!("`:save session` est interdit en mode DEV (sessions pilotes 100 % RAM, aucune écriture dans `sessions/`).");
+            bail!(
+                "`:save session` est interdit en mode DEV (sessions pilotes 100 % RAM, aucune écriture dans `sessions/`)."
+            );
         }
         let session_name = match &self.session {
             Some(session) => match name {
@@ -1601,11 +1602,11 @@ impl Config {
         {
             let mut config = config.write();
             let compress_threshold = config.compress_threshold;
-            if let Some(session) = config.session.as_mut() {
-                if session.need_compress(compress_threshold) {
-                    session.set_compressing(true);
-                    need_compress = true;
-                }
+            if let Some(session) = config.session.as_mut()
+                && session.need_compress(compress_threshold)
+            {
+                session.set_compressing(true);
+                need_compress = true;
             }
         };
         if !need_compress {
@@ -1617,8 +1618,12 @@ impl Config {
             anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
         };
         print!(
-            "\n📢 {}\n",
-            format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).effects(anstyle::Effects::ITALIC).render(), "Compressing the session.", anstyle::Reset),
+            "\n📢 {}Compressing the session.{}\n",
+            anstyle::Style::new()
+                .fg_color(Some(color))
+                .effects(anstyle::Effects::ITALIC)
+                .render(),
+            anstyle::Reset
         );
         tokio::spawn(async move {
             if let Err(err) = Config::compress_session(&config).await {
@@ -1672,11 +1677,11 @@ impl Config {
             return;
         }
         let mut need_autoname = false;
-        if let Some(session) = config.write().session.as_mut() {
-            if session.need_autoname() {
-                session.set_autonaming(true);
-                need_autoname = true;
-            }
+        if let Some(session) = config.write().session.as_mut()
+            && session.need_autoname()
+        {
+            session.set_autonaming(true);
+            need_autoname = true;
         }
         if !need_autoname {
             return;
@@ -1686,7 +1691,14 @@ impl Config {
         } else {
             anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
         };
-        print!("\n📢 {}\n", format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).effects(anstyle::Effects::ITALIC).render(), "Autonaming the session.", anstyle::Reset),);
+        print!(
+            "\n📢 {}Autonaming the session.{}\n",
+            anstyle::Style::new()
+                .fg_color(Some(color))
+                .effects(anstyle::Effects::ITALIC)
+                .render(),
+            anstyle::Reset
+        );
         tokio::spawn(async move {
             if let Err(err) = Config::autoname_session(&config).await {
                 warn!("Failed to autonaming the session: {err}");
@@ -2157,9 +2169,7 @@ impl Config {
                         .map(|v| (format!("{v} "), None))
                         .collect()
                 }
-                ":delete" => {
-                    map_completion_values(vec!["role", "session", "rag", "agent-data"])
-                }
+                ":delete" => map_completion_values(vec!["role", "session", "rag", "agent-data"]),
                 _ => vec![],
             };
         } else if cmd == ":set" && args.len() == 2 {
@@ -2260,7 +2270,8 @@ impl Config {
             )
         };
         let content = read_to_string(&model_override_path).with_context(err)?;
-        let models_override: ModelsOverride = serde_yaml_ng::from_str(&content).with_context(err)?;
+        let models_override: ModelsOverride =
+            serde_yaml_ng::from_str(&content).with_context(err)?;
         if models_override.version != env!("CARGO_PKG_VERSION") {
             bail!("Incompatible version")
         }
@@ -2346,7 +2357,10 @@ impl Config {
             // variables que la session), plus de variable `harness_usage`.
             if self.session.is_none() {
                 let u = &self.harness_usage;
-                output.insert("consume_tokens", (u.input_tokens + u.output_tokens).to_string());
+                output.insert(
+                    "consume_tokens",
+                    (u.input_tokens + u.output_tokens).to_string(),
+                );
                 output.insert("consume_percent", "0".to_string());
                 output.insert("consume_cost", format!("{:.4}", u.cost_usd));
             }
@@ -2384,15 +2398,15 @@ impl Config {
                 .unwrap_or_default()
                 .to_string(),
         );
-        if let Some(temperature) = role.temperature() {
-            if temperature != 0.0 {
-                output.insert("temperature", temperature.to_string());
-            }
+        if let Some(temperature) = role.temperature()
+            && temperature != 0.0
+        {
+            output.insert("temperature", temperature.to_string());
         }
-        if let Some(top_p) = role.top_p() {
-            if top_p != 0.0 {
-                output.insert("top_p", top_p.to_string());
-            }
+        if let Some(top_p) = role.top_p()
+            && top_p != 0.0
+        {
+            output.insert("top_p", top_p.to_string());
         }
         if self.dry_run {
             output.insert("dry_run", "true".to_string());
@@ -2403,10 +2417,10 @@ impl Config {
         if self.save {
             output.insert("save", "true".to_string());
         }
-        if let Some(wrap) = &self.wrap {
-            if wrap != "no" {
-                output.insert("wrap", wrap.clone());
-            }
+        if let Some(wrap) = &self.wrap
+            && wrap != "no"
+        {
+            output.insert("wrap", wrap.clone());
         }
         if !role.is_derived() {
             output.insert("role", role.name().to_string());
@@ -2446,8 +2460,8 @@ impl Config {
             // Hors session (CHAT sans session, DEV) : {thinking} est alimenté
             // depuis le think du dernier output connu (last_message.output),
             // qui contient le bloc <think>...</think> rendu par le client.
-            let thinking = crate::utils::extract_think_tag(&last_message.output)
-                .unwrap_or_default();
+            let thinking =
+                crate::utils::extract_think_tag(&last_message.output).unwrap_or_default();
             output.insert("thinking", thinking);
         } else {
             // Toujours insérer la clé, vide par défaut.
@@ -2481,7 +2495,10 @@ impl Config {
             output.insert("color.white", "\u{1b}[37m".to_string());
             output.insert("color.light_gray", "\u{1b}[97m".to_string());
             output.insert("background-color.reset", "\u{1b}[49m".to_string());
-            output.insert("background-color.black", "\u{1b}[48;2;26;27;38m".to_string());
+            output.insert(
+                "background-color.black",
+                "\u{1b}[48;2;26;27;38m".to_string(),
+            );
             output.insert("background-color.dark_gray", "\u{1b}[100m".to_string());
             output.insert("background-color.red", "\u{1b}[41m".to_string());
             output.insert("background-color.light_red", "\u{1b}[101m".to_string());
@@ -2541,7 +2558,8 @@ impl Config {
 
     /// Accumule l'usage tokens/coût du harnais DEV (compteur global RAM).
     pub fn record_harness_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
-        self.harness_usage.add(input_tokens, output_tokens, cost_usd);
+        self.harness_usage
+            .add(input_tokens, output_tokens, cost_usd);
     }
 
     /// Variante avec tokens cachés : alimente aussi `cached_tokens` de
@@ -2559,32 +2577,28 @@ impl Config {
         self.harness_usage.cost_usd += cost_usd;
     }
 
-    fn append_usage_ipc(
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost: f64,
-    ) {
-        if let Ok(path) = std::env::var("PENPEN_USAGE_FILE") {
-            if !path.is_empty() {
-                if let Ok(mut file) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&path)
-                {
-                    let line = serde_json::json!({
-                        "input": input_tokens,
-                        "cached": cached_tokens,
-                        "output": output_tokens,
-                        "cost": cost,
-                    });
-                    let _ = std::io::Write::write_all(
-                        &mut file,
-                        format!("{line}
-").as_bytes(),
-                    );
-                }
-            }
+    fn append_usage_ipc(input_tokens: u64, cached_tokens: u64, output_tokens: u64, cost: f64) {
+        if let Ok(path) = std::env::var("PENPEN_USAGE_FILE")
+            && !path.is_empty()
+            && let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+        {
+            let line = serde_json::json!({
+                "input": input_tokens,
+                "cached": cached_tokens,
+                "output": output_tokens,
+                "cost": cost,
+            });
+            let _ = std::io::Write::write_all(
+                &mut file,
+                format!(
+                    "{line}
+"
+                )
+                .as_bytes(),
+            );
         }
     }
 
@@ -2743,14 +2757,14 @@ impl Config {
     fn load_from_file(config_path: &Path) -> Result<Self> {
         let err = || format!("Failed to load config at '{}'", config_path.display());
         let content = read_to_string(config_path).with_context(err)?;
-        if let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content) {
-            if value.get("model").is_some() {
-                bail!(
-                    "Invalid config: the field `model` is no longer supported. \
+        if let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content)
+            && value.get("model").is_some()
+        {
+            bail!(
+                "Invalid config: the field `model` is no longer supported. \
                      Please migrate your config.yaml: rename `model` to `chat_model` \
                      (and optionally add `dev_model` for DEV mode)."
-                );
-            }
+            );
         }
         let config: Self = serde_yaml_ng::from_str(&content)
             .map_err(|err| {
@@ -2816,10 +2830,10 @@ impl Config {
         if let Some(Some(v)) = read_env_bool(&get_env_name("save")) {
             self.save = v;
         }
-        if let Ok(v) = env::var(get_env_name("keybindings")) {
-            if v == "vi" {
-                self.keybindings = v;
-            }
+        if let Ok(v) = env::var(get_env_name("keybindings"))
+            && v == "vi"
+        {
+            self.keybindings = v;
         }
         if let Some(v) = read_env_value::<String>(&get_env_name("editor")) {
             self.editor = v;
@@ -2880,10 +2894,10 @@ impl Config {
             self.rag_template = v;
         }
 
-        if let Ok(v) = env::var(get_env_name("document_loaders")) {
-            if let Ok(v) = serde_json::from_str(&v) {
-                self.document_loaders = v;
-            }
+        if let Ok(v) = env::var(get_env_name("document_loaders"))
+            && let Ok(v) = serde_json::from_str(&v)
+        {
+            self.document_loaders = v;
         }
 
         if let Some(Some(v)) = read_env_bool(&get_env_name("highlight")) {
@@ -2898,14 +2912,14 @@ impl Config {
         if self.highlight && self.theme.is_none() {
             if let Some(v) = read_env_value::<String>(&get_env_name("theme")) {
                 self.theme = v;
-            } else if *IS_STDOUT_TERMINAL {
-                if let Ok(color_scheme) = color_scheme(QueryOptions::default()) {
-                    let theme = match color_scheme {
-                        ColorScheme::Dark => "dark",
-                        ColorScheme::Light => "light",
-                    };
-                    self.theme = Some(theme.into());
-                }
+            } else if *IS_STDOUT_TERMINAL
+                && let Ok(color_scheme) = color_scheme(QueryOptions::default())
+            {
+                let theme = match color_scheme {
+                    ColorScheme::Dark => "dark",
+                    ColorScheme::Light => "light",
+                };
+                self.theme = Some(theme.into());
             }
         }
         if let Some(v) = read_env_value::<String>(&get_env_name("left_prompt")) {
@@ -2937,7 +2951,9 @@ impl Config {
 
     fn setup_model(&mut self) -> Result<()> {
         let mut model_id = if self.working_mode.is_dev() {
-            self.dev_model.clone().unwrap_or_else(|| self.chat_model.clone())
+            self.dev_model
+                .clone()
+                .unwrap_or_else(|| self.chat_model.clone())
         } else {
             self.chat_model.clone()
         };
@@ -2989,6 +3005,23 @@ impl Config {
 /// `Command::envs(...)` uniquement. Tous les autres set_var/remove_var du code
 /// (src/config/agent.rs, src/harness/*, src/function.rs:1220) sont dans des
 /// `#[cfg(test)] mod tests`.
+#[cfg(not(test))]
+fn default_config_dir() -> PathBuf {
+    if let Ok(v) = env::var("XDG_CONFIG_HOME") {
+        PathBuf::from(v).join(env!("CARGO_CRATE_NAME"))
+    } else {
+        let dir = dirs::config_dir().expect("No user's config directory");
+        dir.join(env!("CARGO_CRATE_NAME"))
+    }
+}
+
+/// Test builds never resolve to the user's real configuration: harness tests
+/// write state files, and reading real roles makes tests machine-dependent.
+#[cfg(test)]
+fn default_config_dir() -> PathBuf {
+    env::temp_dir().join(format!("penpen-test-sandbox-{}", process::id()))
+}
+
 pub fn load_env_file() -> Result<()> {
     let env_file_path = Config::env_file();
     let contents = match read_to_string(&env_file_path) {
@@ -3072,10 +3105,7 @@ impl StateFlags {
         Self(0)
     }
 
-    pub const fn bits(self) -> u32 {
-        self.0
-    }
-
+    #[cfg(test)]
     pub const fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
     }
@@ -3154,7 +3184,8 @@ async fn create_config_file(config_path: &Path) -> Result<()> {
     config["chat_model"] = model.into();
     config[CLIENTS_FIELD] = clients_config;
 
-    let config_data = serde_yaml_ng::to_string(&config).with_context(|| "Failed to create config")?;
+    let config_data =
+        serde_yaml_ng::to_string(&config).with_context(|| "Failed to create config")?;
     let config_data = format!(
         "# see https://github.com/hellharicot/penpen/blob/main/config.example.yaml\n\n{config_data}"
     );
@@ -3263,16 +3294,27 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::agent::AgentConfig;
+    use crate::config::role::RoleLike;
+
+    use super::{
+        Agent, Arc, Config, HarnessUsage, Input, LastMessage, Model, Role, RwLock, StateFlags,
+        TEMP_SESSION_NAME, WorkingMode, json,
+    };
 
     #[test]
     fn highlight_exposes_background_color_vars() {
         let mut config = Config::default();
         config.highlight = true;
         let vars = config.generate_prompt_context();
-        assert_eq!(vars.get("background-color.red").map(|s| s.as_str()), Some("\u{1b}[41m"));
-        assert_eq!(vars.get("background-color.reset").map(|s| s.as_str()), Some("\u{1b}[49m"));
+        assert_eq!(
+            vars.get("background-color.red").map(|s| s.as_str()),
+            Some("\u{1b}[41m")
+        );
+        assert_eq!(
+            vars.get("background-color.reset").map(|s| s.as_str()),
+            Some("\u{1b}[49m")
+        );
 
         config.highlight = false;
         let vars = config.generate_prompt_context();
@@ -3297,9 +3339,17 @@ mod tests {
         let mut config = Config::default();
         config.working_mode = WorkingMode::Dev;
         config.session = None;
-        config.harness_usage = HarnessUsage { input_tokens: 1200, output_tokens: 800, cached_tokens: 0, cost_usd: 0.0123 };
+        config.harness_usage = HarnessUsage {
+            input_tokens: 1200,
+            output_tokens: 800,
+            cached_tokens: 0,
+            cost_usd: 0.0123,
+        };
         let vars = config.generate_prompt_context();
-        assert!(!vars.contains_key("harness_usage"), "plus de variable harness_usage");
+        assert!(
+            !vars.contains_key("harness_usage"),
+            "plus de variable harness_usage"
+        );
         assert_eq!(vars.get("consume_tokens").map(|s| s.as_str()), Some("2000"));
         assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("0"));
         assert_eq!(vars.get("consume_cost").map(|s| s.as_str()), Some("0.0123"));
@@ -3315,9 +3365,7 @@ mod tests {
         ));
         session.messages_mut().push(crate::client::Message::new(
             crate::client::MessageRole::Assistant,
-            crate::client::MessageContent::Text(
-                "<think>je réfléchis</think>réponse".to_string(),
-            ),
+            crate::client::MessageContent::Text("<think>je réfléchis</think>réponse".to_string()),
         ));
         config.session = Some(session);
         let vars = config.generate_prompt_context();
@@ -3532,10 +3580,8 @@ mod tests {
     /// `:model mistral:mistral-small-latest` suivi d'un changement de modèle.
     #[test]
     fn set_reasoning_invalidates_base_model_cache() {
-        let mut config = config_with_mistral_client(
-            "mistral:mistral-large-latest",
-            "mistral-large-latest",
-        );
+        let mut config =
+            config_with_mistral_client("mistral:mistral-large-latest", "mistral-large-latest");
         // chat_model != self.model.id() simulé : base_model() passe par le cache.
         config.chat_model = "mistral:mistral-small-latest".to_string();
         let _ = config.current_model();
@@ -3553,7 +3599,8 @@ mod tests {
         // `:info` (sysinfo) doit afficher la ligne reasoning.
         let info = config.sysinfo().unwrap();
         assert!(
-            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            info.lines()
+                .any(|l| l.starts_with("reasoning") && l.contains("high")),
             ":info doit afficher une ligne 'reasoning high':\n{info}"
         );
         // Unset -> reasoning redevient invisible partout.
@@ -3563,8 +3610,7 @@ mod tests {
         assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
         let info = config.sysinfo().unwrap();
         assert!(
-            info
-                .lines()
+            info.lines()
                 .any(|l| l.starts_with("reasoning") && l.trim_end() == "reasoning"),
             ":info doit afficher 'reasoning' vide après unset:\n{info}"
         );
@@ -3594,7 +3640,8 @@ mod tests {
         );
         let info = config.sysinfo().unwrap();
         assert!(
-            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            info.lines()
+                .any(|l| l.starts_with("reasoning") && l.contains("high")),
             ":info doit afficher 'reasoning high':\n{info}"
         );
     }
@@ -3634,15 +3681,11 @@ mod tests {
     /// mutation ultérieure de `self.model` (ex. set_reasoning) soit visible.
     #[test]
     fn set_model_updates_chat_model_and_invalidates_cache_in_chat() {
-        let mut config = config_with_mistral_client(
-            "mistral:mistral-small-latest",
-            "mistral-small-latest",
-        );
+        let mut config =
+            config_with_mistral_client("mistral:mistral-small-latest", "mistral-small-latest");
         // Remplit le cache avec l'ancien modèle.
         assert_eq!(config.current_model().id(), "mistral:mistral-small-latest");
-        config
-            .set_model("mistral:mistral-large-latest")
-            .unwrap();
+        config.set_model("mistral:mistral-large-latest").unwrap();
         assert_eq!(config.chat_model, "mistral:mistral-large-latest");
         assert_eq!(config.base_model_id(), "mistral:mistral-large-latest");
         assert_eq!(
@@ -3661,11 +3704,13 @@ mod tests {
         assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
         let info = config.sysinfo().unwrap();
         assert!(
-            info.lines().any(|l| l.starts_with("model") && l.contains("mistral-large-latest")),
+            info.lines()
+                .any(|l| l.starts_with("model") && l.contains("mistral-large-latest")),
             ":info doit afficher le nouveau modèle:\n{info}"
         );
         assert!(
-            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            info.lines()
+                .any(|l| l.starts_with("reasoning") && l.contains("high")),
             ":info doit afficher 'reasoning high':\n{info}"
         );
     }
@@ -3674,15 +3719,11 @@ mod tests {
     /// mettre à jour `dev_model` (cohérent avec setup_model).
     #[test]
     fn set_model_updates_dev_model_in_dev() {
-        let mut config = config_with_mistral_client(
-            "mistral:mistral-small-latest",
-            "mistral-small-latest",
-        );
+        let mut config =
+            config_with_mistral_client("mistral:mistral-small-latest", "mistral-small-latest");
         config.working_mode = WorkingMode::Dev;
         config.dev_model = Some("mistral:mistral-small-latest".to_string());
-        config
-            .set_model("mistral:mistral-large-latest")
-            .unwrap();
+        config.set_model("mistral:mistral-large-latest").unwrap();
         assert_eq!(
             config.dev_model.as_deref(),
             Some("mistral:mistral-large-latest")
@@ -3704,10 +3745,8 @@ mod tests {
     /// (chat_model + self.model synchronisés, branche None de set_model).
     #[test]
     fn set_reasoning_visible_after_set_model_in_chat() {
-        let mut config = config_with_mistral_client(
-            "mistral:mistral-large-latest",
-            "mistral-large-latest",
-        );
+        let mut config =
+            config_with_mistral_client("mistral:mistral-large-latest", "mistral-large-latest");
         // Simule `:model mistral:mistral-large-latest` (branche None de set_model :
         // chat_model et self.model déjà posés par le helper).
         config.set_reasoning("high").unwrap();
@@ -3721,7 +3760,8 @@ mod tests {
         assert_eq!(rendered, "(high)");
         let info = config.sysinfo().unwrap();
         assert!(
-            info.lines().any(|l| l.starts_with("reasoning") && l.contains("high")),
+            info.lines()
+                .any(|l| l.starts_with("reasoning") && l.contains("high")),
             ":info doit afficher 'reasoning high':\n{info}"
         );
         // `:set reasoning null` -> reasoning None visible partout.
@@ -3731,8 +3771,7 @@ mod tests {
         assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));
         let info = config.sysinfo().unwrap();
         assert!(
-            info
-                .lines()
+            info.lines()
                 .any(|l| l.starts_with("reasoning") && l.trim_end() == "reasoning"),
             ":info doit afficher 'reasoning' vide après unset:\n{info}"
         );
@@ -3773,7 +3812,11 @@ mod tests {
             cfg.session = Some(crate::config::session::Session::new(&cfg, "pilote"));
             config = cfg;
         }
-        config.session.as_mut().unwrap().set_save_session(Some(true));
+        config
+            .session
+            .as_mut()
+            .unwrap()
+            .set_save_session(Some(true));
         let sessions_dir = config.sessions_dir();
         let count = |dir: &std::path::Path| {
             std::fs::read_dir(dir)
@@ -3960,7 +4003,11 @@ mod tests {
             let mut cfg = config.clone();
             let global = std::sync::Arc::new(parking_lot::RwLock::new(cfg.clone()));
             let input = crate::config::Input::from_str(&global, "hello", None);
-            cfg.session.as_mut().unwrap().add_message(&input, "world").unwrap();
+            cfg.session
+                .as_mut()
+                .unwrap()
+                .add_message(&input, "world")
+                .unwrap();
             config = cfg;
         }
         assert!(!config.session.as_ref().unwrap().is_empty());
@@ -3992,7 +4039,10 @@ mod tests {
 
         config.set_working_mode(WorkingMode::Repl).unwrap();
         assert_eq!(config.working_mode, WorkingMode::Repl);
-        assert!(config.session.is_none(), "session must be exited on DEV→CHAT");
+        assert!(
+            config.session.is_none(),
+            "session must be exited on DEV→CHAT"
+        );
     }
 
     #[test]
@@ -4009,6 +4059,7 @@ mod tests {
         assert_eq!(config.render_prompt_left(), "X");
     }
 
+    #[test]
     fn test_prompt_context_mode_variables() {
         let mut config = Config::default();
         config.working_mode = WorkingMode::Dev;
@@ -4029,11 +4080,17 @@ mod tests {
 
         config.working_mode = WorkingMode::Dev;
         let prompt = config.render_prompt_left();
-        assert!(prompt.contains("[DEV]"), "DEV prompt should contain [DEV]: {prompt}");
+        assert!(
+            prompt.contains("[DEV]"),
+            "DEV prompt should contain [DEV]: {prompt}"
+        );
 
         config.working_mode = WorkingMode::Repl;
         let prompt = config.render_prompt_left();
-        assert!(!prompt.contains("[DEV]"), "CHAT prompt must not contain [DEV]: {prompt}");
+        assert!(
+            !prompt.contains("[DEV]"),
+            "CHAT prompt must not contain [DEV]: {prompt}"
+        );
     }
 
     #[test]
@@ -4043,7 +4100,10 @@ mod tests {
         config.dev_pilot = Some("%dev%".to_string());
         config.dev_pilot_model = Some("openai:gpt-4o-mini".to_string());
         let ctx = config.generate_prompt_context();
-        assert_eq!(ctx.get("model").map(String::as_str), Some("openai:gpt-4o-mini"));
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some("openai:gpt-4o-mini")
+        );
     }
 
     #[test]
@@ -4052,7 +4112,10 @@ mod tests {
         config.working_mode = WorkingMode::Dev;
         config.dev_pilot = Some("%dev%".to_string());
         let ctx = config.generate_prompt_context();
-        assert_eq!(ctx.get("model").map(String::as_str), Some(config.dev_model_id()));
+        assert_eq!(
+            ctx.get("model").map(String::as_str),
+            Some(config.dev_model_id())
+        );
     }
 
     #[test]
@@ -4061,7 +4124,10 @@ mod tests {
         config.working_mode = WorkingMode::Dev;
         config.dev_pilot = Some("%specifier%".to_string());
         let ctx = config.generate_prompt_context();
-        assert_eq!(ctx.get("dev_pilot").map(String::as_str), Some("%specifier%"));
+        assert_eq!(
+            ctx.get("dev_pilot").map(String::as_str),
+            Some("%specifier%")
+        );
 
         config.working_mode = WorkingMode::Repl;
         let ctx = config.generate_prompt_context();
@@ -4082,8 +4148,14 @@ mod tests {
 
         config.dev_pilot = None;
         let prompt = config.render_prompt_left();
-        assert!(prompt.contains("[DEV]"), "DEV prompt without pilot: {prompt}");
-        assert!(!prompt.contains("[DEV/"), "no pilot suffix expected: {prompt}");
+        assert!(
+            prompt.contains("[DEV]"),
+            "DEV prompt without pilot: {prompt}"
+        );
+        assert!(
+            !prompt.contains("[DEV/"),
+            "no pilot suffix expected: {prompt}"
+        );
     }
 
     #[test]
@@ -4116,10 +4188,7 @@ mod tests {
         // CHAT: {model} is the chat_model.
         config.working_mode = WorkingMode::Repl;
         let ctx = config.generate_prompt_context();
-        assert_eq!(
-            ctx.get("model").map(String::as_str),
-            Some("openai:gpt-4o")
-        );
+        assert_eq!(ctx.get("model").map(String::as_str), Some("openai:gpt-4o"));
 
         // DEV without session/agent/role: {model} must be the dev_model.
         config.working_mode = WorkingMode::Dev;
@@ -4239,6 +4308,8 @@ mod tests {
     fn test_chat_command_applies_repl_prelude_after_dev() {
         // `:chat` en REPL : set_working_mode(Repl) quitte la session DEV (état
         // vide), puis apply_prelude() doit peupler session + rôle du prelude.
+        std::fs::create_dir_all(Config::roles_dir()).unwrap();
+        std::fs::write(Config::role_file("default"), "test role").unwrap();
         let mut config = Config::default();
         config.repl_prelude = Some("temp:default".to_string());
         config.working_mode = WorkingMode::Dev;
@@ -4281,7 +4352,8 @@ mod tests {
 
 #[cfg(test)]
 mod e2e_tests_etape9 {
-    use super::*;
+
+    use super::{Arc, Config, Input, RwLock};
 
     #[test]
     fn e2e_flux_complet_hors_session_reasoning_dans_prompt() {
@@ -4297,12 +4369,8 @@ mod e2e_tests_etape9 {
         }
         {
             let mut cfg = global.write();
-            cfg.after_chat_completion(
-                &input,
-                "<think>analyse e2e</think>\n\nréponse e2e",
-                &[],
-            )
-            .unwrap();
+            cfg.after_chat_completion(&input, "<think>analyse e2e</think>\n\nréponse e2e", &[])
+                .unwrap();
         }
         let cfg = global.read();
         let vars = cfg.generate_prompt_context();

@@ -1,6 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{bail, Result};
+use anyhow::{Result, bail};
 use indexmap::IndexSet;
 
 pub fn safe_join_path<T1: AsRef<Path>, T2: AsRef<Path>>(
@@ -83,10 +83,10 @@ pub fn to_absolute_path(path: &str) -> Result<String> {
 
 pub fn resolve_home_dir(path: &str) -> String {
     let mut path = path.to_string();
-    if path.starts_with("~/") || path.starts_with("~\\") {
-        if let Some(home_dir) = dirs::home_dir() {
-            path.replace_range(..1, &home_dir.display().to_string());
-        }
+    if (path.starts_with("~/") || path.starts_with("~\\"))
+        && let Some(home_dir) = dirs::home_dir()
+    {
+        path.replace_range(..1, &home_dir.display().to_string());
     }
     path
 }
@@ -199,20 +199,20 @@ fn add_file(files: &mut IndexSet<String>, suffixes: Option<&Vec<String>>, path: 
 }
 
 fn is_valid_extension(suffixes: Option<&Vec<String>>, path: &Path) -> bool {
-    if let Some(suffixes) = suffixes {
-        if !suffixes.is_empty() {
-            if let Some(extension) = path.extension().map(|v| v.to_string_lossy().to_string()) {
-                return suffixes.contains(&extension);
-            }
-            return false;
+    if let Some(suffixes) = suffixes
+        && !suffixes.is_empty()
+    {
+        if let Some(extension) = path.extension().map(|v| v.to_string_lossy().to_string()) {
+            return suffixes.contains(&extension);
         }
+        return false;
     }
     true
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::parse_glob;
 
     #[test]
     fn test_parse_glob() {
