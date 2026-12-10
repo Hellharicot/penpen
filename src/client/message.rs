@@ -1,9 +1,6 @@
 use super::Model;
-
-use crate::{
-    function::ToolResult,
-    utils::{dimmed_text, multiline_text},
-};
+use crate::client::ToolResult;
+use crate::utils::{dimmed_text, multiline_text};
 
 use serde::{Deserialize, Serialize};
 

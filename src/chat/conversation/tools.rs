@@ -1,13 +1,14 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::function::FunctionDeclaration;
+use crate::client::FunctionDeclaration;
 
 use std::collections::HashSet;
 
 impl Conversation {
     pub fn select_functions(&self, role: &Role) -> Option<Vec<FunctionDeclaration>> {
-        let tools = self.settings.tools.read();
+        let function_calling = self.settings.tools.read().function_calling;
+        let tools = self.tool_registry.read();
         let mut functions = vec![];
-        if tools.function_calling {
+        if function_calling {
             if let Some(use_tools) = role.use_tools() {
                 let mut tool_names: HashSet<String> = Default::default();
                 let declaration_names: HashSet<String> = tools

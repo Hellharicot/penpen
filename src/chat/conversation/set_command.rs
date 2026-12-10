@@ -56,7 +56,7 @@ impl Conversation {
             }
             "function_calling" => {
                 let value = token.parse().with_context(|| "Invalid value")?;
-                if value && config.settings.tools.write().functions.is_empty() {
+                if value && config.tool_registry.write().functions.is_empty() {
                     bail!("Function calling cannot be enabled because no functions are installed.")
                 }
                 config.settings.tools.write().function_calling = value;

@@ -82,7 +82,7 @@ impl Conversation {
         if self.agent.take().is_some() {
             self.rag.take();
             self.discontinuous_last_message();
-            self.settings.tools.write().active_toolkits.clear();
+            self.tool_registry.write().active_toolkits.clear();
         }
         Ok(())
     }

@@ -7,18 +7,9 @@ use log::debug;
 use std::env;
 use std::fs::read_to_string;
 
-/// Charge le fichier `.env` utilisateur au démarrage (appelé depuis `main.rs:37`).
-///
-/// AUDIT (BACKLOG étape 13) : c'est le SEUL point de `std::env::set_var` global
-/// hors tests de tout le binaire — comportement voulu (chargement du .env utilisateur).
-/// Le chargement/exécution des tools personnalisés de ~/.config/penpen/tools
-/// (src/function.rs: `Functions::init` ~500, `run_llm_function_with_config` ~826-893)
-/// ne modifie JAMAIS l'env globale du process : les variables (PATH, LLM_OUTPUT,
-/// PENPEN_USAGE_FILE) sont injectées via une HashMap `envs` locale passée à
-/// `run_command` (src/utils/command.rs:81), qui les transmet au sous-processus via
-/// `Command::envs(...)` uniquement. Tous les autres set_var/remove_var du code
-/// (src/config/agent.rs, src/harness/*, src/function.rs:1220) sont dans des
-/// `#[cfg(test)] mod tests`.
+/// Loads the user's `.env` file at startup. Outside tests, this is the only place
+/// that changes the environment of the whole process: external tools get their
+/// variables through `ToolCommand::envs` instead.
 pub fn load_env_file() -> Result<()> {
     let env_file_path = paths::env_file();
     let contents = match read_to_string(&env_file_path) {

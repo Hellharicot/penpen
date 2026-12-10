@@ -3,7 +3,7 @@ use crate::chat::{AppContext, Conversation};
 use crate::client::{Model, ModelType};
 use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::paths;
-use crate::function::{Functions, run_llm_function};
+use crate::function::{Functions, ToolCommand, run_tool_command};
 use crate::rag::Rag;
 use crate::utils::{
     AbortSignal, IS_STDOUT_TERMINAL, interpolate_variables, is_url, normalize_env_name,
@@ -363,12 +363,12 @@ impl Agent {
     }
 
     fn run_instructions_fn(&self) -> Result<String> {
-        let (exit_code, value) = run_llm_function(
-            self.name().to_string(),
-            vec!["_instructions".into(), "{}".into()],
-            self.variable_envs(),
-        )?;
-        match (exit_code, value) {
+        let run = run_tool_command(ToolCommand {
+            name: self.name().to_string(),
+            args: vec!["_instructions".into(), "{}".into()],
+            envs: self.variable_envs(),
+        })?;
+        match (run.exit_code, run.output) {
             (0, Some(v)) => Ok(v),
             (0, None) => bail!("No return value from '_instructions' function"),
             (exit_code, _) => bail!("Tool call exit with {exit_code}"),

@@ -6,14 +6,14 @@
 //!   `crate::harness::state::write_body` — l'état des verrous vit dans
 //!   `state.yaml`, jamais écrit par l'agent.
 //!
-//! Le dispatch intervient dans `function::eval_tool_calls` avant toute
+//! Le dispatch intervient dans `chat::eval_tool_calls` avant toute
 //! exécution d'outil externe.
-
 use crate::harness::project_harness_dir;
 use crate::harness::state::write_body;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+
 use std::fs::read_to_string;
 
 /// Noms des outils Blackboard natifs du harnais (C57b : `read_tasks`,

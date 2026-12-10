@@ -1,7 +1,6 @@
 use crate::chat::{Conversation, Input};
-use crate::client::MessageContentToolCalls;
+use crate::client::{MessageContentToolCalls, ToolResult};
 use crate::config::{ensure_parent_exists, paths};
-use crate::function::ToolResult;
 use crate::utils::{get_env_name, now};
 
 use anyhow::{Context, Result};

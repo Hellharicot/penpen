@@ -2,7 +2,8 @@ use crate::chat::session::Session;
 use crate::chat::{Agent, AgentVariables, HarnessUsage, LastMessage, Role, StateFlags};
 use crate::client::Model;
 use crate::config::WorkingMode;
-use crate::config::settings::Settings;
+use crate::config::settings::{Settings, Shared};
+use crate::function::ToolRegistry;
 use crate::rag::Rag;
 
 use anyhow::Result;
@@ -33,6 +34,7 @@ pub struct DevState {
 #[derive(Debug)]
 pub struct Conversation {
     pub settings: Settings,
+    pub tool_registry: Shared<ToolRegistry>,
 
     pub chat_model: String,
     pub dev_model: Option<String>,
@@ -60,6 +62,7 @@ impl Default for Conversation {
     fn default() -> Self {
         Self {
             settings: Default::default(),
+            tool_registry: Default::default(),
             chat_model: Default::default(),
             dev_model: None,
             temperature: None,
@@ -82,10 +85,11 @@ impl Default for Conversation {
 }
 
 impl Clone for Conversation {
-    /// Shares the settings handles; the model cache starts empty.
+    /// Shares the settings and registry handles; the model cache starts empty.
     fn clone(&self) -> Self {
         Self {
             settings: self.settings.clone(),
+            tool_registry: self.tool_registry.clone(),
             chat_model: self.chat_model.clone(),
             dev_model: self.dev_model.clone(),
             temperature: self.temperature,

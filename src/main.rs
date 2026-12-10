@@ -17,12 +17,13 @@ use crate::chat::AppContext;
 use crate::chat::Conversation;
 use crate::chat::Input;
 use crate::chat::TEMP_SESSION_NAME;
+use crate::chat::call_chat_completions;
+use crate::chat::call_chat_completions_streaming;
 use crate::chat::list_agents;
 use crate::cli::Cli;
+use crate::client::ModelType;
+use crate::client::list_models;
 use crate::client::sync_models;
-use crate::client::{
-    ModelType, call_chat_completions, call_chat_completions_streaming, list_models,
-};
 use crate::config::WorkingMode;
 use crate::config::ensure_parent_exists;
 use crate::config::load_env_file;
@@ -36,10 +37,12 @@ use crate::utils::{
 };
 use log::debug;
 
+use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
 use clap::Parser;
 use inquire::Text;
 use simplelog::{ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger, format_description};
+use std::sync::Arc;
 use std::{env, process};
 
 #[tokio::main]
@@ -72,7 +75,8 @@ async fn main() -> Result<()> {
     };
     setup_logger(working_mode.is_serve())?;
     first_run::ensure_config_file().await?;
-    let config = AppContext::new(Conversation::init(working_mode, info_flag)?);
+    let config = AppContext::new(Conversation::init(working_mode, info_flag)?)
+        .with_native_tools(Arc::new(HarnessTools));
     if let Err(err) = run(config, cli, text).await {
         render_error(err);
         std::process::exit(1);

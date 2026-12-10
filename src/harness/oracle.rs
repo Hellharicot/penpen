@@ -15,7 +15,7 @@
 //! plafonné à cette valeur), et remontent l'exit code + la sortie
 //! (stdout + stderr) tronquée à `Conversation::max_tool_output_chars`.
 //!
-//! Le dispatch intervient dans `function::eval_tool_calls` avant toute
+//! Le dispatch intervient dans `chat::eval_tool_calls` avant toute
 //! exécution d'outil externe, comme les outils Blackboard.
 use crate::config::settings::Settings;
 use crate::function::truncate_tool_output_with;
