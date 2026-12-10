@@ -1,0 +1,499 @@
+{
+  "chat": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
+      "headers": {
+        "x-goog-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "<think>\nhm\n</think>\n\nHi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be brief."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "weather",
+                "description": "Current weather",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              },
+              {
+                "name": "now",
+                "description": "Current time"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "Sunny.\n\nWarm.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": null
+        }
+      ],
+      "id": null,
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "chat_stream": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:streamGenerateContent",
+      "headers": {
+        "x-goog-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "<think>\nhm\n</think>\n\nHi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be brief."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "weather",
+                "description": "Current weather",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              },
+              {
+                "name": "now",
+                "description": "Current time"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "Sunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": null
+        }
+      ],
+      "usage": null
+    }
+  },
+  "chat_error": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
+      "headers": {
+        "x-goog-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        }
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  },
+  "chat_blocked": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:generateContent",
+      "headers": {
+        "x-goog-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        }
+      }
+    },
+    "result": {
+      "error": "Blocked due to safety"
+    }
+  },
+  "embeddings": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:batchEmbedContents?key=key",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "requests": [
+          {
+            "model": "models/test-model",
+            "content": {
+              "parts": [
+                {
+                  "text": "one"
+                }
+              ]
+            }
+          },
+          {
+            "model": "models/test-model",
+            "content": {
+              "parts": [
+                {
+                  "text": "two"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "result": [
+      [
+        0.5
+      ],
+      [
+        1.0
+      ]
+    ]
+  }
+}

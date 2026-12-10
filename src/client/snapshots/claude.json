@@ -1,0 +1,375 @@
+{
+  "chat": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-1",
+                "name": "weather",
+                "input": {
+                  "city": "Paris"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-2",
+                "name": "weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-1",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-2",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-3",
+                "name": "weather",
+                "input": {
+                  "city": "Rome"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-4",
+                "name": "weather",
+                "input": {
+                  "city": "Bern"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-4",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          }
+        ],
+        "system": "Be brief.",
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "tools": [
+          {
+            "name": "weather",
+            "description": "Current weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "now",
+            "description": "Current time",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.\n\nWarm.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "chat_stream": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-1",
+                "name": "weather",
+                "input": {
+                  "city": "Paris"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-2",
+                "name": "weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-1",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-2",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-3",
+                "name": "weather",
+                "input": {
+                  "city": "Rome"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-4",
+                "name": "weather",
+                "input": {
+                  "city": "Bern"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-4",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          }
+        ],
+        "system": "Be brief.",
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "stream": true,
+        "tools": [
+          {
+            "name": "weather",
+            "description": "Current weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "now",
+            "description": "Current time",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": null
+    }
+  },
+  "chat_error": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "key",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  }
+}

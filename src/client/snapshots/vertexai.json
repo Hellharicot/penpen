@@ -1,0 +1,1105 @@
+{
+  "gemini_chat": {
+    "request": {
+      "url": "https://aiplatform.googleapis.com/v1/projects/proj/locations/global/publishers/google/models/gemini-test:generateContent",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "<think>\nhm\n</think>\n\nHi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be brief."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "weather",
+                "description": "Current weather",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              },
+              {
+                "name": "now",
+                "description": "Current time"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "Sunny.\n\nWarm.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": null
+        }
+      ],
+      "id": null,
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "gemini_chat_stream": {
+    "request": {
+      "url": "https://aiplatform.googleapis.com/v1/projects/proj/locations/global/publishers/google/models/gemini-test:streamGenerateContent",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Hello"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "<think>\nhm\n</think>\n\nHi!"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Weather here?"
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Paris"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Oslo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "And twice in a row?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Rome"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "function",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "weather",
+                  "response": {
+                    "name": "weather",
+                    "content": {
+                      "sky": "clear"
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "maxOutputTokens": 1000,
+          "temperature": 0.5,
+          "topP": 0.25
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "Be brief."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "functionDeclarations": [
+              {
+                "name": "weather",
+                "description": "Current weather",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              },
+              {
+                "name": "now",
+                "description": "Current time"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "Sunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": null
+        }
+      ],
+      "usage": null
+    }
+  },
+  "claude_chat": {
+    "request": {
+      "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/anthropic/models/claude-test@2025:streamRawPredict",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "tools": [
+          {
+            "name": "weather",
+            "description": "Current weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "now",
+            "description": "Current time",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-1",
+                "name": "weather",
+                "input": {
+                  "city": "Paris"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-2",
+                "name": "weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-1",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-2",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-3",
+                "name": "weather",
+                "input": {
+                  "city": "Rome"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-4",
+                "name": "weather",
+                "input": {
+                  "city": "Bern"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-4",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          }
+        ],
+        "system": "Be brief.",
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "anthropic_version": "vertex-2023-10-16"
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.\n\nWarm.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "claude_chat_stream": {
+    "request": {
+      "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/anthropic/models/claude-test@2025:streamRawPredict",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "tools": [
+          {
+            "name": "weather",
+            "description": "Current weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "now",
+            "description": "Current time",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-1",
+                "name": "weather",
+                "input": {
+                  "city": "Paris"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-2",
+                "name": "weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-1",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-2",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-3",
+                "name": "weather",
+                "input": {
+                  "city": "Rome"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-4",
+                "name": "weather",
+                "input": {
+                  "city": "Bern"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-4",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          }
+        ],
+        "system": "Be brief.",
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "stream": true,
+        "anthropic_version": "vertex-2023-10-16"
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": null
+    }
+  },
+  "mistral_chat": {
+    "request": {
+      "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/mistralai/models/mistral-test@2025:rawPredict",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "mistral-test",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief."
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "call-2",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-1"
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-2"
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-3",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Rome\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-3"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-4",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Bern\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-4"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "description": "Current weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "now",
+              "description": "Current time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        40,
+        20
+      ]
+    }
+  },
+  "mistral_chat_stream": {
+    "request": {
+      "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/mistralai/models/mistral-test@2025:streamRawPredict",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "mistral-test",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Be brief."
+          },
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image_url",
+                "image_url": {
+                  "url": "data:image/png;base64,QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-1",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Paris\"}"
+                }
+              },
+              {
+                "id": "call-2",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Oslo\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-1"
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-2"
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-3",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Rome\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-3"
+          },
+          {
+            "role": "assistant",
+            "tool_calls": [
+              {
+                "id": "call-4",
+                "type": "function",
+                "function": {
+                  "name": "weather",
+                  "arguments": "{\"city\":\"Bern\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "{\"sky\":\"clear\"}",
+            "tool_call_id": "call-4"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "stream": true,
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "description": "Current weather",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "city": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "city"
+                ]
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "now",
+              "description": "Current time",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              }
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": null
+    }
+  },
+  "embeddings": {
+    "request": {
+      "url": "https://us-east5-aiplatform.googleapis.com/v1/projects/proj/locations/us-east5/publishers/google/models/text-embedding:predict",
+      "headers": {
+        "authorization": "Bearer google-token",
+        "content-type": "application/json"
+      },
+      "body": {
+        "instances": [
+          {
+            "content": "one"
+          },
+          {
+            "content": "two"
+          }
+        ]
+      }
+    },
+    "result": [
+      [
+        0.5
+      ]
+    ]
+  }
+}

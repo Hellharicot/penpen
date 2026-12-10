@@ -1,0 +1,101 @@
+{
+  "claude:claude-opus-4-6:thinking": {
+    "model": "claude-opus-4-6",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "max_tokens": 24000,
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 16000
+    }
+  },
+  "vertexai:claude-opus-4-6:thinking": {
+    "anthropic_version": "vertex-2023-10-16",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "max_tokens": 24000,
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 16000
+    }
+  },
+  "bedrock:us.anthropic.claude-opus-4-6-v1:thinking": {
+    "inferenceConfig": {
+      "maxTokens": 24000
+    },
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Hello"
+          }
+        ]
+      }
+    ],
+    "additionalModelRequestFields": {
+      "thinking": {
+        "type": "enabled",
+        "budget_tokens": 16000
+      }
+    }
+  },
+  "qianwen:qwen3.5-plus": {
+    "model": "qwen3.5-plus",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "temperature": 0.5,
+    "top_p": 0.25,
+    "enable_thinking": false
+  },
+  "qianwen:qwen3-max:thinking": {
+    "model": "qwen3-max",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "temperature": 0.5,
+    "top_p": 0.25,
+    "enable_thinking": true
+  },
+  "zhipuai:glm-5:instruct": {
+    "model": "glm-5",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "temperature": 0.5,
+    "top_p": 0.25,
+    "thinking": {
+      "type": "disabled"
+    }
+  },
+  "openrouter:perplexity/sonar-deep-research": {
+    "model": "perplexity/sonar-deep-research",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "temperature": 0.5,
+    "top_p": 0.25,
+    "include_reasoning": true
+  }
+}

@@ -13,6 +13,8 @@ mod openai;
 mod openai_compatible;
 mod provider_models;
 mod provider_setup;
+#[cfg(test)]
+mod provider_snapshots;
 mod request;
 mod response;
 mod stream;

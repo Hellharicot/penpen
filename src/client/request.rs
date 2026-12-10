@@ -74,6 +74,8 @@ impl RequestData {
         let RequestData { url, headers, body } = self;
         debug!("Request {url} {body}");
 
+        #[cfg(test)]
+        let url = super::provider_snapshots::redirect(url);
         let mut builder = client.post(url);
         for (key, value) in headers {
             builder = builder.header(key, value);
