@@ -1,6 +1,12 @@
-use super::openai::{openai_build_chat_completions_body, openai_build_embeddings_body, openai_chat_completions, openai_chat_completions_streaming, openai_embeddings};
 use super::macros::{config_get_fn, impl_client_trait};
-use super::{AzureOpenAIClient, ChatCompletionsData, EmbeddingsData, ExtraConfig, ModelData, PromptAction, RequestData, RequestPatch, noop_prepare_rerank, noop_rerank};
+use super::openai::{
+    openai_build_chat_completions_body, openai_build_embeddings_body, openai_chat_completions,
+    openai_chat_completions_streaming, openai_embeddings,
+};
+use super::{
+    AzureOpenAIClient, ChatCompletionsData, EmbeddingsData, ExtraConfig, ModelData, PromptAction,
+    RequestData, RequestPatch, noop_prepare_rerank, noop_rerank,
+};
 
 use anyhow::Result;
 use serde::Deserialize;

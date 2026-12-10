@@ -1,13 +1,18 @@
-use log::debug;
 use super::macros::{config_get_fn, impl_client_trait};
-use super::{ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, ExtraConfig, Message, MessageContent, MessageContentToolCalls, MessageRole, Model, ModelData, OpenAIClient, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, noop_prepare_rerank, noop_rerank, sse_stream};
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, ExtraConfig,
+    Message, MessageContent, MessageContentToolCalls, MessageRole, Model, ModelData, OpenAIClient,
+    PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error,
+    noop_prepare_rerank, noop_rerank, sse_stream,
+};
+use log::debug;
 
 use crate::utils::strip_think_tag;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::RequestBuilder;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const API_BASE: &str = "https://api.openai.com/v1";
 
@@ -116,7 +121,9 @@ pub async fn openai_chat_completions_streaming(
                     function_arguments = String::from("{}");
                 }
                 let arguments: Value = function_arguments.parse().with_context(|| {
-                    format!("Tool call '{function_name}' have non-JSON arguments '{function_arguments}'")
+                    format!(
+                        "Tool call '{function_name}' have non-JSON arguments '{function_arguments}'"
+                    )
                 })?;
                 handler.tool_call(ToolCall::new(
                     function_name.clone(),

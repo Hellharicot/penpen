@@ -1,13 +1,19 @@
-use log::debug;
 use super::macros::{config_get_fn, impl_client_trait};
-use super::{ChatCompletionsData, ChatCompletionsOutput, ClaudeClient, ExtraConfig, ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, Model, ModelData, PromptAction, RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error, extract_system_message, noop_embeddings, noop_prepare_embeddings, noop_prepare_rerank, noop_rerank, sse_stream};
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, ClaudeClient, ExtraConfig, ImageUrl, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, Model, ModelData, PromptAction,
+    RequestData, RequestPatch, SseHandler, SseMmessage, ToolCall, catch_error,
+    extract_system_message, noop_embeddings, noop_prepare_embeddings, noop_prepare_rerank,
+    noop_rerank, sse_stream,
+};
+use log::debug;
 
 use crate::utils::strip_think_tag;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use reqwest::RequestBuilder;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const API_BASE: &str = "https://api.anthropic.com/v1";
 

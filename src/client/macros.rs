@@ -3,9 +3,6 @@ macro_rules! register_client {
         $(($module:ident, $name:literal, $config:ident, $client:ident),)+
     ) => {
         $(
-            mod $module;
-        )+
-        $(
             use self::$module::$config;
         )+
 
