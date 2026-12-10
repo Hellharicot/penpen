@@ -29,7 +29,7 @@ pub use self::variables::*;
 use anyhow::{Context, Result};
 use fancy_regex::Regex;
 use fuzzy_matcher::{skim::SkimMatcherV2, FuzzyMatcher};
-use is_terminal::IsTerminal;
+use std::io::IsTerminal;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 use std::{env, path::PathBuf, process};
@@ -50,11 +50,11 @@ pub static NO_COLOR: LazyLock<bool> = LazyLock::new(|| {
 });
 
 pub fn now() -> String {
-    chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+    jiff::Timestamp::now().to_string()
 }
 
 pub fn now_timestamp() -> i64 {
-    chrono::Local::now().timestamp()
+    jiff::Timestamp::now().as_second()
 }
 
 pub fn get_env_name(key: &str) -> String {
@@ -182,28 +182,25 @@ pub fn indent_text<T: ToString>(s: T, size: usize) -> String {
 }
 
 pub fn error_text(input: &str) -> String {
-    color_text(input, nu_ansi_term::Color::Red)
+    color_text(input, anstyle::Color::Ansi(anstyle::AnsiColor::Red))
 }
 
 pub fn warning_text(input: &str) -> String {
-    color_text(input, nu_ansi_term::Color::Yellow)
+    color_text(input, anstyle::Color::Ansi(anstyle::AnsiColor::Yellow))
 }
 
-pub fn color_text(input: &str, color: nu_ansi_term::Color) -> String {
+pub fn color_text(input: &str, color: anstyle::Color) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    nu_ansi_term::Style::new()
-        .fg(color)
-        .paint(input)
-        .to_string()
+    format!("{}{}{}", anstyle::Style::new().fg_color(Some(color)).render(), input, anstyle::Reset)
 }
 
 pub fn dimmed_text(input: &str) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    nu_ansi_term::Style::new().dimmed().paint(input).to_string()
+    format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::DIMMED).render(), input, anstyle::Reset)
 }
 
 /// Retourne `"\n"` si `col != 0`, `""` sinon (variante pure, testable).
@@ -230,23 +227,19 @@ pub fn thinking_text(input: &str) -> String {
     if *NO_COLOR {
         return input.to_string();
     }
-    nu_ansi_term::Style::new()
-        .italic()
-        .dimmed()
-        .paint(input)
-        .to_string()
+    format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED).render(), input, anstyle::Reset)
 }
 
-fn parse_color(name: &str) -> Option<nu_ansi_term::Color> {
+fn parse_color(name: &str) -> Option<anstyle::Color> {
     match name.to_ascii_lowercase().as_str() {
-        "black" => Some(nu_ansi_term::Color::Black),
-        "red" => Some(nu_ansi_term::Color::Red),
-        "green" => Some(nu_ansi_term::Color::Green),
-        "yellow" => Some(nu_ansi_term::Color::Yellow),
-        "blue" => Some(nu_ansi_term::Color::Blue),
-        "magenta" => Some(nu_ansi_term::Color::Magenta),
-        "cyan" => Some(nu_ansi_term::Color::Cyan),
-        "white" => Some(nu_ansi_term::Color::White),
+        "black" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Black)),
+        "red" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)),
+        "green" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Green)),
+        "yellow" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Yellow)),
+        "blue" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Blue)),
+        "magenta" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta)),
+        "cyan" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan)),
+        "white" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::White)),
         other => {
             if let Some(fixed) = other.strip_prefix("fixed") {
                 fixed
@@ -254,7 +247,7 @@ fn parse_color(name: &str) -> Option<nu_ansi_term::Color> {
                     .trim_end_matches(')')
                     .parse::<u8>()
                     .ok()
-                    .map(nu_ansi_term::Color::Fixed)
+                    .map(|n| anstyle::Color::Ansi256(anstyle::Ansi256Color::from(n)))
             } else if let Some(rgb) = other.strip_prefix("rgb") {
                 let parts: Vec<u8> = rgb
                     .trim_start_matches('(')
@@ -263,7 +256,7 @@ fn parse_color(name: &str) -> Option<nu_ansi_term::Color> {
                     .filter_map(|p| p.trim().parse::<u8>().ok())
                     .collect();
                 if parts.len() == 3 {
-                    Some(nu_ansi_term::Color::Rgb(parts[0], parts[1], parts[2]))
+                    Some(anstyle::Color::Rgb(anstyle::RgbColor(parts[0], parts[1], parts[2])))
                 } else {
                     None
                 }
@@ -279,7 +272,7 @@ pub fn tool_call_text(input: &str, color: Option<&str>) -> String {
         return input.to_string();
     }
     if let Some(c) = color.and_then(parse_color) {
-        return nu_ansi_term::Style::new().fg(c).paint(input).to_string();
+        return format!("{}{}{}", anstyle::Style::new().fg_color(Some(c)).render(), input, anstyle::Reset);
     }
     dimmed_text(input)
 }
@@ -299,12 +292,37 @@ pub fn multiline_text(input: &str) -> String {
         .join("\n")
 }
 
+/// Generate a random UUID v4 string without external crates.
+pub fn new_uuid_v4() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let mut bytes = [0u8; 16];
+    // xorshift seeded from time + pid + address entropy
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut state = nanos ^ ((process::id() as u64) << 32) ^ (&nanos as *const u64 as u64);
+    for b in bytes.iter_mut() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        *b = (state & 0xff) as u8;
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+    bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
 pub fn temp_file(prefix: &str, suffix: &str) -> PathBuf {
     env::temp_dir().join(format!(
         "{}-{}{prefix}{}{suffix}",
         env!("CARGO_CRATE_NAME").to_lowercase(),
         process::id(),
-        uuid::Uuid::new_v4()
+        new_uuid_v4()
     ))
 }
 
@@ -325,7 +343,7 @@ pub fn set_proxy(
 }
 
 pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
-    let (v, _) = bincode::serde::decode_from_slice(data, bincode::config::legacy())?;
+    let v: T = postcard::from_bytes(data)?;
     Ok(v)
 }
 
@@ -358,7 +376,7 @@ mod tests {
     // NO_COLOR est un LazyLock initialisé avec `!IS_STDOUT_TERMINAL` : en
     // environnement de test (stdout non-TTY) il vaut true, donc les helpers
     // renvoient le texte brut. On teste donc le rendu brut ici, et le rendu
-    // ANSI via les styles nus de nu_ansi_term.
+    // ANSI via les styles nus de anstyle.
     #[test]
     fn test_tool_call_text_no_color_returns_raw() {
         assert_eq!(tool_call_text(">> tool x", Some("Red")), ">> tool x");
@@ -368,26 +386,22 @@ mod tests {
 
     #[test]
     fn test_tool_call_text_red_ansi() {
-        let style = nu_ansi_term::Style::new().fg(nu_ansi_term::Color::Red);
-        let out = style.paint(">> tool x").to_string();
+        let style = anstyle::Style::new().fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
+        let out = format!("{}{}{}", style.render(), ">> tool x", anstyle::Reset);
         assert!(out.contains("\u{1b}[31m"), "expected red ANSI code: {out:?}");
         assert!(out.contains(">> tool x"));
     }
 
     #[test]
     fn test_tool_call_text_none_is_dimmed_ansi() {
-        let out = nu_ansi_term::Style::new().dimmed().paint(">> tool x").to_string();
+        let out = format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::DIMMED).render(), ">> tool x", anstyle::Reset);
         assert!(out.contains("\u{1b}[2m"), "expected dimmed ANSI code: {out:?}");
     }
 
     #[test]
     fn test_thinking_text_style_ansi() {
-        let out = nu_ansi_term::Style::new()
-            .italic()
-            .dimmed()
-            .paint("pensée")
-            .to_string();
-        // nu_ansi_term combine les attributs : "\u{1b}[2;3m" = dimmed + italic
+        let out = format!("{}{}{}", anstyle::Style::new().effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED).render(), "pensée", anstyle::Reset);
+        // anstyle combine les attributs : "\u{1b}[2;3m" = dimmed + italic
         assert!(out.contains("3m"), "expected italic ANSI code: {out:?}");
         assert!(out.contains("2"), "expected dimmed ANSI code: {out:?}");
         assert!(out.contains("pensée"));
@@ -435,13 +449,13 @@ mod tests {
 
     #[test]
     fn test_parse_color_names() {
-        assert_eq!(parse_color("Red"), Some(nu_ansi_term::Color::Red));
-        assert_eq!(parse_color("cyan"), Some(nu_ansi_term::Color::Cyan));
-        assert_eq!(parse_color("Magenta"), Some(nu_ansi_term::Color::Magenta));
-        assert_eq!(parse_color("fixed42"), Some(nu_ansi_term::Color::Fixed(42)));
+        assert_eq!(parse_color("Red"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
+        assert_eq!(parse_color("cyan"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan)));
+        assert_eq!(parse_color("Magenta"), Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta)));
+        assert_eq!(parse_color("fixed42"), Some(anstyle::Color::Ansi256(anstyle::Ansi256Color::from(42u8))));
         assert_eq!(
             parse_color("rgb(1,2,3)"),
-            Some(nu_ansi_term::Color::Rgb(1, 2, 3))
+            Some(anstyle::Color::Rgb(anstyle::RgbColor(1, 2, 3)))
         );
         assert_eq!(parse_color("not-a-color"), None);
     }

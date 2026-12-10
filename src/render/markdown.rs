@@ -1,6 +1,5 @@
 use crate::utils::{decode_bin, thinking_text};
 
-use ansi_colours::AsRGB;
 use anyhow::{anyhow, Context, Result};
 use crossterm::style::{Color, Stylize};
 use crossterm::terminal;
@@ -292,6 +291,25 @@ fn as_terminal_escaped(ranges: &[(Style, &str)], truecolor: bool) -> String {
     output
 }
 
+/// Convert an RGB color to the nearest xterm 256-color palette index.
+fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
+    fn to_6(v: u8) -> u8 {
+        if v < 48 { 0 } else if v < 115 { 1 } else { (v - 35) / 40 }
+    }
+    let cube = 16 + 36 * to_6(r) + 6 * to_6(g) + to_6(b);
+    // grayscale ramp
+    let gray_avg = (r as u16 + g as u16 + b as u16) / 3;
+    let gray = if gray_avg > 238 { 23 } else { ((gray_avg - 8) / 10) as u8 };
+    let gray_idx = 232 + gray;
+    let dr = (r as i16 - [0, 95, 135, 175, 215, 255][to_6(r) as usize] as i16).abs();
+    let dg = (g as i16 - [0, 95, 135, 175, 215, 255][to_6(g) as usize] as i16).abs();
+    let db = (b as i16 - [0, 95, 135, 175, 215, 255][to_6(b) as usize] as i16).abs();
+    let gray_dist = (r as i16 - gray_avg as i16).abs()
+        + (g as i16 - gray_avg as i16).abs()
+        + (b as i16 - gray_avg as i16).abs();
+    if gray_dist < dr + dg + db { gray_idx } else { cube }
+}
+
 fn convert_color(c: SyntectColor, truecolor: bool) -> Color {
     if truecolor {
         Color::Rgb {
@@ -300,7 +318,7 @@ fn convert_color(c: SyntectColor, truecolor: bool) -> Color {
             b: c.b,
         }
     } else {
-        let value = (c.r, c.g, c.b).to_ansi256();
+        let value = rgb_to_ansi256(c.r, c.g, c.b);
         // lower contrast
         let value = match value {
             7 | 15 | 231 | 252..=255 => 252,

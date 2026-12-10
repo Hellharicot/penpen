@@ -105,8 +105,61 @@ pub fn run_command_with_output<T: AsRef<OsStr>>(
     Ok((status.success(), stdout.to_string(), stderr.to_string()))
 }
 
+/// Split shell-like command string into arguments (quotes + backslash escapes).
+fn shell_split(s: &str) -> Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut cur = String::new();
+    let mut chars = s.chars();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut has_cur = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' if !in_double => in_single = !in_single,
+            '"' if !in_single => in_double = !in_double,
+            '\\' if !in_single => {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                    has_cur = true;
+                }
+            }
+            c if c.is_whitespace() && !in_single && !in_double => {
+                if has_cur {
+                    args.push(std::mem::take(&mut cur));
+                    has_cur = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                has_cur = true;
+            }
+        }
+    }
+    if in_single || in_double {
+        bail!("Unterminated quote in `{s}`");
+    }
+    if has_cur {
+        args.push(cur);
+    }
+    Ok(args)
+}
+
+/// Join arguments back into a shell-like command string (for display only).
+fn shell_join(args: &[String]) -> String {
+    args.iter()
+        .map(|a| {
+            if a.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+                format!("'{}'", a.replace('\'', "'\\''"))
+            } else {
+                a.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn run_loader_command(path: &str, extension: &str, loader_command: &str) -> Result<String> {
-    let cmd_args = shell_words::split(loader_command)
+    let cmd_args = shell_split(loader_command)
         .with_context(|| anyhow!("Invalid document loader '{extension}': `{loader_command}`"))?;
     let mut use_stdout = true;
     let outpath = temp_file("-output-", "").display().to_string();
@@ -123,7 +176,7 @@ pub fn run_loader_command(path: &str, extension: &str, loader_command: &str) -> 
             v
         })
         .collect();
-    let cmd_eval = shell_words::join(&cmd_args);
+    let cmd_eval = shell_join(&cmd_args);
     debug!("run `{cmd_eval}`");
     let (cmd, args) = cmd_args.split_at(1);
     let cmd = &cmd[0];

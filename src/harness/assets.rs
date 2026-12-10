@@ -481,7 +481,7 @@ mod tests {
         for name in HARNESS_TOOLS {
             let schema = harness_tool_schema(name).unwrap_or_else(|| panic!("outil {name} manquant"));
             assert!(!schema.is_empty());
-            let value: serde_yaml::Value = serde_yaml::from_str(schema)
+            let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema)
                 .unwrap_or_else(|e| panic!("YAML invalide pour {name}: {e}"));
             assert_eq!(value["name"].as_str(), Some(name));
             assert!(value["description"].as_str().is_some_and(|d| !d.is_empty()));

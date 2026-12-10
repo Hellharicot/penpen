@@ -94,7 +94,7 @@ pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
         return Ok(Vec::new());
     }
     let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let backlog: Backlog = serde_yaml::from_str(&text)
+    let backlog: Backlog = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(backlog.tasks)
 }
@@ -106,7 +106,7 @@ pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
         return Ok(Vec::new());
     }
     let text = read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let backlog: Backlog = serde_yaml::from_str(&text)
+    let backlog: Backlog = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
     Ok(backlog.tasks)
 }
@@ -116,7 +116,7 @@ pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
 pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let backlog = Backlog { tasks: tasks.to_vec() };
-    let text = serde_yaml::to_string(&backlog).context("Unable to serialize `backlog.yaml`")?;
+    let text = serde_yaml_ng::to_string(&backlog).context("Unable to serialize `backlog.yaml`")?;
     let path = backlog_path(dir);
     write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
     record_checksum(dir, BACKLOG_FILE)?;
