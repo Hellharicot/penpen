@@ -11,14 +11,13 @@ use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::unbounded_channel;
 
 pub async fn chat_completions(client: &dyn Client, input: &Input) -> Result<ChatCompletionsOutput> {
-    if client.context().dry_run() {
+    if input.context().settings.run.read().dry_run {
         let content = input.echo_messages();
         return Ok(ChatCompletionsOutput::new(&content));
     }
-    let http = client.build_client()?;
     let data = input.prepare_completion_data(client.model(), false)?;
     client
-        .chat_completions_inner(&http, data)
+        .chat_completions(data)
         .await
         .with_context(|| "Failed to call chat-completions api")
 }
@@ -31,14 +30,13 @@ async fn chat_completions_streaming(
     let abort_signal = handler.abort();
     tokio::select! {
         ret = async {
-            if client.context().dry_run() {
+            if input.context().settings.run.read().dry_run {
                 let content = input.echo_messages();
                 handler.text(&content)?;
                 return Ok(());
             }
-            let http = client.build_client()?;
             let data = input.prepare_completion_data(client.model(), true)?;
-            client.chat_completions_streaming_inner(&http, handler, data).await
+            client.chat_completions_streaming(handler, data).await
         } => {
             handler.done();
             ret.with_context(|| "Failed to call chat-completions api")
@@ -152,48 +150,31 @@ mod tests {
     use crate::chat::AppContext;
     use crate::chat::Input;
     use crate::client::{
-        ChatCompletionsData, ChatCompletionsOutput, Client, ExtraConfig, Model, RequestPatch,
-        SseHandler, ToolCall,
+        ChatCompletionsData, ChatCompletionsOutput, Client, Model, SseHandler, ToolCall,
     };
-    use crate::config::ClientContext;
     use crate::config::WorkingMode;
     use crate::utils::create_abort_signal;
 
     use anyhow::{Result, bail};
 
-    use reqwest::Client as ReqwestClient;
     use serde_json::json;
 
     /// Replays a fixed reply; fails if a provider call is not expected.
     struct ScriptedClient {
-        context: ClientContext,
         model: Model,
         reply: Option<ChatCompletionsOutput>,
     }
 
     #[async_trait::async_trait]
     impl Client for ScriptedClient {
-        fn context(&self) -> &ClientContext {
-            &self.context
-        }
-        fn extra_config(&self) -> Option<&ExtraConfig> {
-            None
-        }
-        fn patch_config(&self) -> Option<&RequestPatch> {
-            None
-        }
-        fn name(&self) -> &str {
-            "scripted"
-        }
         fn model(&self) -> &Model {
             &self.model
         }
         fn model_mut(&mut self) -> &mut Model {
             &mut self.model
         }
-        async fn chat_completions_inner(
+        async fn chat_completions(
             &self,
-            _client: &ReqwestClient,
             _data: ChatCompletionsData,
         ) -> Result<ChatCompletionsOutput> {
             match &self.reply {
@@ -201,9 +182,8 @@ mod tests {
                 None => bail!("unexpected provider call"),
             }
         }
-        async fn chat_completions_streaming_inner(
+        async fn chat_completions_streaming(
             &self,
-            _client: &ReqwestClient,
             handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
@@ -225,7 +205,6 @@ mod tests {
         let config = AppContext::default();
         config.settings.run.write().stream = false;
         let client = ScriptedClient {
-            context: config.settings.client_context(),
             model: Model::new("scripted", "scripted-model"),
             reply,
         };

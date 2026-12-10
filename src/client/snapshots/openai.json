@@ -3,9 +3,9 @@
     "request": {
       "url": "https://api.openai.com/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
+        "content-type": "application/json",
         "openai-organization": "org",
-        "content-type": "application/json"
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -173,9 +173,9 @@
     "request": {
       "url": "https://api.openai.com/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
+        "content-type": "application/json",
         "openai-organization": "org",
-        "content-type": "application/json"
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -283,6 +283,9 @@
         "temperature": 0.5,
         "top_p": 0.25,
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tools": [
           {
             "type": "function",
@@ -332,16 +335,20 @@
           "id": "c2"
         }
       ],
-      "usage": null
+      "usage": [
+        100,
+        40,
+        20
+      ]
     }
   },
   "chat_error": {
     "request": {
       "url": "https://api.openai.com/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
+        "content-type": "application/json",
         "openai-organization": "org",
-        "content-type": "application/json"
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -364,9 +371,9 @@
     "request": {
       "url": "https://api.openai.com/v1/chat/completions",
       "headers": {
-        "authorization": "Bearer key",
+        "content-type": "application/json",
         "openai-organization": "org",
-        "content-type": "application/json"
+        "authorization": "Bearer key"
       },
       "body": {
         "model": "test-model",
@@ -474,6 +481,9 @@
         "temperature": 0.5,
         "top_p": 0.25,
         "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
         "tools": [
           {
             "type": "function",
@@ -515,9 +525,9 @@
     "request": {
       "url": "https://api.openai.com/v1/embeddings",
       "headers": {
-        "authorization": "Bearer key",
+        "content-type": "application/json",
         "openai-organization": "org",
-        "content-type": "application/json"
+        "authorization": "Bearer key"
       },
       "body": {
         "input": [

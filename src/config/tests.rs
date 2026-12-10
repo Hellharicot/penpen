@@ -1,4 +1,5 @@
 use crate::config::file::ConfigFile;
+use crate::config::providers::ProviderEntry;
 use crate::config::settings::Settings;
 
 #[test]
@@ -165,4 +166,48 @@ clients:
         );
     }
     assert_eq!(settings.serve.read().serve_addr(), "0.0.0.0:1");
+}
+
+fn provider_entry(yaml: &str) -> ProviderEntry {
+    serde_yaml_ng::from_str(yaml).unwrap()
+}
+
+#[test]
+fn provider_entry_separates_shared_fields_from_settings() {
+    let entry = provider_entry(
+        "type: mistral\nname: mine\napi_key: 123\nregion: null\nextra:\n  connect_timeout: 3\nextensions:\n  safe_prompt: true\n",
+    );
+    assert_eq!((entry.kind.as_str(), entry.name()), ("mistral", "mine"));
+    assert_eq!(entry.setting("api_key").as_deref(), Some("123"));
+    assert_eq!(entry.setting("region"), None);
+    assert_eq!(entry.extra.connect_timeout, Some(3));
+    assert_eq!(entry.extensions["safe_prompt"], true);
+    let err = entry.required_setting("api_base").unwrap_err();
+    assert_eq!(err.to_string(), "Miss 'api_base'");
+}
+
+#[test]
+fn environment_wins_over_the_provider_entry() {
+    let entry = provider_entry("type: openai\nname: envtest\napi_key: file\n");
+    unsafe { std::env::set_var("ENVTEST_API_KEY", "env") };
+    let value = entry.setting("api_key");
+    unsafe { std::env::remove_var("ENVTEST_API_KEY") };
+    assert_eq!(value.as_deref(), Some("env"));
+}
+
+#[test]
+fn patch_is_rejected_with_migration_advice() {
+    let client = provider_entry("type: gemini\npatch:\n  chat_completions: {}\n");
+    let err = client.reject_patch().unwrap_err().to_string();
+    assert!(
+        err.contains("client 'gemini'") && err.contains("`extensions`"),
+        "{err}"
+    );
+
+    let model = provider_entry("type: openai\nmodels:\n  - name: m\n    patch: {}\n");
+    let err = model.reject_patch().unwrap_err().to_string();
+    assert!(err.contains("model 'm'"), "{err}");
+
+    let clean = provider_entry("type: openai\nmodels:\n  - name: m\n");
+    assert!(clean.reject_patch().is_ok());
 }

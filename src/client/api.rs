@@ -1,169 +1,195 @@
-//! The interface every provider implements.
-use super::{ClientConfig, Model, SseHandler};
-use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, ExtraConfig,
-    OpenAIConfig, RequestData, RequestPatch, RerankData, RerankOutput,
+//! The client the rest of PenPen talks to, and its one implementation.
+use super::bedrock::read_aws_events;
+use super::extensions::apply_extensions;
+use super::formats::{Framing, StreamParser};
+use super::providers::{Api, Provider, find_provider};
+use super::stream_writer::StreamWriter;
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
+    RerankData, RerankOutput, SseHandler, catch_error, json_stream, sse_stream,
 };
-use crate::config::ClientContext;
-use crate::utils::{get_env_name, set_proxy};
+use crate::config::providers::ProviderEntry;
+use crate::config::settings::{ProviderSettings, Shared};
+use crate::utils::set_proxy;
 
-use anyhow::{Context, Result, bail};
-use fancy_regex::Regex;
+use anyhow::{Context, Result, anyhow, bail};
+use log::debug;
 use reqwest::{Client as ReqwestClient, RequestBuilder};
+use serde_json::{Map, Value};
 
-use std::sync::LazyLock;
 use std::time::Duration;
-
-static ESCAPE_SLASH_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?<!\\)/").unwrap());
 
 #[async_trait::async_trait]
 pub trait Client: Sync + Send {
-    fn context(&self) -> &ClientContext;
-
-    fn extra_config(&self) -> Option<&ExtraConfig>;
-
-    fn patch_config(&self) -> Option<&RequestPatch>;
-
-    fn name(&self) -> &str;
-
     fn model(&self) -> &Model;
 
     fn model_mut(&mut self) -> &mut Model;
 
-    fn build_client(&self) -> Result<ReqwestClient> {
-        let mut builder = ReqwestClient::builder();
-        let extra = self.extra_config();
-        let timeout = extra.and_then(|v| v.connect_timeout).unwrap_or(10);
-        if let Some(proxy) = extra.and_then(|v| v.proxy.as_deref()) {
-            builder = set_proxy(builder, proxy)?;
-        }
-        if let Some(user_agent) = self.context().user_agent() {
-            builder = builder.user_agent(user_agent);
-        }
-        let client = builder
-            .connect_timeout(Duration::from_secs(timeout))
-            .build()
-            .with_context(|| "Failed to build client")?;
-        Ok(client)
-    }
+    async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput>;
 
-    async fn embeddings(&self, data: &EmbeddingsData) -> Result<Vec<Vec<f32>>> {
-        let client = self.build_client()?;
-        self.embeddings_inner(&client, data)
-            .await
-            .context("Failed to call embeddings api")
-    }
-
-    async fn rerank(&self, data: &RerankData) -> Result<RerankOutput> {
-        let client = self.build_client()?;
-        self.rerank_inner(&client, data)
-            .await
-            .context("Failed to call rerank api")
-    }
-
-    async fn chat_completions_inner(
+    async fn chat_completions_streaming(
         &self,
-        client: &ReqwestClient,
-        data: ChatCompletionsData,
-    ) -> Result<ChatCompletionsOutput>;
-
-    async fn chat_completions_streaming_inner(
-        &self,
-        client: &ReqwestClient,
         handler: &mut SseHandler,
         data: ChatCompletionsData,
     ) -> Result<()>;
 
-    async fn embeddings_inner(
-        &self,
-        _client: &ReqwestClient,
-        _data: &EmbeddingsData,
-    ) -> Result<EmbeddingsOutput> {
+    async fn embeddings(&self, _data: &EmbeddingsData) -> Result<EmbeddingsOutput> {
         bail!("The client doesn't support embeddings api")
     }
 
-    async fn rerank_inner(
-        &self,
-        _client: &ReqwestClient,
-        _data: &RerankData,
-    ) -> Result<RerankOutput> {
+    async fn rerank(&self, _data: &RerankData) -> Result<RerankOutput> {
         bail!("The client doesn't support rerank api")
     }
+}
 
-    fn request_builder(
-        &self,
-        client: &reqwest::Client,
-        mut request_data: RequestData,
-    ) -> RequestBuilder {
-        self.patch_request_data(&mut request_data);
-        request_data.into_builder(client)
+pub fn init_client(settings: &Shared<ProviderSettings>, model: Model) -> Result<Box<dyn Client>> {
+    let settings = settings.read();
+    let found = settings.clients.iter().find_map(|entry| {
+        let provider = find_provider(&entry.kind)?;
+        (entry.name() == model.client_name()).then(|| (entry.clone(), provider))
+    });
+    let (entry, provider) = found.ok_or_else(|| anyhow!("Invalid model '{}'", model.id()))?;
+    Ok(Box::new(ApiClient {
+        entry,
+        provider,
+        user_agent: settings.user_agent.clone(),
+        model,
+    }))
+}
+
+struct ApiClient {
+    entry: ProviderEntry,
+    provider: &'static dyn Provider,
+    user_agent: Option<String>,
+    model: Model,
+}
+
+impl ApiClient {
+    fn http_client(&self) -> Result<ReqwestClient> {
+        let mut builder = ReqwestClient::builder();
+        if let Some(proxy) = &self.entry.extra.proxy {
+            builder = set_proxy(builder, proxy)?;
+        }
+        if let Some(user_agent) = &self.user_agent {
+            builder = builder.user_agent(user_agent);
+        }
+        let timeout = self.entry.extra.connect_timeout.unwrap_or(10);
+        builder
+            .connect_timeout(Duration::from_secs(timeout))
+            .build()
+            .context("Failed to build client")
     }
 
-    fn patch_request_data(&self, request_data: &mut RequestData) {
-        let model_type = self.model().model_type();
-        if let Some(patch) = self.model().patch() {
-            request_data.apply_patch(patch.clone());
-        }
-
-        let patch_map = std::env::var(get_env_name(&format!(
-            "patch_{}_{}",
-            self.model().client_name(),
-            model_type.api_name(),
-        )))
-        .ok()
-        .and_then(|v| serde_json::from_str(&v).ok())
-        .or_else(|| {
-            self.patch_config()
-                .and_then(|v| model_type.extract_patch(v))
-                .cloned()
-        });
-        let patch_map = match patch_map {
-            Some(v) => v,
-            _ => return,
+    async fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
+        let no_extensions = Map::new();
+        let provider_extensions = match api {
+            Api::Chat { .. } => &self.entry.extensions,
+            _ => &no_extensions,
         };
-        for (key, patch) in patch_map {
-            let key = ESCAPE_SLASH_RE.replace_all(&key, r"\/");
-            if let Ok(regex) = Regex::new(&format!("^({key})$"))
-                && let Ok(true) = regex.is_match(self.model().name())
-            {
-                request_data.apply_patch(patch);
-                return;
+        let model_extensions = &self.model.data().extensions;
+        apply_extensions(&mut body, provider_extensions, model_extensions)?;
+        let http = self.http_client()?;
+        let request = self
+            .provider
+            .request(&http, &self.entry, &self.model, api, body)
+            .await?;
+        Ok(request.into_builder(&http))
+    }
+
+    async fn send(&self, api: Api, body: Value) -> Result<Value> {
+        let response = self.request(api, body).await?.send().await?;
+        let status = response.status();
+        let reply: Value = response.json().await?;
+        catch_error(&reply, status.as_u16())?;
+        debug!("non-stream-data: {reply}");
+        Ok(reply)
+    }
+}
+
+#[async_trait::async_trait]
+impl Client for ApiClient {
+    fn model(&self) -> &Model {
+        &self.model
+    }
+
+    fn model_mut(&mut self) -> &mut Model {
+        &mut self.model
+    }
+
+    async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {
+        let format = self.provider.chat_format(&self.model)?;
+        let body = format.build_body(data, &self.model)?;
+        let reply = self.send(Api::Chat { stream: false }, body).await?;
+        format.parse_reply(&reply)
+    }
+
+    async fn chat_completions_streaming(
+        &self,
+        handler: &mut SseHandler,
+        data: ChatCompletionsData,
+    ) -> Result<()> {
+        let format = self.provider.chat_format(&self.model)?;
+        let body = format.build_body(data, &self.model)?;
+        let request = self.request(Api::Chat { stream: true }, body).await?;
+        let mut parser = format.stream_parser();
+        let mut writer = StreamWriter::new(handler);
+        read_stream(request, format.framing(), parser.as_mut(), &mut writer).await?;
+        parser.on_end(&mut writer)?;
+        writer.finish()
+    }
+
+    async fn embeddings(&self, data: &EmbeddingsData) -> Result<EmbeddingsOutput> {
+        let call = async {
+            let Some(format) = self.provider.embeddings_format() else {
+                bail!("The client doesn't support embeddings api");
+            };
+            let body = format.build_body(data, &self.model);
+            format.parse_reply(self.send(Api::Embeddings, body).await?)
+        };
+        call.await.context("Failed to call embeddings api")
+    }
+
+    async fn rerank(&self, data: &RerankData) -> Result<RerankOutput> {
+        let call = async {
+            let Some(format) = self.provider.rerank_format() else {
+                bail!("The client doesn't support rerank api");
+            };
+            let body = format.build_body(data, &self.model);
+            format.parse_reply(self.send(Api::Rerank, body).await?)
+        };
+        call.await.context("Failed to call rerank api")
+    }
+}
+
+async fn read_stream(
+    request: RequestBuilder,
+    framing: Framing,
+    parser: &mut dyn StreamParser,
+    writer: &mut StreamWriter<'_>,
+) -> Result<()> {
+    let mut on_event = |event_type: &str, data: &str| -> Result<()> {
+        let data: Value = serde_json::from_str(data)?;
+        debug!("stream-data: {event_type} {data}");
+        parser.on_event(event_type, &data, writer)
+    };
+    if framing == Framing::Sse {
+        return sse_stream(request, |message| {
+            if message.data == "[DONE]" {
+                return Ok(true);
             }
-        }
+            on_event("", &message.data)?;
+            Ok(false)
+        })
+        .await;
     }
-}
-
-impl Default for ClientConfig {
-    fn default() -> Self {
-        Self::OpenAIConfig(OpenAIConfig::default())
+    let response = request.send().await?;
+    let status = response.status();
+    if !status.is_success() {
+        let reply: Value = response.json().await?;
+        return catch_error(&reply, status.as_u16());
     }
-}
-
-/// Appelle `chat_completions` non-streaming avec un `ChatCompletionsData`
-/// pré-construit (utilisé par les sous-sessions du harnais, étape 30).
-pub async fn chat_completions_with_data(
-    client: &dyn Client,
-    data: ChatCompletionsData,
-) -> Result<ChatCompletionsOutput> {
-    let reqwest = client.build_client()?;
-    client
-        .chat_completions_inner(&reqwest, data)
-        .await
-        .with_context(|| "Failed to call chat-completions api")
-}
-
-pub fn noop_prepare_embeddings<T>(_client: &T, _data: &EmbeddingsData) -> Result<RequestData> {
-    bail!("The client doesn't support embeddings api")
-}
-
-pub async fn noop_embeddings(_builder: RequestBuilder, _model: &Model) -> Result<EmbeddingsOutput> {
-    bail!("The client doesn't support embeddings api")
-}
-
-pub fn noop_prepare_rerank<T>(_client: &T, _data: &RerankData) -> Result<RequestData> {
-    bail!("The client doesn't support rerank api")
-}
-
-pub async fn noop_rerank(_builder: RequestBuilder, _model: &Model) -> Result<RerankOutput> {
-    bail!("The client doesn't support rerank api")
+    match framing {
+        Framing::Aws => read_aws_events(response, on_event).await,
+        _ => json_stream(response.bytes_stream(), |data| on_event("", data)).await,
+    }
 }

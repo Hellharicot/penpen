@@ -3,15 +3,15 @@
 //!
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
-
 use super::access_token::set_access_token;
 use crate::client::{
     ALL_PROVIDER_MODELS, ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData,
     FunctionDeclaration, ImageUrl, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, ModelData, RerankData, SseEvent, SseHandler,
-    ToolCall, ToolResult, init_client,
+    MessageContentToolCalls, MessageRole, Model, RerankData, SseEvent, SseHandler, ToolCall,
+    ToolResult, init_client,
 };
-use crate::config::ClientContext;
+use crate::config::providers::ModelData;
+use crate::config::settings::{ProviderSettings, Shared};
 use crate::utils::create_abort_signal;
 
 use anyhow::Result;
@@ -22,7 +22,8 @@ use tokio::sync::mpsc::unbounded_channel;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
-use std::thread::{self, JoinHandle};
+use std::thread;
+use std::thread::JoinHandle;
 
 static SERVER: Mutex<Option<String>> = Mutex::new(None);
 
@@ -155,19 +156,18 @@ fn serve_once(reply: Reply) -> JoinHandle<Value> {
 
 fn make_client(entry: &Value, model: ModelData) -> Box<dyn Client> {
     let name = entry["name"].as_str().unwrap();
-    let context = ClientContext::default();
-    context.providers.write().clients = vec![serde_json::from_value(entry.clone()).unwrap()];
+    let settings = Shared::<ProviderSettings>::default();
+    settings.write().clients = vec![serde_json::from_value(entry.clone()).unwrap()];
     set_access_token(name, "google-token".into(), i64::MAX);
     let model = Model::from_config(name, &[model]).remove(0);
-    init_client(&context, model).unwrap()
+    init_client(&settings, model).unwrap()
 }
 
 async fn send_chat(
     client: &dyn Client,
     data: ChatCompletionsData,
 ) -> Result<ChatCompletionsOutput> {
-    let http = client.build_client()?;
-    client.chat_completions_inner(&http, data).await
+    client.chat_completions(data).await
 }
 
 async fn send_chat_streaming(
@@ -175,10 +175,7 @@ async fn send_chat_streaming(
     handler: &mut SseHandler,
     data: ChatCompletionsData,
 ) -> Result<()> {
-    let http = client.build_client()?;
-    client
-        .chat_completions_streaming_inner(&http, handler, data)
-        .await
+    client.chat_completions_streaming(handler, data).await
 }
 
 fn outcome(result: Result<Value>) -> Value {

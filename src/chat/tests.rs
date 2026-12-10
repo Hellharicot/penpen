@@ -358,7 +358,7 @@ fn set_reasoning_visible_when_base_model_is_self_model() {
 /// `retrieve_model` résolve `mistral:mistral-small-latest` et
 /// `mistral:mistral-large-latest`).
 fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversation {
-    use crate::client::{ClientConfig, ModelData};
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     // Client Mistral minimal : `models` non vide -> `list_models` les expose
     // (sinon retombe sur ALL_PROVIDER_MODELS, mises en cache globalement).
@@ -366,12 +366,7 @@ fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversatio
         ModelData::new("mistral-small-latest"),
         ModelData::new("mistral-large-latest"),
     ];
-    let mistral_client_yaml = serde_yaml_ng::to_value(serde_json::json!({
-        "type": "mistral",
-        "models": models,
-    }))
-    .unwrap();
-    let mistral_config: ClientConfig = serde_yaml_ng::from_value(mistral_client_yaml).unwrap();
+    let mistral_config = ProviderEntry::new("mistral", models);
 
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Repl;
@@ -626,21 +621,16 @@ fn test_base_model_id_per_mode() {
 
 #[test]
 fn test_set_working_mode_resolves_base_model() {
-    use crate::client::{ClientConfig, ModelData};
-
-    let openai_config: ClientConfig = ClientConfig::default();
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".into();
     config.dev_model = Some("openai:gpt-4o-mini".into());
     // Register an OpenAI client exposing both models so retrieve_model works.
-    let openai_config = match openai_config {
-        ClientConfig::OpenAIConfig(mut c) => {
-            c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-            ClientConfig::OpenAIConfig(c)
-        }
-        other => other,
-    };
+    let openai_config = ProviderEntry::new(
+        "openai",
+        vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+    );
     config.settings.providers.write().clients = vec![openai_config];
     config.working_mode = WorkingMode::Repl;
     config.model = Model::new("openai", "gpt-4o");
@@ -851,15 +841,15 @@ fn test_prompt_context_exposes_dev_branch_in_dev_mode() {
 
 #[test]
 fn test_prompt_context_model_variable_uses_dev_model_in_dev() {
-    use crate::client::{ClientConfig, ModelData};
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".into();
     config.dev_model = Some("openai:gpt-4o-mini".into());
-    let mut openai_config = ClientConfig::default();
-    if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
-        c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-    }
+    let openai_config = ProviderEntry::new(
+        "openai",
+        vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+    );
     config.settings.providers.write().clients = vec![openai_config];
     config.model = Model::new("openai", "gpt-4o");
 
@@ -881,16 +871,16 @@ fn test_prompt_context_model_variable_uses_dev_model_in_dev() {
 
 #[test]
 fn test_render_prompt_left_shows_dev_model_in_dev() {
-    use crate::client::{ClientConfig, ModelData};
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.settings.display.write().highlight = false;
     config.chat_model = "openai:gpt-4o".into();
     config.dev_model = Some("openai:gpt-4o-mini".into());
-    let mut openai_config = ClientConfig::default();
-    if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
-        c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-    }
+    let openai_config = ProviderEntry::new(
+        "openai",
+        vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+    );
     config.settings.providers.write().clients = vec![openai_config];
     config.model = Model::new("openai", "gpt-4o");
     config.settings.repl.write().left_prompt = Some("{model} ".to_string());
@@ -908,16 +898,16 @@ fn test_render_prompt_left_shows_dev_model_in_dev() {
 
 #[test]
 fn test_base_model_cache_switches_to_dev_model_in_dev() {
-    use crate::client::{ClientConfig, ModelData};
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.settings.display.write().highlight = false;
     config.chat_model = "openai:gpt-4o".into();
     config.dev_model = Some("openai:gpt-4o-mini".into());
-    let mut openai_config = ClientConfig::default();
-    if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
-        c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-    }
+    let openai_config = ProviderEntry::new(
+        "openai",
+        vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+    );
     config.settings.providers.write().clients = vec![openai_config];
     config.model = Model::new("openai", "gpt-4o");
     config.settings.repl.write().left_prompt = Some("{model} ".to_string());
@@ -942,16 +932,16 @@ fn test_base_model_cache_switches_to_dev_model_in_dev() {
 
 #[test]
 fn test_prompt_context_model_uses_dev_model_in_dev_with_active_session() {
-    use crate::client::{ClientConfig, ModelData};
+    use crate::config::providers::{ModelData, ProviderEntry};
 
     let mut config = Conversation::default();
     config.settings.display.write().highlight = false;
     config.chat_model = "openai:gpt-4o".into();
     config.dev_model = Some("openai:gpt-4o-mini".into());
-    let mut openai_config = ClientConfig::default();
-    if let ClientConfig::OpenAIConfig(ref mut c) = openai_config {
-        c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-    }
+    let openai_config = ProviderEntry::new(
+        "openai",
+        vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+    );
     config.settings.providers.write().clients = vec![openai_config];
     config.model = Model::new("openai", "gpt-4o");
     config.settings.repl.write().left_prompt = Some("{model} ".to_string());

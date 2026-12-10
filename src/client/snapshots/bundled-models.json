@@ -14,7 +14,10 @@
     }
   },
   "vertexai:claude-opus-4-6:thinking": {
-    "anthropic_version": "vertex-2023-10-16",
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 16000
+    },
     "messages": [
       {
         "role": "user",
@@ -22,10 +25,7 @@
       }
     ],
     "max_tokens": 24000,
-    "thinking": {
-      "type": "enabled",
-      "budget_tokens": 16000
-    }
+    "anthropic_version": "vertex-2023-10-16"
   },
   "bedrock:us.anthropic.claude-opus-4-6-v1:thinking": {
     "inferenceConfig": {

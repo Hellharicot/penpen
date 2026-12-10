@@ -770,20 +770,17 @@ mod harness_resolution_tests {
     }
 
     fn test_config_with_models() -> Conversation {
-        use crate::client::{ClientConfig, ModelData};
+        use crate::config::providers::{ModelData, ProviderEntry};
 
         let mut config = Conversation::default();
         config.chat_model = "openai:gpt-4o".into();
         config.dev_model = Some("openai:gpt-4o-mini".into());
         config.working_mode = WorkingMode::Repl;
         config.model = Model::new("openai", "gpt-4o");
-        let openai_config = match ClientConfig::default() {
-            ClientConfig::OpenAIConfig(mut c) => {
-                c.models = vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")];
-                ClientConfig::OpenAIConfig(c)
-            }
-            other => other,
-        };
+        let openai_config = ProviderEntry::new(
+            "openai",
+            vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],
+        );
         config.settings.providers.write().clients = vec![openai_config];
         config
     }

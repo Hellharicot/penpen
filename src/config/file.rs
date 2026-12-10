@@ -1,6 +1,6 @@
 //! The on-disk schema of `config.yaml`: flat, so parse errors keep exact locations.
-use crate::client::{ClientConfig, OPENAI_COMPATIBLE_PROVIDERS};
 use crate::config::env::{read_env_bool, read_env_value};
+use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
     DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS, DisplaySettings, HarnessSettings,
@@ -9,7 +9,7 @@ use crate::config::settings::{
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use serde_json::json;
@@ -63,7 +63,7 @@ pub(crate) struct ConfigFile {
     user_agent: Option<String>,
     save_shell_history: bool,
     sync_models_url: Option<String>,
-    clients: Vec<ClientConfig>,
+    clients: Vec<ProviderEntry>,
     oracle_timeout_secs: u64,
     max_tool_output_chars: usize,
     max_rounds: i64,
@@ -138,23 +138,11 @@ impl ConfigFile {
                      (and optionally add `dev_model` for DEV mode)."
             );
         }
-        let config: Self = serde_yaml_ng::from_str(&content)
-            .map_err(|err| {
-                let err_msg = err.to_string();
-                let err_msg = if err_msg.starts_with(&format!("{CLIENTS_FIELD}: ")) {
-                    // location is incorrect, get rid of it
-                    err_msg
-                        .split_once(" at line")
-                        .map(|(v, _)| {
-                            format!("{v} (Sorry for being unable to provide an exact location)")
-                        })
-                        .unwrap_or_else(|| "clients: invalid value".into())
-                } else {
-                    err_msg
-                };
-                anyhow!("{err_msg}")
-            })
-            .with_context(err)?;
+        let config: Self = serde_yaml_ng::from_str(&content).with_context(err)?;
+        for entry in &config.clients {
+            entry.reject_patch().with_context(err)?;
+        }
+        reject_patch_envs()?;
 
         Ok(config)
     }
@@ -164,18 +152,10 @@ impl ConfigFile {
             Some((v, _)) => v,
             _ => model_id,
         };
-        let is_openai_compatible = OPENAI_COMPATIBLE_PROVIDERS
-            .into_iter()
-            .any(|(name, _)| provider == name);
-        let client = if is_openai_compatible {
-            json!({ "type": "openai-compatible", "name": provider })
-        } else {
-            json!({ "type": provider })
-        };
         let config = json!({
             "chat_model": model_id.to_string(),
             "save": false,
-            "clients": vec![client],
+            "clients": [{ "type": provider }],
         });
         let config =
             serde_json::from_value(config).with_context(|| "Failed to load config from env")?;
@@ -402,5 +382,16 @@ impl ConfigFile {
             use_tools: self.use_tools,
         };
         (settings, defaults)
+    }
+}
+
+fn reject_patch_envs() -> Result<()> {
+    let prefix = get_env_name("patch_");
+    match env::vars().find(|(name, _)| name.starts_with(&prefix)) {
+        Some((name, _)) => bail!(
+            "The environment variable `{name}` is no longer supported. \
+             Use `extensions` in config.yaml instead."
+        ),
+        None => Ok(()),
     }
 }

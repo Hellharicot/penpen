@@ -1,5 +1,5 @@
 //! Interactive prompts that build a `clients:` entry.
-use super::OpenAICompatibleClient;
+use super::providers::{OPENAI_COMPATIBLE, Provider, compatible_host, find_provider};
 use crate::client::ALL_PROVIDER_MODELS;
 use crate::utils::{abortable_run_with_spinner, create_abort_signal, fetch_models};
 
@@ -16,64 +16,55 @@ static EMBEDDING_MODEL_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"((^|/)(bge-|e5-|uae-|gte-|text-)|embed|multilingual|minilm)").unwrap()
 });
 
-pub type PromptAction<'a> = (&'a str, &'a str, Option<&'a str>);
-
-pub async fn create_config(
-    prompts: &[PromptAction<'static>],
-    client: &str,
-) -> Result<(String, Value)> {
-    let mut config = json!({
-        "type": client,
-    });
-    for (key, desc, help_message) in prompts {
-        let env_name = format!("{client}_{key}").to_ascii_uppercase();
-        let required = std::env::var(&env_name).is_err();
-        let value = prompt_input_string(desc, required, *help_message)?;
-        if !value.is_empty() {
-            config[key] = value.into();
+/// Asks for the settings of a provider. Returns the chosen model and the `clients:`
+/// section to save.
+pub async fn create_client_config(client: &str) -> Result<(String, Value)> {
+    let (name, mut config) = match find_provider(client) {
+        Some(provider) if provider.kind() != OPENAI_COMPATIBLE => {
+            (client.to_string(), ask_settings(provider)?)
         }
-    }
-    let model = set_client_models_config(&mut config, client).await?;
-    let clients = json!(vec![config]);
-    Ok((model, clients))
+        _ => ask_compatible_settings(client)?,
+    };
+    let model = set_client_models_config(&mut config, &name).await?;
+    Ok((model, json!([config])))
 }
 
-pub async fn create_openai_compatible_client_config(
-    client: &str,
-) -> Result<Option<(String, Value)>> {
-    let api_base = super::OPENAI_COMPATIBLE_PROVIDERS
-        .into_iter()
-        .find(|(name, _)| client == *name)
-        .map(|(_, api_base)| api_base)
-        .unwrap_or("http(s)://{API_ADDR}/v1");
+fn ask_settings(provider: &dyn Provider) -> Result<Value> {
+    let kind = provider.kind();
+    let mut config = json!({ "type": kind });
+    for prompt in provider.setup_prompts() {
+        let env_name = format!("{kind}_{}", prompt.key).to_ascii_uppercase();
+        let required = std::env::var(&env_name).is_err();
+        let value = prompt_input_string(prompt.label, required, prompt.help)?;
+        if !value.is_empty() {
+            config[prompt.key] = value.into();
+        }
+    }
+    Ok(config)
+}
 
-    let name = if client == OpenAICompatibleClient::NAME {
-        let value = prompt_input_string("Provider Name", true, None)?;
-        value.replace(' ', "-")
+fn ask_compatible_settings(client: &str) -> Result<(String, Value)> {
+    let name = if client == OPENAI_COMPATIBLE {
+        prompt_input_string("Provider Name", true, None)?.replace(' ', "-")
     } else {
         client.to_string()
     };
-
-    let mut config = json!({
-        "type": OpenAICompatibleClient::NAME,
-        "name": &name,
-    });
-
+    let api_base = compatible_host(client).unwrap_or("http(s)://{API_ADDR}/v1");
     let api_base = if api_base.contains('{') {
         prompt_input_string("API Base", true, Some(&format!("e.g. {api_base}")))?
     } else {
         api_base.to_string()
     };
-    config["api_base"] = api_base.into();
-
+    let mut config = json!({
+        "type": OPENAI_COMPATIBLE,
+        "name": name,
+        "api_base": api_base,
+    });
     let api_key = prompt_input_string("API Key", false, None)?;
     if !api_key.is_empty() {
         config["api_key"] = api_key.into();
     }
-
-    let model = set_client_models_config(&mut config, &name).await?;
-    let clients = json!(vec![config]);
-    Ok(Some((model, clients)))
+    Ok((name, config))
 }
 
 async fn set_client_models_config(client_config: &mut Value, client: &str) -> Result<String> {
@@ -91,7 +82,7 @@ async fn set_client_models_config(client_config: &mut Value, client: &str) -> Re
     if let (Some(true), Some(api_base), api_key) = (
         client_config["type"]
             .as_str()
-            .map(|v| v == OpenAICompatibleClient::NAME),
+            .map(|v| v == OPENAI_COMPATIBLE),
         client_config["api_base"].as_str(),
         client_config["api_key"]
             .as_str()
