@@ -11,13 +11,13 @@ mod openai;
 pub mod helpers;
 pub mod openai_dialect;
 pub mod provider;
-pub mod setup;
 pub mod stream_writer;
 pub mod wire_format;
 
 use self::provider::Provider;
 
-pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE_KIND, known_host as compatible_host};
+pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE, known_host as compatible_api_base};
+pub use self::provider::SetupPrompt;
 
 #[cfg(test)]
 pub use self::google::cache_token;
@@ -39,6 +39,12 @@ static PROVIDERS: &[&dyn Provider] = &[
 pub fn find_provider(kind: &str) -> Option<&'static dyn Provider> {
     let mut providers = PROVIDERS.iter().copied();
     providers.find(|v| v.kind() == kind || v.aliases().contains(&kind))
+}
+
+/// What the first-run setup asks for a provider, by its exact `type`.
+pub fn setup_prompts(kind: &str) -> Option<&'static [SetupPrompt]> {
+    let provider = PROVIDERS.iter().find(|v| v.kind() == kind);
+    provider.map(|v| v.setup_prompts())
 }
 
 /// What the first-run setup can offer: every `type`, then every alias.
