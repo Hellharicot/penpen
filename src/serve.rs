@@ -1,8 +1,8 @@
-use crate::chat::{AppContext, Conversation, Role};
+use crate::chat::{AppContext, Conversation, Role, patch_messages};
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     Message, MessageContent, MessageContentToolCalls, MessageRole, Model, ModelType, RerankData,
-    SseEvent, SseHandler, ToolCall, ToolResult, init_client, list_all_models, patch_messages,
+    SseEvent, SseHandler, ToolCall, ToolResult, init_client, list_all_models,
 };
 use crate::function::Functions;
 use crate::rag::Rag;
