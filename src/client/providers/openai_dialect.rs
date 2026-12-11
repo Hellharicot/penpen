@@ -1,7 +1,7 @@
 //! What the OpenAI-style formats (OpenAI, Cohere, Mistral) share: messages, tool
 //! calls, usage, and how streamed tool calls are put back together.
-use super::body::nullable;
-use crate::client::stream_writer::{StreamWriter, parse_arguments};
+use crate::client::providers::helpers::nullable;
+use crate::client::providers::stream_writer::{StreamWriter, parse_arguments};
 use crate::client::{
     FunctionDeclaration, Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall,
 };
@@ -293,7 +293,7 @@ impl ToolCallDeltas {
 mod tests {
     use super::ToolCallDeltas;
     use crate::client::SseHandler;
-    use crate::client::stream_writer::StreamWriter;
+    use crate::client::providers::stream_writer::StreamWriter;
     use crate::utils::create_abort_signal;
 
     use serde_json::{Value, json};

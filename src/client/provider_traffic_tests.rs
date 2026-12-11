@@ -3,8 +3,8 @@
 //!
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
-use super::auth::cache_token;
-use super::providers::ALL_PROVIDER_MODELS;
+use super::known_models::ALL_PROVIDER_MODELS;
+use super::providers::cache_token;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,

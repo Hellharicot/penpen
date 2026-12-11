@@ -1,6 +1,5 @@
 //! Assembles the pieces of a streamed reply: reasoning, text, tool calls and usage.
-use super::thinking::ThinkingBlock;
-use super::{SseHandler, ToolCall};
+use crate::client::{SseHandler, ToolCall};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -92,4 +91,53 @@ pub fn parse_arguments(name: &str, arguments: &str) -> Result<Value> {
     arguments
         .parse()
         .with_context(|| format!("Tool call '{name}' have non-JSON arguments '{arguments}'"))
+}
+
+// ---- Reasoning ------------------------------------------------------------------
+
+const OPEN: &str = "<think>\n";
+const CLOSE: &str = "\n</think>\n\n";
+
+pub type Sink<'a> = &'a mut dyn FnMut(&str) -> Result<()>;
+
+/// Opens and closes the block as reasoning and answer text arrive in pieces.
+#[derive(Debug, Default)]
+pub struct ThinkingBlock {
+    is_open: bool,
+}
+
+impl ThinkingBlock {
+    pub fn thinking(&mut self, text: &str, out: Sink) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        if !self.is_open {
+            out(OPEN)?;
+            self.is_open = true;
+        }
+        out(text)
+    }
+
+    pub fn text(&mut self, text: &str, out: Sink) -> Result<()> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.close(out)?;
+        out(text)
+    }
+
+    pub fn close(&mut self, out: Sink) -> Result<()> {
+        if self.is_open {
+            out(CLOSE)?;
+            self.is_open = false;
+        }
+        Ok(())
+    }
+}
+
+pub fn with_thinking(thinking: Option<&str>, text: &str) -> String {
+    match thinking {
+        Some(thinking) => format!("{OPEN}{thinking}{CLOSE}{text}"),
+        None => text.to_string(),
+    }
 }

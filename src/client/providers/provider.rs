@@ -1,9 +1,10 @@
 //! What PenPen needs to know about a provider.
-use crate::client::formats::{ChatFormat, EmbeddingsFormat, RerankFormat};
-use crate::client::{Model, RequestData};
+use super::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
+use crate::client::Model;
 use crate::config::providers::ProviderEntry;
 
 use anyhow::Result;
+use indexmap::IndexMap;
 use reqwest::Client as ReqwestClient;
 use serde_json::Value;
 
@@ -48,4 +49,31 @@ pub trait Provider: Send + Sync {
         api: Api,
         body: Value,
     ) -> Result<RequestData>;
+}
+
+/// An HTTP request, ready to be sent.
+pub struct RequestData {
+    pub url: String,
+    pub headers: IndexMap<String, String>,
+    pub body: Value,
+}
+
+impl RequestData {
+    pub fn new(url: String, body: Value) -> Self {
+        let mut request = Self {
+            url,
+            headers: Default::default(),
+            body,
+        };
+        request.header("content-type", "application/json");
+        request
+    }
+
+    pub fn bearer_auth(&mut self, token: String) {
+        self.header("authorization", format!("Bearer {token}"));
+    }
+
+    pub fn header(&mut self, name: &str, value: impl Into<String>) {
+        self.headers.insert(name.to_string(), value.into());
+    }
 }

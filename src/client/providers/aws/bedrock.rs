@@ -1,8 +1,11 @@
 //! AWS Bedrock.
-use super::provider::{Api, Provider, SetupPrompt};
-use crate::client::auth::{AwsCredentials, sign_post};
-use crate::client::formats::{BedrockEmbeddings, BedrockFormat, ChatFormat, EmbeddingsFormat};
-use crate::client::{Model, RequestData};
+use super::chat::BedrockFormat;
+use super::embeddings::BedrockEmbeddings;
+use super::sigv4::{AwsCredentials, sign_post};
+use crate::client::Model;
+use crate::client::providers::provider::RequestData;
+use crate::client::providers::provider::{Api, Provider, SetupPrompt};
+use crate::client::providers::wire_format::{ChatFormat, EmbeddingsFormat};
 use crate::config::providers::ProviderEntry;
 
 use anyhow::Result;

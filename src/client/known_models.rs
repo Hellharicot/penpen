@@ -1,6 +1,6 @@
-//! Known models per provider: the bundled `models.yaml`, or the synced override.
-use super::api_key::OPENAI_COMPATIBLE;
-use super::registry::find_provider;
+//! The models PenPen knows, per provider: the bundled `models.yaml`, or its synced
+//! override.
+use super::providers::{OPENAI_COMPATIBLE_KIND as OPENAI_COMPATIBLE, find_provider};
 use crate::client::{Model, ModelType};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
@@ -14,7 +14,7 @@ use std::env;
 use std::fs::read_to_string;
 use std::sync::{LazyLock, OnceLock};
 
-const MODELS_YAML: &str = include_str!("../../../models.yaml");
+const MODELS_YAML: &str = include_str!("../../models.yaml");
 
 pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(|| {
     load_models_override()
