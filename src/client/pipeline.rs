@@ -1,5 +1,5 @@
-//! The client the rest of PenPen talks to: what it takes and returns, and the one
-//! implementation that builds, sends and reads a request.
+//! The client the rest of PenPen talks to, and the one implementation that builds,
+//! sends and reads a request.
 use super::providers::find_provider;
 use super::providers::provider::{Api, Provider};
 use super::providers::stream_writer::StreamWriter;
@@ -8,7 +8,10 @@ use super::transport::extensions::{apply_extensions, merge};
 use super::transport::framing::{json_stream, read_aws_events, sse_stream};
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
-use super::{FunctionDeclaration, Message, Model, ModelType, SseHandler, ToolCall};
+use super::{
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model, ModelType,
+    RerankData, RerankOutput, SseHandler,
+};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{ProviderSettings, Shared};
 use crate::utils::set_proxy;
@@ -16,7 +19,6 @@ use crate::utils::set_proxy;
 use anyhow::{Context, Result, anyhow, bail};
 use log::debug;
 use reqwest::{Client as ReqwestClient, RequestBuilder};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use std::time::Duration;
@@ -217,73 +219,4 @@ async fn read_stream(
         Framing::Aws => read_aws_events(response, on_event).await,
         _ => json_stream(response.bytes_stream(), |data| on_event("", data)).await,
     }
-}
-
-// ---- What a client takes and returns ---------------------------------------------
-
-#[derive(Debug, Clone)]
-pub struct ChatCompletionsData {
-    pub messages: Vec<Message>,
-    pub temperature: Option<f64>,
-    pub top_p: Option<f64>,
-    pub functions: Option<Vec<FunctionDeclaration>>,
-    pub stream: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ChatCompletionsOutput {
-    pub text: String,
-    pub tool_calls: Vec<ToolCall>,
-    pub id: Option<String>,
-    pub input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub cached_tokens: Option<u64>,
-}
-
-impl ChatCompletionsOutput {
-    pub fn new(text: &str) -> Self {
-        Self {
-            text: text.to_string(),
-            ..Default::default()
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct EmbeddingsData {
-    pub texts: Vec<String>,
-    pub query: bool,
-}
-
-impl EmbeddingsData {
-    pub fn new(texts: Vec<String>, query: bool) -> Self {
-        Self { texts, query }
-    }
-}
-
-pub type EmbeddingsOutput = Vec<Vec<f32>>;
-
-#[derive(Debug)]
-pub struct RerankData {
-    pub query: String,
-    pub documents: Vec<String>,
-    pub top_n: usize,
-}
-
-impl RerankData {
-    pub fn new(query: String, documents: Vec<String>, top_n: usize) -> Self {
-        Self {
-            query,
-            documents,
-            top_n,
-        }
-    }
-}
-
-pub type RerankOutput = Vec<RerankResult>;
-
-#[derive(Debug, Deserialize)]
-pub struct RerankResult {
-    pub index: usize,
-    pub relevance_score: f64,
 }
