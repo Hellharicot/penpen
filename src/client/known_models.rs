@@ -5,14 +5,15 @@ use crate::client::{Model, ModelType};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
 use crate::config::{ensure_parent_exists, paths};
-use crate::utils::{AbortSignal, abortable_run_with_spinner, fetch};
+use crate::utils::fetch;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 
 use std::env;
 use std::fs::read_to_string;
-use std::sync::{LazyLock, OnceLock};
+use std::path::PathBuf;
+use std::sync::LazyLock;
 
 const MODELS_YAML: &str = include_str!("../../models.yaml");
 
@@ -21,9 +22,6 @@ pub static ALL_PROVIDER_MODELS: LazyLock<Vec<ProviderModels>> = LazyLock::new(||
         .ok()
         .unwrap_or_else(|| serde_yaml_ng::from_str(MODELS_YAML).unwrap())
 });
-
-static CLIENT_NAMES: OnceLock<Vec<String>> = OnceLock::new();
-static MODELS: OnceLock<Vec<Model>> = OnceLock::new();
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderModels {
@@ -37,11 +35,11 @@ pub struct ModelsOverride {
     pub list: Vec<ProviderModels>,
 }
 
-pub async fn sync_models(url: &str, abort_signal: AbortSignal) -> Result<()> {
-    let content = abortable_run_with_spinner(fetch(url), "Fetching models.yaml", abort_signal)
+/// Replaces the bundled model list by the one at `url`. Returns the file written.
+pub async fn sync_models(url: &str) -> Result<PathBuf> {
+    let content = fetch(url)
         .await
         .with_context(|| format!("Failed to fetch '{url}'"))?;
-    println!("✓ Fetched '{url}'");
     let list = serde_yaml_ng::from_str::<Vec<ProviderModels>>(&content)
         .with_context(|| "Failed to parse models.yaml")?;
     reject_patches(&list)?;
@@ -56,8 +54,7 @@ pub async fn sync_models(url: &str, abort_signal: AbortSignal) -> Result<()> {
     ensure_parent_exists(&model_override_path)?;
     std::fs::write(&model_override_path, models_override_data)
         .with_context(|| format!("Failed to write to '{}'", model_override_path.display()))?;
-    println!("✓ Updated '{}'", model_override_path.display());
-    Ok(())
+    Ok(model_override_path)
 }
 
 pub fn load_models_override() -> Result<Vec<ProviderModels>> {
@@ -93,18 +90,12 @@ pub fn known_chat_models(provider: &str) -> Option<Vec<String>> {
     Some(chat_models.map(|v| v.name.clone()).collect())
 }
 
-/// The names of the configured clients. Computed once per process.
-pub fn list_client_names(config: &ProviderSettings) -> &'static [String] {
-    CLIENT_NAMES.get_or_init(|| known_clients(config).map(|v| v.name().into()).collect())
+/// The models of the configured clients.
+pub fn list_all_models(config: &ProviderSettings) -> Vec<Model> {
+    known_clients(config).flat_map(client_models).collect()
 }
 
-/// The models of the configured clients. Computed once per process.
-pub fn list_all_models(config: &ProviderSettings) -> Vec<&'static Model> {
-    let models = MODELS.get_or_init(|| known_clients(config).flat_map(client_models).collect());
-    models.iter().collect()
-}
-
-pub fn list_models(config: &ProviderSettings, model_type: ModelType) -> Vec<&'static Model> {
+pub fn list_models(config: &ProviderSettings, model_type: ModelType) -> Vec<Model> {
     let mut models = list_all_models(config);
     models.retain(|v| v.model_type() == model_type);
     models
@@ -125,6 +116,41 @@ fn client_models(entry: &ProviderEntry) -> Vec<Model> {
             || (entry.kind == OPENAI_COMPATIBLE && entry.name().starts_with(&v.provider))
     });
     known.map_or_else(Vec::new, |v| Model::from_config(entry.name(), &v.models))
+}
+
+impl Model {
+    /// The model with this id, `client:name`, or the first of its type for `client`.
+    /// A configured client accepts unknown names for the types that allow it.
+    pub fn retrieve_model(
+        config: &ProviderSettings,
+        model_id: &str,
+        model_type: ModelType,
+    ) -> Result<Self> {
+        let models = list_all_models(config);
+        let (client_name, model_name) = model_id.split_once(':').unwrap_or((model_id, ""));
+
+        if model_name.is_empty() {
+            let first = models
+                .into_iter()
+                .find(|v| v.client_name() == client_name && v.model_type() == model_type);
+            return first.ok_or_else(|| anyhow!("Unknown {model_type} model '{model_id}'"));
+        }
+
+        if let Some(model) = models.into_iter().find(|v| v.id() == model_id) {
+            if model.model_type() != model_type {
+                bail!("Model '{model_id}' is not a {model_type} model")
+            }
+            return Ok(model);
+        }
+
+        let is_known_client = known_clients(config).any(|v| v.name() == client_name);
+        if !is_known_client || !model_type.can_create_from_name() {
+            bail!("Unknown {model_type} model '{model_id}'")
+        }
+        let mut model = Self::new(client_name, model_name);
+        model.data_mut().model_type = model_type.to_string();
+        Ok(model)
+    }
 }
 
 #[cfg(test)]
