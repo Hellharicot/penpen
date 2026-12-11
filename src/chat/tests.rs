@@ -1056,6 +1056,130 @@ mod e2e_tests_etape9 {
     }
 }
 
+/// BACKLOG étape 5 — le chemin CHAT (`Input::prepare_completion_data`)
+/// injecte bien `Current date:` dans les messages envoyés.
+#[test]
+fn chat_path_injects_current_date_in_completion_payload() {
+    use crate::client::Model;
+
+    let mut config = Conversation::default();
+    config.session = None;
+    config.model = Model::new("openai", "gpt-4o");
+    let global = AppContext::new(config);
+    let input = Input::from_str(&global, "bonjour", None);
+    let model = Model::new("openai", "gpt-4o");
+    let data = input.prepare_completion_data(&model, false).unwrap();
+    let system = data
+        .messages
+        .iter()
+        .find(|m| m.role.is_system())
+        .expect("un message system doit être présent");
+    let text = system.content.to_text();
+    assert!(
+        text.lines().any(|l| l.starts_with("Current date: ")),
+        "le system prompt doit contenir une ligne `Current date:`, eu: {text}"
+    );
+}
+
+/// BACKLOG étape 7 — session longue CHAT : après N tours avec rechargement
+/// d'une session persistée, aucun duplicata de la ligne `Current date:`.
+#[test]
+fn long_chat_session_has_no_duplicate_date_line_across_turns() {
+    use crate::chat::session::Session;
+    use crate::client::{Message, Model};
+    use std::env;
+    use std::fs;
+
+    let dir = env::temp_dir().join(format!(
+        "penpen-date-session-test-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let session_path = dir.join("long.yaml");
+    let _ = fs::remove_file(&session_path);
+
+    let mut config = Conversation::default();
+    config.chat_model = "openai:gpt-4o".to_string();
+    config.model = Model::new("openai", "gpt-4o");
+    // Enregistre le modèle dans les providers pour que Session::load le retrouve.
+    {
+        use crate::config::providers::{ModelData, ProviderEntry};
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    }
+
+    let global = AppContext::new(config);
+    let model = Model::new("openai", "gpt-4o");
+    let date_count = |messages: &[Message]| -> usize {
+        messages
+            .iter()
+            .flat_map(|m| m.content.to_text().lines().map(|l| l.to_string()).collect::<Vec<_>>())
+            .filter(|l| l.starts_with("Current date:"))
+            .count()
+    };
+
+    const TURNS: usize = 5;
+    for turn in 0..TURNS {
+        // Recharge la session persistée à chaque tour (simule un rechargement).
+        let mut conversation = global.conversation.write();
+        if session_path.exists() {
+            let loaded = Session::load(&conversation, "long", &session_path).unwrap();
+            conversation.session = Some(loaded);
+        } else {
+            conversation.session = Some(Session::new(&conversation, "long"));
+        }
+        drop(conversation);
+
+        let input = Input::from_str(&global, &format!("question {turn}"), None);
+        let data = input.prepare_completion_data(&model, false).unwrap();
+        assert_eq!(
+            date_count(&data.messages),
+            1,
+            "tour {turn}: exactement une ligne Current date: attendue"
+        );
+        assert!(
+            data.messages[0].role.is_system(),
+            "tour {turn}: le premier message doit rester system"
+        );
+
+        // Persiste la session comme le ferait after_chat_completion.
+        let mut conversation = global.conversation.write();
+        let session = conversation.session.as_mut().unwrap();
+        session.add_message(&input, &format!("réponse {turn}")).unwrap();
+        session.save("long", &session_path, false).unwrap();
+    }
+
+    // Vérifie le contenu persisté : aucune ligne en double dans le fichier.
+    let persisted = fs::read_to_string(&session_path).unwrap();
+    assert_eq!(
+        persisted.matches("Current date:").count(),
+        0,
+        "la session persistée ne doit pas contenir de ligne Current date: (elle est volatile)"
+    );
+
+    // Recharge final et re-vérifie.
+    let conversation = global.conversation.read();
+    let loaded = Session::load(&conversation, "long", &session_path).unwrap();
+    drop(conversation);
+    let global2 = AppContext::new({
+        let mut c = Conversation::default();
+        c.chat_model = "openai:gpt-4o".to_string();
+        c.model = Model::new("openai", "gpt-4o");
+        c.session = Some(loaded);
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            c.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+        }
+        c
+    });
+    let input = Input::from_str(&global2, "question finale", None);
+    let data = input.prepare_completion_data(&model, false).unwrap();
+    assert_eq!(date_count(&data.messages), 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// A server request mutates its copy; the process-wide settings must not change.
 #[test]
 fn fork_isolates_settings_and_conversation() {

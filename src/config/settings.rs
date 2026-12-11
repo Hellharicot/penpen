@@ -22,6 +22,7 @@ pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
+pub const DEFAULT_SYSTEM_PROMPT_DATE: bool = true;
 
 /// Model choice and sampling a conversation starts from.
 #[derive(Debug, Clone, Default)]
@@ -198,6 +199,8 @@ impl Default for HarnessSettings {
 pub struct RunFlags {
     pub dry_run: bool,
     pub stream: bool,
+    /// Injects the current date into the system prompt of every request.
+    pub system_prompt_date: bool,
 }
 
 impl Default for RunFlags {
@@ -205,6 +208,7 @@ impl Default for RunFlags {
         Self {
             dry_run: false,
             stream: true,
+            system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
         }
     }
 }

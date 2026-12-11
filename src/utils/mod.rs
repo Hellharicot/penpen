@@ -75,6 +75,12 @@ pub fn now_timestamp() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
+/// Ligne de date courante pour le system prompt, ex.
+/// `Current date: 2027-03-14T15:04:05+01:00` (ISO 8601 avec offset local).
+pub fn current_date_line() -> String {
+    format!("Current date: {}", jiff::Zoned::now())
+}
+
 pub fn get_env_name(key: &str) -> String {
     format!("{}_{key}", env!("CARGO_CRATE_NAME"),).to_ascii_uppercase()
 }
@@ -403,8 +409,8 @@ pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
 #[cfg(test)]
 mod tests {
     use super::{
-        PathBuf, extract_think_tag, newline_prefix_for_col, parse_color, reasoning_level,
-        safe_join_path, thinking_text, tool_call_text,
+        PathBuf, current_date_line, extract_think_tag, newline_prefix_for_col, parse_color,
+        reasoning_level, safe_join_path, thinking_text, tool_call_text,
     };
 
     #[test]
@@ -544,5 +550,20 @@ mod tests {
             Some(anstyle::Color::Rgb(anstyle::RgbColor(1, 2, 3)))
         );
         assert_eq!(parse_color("not-a-color"), None);
+    }
+
+    #[test]
+    fn test_current_date_line() {
+        let line = current_date_line();
+        let stamp = line
+            .strip_prefix("Current date: ")
+            .expect("préfixe `Current date: ` attendu");
+        // La partie après le préfixe doit être un timestamp ISO 8601 valide.
+        let parsed = stamp
+            .parse::<jiff::Timestamp>()
+            .expect("timestamp ISO 8601 parseable via jiff");
+        // L'offset local doit être présent (format Zoned, ex. `+01:00`).
+        assert!(stamp.contains('+') || stamp.contains('-') || stamp.ends_with('Z'));
+        let _ = parsed;
     }
 }
