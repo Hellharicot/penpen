@@ -375,7 +375,7 @@ pub struct Usage {
 
 // ---- Stream --------------------------------------------------------------------
 
-/// The type comes from the AWS frame, see `wire.rs`.
+/// The type comes from the AWS frame, see `wire_format.rs`.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Event {

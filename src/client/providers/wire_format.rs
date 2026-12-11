@@ -5,12 +5,9 @@
 //! (serializing the request, reading the reply, decoding each stream event and the
 //! user's `params`) is done here, once, for every format.
 //!
-//! Adding a provider:
-//! 1. Describe it with an entry in `providers/api_key.rs` (URL, auth, paths).
-//! 2. If it speaks a new protocol, add a file in its folder with a [`WireFormat`]:
-//!    the vendor's structs, `build_request`, `read_response` and `on_event`.
-//!    Its `Params` are the settings users can give it in `config.yaml`.
-//! 3. Add a test in `provider_traffic_tests.rs` and run it with `UPDATE_SNAPSHOTS=1`.
+//! A new chat format implements [`WireFormat`]: the provider's structs,
+//! `build_request`, `read_response` and `on_event`. Its `Params` are the settings
+//! users can give it in `config.yaml`, named as in the provider's API.
 use super::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
