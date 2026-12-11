@@ -4,7 +4,7 @@ mod chat;
 
 pub use self::chat::MistralFormat;
 
-use crate::client::providers::openai::OpenAiEmbeddings;
+use crate::client::providers::openai_dialect::OpenAiEmbeddings;
 use crate::client::providers::provider::ApiKeyProvider;
 
 pub const MISTRAL: ApiKeyProvider = ApiKeyProvider {

@@ -19,6 +19,7 @@ mod openai;
 pub mod helpers;
 pub mod openai_dialect;
 pub mod provider;
+pub mod rerank;
 pub mod stream_writer;
 pub mod wire_format;
 
