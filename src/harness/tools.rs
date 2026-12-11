@@ -7,6 +7,7 @@ use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
+use crate::harness::dev_state::dev_state;
 use crate::harness::oracle::{
     OracleCommandClass, classify_oracle_command, eval_oracle_tool, is_oracle_tool,
 };
@@ -72,7 +73,7 @@ impl NativeTools for HarnessTools {
 }
 
 fn current_pilot(context: &AppContext) -> Option<String> {
-    context.conversation.read().dev.pilot.clone()
+    dev_state(&context.conversation.read()).pilot.clone()
 }
 
 fn preview(value: &Value, max_chars: usize) -> String {
@@ -227,6 +228,7 @@ mod tests {
     use super::HarnessTools;
     use crate::chat::{AppContext, eval_tool_calls};
     use crate::client::ToolCall;
+    use crate::harness::dev_state::dev_state_mut;
 
     use serde_json::{Value, json};
 
@@ -244,7 +246,7 @@ mod tests {
     async fn harness_tool_outside_role_cap_is_refused() {
         let config = test_config();
         // Pilote %dev% : son cap = [run_oracle, report_task] ; ask_explorer est hors cap.
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("ask_explorer", json!({"question": "x"}))],
@@ -270,7 +272,7 @@ mod tests {
         // (b) eval_tool_calls refuse fail-closed avec erreur explicite.
         use crate::harness::delegate::build_subagent_functions;
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
 
         // (a) la déclaration envoyée au LLM ne contient pas ask_explorer.
         let requested: Vec<&str> = crate::harness::assets::harness_role_tool_cap("dev").to_vec();
@@ -301,7 +303,7 @@ mod tests {
         // C26/C78 : sans réponse utilisateur explicite (test sans TTY -> prompt
         // indisponible), la commande write via run_write est refusée (fail-closed).
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_write", json!({"command": "echo x | tee /tmp/penpen-c68-teeT > /dev/null     && echo done &"}))],
@@ -321,7 +323,7 @@ mod tests {
     async fn run_oracle_oracle_command_executes_freely() {
         // C78 : run_oracle accepte une commande oracle (cargo) sans autorisation.
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_oracle", json!({"command": "cargo --version"}))],
@@ -343,7 +345,7 @@ mod tests {
     async fn run_read_read_only_command_executes_freely() {
         // C78 : run_read accepte une commande read-only sans autorisation.
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_read", json!({"command": "echo hello-readonly"}))],
@@ -365,7 +367,7 @@ mod tests {
     async fn run_read_rejects_write_command_c78() {
         // C78 : run_read sur une commande write -> erreur explicite.
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call(
@@ -385,7 +387,7 @@ mod tests {
     async fn run_oracle_rejects_read_command_c78() {
         // C78 : run_oracle sur `ls` (read-only) -> erreur explicite.
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("run_oracle", json!({"command": "ls"}))],
@@ -404,7 +406,7 @@ mod tests {
         // C15 : get_git_diff n'est plus dans le cap auditor ; on teste via %dev%
         // (seul rôle à qui l'outil peut encore être demandé hors cap refusé) —
         // en l'occurrence on retire le pilote pour tester la validation du chemin.
-        config.conversation.write().dev.pilot = None;
+        dev_state_mut(&mut config.conversation.write()).pilot = None;
         let results = eval_tool_calls(
             &config,
             vec![call("get_git_diff", json!({"file": "../x"}))],
@@ -470,7 +472,7 @@ mod tests {
         // request_info ne bloque pas, la question est en file et le tool
         // result indique le routage.
         let config = test_config();
-        config.conversation.write().dev.pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         crate::harness::routing::set_caller_pilot(Some("%lead%".to_string()));
         let before = crate::harness::routing::pending_count();
         let results = eval_tool_calls(

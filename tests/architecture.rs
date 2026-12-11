@@ -365,3 +365,19 @@ fn providers_do_not_use_transport() {
         assert!(!code.contains("transport::"), "{file:?} uses transport");
     }
 }
+
+/// `chat` offers DEV mode a socket (`chat::DevMode`) and an agent namespace
+/// (`%role%`); what runs DEV mode is not its business.
+#[test]
+fn chat_does_not_name_the_harness() {
+    let mut files = Vec::new();
+    rust_files(&src_dir().join("chat"), &mut files);
+    for file in files.into_iter().filter(|v| !v.ends_with("tests.rs")) {
+        let code = production_code(&fs::read_to_string(&file).unwrap());
+        for line in code.lines() {
+            let code = line.split("//").next().unwrap();
+            assert!(!code.contains("harness"), "{file:?}: {line}");
+            assert!(!code.contains("Harness"), "{file:?}: {line}");
+        }
+    }
+}

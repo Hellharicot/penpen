@@ -1,5 +1,5 @@
 use crate::chat::session::Session;
-use crate::chat::{Agent, AgentVariables, HarnessUsage, LastMessage, Role, StateFlags};
+use crate::chat::{Agent, AgentVariables, DevMode, LastMessage, Role, StateFlags};
 use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
@@ -8,27 +8,7 @@ use crate::rag::Rag;
 
 use anyhow::Result;
 
-use std::collections::HashMap;
 use std::sync::Arc;
-
-/// State of the DEV harness: only meaningful in `WorkingMode::Dev`, never persisted.
-#[derive(Debug, Clone, Default)]
-pub struct DevState {
-    /// Active pilot of the current phase (e.g. `%specifier%`), exposed to the prompt.
-    pub pilot: Option<String>,
-    /// Model of the active pilot, from its `agents/%role%/config.yaml` override.
-    pub pilot_model: Option<String>,
-    pub pilot_temperature: Option<f64>,
-    pub pilot_top_p: Option<f64>,
-    /// Tokens and cost across all pilots, reset when entering `:dev`.
-    pub usage: HarnessUsage,
-    /// Persistent session of the current phase's pilot. `save_session` is forced to
-    /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
-    pub pilot_session: Option<Session>,
-    /// Persistent sub-agent sessions of the current phase, by role. Stored under
-    /// `pilot_sessions/<phase>/<role>.yaml`, like `pilot_session` never in `sessions/`.
-    pub subagent_sessions: HashMap<String, Session>,
-}
 
 /// The live chat: selected model, role, session, agent and RAG.
 #[derive(Debug)]
@@ -51,7 +31,8 @@ pub struct Conversation {
     pub session: Option<Session>,
     pub rag: Option<Arc<Rag>>,
     pub agent: Option<Agent>,
-    pub dev: DevState,
+    /// Plugged in by whatever runs DEV mode, for as long as it needs to.
+    pub dev: Option<Box<dyn DevMode>>,
     pub(in crate::chat) default_session: Option<String>,
     /// Lazily resolved base model for the current mode when no role, session or
     /// agent overrides `model`.
@@ -104,7 +85,7 @@ impl Clone for Conversation {
             session: self.session.clone(),
             rag: self.rag.clone(),
             agent: self.agent.clone(),
-            dev: self.dev.clone(),
+            dev: self.dev.as_ref().map(|v| v.clone_box()),
             default_session: self.default_session.clone(),
             base_model_cache: Default::default(),
         }

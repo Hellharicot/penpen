@@ -21,6 +21,7 @@ use crate::client::{
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
+use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, wait_abort_signal};
@@ -190,7 +191,7 @@ pub fn run_subagent_session_with_abort<'a>(
         // 1. Résolution de la session du rôle : RAM d'abord, puis disque.
         let mut session = {
             let cfg = config.conversation.read();
-            cfg.dev.subagent_sessions.get(role).cloned()
+            dev_state(&cfg).subagent_sessions.get(role).cloned()
         };
         if session.is_none() {
             session = harness_dir
@@ -239,17 +240,14 @@ pub fn run_subagent_session_with_abort<'a>(
             }
             Err(e) => Err(e),
         };
-        config
-            .conversation
-            .write()
-            .dev
+        dev_state_mut(&mut config.conversation.write())
             .subagent_sessions
             .insert(role.to_string(), session);
         // 3. En sortie (succès ET erreur/abort) : on persiste la session pour
         // ne pas perdre l'historique.
         if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
             let cfg = config.conversation.read();
-            if let Some(session) = cfg.dev.subagent_sessions.get(role) {
+            if let Some(session) = dev_state(&cfg).subagent_sessions.get(role) {
                 let _ =
                     crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
             }
@@ -271,8 +269,8 @@ pub fn build_subagent_completion_data(
         // P6 : température/top_p de la surcharge agent du pilote actif.
         (
             cfg.settings.run.read().stream,
-            cfg.dev.pilot_temperature,
-            cfg.dev.pilot_top_p,
+            dev_state(&cfg).pilot_temperature,
+            dev_state(&cfg).pilot_top_p,
         )
     };
     ChatCompletionsData {
@@ -426,10 +424,10 @@ async fn subagent_chat_completions(
 /// sont refusés.
 #[allow(dead_code)]
 pub(crate) fn with_subagent_pilot<R>(config: &AppContext, role: &str, f: impl FnOnce() -> R) -> R {
-    let saved_pilot = config.conversation.read().dev.pilot.clone();
+    let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
     crate::harness::set_dev_pilot(config, &format!("%{role}%"));
     let res = f();
-    config.conversation.write().dev.pilot = saved_pilot;
+    dev_state_mut(&mut config.conversation.write()).pilot = saved_pilot;
     res
 }
 
@@ -442,7 +440,7 @@ struct SubagentPilotGuard {
 
 impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
-        let saved_pilot = config.conversation.read().dev.pilot.clone();
+        let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
         // Le pilote appelant (saved_pilot) est exposé globalement pour que
         // request_info/escalate_user d'un sous-agent routent vers lui.
@@ -456,7 +454,7 @@ impl SubagentPilotGuard {
 
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
-        self.config.conversation.write().dev.pilot = self.saved_pilot.clone();
+        dev_state_mut(&mut self.config.conversation.write()).pilot = self.saved_pilot.clone();
         crate::harness::routing::set_caller_pilot(None);
     }
 }
@@ -478,8 +476,7 @@ pub(crate) async fn run_subagent_session_inner(
     crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
     let model = {
         let cfg = config.conversation.read();
-        let model_id = cfg
-            .dev
+        let model_id = dev_state(&cfg)
             .pilot_model
             .clone()
             .unwrap_or_else(|| cfg.dev_model_id().to_string());
@@ -729,10 +726,9 @@ pub async fn eval_delegate_tool(
     // cached) alimente `harness_usage` ; on ne se repose plus sur
     // `record_subagent_usage` (double comptage en mode DEV, et la
     // sous-session étant stateless/RAM, `session` est None en DEV).
-    config
-        .conversation
-        .write()
-        .record_harness_usage_full(in_tok, cached_tok, out_tok, cost);
+    dev_state_mut(&mut config.conversation.write())
+        .usage
+        .add(in_tok, cached_tok, out_tok, cost);
     // Étape 8 : la sous-session est persistante (par phase et par rôle),
     // plus « stateless ».
     let phase = crate::harness::project_harness_dir()
@@ -782,6 +778,7 @@ mod tests {
         with_subagent_pilot,
     };
     use crate::client::FunctionDeclaration;
+    use crate::harness::dev_state::{dev_state, dev_state_mut};
     use anyhow::Context;
 
     fn decl(name: &str) -> FunctionDeclaration {
@@ -1146,27 +1143,27 @@ mod tests {
         // il est restauré — même si la closure retourne Err.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
-        config.conversation.write().dev.pilot = Some("%planner%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".to_string());
 
         let inside = with_subagent_pilot(&config, "backlogger", || {
-            config.conversation.read().dev.pilot.clone()
+            dev_state(&config.conversation.read()).pilot.clone()
         });
         assert_eq!(inside.as_deref(), Some("%backlogger%"));
         assert_eq!(
-            config.conversation.read().dev.pilot.as_deref(),
+            dev_state(&config.conversation.read()).pilot.as_deref(),
             Some("%planner%")
         );
 
         let res: Result<()> = with_subagent_pilot(&config, "backlogger", || {
             assert_eq!(
-                config.conversation.read().dev.pilot.as_deref(),
+                dev_state(&config.conversation.read()).pilot.as_deref(),
                 Some("%backlogger%")
             );
             Err(anyhow::anyhow!("boom"))
         });
         assert!(res.is_err());
         assert_eq!(
-            config.conversation.read().dev.pilot.as_deref(),
+            dev_state(&config.conversation.read()).pilot.as_deref(),
             Some("%planner%")
         );
     }
@@ -1430,16 +1427,14 @@ mod tests {
         // sans double comptage.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
-        config
-            .conversation
-            .write()
-            .record_harness_usage_full(10, 2, 5, 0.001);
-        config
-            .conversation
-            .write()
-            .record_harness_usage_full(20, 0, 7, 0.002);
+        dev_state_mut(&mut config.conversation.write())
+            .usage
+            .add(10, 2, 5, 0.001);
+        dev_state_mut(&mut config.conversation.write())
+            .usage
+            .add(20, 0, 7, 0.002);
         let cfg = config.conversation.read();
-        let u = &cfg.dev.usage;
+        let u = &dev_state(&cfg).usage;
         assert_eq!(
             (u.input_tokens, u.cached_tokens, u.output_tokens),
             (30, 2, 12)

@@ -147,8 +147,8 @@ pub async fn call_chat_completions_streaming(
 #[cfg(test)]
 mod tests {
     use super::{call_chat_completions, call_chat_completions_streaming};
-    use crate::chat::AppContext;
     use crate::chat::Input;
+    use crate::chat::{AppContext, FakeDevMode};
     use crate::client::{
         ChatCompletionsData, ChatCompletionsOutput, Client, Model, SseHandler, ToolCall,
     };
@@ -247,10 +247,11 @@ mod tests {
         };
         let (config, client, input) = fixture(Some(reply));
         config.conversation.write().working_mode = WorkingMode::Dev;
+        config.conversation.write().dev = Some(Box::new(FakeDevMode::default()));
         call_chat_completions(&input, false, false, &client, create_abort_signal())
             .await
             .unwrap();
-        let usage = config.conversation.read().dev.usage.clone();
+        let usage = config.conversation.read().dev.as_ref().unwrap().usage();
         assert_eq!((usage.input_tokens, usage.output_tokens), (10, 5));
     }
 
@@ -281,13 +282,14 @@ mod tests {
         };
         let (config, client, input) = fixture(Some(reply));
         config.conversation.write().working_mode = WorkingMode::Dev;
+        config.conversation.write().dev = Some(Box::new(FakeDevMode::default()));
         let (text, tool_results) =
             call_chat_completions_streaming(&input, &client, create_abort_signal())
                 .await
                 .unwrap();
         assert_eq!(text, "streamed");
         assert_eq!(tool_results.len(), 1);
-        let usage = config.conversation.read().dev.usage.clone();
+        let usage = config.conversation.read().dev.as_ref().unwrap().usage();
         assert_eq!((usage.input_tokens, usage.output_tokens), (7, 3));
     }
 
