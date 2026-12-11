@@ -1,5 +1,6 @@
 use crate::chat::agent::{Agent, AgentVariables};
 use crate::chat::input::{Input, resolve_data_url};
+use crate::chat::message_display::render_input;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
 use crate::client::{Message, MessageContent, MessageRole, Model, ModelType};
@@ -311,10 +312,11 @@ impl Session {
             for message in &self.messages {
                 match message.role {
                     MessageRole::System => {
-                        lines.push(
-                            render
-                                .render(&message.content.render_input(resolve_url_fn, agent_info)),
-                        );
+                        lines.push(render.render(&render_input(
+                            &message.content,
+                            resolve_url_fn,
+                            agent_info,
+                        )));
                     }
                     MessageRole::Assistant => {
                         if let MessageContent::Text(text) = &message.content {
@@ -325,11 +327,11 @@ impl Session {
                     MessageRole::User => {
                         lines.push(format!(
                             ">> {}",
-                            message.content.render_input(resolve_url_fn, agent_info)
+                            render_input(&message.content, resolve_url_fn, agent_info)
                         ));
                     }
                     MessageRole::Tool => {
-                        lines.push(message.content.render_input(resolve_url_fn, agent_info));
+                        lines.push(render_input(&message.content, resolve_url_fn, agent_info));
                     }
                 }
             }

@@ -2,6 +2,7 @@ mod agent;
 mod context;
 mod conversation;
 mod input;
+mod message_display;
 mod role;
 pub(crate) mod session;
 mod state_flags;
