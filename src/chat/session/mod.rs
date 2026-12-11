@@ -1,0 +1,125 @@
+//! A conversation kept across messages: its messages, role, usage, and how it is saved.
+//! Each file adds one concern to `Session`.
+
+mod autoname;
+mod compress;
+mod display;
+mod messages;
+mod role;
+mod storage;
+mod usage;
+
+use self::autoname::{AutoName, RE_AUTONAME_PREFIX};
+use crate::chat::Conversation;
+use crate::chat::agent::AgentVariables;
+use crate::chat::role::RoleLike;
+use crate::client::{Message, Model};
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct Session {
+    #[serde(rename(serialize = "model", deserialize = "model"))]
+    model_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    use_tools: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    save_session: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_threshold: Option<usize>,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role_name: Option<String>,
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    agent_variables: AgentVariables,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    agent_instructions: String,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    compressed_messages: Vec<Message>,
+    messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    data_urls: HashMap<String, String>,
+    #[serde(default)]
+    total_input_tokens: u64,
+    #[serde(default)]
+    total_cached_tokens: u64,
+    #[serde(default)]
+    total_output_tokens: u64,
+    #[serde(default)]
+    subagent_input_tokens: u64,
+    #[serde(default)]
+    subagent_cached_tokens: u64,
+    #[serde(default)]
+    subagent_output_tokens: u64,
+    #[serde(default)]
+    subagent_cost_usd: f64,
+
+    #[serde(skip)]
+    model: Model,
+    #[serde(skip)]
+    role_prompt: String,
+    #[serde(skip)]
+    name: String,
+    #[serde(skip)]
+    path: Option<String>,
+    #[serde(skip)]
+    dirty: bool,
+    #[serde(skip)]
+    save_session_this_time: bool,
+    #[serde(skip)]
+    compressing: bool,
+    #[serde(skip)]
+    autoname: Option<AutoName>,
+    #[serde(skip)]
+    tokens: usize,
+}
+
+impl Session {
+    pub fn new(config: &Conversation, name: &str) -> Self {
+        let role = config.extract_role();
+        let mut session = Self {
+            name: name.to_string(),
+            save_session: config.settings.sessions.read().save_session,
+            ..Default::default()
+        };
+        session.set_role(role);
+        session.dirty = false;
+        session
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty() && self.compressed_messages.is_empty()
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn role_name(&self) -> Option<&str> {
+        self.role_name.as_deref()
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn save_session(&self) -> Option<bool> {
+        self.save_session
+    }
+
+    pub fn tokens(&self) -> usize {
+        self.tokens
+    }
+
+    pub fn update_tokens(&mut self) {
+        self.tokens = self.model().total_tokens(&self.messages);
+    }
+}
