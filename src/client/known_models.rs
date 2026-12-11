@@ -1,6 +1,6 @@
 //! The models PenPen knows, per provider: the bundled `models.yaml`, or its synced
 //! override.
-use super::providers::{OPENAI_COMPATIBLE_KIND as OPENAI_COMPATIBLE, find_provider};
+use super::providers::{OPENAI_COMPATIBLE, find_provider};
 use crate::client::{Model, ModelType};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
@@ -82,6 +82,15 @@ fn reject_patches(list: &[ProviderModels]) -> Result<()> {
         bail!("These models use `patch`, which this version no longer supports")
     }
     Ok(())
+}
+
+/// The names of a provider's chat models, when PenPen knows them.
+pub fn known_chat_models(provider: &str) -> Option<Vec<String>> {
+    let known = ALL_PROVIDER_MODELS
+        .iter()
+        .find(|v| v.provider == provider)?;
+    let chat_models = known.models.iter().filter(|v| v.model_type == "chat");
+    Some(chat_models.map(|v| v.name.clone()).collect())
 }
 
 /// The names of the configured clients. Computed once per process.
