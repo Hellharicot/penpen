@@ -1,3 +1,8 @@
+//! Talking to LLM providers: chat, embeddings and rerank, whoever the provider is.
+//!
+//! The rest of PenPen sees what is exported here. `providers/` holds what each
+//! provider needs, `transport/` how requests and replies travel.
+
 mod known_models;
 mod message;
 mod model;
@@ -9,18 +14,23 @@ mod stream_handler;
 mod tool;
 mod transport;
 
-pub use self::known_models::{list_all_models, list_client_names, list_models, sync_models};
+// What the rest of PenPen uses.
+pub use self::known_models::{list_all_models, list_models, sync_models};
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
-    extract_system_message, patch_messages,
+    patch_messages,
 };
 pub use self::model::{Model, ModelType};
 pub use self::pipeline::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, RerankData,
-    RerankOutput,
+    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, EmbeddingsOutput,
+    RerankData, init_client,
 };
-pub use self::pipeline::{Client, init_client};
 pub use self::providers::list_client_types;
 pub use self::providers::setup::create_client_config;
 pub use self::stream_handler::{SseEvent, SseHandler};
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
+
+// Only for the modules inside `client`.
+use self::known_models::list_client_names;
+use self::message::extract_system_message;
+use self::pipeline::RerankOutput;
