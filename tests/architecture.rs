@@ -264,8 +264,7 @@ fn shared_provider_files_do_not_use_a_provider() {
     for entry in fs::read_dir(providers_dir()).unwrap() {
         let file = entry.unwrap().path();
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
-        // TODO(next commit): `api_key.rs` still holds the providers' entries.
-        if file.is_dir() || name == "mod.rs" || name == "api_key.rs" {
+        if file.is_dir() || name == "mod.rs" {
             continue;
         }
         let code = production_code(&fs::read_to_string(&file).unwrap());
