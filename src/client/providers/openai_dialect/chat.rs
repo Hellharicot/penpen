@@ -1,9 +1,9 @@
 //! OpenAI's chat completions API, also spoken by many other servers.
-use crate::client::providers::helpers::nullable;
-use crate::client::providers::openai_dialect::{
+use super::shared::{
     DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestMessage, Stop, StreamOptions, Tool,
     ToolCallDeltas, Usage, build_messages, read_tool_calls, text, tools,
 };
+use crate::client::providers::helpers::nullable;
 use crate::client::providers::stream_writer::StreamWriter;
 use crate::client::providers::stream_writer::with_thinking;
 use crate::client::providers::wire_format::WireFormat;

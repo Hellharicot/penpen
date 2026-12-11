@@ -6,8 +6,8 @@ mod embeddings;
 pub use self::chat::CohereFormat;
 pub use self::embeddings::CohereEmbeddings;
 
-use crate::client::providers::openai::CommonRerank;
 use crate::client::providers::provider::ApiKeyProvider;
+use crate::client::providers::rerank::CommonRerank;
 
 pub const COHERE: ApiKeyProvider = ApiKeyProvider {
     default_api_base: Some("https://api.cohere.ai/v2"),

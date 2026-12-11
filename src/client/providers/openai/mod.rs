@@ -1,13 +1,11 @@
-//! OpenAI, Azure OpenAI and the servers compatible with OpenAI's API.
+//! OpenAI, Azure OpenAI and the servers compatible with OpenAI's API. Their format
+//! is in `openai_dialect`, as other providers speak it too.
 
-mod chat;
 mod compatible;
-mod embeddings;
 
-pub use self::chat::OpenAiFormat;
 pub use self::compatible::{KIND as COMPATIBLE_KIND, OPENAI_COMPATIBLE, known_host};
-pub use self::embeddings::{CommonRerank, OpenAiEmbeddings};
 
+use crate::client::providers::openai_dialect::{OpenAiEmbeddings, OpenAiFormat};
 use crate::client::providers::provider::{API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt};
 
 pub const OPENAI: ApiKeyProvider = ApiKeyProvider {
