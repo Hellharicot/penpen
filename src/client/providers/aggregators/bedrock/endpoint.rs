@@ -1,4 +1,4 @@
-//! AWS Bedrock.
+//! Where Bedrock requests go, signed with AWS credentials.
 use super::chat::BedrockFormat;
 use super::embeddings::BedrockEmbeddings;
 use super::sigv4::{AwsCredentials, sign_post};

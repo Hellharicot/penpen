@@ -383,26 +383,3 @@ impl EmbeddingsFormat for GeminiEmbeddings {
         Ok(reply.embeddings.into_iter().map(|v| v.values).collect())
     }
 }
-
-pub struct VertexEmbeddings;
-
-impl EmbeddingsFormat for VertexEmbeddings {
-    fn build_body(&self, data: &EmbeddingsData, _model: &Model) -> Value {
-        let instances: Vec<Value> = data.texts.iter().map(|v| json!({ "content": v })).collect();
-        json!({ "instances": instances })
-    }
-
-    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput> {
-        #[derive(Deserialize)]
-        struct Reply {
-            predictions: Vec<Prediction>,
-        }
-        #[derive(Deserialize)]
-        struct Prediction {
-            embeddings: Vector,
-        }
-        let reply: Reply = parse_embeddings(reply)?;
-        let vectors = reply.predictions.into_iter().map(|v| v.embeddings.values);
-        Ok(vectors.collect())
-    }
-}
