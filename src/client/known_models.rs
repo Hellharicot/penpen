@@ -1,6 +1,6 @@
 //! The models PenPen knows, per provider: the bundled `models.yaml`, or its synced
 //! override.
-use super::providers::{OPENAI_COMPATIBLE, find_provider};
+use super::providers::find_provider;
 use crate::client::{Model, ModelType};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
@@ -116,9 +116,12 @@ fn client_models(entry: &ProviderEntry) -> Vec<Model> {
     if !entry.models.is_empty() {
         return Model::from_config(entry.name(), &entry.models);
     }
+    // A client of a provider with aliases, such as `openai-compatible`, gets the
+    // models of the alias its name starts with: `deepseek` or `groq-fast`.
+    let aliases = find_provider(&entry.kind).map_or_else(Vec::new, |v| v.aliases());
     let known = ALL_PROVIDER_MODELS.iter().find(|v| {
-        v.provider == entry.kind
-            || (entry.kind == OPENAI_COMPATIBLE && entry.name().starts_with(&v.provider))
+        let is_alias = aliases.contains(&v.provider.as_str());
+        v.provider == entry.kind || (is_alias && entry.name().starts_with(&v.provider))
     });
     known.map_or_else(Vec::new, |v| Model::from_config(entry.name(), &v.models))
 }
@@ -160,11 +163,34 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{MODELS_YAML, ProviderModels, reject_patches};
+    use super::{MODELS_YAML, ProviderModels, client_models, reject_patches};
+    use crate::config::providers::ProviderEntry;
+
+    use serde_json::json;
 
     #[test]
     fn bundled_models_are_valid() {
         let list: Vec<ProviderModels> = serde_yaml_ng::from_str(MODELS_YAML).unwrap();
         reject_patches(&list).unwrap();
+    }
+
+    #[test]
+    fn clients_get_the_known_models_of_their_provider_or_alias() {
+        let names = |entry: serde_json::Value| {
+            let entry: ProviderEntry = serde_json::from_value(entry).unwrap();
+            let models = client_models(&entry);
+            models
+                .iter()
+                .map(|v| v.name().to_string())
+                .collect::<Vec<_>>()
+        };
+        let claude = names(json!({"type": "claude"}));
+        let deepseek = names(json!({"type": "deepseek"}));
+        assert!(!claude.is_empty() && !deepseek.is_empty());
+        let compatible = |name: &str| names(json!({"type": "openai-compatible", "name": name}));
+        assert_eq!(compatible("deepseek-mine"), deepseek);
+        assert!(compatible("my-server").is_empty());
+        // Aliases belong to `openai-compatible`: the type decides for the others.
+        assert_eq!(names(json!({"type": "claude", "name": "deepseek"})), claude);
     }
 }
