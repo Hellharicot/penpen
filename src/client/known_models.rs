@@ -42,7 +42,12 @@ pub async fn sync_models(url: &str) -> Result<PathBuf> {
         .with_context(|| format!("Failed to fetch '{url}'"))?;
     let list = serde_yaml_ng::from_str::<Vec<ProviderModels>>(&content)
         .with_context(|| "Failed to parse models.yaml")?;
-    reject_patches(&list)?;
+    reject_patches(&list).with_context(|| {
+        format!(
+            "The model list at '{url}' is made for an older PenPen, nothing was changed. \
+             Keep the bundled list, or set `sync_models_url` to a list made for this version"
+        )
+    })?;
     let models_override = ModelsOverride {
         version: env!("CARGO_PKG_VERSION").to_string(),
         list,
