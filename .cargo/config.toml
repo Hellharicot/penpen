@@ -1,0 +1,4 @@
+[env]
+# Tests share process-wide state: env vars, the working directory, and the
+# harness statics in `harness::routing`. Running them concurrently is racy.
+RUST_TEST_THREADS = "1"
