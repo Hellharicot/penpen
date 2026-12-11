@@ -1,19 +1,21 @@
-//! The typed way to write a chat format.
+//! How a provider's API is translated to and from PenPen's types.
 //!
-//! A format declares the vendor's request, response and stream event types, and
-//! converts between them and PenPen's neutral types. Everything that touches JSON
+//! A chat format declares the provider's request, response and stream event types,
+//! and converts between them and PenPen's neutral types. Everything that touches JSON
 //! (serializing the request, reading the reply, decoding each stream event and the
 //! user's `params`) is done here, once, for every format.
 //!
 //! Adding a provider:
 //! 1. Describe it with an entry in `providers/api_key.rs` (URL, auth, paths).
-//! 2. If it speaks a new protocol, add a file in `formats/` with a [`WireFormat`]:
+//! 2. If it speaks a new protocol, add a file in its folder with a [`WireFormat`]:
 //!    the vendor's structs, `build_request`, `read_response` and `on_event`.
 //!    Its `Params` are the settings users can give it in `config.yaml`.
 //! 3. Add a test in `provider_traffic_tests.rs` and run it with `UPDATE_SNAPSHOTS=1`.
-use super::format::{ChatFormat, Framing, StreamParser};
-use crate::client::stream_writer::StreamWriter;
-use crate::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
+use super::stream_writer::StreamWriter;
+use crate::client::{
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
+    RerankData, RerankOutput,
+};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
@@ -128,4 +130,60 @@ impl<F: WireFormat> StreamParser for WireStream<F> {
     fn on_end(&mut self, out: &mut StreamWriter) -> Result<()> {
         self.format.on_end(&mut self.state, out)
     }
+}
+
+// ---- What the pipeline uses ----------------------------------------------------
+
+/// The object-safe view of a format that the pipeline calls. Chat formats get it from
+/// the blanket impl above: write a `WireFormat`, not a `ChatFormat`.
+pub trait ChatFormat: Send + Sync {
+    /// `params` are the user's settings for this format, already checked.
+    fn build_body(
+        &self,
+        data: ChatCompletionsData,
+        params: &Map<String, Value>,
+        model: &Model,
+    ) -> Result<Value>;
+
+    /// Rejects the `params` this format does not handle.
+    fn check_params(&self, params: &Map<String, Value>) -> Result<()>;
+
+    fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput>;
+
+    fn framing(&self) -> Framing {
+        Framing::Sse
+    }
+
+    fn stream_parser(&self) -> Box<dyn StreamParser>;
+}
+
+/// How a streamed reply is cut into JSON events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Framing {
+    /// Server-sent events.
+    Sse,
+    /// One JSON array, sent piece by piece.
+    JsonArray,
+    /// The binary AWS event stream. The only framing where events have a type.
+    Aws,
+}
+
+pub trait StreamParser: Send {
+    fn on_event(&mut self, event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()>;
+
+    fn on_end(&mut self, _out: &mut StreamWriter) -> Result<()> {
+        Ok(())
+    }
+}
+
+pub trait EmbeddingsFormat: Send + Sync {
+    fn build_body(&self, data: &EmbeddingsData, model: &Model) -> Value;
+
+    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput>;
+}
+
+pub trait RerankFormat: Send + Sync {
+    fn build_body(&self, data: &RerankData, model: &Model) -> Value;
+
+    fn parse_reply(&self, reply: Value) -> Result<RerankOutput>;
 }

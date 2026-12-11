@@ -1,0 +1,17 @@
+//! Turns the request a provider built into an HTTP request.
+use crate::client::providers::provider::RequestData;
+
+use log::debug;
+use reqwest::{Client as ReqwestClient, RequestBuilder};
+
+pub fn into_builder(request: RequestData, client: &ReqwestClient) -> RequestBuilder {
+    let RequestData { url, headers, body } = request;
+    debug!("Request {url} {body}");
+    #[cfg(test)]
+    let url = crate::client::provider_traffic_tests::redirect(url);
+    let mut builder = client.post(url).body(body.to_string());
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    builder
+}

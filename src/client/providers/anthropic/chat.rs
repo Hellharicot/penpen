@@ -1,8 +1,10 @@
 //! Anthropic's Messages API.
-use super::body::{Thinking, reject_network_images, split_data_url, thinking};
-use super::wire::WireFormat;
-use crate::client::stream_writer::StreamWriter;
-use crate::client::thinking::with_thinking;
+use crate::client::providers::helpers::{
+    Thinking, reject_network_images, split_data_url, thinking,
+};
+use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::stream_writer::with_thinking;
+use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, JsonSchema, Message,
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall,

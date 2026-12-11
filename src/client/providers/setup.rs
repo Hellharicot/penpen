@@ -1,8 +1,8 @@
 //! Interactive prompts that build a `clients:` entry.
 use super::api_key::{OPENAI_COMPATIBLE, compatible_host};
-use super::models::ALL_PROVIDER_MODELS;
+use super::find_provider;
 use super::provider::Provider;
-use super::registry::find_provider;
+use crate::client::known_models::ALL_PROVIDER_MODELS;
 use crate::utils::{abortable_run_with_spinner, create_abort_signal, fetch_models};
 
 use anyhow::{Result, bail};

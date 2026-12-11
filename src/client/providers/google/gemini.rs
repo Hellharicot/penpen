@@ -1,8 +1,10 @@
 //! Google's Gemini API.
-use super::body::{nullable, parse_embeddings, reject_network_images, split_data_url};
-use super::format::{EmbeddingsFormat, Framing};
-use super::wire::WireFormat;
-use crate::client::stream_writer::StreamWriter;
+use crate::client::providers::helpers::{
+    nullable, parse_embeddings, reject_network_images, split_data_url,
+};
+use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::wire_format::WireFormat;
+use crate::client::providers::wire_format::{EmbeddingsFormat, Framing};
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput,
     FunctionDeclaration, JsonSchema, Message, MessageContent, MessageContentPart,

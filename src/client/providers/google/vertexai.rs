@@ -1,10 +1,12 @@
 //! Google Vertex AI: several vendors' models behind one host.
-use super::provider::{Api, Provider, SetupPrompt};
-use crate::client::auth::google_access_token;
-use crate::client::formats::{
-    ChatFormat, ClaudeFormat, EmbeddingsFormat, GeminiFormat, OpenAiFormat, VertexEmbeddings,
-};
-use crate::client::{Model, RequestData};
+use super::auth::google_access_token;
+use super::gemini::{GeminiFormat, VertexEmbeddings};
+use crate::client::Model;
+use crate::client::providers::anthropic::ClaudeFormat;
+use crate::client::providers::openai::OpenAiFormat;
+use crate::client::providers::provider::RequestData;
+use crate::client::providers::provider::{Api, Provider, SetupPrompt};
+use crate::client::providers::wire_format::{ChatFormat, EmbeddingsFormat};
 use crate::config::providers::ProviderEntry;
 
 use anyhow::{Result, bail};

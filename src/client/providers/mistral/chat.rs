@@ -1,13 +1,13 @@
 //! Mistral's chat API: close to OpenAI's, with structured content, references and
 //! reasoning.
-use super::body::nullable;
-use super::openai_dialect::{
+use crate::client::providers::helpers::nullable;
+use crate::client::providers::openai_dialect::{
     DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestToolCall, Stop, StreamOptions, Tool,
     ToolCallDeltas, Usage, batch_size, read_tool_calls, text, tools,
 };
-use super::wire::WireFormat;
-use crate::client::stream_writer::StreamWriter;
-use crate::client::thinking::{Sink, ThinkingBlock};
+use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::stream_writer::{Sink, ThinkingBlock};
+use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Message, MessageContent, MessageContentToolCalls,
     MessageRole, Model, ToolResult,
@@ -473,8 +473,8 @@ mod tests {
     use super::MistralFormat;
     use crate::client::FunctionDeclaration;
     use crate::client::ToolResult;
-    use crate::client::formats::ChatFormat;
-    use crate::client::stream_writer::StreamWriter;
+    use crate::client::providers::stream_writer::StreamWriter;
+    use crate::client::providers::wire_format::ChatFormat;
     use crate::client::{
         ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart,
         MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall,

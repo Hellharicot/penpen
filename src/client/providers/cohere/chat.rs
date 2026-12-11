@@ -1,18 +1,14 @@
 //! Cohere's v2 chat API: OpenAI's request, with replies and stream events of its own.
-use super::body::{input_type, nullable, parse_embeddings};
-use super::format::EmbeddingsFormat;
-use super::openai_dialect::{
+use crate::client::providers::helpers::nullable;
+use crate::client::providers::openai_dialect::{
     ReplyToolCall, RequestMessage, Tool, build_messages, read_tool_calls, tools,
 };
-use super::wire::WireFormat;
-use crate::client::stream_writer::StreamWriter;
-use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
-};
+use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::wire_format::WireFormat;
+use crate::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 #[derive(Clone)]
 pub struct CohereFormat;
@@ -250,32 +246,4 @@ struct DeltaFunction {
 pub struct EndDelta {
     #[serde(default, deserialize_with = "nullable")]
     usage: Usage,
-}
-
-// ---- Embeddings ----------------------------------------------------------------
-
-pub struct CohereEmbeddings;
-
-impl EmbeddingsFormat for CohereEmbeddings {
-    fn build_body(&self, data: &EmbeddingsData, model: &Model) -> Value {
-        json!({
-            "model": model.real_name(),
-            "texts": data.texts,
-            "input_type": input_type(data),
-            "embedding_types": ["float"],
-        })
-    }
-
-    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput> {
-        #[derive(Deserialize)]
-        struct Reply {
-            embeddings: Vectors,
-        }
-        #[derive(Deserialize)]
-        struct Vectors {
-            float: EmbeddingsOutput,
-        }
-        let reply: Reply = parse_embeddings(reply)?;
-        Ok(reply.embeddings.float)
-    }
 }

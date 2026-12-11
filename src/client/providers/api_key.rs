@@ -1,11 +1,14 @@
 //! The providers reached with an API key. Adding one that speaks an existing format
 //! only takes an entry in this file.
-use super::provider::{Api, Provider, SetupPrompt};
-use crate::client::formats::{
-    ChatFormat, ClaudeFormat, CohereEmbeddings, CohereFormat, CommonRerank, EmbeddingsFormat,
-    GeminiEmbeddings, GeminiFormat, MistralFormat, OpenAiEmbeddings, OpenAiFormat, RerankFormat,
-};
-use crate::client::{Model, RequestData};
+use crate::client::Model;
+use crate::client::providers::anthropic::ClaudeFormat;
+use crate::client::providers::cohere::{CohereEmbeddings, CohereFormat};
+use crate::client::providers::google::{GeminiEmbeddings, GeminiFormat};
+use crate::client::providers::mistral::MistralFormat;
+use crate::client::providers::openai::{CommonRerank, OpenAiEmbeddings, OpenAiFormat};
+use crate::client::providers::provider::RequestData;
+use crate::client::providers::provider::{Api, Provider, SetupPrompt};
+use crate::client::providers::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
 use crate::config::providers::ProviderEntry;
 
 use anyhow::{Result, anyhow};

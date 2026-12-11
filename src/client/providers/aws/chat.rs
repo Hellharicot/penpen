@@ -1,22 +1,21 @@
 //! The Bedrock Converse API.
-use super::body::{
-    Thinking, input_type, nullable, parse_embeddings, reject_network_images, split_data_url,
-    thinking,
+use crate::client::providers::helpers::{
+    Thinking, nullable, reject_network_images, split_data_url, thinking,
 };
-use super::format::{EmbeddingsFormat, Framing};
-use super::wire::WireFormat;
-use crate::client::stream_writer::StreamWriter;
-use crate::client::thinking::with_thinking;
+use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::stream_writer::with_thinking;
+use crate::client::providers::wire_format::Framing;
+use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput,
-    FunctionDeclaration, JsonSchema, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, ToolCall, extract_system_message,
+    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, JsonSchema, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall,
+    extract_system_message,
 };
 use crate::utils::strip_think_tag;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Clone)]
 pub struct BedrockFormat;
@@ -417,27 +416,4 @@ pub struct Delta {
 #[derive(Default, Deserialize)]
 struct ToolInput {
     input: Option<String>,
-}
-
-// ---- Embeddings ----------------------------------------------------------------
-
-/// The body of Cohere's embedding models on Bedrock.
-pub struct BedrockEmbeddings;
-
-impl EmbeddingsFormat for BedrockEmbeddings {
-    fn build_body(&self, data: &EmbeddingsData, _model: &Model) -> Value {
-        json!({
-            "texts": data.texts,
-            "input_type": input_type(data),
-        })
-    }
-
-    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput> {
-        #[derive(Deserialize)]
-        struct Reply {
-            embeddings: EmbeddingsOutput,
-        }
-        let reply: Reply = parse_embeddings(reply)?;
-        Ok(reply.embeddings)
-    }
 }

@@ -251,39 +251,62 @@ fn config_only_depends_on_utils() {
     assert_eq!(dependencies, [&("config", "utils")]);
 }
 
-/// `providers` combines an auth and a format. Those two must not know each other, or
-/// who uses them.
+const PROVIDERS: [&str; 6] = ["anthropic", "aws", "cohere", "google", "mistral", "openai"];
+
+fn providers_dir() -> PathBuf {
+    src_dir().join("client").join("providers")
+}
+
+/// Files directly in `providers/` are what every provider shares. Only `mod.rs`,
+/// the list of providers, names them.
 #[test]
-fn client_formats_and_auth_are_independent() {
-    for (folder, others) in [
-        ("formats", ["client::auth", "client::providers"]),
-        ("auth", ["client::formats", "client::providers"]),
-    ] {
-        let mut files = Vec::new();
-        rust_files(&src_dir().join("client").join(folder), &mut files);
-        assert!(!files.is_empty());
-        for file in files {
-            let code = production_code(&fs::read_to_string(&file).unwrap());
-            for other in others {
-                assert!(!code.contains(other), "{file:?} uses {other}");
+fn shared_provider_files_do_not_use_a_provider() {
+    for entry in fs::read_dir(providers_dir()).unwrap() {
+        let file = entry.unwrap().path();
+        let name = file.file_name().unwrap().to_str().unwrap().to_string();
+        // TODO(next commit): `api_key.rs` still holds the providers' entries.
+        if file.is_dir() || name == "mod.rs" || name == "api_key.rs" {
+            continue;
+        }
+        let code = production_code(&fs::read_to_string(&file).unwrap());
+        for provider in PROVIDERS {
+            for path in [format!("providers::{provider}::"), format!("super::{provider}::")] {
+                assert!(!code.contains(&path), "{name} uses {path}");
             }
         }
     }
 }
 
-/// A vendor's format is read on its own: what several share lives in `body`,
-/// `openai_dialect` or `wire`, never in another vendor's file.
+/// Providers say what to send; moving the bytes is `transport`'s job.
 #[test]
-fn client_formats_do_not_use_each_other() {
-    let vendors = ["bedrock", "claude", "cohere", "gemini", "mistral", "openai"];
-    for vendor in vendors {
-        let file = src_dir()
-            .join("client/formats")
-            .join(format!("{vendor}.rs"));
+fn providers_do_not_use_transport() {
+    let mut files = Vec::new();
+    rust_files(&providers_dir(), &mut files);
+    for file in files {
         let code = production_code(&fs::read_to_string(&file).unwrap());
-        for other in vendors.iter().filter(|v| **v != vendor) {
-            for path in [format!("super::{other}::"), format!("formats::{other}::")] {
-                assert!(!code.contains(&path), "{vendor}.rs uses {path}");
+        assert!(!code.contains("transport::"), "{file:?} uses transport");
+    }
+}
+
+/// A provider may use what another provider exports, as Vertex AI uses Claude's
+/// format, but never the files inside its folder.
+#[test]
+fn providers_only_use_what_other_providers_export() {
+    for provider in PROVIDERS {
+        let mut files = Vec::new();
+        rust_files(&providers_dir().join(provider), &mut files);
+        assert!(!files.is_empty(), "no folder for {provider}");
+        for file in files {
+            let code = production_code(&fs::read_to_string(&file).unwrap());
+            for other in PROVIDERS.iter().filter(|v| **v != provider) {
+                let prefix = format!("providers::{other}::");
+                for (position, _) in code.match_indices(&prefix) {
+                    let rest = &code[position + prefix.len()..];
+                    let item = word_at(rest);
+                    let is_module = rest[item.len()..].starts_with("::")
+                        && item.starts_with(|c: char| c.is_lowercase());
+                    assert!(!is_module, "{file:?} reaches into {other}::{item}");
+                }
             }
         }
     }
