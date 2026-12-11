@@ -1,7 +1,7 @@
 //! Agents: a role with its own tools, documents and conversation starters.
 use super::reply::ask;
 use super::{Flow, Invocation};
-use crate::chat::{AgentVariables, AppContext, Conversation, Input, is_reserved_agent_name};
+use crate::chat::{AgentVariables, AppContext, Conversation, Input, is_internal_agent_name};
 use crate::render::print_markdown;
 use crate::repl::parse::{split_args_text, split_first_arg};
 use crate::utils::{AbortSignal, dimmed_text};
@@ -72,7 +72,7 @@ pub async fn use_agent(
     agent_name: &str,
     args: Option<&str>,
 ) -> Result<()> {
-    if is_reserved_agent_name(agent_name) {
+    if is_internal_agent_name(agent_name) {
         bail!(
             "`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé."
         );

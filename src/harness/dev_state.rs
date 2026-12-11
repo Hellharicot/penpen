@@ -1,0 +1,79 @@
+//! What the harness remembers in DEV mode, kept in the conversation through
+//! `chat::DevMode`. Only meaningful in `WorkingMode::Dev`, never persisted as such.
+use crate::chat::session::Session;
+use crate::chat::{Conversation, DevMode, TokenUsage};
+
+use std::any::Any;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, Default)]
+pub struct DevState {
+    /// Active pilot of the current phase (e.g. `%specifier%`), exposed to the prompt.
+    pub pilot: Option<String>,
+    /// Model of the active pilot, from its `agents/%role%/config.yaml` override.
+    pub pilot_model: Option<String>,
+    pub pilot_temperature: Option<f64>,
+    pub pilot_top_p: Option<f64>,
+    /// Tokens and cost across all pilots, reset when entering `:dev`.
+    pub usage: TokenUsage,
+    /// Persistent session of the current phase's pilot. `save_session` is forced to
+    /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
+    pub pilot_session: Option<Session>,
+    /// Persistent sub-agent sessions of the current phase, by role. Stored under
+    /// `pilot_sessions/<phase>/<role>.yaml`, like `pilot_session` never in `sessions/`.
+    pub subagent_sessions: HashMap<String, Session>,
+}
+
+impl DevMode for DevState {
+    fn prompt_variables(&self) -> Vec<(&'static str, String)> {
+        let pilot = self.pilot.clone();
+        pilot.map(|v| ("dev_pilot", v)).into_iter().collect()
+    }
+
+    fn model_id(&self) -> Option<&str> {
+        self.pilot_model.as_deref()
+    }
+
+    fn usage(&self) -> TokenUsage {
+        self.usage.clone()
+    }
+
+    fn record_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
+        self.usage.add(input_tokens, 0, output_tokens, cost_usd);
+    }
+
+    fn clone_box(&self) -> Box<dyn DevMode> {
+        Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+static NO_STATE: LazyLock<DevState> = LazyLock::new(DevState::default);
+
+/// The harness's state in this conversation; empty if the harness never wrote any.
+pub fn dev_state(conversation: &Conversation) -> &DevState {
+    let state = conversation.dev.as_ref();
+    let state = state.and_then(|v| v.as_any().downcast_ref::<DevState>());
+    state.unwrap_or(&NO_STATE)
+}
+
+/// The harness's state in this conversation, created on first use.
+pub fn dev_state_mut(conversation: &mut Conversation) -> &mut DevState {
+    let is_ours = conversation
+        .dev
+        .as_ref()
+        .is_some_and(|v| v.as_any().is::<DevState>());
+    if !is_ours {
+        conversation.dev = Some(Box::new(DevState::default()));
+    }
+    let state = conversation.dev.as_mut().unwrap().as_any_mut();
+    state.downcast_mut::<DevState>().unwrap()
+}

@@ -3,6 +3,7 @@ use super::{Flow, Invocation};
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness;
+use crate::harness::dev_state::dev_state;
 use crate::harness::state::{Phase, Status};
 use crate::render::render_error;
 use crate::utils::AbortSignal;
@@ -22,7 +23,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         // Reprise : la phase courante réelle (pilote actif pris en compte) est
         // déduite de state.yaml pour choisir le pilote et le kickoff.
         let dir = harness::project_harness_dir()?;
-        let dev_pilot = config.conversation.read().dev.pilot.clone();
+        let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
         let pilot = phase.pilot();
         if pilot.is_empty() {
@@ -54,7 +55,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 pub fn chat(call: &Invocation) -> Result<Flow> {
     let config = &call.config;
-    let usage = config.conversation.read().dev.usage.clone();
+    let usage = dev_state(&config.conversation.read()).usage.clone();
     config
         .conversation
         .write()

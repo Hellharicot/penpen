@@ -17,6 +17,7 @@ pub mod blackboard;
 pub mod close;
 pub mod control;
 pub mod delegate;
+pub mod dev_state;
 pub mod integration;
 pub mod oracle;
 pub mod phases;
@@ -31,6 +32,7 @@ use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::config::paths;
 use crate::harness::assets::blackboard_template;
+use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::state::{read_state_file, update_state_typed};
 use crate::utils::current_branch;
 use crate::utils::git;
@@ -512,7 +514,7 @@ pub fn clear_role_for_dev(config: &AppContext) {
 /// Enregistre le pilote actif de la phase courante (étape 47) : exposé au
 /// prompt du REPL via la variable `dev_pilot` (ex. `[DEV/%specifier%]`).
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
-    config.conversation.write().dev.pilot = Some(pilot.to_string());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
     // P6 : à chaque changement de pilote, on recharge la surcharge agent
     // (model + température + top_p) associée.
     load_pilot_agent_override(config, pilot);
@@ -531,9 +533,9 @@ pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
         None
     };
     let mut cfg = config.conversation.write();
-    cfg.dev.pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
-    cfg.dev.pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
-    cfg.dev.pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
+    dev_state_mut(&mut cfg).pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
+    dev_state_mut(&mut cfg).pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
+    dev_state_mut(&mut cfg).pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
 }
 
 /// C59 : force `stream = true` UNIQUEMENT en mode DEV (jamais globalement),
@@ -564,7 +566,8 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             // Reset du compteur tokens/coût harnais UNIQUEMENT à l'init d'un
             // nouveau projet — pas en reprise (BootstrapOutcome::Resumed),
             // sinon le cumul `harness_usage` est perdu à chaque `:dev`.
-            config.conversation.write().dev.usage = crate::chat::HarnessUsage::default();
+            dev_state_mut(&mut config.conversation.write()).usage =
+                crate::chat::TokenUsage::default();
             clear_role_for_dev(config);
             // Intégrité du blackboard à l'entrée en DEV (point 3).
             let dir = crate::harness::project_harness_dir()?;
@@ -575,7 +578,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             // Étape 47 : le prompt reflète le pilote de la phase courante dès
             // l'entrée en DEV — en cas de reprise, la phase est déduite de
             // `state.yaml` (table de vérité) et affichée.
-            let dev_pilot = config.conversation.read().dev.pilot.clone();
+            let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
@@ -607,7 +610,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             for f in &tampered {
                 println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
             }
-            let dev_pilot = config.conversation.read().dev.pilot.clone();
+            let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
@@ -960,10 +963,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
     }
     crate::harness::activity::log_event(
         &config.settings.harness,
-        config
-            .conversation
-            .read()
-            .dev
+        dev_state(&config.conversation.read())
             .pilot
             .as_deref()
             .unwrap_or(""),

@@ -31,14 +31,14 @@ impl Conversation {
         let mut output = HashMap::new();
         if self.working_mode.is_dev() {
             output.insert("mode.dev", "true".to_string());
-            if let Some(pilot) = &self.dev.pilot {
-                output.insert("dev_pilot", pilot.clone());
+            if let Some(dev) = &self.dev {
+                output.extend(dev.prompt_variables());
             }
             // Point 2 : en DEV sans session, les variables consume_* du
-            // RIGHT_PROMPT sont alimentées depuis harness_usage (mêmes
-            // variables que la session), plus de variable `harness_usage`.
+            // RIGHT_PROMPT sont alimentées depuis l'usage du mode DEV (mêmes
+            // variables que la session).
             if self.session.is_none() {
-                let u = &self.dev.usage;
+                let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
                 output.insert(
                     "consume_tokens",
                     (u.input_tokens + u.output_tokens).to_string(),
@@ -56,7 +56,7 @@ impl Conversation {
         // `agents/%role%/config.yaml`), sinon dev_model — jamais celui d'une
         // éventuelle session CHAT active.
         let prompt_model = if self.working_mode.is_dev() {
-            match &self.dev.pilot_model {
+            match self.dev.as_ref().and_then(|v| v.model_id()) {
                 Some(model_id) => Model::retrieve_model(
                     &self.settings.providers.read(),
                     model_id,

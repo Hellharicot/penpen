@@ -18,4 +18,4 @@ mod usage;
 pub use self::history::LastMessage;
 pub use self::sessions::TEMP_SESSION_NAME;
 pub use self::state::Conversation;
-pub use self::usage::HarnessUsage;
+pub use self::usage::TokenUsage;

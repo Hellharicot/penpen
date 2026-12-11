@@ -1,8 +1,8 @@
 use crate::chat::agent::AgentConfig;
 use crate::chat::role::RoleLike;
 use crate::chat::{
-    Agent, AppContext, Conversation, HarnessUsage, Input, LastMessage, Role, StateFlags,
-    TEMP_SESSION_NAME,
+    Agent, AppContext, Conversation, FakeDevMode, Input, LastMessage, Role, StateFlags,
+    TEMP_SESSION_NAME, TokenUsage,
 };
 use crate::client::Model;
 use crate::config::{WorkingMode, paths};
@@ -46,12 +46,16 @@ fn dev_mode_without_session_exposes_consume_vars_from_harness_usage() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     config.session = None;
-    config.dev.usage = HarnessUsage {
+    let usage = TokenUsage {
         input_tokens: 1200,
         output_tokens: 800,
         cached_tokens: 0,
         cost_usd: 0.0123,
     };
+    config.dev = Some(Box::new(FakeDevMode {
+        usage,
+        ..Default::default()
+    }));
     let vars = config.generate_prompt_context();
     assert!(
         !vars.contains_key("harness_usage"),
@@ -770,8 +774,11 @@ fn p6_prompt_context_uses_agent_override_model_when_set() {
     let openai_config = ProviderEntry::new("openai", vec![ModelData::new("gpt-4o-mini")]);
     config.settings.providers.write().clients = vec![openai_config];
     config.working_mode = WorkingMode::Dev;
-    config.dev.pilot = Some("%dev%".to_string());
-    config.dev.pilot_model = Some("openai:gpt-4o-mini".to_string());
+    config.dev = Some(Box::new(FakeDevMode {
+        pilot: Some("%dev%".to_string()),
+        model: Some("openai:gpt-4o-mini".to_string()),
+        ..Default::default()
+    }));
     let ctx = config.generate_prompt_context();
     assert_eq!(
         ctx.get("model").map(String::as_str),
@@ -783,7 +790,10 @@ fn p6_prompt_context_uses_agent_override_model_when_set() {
 fn p6_prompt_context_falls_back_to_dev_model_without_override() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.dev.pilot = Some("%dev%".to_string());
+    config.dev = Some(Box::new(FakeDevMode {
+        pilot: Some("%dev%".to_string()),
+        ..Default::default()
+    }));
     let ctx = config.generate_prompt_context();
     assert_eq!(
         ctx.get("model").map(String::as_str),
@@ -795,7 +805,10 @@ fn p6_prompt_context_falls_back_to_dev_model_without_override() {
 fn test_prompt_context_exposes_dev_pilot_in_dev_mode() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.dev.pilot = Some("%specifier%".to_string());
+    config.dev = Some(Box::new(FakeDevMode {
+        pilot: Some("%specifier%".to_string()),
+        ..Default::default()
+    }));
     let ctx = config.generate_prompt_context();
     assert_eq!(
         ctx.get("dev_pilot").map(String::as_str),
@@ -812,14 +825,17 @@ fn test_default_prompt_shows_dev_pilot_in_dev() {
     let mut config = Conversation::default();
     config.settings.display.write().highlight = false;
     config.working_mode = WorkingMode::Dev;
-    config.dev.pilot = Some("%specifier%".to_string());
+    config.dev = Some(Box::new(FakeDevMode {
+        pilot: Some("%specifier%".to_string()),
+        ..Default::default()
+    }));
     let prompt = config.render_prompt_left();
     assert!(
         prompt.contains("[DEV/%specifier%]"),
         "DEV prompt should contain [DEV/%specifier%]: {prompt}"
     );
 
-    config.dev.pilot = None;
+    config.dev = Some(Box::new(FakeDevMode::default()));
     let prompt = config.render_prompt_left();
     assert!(
         prompt.contains("[DEV]"),

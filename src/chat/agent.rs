@@ -579,12 +579,12 @@ fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
 /// un agent libre conserve le modèle courant.
 ///
 /// Cause racine (OBJ-2) de l'ignorage passé du champ `reasoning` hors harnais : la
-/// résolution du modèle par défaut était conditionnée à `harness_role(name).is_some()`,
+/// résolution du modèle par défaut était conditionnée à `internal_agent_role(name).is_some()`,
 /// ce qui restreignait l'application effective du champ `reasoning` de la config agent
 /// aux seuls agents du harnais. Depuis T-1, le `reasoning` est appliqué à tout modèle
 /// résolu via `apply_agent_reasoning` (appelé dans `Agent::init`), indépendamment du rôle.
 fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
-    if harness_role(name).is_some() {
+    if internal_agent_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();
         Model::retrieve_model(
             &config.settings.providers.read(),
@@ -596,9 +596,10 @@ fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Mode
     }
 }
 
-/// Vrai si le nom est un espace de noms réservé au harnais (`%role%`).
-pub fn is_reserved_agent_name(name: &str) -> bool {
-    harness_role(name).is_some()
+/// Agents named `%role%` are internal: DEV mode runs them on the DEV model, and
+/// users can neither list nor select them.
+pub fn is_internal_agent_name(name: &str) -> bool {
+    internal_agent_role(name).is_some()
 }
 
 fn list_agents_from(agents_dir: &Path) -> Vec<String> {
@@ -611,8 +612,8 @@ fn list_agents_from(agents_dir: &Path) -> Vec<String> {
                 && path.join(paths::AGENT_CARD_FILE_NAME).is_file()
                 && let Some(name) = path.file_name().and_then(|n| n.to_str())
             {
-                // Les noms `%...%` sont réservés au harnais : non listables (étape 12).
-                if !is_reserved_agent_name(name) {
+                // Internal agents (`%...%`) are not listed (étape 12).
+                if !is_internal_agent_name(name) {
                     agents.insert(name.to_string());
                 }
             }
@@ -623,7 +624,7 @@ fn list_agents_from(agents_dir: &Path) -> Vec<String> {
     if let Ok(contents) = read_to_string(agents_file) {
         for line in contents.lines() {
             let name = line.trim();
-            if !name.is_empty() && !is_reserved_agent_name(name) {
+            if !name.is_empty() && !is_internal_agent_name(name) {
                 agents.insert(name.to_string());
             }
         }
@@ -636,21 +637,20 @@ pub fn list_agents() -> Vec<String> {
     list_agents_from(&paths::agents_dir())
 }
 
-/// Extrait le rôle d'un nom d'agent harnais de la forme `%role%`.
-/// Retourne `None` si le nom n'est pas un espace de noms réservé bien formé.
-pub fn harness_role(name: &str) -> Option<&str> {
+/// The role of an internal agent: `dev` for `%dev%`. `None` for any other name.
+pub fn internal_agent_role(name: &str) -> Option<&str> {
     name.strip_prefix('%')
         .and_then(|s| s.strip_suffix('%'))
         .filter(|role| !role.is_empty() && !role.contains('%'))
 }
 
-/// Résout la configuration d'un agent harnais `%role%` depuis
+/// Résout la configuration d'un agent interne `%role%` depuis
 /// `agents_dir()/<name>/config.yaml` (via `Conversation::agent_config_file`), avec
 /// application des variables d'environnement `%ROLE%_MODEL` etc.
 /// Retourne `None` si le nom n'est pas réservé ou si le fichier n'existe pas.
 #[cfg(test)]
-pub fn resolve_harness_agent_config(name: &str) -> Option<AgentConfig> {
-    harness_role(name)?;
+pub fn resolve_internal_agent_config(name: &str) -> Option<AgentConfig> {
+    internal_agent_role(name)?;
     let path = paths::agent_config_file(name);
     if !path.is_file() {
         return None;
@@ -684,8 +684,8 @@ pub fn complete_agent_variables(agent_name: &str) -> Vec<(String, Option<String>
 #[cfg(test)]
 mod harness_resolution_tests {
     use super::{
-        AgentConfig, apply_agent_reasoning, harness_role, is_reserved_agent_name, list_agents_from,
-        resolve_default_agent_model, resolve_harness_agent_config,
+        AgentConfig, apply_agent_reasoning, internal_agent_role, is_internal_agent_name,
+        list_agents_from, resolve_default_agent_model, resolve_internal_agent_config,
     };
     use crate::chat::Conversation;
     use crate::client::Model;
@@ -741,9 +741,9 @@ mod harness_resolution_tests {
             config_file.is_file()
         );
 
-        let resolved = resolve_harness_agent_config("%specifier%");
+        let resolved = resolve_internal_agent_config("%specifier%");
         eprintln!(
-            "[diag] resolve_harness_agent_config(\"%specifier%\").model_id = {:?}",
+            "[diag] resolve_internal_agent_config(\"%specifier%\").model_id = {:?}",
             resolved.as_ref().and_then(|c| c.model_id.clone())
         );
 
@@ -762,11 +762,11 @@ mod harness_resolution_tests {
 
     #[test]
     fn harness_role_parses_reserved_names() {
-        assert_eq!(harness_role("%dev%"), Some("dev"));
-        assert_eq!(harness_role("dev"), None);
-        assert_eq!(harness_role("%dev"), None);
-        assert_eq!(harness_role("%%"), None);
-        assert_eq!(harness_role("%a%b%"), None);
+        assert_eq!(internal_agent_role("%dev%"), Some("dev"));
+        assert_eq!(internal_agent_role("dev"), None);
+        assert_eq!(internal_agent_role("%dev"), None);
+        assert_eq!(internal_agent_role("%%"), None);
+        assert_eq!(internal_agent_role("%a%b%"), None);
     }
 
     fn test_config_with_models() -> Conversation {
@@ -825,7 +825,7 @@ mod harness_resolution_tests {
         let agents = list_agents_from(&dir);
         assert!(agents.contains(&"free-agent".to_string()));
         assert!(agents.contains(&"listed-free".to_string()));
-        assert!(!agents.iter().any(|a| is_reserved_agent_name(a)));
+        assert!(!agents.iter().any(|a| is_internal_agent_name(a)));
 
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -833,13 +833,13 @@ mod harness_resolution_tests {
     #[test]
     fn harness_agent_config_absent_returns_none() {
         // Nom non réservé -> None, même si un fichier existait.
-        assert!(resolve_harness_agent_config("plain-agent").is_none());
+        assert!(resolve_internal_agent_config("plain-agent").is_none());
         // Nom réservé sans config.yaml -> None (répertoire temporaire vide).
         let dir =
             std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("%dev%")).unwrap();
         unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
-        assert!(resolve_harness_agent_config("%dev%").is_none());
+        assert!(resolve_internal_agent_config("%dev%").is_none());
         unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -852,7 +852,7 @@ mod harness_resolution_tests {
         std::fs::create_dir_all(&agent_dir).unwrap();
         std::fs::write(agent_dir.join("config.yaml"), "model: openai:gpt-4o-mini\n").unwrap();
         unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
-        let config = resolve_harness_agent_config("%dev%").expect("config must resolve");
+        let config = resolve_internal_agent_config("%dev%").expect("config must resolve");
         assert_eq!(config.model_id.as_deref(), Some("openai:gpt-4o-mini"));
         unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
         std::fs::remove_dir_all(&dir).ok();
@@ -907,7 +907,7 @@ mod harness_resolution_tests {
     fn diag_default_model_resolution_is_role_conditioned() {
         // Diagnostic (OBJ-2) : la résolution du modèle par défaut distingue les rôles
         // harnais `%role%` (dev_model) des agents libres (modèle courant). C'est cette
-        // condition `harness_role(name).is_some()` qui restreignait auparavant
+        // condition `internal_agent_role(name).is_some()` qui restreignait auparavant
         // l'application effective du reasoning aux seuls agents du harnais.
         let config = test_config_with_models();
         let harness_model = resolve_default_agent_model(&config, "%dev%").unwrap();
@@ -956,10 +956,10 @@ mod harness_resolution_tests {
 
     #[test]
     fn reserved_names_are_detected() {
-        assert!(is_reserved_agent_name("%dev%"));
-        assert!(is_reserved_agent_name("%anything%"));
-        assert!(!is_reserved_agent_name("dev"));
-        assert!(!is_reserved_agent_name("%dev"));
-        assert!(!is_reserved_agent_name("%%"));
+        assert!(is_internal_agent_name("%dev%"));
+        assert!(is_internal_agent_name("%anything%"));
+        assert!(!is_internal_agent_name("dev"));
+        assert!(!is_internal_agent_name("%dev"));
+        assert!(!is_internal_agent_name("%%"));
     }
 }

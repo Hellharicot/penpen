@@ -15,6 +15,7 @@
 //! de déterminer le pilote cible et de pousser le message dans la session RAM
 //! du pilote (ou dans la file d'attente).
 use crate::chat::AppContext;
+use crate::harness::dev_state::dev_state_mut;
 use crate::harness::phases::BlockedCounter;
 use crate::harness::state::{Phase, current_phase};
 use crate::utils::AbortSignal;
@@ -220,8 +221,10 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
         // sous-agents de la phase (sous-répertoire `<phase>/`).
         let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
     }
-    config.conversation.write().dev.pilot_session = None;
-    config.conversation.write().dev.subagent_sessions.clear();
+    dev_state_mut(&mut config.conversation.write()).pilot_session = None;
+    dev_state_mut(&mut config.conversation.write())
+        .subagent_sessions
+        .clear();
     // 2. File d'attente des messages saisis pendant une exécution.
     let _ = drain_pending_messages();
     // 3. Compteur BLOCKED (purement RAM, Q7).
@@ -239,6 +242,7 @@ mod tests {
         route_target_pilot, set_caller_pilot, trigger_global_abort,
     };
     use crate::chat::AppContext;
+    use crate::harness::dev_state::{dev_state, dev_state_mut};
 
     #[test]
     fn route_target_pilot_maps_each_phase() {
@@ -289,7 +293,11 @@ mod tests {
         assert_eq!(blocked_count("T-1"), 0);
         assert!(config.conversation.read().session.is_none());
         // Étape 5 : la purge remet aussi `pilot_session` à None.
-        assert!(config.conversation.read().dev.pilot_session.is_none());
+        assert!(
+            dev_state(&config.conversation.read())
+                .pilot_session
+                .is_none()
+        );
     }
 
     #[test]
@@ -323,12 +331,14 @@ mod tests {
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
         unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
         let config: crate::chat::AppContext = AppContext::default();
-        config.conversation.write().dev.pilot_session =
+        dev_state_mut(&mut config.conversation.write()).pilot_session =
             Some(crate::chat::session::Session::default());
-        config.conversation.write().dev.subagent_sessions.insert(
-            "explorer".to_string(),
-            crate::chat::session::Session::default(),
-        );
+        dev_state_mut(&mut config.conversation.write())
+            .subagent_sessions
+            .insert(
+                "explorer".to_string(),
+                crate::chat::session::Session::default(),
+            );
         // Le nom de projet est dérivé du cwd : on se place dans un sous-dossier
         // du harness root pour que `project_harness_dir()` pointe sur `dir`.
         let cwd = std::env::current_dir().unwrap();
@@ -346,8 +356,16 @@ mod tests {
             !dir.join("pilot_sessions").join("specs").exists(),
             "sous-répertoire <phase>/ des sous-agents supprimé (étape 9)"
         );
-        assert!(config.conversation.read().dev.pilot_session.is_none());
-        assert!(config.conversation.read().dev.subagent_sessions.is_empty());
+        assert!(
+            dev_state(&config.conversation.read())
+                .pilot_session
+                .is_none()
+        );
+        assert!(
+            dev_state(&config.conversation.read())
+                .subagent_sessions
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -1,4 +1,4 @@
-use crate::chat::harness_role;
+use crate::chat::internal_agent_role;
 use crate::config::paths;
 
 use std::fs::read_to_string;
@@ -20,7 +20,7 @@ pub fn resolve_harness_agent_with(
     agents_dir: &Path,
     name: &str,
 ) -> Option<(HarnessAgentSource, String, String)> {
-    let role = harness_role(name)?;
+    let role = internal_agent_role(name)?;
     let card_path = agents_dir.join(name).join(paths::AGENT_CARD_FILE_NAME);
     if card_path.is_file() {
         let card = read_to_string(&card_path).ok()?;

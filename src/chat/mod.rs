@@ -1,6 +1,7 @@
 mod agent;
 mod context;
 mod conversation;
+mod dev_mode;
 mod input;
 mod message_display;
 mod role;
@@ -14,11 +15,14 @@ mod turn;
 mod tests;
 
 pub use self::agent::{
-    Agent, AgentConfig, AgentVariables, complete_agent_variables, harness_role,
-    is_reserved_agent_name, list_agents,
+    Agent, AgentConfig, AgentVariables, complete_agent_variables, internal_agent_role,
+    is_internal_agent_name, list_agents,
 };
 pub use self::context::AppContext;
-pub use self::conversation::{Conversation, HarnessUsage, LastMessage, TEMP_SESSION_NAME};
+pub use self::conversation::{Conversation, LastMessage, TEMP_SESSION_NAME, TokenUsage};
+pub use self::dev_mode::DevMode;
+#[cfg(test)]
+pub use self::dev_mode::FakeDevMode;
 pub use self::input::Input;
 pub use self::role::{Role, RoleLike};
 pub use self::state_flags::{AssertState, StateFlags};
