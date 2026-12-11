@@ -31,6 +31,11 @@ pub trait Provider: Send + Sync {
 
     fn setup_prompts(&self) -> &'static [SetupPrompt];
 
+    /// Other `type`s that mean this provider, such as the name of a known server.
+    fn aliases(&self) -> Vec<&'static str> {
+        vec![]
+    }
+
     fn chat_format(&self, model: &Model) -> Result<&'static dyn ChatFormat>;
 
     fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
@@ -104,8 +109,27 @@ pub struct ApiKeyProvider {
     pub embeddings: Option<(&'static dyn EmbeddingsFormat, &'static str)>,
     pub rerank: Option<(&'static dyn RerankFormat, &'static str)>,
     pub setup_prompts: &'static [SetupPrompt],
-    /// Known servers, by name, for an entry that gives no `api_base`.
-    pub known_hosts: &'static [(&'static str, &'static str)],
+    /// Servers known by name: their names also work as a `type`, and give the
+    /// `api_base` when an entry has none.
+    pub known_hosts: &'static [KnownHost],
+}
+
+/// A server known by name, for a provider that many servers implement.
+pub struct KnownHost {
+    pub name: &'static str,
+    pub api_base: &'static str,
+    /// When its rerank API is not at the provider's usual path.
+    pub rerank_path: Option<&'static str>,
+}
+
+impl KnownHost {
+    pub const fn new(name: &'static str, api_base: &'static str) -> Self {
+        Self {
+            name,
+            api_base,
+            rerank_path: None,
+        }
+    }
 }
 
 pub const API_KEY_PROMPT: SetupPrompt = SetupPrompt {
@@ -147,8 +171,14 @@ impl ApiKeyProvider {
     }
 
     fn known_host(&self, name: &str) -> Option<String> {
-        let host = self.known_hosts.iter().find(|(v, _)| *v == name);
-        host.map(|(_, api_base)| api_base.to_string())
+        let host = self.known_hosts.iter().find(|v| v.name == name);
+        host.map(|v| v.api_base.to_string())
+    }
+
+    /// The known server an entry is for, by the start of its name.
+    fn host_of(&self, entry: &ProviderEntry) -> Option<&KnownHost> {
+        let hosts = self.known_hosts.iter();
+        hosts.into_iter().find(|v| entry.name().starts_with(v.name))
     }
 
     fn path(&self, entry: &ProviderEntry, api: Api) -> Result<&'static str> {
@@ -156,8 +186,10 @@ impl ApiKeyProvider {
             Api::Chat { stream: true } => self.stream_path.or(Some(self.chat_path)),
             Api::Chat { stream: false } => Some(self.chat_path),
             Api::Embeddings => self.embeddings.map(|(_, path)| path),
-            Api::Rerank if entry.name().starts_with("ernie") => Some("/rerankers"),
-            Api::Rerank => self.rerank.map(|(_, path)| path),
+            Api::Rerank => {
+                let host_path = self.host_of(entry).and_then(|v| v.rerank_path);
+                host_path.or(self.rerank.map(|(_, path)| path))
+            }
         };
         path.ok_or_else(|| anyhow!("Unsupported api"))
     }
@@ -171,6 +203,10 @@ impl Provider for ApiKeyProvider {
 
     fn setup_prompts(&self) -> &'static [SetupPrompt] {
         self.setup_prompts
+    }
+
+    fn aliases(&self) -> Vec<&'static str> {
+        self.known_hosts.iter().map(|v| v.name).collect()
     }
 
     fn chat_format(&self, _model: &Model) -> Result<&'static dyn ChatFormat> {
