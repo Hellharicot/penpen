@@ -4,7 +4,7 @@
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
-use super::providers::cache_token;
+use super::providers::{cache_token, kinds};
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
@@ -851,4 +851,17 @@ async fn bundled_models_with_special_bodies() {
     }
     let cases = cases.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
     check("bundled-models", cases);
+}
+
+/// A provider without snapshots could change what it sends without anyone noticing.
+#[test]
+fn every_provider_has_traffic_snapshots() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/provider_traffic");
+    let missing: Vec<_> = kinds()
+        .filter(|kind| !dir.join(format!("{kind}.json")).exists())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "no traffic snapshots for {missing:?}: add a test in provider_traffic_tests.rs"
+    );
 }

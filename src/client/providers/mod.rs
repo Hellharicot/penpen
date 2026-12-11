@@ -1,5 +1,13 @@
 //! The providers PenPen can talk to. The files here are what every provider shares;
 //! each folder is one provider.
+//!
+//! Adding a provider:
+//! 1. Create its folder with a `mod.rs` declaring it: usually an `ApiKeyProvider`
+//!    (URL, auth header, paths), or an implementation of `Provider` for any other
+//!    kind of auth. Add it to `PROVIDERS` below.
+//! 2. If it speaks a protocol PenPen does not know yet, add a `chat.rs` with a
+//!    `WireFormat` (see `wire_format.rs`).
+//! 3. Add a test in `provider_traffic_tests.rs` and run it with `UPDATE_SNAPSHOTS=1`.
 
 mod anthropic;
 mod aws;
@@ -39,6 +47,12 @@ static PROVIDERS: &[&dyn Provider] = &[
 pub fn find_provider(kind: &str) -> Option<&'static dyn Provider> {
     let mut providers = PROVIDERS.iter().copied();
     providers.find(|v| v.kind() == kind || v.aliases().contains(&kind))
+}
+
+/// The `type` of every provider.
+#[cfg(test)]
+pub fn kinds() -> impl Iterator<Item = &'static str> {
+    PROVIDERS.iter().map(|v| v.kind())
 }
 
 /// What the first-run setup asks for a provider, by its exact `type`.
