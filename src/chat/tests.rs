@@ -1090,10 +1090,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     use std::env;
     use std::fs;
 
-    let dir = env::temp_dir().join(format!(
-        "penpen-date-session-test-{}",
-        std::process::id()
-    ));
+    let dir = env::temp_dir().join(format!("penpen-date-session-test-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let session_path = dir.join("long.yaml");
     let _ = fs::remove_file(&session_path);
@@ -1113,7 +1110,13 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     let date_count = |messages: &[Message]| -> usize {
         messages
             .iter()
-            .flat_map(|m| m.content.to_text().lines().map(|l| l.to_string()).collect::<Vec<_>>())
+            .flat_map(|m| {
+                m.content
+                    .to_text()
+                    .lines()
+                    .map(|l| l.to_string())
+                    .collect::<Vec<_>>()
+            })
             .filter(|l| l.starts_with("Current date:"))
             .count()
     };
@@ -1145,7 +1148,9 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
         // Persiste la session comme le ferait after_chat_completion.
         let mut conversation = global.conversation.write();
         let session = conversation.session.as_mut().unwrap();
-        session.add_message(&input, &format!("réponse {turn}")).unwrap();
+        session
+            .add_message(&input, &format!("réponse {turn}"))
+            .unwrap();
         session.save("long", &session_path, false).unwrap();
     }
 

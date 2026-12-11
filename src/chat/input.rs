@@ -1,9 +1,9 @@
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::Session;
-use crate::chat::{AppContext, Conversation, LastMessage, chat_completions};
+use crate::chat::{AppContext, Conversation, LastMessage, chat_completions, patch_messages};
 use crate::client::{
     ChatCompletionsData, Client, ImageUrl, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, ToolResult, init_client, patch_messages,
+    MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
 };
 use crate::utils::{
     AbortSignal, MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, base64_encode,

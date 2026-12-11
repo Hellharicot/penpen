@@ -13,10 +13,10 @@
 //!
 //! Le dispatch intervient dans `chat::eval_tool_calls` comme les outils
 //! Blackboard (étape 28) et oracle (étape 29).
-use crate::chat::{AppContext, eval_tool_calls};
+use crate::chat::{AppContext, eval_tool_calls, patch_messages};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
-    ModelType, SseHandler, init_client, patch_messages,
+    ModelType, SseHandler, init_client,
 };
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
