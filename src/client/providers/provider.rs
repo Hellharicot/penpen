@@ -3,7 +3,7 @@ use super::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
 use crate::client::Model;
 use crate::config::providers::ProviderEntry;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use indexmap::IndexMap;
 use reqwest::Client as ReqwestClient;
 use serde_json::Value;
@@ -75,5 +75,144 @@ impl RequestData {
 
     pub fn header(&mut self, name: &str, value: impl Into<String>) {
         self.headers.insert(name.to_string(), value.into());
+    }
+}
+
+// ---- Providers reached with an API key ------------------------------------------
+
+pub enum Auth {
+    Bearer,
+    /// The key alone, in this header.
+    Header(&'static str),
+}
+
+/// A provider reached with an API key. Paths are relative to the API base, and
+/// `{model}` stands for the model name.
+pub struct ApiKeyProvider {
+    pub kind: &'static str,
+    pub default_api_base: Option<&'static str>,
+    pub auth: Auth,
+    pub key_required: bool,
+    /// Fixed headers.
+    pub headers: &'static [(&'static str, &'static str)],
+    /// Headers whose value is a setting, when the user gives it.
+    pub setting_headers: &'static [(&'static str, &'static str)],
+    pub chat: &'static dyn ChatFormat,
+    pub chat_path: &'static str,
+    /// When streaming has a path of its own.
+    pub stream_path: Option<&'static str>,
+    pub embeddings: Option<(&'static dyn EmbeddingsFormat, &'static str)>,
+    pub rerank: Option<(&'static dyn RerankFormat, &'static str)>,
+    pub setup_prompts: &'static [SetupPrompt],
+    /// Known servers, by name, for an entry that gives no `api_base`.
+    pub known_hosts: &'static [(&'static str, &'static str)],
+}
+
+pub const API_KEY_PROMPT: SetupPrompt = SetupPrompt {
+    key: "api_key",
+    label: "API Key",
+    help: None,
+};
+
+impl ApiKeyProvider {
+    /// A provider with its `type` and chat format, and what most providers do for the
+    /// rest: a bearer key, OpenAI's paths, no embeddings or rerank. Change any of it
+    /// with `ApiKeyProvider { field: value, ..ApiKeyProvider::new(kind, chat) }`.
+    pub const fn new(kind: &'static str, chat: &'static dyn ChatFormat) -> Self {
+        Self {
+            kind,
+            default_api_base: None,
+            auth: Auth::Bearer,
+            key_required: true,
+            headers: &[],
+            setting_headers: &[],
+            chat,
+            chat_path: "/chat/completions",
+            stream_path: None,
+            embeddings: None,
+            rerank: None,
+            setup_prompts: &[API_KEY_PROMPT],
+            known_hosts: &[],
+        }
+    }
+
+    fn api_base(&self, entry: &ProviderEntry) -> Result<String> {
+        let api_base = entry
+            .setting("api_base")
+            .or_else(|| self.default_api_base.map(|v| v.to_string()))
+            .or_else(|| self.known_host(entry.name()))
+            .or_else(|| self.known_host(&entry.kind))
+            .ok_or_else(|| anyhow!("Miss 'api_base'"))?;
+        Ok(api_base.trim_end_matches('/').to_string())
+    }
+
+    fn known_host(&self, name: &str) -> Option<String> {
+        let host = self.known_hosts.iter().find(|(v, _)| *v == name);
+        host.map(|(_, api_base)| api_base.to_string())
+    }
+
+    fn path(&self, entry: &ProviderEntry, api: Api) -> Result<&'static str> {
+        let path = match api {
+            Api::Chat { stream: true } => self.stream_path.or(Some(self.chat_path)),
+            Api::Chat { stream: false } => Some(self.chat_path),
+            Api::Embeddings => self.embeddings.map(|(_, path)| path),
+            Api::Rerank if entry.name().starts_with("ernie") => Some("/rerankers"),
+            Api::Rerank => self.rerank.map(|(_, path)| path),
+        };
+        path.ok_or_else(|| anyhow!("Unsupported api"))
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for ApiKeyProvider {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+
+    fn setup_prompts(&self) -> &'static [SetupPrompt] {
+        self.setup_prompts
+    }
+
+    fn chat_format(&self, _model: &Model) -> Result<&'static dyn ChatFormat> {
+        Ok(self.chat)
+    }
+
+    fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
+        self.embeddings.map(|(format, _)| format)
+    }
+
+    fn rerank_format(&self) -> Option<&'static dyn RerankFormat> {
+        self.rerank.map(|(format, _)| format)
+    }
+
+    async fn request(
+        &self,
+        _http: &ReqwestClient,
+        entry: &ProviderEntry,
+        model: &Model,
+        api: Api,
+        body: Value,
+    ) -> Result<RequestData> {
+        let api_key = match self.key_required {
+            true => Some(entry.required_setting("api_key")?),
+            false => entry.setting("api_key"),
+        };
+        let path = self.path(entry, api)?.replace("{model}", model.real_name());
+        let mut request = RequestData::new(format!("{}{path}", self.api_base(entry)?), body);
+        for (header, value) in self.headers {
+            request.header(header, *value);
+        }
+        for (header, key) in self.setting_headers {
+            if let Some(value) = entry.setting(key) {
+                request.header(header, value);
+            }
+        }
+        if let Some(api_key) = api_key {
+            match self.auth {
+                Auth::Bearer => request.bearer_auth(api_key),
+                Auth::Header(header) => request.header(header, api_key),
+            }
+        }
+        Ok(request)
     }
 }

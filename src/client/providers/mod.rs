@@ -2,7 +2,6 @@
 //! each folder is one provider.
 
 mod anthropic;
-mod api_key;
 mod aws;
 mod cohere;
 mod google;
@@ -16,36 +15,42 @@ pub mod setup;
 pub mod stream_writer;
 pub mod wire_format;
 
-use self::api_key::{
-    API_KEY_PROVIDERS, OPENAI_COMPATIBLE, OPENAI_COMPATIBLE_HOSTS, compatible_host,
-};
-use self::aws::Bedrock;
-use self::google::VertexAi;
 use self::provider::Provider;
 
-pub use self::api_key::OPENAI_COMPATIBLE as OPENAI_COMPATIBLE_KIND;
+pub use self::openai::{
+    COMPATIBLE_HOSTS as OPENAI_COMPATIBLE_HOSTS, COMPATIBLE_KIND as OPENAI_COMPATIBLE_KIND,
+    known_host as compatible_host,
+};
 
 #[cfg(test)]
 pub use self::google::cache_token;
 
-fn all_providers() -> impl Iterator<Item = &'static dyn Provider> {
-    let api_key = API_KEY_PROVIDERS.iter().map(|v| v as &dyn Provider);
-    let others: [&dyn Provider; 2] = [&VertexAi, &Bedrock];
-    api_key.chain(others)
-}
+/// Every provider, in the order the first-run setup offers them.
+static PROVIDERS: &[&dyn Provider] = &[
+    &openai::OPENAI,
+    &openai::OPENAI_COMPATIBLE,
+    &google::GEMINI,
+    &anthropic::CLAUDE,
+    &cohere::COHERE,
+    &openai::AZURE_OPENAI,
+    &mistral::MISTRAL,
+    &google::VertexAi,
+    &aws::Bedrock,
+];
 
-/// The provider of a `clients:` entry, from its `type`.
+/// The provider of a `clients:` entry, from its `type`. The name of a known
+/// OpenAI-compatible server works as a `type` too.
 pub fn find_provider(kind: &str) -> Option<&'static dyn Provider> {
     let kind = match compatible_host(kind) {
-        Some(_) => OPENAI_COMPATIBLE,
+        Some(_) => OPENAI_COMPATIBLE_KIND,
         None => kind,
     };
-    all_providers().find(|v| v.kind() == kind)
+    PROVIDERS.iter().copied().find(|v| v.kind() == kind)
 }
 
 /// What the first-run setup can offer.
 pub fn list_client_types() -> Vec<&'static str> {
-    let kinds = all_providers().map(|v| v.kind());
+    let kinds = PROVIDERS.iter().map(|v| v.kind());
     let hosts = OPENAI_COMPATIBLE_HOSTS.iter().map(|(name, _)| *name);
     kinds.chain(hosts).collect()
 }
