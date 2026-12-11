@@ -11,17 +11,22 @@ pub fn apply_extensions(
     provider: &Map<String, Value>,
     model: &Map<String, Value>,
 ) -> Result<()> {
-    let mut extensions = provider.clone();
-    for (key, value) in model {
-        override_with(extensions.entry(key.as_str()).or_insert(Value::Null), value);
-    }
-    for (key, value) in extensions {
+    for (key, value) in merge(provider, model) {
         if RESERVED.contains(&key.as_str()) {
             bail!("Invalid extension `{key}`: PenPen controls this field");
         }
         add(&mut body[key.as_str()], value, &key)?;
     }
     Ok(())
+}
+
+/// The provider's settings with the model's on top. Objects merge, anything else is replaced.
+pub fn merge(provider: &Map<String, Value>, model: &Map<String, Value>) -> Map<String, Value> {
+    let mut merged = provider.clone();
+    for (key, value) in model {
+        override_with(merged.entry(key.as_str()).or_insert(Value::Null), value);
+    }
+    merged
 }
 
 fn override_with(target: &mut Value, value: &Value) {

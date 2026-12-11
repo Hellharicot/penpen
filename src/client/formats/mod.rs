@@ -9,6 +9,8 @@ mod format;
 mod gemini;
 mod mistral;
 mod openai;
+mod openai_dialect;
+mod wire;
 
 pub use self::bedrock::{BedrockEmbeddings, BedrockFormat};
 pub use self::claude::ClaudeFormat;

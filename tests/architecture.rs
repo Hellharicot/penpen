@@ -270,3 +270,21 @@ fn client_formats_and_auth_are_independent() {
         }
     }
 }
+
+/// A vendor's format is read on its own: what several share lives in `body`,
+/// `openai_dialect` or `wire`, never in another vendor's file.
+#[test]
+fn client_formats_do_not_use_each_other() {
+    let vendors = ["bedrock", "claude", "cohere", "gemini", "mistral", "openai"];
+    for vendor in vendors {
+        let file = src_dir()
+            .join("client/formats")
+            .join(format!("{vendor}.rs"));
+        let code = production_code(&fs::read_to_string(&file).unwrap());
+        for other in vendors.iter().filter(|v| **v != vendor) {
+            for path in [format!("super::{other}::"), format!("formats::{other}::")] {
+                assert!(!code.contains(&path), "{vendor}.rs uses {path}");
+            }
+        }
+    }
+}

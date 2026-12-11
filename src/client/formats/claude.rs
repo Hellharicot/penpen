@@ -1,20 +1,35 @@
-use super::body::{reject_network_images, set_some, split_data_url, thinking_budget};
-use super::format::{ChatFormat, StreamParser};
+//! Anthropic's Messages API.
+use super::body::{Thinking, reject_network_images, split_data_url, thinking};
+use super::wire::WireFormat;
 use crate::client::stream_writer::StreamWriter;
 use crate::client::thinking::with_thinking;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, Message, MessageContent,
-    MessageContentPart, MessageContentToolCalls, Model, ToolCall, extract_system_message,
+    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, JsonSchema, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall,
+    extract_system_message,
 };
 use crate::utils::strip_think_tag;
 
 use anyhow::{Result, bail};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
+#[derive(Clone)]
 pub struct ClaudeFormat;
 
-impl ChatFormat for ClaudeFormat {
-    fn build_body(&self, data: ChatCompletionsData, model: &Model) -> Result<Value> {
+impl WireFormat for ClaudeFormat {
+    type Request = Request;
+    type Response = Response;
+    type Event = Event;
+    type StreamState = StreamState;
+    type Params = Params;
+
+    fn build_request(
+        &self,
+        data: ChatCompletionsData,
+        params: Params,
+        model: &Model,
+    ) -> Result<Request> {
         let ChatCompletionsData {
             mut messages,
             temperature,
@@ -23,182 +38,332 @@ impl ChatFormat for ClaudeFormat {
             stream,
         } = data;
         reject_network_images(&messages)?;
-        let system_message = extract_system_message(&mut messages);
-
+        let system = extract_system_message(&mut messages);
         let last = messages.len().saturating_sub(1);
-        let messages: Vec<Value> = messages
+        let messages = messages
             .into_iter()
             .enumerate()
-            .flat_map(|(i, message)| build_message(message, i == last))
+            .flat_map(|(i, message)| build_messages(message, i == last))
             .collect();
-
-        let mut body = json!({
-            "model": model.real_name(),
-            "messages": messages,
-        });
-        set_some(&mut body, "system", system_message);
-        set_some(&mut body, "max_tokens", model.max_tokens_param());
         // Sampling parameters are not allowed together with thinking.
-        if let Some(budget_tokens) = thinking_budget(model) {
-            body["thinking"] = json!({"type": "enabled", "budget_tokens": budget_tokens});
-        } else {
-            set_some(&mut body, "temperature", temperature);
-            set_some(&mut body, "top_p", top_p);
+        let thinking = thinking(model);
+        let sampling = |value: Option<f64>| value.filter(|_| thinking.is_none());
+        if thinking.is_some() && params.top_k.is_some() {
+            bail!("`top_k` cannot be used with thinking (`reasoning.budget_tokens`)");
         }
-        if stream {
-            body["stream"] = true.into();
-        }
-        if let Some(functions) = functions {
-            body["tools"] = functions.iter().map(build_tool).collect();
-        }
-        Ok(body)
+        Ok(Request {
+            model: model.real_name().to_string(),
+            messages,
+            system,
+            max_tokens: model.max_tokens_param(),
+            temperature: sampling(temperature),
+            top_p: sampling(top_p),
+            params,
+            thinking,
+            stream: stream.then_some(true),
+            tools: functions.map(|v| v.into_iter().map(Tool::from).collect()),
+        })
     }
 
-    fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput> {
+    fn read_response(&self, response: Response) -> Result<ChatCompletionsOutput> {
         let mut texts = vec![];
         let mut thinking = None;
         let mut tool_calls = vec![];
-        for item in reply["content"].as_array().into_iter().flatten() {
-            match item["type"].as_str() {
-                Some("thinking") => thinking = item["thinking"].as_str().or(thinking),
-                Some("text") => texts.extend(item["text"].as_str().filter(|v| !v.is_empty())),
-                Some("tool_use") => tool_calls.extend(parse_tool_use(item)),
+        for block in response.content {
+            match block {
+                ReplyBlock::Thinking { thinking: text } => thinking = Some(text),
+                ReplyBlock::Text { text } if !text.is_empty() => texts.push(text),
+                ReplyBlock::ToolUse { id, name, input } => {
+                    tool_calls.push(ToolCall::new(name, input, Some(id)));
+                }
                 _ => {}
             }
         }
-        let text = with_thinking(thinking, &texts.join("\n\n"));
-        if text.is_empty() && tool_calls.is_empty() {
-            bail!("Invalid response data: {reply}");
-        }
         Ok(ChatCompletionsOutput {
-            text,
+            text: with_thinking(thinking.as_deref(), &texts.join("\n\n")),
             tool_calls,
-            id: reply["id"].as_str().map(|v| v.to_string()),
-            input_tokens: reply["usage"]["input_tokens"].as_u64(),
-            output_tokens: reply["usage"]["output_tokens"].as_u64(),
+            id: response.id,
+            input_tokens: response.usage.input_tokens,
+            output_tokens: response.usage.output_tokens,
             cached_tokens: None,
         })
     }
 
-    fn stream_parser(&self) -> Box<dyn StreamParser> {
-        Box::new(ClaudeStream { input_tokens: 0 })
-    }
-}
-
-struct ClaudeStream {
-    input_tokens: u64,
-}
-
-impl StreamParser for ClaudeStream {
-    fn on_event(&mut self, _event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()> {
-        match data["type"].as_str() {
-            Some("message_start") => {
-                let usage = &data["message"]["usage"];
-                self.input_tokens = usage["input_tokens"].as_u64().unwrap_or_default();
+    fn on_event(
+        &self,
+        state: &mut StreamState,
+        event: Event,
+        out: &mut StreamWriter,
+    ) -> Result<()> {
+        match event {
+            Event::MessageStart { message } => {
+                state.input_tokens = message.usage.input_tokens.unwrap_or_default();
             }
-            Some("content_block_start") => {
-                let block = &data["content_block"];
-                if let (Some("tool_use"), Some(name), Some(id)) = (
-                    block["type"].as_str(),
-                    block["name"].as_str(),
-                    block["id"].as_str(),
-                ) {
-                    out.start_tool_call(id, name)?;
+            Event::ContentBlockStart {
+                content_block: StartBlock::ToolUse { id, name },
+            } => out.start_tool_call(&id, &name)?,
+            Event::ContentBlockDelta { delta } => {
+                if let Some(text) = delta.text {
+                    out.text(&text)?;
+                } else if let Some(text) = delta.thinking {
+                    out.thinking(&text)?;
+                } else if let Some(arguments) = delta.partial_json {
+                    out.tool_arguments(&arguments);
                 }
             }
-            Some("content_block_delta") => {
-                let delta = &data["delta"];
-                if let Some(text) = delta["text"].as_str() {
-                    out.text(text)?;
-                } else if let Some(text) = delta["thinking"].as_str() {
-                    out.thinking(text)?;
-                } else if let Some(arguments) = delta["partial_json"].as_str() {
-                    out.tool_arguments(arguments);
-                }
-            }
-            Some("content_block_stop") => out.close_thinking()?,
-            Some("message_delta") => {
-                if let Some(output_tokens) = data["usage"]["output_tokens"].as_u64() {
-                    out.usage(self.input_tokens, 0, output_tokens);
-                }
-            }
+            Event::ContentBlockStop => out.close_thinking()?,
+            Event::MessageDelta {
+                usage:
+                    Some(Usage {
+                        output_tokens: Some(output_tokens),
+                        ..
+                    }),
+            } => out.usage(state.input_tokens, 0, output_tokens),
             _ => {}
         }
         Ok(())
     }
 }
 
-fn parse_tool_use(item: &Value) -> Option<ToolCall> {
-    let name = item["name"].as_str()?;
-    let input = item.get("input")?;
-    let id = item["id"].as_str()?;
-    Some(ToolCall::new(name.into(), input.clone(), Some(id.into())))
+/// What users can set under `params:` in `config.yaml`.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Params {
+    /// Only sample from the k most likely tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_k: Option<u32>,
+    /// Text that stops the generation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_sequences: Option<Vec<String>>,
 }
 
-fn build_tool(function: &FunctionDeclaration) -> Value {
-    json!({
-        "name": function.name,
-        "description": function.description,
-        "input_schema": function.parameters,
-    })
+#[derive(Default)]
+pub struct StreamState {
+    /// Sent at the start of the stream, reported with the output tokens at its end.
+    input_tokens: u64,
 }
 
-fn build_message(message: Message, is_last: bool) -> Vec<Value> {
+// ---- Request -------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct Request {
+    model: String,
+    messages: Vec<RequestMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    system: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<isize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<Thinking>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f64>,
+    #[serde(flatten)]
+    params: Params,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Tool>>,
+}
+
+#[derive(Serialize)]
+struct RequestMessage {
+    role: MessageRole,
+    content: Content,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Blocks(Vec<RequestBlock>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RequestBlock {
+    Text {
+        text: String,
+    },
+    Image {
+        source: ImageSource,
+    },
+    ToolUse {
+        id: Option<String>,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        tool_use_id: Option<String>,
+        content: String,
+    },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ImageSource {
+    Base64 { media_type: String, data: String },
+}
+
+#[derive(Serialize)]
+struct Tool {
+    name: String,
+    description: String,
+    input_schema: JsonSchema,
+}
+
+impl From<FunctionDeclaration> for Tool {
+    fn from(function: FunctionDeclaration) -> Self {
+        Self {
+            name: function.name,
+            description: function.description,
+            input_schema: function.parameters,
+        }
+    }
+}
+
+/// One PenPen message, as one or more Claude messages: a tool exchange becomes the
+/// assistant's `tool_use` blocks followed by the user's `tool_result` blocks.
+fn build_messages(message: Message, is_last: bool) -> Vec<RequestMessage> {
     let Message { role, content } = message;
-    match content {
+    let content = match content {
+        // Past reasoning is not sent back.
         MessageContent::Text(text) if role.is_assistant() && !is_last => {
-            vec![json!({ "role": role, "content": strip_think_tag(&text) })]
+            Content::Text(strip_think_tag(&text).into_owned())
         }
-        MessageContent::Text(text) => vec![json!({ "role": role, "content": text })],
+        MessageContent::Text(text) => Content::Text(text),
         MessageContent::Array(parts) => {
-            let content: Vec<Value> = parts.into_iter().map(build_part).collect();
-            vec![json!({ "role": role, "content": content })]
+            Content::Blocks(parts.into_iter().map(build_part).collect())
         }
-        MessageContent::ToolCalls(calls) => build_tool_exchange(calls),
-    }
+        MessageContent::ToolCalls(calls) => return build_tool_exchange(calls),
+    };
+    vec![RequestMessage { role, content }]
 }
 
-fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<Value> {
-    let MessageContentToolCalls {
-        tool_results, text, ..
-    } = calls;
-    let mut assistant_parts = vec![];
-    let mut user_parts = vec![];
-    if !text.is_empty() {
-        assistant_parts.push(json!({ "type": "text", "text": text }));
+fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<RequestMessage> {
+    let mut uses = vec![];
+    let mut results = vec![];
+    if !calls.text.is_empty() {
+        uses.push(RequestBlock::Text { text: calls.text });
     }
-    for tool_result in tool_results {
-        assistant_parts.push(json!({
-            "type": "tool_use",
-            "id": tool_result.call.id,
-            "name": tool_result.call.name,
-            "input": tool_result.call.arguments,
-        }));
-        user_parts.push(json!({
-            "type": "tool_result",
-            "tool_use_id": tool_result.call.id,
-            "content": tool_result.output.to_string(),
-        }));
+    for result in calls.tool_results {
+        results.push(RequestBlock::ToolResult {
+            tool_use_id: result.call.id.clone(),
+            content: result.output.to_string(),
+        });
+        uses.push(RequestBlock::ToolUse {
+            id: result.call.id,
+            name: result.call.name,
+            input: result.call.arguments,
+        });
     }
     vec![
-        json!({ "role": "assistant", "content": assistant_parts }),
-        json!({ "role": "user", "content": user_parts }),
+        RequestMessage {
+            role: MessageRole::Assistant,
+            content: Content::Blocks(uses),
+        },
+        RequestMessage {
+            role: MessageRole::User,
+            content: Content::Blocks(results),
+        },
     ]
 }
 
-fn build_part(part: MessageContentPart) -> Value {
+fn build_part(part: MessageContentPart) -> RequestBlock {
     match part {
-        MessageContentPart::Text { text } => json!({ "type": "text", "text": text }),
+        MessageContentPart::Text { text } => RequestBlock::Text { text },
         MessageContentPart::ImageUrl { image_url } => {
             let (media_type, data) = split_data_url(&image_url.url).unwrap_or_default();
-            json!({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": media_type,
-                    "data": data,
-                }
-            })
+            RequestBlock::Image {
+                source: ImageSource::Base64 {
+                    media_type: media_type.to_string(),
+                    data: data.to_string(),
+                },
+            }
         }
     }
+}
+
+// ---- Response ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Response {
+    id: Option<String>,
+    #[serde(default)]
+    content: Vec<ReplyBlock>,
+    #[serde(default)]
+    usage: Usage,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ReplyBlock {
+    Thinking {
+        thinking: String,
+    },
+    Text {
+        text: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Usage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
+}
+
+// ---- Stream --------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    MessageStart {
+        message: StartMessage,
+    },
+    ContentBlockStart {
+        content_block: StartBlock,
+    },
+    ContentBlockDelta {
+        delta: Delta,
+    },
+    ContentBlockStop,
+    MessageDelta {
+        usage: Option<Usage>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+pub struct StartMessage {
+    #[serde(default)]
+    usage: Usage,
+}
+
+/// Only a tool call needs its start: text and thinking arrive as deltas.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum StartBlock {
+    ToolUse {
+        id: String,
+        name: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+/// Holds one of the three, whatever its `type` says.
+#[derive(Deserialize)]
+pub struct Delta {
+    text: Option<String>,
+    thinking: Option<String>,
+    partial_json: Option<String>,
 }

@@ -375,5 +375,57 @@
     "result": {
       "error": "bad key (type: auth)"
     }
+  },
+  "chat_params": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "content-type": "application/json",
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "key"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25,
+        "top_k": 5,
+        "stop_sequences": [
+          "END"
+        ]
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.\n\nWarm.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "id": "r1",
+      "usage": [
+        100,
+        null,
+        20
+      ]
+    }
+  },
+  "chat_params_with_thinking": {
+    "error": "`top_k` cannot be used with thinking (`reasoning.budget_tokens`)"
   }
 }

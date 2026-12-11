@@ -1,95 +1,258 @@
-use super::body::parse_embeddings;
-use super::format::{ChatFormat, EmbeddingsFormat, StreamParser};
-use super::openai::{OpenAiFormat, parse_tool_calls};
+//! Cohere's v2 chat API: OpenAI's request, with replies and stream events of its own.
+use super::body::{input_type, nullable, parse_embeddings};
+use super::format::EmbeddingsFormat;
+use super::openai_dialect::{
+    ReplyToolCall, RequestMessage, Tool, build_messages, read_tool_calls, tools,
+};
+use super::wire::WireFormat;
 use crate::client::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
 };
 
-use anyhow::{Result, bail};
-use serde::Deserialize;
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// OpenAI's request body, with replies of its own.
+#[derive(Clone)]
 pub struct CohereFormat;
 
-impl ChatFormat for CohereFormat {
-    fn build_body(&self, data: ChatCompletionsData, model: &Model) -> Result<Value> {
-        let format = OpenAiFormat {
-            stream_usage: false,
-        };
-        let mut body = format.build_body(data, model)?;
-        if let Some(body) = body.as_object_mut()
-            && let Some(top_p) = body.remove("top_p")
-        {
-            body.insert("p".to_string(), top_p);
-        }
-        Ok(body)
+impl WireFormat for CohereFormat {
+    type Request = Request;
+    type Response = Response;
+    type Event = Event;
+    type StreamState = ();
+    type Params = Params;
+
+    fn build_request(
+        &self,
+        data: ChatCompletionsData,
+        params: Params,
+        model: &Model,
+    ) -> Result<Request> {
+        Ok(Request {
+            model: model.real_name().to_string(),
+            messages: build_messages(data.messages),
+            max_tokens: model.max_tokens_param(),
+            temperature: data.temperature,
+            p: data.top_p,
+            params,
+            stream: data.stream.then_some(true),
+            tools: data.functions.map(tools),
+        })
     }
 
-    fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput> {
-        let message = &reply["message"];
-        let tool_calls = parse_tool_calls(&message["tool_calls"])?;
-        let mut text = message["content"][0]["text"].as_str().unwrap_or_default();
-        if text.is_empty() && !tool_calls.is_empty() {
-            text = message["tool_plan"].as_str().unwrap_or_default();
-        }
-        if text.is_empty() && tool_calls.is_empty() {
-            bail!("Invalid response data: {reply}");
-        }
-        let usage = &reply["usage"]["billed_units"];
-        Ok(ChatCompletionsOutput {
-            text: text.to_string(),
+    fn read_response(&self, response: Response) -> Result<ChatCompletionsOutput> {
+        let ReplyMessage {
+            content,
+            tool_plan,
             tool_calls,
-            id: reply["id"].as_str().map(|v| v.to_string()),
-            input_tokens: usage["input_tokens"].as_u64(),
-            output_tokens: usage["output_tokens"].as_u64(),
+        } = response.message;
+        let tool_calls = read_tool_calls(tool_calls)?;
+        let mut text = content.into_iter().next().and_then(|v| v.text);
+        // The plan stands for the answer when the model only calls tools.
+        if text.as_deref().unwrap_or_default().is_empty() && !tool_calls.is_empty() {
+            text = tool_plan;
+        }
+        let billed = response.usage.billed_units;
+        Ok(ChatCompletionsOutput {
+            text: text.unwrap_or_default(),
+            tool_calls,
+            id: response.id,
+            input_tokens: billed.input_tokens(),
+            output_tokens: billed.output_tokens(),
             cached_tokens: None,
         })
     }
 
-    fn stream_parser(&self) -> Box<dyn StreamParser> {
-        Box::new(CohereStream)
-    }
-}
-
-struct CohereStream;
-
-impl StreamParser for CohereStream {
-    fn on_event(&mut self, _event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()> {
-        let message = &data["delta"]["message"];
-        let call = &message["tool_calls"];
-        match data["type"].as_str() {
-            Some("content-delta") => {
-                out.text(message["content"]["text"].as_str().unwrap_or_default())?
+    fn on_event(&self, _state: &mut (), event: Event, out: &mut StreamWriter) -> Result<()> {
+        match event {
+            Event::ContentDelta { delta } => {
+                let text = delta.message.content.text.unwrap_or_default();
+                out.text(&text)?
             }
-            Some("tool-plan-delta") => {
-                out.text(message["tool_plan"].as_str().unwrap_or_default())?
+            Event::ToolPlanDelta { delta } => {
+                out.text(&delta.message.tool_plan.unwrap_or_default())?
             }
-            Some("tool-call-start") => {
-                if let (Some(id), Some(name)) =
-                    (call["id"].as_str(), call["function"]["name"].as_str())
+            Event::ToolCallStart { delta } => {
+                let call = delta.message.tool_calls;
+                if let (Some(id), Some(name)) = (call.id, call.function.name) {
+                    out.start_tool_call(&id, &name)?;
+                }
+            }
+            Event::ToolCallDelta { delta } => {
+                let arguments = delta.message.tool_calls.function.arguments;
+                out.tool_arguments(&arguments.unwrap_or_default())
+            }
+            Event::MessageEnd { delta } => {
+                let billed = delta.usage.billed_units;
+                if let (Some(input), Some(output)) = (billed.input_tokens(), billed.output_tokens())
                 {
-                    out.start_tool_call(id, name)?;
+                    out.usage(input, 0, output);
                 }
             }
-            Some("tool-call-delta") => {
-                out.tool_arguments(call["function"]["arguments"].as_str().unwrap_or_default())
-            }
-            Some("message-end") => {
-                let usage = &data["delta"]["usage"]["billed_units"];
-                if let (Some(input_tokens), Some(output_tokens)) = (
-                    usage["input_tokens"].as_u64(),
-                    usage["output_tokens"].as_u64(),
-                ) {
-                    out.usage(input_tokens, 0, output_tokens);
-                }
-            }
-            _ => {}
+            Event::Other => {}
         }
         Ok(())
     }
 }
+
+/// What users can set under `params:` in `config.yaml`.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Params {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_sequences: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frequency_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presence_penalty: Option<f64>,
+    /// Only sample from the k most likely tokens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    k: Option<u32>,
+}
+
+// ---- Request -------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct Request {
+    model: String,
+    messages: Vec<RequestMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<isize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    /// `top_p`, under Cohere's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    p: Option<f64>,
+    #[serde(flatten)]
+    params: Params,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Tool>>,
+}
+
+// ---- Response ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Response {
+    id: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    message: ReplyMessage,
+    #[serde(default, deserialize_with = "nullable")]
+    usage: Usage,
+}
+
+#[derive(Default, Deserialize)]
+struct ReplyMessage {
+    #[serde(default, deserialize_with = "nullable")]
+    content: Vec<ContentItem>,
+    tool_plan: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    tool_calls: Vec<ReplyToolCall>,
+}
+
+#[derive(Deserialize)]
+struct ContentItem {
+    text: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Usage {
+    #[serde(default, deserialize_with = "nullable")]
+    billed_units: BilledUnits,
+}
+
+/// Cohere may send these as decimals.
+#[derive(Default, Deserialize)]
+struct BilledUnits {
+    input_tokens: Option<f64>,
+    output_tokens: Option<f64>,
+}
+
+impl BilledUnits {
+    fn input_tokens(&self) -> Option<u64> {
+        self.input_tokens.map(|v| v as u64)
+    }
+
+    fn output_tokens(&self) -> Option<u64> {
+        self.output_tokens.map(|v| v as u64)
+    }
+}
+
+// ---- Stream --------------------------------------------------------------------
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Event {
+    ContentDelta {
+        #[serde(default, deserialize_with = "nullable")]
+        delta: Delta,
+    },
+    ToolPlanDelta {
+        #[serde(default, deserialize_with = "nullable")]
+        delta: Delta,
+    },
+    ToolCallStart {
+        #[serde(default, deserialize_with = "nullable")]
+        delta: Delta,
+    },
+    ToolCallDelta {
+        #[serde(default, deserialize_with = "nullable")]
+        delta: Delta,
+    },
+    MessageEnd {
+        #[serde(default, deserialize_with = "nullable")]
+        delta: EndDelta,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Default, Deserialize)]
+pub struct Delta {
+    #[serde(default, deserialize_with = "nullable")]
+    message: DeltaMessage,
+}
+
+#[derive(Default, Deserialize)]
+struct DeltaMessage {
+    #[serde(default, deserialize_with = "nullable")]
+    content: DeltaContent,
+    tool_plan: Option<String>,
+    /// One call, not a list.
+    #[serde(default, deserialize_with = "nullable")]
+    tool_calls: DeltaCall,
+}
+
+#[derive(Default, Deserialize)]
+struct DeltaContent {
+    text: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct DeltaCall {
+    id: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    function: DeltaFunction,
+}
+
+#[derive(Default, Deserialize)]
+struct DeltaFunction {
+    name: Option<String>,
+    arguments: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+pub struct EndDelta {
+    #[serde(default, deserialize_with = "nullable")]
+    usage: Usage,
+}
+
+// ---- Embeddings ----------------------------------------------------------------
 
 pub struct CohereEmbeddings;
 
@@ -114,12 +277,5 @@ impl EmbeddingsFormat for CohereEmbeddings {
         }
         let reply: Reply = parse_embeddings(reply)?;
         Ok(reply.embeddings.float)
-    }
-}
-
-pub(super) fn input_type(data: &EmbeddingsData) -> &'static str {
-    match data.query {
-        true => "search_query",
-        false => "search_document",
     }
 }
