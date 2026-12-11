@@ -763,7 +763,12 @@ fn test_default_prompt_shows_dev_indicator_only_in_dev() {
 
 #[test]
 fn p6_prompt_context_uses_agent_override_model_when_set() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+
     let mut config = Conversation::default();
+    // The override model must belong to a configured client to be resolved.
+    let openai_config = ProviderEntry::new("openai", vec![ModelData::new("gpt-4o-mini")]);
+    config.settings.providers.write().clients = vec![openai_config];
     config.working_mode = WorkingMode::Dev;
     config.dev.pilot = Some("%dev%".to_string());
     config.dev.pilot_model = Some("openai:gpt-4o-mini".to_string());

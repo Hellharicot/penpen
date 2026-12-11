@@ -1,8 +1,6 @@
 use super::message::{Message, MessageContent};
-use super::{list_all_models, list_client_names};
 use crate::client::ToolResult;
 use crate::config::providers::ModelData;
-use crate::config::settings::ProviderSettings;
 use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
@@ -40,40 +38,6 @@ impl Model {
                 data: v.clone(),
             })
             .collect()
-    }
-
-    pub fn retrieve_model(
-        config: &ProviderSettings,
-        model_id: &str,
-        model_type: ModelType,
-    ) -> Result<Self> {
-        let models = list_all_models(config);
-        let (client_name, model_name) = model_id.split_once(':').unwrap_or((model_id, ""));
-
-        if model_name.is_empty() {
-            let first = models
-                .iter()
-                .find(|v| v.client_name == client_name && v.model_type() == model_type);
-            return match first {
-                Some(model) => Ok((*model).clone()),
-                None => bail!("Unknown {model_type} model '{model_id}'"),
-            };
-        }
-
-        if let Some(model) = models.iter().find(|v| v.id() == model_id) {
-            if model.model_type() != model_type {
-                bail!("Model '{model_id}' is not a {model_type} model")
-            }
-            return Ok((*model).clone());
-        }
-
-        let is_known_client = list_client_names(config).iter().any(|v| v == client_name);
-        if !is_known_client || !model_type.can_create_from_name() {
-            bail!("Unknown {model_type} model '{model_id}'")
-        }
-        let mut model = Self::new(client_name, model_name);
-        model.data.model_type = model_type.to_string();
-        Ok(model)
     }
 
     pub fn id(&self) -> String {

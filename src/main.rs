@@ -32,8 +32,9 @@ use crate::render::print_markdown;
 use crate::render::render_error;
 use crate::repl::Repl;
 use crate::utils::{
-    AbortSignal, IS_STDOUT_TERMINAL, SHELL, Shell, append_to_shell_history, color_text,
-    create_abort_signal, dimmed_text, get_env_name, read_single_key, run_command, set_text,
+    AbortSignal, IS_STDOUT_TERMINAL, SHELL, Shell, abortable_run_with_spinner,
+    append_to_shell_history, color_text, create_abort_signal, dimmed_text, get_env_name,
+    read_single_key, run_command, set_text,
 };
 use log::debug;
 
@@ -89,7 +90,11 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
 
     if cli.sync_models {
         let url = config.settings.providers.read().sync_models_url();
-        return sync_models(&url, abort_signal.clone()).await;
+        let sync = sync_models(&url);
+        let path = abortable_run_with_spinner(sync, "Fetching models.yaml", abort_signal).await?;
+        println!("✓ Fetched '{url}'");
+        println!("✓ Updated '{}'", path.display());
+        return Ok(());
     }
 
     if cli.list_models {

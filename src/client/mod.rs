@@ -31,6 +31,5 @@ pub use self::stream_handler::{SseEvent, SseHandler};
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
 
 // Only for the modules inside `client`.
-use self::known_models::list_client_names;
 use self::message::extract_system_message;
 use self::pipeline::RerankOutput;
