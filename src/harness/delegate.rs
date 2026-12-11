@@ -525,7 +525,8 @@ pub(crate) async fn run_subagent_session_inner(
         {
             bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
         }
-        patch_messages(messages, &model);
+        let system_prompt_date = config.settings.run.read().system_prompt_date;
+        patch_messages(messages, &model, system_prompt_date);
         let data = build_subagent_completion_data(config, messages, &functions);
         // CTRL+C : interruption de l'agent courant sans quitter le process —
         // on annule la requête en cours et on rend la main au pilote.
@@ -1361,7 +1362,8 @@ mod tests {
             {
                 bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
             }
-            patch_messages(messages, &model);
+            let system_prompt_date = config.settings.run.read().system_prompt_date;
+            patch_messages(messages, &model, system_prompt_date);
             let data = build_subagent_completion_data(config, messages, &functions);
             let output = client
                 .chat_completions(data)

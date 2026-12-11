@@ -89,6 +89,7 @@ max_tool_output_chars: 8
 max_rounds: 3
 activity_log: false
 activity_log_max_lines: 11
+system_prompt_date: false
 clients:
   - type: openai
     name: custom
@@ -105,6 +106,7 @@ clients:
         let run = settings.run.read();
         assert!(run.dry_run);
         assert!(!run.stream);
+        assert!(!run.system_prompt_date);
     }
     {
         let repl = settings.repl.read();
@@ -166,6 +168,18 @@ clients:
         );
     }
     assert_eq!(settings.serve.read().serve_addr(), "0.0.0.0:1");
+}
+
+#[test]
+fn system_prompt_date_defaults_to_true_and_is_configurable() {
+    assert!(Settings::default().run.read().system_prompt_date);
+    let parse = |yaml| {
+        let file: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
+        file.into_parts().0.run.read().system_prompt_date
+    };
+    assert!(parse(""));
+    assert!(parse("system_prompt_date: true\n"));
+    assert!(!parse("system_prompt_date: false\n"));
 }
 
 fn provider_entry(yaml: &str) -> ProviderEntry {

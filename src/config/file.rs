@@ -3,9 +3,9 @@ use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
     DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_MAX_ROUNDS,
-    DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS, DisplaySettings, HarnessSettings,
-    ModelDefaults, ProviderSettings, RagSettings, ReplSettings, RunFlags, ServeSettings,
-    SessionSettings, Settings, ToolSettings,
+    DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
+    DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings, RagSettings, ReplSettings,
+    RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
@@ -69,6 +69,7 @@ pub(crate) struct ConfigFile {
     max_rounds: i64,
     activity_log: bool,
     activity_log_max_lines: usize,
+    system_prompt_date: bool,
 }
 
 impl Default for ConfigFile {
@@ -117,6 +118,7 @@ impl Default for ConfigFile {
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
+            system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
         }
     }
 }
@@ -293,6 +295,9 @@ impl ConfigFile {
         if let Some(v) = read_env_value::<String>(&get_env_name("sync_models_url")) {
             self.sync_models_url = v;
         }
+        if let Some(Some(v)) = read_env_bool(&get_env_name("system_prompt_date")) {
+            self.system_prompt_date = v;
+        }
     }
 
     pub(crate) fn setup_document_loaders(&mut self) {
@@ -369,6 +374,7 @@ impl ConfigFile {
             run: shared(RunFlags {
                 dry_run: self.dry_run,
                 stream: self.stream,
+                system_prompt_date: self.system_prompt_date,
             }),
             serve: shared(ServeSettings {
                 serve_addr: self.serve_addr,

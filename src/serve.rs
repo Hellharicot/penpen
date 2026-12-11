@@ -307,7 +307,8 @@ impl Server {
         let completion_id = generate_completion_id();
         let created = jiff::Timestamp::now().as_second();
 
-        patch_messages(&mut messages, client.model());
+        let system_prompt_date = config.settings.run.read().system_prompt_date;
+        patch_messages(&mut messages, client.model(), system_prompt_date);
 
         let data: ChatCompletionsData = ChatCompletionsData {
             messages,

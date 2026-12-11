@@ -257,7 +257,8 @@ impl Input {
         stream: bool,
     ) -> Result<ChatCompletionsData> {
         let mut messages = self.build_messages()?;
-        patch_messages(&mut messages, model);
+        let system_prompt_date = self.config.settings.run.read().system_prompt_date;
+        patch_messages(&mut messages, model, system_prompt_date);
         model.guard_max_input_tokens(&messages)?;
         let (temperature, top_p) = (self.role().temperature(), self.role().top_p());
         let functions = self
