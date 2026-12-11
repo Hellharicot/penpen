@@ -1,8 +1,9 @@
-//! Google Vertex AI: several vendors' models behind one host.
+//! Where Vertex AI requests go, and which vendor's format each model speaks.
 use super::auth::google_access_token;
-use super::gemini::{GeminiFormat, VertexEmbeddings};
+use super::embeddings::VertexEmbeddings;
 use crate::client::Model;
 use crate::client::providers::anthropic::ClaudeFormat;
+use crate::client::providers::google::GeminiFormat;
 use crate::client::providers::openai_dialect::OpenAiFormat;
 use crate::client::providers::provider::RequestData;
 use crate::client::providers::provider::{Api, Provider, SetupPrompt};

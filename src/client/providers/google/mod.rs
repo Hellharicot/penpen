@@ -1,11 +1,8 @@
-//! Google: the Gemini API, and Vertex AI with the models of several vendors.
+//! Google's Gemini API. Vertex AI, which also serves Gemini, is an aggregator.
 
-mod auth;
 mod gemini;
-mod vertexai;
 
 pub use self::gemini::{GeminiEmbeddings, GeminiFormat};
-pub use self::vertexai::VertexAi;
 
 use crate::client::providers::provider::{ApiKeyProvider, Auth};
 
@@ -17,6 +14,3 @@ pub const GEMINI: ApiKeyProvider = ApiKeyProvider {
     embeddings: Some((&GeminiEmbeddings, "/models/{model}:batchEmbedContents")),
     ..ApiKeyProvider::new("gemini", &GeminiFormat)
 };
-
-#[cfg(test)]
-pub use self::auth::cache_token;
