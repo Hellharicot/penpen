@@ -5,9 +5,7 @@ mod compatible;
 mod embeddings;
 
 pub use self::chat::OpenAiFormat;
-pub use self::compatible::{
-    HOSTS as COMPATIBLE_HOSTS, KIND as COMPATIBLE_KIND, OPENAI_COMPATIBLE, known_host,
-};
+pub use self::compatible::{KIND as COMPATIBLE_KIND, OPENAI_COMPATIBLE, known_host};
 pub use self::embeddings::{CommonRerank, OpenAiEmbeddings};
 
 use crate::client::providers::provider::{API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt};

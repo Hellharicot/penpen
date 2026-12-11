@@ -17,10 +17,7 @@ pub mod wire_format;
 
 use self::provider::Provider;
 
-pub use self::openai::{
-    COMPATIBLE_HOSTS as OPENAI_COMPATIBLE_HOSTS, COMPATIBLE_KIND as OPENAI_COMPATIBLE_KIND,
-    known_host as compatible_host,
-};
+pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE_KIND, known_host as compatible_host};
 
 #[cfg(test)]
 pub use self::google::cache_token;
@@ -38,19 +35,15 @@ static PROVIDERS: &[&dyn Provider] = &[
     &aws::Bedrock,
 ];
 
-/// The provider of a `clients:` entry, from its `type`. The name of a known
-/// OpenAI-compatible server works as a `type` too.
+/// The provider of a `clients:` entry, from its `type` or one of its aliases.
 pub fn find_provider(kind: &str) -> Option<&'static dyn Provider> {
-    let kind = match compatible_host(kind) {
-        Some(_) => OPENAI_COMPATIBLE_KIND,
-        None => kind,
-    };
-    PROVIDERS.iter().copied().find(|v| v.kind() == kind)
+    let mut providers = PROVIDERS.iter().copied();
+    providers.find(|v| v.kind() == kind || v.aliases().contains(&kind))
 }
 
-/// What the first-run setup can offer.
+/// What the first-run setup can offer: every `type`, then every alias.
 pub fn list_client_types() -> Vec<&'static str> {
     let kinds = PROVIDERS.iter().map(|v| v.kind());
-    let hosts = OPENAI_COMPATIBLE_HOSTS.iter().map(|(name, _)| *name);
-    kinds.chain(hosts).collect()
+    let aliases = PROVIDERS.iter().flat_map(|v| v.aliases());
+    kinds.chain(aliases).collect()
 }
