@@ -1,10 +1,10 @@
 //! The client the rest of PenPen talks to, and its one implementation.
-use super::extensions::apply_extensions;
+use super::extensions::{apply_extensions, merge};
 use super::formats::{Framing, StreamParser};
 use super::providers::{Api, Provider, find_provider};
 use super::stream_writer::StreamWriter;
 use super::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model, ModelType,
     RerankData, RerankOutput, SseHandler, catch_error, json_stream, read_aws_events, sse_stream,
 };
 use crate::config::providers::ProviderEntry;
@@ -48,12 +48,36 @@ pub fn init_client(settings: &Shared<ProviderSettings>, model: Model) -> Result<
         (entry.name() == model.client_name()).then(|| (entry.clone(), provider))
     });
     let (entry, provider) = found.ok_or_else(|| anyhow!("Invalid model '{}'", model.id()))?;
+    let params = chat_params(provider, &entry, &model)
+        .with_context(|| format!("Invalid `params` for '{}'", model.id()))?;
     Ok(Box::new(ApiClient {
         entry,
         provider,
         user_agent: settings.user_agent.clone(),
         model,
+        params,
     }))
+}
+
+/// The client's `params` with the model's on top, checked by the chat format.
+/// Those of the client only reach its chat models.
+fn chat_params(
+    provider: &dyn Provider,
+    entry: &ProviderEntry,
+    model: &Model,
+) -> Result<Map<String, Value>> {
+    let own = &model.data().params;
+    if model.model_type() != ModelType::Chat {
+        if !own.is_empty() {
+            bail!("only chat models take `params`");
+        }
+        return Ok(Map::new());
+    }
+    let params = merge(&entry.params, own);
+    if !params.is_empty() {
+        provider.chat_format(model)?.check_params(&params)?;
+    }
+    Ok(params)
 }
 
 struct ApiClient {
@@ -61,6 +85,8 @@ struct ApiClient {
     provider: &'static dyn Provider,
     user_agent: Option<String>,
     model: Model,
+    /// Checked when the client is created.
+    params: Map<String, Value>,
 }
 
 impl ApiClient {
@@ -117,7 +143,7 @@ impl Client for ApiClient {
 
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {
         let format = self.provider.chat_format(&self.model)?;
-        let body = format.build_body(data, &self.model)?;
+        let body = format.build_body(data, &self.params, &self.model)?;
         let reply = self.send(Api::Chat { stream: false }, body).await?;
         format.parse_reply(&reply)
     }
@@ -128,7 +154,7 @@ impl Client for ApiClient {
         data: ChatCompletionsData,
     ) -> Result<()> {
         let format = self.provider.chat_format(&self.model)?;
-        let body = format.build_body(data, &self.model)?;
+        let body = format.build_body(data, &self.params, &self.model)?;
         let request = self.request(Api::Chat { stream: true }, body).await?;
         let mut parser = format.stream_parser();
         let mut writer = StreamWriter::new(handler);

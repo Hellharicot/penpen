@@ -110,6 +110,7 @@
         ],
         "max_tokens": 1000,
         "temperature": 0.5,
+        "p": 0.25,
         "tools": [
           {
             "type": "function",
@@ -140,8 +141,7 @@
               }
             }
           }
-        ],
-        "p": 0.25
+        ]
       }
     },
     "result": {
@@ -274,6 +274,8 @@
         ],
         "max_tokens": 1000,
         "temperature": 0.5,
+        "p": 0.25,
+        "stream": true,
         "tools": [
           {
             "type": "function",
@@ -304,9 +306,7 @@
               }
             }
           }
-        ],
-        "stream": true,
-        "p": 0.25
+        ]
       }
     },
     "result": {
@@ -402,5 +402,19 @@
         0.5
       ]
     ]
+  },
+  "chat_params": {
+    "model": "test-model",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "max_tokens": 1000,
+    "temperature": 0.5,
+    "p": 0.25,
+    "seed": 7,
+    "k": 40
   }
 }

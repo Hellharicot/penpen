@@ -1,9 +1,28 @@
 //! Helpers to build request bodies and read replies, shared by the formats.
-use crate::client::{Message, Model};
+use crate::client::{EmbeddingsData, Message, Model};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+/// For `#[serde(default, deserialize_with = "nullable")]`: vendors often send `null`
+/// where they mean "none", which serde would otherwise reject for a list or a struct.
+pub fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Cohere's `input_type`, also used by its models on Bedrock.
+pub fn input_type(data: &EmbeddingsData) -> &'static str {
+    match data.query {
+        true => "search_query",
+        false => "search_document",
+    }
+}
 
 pub fn parse_embeddings<T: DeserializeOwned>(reply: Value) -> Result<T> {
     serde_json::from_value(reply).context("Invalid embeddings data")
@@ -27,13 +46,15 @@ pub fn split_data_url(url: &str) -> Option<(&str, &str)> {
     url.strip_prefix("data:")?.split_once(";base64,")
 }
 
-/// The budget of `reasoning: {budget_tokens: n}`, for the Claude models.
-pub fn thinking_budget(model: &Model) -> Option<u64> {
-    model.reasoning()?.get("budget_tokens")?.as_u64()
+/// Extended thinking of the Claude models, wherever they are hosted.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Thinking {
+    Enabled { budget_tokens: u64 },
 }
 
-pub fn set_some<T: Into<Value>>(object: &mut Value, key: &str, value: Option<T>) {
-    if let Some(value) = value {
-        object[key] = value.into();
-    }
+/// From `reasoning: {budget_tokens: n}` in the model's config.
+pub fn thinking(model: &Model) -> Option<Thinking> {
+    let budget_tokens = model.reasoning()?.get("budget_tokens")?.as_u64()?;
+    Some(Thinking::Enabled { budget_tokens })
 }

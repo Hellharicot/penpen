@@ -114,6 +114,8 @@ clients:
   #       type: reranker 
   #   extensions:                                     # Fields added to the body of chat requests. Objects merge and lists append;
   #     <json>                                        # they cannot replace what PenPen sends. A model can have its own `extensions`
+  #   params:                                         # Settings of the provider's chat format, named as in its API and checked at startup: unknown ones
+  #     <name>: <value>                               # are errors. A model can have its own `params`, over these. Prefer them to `extensions`
   #   extra:
   #     proxy: socks5://127.0.0.1:1080                # Set proxy
   #     connect_timeout: 10                           # Set timeout in seconds for connect to api
@@ -162,6 +164,8 @@ clients:
   - type: claude
     api_base: https://api.anthropic.com/v1            # Optional
     api_key: xxx
+    params:                                           # Optional: top_k, stop_sequences
+      top_k: 40
 
   # See https://docs.mistral.ai/api/endpoint/beta/conversations
   - type: mistral

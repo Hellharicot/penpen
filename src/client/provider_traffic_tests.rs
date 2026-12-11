@@ -487,7 +487,10 @@ async fn openai_like(entry: Value) -> Vec<(&'static str, Value)> {
 #[tokio::test]
 async fn openai() {
     let entry = json!({"type": "openai", "name": "snap-openai", "api_key": "key", "organization_id": "org"});
-    check("openai", openai_like(entry).await);
+    let mut cases = openai_like(entry.clone()).await;
+    let params = json!({"seed": 7, "stop": ["END"], "reasoning_effort": "low"});
+    cases.push(("chat_params", params_case(&entry, params).await));
+    check("openai", cases);
 }
 
 #[tokio::test]
@@ -524,6 +527,8 @@ async fn mistral() {
     let client = make_client(&entry, model);
     let case = chat_case(client.as_ref(), simple_chat(), openai_reply()).await;
     cases.push(("chat_reasoning", case));
+    let params = json!({"random_seed": 7, "stop": "END", "safe_prompt": true});
+    cases.push(("chat_params", params_case(&entry, params).await));
     check("mistral", cases);
 }
 
@@ -543,7 +548,86 @@ async fn claude() {
             chat_case(client, simple_chat(), api_error()).await,
         ),
     ];
+    let mut cases = cases;
+    // The model's `params` go over the client's.
+    let entry = json!({"type": "claude", "name": "snap-claude", "api_key": "key",
+        "params": {"top_k": 5, "stop_sequences": ["STOP"]}});
+    let mut model = chat_model();
+    model.params = json_map(json!({"stop_sequences": ["END"]}));
+    let client = make_client(&entry, model.clone());
+    let case = chat_case(client.as_ref(), simple_chat(), claude_reply()).await;
+    cases.push(("chat_params", case));
+    model.reasoning = Some(json!({"budget_tokens": 2000}));
+    let client = make_client(&entry, model);
+    // Refused before anything is sent.
+    let result = send_chat(client.as_ref(), simple_chat()).await;
+    let case = outcome(result.map(|_| json!("sent")));
+    cases.push(("chat_params_with_thinking", case));
     check("claude", cases);
+}
+
+/// The request body sent for a model with these `params`.
+async fn params_case(entry: &Value, params: Value) -> Value {
+    let mut model = chat_model();
+    model.params = json_map(params);
+    let client = make_client(entry, model);
+    let case = chat_case(client.as_ref(), simple_chat(), api_error()).await;
+    case["request"]["body"].clone()
+}
+
+fn json_map(value: Value) -> Map<String, Value> {
+    serde_json::from_value(value).unwrap()
+}
+
+/// Why `init_client` refuses this client and model.
+fn init_error(entry: Value, model: Value) -> String {
+    let settings = Shared::<ProviderSettings>::default();
+    let name = entry["name"].as_str().unwrap().to_string();
+    settings.write().clients = vec![serde_json::from_value(entry).unwrap()];
+    let model = Model::from_config(&name, &[serde_json::from_value(model).unwrap()]).remove(0);
+    match init_client(&settings, model) {
+        Ok(_) => "accepted".into(),
+        Err(err) => format!("{err:#}"),
+    }
+}
+
+#[test]
+fn params_are_checked_when_the_client_is_created() {
+    let claude = json!({"type": "claude", "name": "c", "api_key": "key"});
+    let gemini = json!({"type": "gemini", "name": "g", "api_key": "key"});
+    let openai = json!({"type": "openai", "name": "o", "api_key": "key", "params": {"seed": 1}});
+    for (entry, model, expected) in [
+        (
+            claude.clone(),
+            json!({"name": "m", "params": {"top_kk": 5}}),
+            "Invalid `params` for 'c:m': unknown field `top_kk`, expected `top_k` or `stop_sequences`",
+        ),
+        (
+            claude,
+            json!({"name": "m", "params": {"top_k": "five"}}),
+            "Invalid `params` for 'c:m': invalid type: string \"five\", expected u32",
+        ),
+        // Named as in the vendor's API.
+        (
+            gemini,
+            json!({"name": "m", "params": {"top_k": 5}}),
+            "Invalid `params` for 'g:m': unknown field `top_k`, expected one of `topK`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`",
+        ),
+        (openai.clone(), json!({"name": "m"}), "accepted"),
+        (
+            openai.clone(),
+            json!({"name": "e", "type": "embedding", "params": {"seed": 1}}),
+            "Invalid `params` for 'o:e': only chat models take `params`",
+        ),
+        // The client's `params` are for its chat models only.
+        (
+            openai,
+            json!({"name": "e", "type": "embedding"}),
+            "accepted",
+        ),
+    ] {
+        assert_eq!(init_error(entry, model), expected);
+    }
 }
 
 #[tokio::test]
@@ -569,6 +653,9 @@ async fn gemini() {
         ),
         ("embeddings", embeddings_case(client, vectors).await),
     ];
+    let mut cases = cases;
+    let params = json!({"topK": 40, "stopSequences": ["END"]});
+    cases.push(("chat_params", params_case(&entry, params).await));
     check("gemini", cases);
 }
 
@@ -623,6 +710,9 @@ async fn cohere() {
         ("embeddings", embeddings_case(client, vectors).await),
         ("rerank", rerank_case(client, scores).await),
     ];
+    let mut cases = cases;
+    let params = json!({"k": 40, "seed": 7});
+    cases.push(("chat_params", params_case(&entry, params).await));
     check("cohere", cases);
 }
 
@@ -725,6 +815,9 @@ async fn bedrock() {
         ),
         ("embeddings", embeddings_case(client, vectors).await),
     ];
+    let mut cases = cases;
+    let params = json!({"stopSequences": ["END"]});
+    cases.push(("chat_params", params_case(&entry, params).await));
     check("bedrock", cases);
 }
 

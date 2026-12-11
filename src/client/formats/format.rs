@@ -1,4 +1,5 @@
-//! What a wire format has to provide.
+//! What the client needs from a format. Chat formats get this from `wire.rs`: write a
+//! `WireFormat`, not a `ChatFormat`.
 use crate::client::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
@@ -6,10 +7,19 @@ use crate::client::{
 };
 
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub trait ChatFormat: Send + Sync {
-    fn build_body(&self, data: ChatCompletionsData, model: &Model) -> Result<Value>;
+    /// `params` are the user's settings for this format, already checked.
+    fn build_body(
+        &self,
+        data: ChatCompletionsData,
+        params: &Map<String, Value>,
+        model: &Model,
+    ) -> Result<Value>;
+
+    /// Rejects the `params` this format does not handle.
+    fn check_params(&self, params: &Map<String, Value>) -> Result<()>;
 
     fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput>;
 

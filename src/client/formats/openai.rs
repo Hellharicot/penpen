@@ -1,196 +1,202 @@
-use super::body::{parse_embeddings, set_some};
-use super::format::{ChatFormat, EmbeddingsFormat, RerankFormat, StreamParser};
-use crate::client::stream_writer::{StreamWriter, parse_arguments};
+//! OpenAI's chat completions API, also spoken by many other servers.
+use super::body::{nullable, parse_embeddings};
+use super::format::{EmbeddingsFormat, RerankFormat};
+use super::openai_dialect::{
+    DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestMessage, Stop, StreamOptions, Tool,
+    ToolCallDeltas, Usage, build_messages, read_tool_calls, text, tools,
+};
+use super::wire::WireFormat;
+use crate::client::stream_writer::StreamWriter;
 use crate::client::thinking::with_thinking;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput,
-    FunctionDeclaration, Message, MessageContent, MessageContentToolCalls, MessageRole, Model,
-    RerankData, RerankOutput, ToolCall, ToolResult,
+    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
+    RerankData, RerankOutput,
 };
-use crate::utils::strip_think_tag;
 
-use anyhow::{Context, Result, bail};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
+#[derive(Clone)]
 pub struct OpenAiFormat {
     /// Asks for token usage at the end of a stream. Not every server that speaks this
     /// format accepts the option.
     pub stream_usage: bool,
 }
 
-impl ChatFormat for OpenAiFormat {
-    fn build_body(&self, data: ChatCompletionsData, model: &Model) -> Result<Value> {
-        let ChatCompletionsData {
-            messages,
-            temperature,
-            top_p,
-            functions,
-            stream,
-        } = data;
+impl WireFormat for OpenAiFormat {
+    type Request = Request;
+    type Response = Response;
+    type Event = Event;
+    type StreamState = ToolCallDeltas;
+    type Params = Params;
 
-        let last = messages.len().saturating_sub(1);
-        let messages: Vec<Value> = messages
-            .into_iter()
-            .enumerate()
-            .flat_map(|(i, message)| build_message(message, i == last))
-            .collect();
-
-        let mut body = json!({
-            "model": model.real_name(),
-            "messages": messages,
-        });
-        let max_tokens_field = match model.data().use_max_completion_tokens {
-            true => "max_completion_tokens",
-            false => "max_tokens",
-        };
-        set_some(&mut body, max_tokens_field, model.max_tokens_param());
-        set_some(&mut body, "temperature", temperature);
-        set_some(&mut body, "top_p", top_p);
-        if stream {
-            body["stream"] = true.into();
-            if self.stream_usage {
-                body["stream_options"] = json!({"include_usage": true});
-            }
-        }
-        set_some(&mut body, "tools", functions.as_deref().map(build_tools));
-        Ok(body)
-    }
-
-    fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput> {
-        let message = &reply["choices"][0]["message"];
-        let text = message["content"].as_str().unwrap_or_default();
-        let thinking = message["reasoning_content"]
-            .as_str()
-            .or_else(|| message["reasoning"].as_str())
-            .map(|v| v.trim())
-            .filter(|v| !v.is_empty());
-        let tool_calls = parse_tool_calls(&message["tool_calls"])?;
-        if text.is_empty() && tool_calls.is_empty() {
-            bail!("Invalid response data: {reply}");
-        }
-        Ok(ChatCompletionsOutput {
-            text: with_thinking(thinking, text),
-            tool_calls,
-            id: reply["id"].as_str().map(|v| v.to_string()),
-            input_tokens: reply["usage"]["prompt_tokens"].as_u64(),
-            output_tokens: reply["usage"]["completion_tokens"].as_u64(),
-            cached_tokens: reply["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64(),
+    fn build_request(
+        &self,
+        data: ChatCompletionsData,
+        params: Params,
+        model: &Model,
+    ) -> Result<Request> {
+        let max_tokens = model.max_tokens_param();
+        let use_max_completion_tokens = model.data().use_max_completion_tokens;
+        Ok(Request {
+            model: model.real_name().to_string(),
+            messages: build_messages(data.messages),
+            max_tokens: max_tokens.filter(|_| !use_max_completion_tokens),
+            max_completion_tokens: max_tokens.filter(|_| use_max_completion_tokens),
+            temperature: data.temperature,
+            top_p: data.top_p,
+            params,
+            stream: data.stream.then_some(true),
+            stream_options: (data.stream && self.stream_usage).then_some(INCLUDE_USAGE),
+            tools: data.functions.map(tools),
         })
     }
 
-    fn stream_parser(&self) -> Box<dyn StreamParser> {
-        Box::new(OpenAiStream)
+    fn read_response(&self, response: Response) -> Result<ChatCompletionsOutput> {
+        let choice = response.choices.into_iter().next();
+        let message = choice.map(|v| v.message).unwrap_or_default();
+        let thinking = text(&message.reasoning_content)
+            .or_else(|| text(&message.reasoning))
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty());
+        let usage = response.usage;
+        Ok(ChatCompletionsOutput {
+            text: with_thinking(thinking, text(&message.content).unwrap_or_default()),
+            tool_calls: read_tool_calls(message.tool_calls)?,
+            id: response.id,
+            input_tokens: usage.prompt_tokens,
+            output_tokens: usage.completion_tokens,
+            cached_tokens: usage.cached_tokens(),
+        })
     }
-}
 
-struct OpenAiStream;
-
-impl StreamParser for OpenAiStream {
-    fn on_event(&mut self, _event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()> {
-        write_usage(data, out);
-        let delta = &data["choices"][0]["delta"];
-        if let Some(text) = delta["content"].as_str().filter(|v| !v.is_empty()) {
-            out.text(text)?;
-        } else if let Some(text) = delta["reasoning_content"]
-            .as_str()
-            .or_else(|| delta["reasoning"].as_str())
-        {
-            out.thinking(text)?;
+    fn on_event(
+        &self,
+        calls: &mut ToolCallDeltas,
+        event: Event,
+        out: &mut StreamWriter,
+    ) -> Result<()> {
+        if let Some(usage) = event.usage {
+            usage.write(out);
         }
-        for item in delta["tool_calls"].as_array().into_iter().flatten() {
-            out.tool_call_delta(item)?;
+        let delta = event.choices.into_iter().next().map(|v| v.delta);
+        let delta = delta.unwrap_or_default();
+        if let Some(content) = text(&delta.content).filter(|v| !v.is_empty()) {
+            out.text(content)?;
+        } else if let Some(reasoning) = text(&delta.reasoning_content).or(text(&delta.reasoning)) {
+            out.thinking(reasoning)?;
+        }
+        for piece in delta.tool_calls {
+            out.close_thinking()?;
+            calls.push(piece);
         }
         Ok(())
     }
-}
 
-pub(super) fn write_usage(data: &Value, out: &mut StreamWriter) {
-    let usage = &data["usage"];
-    if usage.is_object() {
-        out.usage(
-            usage["prompt_tokens"].as_u64().unwrap_or_default(),
-            usage["prompt_tokens_details"]["cached_tokens"]
-                .as_u64()
-                .unwrap_or_default(),
-            usage["completion_tokens"].as_u64().unwrap_or_default(),
-        );
+    fn on_end(&self, calls: &mut ToolCallDeltas, out: &mut StreamWriter) -> Result<()> {
+        calls.finish(out)
     }
 }
 
-fn build_message(message: Message, is_last: bool) -> Vec<Value> {
-    let Message { role, content } = message;
-    match content {
-        MessageContent::ToolCalls(MessageContentToolCalls {
-            tool_results,
-            sequence,
-            ..
-        }) => {
-            let batch_size = if sequence {
-                1
-            } else {
-                tool_results.len().max(1)
-            };
-            tool_results
-                .chunks(batch_size)
-                .flat_map(build_tool_exchange)
-                .collect()
-        }
-        MessageContent::Text(text) if role.is_assistant() && !is_last => {
-            vec![json!({ "role": role, "content": strip_think_tag(&text) })]
-        }
-        content => vec![json!({ "role": role, "content": content })],
-    }
+/// What users can set under `params:` in `config.yaml`.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Params {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seed: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop: Option<Stop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    frequency_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presence_penalty: Option<f64>,
+    /// Token id to bias, from -100 to 100.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logit_bias: Option<Map<String, Value>>,
+    /// For reasoning models: `minimal`, `low`, `medium` or `high`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<String>,
 }
 
-fn build_tool_exchange(results: &[ToolResult]) -> Vec<Value> {
-    let calls: Vec<Value> = results
-        .iter()
-        .map(|v| build_tool_call(&v.call, &json!(v.call.id)))
-        .collect();
-    let mut messages = vec![json!({ "role": MessageRole::Assistant, "tool_calls": calls })];
-    messages.extend(results.iter().map(|v| {
-        json!({
-            "role": "tool",
-            "content": v.output.to_string(),
-            "tool_call_id": v.call.id,
-        })
-    }));
-    messages
+// ---- Request -------------------------------------------------------------------
+
+#[derive(Serialize)]
+pub struct Request {
+    model: String,
+    messages: Vec<RequestMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_tokens: Option<isize>,
+    /// Replaces `max_tokens` on newer OpenAI models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_completion_tokens: Option<isize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_p: Option<f64>,
+    #[serde(flatten)]
+    params: Params,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stream_options: Option<StreamOptions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<Vec<Tool>>,
 }
 
-pub(super) fn build_tool_call(call: &ToolCall, id: &Value) -> Value {
-    json!({
-        "id": id,
-        "type": "function",
-        "function": {
-            "name": call.name,
-            "arguments": call.arguments.to_string(),
-        },
-    })
+// ---- Response ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Response {
+    id: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    choices: Vec<Choice>,
+    #[serde(default, deserialize_with = "nullable")]
+    usage: Usage,
 }
 
-pub(super) fn build_tools(functions: &[FunctionDeclaration]) -> Value {
-    functions
-        .iter()
-        .map(|v| json!({ "type": "function", "function": v }))
-        .collect()
+#[derive(Deserialize)]
+struct Choice {
+    #[serde(default, deserialize_with = "nullable")]
+    message: ReplyMessage,
 }
 
-pub(super) fn parse_tool_calls(calls: &Value) -> Result<Vec<ToolCall>> {
-    let mut tool_calls = vec![];
-    for call in calls.as_array().into_iter().flatten() {
-        if let (Some(name), Some(arguments), Some(id)) = (
-            call["function"]["name"].as_str(),
-            call["function"]["arguments"].as_str(),
-            call["id"].as_str(),
-        ) {
-            let arguments = parse_arguments(name, arguments)?;
-            tool_calls.push(ToolCall::new(name.into(), arguments, Some(id.into())));
-        }
-    }
-    Ok(tool_calls)
+#[derive(Default, Deserialize)]
+struct ReplyMessage {
+    content: Option<Value>,
+    /// Reasoning, under one name or the other depending on the server.
+    reasoning_content: Option<Value>,
+    reasoning: Option<Value>,
+    #[serde(default, deserialize_with = "nullable")]
+    tool_calls: Vec<ReplyToolCall>,
 }
+
+// ---- Stream --------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct Event {
+    #[serde(default, deserialize_with = "nullable")]
+    choices: Vec<StreamChoice>,
+    /// In the last event only, when asked for.
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct StreamChoice {
+    #[serde(default, deserialize_with = "nullable")]
+    delta: Delta,
+}
+
+#[derive(Default, Deserialize)]
+struct Delta {
+    content: Option<Value>,
+    reasoning_content: Option<Value>,
+    reasoning: Option<Value>,
+    #[serde(default, deserialize_with = "nullable")]
+    tool_calls: Vec<DeltaToolCall>,
+}
+
+// ---- Embeddings and rerank -----------------------------------------------------
 
 pub struct OpenAiEmbeddings;
 

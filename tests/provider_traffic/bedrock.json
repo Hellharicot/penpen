@@ -511,5 +511,25 @@
         1.0
       ]
     ]
+  },
+  "chat_params": {
+    "inferenceConfig": {
+      "maxTokens": 1000,
+      "temperature": 0.5,
+      "topP": 0.25,
+      "stopSequences": [
+        "END"
+      ]
+    },
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "text": "Hello"
+          }
+        ]
+      }
+    ]
   }
 }

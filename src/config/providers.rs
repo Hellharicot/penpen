@@ -20,6 +20,9 @@ pub struct ProviderEntry {
     /// Fields added to the body of chat requests.
     #[serde(default)]
     pub extensions: Map<String, Value>,
+    /// Settings for the chat format. Each format accepts its own, and rejects the rest.
+    #[serde(default)]
+    pub params: Map<String, Value>,
     /// Everything else: `api_key`, `api_base`, `region`...
     #[serde(flatten)]
     settings: Map<String, Value>,
@@ -98,6 +101,9 @@ pub struct ModelData {
     /// Fields added to the body of this model's requests.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub extensions: Map<String, Value>,
+    /// Settings for the chat format, over those of the client.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub params: Map<String, Value>,
     /// Legacy field, captured only to reject it.
     #[serde(default, rename = "patch", skip_serializing)]
     legacy_patch: Option<IgnoredAny>,
