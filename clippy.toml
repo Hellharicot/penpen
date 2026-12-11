@@ -1,0 +1,2 @@
+# Also reject `use super::*` in test modules, which clippy exempts by default.
+warn-on-all-wildcard-imports = true
