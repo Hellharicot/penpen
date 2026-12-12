@@ -672,7 +672,7 @@ pub fn deduce_phase(
                 Status::Draft => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
                     Verdict::Pending => Phase::Phase4Exec,
-                    Verdict::ChangesRequested => Phase::Phase1Spec,
+                    // Also when it asks for changes: the user decides what to do with it.
                     _ => Phase::Phase5Review,
                 },
                 Status::Locked => Phase::Phase3Plan,
@@ -929,7 +929,7 @@ mod tests {
                 &plan(Status::Approved),
                 &review(Verdict::ChangesRequested)
             ),
-            Phase::Phase1Spec
+            Phase::Phase5Review
         );
         assert_eq!(
             deduce_phase(
