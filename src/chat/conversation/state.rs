@@ -1,5 +1,5 @@
 use crate::chat::session::Session;
-use crate::chat::{Agent, AgentVariables, DevMode, LastMessage, Role, StateFlags};
+use crate::chat::{Agent, AgentVariables, DevMode, LastMessage, Role, StateFlags, TokenUsage};
 use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
@@ -32,6 +32,9 @@ pub struct Conversation {
     pub agent: Option<Agent>,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
+    /// What the last LLM call added (tokens and cost), for the `:stats` delta.
+    /// Not persisted: it belongs to the current process, like the totals of a session.
+    pub last_turn_usage: Option<TokenUsage>,
     pub(in crate::chat) default_session: Option<String>,
     /// Lazily resolved base model for the current mode when no role, session or
     /// agent overrides `model`.
@@ -58,6 +61,7 @@ impl Default for Conversation {
             rag: None,
             agent: None,
             dev: Default::default(),
+            last_turn_usage: None,
             default_session: None,
             base_model_cache: Default::default(),
         }
@@ -85,6 +89,7 @@ impl Clone for Conversation {
             rag: self.rag.clone(),
             agent: self.agent.clone(),
             dev: self.dev.as_ref().map(|v| v.clone_box()),
+            last_turn_usage: self.last_turn_usage.clone(),
             default_session: self.default_session.clone(),
             base_model_cache: Default::default(),
         }

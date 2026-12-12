@@ -79,8 +79,10 @@ left_prompt:
   '{?mode.dev [DEV] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
   # Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
   # Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
+  # Usage placeholders, available in both modes: {cached_tokens} = raw cached token count ; {cache_hit_rate} = cached/input as a percentage, e.g. 80% ; {round} = chat turns of the session in CHAT mode, LLM rounds of the pilot in DEV mode
 right_prompt:
-  '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ${consume_cost}}{color.reset}'
+  '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
+  # Example with cache: '{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round} ${consume_cost}'
 
 # ---- harness (DEV mode) ----
 # Agents can read your project without asking (ls, cat, rg, git log...). Anything else

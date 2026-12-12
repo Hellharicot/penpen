@@ -76,7 +76,7 @@ pub fn now_timestamp() -> i64 {
 }
 
 pub fn current_date_line() -> String {
-    format!("Current date: {}", jiff::Zoned::now())
+    format!("Current date: {}", jiff::Zoned::now().date())
 }
 
 pub fn get_env_name(key: &str) -> String {

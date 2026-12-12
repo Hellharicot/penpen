@@ -19,6 +19,10 @@ pub struct DevState {
     pub pilot_top_p: Option<f64>,
     /// Tokens and cost across all pilots, reset when entering `:dev`.
     pub usage: TokenUsage,
+    /// What the last pilot turn (all its LLM rounds) added, for the `:stats` delta.
+    pub last_turn_usage: TokenUsage,
+    /// LLM rounds run by the pilots of this DEV session, exposed as `{round}`.
+    pub rounds: u64,
     /// Persistent session of the current phase's pilot. `save_session` is forced to
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
@@ -42,13 +46,13 @@ impl DevState {
 
 impl DevMode for DevState {
     fn prompt_variables(&self) -> Vec<(&'static str, String)> {
-        let Some(pilot) = self.pilot.clone() else {
-            return vec![];
-        };
-        // Prompts show the tokens next to the session: here, that of the pilot.
-        let session = pilot_phase(&pilot).and_then(phase_session_name);
-        let mut variables = vec![("dev_pilot", pilot)];
-        variables.extend(session.map(|v| ("session", v.to_string())));
+        let mut variables = vec![("round", self.rounds.to_string())];
+        if let Some(pilot) = self.pilot.clone() {
+            // Prompts show the tokens next to the session: here, that of the pilot.
+            let session = pilot_phase(&pilot).and_then(phase_session_name);
+            variables.push(("dev_pilot", pilot));
+            variables.extend(session.map(|v| ("session", v.to_string())));
+        }
         variables
     }
 
@@ -60,8 +64,19 @@ impl DevMode for DevState {
         self.usage.clone()
     }
 
-    fn record_usage(&mut self, input_tokens: u64, output_tokens: u64, cost_usd: f64) {
-        self.usage.add(input_tokens, 0, output_tokens, cost_usd);
+    fn rounds(&self) -> u64 {
+        self.rounds
+    }
+
+    fn record_usage(
+        &mut self,
+        input_tokens: u64,
+        cached_tokens: u64,
+        output_tokens: u64,
+        cost_usd: f64,
+    ) {
+        self.usage.add(input_tokens, cached_tokens, output_tokens, cost_usd);
+        self.last_turn_usage.add(input_tokens, cached_tokens, output_tokens, cost_usd);
     }
 
     fn clone_box(&self) -> Box<dyn DevMode> {
@@ -106,7 +121,9 @@ mod tests {
     #[test]
     fn the_prompt_shows_the_session_of_the_pilot() {
         let mut state = DevState::default();
-        assert!(state.prompt_variables().is_empty());
+        state.rounds = 3;
+        let variables = state.prompt_variables();
+        assert!(variables.contains(&("round", "3".to_string())));
         state.pilot = Some("%lead%".to_string());
         let variables = state.prompt_variables();
         assert!(variables.contains(&("session", "exec".to_string())));

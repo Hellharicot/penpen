@@ -639,8 +639,9 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             // Not when resuming, or the total would be lost on every `:dev`.
-            dev_state_mut(&mut config.conversation.write()).usage =
-                crate::chat::TokenUsage::default();
+            let mut conversation = config.conversation.write();
+            dev_state_mut(&mut conversation).usage = crate::chat::TokenUsage::default();
+            conversation.last_turn_usage = None;
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
             check_blackboard(&dir)?;

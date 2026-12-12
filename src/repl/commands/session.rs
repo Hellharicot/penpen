@@ -26,9 +26,16 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-pub fn info(call: &Invocation) -> Result<Flow> {
+pub fn history(call: &Invocation) -> Result<Flow> {
     let info = call.config.conversation.read().session_info()?;
     print!("{info}");
+    Ok(Flow::Continue)
+}
+
+/// `:stats`: tokens, cache hit rate, cost, and rounds of the current mode.
+pub fn stats(call: &Invocation) -> Result<Flow> {
+    let output = call.config.conversation.read().usage_stats()?;
+    print!("{output}");
     Ok(Flow::Continue)
 }
 

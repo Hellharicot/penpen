@@ -108,7 +108,8 @@ fn commands() -> Vec<ReplCommand> {
         c(":session", "Start or switch to a session", False(S::DEV), Plain(session::session)),
         c(":empty session", "Clear session messages", True(S::SESSION), Plain(session::empty)),
         c(":compress session", "Compress session messages", True(S::SESSION), Async(session::compress)),
-        c(":info session", "Show session info", True(session), Plain(session::info)),
+        c(":history", "Show session history", True(session), Plain(session::history)),
+        c(":stats", "Show token usage, cache hit rate, cost and rounds", always, Plain(session::stats)),
         c(":edit session", "Modify current session", True(session), Plain(session::edit)),
         c(":save session", "Save current session to file", TrueFalse(session, S::DEV), Plain(session::save)),
         c(":w", "Save current session to file (shortcut for :save session)", TrueFalse(session, S::DEV), Plain(session::save)),
@@ -278,6 +279,8 @@ mod tests {
         );
         assert_eq!(found(":info", Some("role")), Some((":info role", None)));
         assert_eq!(found(":info", None), Some((":info", None)));
+        assert_eq!(found(":history", None), Some((":history", None)));
+        assert_eq!(found(":stats", None), Some((":stats", None)));
         // An argument that is no subcommand goes to the verb.
         assert_eq!(
             found(":role", Some("coder hello")),
@@ -339,6 +342,7 @@ mod tests {
         for name in [
             ":help",
             ":info",
+            ":stats",
             ":edit config",
             ":model",
             ":file",

@@ -79,7 +79,7 @@ impl WireFormat for GeminiFormat {
             id: None,
             input_tokens: usage.prompt_token_count,
             output_tokens: usage.candidates_token_count,
-            cached_tokens: None,
+            cached_tokens: usage.cached_content_token_count,
         })
     }
 
@@ -88,7 +88,8 @@ impl WireFormat for GeminiFormat {
         let usage = &event.usage_metadata;
         if let Some(input_tokens) = usage.prompt_token_count {
             let output_tokens = usage.candidates_token_count.unwrap_or_default();
-            out.usage(input_tokens, 0, output_tokens);
+            let cached_tokens = usage.cached_content_token_count.unwrap_or(0);
+            out.usage(input_tokens, cached_tokens, output_tokens);
         }
         if event.parts().is_empty() {
             return event.reject_blocked();
@@ -315,6 +316,7 @@ struct FunctionCall {
 struct UsageMetadata {
     prompt_token_count: Option<u64>,
     candidates_token_count: Option<u64>,
+    cached_content_token_count: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -351,6 +353,37 @@ impl ReplyPart {
         let call = self.function_call.as_ref()?;
         let args = call.args.as_ref()?;
         Some(ToolCall::new(call.name.clone(), json!(args), None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn usage_metadata_parses_cached_content_token_count() {
+        let payload = json!({
+            "candidates": [{
+                "content": { "parts": [{ "text": "hi" }] },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 5,
+                "cachedContentTokenCount": 7
+            }
+        });
+        let response: Response = serde_json::from_value(payload).unwrap();
+        assert_eq!(
+            response.usage_metadata.cached_content_token_count,
+            Some(7)
+        );
+
+        let output = GeminiFormat.read_response(response).unwrap();
+        assert_eq!(output.input_tokens, Some(10));
+        assert_eq!(output.output_tokens, Some(5));
+        assert_eq!(output.cached_tokens, Some(7));
     }
 }
 
