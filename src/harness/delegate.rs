@@ -12,6 +12,7 @@ use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::oracle::describe_listed_commands;
 use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, wait_abort_signal};
@@ -395,7 +396,7 @@ pub(crate) async fn run_subagent_session_inner(
     let client = init_client(&config.settings.providers, model.clone())?;
 
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
-    let functions = {
+    let mut functions = {
         let cfg = config.conversation.read();
         build_subagent_functions(
             role,
@@ -403,6 +404,7 @@ pub(crate) async fn run_subagent_session_inner(
             cfg.tool_registry.read().functions.declarations(),
         )
     };
+    describe_listed_commands(&mut functions, &config.settings.harness.read());
 
     let mut new_messages: Vec<Message> = Vec::new();
     let mut total_in = 0u64;

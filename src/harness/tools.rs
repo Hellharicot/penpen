@@ -5,17 +5,16 @@ use crate::client::{ToolCall, ToolResult};
 use crate::harness::activity::log_event;
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
+use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
-use crate::harness::oracle::{
-    OracleCommandClass, classify_oracle_command, eval_oracle_tool, is_oracle_tool,
-};
+use crate::harness::oracle::{Decision, decide, eval_git_diff, is_oracle_tool, run_command};
 use crate::harness::project_harness_dir;
 use crate::harness::routing::{caller_pilot, enqueue_pending_message};
 use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, select_menu};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
@@ -35,8 +34,9 @@ impl NativeTools for HarnessTools {
         abort_signal: Option<AbortSignal>,
     ) -> Option<Value> {
         log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
-        if is_question(call) || is_shell_write(call) {
-            print_intervention_banner(context, call);
+        if is_question(call) {
+            let question = str_argument(call, "question");
+            print_intervention_banner(context, &format!("is waiting for your answer: {question}"));
         }
         if let Some(output) = route_question_to_pilot(context, call) {
             return Some(output);
@@ -51,10 +51,11 @@ impl NativeTools for HarnessTools {
             return Some(to_output(eval_blackboard_tool(&call.name, &call.arguments)));
         }
         if is_oracle_tool(&call.name) {
-            return Some(match is_shell_write(call) {
-                true => eval_write_with_authorization(context, call).await,
-                false => eval_oracle(context, call).await,
-            });
+            let result = match call.name.as_str() {
+                "get_git_diff" => eval_git_diff(&context.settings, &call.arguments),
+                _ => eval_shell_command(context, call, abort_signal).await,
+            };
+            return Some(to_output(result.map(Some)));
         }
         if is_delegate_tool(&call.name) {
             return Some(to_output(
@@ -118,28 +119,11 @@ fn is_question(call: &ToolCall) -> bool {
     call.name == "request_info" || call.name == "escalate_user"
 }
 
-fn is_shell_write(call: &ToolCall) -> bool {
-    call.name == "run_write"
-        && call
-            .arguments
-            .get("command")
-            .and_then(|v| v.as_str())
-            .is_some_and(|cmd| classify_oracle_command(cmd) == OracleCommandClass::Write)
-}
-
-fn print_intervention_banner(context: &AppContext, call: &ToolCall) {
+fn print_intervention_banner(context: &AppContext, message: &str) {
     let pilot = current_pilot(context).unwrap_or_else(|| "%lead%".to_string());
     println!("\n───── INTERVENTION REQUIRED ─────");
-    if call.name == "run_write" {
-        let cmd = str_argument(call, "command");
-        println!("{pilot} wants to use run_write: `{cmd}`");
-        println!("Choices: [1] ✅ allow · [2] ❌ deny · [3] ✏️ clarify");
-    } else {
-        let question = str_argument(call, "question");
-        println!("{pilot} is waiting for your answer: {question}");
-    }
+    println!("{pilot} {message}");
     println!("────────────────────────────────");
-    println!("> ");
 }
 
 /// A sub-agent never blocks on the user: its question is queued for the pilot
@@ -184,41 +168,96 @@ fn eval_control(call: &ToolCall) -> Value {
         .unwrap_or_else(|err| json!({"error": err.to_string()}))
 }
 
-async fn eval_oracle(context: &AppContext, call: &ToolCall) -> Value {
-    to_output(eval_oracle_tool(&context.settings, &call.name, &call.arguments).await)
+async fn eval_shell_command(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let line = str_argument(call, "command").to_string();
+    let cwd = std::env::current_dir().context("Unable to read current directory")?;
+    let decision = decide(&context.settings.harness.read(), &cwd, &call.name, &line);
+    let mut warning = None;
+    let job = match decision {
+        Decision::Run(plan) => Job::Plan(plan),
+        Decision::Refuse(reason) => bail!("Command not run: {reason}"),
+        Decision::Ask(reason) => {
+            if let Some(refusal) = ask_authorization(context, call, &line, &reason).await {
+                return Ok(refusal);
+            }
+            if call.name == "run_oracle" && line.contains(['|', ';']) {
+                warning = Some(
+                    "`|`, `||` and `;` can hide a failure: check the output, not only `exit_code`",
+                );
+            }
+            Job::Approved { line, cwd }
+        }
+    };
+    let timeout_secs = call.arguments.get("timeout_secs").and_then(|v| v.as_u64());
+    let mut output = run_command(&context.settings, job, timeout_secs, abort_signal).await?;
+    if let Some(warning) = warning {
+        output["warning"] = warning.into();
+    }
+    Ok(output)
 }
 
-/// A shell write runs only after an explicit yes. Without a TTY, or if the menu
-/// is cancelled, the answer is no.
-async fn eval_write_with_authorization(context: &AppContext, call: &ToolCall) -> Value {
+/// Control characters could hide a part of the command from the user.
+fn printable(line: &str) -> String {
+    line.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Returns the refusal, if any. Only an explicit yes allows the command: without a TTY,
+/// or if the menu is cancelled, the answer is no.
+async fn ask_authorization(
+    context: &AppContext,
+    call: &ToolCall,
+    line: &str,
+    reason: &str,
+) -> Option<Value> {
     if !*IS_STDIN_TERMINAL {
-        return json!({"error": REFUSED});
+        return Some(json!({"error": REFUSED, "reason": reason}));
     }
-    let decision = spawn_blocking(|| {
+    let tool = call.name.clone();
+    print_intervention_banner(
+        context,
+        &format!(
+            "wants to run ({tool}):\n\n{}\n\nNot automatic: {reason}.",
+            printable(line)
+        ),
+    );
+    let decision = spawn_blocking(move || {
         select_menu(
-            "run_write: allow the write command to run?",
+            &format!("{tool}: allow this command to run?"),
             vec![
-                "✅ allow".to_string(),
+                // First, as Enter picks it.
                 "❌ deny  [default]".to_string(),
+                "✅ allow".to_string(),
                 "✏️ clarify".to_string(),
             ],
         )
     })
     .await;
     match decision {
-        Ok(Some(0)) => eval_oracle(context, call).await,
+        Ok(Some(1)) => None,
         Ok(Some(2)) => {
             let feedback =
                 spawn_blocking(|| ReplPrompter.prompt("Clarification to send to the model:")).await;
             match feedback {
-                Ok(Ok(text)) if !text.trim().is_empty() => json!({
+                Ok(Ok(text)) if !text.trim().is_empty() => Some(json!({
                     "error": "command denied",
                     "user_feedback": text.trim(),
-                }),
-                _ => json!({"error": REFUSED}),
+                })),
+                _ => Some(json!({"error": REFUSED})),
             }
         }
-        _ => json!({"error": REFUSED}),
+        _ => Some(json!({"error": REFUSED})),
     }
 }
 
@@ -282,6 +321,24 @@ mod tests {
             results[0].output["error"].as_str().unwrap(),
             "command denied by the user (NO)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_command_runs_or_says_why_not() {
+        let config = test_config();
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+        for (line, key, expected) in [
+            ("echo ok | cat", "output", "ok\n"),
+            (
+                "echo $(echo no)",
+                "error",
+                "Command not run: it runs a command inside another one",
+            ),
+        ] {
+            let calls = vec![call("run_read", json!({"command": line}))];
+            let results = eval_tool_calls(&config, calls, None).await.unwrap();
+            assert_eq!(results[0].output[key], expected, "{line}");
+        }
     }
 
     #[test]

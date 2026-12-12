@@ -159,6 +159,24 @@ PenPen supports custom dark and light themes, which highlight response text and 
 
 ![penpen-themes](https://github.com/hellharicot/penpen/assets/4012553/29fa8b79-031e-405d-9caa-70d24fa0acf8)
 
+## Commands Agents Can Run
+
+In DEV mode, agents can read your project without asking, with `ls`, `cat`, `head`, `tail`, `wc`, `du`, `grep`, `rg`, `find`, `sort`, `uniq` and `git status/log/diff/show/blame/ls-files/rev-parse`. Options that write a file or run another program are refused, and so are paths outside the project.
+
+List in `config.yaml` the other commands you trust:
+
+```yaml
+test_commands:    # check the work
+  - cargo test
+  - cargo clippy
+read_commands:    # read more
+  - jq
+```
+
+Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git.
+
+Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. For everything else, PenPen asks you, or tells the agent why it was refused.
+
 ## Override a Harness Agent's Configuration
 
 Each harness agent (e.g. `%specifier%`) can be customized without modifying the embedded files: create a dedicated folder in your user configuration:

@@ -177,6 +177,11 @@ impl Default for ToolSettings {
 /// Limits of the DEV orchestration harness.
 #[derive(Debug, Clone)]
 pub struct HarnessSettings {
+    /// Commands agents may use to read, besides the built-in ones. Each entry is the start
+    /// of a command, such as `cargo tree`.
+    pub read_commands: Vec<String>,
+    /// Commands that check the work, such as `cargo test`, and may run without asking.
+    pub test_commands: Vec<String>,
     pub oracle_timeout_secs: u64,
     pub max_rounds: i64,
     pub activity_log: bool,
@@ -186,6 +191,8 @@ pub struct HarnessSettings {
 impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
+            read_commands: vec![],
+            test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,

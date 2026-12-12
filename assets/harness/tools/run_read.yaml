@@ -1,22 +1,20 @@
 name: run_read
 description: >-
-  Runs a READ-ONLY shell command (ls, tree, cat, grep, rg, find, head,
-  tail, wc, file, du, pwd, echo, test, true, false, git, sort, uniq) WITHOUT
-  user authorization, cwd = project root. Read pipes are allowed
-  (| head, | tail, | grep, | sort, | uniq), as are redirections to the
-  void (2>/dev/null, 2>&1, > /dev/null, &> /dev/null). Timeout capped at
-  oracle_timeout_secs, output truncated to max_tool_output_chars. Any write
-  command (e.g. > file) or oracle command is rejected — use run_write or
-  run_oracle.
+  Reads the project with a command, without asking the user: ls, cat, head, tail, wc, du,
+  grep, rg, find, sort, uniq, echo, printf, test, pwd, and git status, log, diff, show,
+  blame, ls-files or rev-parse. Runs at the project root. Commands can be joined with |,
+  &&, || and ;, and a line can start with `cd <folder> &&`. Output can only be redirected
+  to /dev/null or with 2>&1. Variables, $(...), other redirections and paths outside the
+  project are refused; the error says why, so correct the command rather than retrying it.
+  The result has the exit code of each command.
 parameters:
   type: object
   properties:
     command:
       type: string
-      description: Read-only command to run (e.g. rg "pattern", git status, ls -la).
+      description: Command to run, on one line (e.g. rg "pattern" src | head -20).
     timeout_secs:
       type: integer
-      description: Timeout in seconds
-      default: 600
+      description: Timeout in seconds, capped by the user's configuration.
   required:
     - command

@@ -1,20 +1,16 @@
 name: run_write
 description: >-
-  Runs a WRITE shell command (anything that is neither read-only nor a
-  test/compiler oracle), cwd = project root. Requires blocking user
-  AUTHORIZATION (allow / deny / clarify menu) before execution —
-  fail-closed without a TTY. Timeout capped at oracle_timeout_secs, output
-  truncated to max_tool_output_chars.
+  Runs any shell command that run_read and run_oracle do not run on their own, such as one
+  that writes files, at the project root. The user is asked to allow it every time, and may
+  answer with a clarification. Refused when there is no terminal to ask on.
 parameters:
   type: object
   properties:
     command:
       type: string
-      description: Write command to run after authorization (e.g. rm, mv, sed -i, > redirection).
+      description: Command to run once allowed (e.g. mv, sed -i, > redirection).
     timeout_secs:
       type: integer
-      description: Timeout in seconds (default 600, max 600).
-      default: 600
-      maximum: 600
+      description: Timeout in seconds, capped by the user's configuration.
   required:
     - command
