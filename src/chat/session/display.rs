@@ -56,6 +56,16 @@ impl Session {
             items.push(("billed_input_tokens", self.total_input_tokens.to_string()));
             items.push(("billed_cached_tokens", self.total_cached_tokens.to_string()));
             items.push(("billed_output_tokens", self.total_output_tokens.to_string()));
+            items.push((
+                "cache_hit_rate",
+                format!(
+                    "{:.0}%",
+                    crate::chat::conversation::cache_hit_rate(
+                        self.total_input_tokens,
+                        self.total_cached_tokens
+                    ) * 100.0
+                ),
+            ));
             if self.subagent_input_tokens > 0 || self.subagent_output_tokens > 0 {
                 items.push((
                     "subagent_tokens",

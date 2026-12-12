@@ -139,9 +139,35 @@ mod tests {
     }
 
     #[test]
+    fn date_line_is_byte_stable_across_patches() {
+        // The whole point of the frozen date: the system prompt prefix must be
+        // byte-identical turn after turn so the provider's prompt cache can hit.
+        let model = patched_model(json!({"name": "m"}));
+        let mut messages = vec![
+            Message::new(MessageRole::System, text("system prompt body")),
+            Message::new(MessageRole::User, text("u")),
+        ];
+        patch_messages(&mut messages, &model, true);
+        let first = messages[0].content.to_text();
+        for _ in 0..10 {
+            patch_messages(&mut messages, &model, true);
+        }
+        assert_eq!(messages[0].content.to_text(), first);
+        // The date line must be date-only: no time, no timezone, no nanoseconds.
+        let date_line = first
+            .lines()
+            .find(|l| l.starts_with("Current date:"))
+            .expect("a date line");
+        assert!(
+            date_line.starts_with("Current date: 20") && date_line.len() == "Current date: ".len() + 10,
+            "date line must be YYYY-MM-DD only, got: {date_line}"
+        );
+    }
+
+    #[test]
     fn existing_date_line_is_kept_as_is() {
         let model = patched_model(json!({"name": "m"}));
-        let frozen = "Current date: 2000-01-01T00:00:00+00:00[Europe/Paris]";
+        let frozen = "Current date: 2000-01-01";
         let mut messages = vec![
             Message::new(MessageRole::System, text(&format!("s\n\n{frozen}"))),
             Message::new(MessageRole::User, text("u")),

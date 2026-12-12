@@ -578,6 +578,57 @@ mod tests {
     }
 
     #[test]
+    fn usage_parses_prompt_tokens_details_cached_tokens() {
+        // What Mistral actually returns when the prompt cache hits.
+        let reply = json!({
+            "choices": [{"message": {"role": "assistant", "content": "Hi."}}],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 40},
+            },
+        });
+        let output = MistralFormat.parse_reply(&reply).unwrap();
+        assert_eq!(output.input_tokens, Some(100));
+        assert_eq!(output.cached_tokens, Some(40));
+        assert_eq!(output.output_tokens, Some(20));
+    }
+
+    #[test]
+    fn usage_without_prompt_tokens_details_has_no_cached_tokens() {
+        let reply = json!({
+            "choices": [{"message": {"role": "assistant", "content": "Hi."}}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+        });
+        let output = MistralFormat.parse_reply(&reply).unwrap();
+        assert_eq!(output.cached_tokens, None);
+    }
+
+    #[test]
+    fn stream_event_carries_cached_tokens_to_the_handler() {
+        let (tx, mut rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut parser = MistralFormat.stream_parser();
+        let mut writer = StreamWriter::new(&mut handler);
+        let event = json!({
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 40},
+            },
+        });
+        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_end(&mut writer).unwrap();
+        writer.finish().unwrap();
+        rx.close();
+        let (text, calls, usage) = handler.take_with_usage();
+        assert!(text.is_empty());
+        assert!(calls.is_empty());
+        assert_eq!(usage, Some((100, 40, 20)));
+    }
+
+    #[test]
     fn test_stream_reasoning_content_delta() {
         let (tx, mut rx) = unbounded_channel();
         let mut handler = SseHandler::new(tx, create_abort_signal());

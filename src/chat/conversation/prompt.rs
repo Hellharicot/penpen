@@ -1,3 +1,4 @@
+use super::usage::cache_hit_rate;
 use crate::chat::{Conversation, RoleLike};
 use crate::client::{Model, ModelType};
 use crate::utils::{current_branch, render_prompt};
@@ -6,7 +7,7 @@ use std::collections::HashMap;
 
 pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
 
-pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ${consume_cost}}{color.reset}";
+pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
 
 impl Conversation {
     pub fn render_prompt_left(&self) -> String {
@@ -34,8 +35,15 @@ impl Conversation {
             if let Some(dev) = &self.dev {
                 output.extend(dev.prompt_variables());
             }
+            // Same variables as in chat: the prompt template works in both modes.
+            let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
+            output.insert("cached_tokens", u.cached_tokens.to_string());
+            output.insert(
+                "cache_hit_rate",
+                format!("{:.0}%", u.cache_hit_rate() * 100.0),
+            );
+            output.insert("round", self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0).to_string());
             if self.session.is_none() {
-                let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
                 output.insert(
                     "consume_tokens",
                     (u.input_tokens + u.output_tokens).to_string(),
@@ -120,6 +128,12 @@ impl Conversation {
             output.insert("billed_input_tokens", billed_in.to_string());
             output.insert("billed_cached_tokens", billed_cached.to_string());
             output.insert("billed_output_tokens", billed_out.to_string());
+            output.insert("cached_tokens", billed_cached.to_string());
+            output.insert(
+                "cache_hit_rate",
+                format!("{:.0}%", cache_hit_rate(billed_in, billed_cached) * 100.0),
+            );
+            output.insert("round", session.user_messages_len().to_string());
             let thinking = session
                 .messages()
                 .iter()

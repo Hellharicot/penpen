@@ -264,7 +264,7 @@ mod tests {
             )
             .unwrap();
         };
-        log("llm_round", "round 0", 100, 10, 5, 0.5);
+        log("llm_round", "round 0, cache 10%", 100, 10, 5, 0.5);
         log("llm_round", "with, commas", 200, 20, 7, 0.25);
         // Already counted round by round.
         log("delegate_end", "", 300, 30, 12, 0.0);
@@ -272,5 +272,39 @@ mod tests {
         assert_eq!((usage.input_tokens, usage.cached_tokens), (300, 30));
         assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn llm_round_detail_carries_the_cache_ratio() {
+        let dir = temp_dir("llm-round-detail");
+        append_activity(
+            &dir,
+            100,
+            "p",
+            "dev",
+            "llm_round",
+            "",
+            "round 2 cache 80%",
+            "m",
+            100,
+            80,
+            5,
+            105,
+            0.5,
+        )
+        .unwrap();
+        let text = fs::read_to_string(activity_path(&dir)).unwrap();
+        let line = text.lines().find(|l| l.contains(",llm_round,")).unwrap();
+        assert!(
+            line.contains("round 2 cache 80%"),
+            "the detail must carry the cache ratio, got: {line}"
+        );
+        // The ratio lives in the detail field: the CSV schema is unchanged, so the
+        // row keeps exactly the header's field count (the detail has no comma here).
+        assert_eq!(
+            line.split(',').count(),
+            ACTIVITY_HEADER.split(',').count()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

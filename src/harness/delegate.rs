@@ -468,15 +468,30 @@ pub(crate) async fn run_subagent_session_inner(
             let cached = output.cached_tokens.unwrap_or(0);
             // Here, as each agent may have its own model.
             let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
-            dev_state_mut(&mut config.conversation.write())
-                .usage
-                .add(in_tok, cached, out_tok, cost);
+            {
+                let mut conversation = config.conversation.write();
+                let state = dev_state_mut(&mut conversation);
+                state.usage.add(in_tok, cached, out_tok, cost);
+                state.last_turn_usage.add(in_tok, cached, out_tok, cost);
+                state.rounds += 1;
+                conversation.last_turn_usage = Some(crate::chat::TokenUsage {
+                    input_tokens: in_tok,
+                    cached_tokens: cached,
+                    output_tokens: out_tok,
+                    cost_usd: cost,
+                });
+            }
+            let cache_pct = if in_tok == 0 {
+                0.0
+            } else {
+                cached as f64 / in_tok as f64 * 100.0
+            };
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,
                 "llm_round",
                 "",
-                &format!("round {_round}"),
+                &format!("round {_round}, cache {cache_pct:.0}%"),
                 &model.id(),
                 in_tok,
                 cached,

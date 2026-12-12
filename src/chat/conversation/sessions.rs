@@ -101,6 +101,68 @@ impl Conversation {
         Ok(())
     }
 
+    /// `:stats`: input/cached tokens, cache hit rate, cost, and rounds, in CHAT and DEV.
+    /// Each value carries the delta of the last turn as `(+...)`, when there was one.
+    pub fn usage_stats(&self) -> Result<String> {
+        use super::usage::{cache_hit_rate, cost_delta, token_delta};
+        let delta = self.last_turn_usage.as_ref();
+        let with_delta = |value: String, d: u64| match delta {
+            Some(_) => format!("{value} ({})", token_delta(d)),
+            None => value,
+        };
+        let mut items: Vec<(&str, String)> = Vec::new();
+        if let Some(session) = &self.session {
+            let (input, cached, output) = session.usage_tokens();
+            let d = delta.map(|v| v.input_tokens).unwrap_or(0);
+            items.push(("input_tokens", with_delta(input.to_string(), d)));
+            let d = delta.map(|v| v.cached_tokens).unwrap_or(0);
+            items.push(("cached_tokens", with_delta(cached.to_string(), d)));
+            items.push((
+                "cache_hit_rate",
+                format!("{:.0}%", cache_hit_rate(input, cached) * 100.0),
+            ));
+            let d = delta.map(|v| v.output_tokens).unwrap_or(0);
+            items.push(("output_tokens", with_delta(output.to_string(), d)));
+            if let Some(cost) = session.total_cost() {
+                let value = format!("${cost:.4}");
+                let value = match delta {
+                    Some(v) => format!("{value} ({})", cost_delta(v.cost_usd)),
+                    None => value,
+                };
+                items.push(("cost_usd", value));
+            }
+            items.push(("rounds", session.user_messages_len().to_string()));
+        } else if self.working_mode.is_dev() {
+            let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
+            let d = delta.map(|v| v.input_tokens).unwrap_or(0);
+            items.push(("input_tokens", with_delta(u.input_tokens.to_string(), d)));
+            let d = delta.map(|v| v.cached_tokens).unwrap_or(0);
+            items.push(("cached_tokens", with_delta(u.cached_tokens.to_string(), d)));
+            items.push((
+                "cache_hit_rate",
+                format!("{:.0}%", u.cache_hit_rate() * 100.0),
+            ));
+            let d = delta.map(|v| v.output_tokens).unwrap_or(0);
+            items.push(("output_tokens", with_delta(u.output_tokens.to_string(), d)));
+            let value = format!("${:.4}", u.cost_usd);
+            let value = match delta {
+                Some(v) => format!("{value} ({})", cost_delta(v.cost_usd)),
+                None => value,
+            };
+            items.push(("cost_usd", value));
+            let rounds = self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0);
+            items.push(("rounds", rounds.to_string()));
+        } else {
+            bail!("No session: start one with `:session`, or switch to DEV mode with `:dev`")
+        }
+        let output = items
+            .iter()
+            .map(|(name, value)| format!("{name:<18}{value}\n"))
+            .collect::<Vec<String>>()
+            .join("");
+        Ok(output)
+    }
+
     pub fn session_info(&self) -> Result<String> {
         if let Some(session) = &self.session {
             let render_options = render_options(&self.settings.display.read())?;
@@ -344,9 +406,100 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use super::list_sessions_in;
+    use super::{Conversation, list_sessions_in};
+    use crate::chat::role::RoleLike;
+    use crate::chat::TokenUsage;
+    use crate::chat::session::Session;
+    use crate::client::{Message, MessageContent, MessageRole, Model};
+    use crate::config::WorkingMode;
 
     use std::fs;
+
+    fn session_with_usage() -> Conversation {
+        let mut config = Conversation::default();
+        let mut model = Model::new("openai", "gpt-5");
+        model.data_mut().input_price = Some(1.25);
+        model.data_mut().output_price = Some(10.0);
+        config.chat_model = model.id();
+        config.model = model.clone();
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            let mut data = ModelData::new("gpt-5");
+            data.input_price = Some(1.25);
+            data.output_price = Some(10.0);
+            config.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![data])];
+        }
+        let mut session = Session::new(&config, "temp");
+        session.set_model(model);
+        session.add_usage(14_714_332, 80_408, 92_106);
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("hello".to_string()),
+        ));
+        config.session = Some(session);
+        config
+    }
+
+    #[test]
+    fn stats_show_the_last_turn_delta_next_to_each_value() {
+        let mut config = session_with_usage();
+        config.last_turn_usage = Some(TokenUsage {
+            input_tokens: 12_000,
+            cached_tokens: 8_000,
+            output_tokens: 400,
+            cost_usd: 0.048,
+        });
+        let stats = config.usage_stats().unwrap();
+        assert!(
+            stats.contains("input_tokens      14714332 (+12000)"),
+            "{stats}"
+        );
+        assert!(stats.contains("cached_tokens     80408 (+8000)"), "{stats}");
+        assert!(stats.contains("output_tokens     92106 (+400)"), "{stats}");
+        assert!(stats.contains("cache_hit_rate    1%"), "{stats}");
+        assert!(stats.contains("rounds            1"), "{stats}");
+        // The cost line ends with the delta; its exact total depends on the model price.
+        let cost_line = stats.lines().find(|l| l.starts_with("cost_usd")).unwrap();
+        assert!(cost_line.ends_with("(+0.048)"), "{cost_line}");
+    }
+
+    #[test]
+    fn stats_omit_the_delta_before_the_first_turn() {
+        let config = session_with_usage();
+        let stats = config.usage_stats().unwrap();
+        assert!(stats.contains("input_tokens      14714332\n"), "{stats}");
+        assert!(!stats.contains("(+"), "{stats}");
+    }
+
+    #[test]
+    fn stats_in_dev_mode_show_the_last_turn_delta() {
+        use crate::chat::FakeDevMode;
+        let mut config = Conversation::default();
+        config.working_mode = WorkingMode::Dev;
+        config.dev = Some(Box::new(FakeDevMode {
+            usage: TokenUsage {
+                input_tokens: 1_000,
+                cached_tokens: 500,
+                output_tokens: 100,
+                cost_usd: 0.5,
+            },
+            ..Default::default()
+        }));
+        config.last_turn_usage = Some(TokenUsage {
+            input_tokens: 200,
+            cached_tokens: 100,
+            output_tokens: 20,
+            cost_usd: 0.05,
+        });
+        let stats = config.usage_stats().unwrap();
+        assert!(stats.contains("input_tokens      1000 (+200)"), "{stats}");
+        assert!(stats.contains("cached_tokens     500 (+100)"), "{stats}");
+        assert!(stats.contains("output_tokens     100 (+20)"), "{stats}");
+        assert!(stats.contains("cost_usd          $0.5000 (+0.05)"), "{stats}");
+        assert!(stats.contains("cache_hit_rate    50%"), "{stats}");
+        assert!(stats.contains("rounds            0"), "{stats}");
+    }
 
     #[test]
     fn sessions_in_folders_are_listed() {

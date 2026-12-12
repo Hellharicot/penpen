@@ -7,6 +7,52 @@ use crate::config::{WorkingMode, paths};
 use serde_json::json;
 
 #[test]
+fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
+    let mut config = Conversation::default();
+    let mut session = crate::chat::session::Session::new(&config, "temp");
+    session.add_usage(100, 80, 10);
+    session.messages_mut().push(crate::client::Message::new(
+        crate::client::MessageRole::User,
+        crate::client::MessageContent::Text("hello".to_string()),
+    ));
+    session.messages_mut().push(crate::client::Message::new(
+        crate::client::MessageRole::Assistant,
+        crate::client::MessageContent::Text("hi".to_string()),
+    ));
+    config.session = Some(session);
+    let vars = config.generate_prompt_context();
+    assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
+    assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("80"));
+    assert_eq!(vars.get("round").map(|s| s.as_str()), Some("1"));
+    let rendered = crate::utils::render_prompt(
+        "{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round}",
+        &vars,
+    );
+    assert!(rendered.contains("(80% cached, 80 tok) round 1"), "{rendered}");
+}
+
+#[test]
+fn prompt_exposes_the_same_variables_in_dev_mode() {
+    use crate::chat::FakeDevMode;
+    let mut config = Conversation::default();
+    config.working_mode = WorkingMode::Dev;
+    config.dev = Some(Box::new(FakeDevMode {
+        usage: crate::chat::TokenUsage {
+            input_tokens: 50,
+            cached_tokens: 40,
+            output_tokens: 5,
+            cost_usd: 0.1,
+        },
+        ..Default::default()
+    }));
+    let vars = config.generate_prompt_context();
+    assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
+    assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("40"));
+    assert_eq!(vars.get("round").map(|s| s.as_str()), Some("0"));
+    assert_eq!(vars.get("mode.dev").map(|s| s.as_str()), Some("true"));
+}
+
+#[test]
 fn thinking_var_full_flow_session_think_then_render_prompt() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
