@@ -25,8 +25,8 @@ pub struct DevState {
 
     /// The pilot that `pilot_session` belongs to.
     pub pilot_session_owner: Option<String>,
-    /// Persistent sub-agent sessions of the current phase, by role. Stored under
-    /// `pilot_sessions/<phase>/<role>.yaml`, like `pilot_session` never in `sessions/`.
+    /// Sessions of the sub-agents of the current phase, by role, and by task for those that
+    /// work on one. Stored in `pilot_sessions/<phase>/`, never in `sessions/`.
     pub subagent_sessions: HashMap<String, Session>,
 }
 

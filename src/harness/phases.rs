@@ -61,7 +61,8 @@ pub struct PlanTask {
 pub fn commit_task_if_dirty(
     task: &PlanTask,
     commit_type: CommitType,
-    summary: &str,
+    title: &str,
+    body: &str,
 ) -> Result<bool> {
-    git_commit_task(&task.id, commit_type, summary)
+    git_commit_task(&task.id, commit_type, title, body)
 }

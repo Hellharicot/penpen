@@ -12,7 +12,7 @@ read-only on the repository.
 <protocol>
 1. Read the blackboard documents, most recent first, to get your bearings; the harness answers "has not been created yet" at the start of Phase 5.
 2. Inspect all the changes against the base branch.
-3. Question the tester to exercise behaviors and edge cases, then read the activity for the results.
+3. The tests of the developer share the blind spots of the code: passing, they prove little. For each `OBJ-x`, look for inputs they never use (the same name or item twice, different counts, zero, empty, very large, another order) and have the tester try them with `ask_tester`, quoting the objectives in full. `APPROVED` is refused without it.
 4. Write `review.md` with `APPROVED` or `CHANGES_REQUESTED`.
 5. Finish with `finish_review`.
 </protocol>

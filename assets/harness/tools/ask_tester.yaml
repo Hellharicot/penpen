@@ -1,10 +1,10 @@
 name: ask_tester
-description: Delegates a verification to the %tester% agent (temporary session per task) and returns its report.
+description: Has the %tester% agent try the program on cases that the existing tests do not cover, and returns its report. A review cannot be approved without it.
 parameters:
   type: object
   properties:
     question:
       type: string
-      description: Test or verification request to give to %tester%.
+      description: The objectives to check, quoted in full as the tester does not see the specs, and the cases you doubt.
   required:
     - question

@@ -1,7 +1,7 @@
 //! The harness side of the `NativeTools` socket: pilot logging, role caps and the
 //! dispatch of every harness tool.
 use crate::chat::{AppContext, NativeTools};
-use crate::client::{ToolCall, ToolResult};
+use crate::client::{Message, MessageContent, ToolCall, ToolResult};
 use crate::harness::activity::log_event;
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
 use crate::harness::backlog::{BacklogStatus, read_task};
@@ -13,9 +13,10 @@ use crate::harness::dev_state::dev_state;
 use crate::harness::oracle::{
     Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
 };
+use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
-use crate::harness::state::{Status, simple_state};
-use crate::harness::{CommitType, project_harness_dir};
+use crate::harness::state::{Status, simple_state, spec_state};
+use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir};
 use crate::utils::{
     AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, ensure_newline_if_needed,
     select_menu,
@@ -27,7 +28,8 @@ use tokio::task::spawn_blocking;
 
 use std::path::Path;
 
-const REFUSED: &str = "command denied by the user (NO)";
+const REFUSED: &str = "denied by the user. Do not try to get the same result with another \
+                       command or tool: go on without it, or say that you are blocked";
 
 #[derive(Debug, Clone, Copy)]
 pub struct HarnessTools;
@@ -57,6 +59,9 @@ impl NativeTools for HarnessTools {
         }
         if is_question(call) {
             print_intervention_banner(context, "has a question for you.");
+        }
+        if let Some(refusal) = check_review(call) {
+            return Some(refusal);
         }
         if is_control_tool(&call.name) {
             return Some(match check_report(context, call, abort_signal).await {
@@ -203,6 +208,34 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
     matches!(answer, Ok(Some(true)))
 }
 
+/// The tests of the developer have the same blind spots as the code. Returns why the review
+/// cannot approve it yet, if so.
+fn check_review(call: &ToolCall) -> Option<Value> {
+    if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
+        return None;
+    }
+    let dir = project_harness_dir().ok()?;
+    let tester = load_subagent_session(&dir, "review", "tester");
+    if tester.is_some_and(|v| has_run_tests(v.messages())) {
+        return None;
+    }
+    Some(json!({
+        "error": "not approved: the tester has checked nothing in this review. Ask it with \
+                  `ask_tester` to try what the existing tests do not, objective by objective, \
+                  then decide from its report."
+    }))
+}
+
+fn has_run_tests(messages: &[Message]) -> bool {
+    messages.iter().any(|message| match &message.content {
+        MessageContent::ToolCalls(calls) => calls
+            .tool_results
+            .iter()
+            .any(|v| v.call.name == "run_oracle" && v.output["exit_code"].is_number()),
+        _ => false,
+    })
+}
+
 /// An agent saying that a task is done is not enough. Returns why it is refused, if so.
 async fn check_report(
     context: &AppContext,
@@ -251,6 +284,13 @@ async fn delegate(
         });
     }
     if result.is_ok() || !signal.aborted_ctrlc() {
+        if call.name == "ask_tester" {
+            // So that they are in the diff, and stay with the code.
+            let title = "add the checks of the review";
+            if let Err(err) = git_commit_task("review", CommitType::Test, title, "") {
+                println!("⚠ The tests of the review are not committed: {err}");
+            }
+        }
         return to_output(result);
     }
     let pilot = current_pilot(context).unwrap_or_default();
@@ -299,15 +339,40 @@ async fn eval_shell_command(
                     "`|`, `||` and `;` can hide a failure: check the output, not only `exit_code`",
                 );
             }
-            Job::Approved { line, cwd }
+            Job::Approved {
+                line,
+                cwd: cwd.clone(),
+            }
         }
     };
     let timeout_secs = call.arguments.get("timeout_secs").and_then(|v| v.as_u64());
-    let mut output = run_command(&context.settings, job, timeout_secs, abort_signal).await?;
+    let guard = match call.name.as_str() {
+        "run_read" => None,
+        _ => base_branch().and_then(|base| BranchGuard::new(&cwd, &base)),
+    };
+    let result = run_command(&context.settings, job, timeout_secs, abort_signal).await;
+    let problem = guard.map(|v| v.restore()).transpose()?.flatten();
+    if let Some(problem) = &problem {
+        println!("⚠ {problem}.");
+    }
+    let mut output = result?;
+    if let Some(problem) = problem {
+        output["error"] = problem.into();
+    }
     if let Some(warning) = warning {
         output["warning"] = warning.into();
     }
     Ok(output)
+}
+
+/// The branch of the user, which gets the work at the end.
+fn base_branch() -> Option<String> {
+    spec_state(&project_harness_dir().ok()?).ok()?.base_branch
+}
+
+fn names_branch(line: &str, branch: &str) -> bool {
+    let is_separator = |c: char| !(c.is_alphanumeric() || "-_./".contains(c));
+    line.contains("git") && line.split(is_separator).any(|v| v == branch)
 }
 
 /// Control characters could hide a part of the command from the user.
@@ -335,10 +400,14 @@ async fn ask_authorization(
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
     let tool = call.name.clone();
+    let warning = base_branch()
+        .filter(|v| names_branch(line, v))
+        .map(|v| format!("\n⚠ It names `{v}`, your branch."))
+        .unwrap_or_default();
     print_intervention_banner(
         context,
         &format!(
-            "wants to run ({tool}):\n\n{}\n\nNot automatic: {reason}.",
+            "wants to run ({tool}):\n\n{}\n\nNot automatic: {reason}.{warning}",
             printable(line)
         ),
     );
@@ -373,9 +442,11 @@ async fn ask_authorization(
 
 #[cfg(test)]
 mod tests {
-    use super::{Caller, HarnessTools, describe_backlog_change};
+    use super::{Caller, HarnessTools, describe_backlog_change, has_run_tests, names_branch};
     use crate::chat::{AppContext, eval_tool_calls};
-    use crate::client::ToolCall;
+    use crate::client::{
+        Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
+    };
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
     use crate::utils::create_abort_signal;
@@ -429,10 +500,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(results.len(), 1);
-        assert_eq!(
-            results[0].output["error"].as_str().unwrap(),
-            "command denied by the user (NO)"
-        );
+        assert_eq!(results[0].output["error"].as_str().unwrap(), super::REFUSED);
     }
 
     #[tokio::test]
@@ -492,6 +560,42 @@ mod tests {
         );
         assert_eq!(change("read_task", json!({})), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_command_that_names_the_branch_of_the_user_is_pointed_out() {
+        for (line, expected) in [
+            ("git add . && git branch -f master penpen", true),
+            ("git push origin HEAD:master", true),
+            ("git log masterpiece", false),
+            ("git checkout feature/master", false),
+            ("echo master", false),
+        ] {
+            assert_eq!(names_branch(line, "master"), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_review_needs_tests_that_really_ran() {
+        let message = |tool: &str, output: Value| {
+            let result = ToolResult::new(call(tool, json!({})), output);
+            let calls = MessageContentToolCalls::new(vec![result], String::new());
+            Message::new(MessageRole::Assistant, MessageContent::ToolCalls(calls))
+        };
+        assert!(!has_run_tests(&[]));
+        assert!(!has_run_tests(&[message(
+            "run_read",
+            json!({"exit_code": 0})
+        )]));
+        assert!(!has_run_tests(&[message(
+            "run_oracle",
+            json!({"error": "denied"})
+        )]));
+        // Failing tests are a result too: the reviewer decides.
+        assert!(has_run_tests(&[message(
+            "run_oracle",
+            json!({"exit_code": 101})
+        )]));
     }
 
     #[test]

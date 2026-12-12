@@ -397,7 +397,7 @@ fn commit_task(task: &BacklogTask, commit_type: CommitType) -> Result<bool> {
         title: task.title.clone(),
         done: true,
     };
-    commit_task_if_dirty(&plan_task, commit_type, &task.title)
+    commit_task_if_dirty(&plan_task, commit_type, &task.title, "")
 }
 
 async fn ask_agent(
