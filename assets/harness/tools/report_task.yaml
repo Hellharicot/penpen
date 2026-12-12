@@ -1,5 +1,5 @@
 name: report_task
-description: "Closes the current task: the harness records the result and, if the working tree is dirty, commits automatically (the commit is made by the harness, not by dev) following the Angular standard `type(T-x): <subject>` — the type (feat/fix/refactor/test/docs/chore) is inferred from `summary` and the subject is the cleaned-up summary. Use it with `status: done` for a finished task (files modified, tests passed): the harness may run the task's success command, and refuses the report if it fails. Use `status: blocked` when you cannot go on: the reason is given to the next attempt. Ending without a report counts as a failure. Always provide a `summary` that describes the actual work (never something like 'cargo test done')."
+description: "Closes the current task: the harness records the result and, if the working tree is dirty, commits automatically (the commit is made by the harness, not by dev) following the Angular standard `type(T-x): <subject>` — `type` says what the change is and the subject is the cleaned-up summary. Use it with `status: done` for a finished task (files modified, tests passed): the harness may run the task's success command, and refuses the report if it fails. Use `status: blocked` when you cannot go on: the reason is given to the next attempt. Ending without a report counts as a failure. Always provide a `summary` that describes the actual work (never something like 'cargo test done')."
 parameters:
   type: object
   properties:
@@ -12,6 +12,16 @@ parameters:
         - done
         - blocked
       description: Status of the task.
+    type:
+      type: string
+      enum:
+        - feat
+        - fix
+        - refactor
+        - test
+        - docs
+        - chore
+      description: What the change is, for the commit. Needed when `status` is `done`.
     summary:
       type: string
       description: Summary of the work done, or what blocks the task and what was tried.

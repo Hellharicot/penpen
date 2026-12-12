@@ -20,9 +20,9 @@ use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subage
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
-use crate::harness::project_harness_dir;
-use crate::harness::routing::{is_aborted, route_free_message};
+use crate::harness::routing::{Caller, is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
+use crate::harness::{CommitType, project_harness_dir};
 use crate::utils::{AbortSignal, dimmed_text, ensure_newline_if_needed, select_menu};
 
 use anyhow::{Result, bail};
@@ -30,6 +30,9 @@ use crossterm::cursor;
 use serde_json::{Value, json};
 
 use std::path::Path;
+
+/// So that two agents cannot go on asking each other.
+const MAX_FIXER_QUESTIONS: usize = 3;
 
 /// `None` at the end of the pipeline: activating a pilot would reopen its phase, and the
 /// closing menu would never be offered.
@@ -96,6 +99,22 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
+    let reply = run_pilot_turn(config, abort_signal.clone(), pilot, message, is_kickoff).await?;
+    if reply.is_none() {
+        println!("⏸ {pilot} interrupted — type a message to go on.");
+        return Ok(());
+    }
+    maybe_prompt_next_phase(config, abort_signal).await
+}
+
+/// Returns the reply of the pilot, or `None` if the user interrupted it.
+async fn run_pilot_turn(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    pilot: &str,
+    message: &str,
+    is_kickoff: bool,
+) -> Result<Option<String>> {
     // A role and an agent must never be active together.
     crate::harness::clear_role_for_dev(config);
     let role = internal_agent_role(pilot)
@@ -214,8 +233,7 @@ async fn run_pilot_message(
             0.0,
         );
         print!("{}", ensure_newline_if_needed());
-        println!("⏸ {pilot} interrupted — type a message to go on.");
-        return Ok(());
+        return Ok(None);
     } else {
         crate::harness::activity::log_event(
             &config.settings.harness,
@@ -276,8 +294,7 @@ async fn run_pilot_message(
             "(total cumulative usage: in={total_in} cached={total_cached} out={total_out} cost=${total_cost:.6})"
         ))
     );
-    maybe_prompt_next_phase(config, abort_signal).await?;
-    Ok(())
+    Ok(Some(text))
 }
 
 /// Runs the tasks one after the other, then offers to start the review. A task that failed
@@ -322,7 +339,7 @@ async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<boo
                 done: true,
             };
             // What was changed after the report.
-            commit_task_if_dirty(&plan_task, &task.title)?;
+            commit_task_if_dirty(&plan_task, CommitType::Chore, &task.title)?;
             attempts::forget_task(&task.id);
             println!("✓ task {} done.", task.id);
             continue;
@@ -392,8 +409,7 @@ async fn find_help(
             println!("→ %fixer% looks for a fix");
             let path = dir.join("fix.md");
             let before = std::fs::read_to_string(&path).unwrap_or_default();
-            let args = json!({"task_id": task.id});
-            let reply = ask_agent(config, "ask_fixer", &args, abort_signal).await?;
+            let reply = ask_fixer(config, &task.id, abort_signal).await?;
             let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
             let file = match is_new {
                 true => eval_blackboard_tool("read_fix", &json!({})),
@@ -415,6 +431,37 @@ async fn find_help(
     let advice = truncate_tool_output_with(advice, max_chars);
     attempts::advise(&task.id, from, &advice);
     Ok(true)
+}
+
+/// The lead answers the questions of the fixer: it knows the specs, the backlog and what
+/// the user said.
+async fn ask_fixer(
+    config: &AppContext,
+    task_id: &str,
+    abort_signal: &AbortSignal,
+) -> Result<String> {
+    let mut args = json!({"task_id": task_id});
+    for _ in 0..MAX_FIXER_QUESTIONS {
+        let caller = Caller::listen();
+        let reply = ask_agent(config, "ask_fixer", &args, abort_signal).await?;
+        let Some(question) = caller.take_question() else {
+            return Ok(reply);
+        };
+        println!("→ %lead% answers: {question}");
+        let message = format!(
+            "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer on the \
+             blackboard, with `ask_explorer`, or from the user with `escalate_user`. Your reply is \
+             passed on to the fixer as is, so only write the answer, self-contained. Do not call \
+             `ask_fixer` or `dispatch_dev`: the harness goes on with the task."
+        );
+        let signal = abort_signal.clone();
+        let Some(answer) = run_pilot_turn(config, signal, "%lead%", &message, false).await? else {
+            bail!("interrupted (CTRL+C)");
+        };
+        args["answer"] = answer.into();
+    }
+    // Nobody listens anymore: further questions go to the user.
+    ask_agent(config, "ask_fixer", &args, abort_signal).await
 }
 
 /// Agents that cannot read the document get it with the reply.
@@ -514,7 +561,7 @@ pub fn phase_completion_blocker_with_pilot(
                 Ok(None)
             } else {
                 Ok(Some(
-                    "Phase 1 not finished: `specs.md` must be LOCKED (current status: DRAFT)"
+                    "Phase 1 not finished: `specs.yaml` must be LOCKED (current status: DRAFT)"
                         .to_string(),
                 ))
             }
@@ -630,7 +677,7 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
     if let Some(missing) = phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())? {
         if phase != Phase::Phase4Exec {
             let (file, lock, _next_name) = match phase {
-                Phase::Phase1Spec => ("specs.md", "", "audit"),
+                Phase::Phase1Spec => ("specs.yaml", "", "audit"),
                 Phase::Phase2Audit => ("audit.md", "", "plan"),
                 Phase::Phase3Plan => ("backlog.yaml", "", "exec"),
                 _ => unreachable!(),

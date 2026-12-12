@@ -26,8 +26,9 @@ architecture: you produce `audit.md`.
 
 <stopping_and_escalation>
 Finish with `finish_audit` when each `OBJ-x` has a sourced verdict. Verify each
-claim in the real code before closing. Raise any factual doubt through
-`escalate_user` rather than concluding without evidence.
+claim in the real code before closing. State any factual doubt in `audit.md` and
+in your final answer rather than concluding without evidence: the user reads them
+before approving the audit.
 </stopping_and_escalation>
 
 <output_contract>

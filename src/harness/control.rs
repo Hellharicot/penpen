@@ -1,5 +1,6 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
+use crate::harness::CommitType;
 use crate::harness::attempts::{forget_task, record_failure};
 use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::state::{Phase, Status, update_state_typed};
@@ -109,7 +110,8 @@ pub fn eval_control_tool_in(
                 .ok_or_else(|| {
                     anyhow::anyhow!("Missing required parameter `summary` for report_task")
                 })?;
-            let report = report_task(dir, task_id, status, summary)?;
+            let commit_type = arguments["type"].as_str().unwrap_or_default();
+            let report = report_task(dir, task_id, status, commit_type, summary)?;
             Ok(json!({
                 "tool": tool,
                 "task_id": report.task_id,
@@ -408,13 +410,20 @@ pub struct TaskReport {
 
 /// `done` commits the working tree if it is dirty. `blocked` leaves the task pending, and
 /// keeps the reason for the next attempt.
-pub fn report_task(dir: &Path, task_id: &str, status: &str, summary: &str) -> Result<TaskReport> {
+pub fn report_task(
+    dir: &Path,
+    task_id: &str,
+    status: &str,
+    commit_type: &str,
+    summary: &str,
+) -> Result<TaskReport> {
     if !is_valid_task_id(task_id) {
         bail!("Invalid task_id `{task_id}` (expected `^T-\\d+$`, e.g. T-1)");
     }
     let status = TaskStatus::parse(status)?;
     match status {
         TaskStatus::Done => {
+            let commit_type = CommitType::parse(commit_type)?;
             crate::harness::backlog::mark_task_done(dir, task_id)?;
             let tasks = crate::harness::backlog::load_backlog(dir)?;
             let task = tasks
@@ -426,12 +435,9 @@ pub fn report_task(dir: &Path, task_id: &str, status: &str, summary: &str) -> Re
                 title: task.title.clone(),
                 done: true,
             };
-            let commit_message = crate::harness::angular_commit_message(
-                crate::harness::commit_type_for_summary(summary),
-                task_id,
-                summary,
-            );
-            let committed = commit_task_if_dirty(&plan_task, summary)?;
+            let commit_message =
+                crate::harness::angular_commit_message(commit_type, task_id, summary);
+            let committed = commit_task_if_dirty(&plan_task, commit_type, summary)?;
             forget_task(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
@@ -630,7 +636,7 @@ mod tests {
         git_in(&repo, &["commit", "-m", "base"]);
 
         let report = with_cwd(&repo, || {
-            report_task(&dir, "T-1", "done", "descriptive summary").unwrap()
+            report_task(&dir, "T-1", "done", "feat", "descriptive summary").unwrap()
         });
         assert_eq!(report.status, TaskStatus::Done);
         assert!(!report.committed, "clean tree must not produce a commit");
@@ -647,7 +653,6 @@ mod tests {
 
     #[test]
     fn report_task_done_dirty_tree_commits_angular_message_from_summary() {
-        use crate::harness::{angular_commit_message, commit_type_for_summary};
         let dir = temp_dir("task-dirty");
         phase4_blackboard(&dir);
         let repo = temp_dir("task-dirty-repo");
@@ -660,10 +665,12 @@ mod tests {
         fs::write(repo.join("dirty.txt"), "work\n").unwrap();
 
         let summary = "Add unit tests for the harness module";
-        let expected = angular_commit_message(commit_type_for_summary(summary), "T-1", summary);
+        let expected = format!("test(T-1): {summary}");
         assert_eq!(expected, "test(T-1): Add unit tests for the harness module");
 
-        let report = with_cwd(&repo, || report_task(&dir, "T-1", "done", summary).unwrap());
+        let report = with_cwd(&repo, || {
+            report_task(&dir, "T-1", "done", "test", summary).unwrap()
+        });
         assert!(report.committed, "dirty tree must produce a commit");
         assert_eq!(report.commit_message.as_deref(), Some(expected.as_str()));
         let (_, log) = git_in_out(&repo, &["log", "--oneline", "-1"]);

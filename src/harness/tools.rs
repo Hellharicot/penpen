@@ -13,8 +13,8 @@ use crate::harness::dev_state::dev_state;
 use crate::harness::oracle::{
     Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
 };
-use crate::harness::project_harness_dir;
 use crate::harness::routing::{Caller, ask_caller};
+use crate::harness::{CommitType, project_harness_dir};
 use crate::utils::{
     AbortSignal, IS_STDIN_TERMINAL, create_abort_signal, ensure_newline_if_needed, select_menu,
 };
@@ -157,6 +157,8 @@ async fn check_report(
     if call.name != "report_task" || str_argument(call, "status") != "done" {
         return Ok(None);
     }
+    // Before running the tests for nothing.
+    CommitType::parse(str_argument(call, "type"))?;
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     let project = std::env::current_dir().context("Unable to read current directory")?;
     verify_task(&context.settings, &project, &task, abort_signal).await

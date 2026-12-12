@@ -141,7 +141,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":dev", "Switch to DEV mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
         c(":chat", "Switch back to CHAT mode", True(S::DEV), Plain(dev::chat)),
         c(":specs", "Phase 1: (re)start Spec on the blackboard", True(S::DEV), Async(dev::phase)),
-        c(":audit", "Phase 2: lock specs.md and start Audit", True(S::DEV), Async(dev::phase)),
+        c(":audit", "Phase 2: lock specs.yaml and start Audit", True(S::DEV), Async(dev::phase)),
         c(":plan", "Phase 3: start Plan on the blackboard", True(S::DEV), Async(dev::phase)),
         c(":exec", "Phase 4: approve backlog.yaml and start execution", True(S::DEV), Async(dev::phase)),
         c(":review", "Phase 5: start Review on the blackboard", True(S::DEV), Async(dev::phase)),
