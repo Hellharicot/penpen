@@ -1,36 +1,35 @@
-# Assurance Qualité : [Titre tiré de specs.yaml]
+# Quality Assurance: [Title taken from specs.yaml]
 
-## 1. Verdict & Signaux Automatisés (Harnais)
+## 1. Verdict & Automated Signals (Harness)
 
-- **Verdict QA** : `APPROVED` | `CHANGES_REQUESTED`
-- **Suite de tests existante (Harnais)** : `PASS` | `FAIL` ([commande exécutée +
-  code retour])
-- **Scope du `git diff`** : [Liste courte des fichiers modifiés/créés]
+- **QA verdict**: `APPROVED` | `CHANGES_REQUESTED`
+- **Existing test suite (Harness)**: `PASS` | `FAIL` ([command run + exit code])
+- **Scope of the `git diff`**: [Short list of modified/created files]
 
-## 2. Conformité aux Objectifs (`specs.yaml`)
+## 2. Compliance with Objectives (`specs.yaml`)
 
-- **OBJ-1** : `CONFORME` | `NON-CONFORME` | `PARTIEL`
-  - *Preuve dans le diff* : `src/chemin/fichier.rs:42` — [Constat factuel]
-- **OBJ-2** : ...
+- **OBJ-1**: `COMPLIANT` | `NON-COMPLIANT` | `PARTIAL`
+  - *Evidence in the diff*: `src/path/file.rs:42` — [Factual finding]
+- **OBJ-2**: ...
 
-## 3. Tests Critiques & Edge Cases (`tester`)
+## 3. Critical Tests & Edge Cases (`tester`)
 
-- **Tests ajoutés / exécutés** :
-  - `tests/test_nom.rs` (`cargo test ...` $\rightarrow$ `PASS`) : couvre [cas
-    limite de la section 4 de `specs.yaml`]
-- **Trous de couverture critiques** : [Aucun | Description précise si un edge
-  case de `specs.yaml` n'est pas testé]
+- **Tests added / run**:
+  - `tests/test_name.rs` (`cargo test ...` $\rightarrow$ `PASS`): covers [edge
+    case from section 4 of `specs.yaml`]
+- **Critical coverage gaps**: [None | Precise description if an edge case from
+  `specs.yaml` is not tested]
 
-## 4. Anomalies Détectées
+## 4. Detected Anomalies
 
-### Bloquantes (Déclenchent la passe de correction `lead`)
+### Blocking (Trigger the `lead` correction pass)
 
-- **[BUG-1]** `src/chemin/fichier.rs:88` — [Description factuelle du défaut,
-  faille, silent failure ou violation de `specs.yaml`]
-  - *Correction attendue* : [Résultat cible vérifiable, sans dicter
-    l'implémentation]
+- **[BUG-1]** `src/path/file.rs:88` — [Factual description of the defect,
+  vulnerability, silent failure or violation of `specs.yaml`]
+  - *Expected correction*: [Verifiable target result, without dictating the
+    implementation]
 
-### Non-bloquantes (Informatives pour l'utilisateur — pas de passe `lead`)
+### Non-blocking (Informational for the user — no `lead` pass)
 
-- **[NOTE-1]** `src/chemin/fichier.rs:12` — [Remarque mineure de style ou
-  d'optimisation non critique]
+- **[NOTE-1]** `src/path/file.rs:12` — [Minor remark on style or non-critical
+  optimization]

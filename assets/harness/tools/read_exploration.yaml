@@ -1,9 +1,9 @@
 name: read_exploration
-description: Lit les explorations depuis le dossier explorations/ du blackboard du harnais. Sans `name`, concatène tous les explorations-*.md (triés par nom) ; avec `name`, lit un seul fichier explorations/<name>.md.
+description: Reads the explorations from the explorations/ folder of the harness blackboard. Without `name`, concatenates all explorations-*.md files (sorted by name); with `name`, reads the single file explorations/<name>.md.
 parameters:
   type: object
   properties:
     name:
       type: string
-      description: Nom optionnel d'un fichier unique (sans extension ni slash) à lire au lieu de tous les fichiers.
+      description: Optional name of a single file (without extension or slash) to read instead of all files.
   required: []

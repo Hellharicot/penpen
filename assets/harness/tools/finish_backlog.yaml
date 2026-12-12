@@ -1,13 +1,12 @@
 name: finish_backlog
 description: >-
-  Verrouille le backlog : pose `backlog: APPROVED` dans state.yaml (exige
-  specs LOCKED, gate APPROVED, architecture APPROVED, backlog non vide et
-  couvrant tous les OBJ-x de specs.yaml), ce qui permet à `:next` de passer
-  à la Phase 4 (Exec).
+  Locks the backlog: sets `backlog: APPROVED` in state.yaml (requires specs
+  LOCKED, gate APPROVED, architecture APPROVED, and a non-empty backlog covering
+  all the OBJ-x of specs.yaml), which allows `:next` to move to Phase 4 (Exec).
 parameters:
   type: object
   properties:
     notes:
       type: string
-      description: Notes optionnelles consignées dans le log d'activité.
+      description: Optional notes recorded in the activity log.
   required: []

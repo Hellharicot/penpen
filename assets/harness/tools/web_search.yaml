@@ -1,14 +1,14 @@
 name: web_search
-description: Recherche web (Tavily) réservée à %explorer%. Retourne les résultats (titre, URL, extrait) tronqués au plafond de sortie outils. Nécessite la variable d'environnement TAVILY_API_KEY.
+description: Web search (Tavily) reserved for %explorer%. Returns the results (title, URL, excerpt) truncated to the tool output cap. Requires the TAVILY_API_KEY environment variable.
 parameters:
   type: object
   properties:
     query:
       type: string
-      description: Requête de recherche envoyée à l'API Tavily.
+      description: Search query sent to the Tavily API.
     max_results:
       type: integer
-      description: Nombre maximal de résultats retournés (défaut 5).
+      description: Maximum number of results returned (default 5).
       default: 5
   required:
     - query

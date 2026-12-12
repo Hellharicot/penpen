@@ -9,10 +9,10 @@ use crate::config::WorkingMode;
 use crate::config::paths;
 use crate::utils::normalize_env_name;
 
-/// Résout la configuration d'un agent interne `%role%` depuis
-/// `agents_dir()/<name>/config.yaml` (via `Conversation::agent_config_file`), avec
-/// application des variables d'environnement `%ROLE%_MODEL` etc.
-/// Retourne `None` si le nom n'est pas réservé ou si le fichier n'existe pas.
+/// Resolves the configuration of an internal agent `%role%` from
+/// `agents_dir()/<name>/config.yaml` (through `Conversation::agent_config_file`),
+/// applying the environment variables `%ROLE%_MODEL` etc.
+/// Returns `None` if the name is not reserved or if the file does not exist.
 fn resolve_internal_agent_config(name: &str) -> Option<AgentConfig> {
     internal_agent_role(name)?;
     let path = paths::agent_config_file(name);
@@ -162,9 +162,9 @@ pub(super) fn list_agents_excludes_reserved_names() {
 
 #[test]
 pub(super) fn harness_agent_config_absent_returns_none() {
-    // Nom non réservé -> None, même si un fichier existait.
+    // Non-reserved name -> None, even if a file existed.
     assert!(resolve_internal_agent_config("plain-agent").is_none());
-    // Nom réservé sans config.yaml -> None (répertoire temporaire vide).
+    // Reserved name without config.yaml -> None (empty temporary directory).
     let dir = std::env::temp_dir().join(format!("penpen-test-cfg-absent-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("%dev%")).unwrap();
     unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
@@ -188,9 +188,9 @@ pub(super) fn harness_agent_config_present_loads_model() {
 
 #[test]
 pub(super) fn free_agent_reasoning_high_is_applied_to_model() {
-    // Agent non-harnais (nom libre) avec `reasoning: high` : le champ doit être
-    // effectif sur le modèle résolu (ici le modèle courant), pas seulement pour
-    // les rôles harnais `%role%`.
+    // Non-harness agent (free name) with `reasoning: high`: the field must take
+    // effect on the resolved model (here the current model), not only for the
+    // `%role%` harness roles.
     let config = test_config_with_models();
     let mut model = resolve_default_agent_model(&config, "my-agent").unwrap();
     let mut agent_config = AgentConfig::default();
@@ -204,8 +204,8 @@ pub(super) fn free_agent_reasoning_high_is_applied_to_model() {
 
 #[test]
 pub(super) fn agent_config_reasoning_overrides_model_reasoning() {
-    // La config agent est la couche la plus spécifique : son `reasoning`
-    // prime sur celui défini sur le modèle (models.yaml).
+    // The agent config is the most specific layer: its `reasoning` takes
+    // priority over the one set on the model (models.yaml).
     let mut model = Model::default();
     model.data_mut().reasoning = Some(serde_json::json!({"reasoning_effort": "low"}));
     let mut agent_config = AgentConfig::default();
@@ -219,8 +219,8 @@ pub(super) fn agent_config_reasoning_overrides_model_reasoning() {
 
 #[test]
 pub(super) fn model_reasoning_kept_when_agent_config_has_none() {
-    // Sans champ `reasoning` dans la config agent, le modèle conserve son
-    // propre `reasoning`.
+    // Without a `reasoning` field in the agent config, the model keeps its own
+    // `reasoning`.
     let mut model = Model::default();
     model.data_mut().reasoning = Some(serde_json::json!({"reasoning_effort": "low"}));
     let agent_config = AgentConfig::default();
@@ -232,11 +232,9 @@ pub(super) fn model_reasoning_kept_when_agent_config_has_none() {
 }
 
 #[test]
-pub(super) fn diag_default_model_resolution_is_role_conditioned() {
-    // Diagnostic (OBJ-2) : la résolution du modèle par défaut distingue les rôles
-    // harnais `%role%` (dev_model) des agents libres (modèle courant). C'est cette
-    // condition `internal_agent_role(name).is_some()` qui restreignait auparavant
-    // l'application effective du reasoning aux seuls agents du harnais.
+pub(super) fn default_model_resolution_is_role_conditioned() {
+    // The default model resolution distinguishes the `%role%` harness roles
+    // (dev_model) from free agents (current model).
     let config = test_config_with_models();
     let harness_model = resolve_default_agent_model(&config, "%dev%").unwrap();
     let free_model = resolve_default_agent_model(&config, "my-agent").unwrap();
@@ -246,8 +244,8 @@ pub(super) fn diag_default_model_resolution_is_role_conditioned() {
 
 #[test]
 pub(super) fn harness_agent_specifier_keeps_custom_reasoning() {
-    // Non-régression OBJ-3 : un agent harnais (%specifier%) avec un champ
-    // `reasoning` personnalisé conserve ce niveau après la correction OBJ-1.
+    // A harness agent (%specifier%) with a custom `reasoning` field keeps that
+    // level.
     let config = test_config_with_models();
     let mut model = resolve_default_agent_model(&config, "%specifier%").unwrap();
     let mut agent_config = AgentConfig::default();

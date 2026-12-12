@@ -1,10 +1,10 @@
 name: remove_spec
-description: Supprime un objectif de specs.yaml (C91). L'ID OBJ-<n> supprimé n'est jamais réutilisé. Erreur si l'ID est inconnu.
+description: Removes an objective from specs.yaml. The removed OBJ-<n> ID is never reused. Fails if the ID is unknown.
 parameters:
   type: object
   properties:
     id:
       type: string
-      description: Identifiant de l'objectif à supprimer (format OBJ-<n>).
+      description: Identifier of the objective to remove (format OBJ-<n>).
   required:
     - id

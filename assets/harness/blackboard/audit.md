@@ -1,38 +1,38 @@
-# Audit de Faisabilité : [Titre tiré de specs.yaml]
+# Feasibility Audit: [Title taken from specs.yaml]
 
-## 1. Verdict & Synthèse
+## 1. Verdict & Summary
 
-- **Statut** : `GO` | `BLOCKED`
-- **Résumé factuel** : [1 à 2 phrases maximum sur la faisabilité globale au
-  regard de l'existant]
+- **Status**: `GO` | `BLOCKED`
+- **Factual summary**: [1 to 2 sentences at most on the overall feasibility given
+  what exists]
 
-## 2. Points d'Ancrage Réels (Codebase Map)
+## 2. Actual Anchor Points (Codebase Map)
 
-Cartographie strictement factuelle fournie par `explorer` (`fichier:ligne`) :
+Strictly factual map provided by `explorer` (`file:line`):
 
-- **Modules / Fichiers concernés** :
-  - `src/chemin/fichier.rs:42` — [Rôle actuel exact de ce symbole/bloc]
-- **Dépendances & Crates disponibles** :
-  - `Cargo.toml` : [Dépendances pertinentes déjà présentes, versions]
-- **Interfaces / Contrats existants** :
-  - [Signatures de fonctions, traits, structs ou endpoints qui seront impactés]
+- **Modules / Files involved**:
+  - `src/path/file.rs:42` — [Exact current role of this symbol/block]
+- **Available dependencies & crates**:
+  - `Cargo.toml`: [Relevant dependencies already present, versions]
+- **Existing interfaces / contracts**:
+  - [Signatures of functions, traits, structs or endpoints that will be affected]
 
-## 3. Analyse par Objectif (`specs.yaml`)
+## 3. Analysis per Objective (`specs.yaml`)
 
-- **OBJ-1** : `FAISABLE` | `BLOQUÉ` | `RISQUÉ`
-  - *Constat* : [Ce qui existe déjà vs ce qui manque dans le dépôt]
-- **OBJ-2** : ...
+- **OBJ-1**: `FEASIBLE` | `BLOCKED` | `RISKY`
+  - *Finding*: [What already exists vs what is missing in the repository]
+- **OBJ-2**: ...
 
-## 4. Contraintes Techniques & Risques Détectés
+## 4. Technical Constraints & Detected Risks
 
-- **Invariants à ne pas casser** : [Comportements existants, gestion d'erreurs,
-  tests actuels qui couvrent la zone]
-- **Dettes ou frictions identifiées** : [Couplages forts, limitations du modèle
-  de données actuel, edge cases non prévus par la spec]
+- **Invariants not to break**: [Existing behaviors, error handling, current tests
+  covering the area]
+- **Identified debt or friction**: [Tight coupling, limitations of the current
+  data model, edge cases not anticipated by the spec]
 
-## 5. Blocages & Options (Uniquement si `verdict: BLOCKED`)
+## 5. Blockers & Options (Only if `verdict: BLOCKED`)
 
-- **Blocage #1** : [Fait technique précis rendant un `OBJ-x` impossible ou
-  contradictoire avec l'existant]
-  - **Option A** : [Contournement ou ajustement technique]
-  - **Option B** : [Réduction ou modification du périmètre fonctionnel]
+- **Blocker #1**: [Precise technical fact that makes an `OBJ-x` impossible or
+  contradictory with what exists]
+  - **Option A**: [Technical workaround or adjustment]
+  - **Option B**: [Reduction or change of the functional scope]

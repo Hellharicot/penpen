@@ -1,16 +1,15 @@
-//! Tests d'intégration du harnais complet Phase 1→5 (backlog étape 56).
+//! Integration tests of the full harness, Phase 1→5.
 //!
-//! Scénario sur un dépôt Git temporaire : bootstrap (`init_blackboard`),
+//! Scenario on a temporary Git repository: bootstrap (`init_blackboard`),
 //! Phase 1 (specs LOCKED), Phase 2 (audit GO + gate APPROVED), Phase 3
-//! (plan APPROVED), Phase 4 (tâches `report_task` done avec commit, puis
-//! `finish_execution`), Phase 5 (review APPROVED puis clôture merge +
-//! archivage). Vérifie à chaque phase le bloc d'état, la déduction de
-//! phase, les transitions automatiques et l'état final (merge commit +
-//! blackboard archivé).
+//! (backlog APPROVED), Phase 4 (`report_task` done with a commit, then
+//! `finish_execution`), Phase 5 (review APPROVED, then close with merge +
+//! archiving). Each phase checks the state block and the phase deduction; the
+//! end checks the final state (merge commit + archived blackboard).
 //!
-//! Contrainte tests Git : aucun `std::env::set_current_dir` non mutexé
-//! (conflit avec le `with_cwd` mutexé de `crate::harness::close.rs`) — on passe
-//! par un mutex global partagé et des chemins absolus (`git -C`).
+//! Git test constraint: no `std::env::set_current_dir` outside the mutex (it
+//! would conflict with the mutexed `with_cwd` of `crate::harness::close`), so
+//! the tests use a shared global mutex and absolute paths (`git -C`).
 
 #[cfg(test)]
 mod tests {
@@ -29,36 +28,30 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    /// Mutex **global** partagé avec tous les autres modules de tests Git
-    /// (`crate::harness::close.rs`, `crate::harness::control.rs`, `harness.rs`) : tous les
-    /// `set_current_dir` des tests passent par ce même mutex, aucun croisement
-    /// possible entre tests parallèles.
+    /// **Global** mutex shared with all the other Git test modules
+    /// (`crate::harness::close`, `crate::harness::control`, `crate::harness`):
+    /// every `set_current_dir` in the tests goes through this same mutex, so
+    /// parallel tests cannot interleave.
     fn cwd_guard() -> std::sync::MutexGuard<'static, ()> {
         crate::harness::CWD_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Exécute `f` dans un **sous-processus** (`current_dir(dir)`) : le cwd
-    /// du process de test n'est **jamais** modifié, aucun conflit possible
-    /// avec les `with_cwd` mutexés des autres modules. `f` est rejoué dans
-    /// le fils via une closure sérialisée en mémoire (même process, fork
-    /// virtuel via thread + canal n'étant pas possible sans cwd global).
+    /// Runs `f` (returning a `Result`) in the cwd `dir`, with retries.
     ///
-    /// Implémentation retenue : thread dédié + `set_current_dir` **dans ce
-    /// thread uniquement** n'étant pas possible (cwd process-wide), on
-    /// exécute `f` dans le thread principal sous [`CWD_LOCK`] et on restaure
-    /// le cwd **avant** de relâcher le mutex.
-    /// Exécute `f` (résultat `Result`) dans le cwd `dir` avec retry.
+    /// The cwd is process-wide, so a dedicated thread cannot isolate it: `f` runs
+    /// in the calling thread under `CWD_TEST_LOCK`, and the cwd is restored
+    /// **before** the mutex is released.
     #[allow(dead_code)]
     fn in_thread_cwd<T>(dir: PathBuf, f: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
         with_cwd(&dir, f)
     }
 
-    /// Exécute `f` (qui retourne un `Result`) avec le cwd courant
-    /// temporairement remplacé par `dir`. Le mutex [`CWD_LOCK`] est acquis
-    /// ici. En cas d'échec (autre test ayant changé le cwd process-wide
-    /// entre-temps), on **retente** jusqu'à 20 fois avec un petit délai.
+    /// Runs `f` (returning a `Result`) with the current cwd temporarily replaced
+    /// by `dir`. The `CWD_TEST_LOCK` mutex is acquired here. On failure (another
+    /// test changed the process-wide cwd in the meantime), it **retries** up to
+    /// 20 times with a short delay.
     fn with_cwd<T>(dir: &Path, f: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
         let mut last_err = None;
         for _ in 0..20 {
@@ -74,8 +67,8 @@ mod tests {
         Err(last_err.unwrap())
     }
 
-    /// Un essai de `with_cwd` (mutex + chdir + restore).
-    /// Le cwd est **forcé** à `dir` juste avant `f`.
+    /// One `with_cwd` attempt (mutex + chdir + restore).
+    /// The cwd is **forced** to `dir` right before `f`.
     fn with_cwd_once<T>(dir: &Path, f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
         let _guard = cwd_guard();
         let cwd = std::env::current_dir().unwrap();
@@ -86,7 +79,7 @@ mod tests {
         out.unwrap()
     }
 
-    /// `git -C <dir> <args>` (chemin absolu, jamais de changement de cwd).
+    /// `git -C <dir> <args>` (absolute path, never changes the cwd).
     fn git_in(dir: &Path, args: &[&str]) -> (bool, String) {
         let mut cmd = Command::new("git");
         cmd.arg("-C").arg(dir).args(args);
@@ -100,7 +93,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "penpen-it56-{tag}-{}-{}",
+            "penpen-it-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -112,15 +105,15 @@ mod tests {
         dir
     }
 
-    /// Dépôt Git temporaire : branche `main` (base) + branche `penpen`
-    /// créée depuis `main` (état initial du harnais après bootstrap).
-    /// **Ne prend pas le mutex** (appelé sous mutex par les tests).
+    /// Temporary Git repository: `main` branch (base) + `penpen` branch created
+    /// from `main` (initial harness state after bootstrap).
+    /// **Does not take the mutex** (it never changes the cwd).
     fn temp_git_repo(tag: &str) -> PathBuf {
         let dir = temp_dir(tag);
         git_in(&dir, &["init", "-b", "main"]);
         git_in(&dir, &["config", "user.email", "test@example.com"]);
         git_in(&dir, &["config", "user.name", "Test"]);
-        fs::write(dir.join("README.md"), "# projet test\n").unwrap();
+        fs::write(dir.join("README.md"), "# test project\n").unwrap();
         git_in(&dir, &["add", "-A"]);
         git_in(&dir, &["commit", "-m", "chore: init"]);
         git_in(&dir, &["checkout", "-b", PENPEN_BRANCH]);
@@ -139,77 +132,77 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// Mock de prompteur pour les outils bloquants (aucun REPL réel).
+    /// Mock prompter for the blocking tools (no real REPL).
     struct MockPrompter;
     impl UserPrompter for MockPrompter {
         fn prompt(&mut self, _question: &str) -> anyhow::Result<String> {
-            Ok("réponse mock".to_string())
+            Ok("mock answer".to_string())
         }
     }
 
-    /// Exécute `f` (résultat `Result`) dans le cwd `dir` (mutex global,
-    /// cwd restauré avant relâchement).
+    /// Runs `f` (returning a `Result`) in the cwd `dir` (global mutex, cwd
+    /// restored before release).
     #[allow(dead_code)]
     fn with_cwd_retry<T>(dir: &Path, f: impl Fn() -> anyhow::Result<T>) -> anyhow::Result<T> {
         in_thread_cwd(dir.to_path_buf(), f)
     }
 
-    /// Scénario complet Phase 1→5 avec clôture par merge + archivage.
-    /// Chaque opération Git passe par `with_cwd` (mutex acquis/libéré
-    /// à chaque bloc).
+    /// Full Phase 1→5 scenario, closed by merge + archiving.
+    /// Every Git operation that depends on the cwd goes through `with_cwd` (mutex
+    /// acquired/released for each block).
     #[test]
     fn full_pipeline_phase1_to_phase5_merge_and_archive() {
         let repo = temp_git_repo("full");
         let bb = repo.join("blackboard");
 
-        // --- Bootstrap : blackboard initialisé (C1 : seul specs.md), branche penpen courante ---
+        // --- Bootstrap: blackboard initialized (specs.yaml only), penpen is the current branch ---
         init_blackboard(&bb, "main").unwrap();
         assert!(bb.join("specs.yaml").exists());
-        assert!(state_path(&bb).exists(), "state.yaml créé à l'init");
+        assert!(state_path(&bb).exists(), "state.yaml created at init");
         assert!(
             !bb.join("audit.md").exists(),
-            "C1 : audit.md pas encore créé"
+            "audit.md not created yet"
         );
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
         assert_eq!(fm_val(&bb, "specs.yaml", "status"), "DRAFT");
         assert_eq!(fm_val(&bb, "specs.yaml", "base_branch"), "main");
 
-        // --- Phase 1 : spec écrite (corps) puis LOCKED via transition :audit ---
+        // --- Phase 1: spec written (body), then LOCKED as `:audit` does ---
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         assert_eq!(fm_val(&bb, "specs.yaml", "status"), "LOCKED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
-        // --- Phase 2 : audit.md créé à l'entrée de la phase (C1) ---
+        // --- Phase 2: audit.md created on entering the phase ---
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         let transitions = finish_audit(&bb, "GO").unwrap();
-        // C37 : plus de transition auto retournée (liste vide).
+        // No automatic transition (empty list).
         assert!(transitions.is_empty());
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "audit.md", "verdict"), "GO");
         assert_eq!(fm_val(&bb, "audit.md", "gate"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
-        // --- Phase 3 : backlog.yaml + architecture.md créés à l'entrée (C1) ---
+        // --- Phase 3: backlog.yaml + architecture.md created on entry ---
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        // C57d : chaîne Phase 3 complète — architecture APPROVED (posée par
-        // finish_architecture) avant finish_backlog.
+        // Full Phase 3 chain: architecture APPROVED (set by finish_architecture)
+        // before finish_backlog.
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         write_body(
             &bb,
             "architecture.md",
-            "# Architecture\n\nChoix structurants.\n",
+            "# Architecture\n\nKey decisions.\n",
         )
         .unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
-        // C57b : les tâches vivent dans backlog.yaml.
+        // Tasks live in backlog.yaml.
         crate::harness::backlog::save_backlog(
             &bb,
             &[
                 crate::harness::backlog::BacklogTask {
                     id: "T-1".into(),
-                    title: "implémenter la feature".into(),
+                    title: "implement the feature".into(),
                     description: String::new(),
                     oracle: String::new(),
                     status: crate::harness::backlog::BacklogStatus::Pending,
@@ -221,7 +214,7 @@ mod tests {
                 },
                 crate::harness::backlog::BacklogTask {
                     id: "T-2".into(),
-                    title: "tester la feature".into(),
+                    title: "test the feature".into(),
                     description: String::new(),
                     oracle: String::new(),
                     status: crate::harness::backlog::BacklogStatus::Pending,
@@ -236,46 +229,46 @@ mod tests {
         .unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
-        // Sans lancement explicite de la Phase 4 : on reste en Phase 3.
+        // Phase 4 was not explicitly started: still in Phase 3.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        // Entrée manuelle en Phase 4 (`:exec`) : fix.md créé
-        // (C1) et backlog.yaml passé APPROVED — on applique les mêmes effets que
-        // `apply_phase_command("exec")` directement sur `bb`.
+        // Manual entry into Phase 4 (`:exec`): fix.md is created and the backlog is
+        // APPROVED. The effects of `apply_phase_command("exec")` are applied
+        // directly to `bb`.
         crate::harness::ensure_blackboard_file(&bb, "fix.md").unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert!(bb.join("fix.md").exists());
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
-        // --- Phase 4 : tâches done (commit uniquement si dirty) ---
-        // Le blackboard est dans le dépôt : on le commit pour avoir un tree
-        // propre. Ensuite `mark_task_done` modifie `backlog.yaml` (suivi) ->
-        // le tree redevient dirty -> le commit a lieu (C57b).
+        // --- Phase 4: tasks done (commit only if dirty) ---
+        // The blackboard is inside the repository: commit it to get a clean tree.
+        // `mark_task_done` then modifies `backlog.yaml` (tracked) -> the tree is
+        // dirty again -> the commit happens.
         with_cwd(&repo, || -> anyhow::Result<()> {
             git_in(&repo, &["add", "-A"]);
             git_in(&repo, &["commit", "-m", "chore: blackboard"]);
             Ok(())
         })
         .unwrap();
-        // T-1 : mark_task_done modifie backlog.yaml (suivi) -> commit créé.
+        // T-1: mark_task_done modifies backlog.yaml (tracked) -> commit created.
         let tasks_before = crate::harness::backlog::load_backlog(&bb).unwrap();
         assert!(
             tasks_before
                 .iter()
                 .any(|t| t.id == "T-1"
                     && t.status == crate::harness::backlog::BacklogStatus::Pending),
-            "T-1 doit être pending"
+            "T-1 must be pending"
         );
-        let r = with_cwd(&repo, || report_task(&bb, "T-1", "done", "Implémente la tâche T-1 du backlog"))
+        let r = with_cwd(&repo, || report_task(&bb, "T-1", "done", "Implement backlog task T-1"))
             .unwrap_or_else(|e| panic!("T-1 done: {e}"));
         assert!(
             r.committed,
-            "commit attendu (backlog.yaml modifié par mark_task_done): {r:?}"
+            "commit expected (backlog.yaml modified by mark_task_done): {r:?}"
         );
-        // T-2 : mark_task_done modifie backlog.yaml -> commit créé.
-        let r = with_cwd(&repo, || report_task(&bb, "T-2", "done", "Ajoute les tests unitaires de la tâche T-2"))
+        // T-2: mark_task_done modifies backlog.yaml -> commit created.
+        let r = with_cwd(&repo, || report_task(&bb, "T-2", "done", "Add unit tests for task T-2"))
             .unwrap_or_else(|e| panic!("T-2 done: {e}"));
-        assert!(r.committed, "commit attendu (backlog.yaml modifié): {r:?}");
+        assert!(r.committed, "commit expected (backlog.yaml modified): {r:?}");
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
         assert!(
             tasks
@@ -284,31 +277,31 @@ mod tests {
         );
         let (_, log) = git_in(&repo, &["log", "--oneline", PENPEN_BRANCH]);
         assert!(
-            log.contains("test(T-2): Ajoute les tests unitaires de la tâche T-2"),
-            "commit Angular attendu: {log}"
+            log.contains("test(T-2): Add unit tests for task T-2"),
+            "Angular commit expected: {log}"
         );
 
-        // finish_execution -> transition auto Phase 5 (toutes tâches cochées
-        // ET Phase 4 déjà lancée : fix.md existe — C11).
+        // finish_execution requires every task to be done AND Phase 4 to have been
+        // started (fix.md exists).
         let transitions = finish_execution(&bb).unwrap();
-        // C37 : plus de transition auto retournée (liste vide).
+        // No automatic transition (empty list).
         assert!(transitions.is_empty());
-        // current_phase reste Phase 4 (table de vérité) tant que review est PENDING.
+        // current_phase stays at Phase 4 (truth table) while review is PENDING.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
-        // --- Phase 5 : review.md créé à l'entrée de la phase (C1) ---
+        // --- Phase 5: review.md created on entering the phase ---
         crate::harness::ensure_blackboard_file(&bb, "review.md").unwrap();
         let transitions = finish_review(&bb, "APPROVED").unwrap();
-        // C37 : plus de transition auto retournée (liste vide).
+        // No automatic transition (empty list).
         assert!(transitions.is_empty());
         assert_eq!(fm_val(&bb, "review.md", "verdict"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
 
-        // --- Clôture : merge penpen -> main + archivage ---
-        // On exécute le merge via `with_cwd` (cwd = repo). `merge_penpen_into_base`
-        // fait `checkout main` + `merge --no-ff penpen` en interne.
-        // Le blackboard (non suivi, hors dépôt) est archivé avant le merge :
-        // on le commit d'abord pour que le working tree soit propre.
+        // --- Close: merge penpen -> main + archiving ---
+        // The merge runs via `with_cwd` (cwd = repo). `merge_penpen_into_base`
+        // does `checkout main` + `merge --no-ff penpen` internally.
+        // The blackboard is inside the repository: commit it first so that the
+        // working tree is clean.
         with_cwd(&repo, || -> anyhow::Result<()> {
             git_in(&repo, &["add", "-A"]);
             git_in(&repo, &["commit", "-m", "chore: blackboard final"]);
@@ -322,21 +315,21 @@ mod tests {
         match out {
             CloseOutcome::MergedAndArchived { archive } => {
                 assert!(archive.starts_with(bb.join("archive")));
-                assert!(archive.join("specs.yaml").exists(), "blackboard archivé");
+                assert!(archive.join("specs.yaml").exists(), "blackboard archived");
                 assert!(
                     archive.join("state.yaml").exists(),
-                    "state.yaml archivé avec le blackboard"
+                    "state.yaml archived with the blackboard"
                 );
                 assert!(
                     archive.join("backlog.yaml").exists(),
-                    "backlog.yaml archivé avec le blackboard (C57b)"
+                    "backlog.yaml archived with the blackboard"
                 );
             }
-            other => panic!("attendu MergedAndArchived, reçu {other:?}"),
+            other => panic!("expected MergedAndArchived, got {other:?}"),
         }
-        // Le merge a eu lieu : `main` contient tous les commits de `penpen`
-        // (le commit de merge --no-ff a les deux parents, donc `penpen..main`
-        // ne compte que le commit de merge lui-même).
+        // The merge happened: `main` contains every commit of `penpen` (the
+        // --no-ff merge commit has both parents, so `penpen..main` only counts the
+        // merge commit itself).
         let (_, count) = git_in(
             &repo,
             &["rev-list", "--count", &format!("{PENPEN_BRANCH}..main")],
@@ -344,23 +337,23 @@ mod tests {
         assert_eq!(
             count.trim(),
             "1",
-            "seul le commit de merge doit dépasser penpen: {count}"
+            "only the merge commit must be ahead of penpen: {count}"
         );
         let (_, merges) = git_in(&repo, &["log", "--merges", "--oneline", "main"]);
-        assert!(!merges.is_empty(), "commit de merge attendu: {merges}");
+        assert!(!merges.is_empty(), "merge commit expected: {merges}");
         let (_, branch) = git_in(&repo, &["branch", "--show-current"]);
         assert!(
             branch == "main" || branch == PENPEN_BRANCH,
-            "branche inattendue: {branch}"
+            "unexpected branch: {branch}"
         );
-        assert!(repo.join("README.md").exists(), "contenu mergé dans main");
-        // Blackboard archivé : plus de fichiers à la racine.
-        assert!(!bb.join("specs.yaml").exists(), "specs.yaml archivé");
+        assert!(repo.join("README.md").exists(), "content merged into main");
+        // Blackboard archived: no files left at the root.
+        assert!(!bb.join("specs.yaml").exists(), "specs.yaml archived");
 
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// Variante de clôture : abandon (branche penpen supprimée + archivage).
+    /// Close variant: abandon (penpen branch deleted + archiving).
     #[test]
     fn full_pipeline_close_abandon_archives_blackboard() {
         let repo = temp_git_repo("abandon");
@@ -372,7 +365,7 @@ mod tests {
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         update_state_typed(&bb, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
-        // C57b : tâche done dans backlog.yaml.
+        // Done task in backlog.yaml.
         crate::harness::backlog::save_backlog(
             &bb,
             &[crate::harness::backlog::BacklogTask {
@@ -398,17 +391,17 @@ mod tests {
             CloseOutcome::AbandonedAndArchived { archive } => {
                 assert!(archive.join("review.md").exists());
             }
-            other => panic!("attendu AbandonedAndArchived, reçu {other:?}"),
+            other => panic!("expected AbandonedAndArchived, got {other:?}"),
         }
         let (ok, _) = git_in(
             &repo,
             &["show-ref", "--verify", "--quiet", "refs/heads/penpen"],
         );
-        assert!(!ok, "branche penpen supprimée après abandon");
+        assert!(!ok, "penpen branch deleted after abandon");
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// Outils bloquants via mock REPL (aucun appel réseau, aucun --serve).
+    /// Blocking tools through a mock REPL (no network call, no --serve).
     #[test]
     fn blocking_tools_escalate_user_and_request_info_via_mock() {
         let dir = temp_dir("blocking");
@@ -418,30 +411,30 @@ mod tests {
             &dir,
             &mut prompter,
             "escalate_user",
-            &serde_json::json!({"message": "msg", "question": "que faire ?"}),
+            &serde_json::json!({"message": "msg", "question": "what should I do?"}),
         )
         .unwrap();
-        assert_eq!(v["answer"], "réponse mock");
+        assert_eq!(v["answer"], "mock answer");
         let v = eval_control_tool_in(
             &dir,
             &mut prompter,
             "request_info",
-            &serde_json::json!({"question": "info ?"}),
+            &serde_json::json!({"question": "info?"}),
         )
         .unwrap();
-        assert_eq!(v["answer"], "réponse mock");
+        assert_eq!(v["answer"], "mock answer");
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// `report_task` blocked : escalade #1/#2/#3 (compteur RAM global).
-    /// Pas besoin de dépôt Git (blocked ne commit pas) : pas de mutex cwd.
+    /// `report_task` blocked: escalation #1/#2/#3 (global RAM counter).
+    /// No Git repository needed (blocked does not commit), so no cwd mutex.
     #[test]
     fn report_task_blocked_escalation_levels() {
         let repo = temp_dir("blocked");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        // C57b : tâche dans backlog.yaml.
+        // Task in backlog.yaml.
         crate::harness::backlog::save_backlog(
             &bb,
             &[crate::harness::backlog::BacklogTask {
@@ -458,21 +451,21 @@ mod tests {
             }],
         )
         .unwrap();
-        let r1 = report_task(&bb, "T-1", "blocked", "Bloqué en attente de clarification").unwrap();
+        let r1 = report_task(&bb, "T-1", "blocked", "Blocked pending clarification").unwrap();
         assert_eq!(r1.blocked_count, 1);
         assert!(r1.escalation.is_some());
-        let r2 = report_task(&bb, "T-1", "blocked", "Toujours bloqué après consultation explorer").unwrap();
+        let r2 = report_task(&bb, "T-1", "blocked", "Still blocked after consulting the explorer").unwrap();
         assert_eq!(r2.blocked_count, 2);
-        let r3 = report_task(&bb, "T-1", "blocked", "Toujours bloqué après consultation architecte").unwrap();
+        let r3 = report_task(&bb, "T-1", "blocked", "Still blocked after consulting the architect").unwrap();
         assert_eq!(r3.blocked_count, 3);
-        // C57b : backlog.yaml ne contient aucun marqueur BLOCKED (décision Q7).
+        // backlog.yaml contains no BLOCKED marker (the counter is RAM-only).
         let backlog = fs::read_to_string(bb.join("backlog.yaml")).unwrap();
         assert!(!backlog.contains("BLOCKED"));
         let _ = fs::remove_dir_all(&repo);
     }
 
     // =====================================================================
-    // C57h — tests d'intégration Phase 3 / backlog / délégation / archive.
+    // Integration tests: Phase 3 / backlog / delegation / archive.
     // =====================================================================
 
     use crate::harness::assets::{
@@ -481,7 +474,7 @@ mod tests {
     use crate::harness::close::archive_blackboard;
     use crate::harness::delegate::build_delegate_user_message;
 
-    /// Helper : crée une tâche de backlog complète.
+    /// Helper: creates a complete backlog task.
     fn task(
         id: &str,
         title: &str,
@@ -502,12 +495,12 @@ mod tests {
         }
     }
 
-    /// C57h-1 : scénario Phase 3 complet (mock délégation) — planner →
-    /// dispatch_backlogger → finish_architecture → add_task → backlog APPROVED →
-    /// transition Phase 4. La délégation `dispatch_backlogger` est mockée (pas
-    /// d'appel LLM) : on vérifie la chaîne de verrous côté harnais.
+    /// Full Phase 3 scenario (mocked delegation): planner → dispatch_backlogger →
+    /// finish_architecture → add_task → backlog APPROVED → Phase 4. The
+    /// `dispatch_backlogger` delegation is mocked (no LLM call): this checks the
+    /// chain of locks on the harness side.
     #[test]
-    fn c57h_phase3_full_chain_planner_to_phase4() {
+    fn phase3_full_chain_planner_to_phase4() {
         let repo = temp_git_repo("p3");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
@@ -519,23 +512,23 @@ mod tests {
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
-        // Entrée Phase 3 : architecture.md + backlog.yaml créés.
+        // Entering Phase 3: architecture.md + backlog.yaml created.
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
 
-        // (mock) 1re délégation dispatch_backlogger : le planner délègue la rédaction
-        // de architecture.md — simulé par write_body + finish_architecture.
-        write_body(&bb, "architecture.md", "# Architecture\n\nChoix.\n").unwrap();
+        // (mock) 1st step: architecture.md is written, simulated by write_body +
+        // finish_architecture.
+        write_body(&bb, "architecture.md", "# Architecture\n\nDecisions.\n").unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
 
-        // (mock) 2e délégation dispatch_backlogger : add_task une à une.
+        // (mock) dispatch_backlogger delegation: add_task one by one.
         let mut prompter = MockPrompter;
         let v = eval_control_tool_in(
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "implémenter X", "oracle": "cargo test vert"}),
+            &serde_json::json!({"title": "implement X", "oracle": "cargo test green"}),
         )
         .unwrap();
         assert_eq!(v["task_id"], "T-1");
@@ -543,38 +536,38 @@ mod tests {
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "tester X", "depends_on": ["T-1"]}),
+            &serde_json::json!({"title": "test X", "depends_on": ["T-1"]}),
         )
         .unwrap();
         assert_eq!(v["task_id"], "T-2");
 
-        // backlog APPROVED : verrous OK (specs LOCKED + architecture APPROVED +
-        // backlog non vide) → déduction Phase 4.
+        // backlog APPROVED: locks OK (specs LOCKED + architecture APPROVED +
+        // non-empty backlog) → Phase 4 can be started.
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
-        // Phase 4 non lancée explicitement : on reste en Phase 3.
+        // Phase 4 was not explicitly started: still in Phase 3.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C57h-2 : verrou `add_task` sans `architecture: APPROVED` → erreur
-    /// explicite côté harnais.
+    /// `add_task` is locked without `architecture: APPROVED` → explicit error on
+    /// the harness side.
     #[test]
-    fn c57h_add_task_locked_without_architecture_approved() {
+    fn add_task_locked_without_architecture_approved() {
         let dir = temp_dir("lock");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        // architecture.md existe mais vide / non approuvé.
+        // architecture.md exists but is empty / not approved.
         let err = crate::harness::control::add_task(&bb, "t", "", "", &[], &[], "").unwrap_err();
         assert!(
             err.to_string().contains("architecture: APPROVED"),
-            "erreur explicite attendue, got: {err}"
+            "explicit error expected, got: {err}"
         );
-        // Même refus via l'outil de contrôle.
+        // Same refusal through the control tool.
         let mut prompter = MockPrompter;
         let res = eval_control_tool_in(
             &bb,
@@ -582,15 +575,15 @@ mod tests {
             "add_task",
             &serde_json::json!({"title": "t"}),
         );
-        assert!(res.is_err(), "add_task doit être verrouillé: {res:?}");
+        assert!(res.is_err(), "add_task must be locked: {res:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// C57h-4 : archive/`:reload` de backlog.yaml + architecture.md —
-    /// `archive_blackboard` copie les deux avec le blackboard, et la copie
-    /// depuis l'archive (même logique que `:reload`) les restaure à la racine.
+    /// Archive/`:reload` of backlog.yaml + architecture.md: `archive_blackboard`
+    /// moves both with the blackboard, and copying from the archive (same logic as
+    /// `:reload`) restores them at the root.
     #[test]
-    fn c57h_archive_and_reload_backlog_and_architecture() {
+    fn archive_and_reload_backlog_and_architecture() {
         let dir = temp_dir("arch");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
@@ -611,28 +604,28 @@ mod tests {
         assert!(bb.join("backlog.yaml").exists());
         assert!(bb.join("architecture.md").exists());
 
-        // Archivage (même code que `:reload`/close).
+        // Archiving (same code as close).
         let archive = archive_blackboard(&bb, "2024-06-01T12-00-00").unwrap();
         assert!(
             archive.join("backlog.yaml").exists(),
-            "backlog.yaml archivé"
+            "backlog.yaml archived"
         );
         assert!(
             archive.join("architecture.md").exists(),
-            "architecture.md archivé"
+            "architecture.md archived"
         );
-        assert!(archive.join("state.yaml").exists(), "state.yaml archivé");
+        assert!(archive.join("state.yaml").exists(), "state.yaml archived");
         assert!(
             !bb.join("backlog.yaml").exists(),
-            "backlog.yaml déplacé hors racine"
+            "backlog.yaml moved out of the root"
         );
         assert!(
             !bb.join("architecture.md").exists(),
-            "architecture.md déplacé hors racine"
+            "architecture.md moved out of the root"
         );
 
-        // `:reload` : copie depuis l'archive vers la racine (même boucle que
-        // reload_archive, sans passer par le REPL interactif).
+        // `:reload`: copy from the archive to the root (same loop as
+        // reload_archive, without the interactive REPL).
         for name in crate::harness::state::BLACKBOARD_FILES {
             let from = archive.join(name);
             if from.exists() {
@@ -651,10 +644,10 @@ mod tests {
         if state_from.exists() {
             fs::copy(&state_from, crate::harness::state::state_path(&bb)).unwrap();
         }
-        assert!(bb.join("backlog.yaml").exists(), "backlog.yaml rechargé");
+        assert!(bb.join("backlog.yaml").exists(), "backlog.yaml reloaded");
         assert!(
             bb.join("architecture.md").exists(),
-            "architecture.md rechargé"
+            "architecture.md reloaded"
         );
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
         assert_eq!(tasks.len(), 1);
@@ -662,11 +655,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// C58 : `activity.csv` est archivé avec le blackboard et restauré au
-    /// `:reload` (bloc dédié, comme backlog.yaml/state.yaml).
+    /// `activity.csv` is archived with the blackboard and restored on `:reload`
+    /// (dedicated block, like backlog.yaml/state.yaml).
     #[test]
-    fn c58_archive_and_reload_activity_csv() {
-        let dir = temp_dir("c58-arch");
+    fn archive_and_reload_activity_csv() {
+        let dir = temp_dir("activity-arch");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::activity::append_activity(
@@ -703,34 +696,34 @@ mod tests {
         .unwrap();
         assert!(bb.join("activity.csv").exists());
 
-        // Archivage : activity.csv déplacé avec le blackboard.
+        // Archiving: activity.csv is moved with the blackboard.
         let archive = archive_blackboard(&bb, "2024-06-02T12-00-00").unwrap();
         assert!(
             archive.join("activity.csv").exists(),
-            "activity.csv archivé"
+            "activity.csv archived"
         );
         assert!(
             !bb.join("activity.csv").exists(),
-            "activity.csv déplacé hors racine"
+            "activity.csv moved out of the root"
         );
 
-        // `:reload` : copie depuis l'archive vers la racine.
+        // `:reload`: copy from the archive to the root.
         fs::copy(archive.join("activity.csv"), bb.join("activity.csv")).unwrap();
         let content = fs::read_to_string(bb.join("activity.csv")).unwrap();
         assert!(content.starts_with(crate::harness::activity::ACTIVITY_HEADER));
         assert!(content.contains("llm_round") && content.contains("tool_call"));
         assert!(
             content.contains("10,2,5,17,0.001000"),
-            "usage loggé: {content}"
+            "usage logged: {content}"
         );
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// C58 : `llm_round` avec usage mock — vérifie le format de la ligne
-    /// (tokens + coût) écrite par l'instrumentation.
+    /// `llm_round` with mock usage: checks the format of the row (tokens + cost)
+    /// written by the instrumentation.
     #[test]
-    fn c58_llm_round_row_with_usage() {
-        let dir = temp_dir("c58-llm");
+    fn llm_round_row_with_usage() {
+        let dir = temp_dir("activity-llm");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::activity::append_activity(
@@ -751,18 +744,18 @@ mod tests {
         .unwrap();
         let tail = crate::harness::activity::read_activity_tail(&bb, 10).unwrap();
         let row = tail.lines().last().unwrap();
-        assert!(row.contains(",llm_round,"), "event llm_round: {row}");
+        assert!(row.contains(",llm_round,"), "llm_round event: {row}");
         assert!(
             row.ends_with(",120,20,30,170,0.002100"),
-            "usage+coût: {row}"
+            "usage+cost: {row}"
         );
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// C57h-5 : split review — review.md = verdict e2e global ; review par
-    /// tâche dans backlog.yaml[].review via update_task.
+    /// Split review: review.md = global e2e verdict; per-task review in
+    /// backlog.yaml[].review via update_task.
     #[test]
-    fn c57h_split_update_task_vs_e2e() {
+    fn split_review_update_task_vs_e2e() {
         let dir = temp_dir("split");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
@@ -785,37 +778,37 @@ mod tests {
             ],
         )
         .unwrap();
-        // Review par tâche (backlog.yaml[].review) via update_task.
+        // Per-task review (backlog.yaml[].review) via update_task.
         crate::harness::backlog::update_task(
             &bb,
             "T-1",
             None,
             None,
-            Some("OK, code propre"),
+            Some("OK, clean code"),
             None,
             None,
         )
         .unwrap();
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
-        assert_eq!(tasks[0].review.as_deref(), Some("OK, code propre"));
+        assert_eq!(tasks[0].review.as_deref(), Some("OK, clean code"));
         assert!(tasks[1].review.is_none());
-        // review.md reste le verdict e2e global (indépendant des tâches).
+        // review.md stays the global e2e verdict (independent of the tasks).
         finish_review(&bb, "APPROVED").unwrap();
         assert_eq!(fm_val(&bb, "review.md", "verdict"), "APPROVED");
-        // Le verdict e2e n'a pas pollué le champ review des tâches.
+        // The e2e verdict did not leak into the tasks' review field.
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
-        assert_eq!(tasks[0].review.as_deref(), Some("OK, code propre"));
+        assert_eq!(tasks[0].review.as_deref(), Some("OK, clean code"));
         assert!(tasks[1].review.is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// C57h-6 : dispatch_dev/ask_fixer — task_id invalide / inconnu / non
-    /// pending / depends_on non résolues → erreur côté harnais ; le contexte
-    /// est construit depuis backlog.yaml (pas de champ `instructions`).
-    /// On teste via `build_delegate_user_message` avec PENPEN_HARNESS_DIR
-    /// isolé + cwd projet sous CWD_TEST_LOCK.
+    /// dispatch_dev/ask_fixer: missing / unknown / non-pending task_id or
+    /// unresolved depends_on → error on the harness side; the context is built
+    /// from backlog.yaml (no `instructions` field).
+    /// Tested through `build_delegate_user_message` with an isolated
+    /// PENPEN_HARNESS_DIR + project cwd under CWD_TEST_LOCK.
     #[test]
-    fn c57h_dispatch_dev_task_id_validation_and_context_from_backlog() {
+    fn dispatch_dev_task_id_validation_and_context_from_backlog() {
         let root = temp_dir("disp");
         let repo = root.join("repo");
         fs::create_dir_all(&repo).unwrap();
@@ -834,19 +827,19 @@ mod tests {
             &[
                 task(
                     "T-1",
-                    "tâche un",
+                    "task one",
                     crate::harness::backlog::BacklogStatus::Pending,
                     vec!["T-2".into()],
                 ),
                 task(
                     "T-2",
-                    "tâche deux",
+                    "task two",
                     crate::harness::backlog::BacklogStatus::Pending,
                     vec![],
                 ),
                 task(
                     "T-3",
-                    "tâche trois",
+                    "task three",
                     crate::harness::backlog::BacklogStatus::Done,
                     vec![],
                 ),
@@ -854,53 +847,53 @@ mod tests {
         )
         .unwrap();
 
-        // Mutex global + env var + cwd projet (project_harness_dir lit le cwd).
+        // Global mutex + env var + project cwd (project_harness_dir reads the cwd).
         let _guard = cwd_guard();
         let prev_harness = std::env::var("PENPEN_HARNESS_DIR").ok();
         unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&repo).unwrap();
 
-        // task_id absent → erreur explicite.
+        // Missing task_id → explicit error.
         let err = build_delegate_user_message("dispatch_dev", &serde_json::json!({})).unwrap_err();
         assert!(err.to_string().contains("task_id"), "got: {err}");
-        // Champ `instructions` ignoré (pas de champ libre) → task_id manquant.
+        // `instructions` field ignored (no free-form field) → missing task_id.
         let err = build_delegate_user_message(
             "dispatch_dev",
-            &serde_json::json!({"instructions": "fais X"}),
+            &serde_json::json!({"instructions": "do X"}),
         )
         .unwrap_err();
         assert!(err.to_string().contains("task_id"), "got: {err}");
-        // task_id inconnu → erreur.
+        // Unknown task_id → error.
         let err =
             build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-99"}))
                 .unwrap_err();
         assert!(err.to_string().contains("T-99"), "got: {err}");
-        // task_id non pending (done) → erreur.
+        // Non-pending task_id (done) → error.
         let err = build_delegate_user_message("ask_fixer", &serde_json::json!({"task_id": "T-3"}))
             .unwrap_err();
         assert!(err.to_string().contains("done"), "got: {err}");
-        // depends_on non résolues → erreur.
+        // Unresolved depends_on → error.
         let err =
             build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-1"}))
                 .unwrap_err();
         assert!(err.to_string().contains("T-2"), "got: {err}");
-        // task_id valide (pending, deps résolues) → contexte depuis backlog.yaml.
+        // Valid task_id (pending, deps resolved) → context from backlog.yaml.
         let msg =
             build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-2"}))
                 .unwrap();
         assert!(
-            msg.contains("T-2") && msg.contains("tâche deux"),
+            msg.contains("T-2") && msg.contains("task two"),
             "ctx: {msg}"
         );
         assert!(
             msg.contains("desc T-2") && msg.contains("oracle T-2"),
-            "ctx champs: {msg}"
+            "ctx fields: {msg}"
         );
-        assert!(!msg.contains("instructions"), "pas de champ libre: {msg}");
+        assert!(!msg.contains("instructions"), "no free-form field: {msg}");
         let msg = build_delegate_user_message("ask_fixer", &serde_json::json!({"task_id": "T-2"}))
             .unwrap();
-        assert!(msg.contains("T-2"), "ask_fixer même validation: {msg}");
+        assert!(msg.contains("T-2"), "ask_fixer same validation: {msg}");
 
         let _ = std::env::set_current_dir(cwd);
         match prev_harness {
@@ -911,55 +904,55 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// C57h-7 : dev/fixer sans `read_tasks` (matrice ISP fail-closed).
+    /// dev/fixer do not have `read_tasks` (fail-closed ISP matrix).
     #[test]
-    fn c57h_dev_fixer_without_read_tasks() {
+    fn dev_fixer_without_read_tasks() {
         for role in ["dev", "fixer"] {
             let cap = harness_role_tool_cap(role);
             assert!(
                 !cap.contains(&"read_tasks"),
-                "read_tasks doit être absent pour {role}"
+                "read_tasks must be absent for {role}"
             );
-            // Le filtre fail-closed ne le réexpose jamais.
+            // The fail-closed filter never exposes it again.
             let mut requested: Vec<&str> = HARNESS_TOOLS.to_vec();
             requested.push("read_tasks");
             assert!(!filter_tools_for_role(role, &requested).contains(&"read_tasks"));
         }
-        // Seuls specifier, backlogger et lead ont read_tasks.
+        // Only specifier, backlogger and lead have read_tasks.
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"read_tasks");
             assert_eq!(
                 has,
                 role == "specifier" || role == "backlogger" || role == "lead",
-                "read_tasks pour {role}"
+                "read_tasks for {role}"
             );
         }
     }
 
-    /// C57h-8 : matrice ISP exhaustive — on rejoue ici les invariants clés
-    /// (le test exhaustif complet vit dans crate::harness::assets.rs).
+    /// ISP matrix: checks the key invariants again (the full exhaustive test lives
+    /// in crate::harness::assets).
     #[test]
-    fn c57h_isp_matrix_exhaustive_invariants() {
+    fn isp_matrix_key_invariants() {
         assert_eq!(HARNESS_TOOLS.len(), 39);
         for role in HARNESS_ROLES {
             let cap = harness_role_tool_cap(role);
-            // C75 : read_architecture pour tous les rôles SAUF auditor.
+            // read_architecture for every role EXCEPT auditor.
             assert_eq!(
                 cap.contains(&"read_architecture"),
                 role != "auditor",
-                "read_architecture pour {role}"
+                "read_architecture for {role}"
             );
-            // write_architecture planner seul (C82).
+            // write_architecture: planner only.
             assert_eq!(cap.contains(&"write_architecture"), role == "planner");
-            // read_plan supprimé de HARNESS_TOOLS : plus aucun cap ne peut le contenir.
+            // read_plan is not in HARNESS_TOOLS: no cap may contain it.
             assert!(
                 !HARNESS_TOOLS.contains(&"read_plan"),
-                "read_plan supprimé de HARNESS_TOOLS"
+                "read_plan must not be in HARNESS_TOOLS"
             );
-            assert!(!cap.contains(&"read_plan"), "read_plan retiré pour {role}");
-            // add_task backlogger seul (C81).
+            assert!(!cap.contains(&"read_plan"), "read_plan must be absent for {role}");
+            // add_task: backlogger only.
             assert_eq!(cap.contains(&"add_task"), role == "backlogger");
-            // Délégation jamais exposée aux non-pilotes.
+            // Delegation is never exposed to non-pilots.
             for t in [
                 "ask_explorer",
                 "dispatch_backlogger",
@@ -974,48 +967,47 @@ mod tests {
                     "ask_tester" => role == "reviewer",
                     _ => false,
                 };
-                assert_eq!(cap.contains(&t), expected, "{t} pour {role}");
+                assert_eq!(cap.contains(&t), expected, "{t} for {role}");
             }
         }
     }
 
     // =====================================================================
-    // C89 — Tests de régression globaux.
+    // Global regression tests.
     // =====================================================================
 
-    /// C89 : matrice ISP 10 rôles x 39 outils à jour — chaque outil de
-    /// HARNESS_TOOLS a un schéma embarqué valide et chaque rôle a un cap
-    /// cohérent (fail-closed : aucun outil hors cap).
+    /// ISP matrix of 10 roles x 39 tools is up to date: every tool in
+    /// HARNESS_TOOLS has a valid embedded schema and every role has a consistent
+    /// cap (fail-closed: no tool outside the cap).
     #[test]
-    fn c89_isp_matrix_10_roles_x_39_tools_up_to_date() {
+    fn isp_matrix_10_roles_x_39_tools_up_to_date() {
         assert_eq!(HARNESS_ROLES.len(), 10);
         assert_eq!(HARNESS_TOOLS.len(), 39);
         for tool in HARNESS_TOOLS {
             assert!(
                 crate::harness::assets::harness_tool_schema(tool).is_some_and(|s| !s.is_empty()),
-                "outil {tool} sans schéma embarqué"
+                "tool {tool} has no embedded schema"
             );
         }
         for role in HARNESS_ROLES {
             let cap = harness_role_tool_cap(role);
             for tool in HARNESS_TOOLS {
                 if cap.contains(&tool) {
-                    // Tout outil exposé doit être un outil natif valide.
+                    // Every exposed tool must be a valid native tool.
                     assert!(HARNESS_TOOLS.contains(&tool));
                 }
             }
-            // Fail-closed : le filtre ne retourne jamais hors cap.
+            // Fail-closed: the filter never returns anything outside the cap.
             let all: Vec<&str> = HARNESS_TOOLS.to_vec();
             let kept = filter_tools_for_role(role, &all);
-            assert_eq!(kept, cap, "filtre != cap pour {role}");
+            assert_eq!(kept, cap, "filter != cap for {role}");
         }
     }
 
-    /// C89 : BLACKBOARD = 5 fichiers (specs, audit, review, fix,
-    /// architecture) — C79 : `exploration.md` remplacé par le dossier
-    /// `explorations/`.
+    /// BLACKBOARD = 5 files (specs, audit, review, fix, architecture);
+    /// explorations live in the `explorations/` directory.
     #[test]
-    fn c89_blackboard_has_5_files() {
+    fn blackboard_has_5_files() {
         assert_eq!(crate::harness::state::BLACKBOARD_FILES.len(), 5);
         assert_eq!(
             crate::harness::state::BLACKBOARD_FILES,
@@ -1029,13 +1021,13 @@ mod tests {
         );
     }
 
-    /// C89 : scénario d'intégration Phase 3 complet avec `finish_backlog` et
-    /// `specs.yaml` — persist_specs_yaml (OBJ-1) → add_task couvrant
-    /// OBJ-1 → finish_backlog pose backlog: APPROVED → Phase 4.
+    /// Full Phase 3 integration scenario with `finish_backlog` and `specs.yaml`:
+    /// persist_specs_yaml (OBJ-1) → add_task covering OBJ-1 → finish_backlog sets
+    /// backlog: APPROVED → Phase 4.
     #[test]
-    fn c89_phase3_finish_backlog_with_specs_yaml_coverage() {
+    fn phase3_finish_backlog_with_specs_yaml_coverage() {
         use crate::harness::specs::{SpecObjective, SpecsYaml, persist_specs_yaml};
-        let repo = temp_git_repo("c89-p3");
+        let repo = temp_git_repo("specs-cov");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         // Phase 1 → 2 → 3.
@@ -1045,16 +1037,16 @@ mod tests {
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        // Entrée Phase 3.
+        // Entering Phase 3.
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        // specs.yaml avec un objectif OBJ-1.
+        // specs.yaml with one objective, OBJ-1.
         persist_specs_yaml(
             &bb,
             &SpecsYaml {
                 objectives: vec![SpecObjective {
                     id: "OBJ-1".into(),
-                    title: "objectif X".into(),
+                    title: "objective X".into(),
                     given: String::new(),
                     when: String::new(),
                     then: String::new(),
@@ -1064,38 +1056,38 @@ mod tests {
             },
         )
         .unwrap();
-        // Architecture approuvée.
+        // Architecture approved.
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         finish_architecture(&bb).unwrap();
-        // Tâche couvrant OBJ-1.
+        // Task covering OBJ-1.
         let mut prompter = MockPrompter;
         let v = eval_control_tool_in(
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "implémenter X", "oracle": "cargo test vert", "covers": ["OBJ-1"]}),
+            &serde_json::json!({"title": "implement X", "oracle": "cargo test green", "covers": ["OBJ-1"]}),
         ).unwrap();
         assert_eq!(v["task_id"], "T-1");
-        // finish_backlog : tous les verrous OK + couverture OBJ-1 → APPROVED.
+        // finish_backlog: all locks OK + OBJ-1 covered → APPROVED.
         let transitions = crate::harness::control::finish_backlog(&bb).unwrap();
         assert!(
             transitions.is_empty(),
-            "C37 : pas de transition auto retournée"
+            "no automatic transition returned"
         );
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
-        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        // Phase 4 not started: Phase 3; after active_phase=exec: Phase 4.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C89 : finish_backlog refuse si un objectif specs.yaml n'est couvert
-    /// par aucune tâche (champ `covers`).
+    /// finish_backlog refuses if a specs.yaml objective is not covered by any task
+    /// (`covers` field).
     #[test]
-    fn c89_finish_backlog_rejects_uncovered_specs_yaml_objective() {
+    fn finish_backlog_rejects_uncovered_specs_yaml_objective() {
         use crate::harness::specs::{SpecObjective, SpecsYaml, persist_specs_yaml};
-        let repo = temp_git_repo("c89-uncov");
+        let repo = temp_git_repo("uncov");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
@@ -1110,7 +1102,7 @@ mod tests {
             &SpecsYaml {
                 objectives: vec![SpecObjective {
                     id: "OBJ-9".into(),
-                    title: "non couvert".into(),
+                    title: "not covered".into(),
                     given: String::new(),
                     when: String::new(),
                     then: String::new(),
@@ -1135,21 +1127,21 @@ mod tests {
         let err = crate::harness::control::finish_backlog(&bb).unwrap_err();
         assert!(
             err.to_string().contains("OBJ-9"),
-            "objectif non couvert attendu: {err}"
+            "uncovered objective expected: {err}"
         );
-        // Le statut backlog n'a pas été passé à APPROVED.
+        // The backlog status was not set to APPROVED.
         assert_ne!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C89 : tests des transitions de phase — table de vérité current_phase
-    /// sur les 5 phases + EndOfPipeline.
+    /// Phase transitions: current_phase truth table over the 5 phases +
+    /// EndOfPipeline.
     #[test]
-    fn c89_phase_transitions_table() {
-        let repo = temp_git_repo("c89-tr");
+    fn phase_transitions_table() {
+        let repo = temp_git_repo("transitions");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
-        // Phase 1 initiale.
+        // Initial Phase 1.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
         // specs LOCKED → Phase 2.
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
@@ -1160,7 +1152,7 @@ mod tests {
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        // backlog APPROVED + architecture APPROVED + tâches → Phase 4.
+        // backlog APPROVED + architecture APPROVED + tasks → Phase 4 can be started.
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# A\n").unwrap();
@@ -1176,7 +1168,7 @@ mod tests {
         )
         .unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
-        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        // Phase 4 not started: Phase 3; after active_phase=exec: Phase 4.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
@@ -1187,46 +1179,46 @@ mod tests {
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C94 : intégration bout-en-bout Phase 1→3→4 — le specifier ajoute deux
-    /// specs (`add_spec` x2 → `OBJ-1`, `OBJ-2`) puis les relit (`read_specs`),
-    /// la Phase 3 ajoute une tâche `add_task` couvrant les deux objectifs puis
-    /// `finish_backlog` approuve (couverture OK) et la phase passe à 4.
+    /// End-to-end integration Phase 1→3→4: the specifier adds two specs
+    /// (`add_spec` x2 → `OBJ-1`, `OBJ-2`) and reads them back (`read_specs`),
+    /// Phase 3 adds one `add_task` task covering both objectives, then
+    /// `finish_backlog` approves (coverage OK) and the phase moves to 4.
     #[test]
-    fn c94_integration_phase1_to_phase4_specs_then_backlog_coverage() {
+    fn integration_phase1_to_phase4_specs_then_backlog_coverage() {
         use crate::harness::specs::{add_spec, read_specs};
-        let repo = temp_git_repo("c94-p134");
+        let repo = temp_git_repo("specs-to-exec");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
 
-        // --- Phase 1 : specifier add_spec x2 -> read_specs ---
-        let id1 = add_spec(&bb, "objectif un", "g1", "w1", "t1", &[]).unwrap();
-        let id2 = add_spec(&bb, "objectif deux", "g2", "w2", "t2", &[]).unwrap();
+        // --- Phase 1: specifier add_spec x2 -> read_specs ---
+        let id1 = add_spec(&bb, "objective one", "g1", "w1", "t1", &[]).unwrap();
+        let id2 = add_spec(&bb, "objective two", "g2", "w2", "t2", &[]).unwrap();
         assert_eq!(id1, "OBJ-1");
         assert_eq!(id2, "OBJ-2");
         let specs = read_specs(&bb).unwrap();
-        assert_eq!(specs.len(), 2, "read_specs doit retourner les 2 objectifs");
+        assert_eq!(specs.len(), 2, "read_specs must return both objectives");
         assert!(
             specs
                 .iter()
-                .any(|o| o.id == "OBJ-1" && o.title == "objectif un")
+                .any(|o| o.id == "OBJ-1" && o.title == "objective one")
         );
         assert!(
             specs
                 .iter()
-                .any(|o| o.id == "OBJ-2" && o.title == "objectif deux")
+                .any(|o| o.id == "OBJ-2" && o.title == "objective two")
         );
         // Specs LOCKED -> Phase 2.
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
-        // --- Phase 2 : audit GO + gate APPROVED -> Phase 3 ---
+        // --- Phase 2: audit GO + gate APPROVED -> Phase 3 ---
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
-        // --- Phase 3 : architecture APPROVED puis add_task covers [OBJ-1, OBJ-2] ---
+        // --- Phase 3: architecture APPROVED, then add_task covers [OBJ-1, OBJ-2] ---
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
@@ -1237,44 +1229,43 @@ mod tests {
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "implémenter les deux objectifs", "oracle": "cargo test vert", "covers": ["OBJ-1", "OBJ-2"]}),
+            &serde_json::json!({"title": "implement both objectives", "oracle": "cargo test green", "covers": ["OBJ-1", "OBJ-2"]}),
         ).unwrap();
         assert_eq!(v["task_id"], "T-1");
         assert_eq!(v["covers"], serde_json::json!(["OBJ-1", "OBJ-2"]));
 
-        // finish_backlog : couverture OK -> APPROVED -> Phase 4.
+        // finish_backlog: coverage OK -> APPROVED -> Phase 4.
         let transitions = crate::harness::control::finish_backlog(&bb).unwrap();
         assert!(
             transitions.is_empty(),
-            "C37 : pas de transition auto retournée"
+            "no automatic transition returned"
         );
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
-        // Phase 4 non lancée : Phase 3 ; après active_phase=exec : Phase 4.
+        // Phase 4 not started: Phase 3; after active_phase=exec: Phase 4.
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C94 : Phase 3 — `finish_backlog` refuse si un objectif specs.yaml
-    /// (`OBJ-2`) n'est couvert par aucune tâche et l'erreur liste les OBJ-x
-    /// non couverts.
+    /// Phase 3: `finish_backlog` refuses if a specs.yaml objective (`OBJ-2`) is not
+    /// covered by any task, and the error lists the OBJ-x not covered.
     #[test]
-    fn c94_finish_backlog_refuses_and_lists_uncovered_objectives() {
+    fn finish_backlog_refuses_and_lists_uncovered_objectives() {
         use crate::harness::specs::add_spec;
-        let repo = temp_git_repo("c94-uncov");
+        let repo = temp_git_repo("uncov-list");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
-        // Phase 1 : deux specs.
-        add_spec(&bb, "couvert", "g", "w", "t", &[]).unwrap();
-        add_spec(&bb, "non couvert", "g", "w", "t", &[]).unwrap();
+        // Phase 1: two specs.
+        add_spec(&bb, "covered", "g", "w", "t", &[]).unwrap();
+        add_spec(&bb, "not covered", "g", "w", "t", &[]).unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         // Phase 2 -> 3.
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        // Phase 3 : architecture APPROVED + tâche couvrant seulement OBJ-1.
+        // Phase 3: architecture APPROVED + task covering only OBJ-1.
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
@@ -1284,31 +1275,31 @@ mod tests {
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "tâche partielle", "covers": ["OBJ-1"]}),
+            &serde_json::json!({"title": "partial task", "covers": ["OBJ-1"]}),
         )
         .unwrap();
-        // finish_backlog refuse et liste OBJ-2.
+        // finish_backlog refuses and lists OBJ-2.
         let err = crate::harness::control::finish_backlog(&bb).unwrap_err();
         assert!(
             err.to_string().contains("OBJ-2"),
-            "OBJ-2 non couvert attendu dans l'erreur: {err}"
+            "uncovered OBJ-2 expected in the error: {err}"
         );
         assert!(
             !err.to_string().contains("OBJ-1,"),
-            "OBJ-1 est couvert, ne doit pas être listé: {err}"
+            "OBJ-1 is covered and must not be listed: {err}"
         );
         assert_ne!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         let _ = fs::remove_dir_all(&repo);
     }
 
-    /// C94 : migration d'un blackboard legacy — `specs.md` archivé en
-    /// `specs.md.pre-refonte` + `specs.yaml` reconstruit, `plan.md` archivé en
-    /// `plan.md.pre-refonte`, backlog existant conservé.
+    /// Migration of a legacy blackboard: `specs.md` archived as
+    /// `specs.md.pre-migration` + `specs.yaml` rebuilt, `plan.md` archived as
+    /// `plan.md.pre-migration`, existing backlog kept.
     #[test]
-    fn c94_migration_legacy_blackboard() {
-        let dir = temp_dir("c94-legacy");
-        // Blackboard legacy : specs.md + plan.md + backlog.yaml existants.
+    fn migration_legacy_blackboard() {
+        let dir = temp_dir("legacy");
+        // Legacy blackboard: specs.md + plan.md + backlog.yaml exist.
         fs::write(
             dir.join("specs.md"),
             "---\nstatus: LOCKED\n---\n# Specs legacy\n",
@@ -1321,41 +1312,41 @@ mod tests {
         .unwrap();
         fs::write(dir.join("backlog.yaml"), "tasks: []\n").unwrap();
 
-        // Le chargement de l'état déclenche les migrations one-shot.
+        // Loading the state triggers the one-shot migrations.
         let state = crate::harness::state::load_state(&dir).unwrap();
 
-        // specs.md -> specs.md.pre-refonte + specs.yaml reconstruit.
+        // specs.md -> specs.md.pre-migration + specs.yaml rebuilt.
         assert!(
             !dir.join("specs.md").exists(),
-            "specs.md legacy doit être archivé"
+            "legacy specs.md must be archived"
         );
         assert!(
-            dir.join("specs.md.pre-refonte").exists(),
-            "archive specs.md.pre-refonte attendue"
+            dir.join("specs.md.pre-migration").exists(),
+            "specs.md.pre-migration archive expected"
         );
         assert!(
             dir.join("specs.yaml").exists(),
-            "specs.yaml doit être reconstruit"
+            "specs.yaml must be rebuilt"
         );
-        // plan.md -> plan.md.pre-refonte.
+        // plan.md -> plan.md.pre-migration.
         assert!(
             !dir.join("plan.md").exists(),
-            "plan.md legacy doit être archivé"
+            "legacy plan.md must be archived"
         );
         assert!(
-            dir.join("plan.md.pre-refonte").exists(),
-            "archive plan.md.pre-refonte attendue"
+            dir.join("plan.md.pre-migration").exists(),
+            "plan.md.pre-migration archive expected"
         );
-        // Backlog existant conservé.
+        // Existing backlog kept.
         assert!(
             dir.join("backlog.yaml").exists(),
-            "backlog.yaml existant conservé"
+            "existing backlog.yaml kept"
         );
         assert_eq!(
             fs::read_to_string(dir.join("backlog.yaml")).unwrap(),
             "tasks: []\n"
         );
-        // L'état migré pose backlog PENDING (migration plan legacy).
+        // The migrated state sets backlog PENDING (legacy plan migration).
         assert_eq!(
             state
                 .backlog
@@ -1363,12 +1354,12 @@ mod tests {
                 .and_then(|s| s.verdict)
                 .map(|v| format!("{v:?}")),
             Some("Pending".to_string()),
-            "migration plan.md pose backlog PENDING: {state:?}"
+            "plan.md migration sets backlog PENDING: {state:?}"
         );
-        // Idempotence : second chargement, rien ne change.
+        // Idempotence: on a second load, nothing changes.
         let _ = crate::harness::state::load_state(&dir).unwrap();
-        assert!(dir.join("specs.md.pre-refonte").exists());
-        assert!(dir.join("plan.md.pre-refonte").exists());
+        assert!(dir.join("specs.md.pre-migration").exists());
+        assert!(dir.join("plan.md.pre-migration").exists());
         assert!(dir.join("specs.yaml").exists());
         let _ = fs::remove_dir_all(&dir);
     }

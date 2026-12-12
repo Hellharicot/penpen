@@ -1,14 +1,14 @@
 name: escalate_user
-description: Pose une question bloquante à l'utilisateur et attend sa réponse.
+description: Asks the user a blocking question and waits for the answer.
 parameters:
   type: object
   properties:
     message:
       type: string
-      description: Message d'escalade présenté à l'utilisateur.
+      description: Escalation message shown to the user.
     question:
       type: string
-      description: Question précise soumise à l'utilisateur.
+      description: Precise question put to the user.
   required:
     - message
     - question

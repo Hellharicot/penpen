@@ -1,22 +1,22 @@
 name: run_read
 description: >-
-  Exécute une commande shell READ-ONLY (ls, tree, cat, grep, rg, find, head,
-  tail, wc, file, du, pwd, echo, test, true, false, git, sort, uniq) SANS
-  autorisation utilisateur, cwd = racine du projet. Les pipes de lecture sont autorisés
-  (| head, | tail, | grep, | sort, | uniq) ainsi que les redirections vers le
-  vide (2>/dev/null, 2>&1, > /dev/null, &> /dev/null). Timeout plafonné à
-  oracle_timeout_secs, sortie tronquée à max_tool_output_chars. Toute commande
-  d'écriture (ex. > fichier) ou oracle est rejetée — utiliser run_write ou
+  Runs a READ-ONLY shell command (ls, tree, cat, grep, rg, find, head,
+  tail, wc, file, du, pwd, echo, test, true, false, git, sort, uniq) WITHOUT
+  user authorization, cwd = project root. Read pipes are allowed
+  (| head, | tail, | grep, | sort, | uniq), as are redirections to the
+  void (2>/dev/null, 2>&1, > /dev/null, &> /dev/null). Timeout capped at
+  oracle_timeout_secs, output truncated to max_tool_output_chars. Any write
+  command (e.g. > file) or oracle command is rejected — use run_write or
   run_oracle.
 parameters:
   type: object
   properties:
     command:
       type: string
-      description: Commande read-only à exécuter (ex. rg "pattern", git status, ls -la).
+      description: Read-only command to run (e.g. rg "pattern", git status, ls -la).
     timeout_secs:
       type: integer
-      description: Timeout en secondes
+      description: Timeout in seconds
       default: 600
   required:
     - command

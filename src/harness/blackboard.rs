@@ -1,13 +1,13 @@
-//! Exécution des 8 outils natifs Blackboard du harnais (backlog partie H, étape 28).
+//! Execution of the harness's native Blackboard tools.
 //!
-//! - `read_*` : lit le fichier Blackboard correspondant dans le dossier harness
-//!   du projet courant et retourne son contenu (Markdown pur) ;
-//! - `write_*` : écrit UNIQUEMENT le corps Markdown (paramètre `body`) via
-//!   `crate::harness::state::write_body` — l'état des verrous vit dans
-//!   `state.yaml`, jamais écrit par l'agent.
+//! - `read_*`: reads the corresponding Blackboard file in the current project's
+//!   harness folder and returns its content (pure Markdown);
+//! - `write_*`: writes ONLY the Markdown body (`body` parameter) through
+//!   `crate::harness::state::write_body` — the lock state lives in
+//!   `state.yaml`, which the agent never writes.
 //!
-//! Le dispatch intervient dans `chat::eval_tool_calls` avant toute
-//! exécution d'outil externe.
+//! They are dispatched in `chat::eval_tool_calls` before any external tool
+//! runs.
 use crate::harness::project_harness_dir;
 use crate::harness::state::write_body;
 
@@ -16,11 +16,8 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-/// Noms des outils Blackboard natifs du harnais (C57b : `read_tasks`,
-/// C58 : `read_activity`, C91 : `read_spec`/`read_specs`/`add_spec`/
-/// `update_spec`/`remove_spec` sur `specs.yaml`, C92 : `read_task`/
-/// `update_task`/`remove_task` sur `backlog.yaml` ; `specs.md`,
-/// les noms C91 remplacent les anciens noms).
+/// Names of the harness's native Blackboard tools. The spec tools work on
+/// `specs.yaml`, the task tools on `backlog.yaml`.
 pub const BLACKBOARD_TOOLS: [&str; 20] = [
     "read_spec",
     "read_specs",
@@ -44,42 +41,42 @@ pub const BLACKBOARD_TOOLS: [&str; 20] = [
     "read_activity",
 ];
 
-/// `true` si `name` est l'un des outils Blackboard natifs.
+/// `true` if `name` is one of the native Blackboard tools.
 pub fn is_blackboard_tool(name: &str) -> bool {
     BLACKBOARD_TOOLS.contains(&name)
 }
 
-/// Fichier Blackboard cible pour un outil `read_*` / `write_*`.
+/// Target Blackboard file for a `read_*` / `write_*` tool.
 fn blackboard_file(tool: &str) -> Result<&'static str> {
     match tool {
         "read_audit" | "write_audit" => Ok("audit.md"),
         "read_review" | "write_review" => Ok("review.md"),
-        // C79 : les explorations vivent dans le dossier `explorations/`
-        // (traité à part, ne mappe pas vers un fichier unique).
+        // Explorations live in the `explorations/` folder (handled separately,
+        // they do not map to a single file).
         "read_exploration" | "write_exploration" => bail!("exploration tools handled separately"),
         "read_fix" | "write_fix" => Ok("fix.md"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
-        // C57b : `read_tasks` lit `backlog.yaml` (tâches du backlog).
+        // `read_tasks` reads `backlog.yaml` (the backlog's tasks).
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
-        // C92 : `read_task`/`update_task`/`remove_task` ciblent `backlog.yaml`
-        // (traités à part).
+        // `read_task`/`update_task`/`remove_task` target `backlog.yaml`
+        // (handled separately).
         "read_task" | "update_task" | "remove_task" => {
             bail!("task tool handled separately")
         }
-        // C91 : les outils specs ciblent `specs.yaml` (traités à part).
+        // The spec tools target `specs.yaml` (handled separately).
         "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec" => {
             bail!("specs tool handled separately")
         }
-        // C58 : `read_activity` est traité à part (paramètre `lines`, cap 200).
+        // `read_activity` is handled separately (`lines` parameter, cap of 200).
         "read_activity" => bail!("read_activity handled separately"),
         other => bail!("Not a blackboard tool: {other}"),
     }
 }
 
-/// Exécute un outil Blackboard natif (`read_*` / `write_*`) sur le dossier
-/// harness `dir` et retourne le résultat JSON.
+/// Runs a native Blackboard tool (`read_*` / `write_*`) on the harness folder
+/// `dir` and returns the JSON result.
 fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
-    // C58 : `read_activity` lit les N dernières lignes de `activity.csv`.
+    // `read_activity` reads the last N lines of `activity.csv`.
     if tool == "read_activity" {
         let n = arguments
             .get("lines")
@@ -91,19 +88,19 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
             json!({"file": crate::harness::activity::ACTIVITY_FILE, "lines": n.min(crate::harness::activity::READ_ACTIVITY_MAX_LINES), "content": content}),
         );
     }
-    // C91 : CRUD des specs sur `specs.yaml`.
+    // Spec CRUD on `specs.yaml`.
     if matches!(
         tool,
         "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec"
     ) {
         return eval_specs_tool_in(dir, tool, arguments);
     }
-    // C92 : CRUD des tâches sur `backlog.yaml`.
+    // Task CRUD on `backlog.yaml`.
     if matches!(tool, "read_task" | "update_task" | "remove_task") {
         return eval_tasks_tool_in(dir, tool, arguments);
     }
-    // C79 : explorations dans le dossier `explorations/` (fichiers
-    // `explorations-N.md`), pas un fichier blackboard unique.
+    // Explorations in the `explorations/` folder (`explorations-N.md` files),
+    // not a single blackboard file.
     if matches!(tool, "read_exploration" | "write_exploration") {
         return eval_exploration_tool_in(dir, tool, arguments);
     }
@@ -112,9 +109,9 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
 
     if tool.starts_with("read_") {
         if !path.exists() {
-            let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("inconnue");
+            let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("unknown");
             bail!(
-                "`{file}` n'a pas encore été créé — il le sera automatiquement à l'entrée de {phase}. Ne bloque pas dessus : poursuis avec les documents disponibles."
+                "`{file}` has not been created yet — it will be created automatically on entering {phase}. Do not block on it: continue with the available documents."
             );
         }
         let content = read_to_string(&path)
@@ -122,9 +119,9 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         Ok(json!({"file": file, "content": content}))
     } else {
         if !path.exists() {
-            let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("inconnue");
+            let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("unknown");
             bail!(
-                "`{file}` n'a pas encore été créé — il est initialisé automatiquement à l'entrée de {phase} (commande `:next`). N'essaie pas de le créer toi-même."
+                "`{file}` has not been created yet — it is initialized automatically on entering {phase} (`:next` command). Do not try to create it yourself."
             );
         }
         let body = arguments
@@ -137,8 +134,8 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     }
 }
 
-/// C91 : exécute un outil CRUD specs (`read_spec`/`read_specs`/`add_spec`/
-/// `update_spec`/`remove_spec`) sur `specs.yaml` dans `dir`.
+/// Runs a spec CRUD tool (`read_spec`/`read_specs`/`add_spec`/`update_spec`/
+/// `remove_spec`) on `specs.yaml` in `dir`.
 fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     use crate::harness::specs as hs;
     let str_arg = |name: &str| -> Result<String> {
@@ -228,9 +225,9 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
     }
 }
 
-/// C92 : exécute un outil CRUD tâches (`read_task`/`update_task`/`remove_task`)
-/// sur `backlog.yaml` dans `dir`. Toute écriture exige `architecture: APPROVED`
-/// dans `state.yaml` (verrou posé par `finish_architecture`).
+/// Runs a task CRUD tool (`read_task`/`update_task`/`remove_task`) on
+/// `backlog.yaml` in `dir`. Every write requires `architecture: APPROVED` in
+/// `state.yaml` (lock set by `finish_architecture`).
 fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     use crate::harness::backlog as hb;
     use crate::harness::control::architecture_approved;
@@ -278,7 +275,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         "update_task" => {
             if !architecture_approved(dir)? {
                 bail!(
-                    "`update_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)"
+                    "`update_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
             let id = str_arg("task_id")?;
@@ -301,7 +298,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         "remove_task" => {
             if !architecture_approved(dir)? {
                 bail!(
-                    "`remove_task` verrouillé : exige `architecture: APPROVED` dans `state.yaml` (appelez `finish_architecture` après `write_architecture`)"
+                    "`remove_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
             let id = str_arg("task_id")?;
@@ -312,13 +309,12 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
     }
 }
 
-/// C79 : exécute `read_exploration` / `write_exploration` sur le dossier
-/// `explorations/` du dossier harness `dir`. Sans paramètre `name` :
-/// `write_exploration` écrit `explorations/explorations-(N+1).md` (N = max
-/// existant) et `read_exploration` concatène tous les `explorations-*.md`
-/// triés par nom avec en-têtes `## explorations-N.md`. Avec `name` :
-/// cible un seul fichier `explorations/<name>.md` (noms avec `/` ou `..`
-/// refusés).
+/// Runs `read_exploration` / `write_exploration` on the `explorations/` folder
+/// of the harness folder `dir`. Without a `name` parameter, `write_exploration`
+/// writes `explorations/explorations-(N+1).md` (N = highest existing) and
+/// `read_exploration` concatenates all `explorations-*.md` files sorted by name,
+/// with `## explorations-N.md` headings. With `name`, they target the single
+/// file `explorations/<name>.md` (names containing `/` or `..` are rejected).
 fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     let explorations = dir.join("explorations");
     let name = arguments
@@ -336,7 +332,7 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         if let Some(n) = &name {
             let path = explorations.join(format!("{n}.md"));
             if !path.exists() {
-                bail!("`explorations/{n}.md` n'existe pas encore.");
+                bail!("`explorations/{n}.md` does not exist yet.");
             }
             let content = read_to_string(&path)
                 .with_context(|| format!("Unable to read `{}`", path.display()))?;
@@ -379,7 +375,7 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
     let file_name = match &name {
         Some(n) => format!("{n}.md"),
         None => {
-            // Auto-incrément : max N des explorations-N.md existants + 1.
+            // Auto-increment: highest N of the existing explorations-N.md + 1.
             let mut max_n = 0usize;
             for entry in std::fs::read_dir(&explorations)
                 .into_iter()
@@ -404,10 +400,9 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
     Ok(json!({"file": format!("explorations/{file_name}"), "status": "written"}))
 }
 
-/// C79 : vide le buffer `explorations/` du dossier harness `dir` (garde le
-/// répertoire lui-même). Appelé à chaque changement de tâche active en
-/// Phase 4 et à chaque transition de phase. Ignore silencieusement un
-/// répertoire absent.
+/// Empties the `explorations/` buffer of the harness folder `dir` (keeps the
+/// directory itself). Called on every change of active task in Phase 4 and on
+/// every phase transition. Silently ignores a missing directory.
 pub fn clear_explorations(dir: &std::path::Path) {
     let explorations = dir.join("explorations");
     let Ok(entries) = std::fs::read_dir(&explorations) else {
@@ -423,10 +418,10 @@ pub fn clear_explorations(dir: &std::path::Path) {
     }
 }
 
-/// Exécute un outil Blackboard natif (`read_*` / `write_*`) et retourne le
-/// résultat JSON attendu par le moteur de tool calls.
+/// Runs a native Blackboard tool (`read_*` / `write_*`) and returns the JSON
+/// result expected by the tool call engine.
 ///
-/// Retourne `Ok(None)` si `tool` n'est pas un outil Blackboard.
+/// Returns `Ok(None)` if `tool` is not a Blackboard tool.
 pub fn eval_blackboard_tool(tool: &str, arguments: &Value) -> Result<Option<Value>> {
     if !is_blackboard_tool(tool) {
         return Ok(None);
@@ -446,8 +441,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    /// Crée un dossier harness temporaire isolé (chemin absolu, sans toucher
-    /// au cwd courant qui est global au process et partagé entre tests).
+    /// Creates an isolated temporary harness folder (absolute path, without
+    /// touching the cwd, which is process-wide and shared between tests).
     fn temp_harness_dir(tag: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
             "penpen-bb-{tag}-{}-{}",
@@ -460,8 +455,8 @@ mod tests {
     }
 
     #[test]
-    fn c91_specs_crud_tools_are_dispatched() {
-        let dir = temp_harness_dir("c91-crud");
+    fn specs_crud_tools_are_dispatched() {
+        let dir = temp_harness_dir("specs-crud");
         let out = eval_blackboard_tool_in(
             &dir,
             "add_spec",
@@ -494,13 +489,13 @@ mod tests {
 
     #[test]
     fn read_on_missing_file_is_explicit_phase_error() {
-        // Correction C1 : read_* sur fichier absent -> erreur explicite.
+        // read_* on a missing file -> explicit error.
         let dir = temp_harness_dir("read-missing");
         let err = eval_blackboard_tool_in(&dir, "read_audit", &json!({})).unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("n'a pas encore été créé"), "err: {msg}");
+        assert!(msg.contains("has not been created yet"), "err: {msg}");
         assert!(msg.contains("Phase 2"), "err: {msg}");
-        assert!(msg.contains("Ne bloque pas dessus"), "err: {msg}");
+        assert!(msg.contains("Do not block on it"), "err: {msg}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -510,10 +505,10 @@ mod tests {
         let err = eval_blackboard_tool_in(&dir, "write_audit", &json!({"body": "x"})).unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("audit.md"), "err: {msg}");
-        assert!(msg.contains("n'a pas encore été créé"), "err: {msg}");
+        assert!(msg.contains("has not been created yet"), "err: {msg}");
         assert!(msg.contains("Phase 2"), "err: {msg}");
         assert!(
-            msg.contains("N'essaie pas de le créer toi-même"),
+            msg.contains("Do not try to create it yourself"),
             "err: {msg}"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -526,7 +521,7 @@ mod tests {
             &dir,
             "audit.md",
             "verdict: PENDING\ngate: PENDING",
-            "corps\n",
+            "body\n",
         )
         .unwrap();
         let err = eval_blackboard_tool_in(&dir, "write_audit", &json!({})).unwrap_err();
@@ -539,14 +534,14 @@ mod tests {
         let dir = temp_harness_dir("clear-expl");
         let expl = dir.join("explorations");
         fs::create_dir_all(&expl).unwrap();
-        fs::write(expl.join("q1.md"), "réponse 1").unwrap();
-        fs::write(expl.join("q2.md"), "réponse 2").unwrap();
+        fs::write(expl.join("q1.md"), "answer 1").unwrap();
+        fs::write(expl.join("q2.md"), "answer 2").unwrap();
         clear_explorations(&dir);
-        assert!(expl.is_dir(), "le répertoire explorations/ est conservé");
+        assert!(expl.is_dir(), "the explorations/ directory is kept");
         assert_eq!(
             fs::read_dir(&expl).unwrap().count(),
             0,
-            "explorations/ doit être vide"
+            "explorations/ must be empty"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -554,7 +549,7 @@ mod tests {
     #[test]
     fn clear_explorations_ignores_missing_dir() {
         let dir = temp_harness_dir("clear-missing");
-        // Aucun répertoire explorations/ : ne doit pas paniquer.
+        // No explorations/ directory: must not panic.
         clear_explorations(&dir);
         assert!(!dir.join("explorations").exists());
         let _ = fs::remove_dir_all(&dir);
@@ -578,10 +573,10 @@ mod tests {
         let dir = temp_harness_dir("read-exploration");
         let expl = dir.join("explorations");
         fs::create_dir_all(&expl).unwrap();
-        fs::write(expl.join("explorations-2.md"), "réponse 2\n").unwrap();
+        fs::write(expl.join("explorations-2.md"), "answer 2\n").unwrap();
         fs::write(
             expl.join("explorations-1.md"),
-            "# Exploration 1\n\nCorps.\n",
+            "# Exploration 1\n\nBody.\n",
         )
         .unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_exploration", &json!({})).unwrap();
@@ -590,10 +585,10 @@ mod tests {
         assert!(content.contains("## explorations-1.md"));
         assert!(content.contains("## explorations-2.md"));
         assert!(content.contains("# Exploration 1"));
-        // Triés par nom : 1 avant 2.
+        // Sorted by name: 1 before 2.
         let i1 = content.find("## explorations-1.md").unwrap();
         let i2 = content.find("## explorations-2.md").unwrap();
-        assert!(i1 < i2, "tri par nom: {content}");
+        assert!(i1 < i2, "sorted by name: {content}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -602,13 +597,13 @@ mod tests {
         let dir = temp_harness_dir("read-exploration-name");
         let expl = dir.join("explorations");
         fs::create_dir_all(&expl).unwrap();
-        fs::write(expl.join("explorations-1.md"), "un\n").unwrap();
-        fs::write(expl.join("explorations-2.md"), "deux\n").unwrap();
+        fs::write(expl.join("explorations-1.md"), "one\n").unwrap();
+        fs::write(expl.join("explorations-2.md"), "two\n").unwrap();
         let out =
             eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "explorations-2"}))
                 .unwrap();
         assert_eq!(out["file"], "explorations/explorations-2.md");
-        assert_eq!(out["content"].as_str().unwrap(), "deux\n");
+        assert_eq!(out["content"].as_str().unwrap(), "two\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -616,16 +611,16 @@ mod tests {
     fn write_exploration_auto_increments() {
         let dir = temp_harness_dir("write-exploration");
         let out =
-            eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Un\n"})).unwrap();
+            eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# One\n"})).unwrap();
         assert_eq!(out["file"], "explorations/explorations-1.md");
-        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Deux\n"}))
+        let out = eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "# Two\n"}))
             .unwrap();
         assert_eq!(out["file"], "explorations/explorations-2.md");
         let text = read_to_string(dir.join("explorations/explorations-1.md")).unwrap();
-        assert!(text.contains("# Un"));
+        assert!(text.contains("# One"));
         assert!(
             !dir.join("exploration.md").exists(),
-            "exploration.md ne doit plus être écrit"
+            "exploration.md must not be written"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -636,11 +631,11 @@ mod tests {
         let out = eval_blackboard_tool_in(
             &dir,
             "write_exploration",
-            &json!({"body": "x\n", "name": "ma-recherche"}),
+            &json!({"body": "x\n", "name": "my-research"}),
         )
         .unwrap();
-        assert_eq!(out["file"], "explorations/ma-recherche.md");
-        assert!(dir.join("explorations/ma-recherche.md").exists());
+        assert_eq!(out["file"], "explorations/my-research.md");
+        assert!(dir.join("explorations/my-research.md").exists());
         let err = eval_blackboard_tool_in(
             &dir,
             "write_exploration",
@@ -657,20 +652,20 @@ mod tests {
     #[test]
     fn read_fix_returns_body() {
         let dir = temp_harness_dir("read-fix");
-        write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Correctif\n\nCorps.\n").unwrap();
+        write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n\nBody.\n").unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_fix", &json!({})).unwrap();
         assert_eq!(out["file"], "fix.md");
         let content = out["content"].as_str().unwrap();
-        assert!(content.contains("# Correctif"));
+        assert!(content.contains("# Fix"));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn write_fix_preserves_state() {
         let dir = temp_harness_dir("write-fix");
-        write_blackboard_file(&dir, "fix.md", "status: DRAFT", "ancien corps\n").unwrap();
+        write_blackboard_file(&dir, "fix.md", "status: DRAFT", "old body\n").unwrap();
         let out =
-            eval_blackboard_tool_in(&dir, "write_fix", &json!({"body": "# Nouveau\n"})).unwrap();
+            eval_blackboard_tool_in(&dir, "write_fix", &json!({"body": "# New\n"})).unwrap();
         assert_eq!(out["status"], "written");
         let text = read_to_string(dir.join("fix.md")).unwrap();
         assert!(!text.contains("---"), "Markdown pur: {text}");
@@ -679,8 +674,8 @@ mod tests {
                 .unwrap()
                 .contains(&("status".to_string(), "DRAFT".to_string()))
         );
-        assert!(text.contains("# Nouveau"));
-        assert!(!text.contains("ancien corps"));
+        assert!(text.contains("# New"));
+        assert!(!text.contains("old body"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -690,11 +685,10 @@ mod tests {
         for tool in BLACKBOARD_TOOLS {
             assert!(is_blackboard_tool(tool), "{tool} must be a blackboard tool");
         }
-        // C58 : read_activity est géré à part (ne mappe pas vers un fichier blackboard).
-        // C91 : les outils specs (read_spec/read_specs/add_spec/update_spec/remove_spec)
-        // sont gérés à part (ne mappent pas vers un fichier blackboard .md).
-        // C92 : les outils tâches (read_task/update_task/remove_task) sont gérés à part.
-        // C79 : read_exploration/write_exploration sont gérés à part (dossier explorations/).
+        // Handled separately, they do not map to a blackboard .md file:
+        // read_activity, the spec tools, the task tools
+        // (read_task/update_task/remove_task) and the exploration tools
+        // (explorations/ folder).
         assert!(blackboard_file("read_activity").is_err());
         for tool in BLACKBOARD_TOOLS {
             let is_specs_tool = matches!(
@@ -739,7 +733,7 @@ mod tests {
         let lines: Vec<&str> = content.lines().collect();
         assert_eq!(lines.len(), 2, "cap N=2: {content}");
         assert!(lines[1].contains("arg4"));
-        // Cap dur 200 même si on demande plus.
+        // Hard cap of 200 even when more is requested.
         let out = eval_blackboard_tool_in(&dir, "read_activity", &json!({"lines": 500})).unwrap();
         assert_eq!(out["lines"], 200);
         let _ = fs::remove_dir_all(&dir);
@@ -752,7 +746,7 @@ mod tests {
             &dir,
             "architecture.md",
             "status: DRAFT",
-            "# Architecture\n\nCorps.\n",
+            "# Architecture\n\nBody.\n",
         )
         .unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
@@ -766,11 +760,11 @@ mod tests {
     #[test]
     fn write_architecture_preserves_state() {
         let dir = temp_harness_dir("write-architecture");
-        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "ancien corps\n").unwrap();
+        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "old body\n").unwrap();
         let out = eval_blackboard_tool_in(
             &dir,
             "write_architecture",
-            &json!({"body": "# Nouveau\n\ncorps\n"}),
+            &json!({"body": "# New\n\nbody\n"}),
         )
         .unwrap();
         assert_eq!(out["status"], "written");
@@ -781,8 +775,8 @@ mod tests {
                 .unwrap()
                 .contains(&("status".to_string(), "DRAFT".to_string()))
         );
-        assert!(text.contains("# Nouveau"));
-        assert!(!text.contains("ancien corps"));
+        assert!(text.contains("# New"));
+        assert!(!text.contains("old body"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -175,9 +175,9 @@ mod tests {
 
     #[test]
     fn test_session_completion_available_in_chat_with_active_session() {
-        // Étape 5 : `:session <TAB>` propose list_sessions() en CHAT même avec
-        // une session active (SESSION ou SESSION_EMPTY), car le filtre
-        // `is_valid(state)` autorise `:session` pour tous les états CHAT.
+        // `:session <TAB>` offers list_sessions() in CHAT even with an active
+        // session (SESSION or SESSION_EMPTY), because the `is_valid(state)`
+        // filter allows `:session` for all CHAT states.
         let mut config = Conversation::default();
         config.working_mode = WorkingMode::Repl;
         {
@@ -196,15 +196,15 @@ mod tests {
             let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":session").unwrap();
             assert!(
                 cmd.is_valid(state),
-                ":session doit être valide en CHAT (flags={state:?})"
+                ":session must be valid in CHAT (flags={state:?})"
             );
         }
 
-        // La complétion de `:session ` délègue à repl_complete -> list_sessions().
+        // Completion of `:session ` delegates to repl_complete -> list_sessions().
         let suggestions = completer.complete(":session ", 9).suggestions().to_vec();
         assert!(
             suggestions.iter().all(|s| !s.value.is_empty()),
-            "les suggestions ne doivent pas être vides"
+            "suggestions must not be empty"
         );
     }
 }

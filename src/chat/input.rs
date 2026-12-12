@@ -174,8 +174,8 @@ impl Input {
 
     pub fn stream(&self) -> bool {
         let config = self.config.conversation.read();
-        // Étape 13 / Q16 : l'override `stream` de l'agent (y compris `%agent%`) prime
-        // sur le `stream` global de config.yaml.
+        // The agent's `stream` override (including `%agent%`) takes priority
+        // over the global `stream` of config.yaml.
         let stream = match &config.agent {
             Some(agent) => agent.stream().unwrap_or(config.settings.run.read().stream),
             None => config.settings.run.read().stream,

@@ -1,5 +1,5 @@
 name: read_audit
-description: Lit le contenu actuel de audit.md depuis le blackboard du harnais (s'il existe).
+description: Reads the current content of audit.md from the harness blackboard (if it exists).
 parameters:
   type: object
   properties: {}

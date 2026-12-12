@@ -1,13 +1,13 @@
-//! Log d'activité des agents dans le blackboard (backlog C58) : fichier
-//! `activity.csv` à la racine du dossier harness du projet.
+//! Agent activity log in the blackboard: an `activity.csv` file at the root of
+//! the project's harness folder.
 //!
-//! - Format CSV parsable (Google Sheets), quoting RFC4180 ;
-//! - colonnes : `timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd` ;
-//! - append sérialisé (Mutex global), header idempotent ;
-//! - cap ~50k lignes avec rotation `activity.csv.1` ;
-//! - archivé avec le blackboard (`archive_blackboard`) et restauré au `:reload`.
+//! - parsable CSV format (Google Sheets), RFC4180 quoting;
+//! - columns: `timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd`;
+//! - serialized appends (global mutex), idempotent header;
+//! - capped at ~50k lines, with rotation to `activity.csv.1`;
+//! - archived with the blackboard (`archive_blackboard`) and restored on `:reload`.
 //!
-//! Aucun appel LLM dans ce module.
+//! This module makes no LLM call.
 use crate::config::settings::{HarnessSettings, Shared};
 
 use anyhow::{Context, Result};
@@ -17,23 +17,23 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// Nom du fichier d'activité à la racine du blackboard.
+/// Name of the activity file at the root of the blackboard.
 pub const ACTIVITY_FILE: &str = "activity.csv";
 
-/// Cap par défaut du nombre de lignes de `activity.csv` (rotation au-delà).
+/// Default cap on the number of lines in `activity.csv` (rotated beyond it).
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 
-/// Cap dur du nombre de lignes retournées par `read_activity`.
+/// Hard cap on the number of lines returned by `read_activity`.
 pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
-/// Header CSV (idempotent : réécrit uniquement si le fichier est vide).
+/// CSV header (idempotent: written only if the file is empty).
 pub const ACTIVITY_HEADER: &str = "timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
 
-/// Mutex global sérialisant tous les appends (process-wide).
+/// Global mutex serializing all appends (process-wide).
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
-/// Échappement RFC4180 d'un champ CSV : quoting si le champ contient
-/// `,` `"` `\n` ou `\r`, avec doublement des `"` internes.
+/// RFC4180 escaping of a CSV field: quoted if the field contains
+/// `,` `"` `\n` or `\r`, with inner `"` doubled.
 pub fn csv_escape(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
         format!("\"{}\"", field.replace('"', "\"\""))
@@ -42,7 +42,7 @@ pub fn csv_escape(field: &str) -> String {
     }
 }
 
-/// Sérialise une ligne d'activité en CSV (12 colonnes).
+/// Serializes an activity row as CSV (12 columns).
 #[allow(clippy::too_many_arguments)]
 pub fn activity_row(
     timestamp: &str,
@@ -70,12 +70,12 @@ pub fn activity_row(
     row
 }
 
-/// Chemin du fichier d'activité dans le dossier blackboard `dir`.
+/// Path of the activity file in the blackboard folder `dir`.
 pub fn activity_path(dir: &Path) -> PathBuf {
     dir.join(ACTIVITY_FILE)
 }
 
-/// Compte les lignes du fichier (0 si absent).
+/// Counts the lines of the file (0 if absent).
 fn count_lines(path: &Path) -> Result<usize> {
     if !path.exists() {
         return Ok(0);
@@ -84,8 +84,8 @@ fn count_lines(path: &Path) -> Result<usize> {
     Ok(BufReader::new(file).lines().count())
 }
 
-/// Ajoute une ligne à `activity.csv` dans `dir` (header idempotent + rotation
-/// `activity.csv.1` au-delà de `max_lines`). Sérialisé par Mutex global.
+/// Appends a row to `activity.csv` in `dir` (idempotent header, rotation to
+/// `activity.csv.1` beyond `max_lines`). Serialized by a global mutex.
 #[allow(clippy::too_many_arguments)]
 pub fn append_activity(
     dir: &Path,
@@ -104,7 +104,7 @@ pub fn append_activity(
 ) -> Result<()> {
     let _guard = ACTIVITY_LOCK.lock().unwrap();
     let path = activity_path(dir);
-    // Rotation : au-delà du cap, `activity.csv` -> `activity.csv.1`.
+    // Rotation: beyond the cap, `activity.csv` -> `activity.csv.1`.
     if path.exists() && count_lines(&path)? >= max_lines.max(1) {
         let rotated = dir.join(format!("{ACTIVITY_FILE}.1"));
         let _ = std::fs::remove_file(&rotated);
@@ -139,16 +139,16 @@ pub fn append_activity(
     Ok(())
 }
 
-/// Phase courante déduite de `state.yaml` (best-effort, `""` si indisponible).
+/// Current phase derived from `state.yaml` (best-effort, `""` if unavailable).
 pub fn current_phase_str(dir: &Path) -> String {
     crate::harness::state::current_phase(dir)
         .map(|p| p.as_str().to_string())
         .unwrap_or_default()
 }
 
-/// Lit les `n` dernières lignes de `activity.csv` (header inclus), avec un
-/// cap dur de [`READ_ACTIVITY_MAX_LINES`] lignes. Retourne une chaîne vide si
-/// le fichier n'existe pas.
+/// Reads the last `n` lines of `activity.csv` (header included), with a hard
+/// cap of [`READ_ACTIVITY_MAX_LINES`] lines. Returns an empty string if the
+/// file does not exist.
 pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
     let path = activity_path(dir);
     if !path.exists() {
@@ -163,18 +163,18 @@ pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
     Ok(lines[start..].join("\n"))
 }
 
-/// `true` si le log d'activité est activé (`harness.activity_log`, défaut true).
+/// `true` if the activity log is enabled (`harness.activity_log`, default true).
 pub fn activity_log_enabled(harness: &Shared<HarnessSettings>) -> bool {
     harness.read().activity_log
 }
 
-/// Cap de lignes configuré (`harness.activity_log_max_lines`, défaut 50k).
+/// Configured line cap (`harness.activity_log_max_lines`, default 50k).
 pub fn activity_log_max_lines(harness: &Shared<HarnessSettings>) -> usize {
     harness.read().activity_log_max_lines
 }
 
-/// Log best-effort d'un événement d'activité (jamais d'erreur propagée :
-/// un échec de log ne doit pas casser le harnais).
+/// Best-effort log of an activity event (errors are never propagated: a failed
+/// log must not break the harness).
 #[allow(clippy::too_many_arguments)]
 pub fn log_event(
     harness: &Shared<HarnessSettings>,
@@ -260,8 +260,8 @@ mod tests {
             6,
             0.5,
         );
-        // 7 champs texte + 5 numériques = 12 colonnes (le détail contient
-        // une virgule mais est quoté, donc ne compte pas comme séparateur).
+        // 7 text fields + 5 numeric ones = 12 columns (the detail contains a
+        // comma but is quoted, so it does not count as a separator).
         assert_eq!(row.matches(',').count(), 12);
         assert!(row.starts_with(
             "2024-01-01T00-00-00,Phase 1,%lead%,llm_round,,\"d,etail\",m1,1,2,3,6,0.500000"
@@ -292,21 +292,21 @@ mod tests {
         for i in 0..5 {
             append_activity(&dir, 5, "p", "r", "e", "", "", "", i, 0, 0, i, 0.0).unwrap();
         }
-        // 5 lignes (header + 4) atteinte au 5e append -> le 5e déclenche la rotation.
+        // The 5 lines (header + 4) are reached, so the 5th append triggers the rotation.
         append_activity(&dir, 5, "p", "r", "e", "", "", "", 99, 0, 0, 99, 0.0).unwrap();
         let rotated = dir.join("activity.csv.1");
         assert!(
             rotated.exists(),
-            "activity.csv.1 doit exister après rotation"
+            "activity.csv.1 must exist after rotation"
         );
         let current = fs::read_to_string(activity_path(&dir)).unwrap();
         assert!(
             current.starts_with(ACTIVITY_HEADER),
-            "header réécrit après rotation"
+            "header rewritten after rotation"
         );
         assert!(
             current.contains("99"),
-            "la ligne post-rotation est dans le fichier courant"
+            "the post-rotation row is in the current file"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -321,9 +321,9 @@ mod tests {
         let lines: Vec<&str> = tail.lines().collect();
         assert_eq!(lines.len(), 3);
         assert!(lines[2].contains(",9,"));
-        // Cap dur 200.
+        // Hard cap of 200.
         let capped = read_activity_tail(&dir, 500).unwrap();
-        assert_eq!(capped.lines().count(), 11, "cap 200 > 11 lignes présentes");
+        assert_eq!(capped.lines().count(), 11, "cap 200 > 11 lines present");
         let _ = fs::remove_dir_all(&dir);
     }
 

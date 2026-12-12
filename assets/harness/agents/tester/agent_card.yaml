@@ -1,4 +1,4 @@
 name: tester
-description: Éprouve les comportements et cas limites via les tests du dépôt.
+description: Exercises behaviors and edge cases through the repository's tests.
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

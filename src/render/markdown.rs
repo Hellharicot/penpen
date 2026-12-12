@@ -83,8 +83,8 @@ impl MarkdownRender {
         } else {
             self.highlight_line(line, &self.md_syntax, false)
         };
-        // Un bloc think doit apparaître comme un paragraphe à part : on force
-        // un saut de ligne uniquement sur la transition vers ThinkBegin.
+        // A think block must appear as a separate paragraph: force a line
+        // break only on the transition to ThinkBegin.
         if is_think
             && matches!(
                 self.prev_line_type,
@@ -106,12 +106,12 @@ impl MarkdownRender {
         } else {
             self.highlight_line(line, &self.md_syntax, false)
         };
-        // Saut de ligne uniquement sur la transition vers ThinkBegin (une seule
-        // fois par bloc, même en streaming) pour séparer le bloc du texte.
+        // Line break only on the transition to ThinkBegin (once per block,
+        // even when streaming) to separate the block from the text.
         let output = if line_type == LineType::ThinkBegin {
-            // Flush du buffer stdout avant le préfixe de saut de ligne :
-            // en streaming non-TTY, `cursor::position()` peut rapporter
-            // col=0 alors que du texte est encore bufferisé.
+            // Flush the stdout buffer before the line break prefix: in
+            // non-TTY streaming, `cursor::position()` can report col=0
+            // while text is still buffered.
             let _ = std::io::Write::flush(&mut std::io::stdout());
             format!("{}{}", crate::utils::ensure_newline_if_needed(), output)
         } else {

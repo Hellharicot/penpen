@@ -74,7 +74,7 @@ pub async fn use_agent(
 ) -> Result<()> {
     if is_internal_agent_name(agent_name) {
         bail!(
-            "`{agent_name}` est un nom réservé au harnais (espace de noms `%...%`) : le routage interne seul est autorisé."
+            "`{agent_name}` is a name reserved for the harness (`%...%` namespace): only internal routing is allowed."
         );
     }
     let (new_args, _) = split_args_text(args.unwrap_or_default(), cfg!(windows));

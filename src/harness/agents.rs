@@ -4,18 +4,18 @@ use crate::config::paths;
 use std::fs::read_to_string;
 use std::path::Path;
 
-/// Source résolue d'un agent harnais `%role%`.
+/// Resolved source of a harness agent `%role%`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessAgentSource {
-    /// Surcharge utilisateur depuis `~/.config/penpen/agents/%role%/` (prioritaire).
+    /// User override from `~/.config/penpen/agents/%role%/` (takes priority).
     UserOverride,
-    /// Assets embarqués dans le binaire (`assets/harness`, décision Q4).
+    /// Assets embedded in the binary (`assets/harness`).
     Embedded,
 }
 
-/// Résout un agent harnais `%role%` contre un répertoire d'agents donné :
-/// surcharge utilisateur prioritaire, sinon fallback sur les assets embarqués.
-/// Retourne `(source, agent_card, messages)` ou `None` si le rôle est inconnu.
+/// Resolves a harness agent `%role%` against a given agents directory: the user
+/// override takes priority, otherwise the embedded assets are used.
+/// Returns `(source, agent_card, messages)`, or `None` if the role is unknown.
 pub fn resolve_harness_agent_with(
     agents_dir: &Path,
     name: &str,
@@ -38,8 +38,8 @@ pub fn resolve_harness_agent_with(
     }
 }
 
-/// Résout un agent harnais `%role%` : surcharge `~/.config/penpen/agents/%role%/`
-/// prioritaire, fallback sur les assets embarqués (étape 11).
+/// Resolves a harness agent `%role%`: the `~/.config/penpen/agents/%role%/`
+/// override takes priority, with the embedded assets as fallback.
 pub fn resolve_harness_agent(name: &str) -> Option<(HarnessAgentSource, String, String)> {
     resolve_harness_agent_with(&paths::agents_dir(), name)
 }
@@ -92,7 +92,7 @@ mod tests {
         assert!(card.contains("custom-dev"));
         assert_eq!(messages, "custom messages\n");
 
-        // Sans surcharge, on retombe sur l'embarqué.
+        // Without an override, the embedded assets are used.
         let (source, card, _) =
             resolve_harness_agent_with(&dir, "%tester%").expect("embedded must resolve");
         assert_eq!(source, HarnessAgentSource::Embedded);

@@ -40,9 +40,9 @@ impl Functions {
                 .filter(|p| p.is_dir())
                 .collect();
             entries.sort();
-            for tiroir in entries {
-                let mut files: Vec<PathBuf> = fs::read_dir(&tiroir)
-                    .with_context(|| format!("Failed to read toolkit dir {}", tiroir.display()))?
+            for toolkit_dir in entries {
+                let mut files: Vec<PathBuf> = fs::read_dir(&toolkit_dir)
+                    .with_context(|| format!("Failed to read toolkit dir {}", toolkit_dir.display()))?
                     .filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| p.extension().is_some_and(|ext| ext == "yaml"))
                     .collect();
@@ -83,7 +83,7 @@ impl Functions {
         self.declarations.is_empty()
     }
 
-    /// Enregistre une déclaration (tests uniquement).
+    /// Registers a declaration (tests only).
     #[cfg(test)]
     pub fn add_for_test(&mut self, decl: FunctionDeclaration) {
         self.declarations.push(decl);

@@ -110,8 +110,8 @@ impl Conversation {
 
     pub fn exit_session(&mut self) -> Result<()> {
         if let Some(mut session) = self.session.take() {
-            // Q12 (étape 39) : en mode DEV, aucune écriture disque — la session
-            // pilote est purement RAM (save_session forcé à false).
+            // In DEV mode nothing is written to disk: the pilot session lives
+            // purely in RAM (save_session forced to false).
             if self.working_mode.is_dev() {
                 session.set_save_session(Some(false));
             }
@@ -125,10 +125,10 @@ impl Conversation {
     }
 
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
-        // Q12 (étape 39) : aucune sauvegarde de session en mode DEV.
+        // No session is saved in DEV mode.
         if self.working_mode.is_dev() {
             bail!(
-                "`:save session` est interdit en mode DEV (sessions pilotes 100 % RAM, aucune écriture dans `sessions/`)."
+                "`:save session` is forbidden in DEV mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
             );
         }
         let session_name = match &self.session {
@@ -199,7 +199,7 @@ impl Conversation {
     }
 
     pub fn maybe_compress_session(config: AppContext) {
-        // Q12 (étape 39) : aucune compression en mode DEV (sessions pilotes 100 % RAM).
+        // No compression in DEV mode (pilot sessions live only in RAM).
         if config.conversation.read().working_mode.is_dev() {
             return;
         }
@@ -281,7 +281,7 @@ impl Conversation {
     }
 
     pub fn maybe_autoname_session(config: AppContext) {
-        // Q12 (étape 39) : aucun autoname en mode DEV (sessions pilotes 100 % RAM).
+        // No autoname in DEV mode (pilot sessions live only in RAM).
         if config.conversation.read().working_mode.is_dev() {
             return;
         }

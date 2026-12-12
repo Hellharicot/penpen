@@ -1,21 +1,21 @@
-//! État des verrous du Blackboard (`state.yaml`) & déduction de phase.
+//! Blackboard lock state (`state.yaml`) & phase deduction.
 //!
-//! - Un **seul fichier d'état YAML** à la racine du dossier harness du projet :
-//!   `state.yaml`, une clé par fichier blackboard (`specs`, `audit`, `plan`,
-//!   `review`, `exploration`, `fix`), reprenant la structure
-//!   état historique (`status`, `base_branch`, `verdict`, `gate`) ;
-//! - **Seul le harnais écrit ce fichier** : `update_state_typed`,
-//!   `finish_*`, transitions auto et `init_blackboard` lisent/écrivent
-//!   `state.yaml` ;
-//! - Les fichiers blackboard (`specs.md`, …) sont du **Markdown pur**, sans
-//!   aucun bloc `---` état : `write_body` écrit le corps tel quel
-//!   (un éventuel bloc `---` liminaire fourni par un agent est conservé
-//!   tel quel — les locks vivent dans `state.yaml`) ;
-//! - **Migration au démarrage** : si un fichier blackboard existant contient
-//!   encore un état, il est transféré dans `state.yaml` (si la clé est
-//!   manquante) puis le `.md` est réécrit sans état (idempotent) ;
-//! - Déduction de la phase courante (Phase 1..5 + fin de pipeline) à partir
-//!   de `state.yaml` uniquement.
+//! - A **single YAML state file** at the root of the project's harness
+//!   directory: `state.yaml`, one key per blackboard file (`specs`, `audit`,
+//!   `review`, `exploration`, `fix`, `architecture`, `backlog`), holding the
+//!   lock fields (`status`, `base_branch`, `verdict`, `gate`);
+//! - **Only the harness writes this file**: `update_state_typed`,
+//!   `finish_*`, automatic transitions and `init_blackboard` read/write
+//!   `state.yaml`;
+//! - Blackboard files (`audit.md`, …) are **pure Markdown**, without any
+//!   `---` state block: `write_body` writes the body as is (a leading `---`
+//!   block provided by an agent is kept untouched — locks live in
+//!   `state.yaml`);
+//! - **Startup migration**: if an existing blackboard file still contains an
+//!   embedded state, it is moved into `state.yaml` (if the key is missing) and
+//!   the `.md` is rewritten without it (idempotent);
+//! - The current phase (Phase 1..5 + end of pipeline) is deduced from
+//!   `state.yaml` only.
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -23,9 +23,9 @@ use std::collections::HashMap;
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
 
-// --- Vocabulaire fermé ---
+// --- Closed vocabulary ---
 
-/// Valeurs possibles de `status` (specs.md, …).
+/// Possible values of `status` (specs.yaml, …).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     #[serde(rename = "DRAFT")]
@@ -55,7 +55,7 @@ impl Status {
     }
 }
 
-/// Valeurs possibles de `verdict` (audit.md, review.md).
+/// Possible values of `verdict` (audit.md, review.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Verdict {
     #[serde(rename = "PENDING")]
@@ -95,7 +95,7 @@ impl Verdict {
     }
 }
 
-/// Valeurs possibles de `gate` (audit.md).
+/// Possible values of `gate` (audit.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Gate {
     #[serde(rename = "PENDING")]
@@ -121,31 +121,31 @@ impl Gate {
     }
 }
 
-// --- Structures typées par fichier ---
+// --- Typed structures per file ---
 
-/// État de `specs` dans `state.yaml`.
+/// State of `specs` in `state.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpecState {
     pub status: Option<Status>,
     pub base_branch: Option<String>,
 }
 
-/// État de `audit` dans `state.yaml`.
+/// State of `audit` in `state.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AuditState {
     pub verdict: Option<Verdict>,
     pub gate: Option<Gate>,
 }
 
-/// État de `plan` / `review` / `exploration` / `fix`.
+/// State of `backlog` / `review` / `exploration` / `fix` / `architecture`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SimpleState {
     pub status: Option<Status>,
     pub verdict: Option<Verdict>,
 }
 
-/// État complet du blackboard, sérialisé dans `state.yaml` (une clé par
-/// fichier, sans l'extension `.md`).
+/// Full blackboard state, serialized in `state.yaml` (one key per file,
+/// without the extension).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct BlackboardState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -162,32 +162,32 @@ pub struct BlackboardState {
     pub architecture: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backlog: Option<SimpleState>,
-    /// Checksums SHA-256 des fichiers blackboard (intégrité, point 3).
+    /// SHA-256 checksums of the blackboard files (integrity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksums: Option<HashMap<String, String>>,
-    /// Checksums des fichiers écrits par le pilote au dernier lancement de
-    /// phase : si identiques au lancement suivant, on ne relance pas le
-    /// pilote (fichiers inchangés).
+    /// Checksums of the files written by the pilot at the last phase launch:
+    /// if identical at the next launch, the pilot is not restarted (files
+    /// unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_pilot_checksums: Option<HashMap<String, String>>,
-    /// Dernière phase explicitement activée par une commande (`:specs`,
-    /// `:audit`, `:plan`, `:exec`, `:review`, `:next`, reprise `:dev`).
-    /// Surcharge la phase déduite uniquement pour avancer (ex. `"review"`
-    /// quand la déduction reste en Phase 4). `None` = comportement historique.
+    /// Last phase explicitly activated by a command (`:specs`, `:audit`,
+    /// `:plan`, `:exec`, `:review`, `:next`, `:dev` resume). Overrides the
+    /// deduced phase only to move forward (e.g. `"review"` when the deduction
+    /// stays in Phase 4). `None` = no override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_phase: Option<String>,
-    /// Empreinte du dépôt Git (`git rev-parse HEAD` au bootstrap initial,
-    /// commit de base du projet). Permet de détecter à la reprise que le
-    /// dossier courant n'est plus le même dépôt que celui de la session.
-    /// `None` = session legacy (build antérieure) : empreinte inconnue,
-    /// la reprise est traitée comme orpheline.
+    /// Git repository fingerprint (`git rev-parse HEAD` at initial bootstrap,
+    /// the project's base commit). Lets a resume detect that the current
+    /// directory is no longer the same repository as the session's.
+    /// `None` = legacy session (older build): unknown fingerprint, the resume
+    /// is treated as orphaned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_fingerprint: Option<String>,
 }
 
-/// `true` si le dépôt courant ne correspond plus à celui enregistré dans la
-/// session. `saved` absent = session legacy sans empreinte : l'état laissé
-/// n'est pas vérifiable, la session est considérée orpheline.
+/// `true` if the current repository no longer matches the one recorded in the
+/// session. Missing `saved` = legacy session without a fingerprint: the state
+/// left behind cannot be verified, the session is considered orphaned.
 pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
     match saved {
         Some(s) => s != current,
@@ -195,8 +195,8 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
     }
 }
 
-/// Noms des fichiers du Blackboard (C79 : `exploration.md` remplacé par le
-/// dossier `explorations/`, non listé ici).
+/// Names of the Blackboard files (the `explorations/` directory is not listed
+/// here).
 pub const BLACKBOARD_FILES: [&str; 5] = [
     "specs.yaml",
     "audit.md",
@@ -205,8 +205,8 @@ pub const BLACKBOARD_FILES: [&str; 5] = [
     "architecture.md",
 ];
 
-/// Fichiers écrits par le pilote de chaque phase (correction : ne pas
-/// relancer un pilote dont les fichiers n'ont pas changé).
+/// Files written by each phase's pilot (a pilot whose files have not changed
+/// is not restarted).
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
         "specs" => &["specs.yaml"],
@@ -218,8 +218,8 @@ pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     }
 }
 
-/// Checksums actuels des fichiers du pilote de `phase` (fichiers existants
-/// uniquement). Utilisé pour comparer avec `last_pilot_checksums`.
+/// Current checksums of the files of `phase`'s pilot (existing files only).
+/// Compared with `last_pilot_checksums`.
 pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for f in pilot_files(phase) {
@@ -231,7 +231,7 @@ pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, Strin
     out
 }
 
-/// Clé `state.yaml` d'un fichier blackboard (`specs.md` -> `specs`).
+/// `state.yaml` key of a blackboard file (`specs.yaml` -> `specs`).
 pub fn state_key(file: &str) -> Option<&'static str> {
     match file {
         "specs.md" | "specs.yaml" => Some("specs"),
@@ -244,9 +244,9 @@ pub fn state_key(file: &str) -> Option<&'static str> {
     }
 }
 
-/// Valeurs par défaut d'un fichier du Blackboard (correction C1 : création
-/// par phase). `None` pour `specs.md` (créé à l'init avec la `base_branch`
-/// courante) ou un nom inconnu.
+/// Default values of a Blackboard file (files are created per phase). `None`
+/// for `specs.yaml` (created at init with the current `base_branch`) or an
+/// unknown name.
 pub fn default_state(file: &str) -> Option<&'static str> {
     match file {
         "audit.md" => Some("verdict: PENDING\ngate: PENDING"),
@@ -258,7 +258,7 @@ pub fn default_state(file: &str) -> Option<&'static str> {
     }
 }
 
-/// Phase d'entrée qui crée un fichier du Blackboard (correction C1).
+/// Phase whose entry creates a Blackboard file.
 pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
     match file {
         "specs.yaml" => Some("Phase 1 (Spec)"),
@@ -271,16 +271,16 @@ pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
     }
 }
 
-// --- state.yaml : lecture / écriture ---
+// --- state.yaml: read / write ---
 
-/// Chemin du fichier d'état `state.yaml` dans le dossier harness `dir`.
+/// Path of the `state.yaml` state file in the harness directory `dir`.
 pub fn state_path(dir: &Path) -> std::path::PathBuf {
     dir.join("state.yaml")
 }
 
-/// Charge `state.yaml` ; si absent, tente la migration depuis les
-/// états embarqués (idempotent), puis retourne l'état (éventuellement
-/// avec les valeurs par défaut des fichiers non encore créés).
+/// Loads `state.yaml`; if missing, attempts the migration from embedded
+/// states (idempotent), then returns the state (possibly with default values
+/// for files not created yet).
 pub fn load_state(dir: &Path) -> Result<BlackboardState> {
     let path = state_path(dir);
     if path.exists() {
@@ -290,14 +290,12 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
             .with_context(|| format!("Malformed `{}`", path.display()))?;
         migrate_legacy_header(dir, &mut state)?;
         migrate_legacy_plan(dir, &mut state)?;
-        // C91 : migration one-shot specs.md -> specs.md.pre-refonte + specs.yaml,
-        // AVANT migrate_legacy_header pour que l'état embarqué de specs.md soit
-        // transféré dans state.yaml.
+        // One-shot migration specs.md -> specs.md.pre-migration + specs.yaml.
         crate::harness::specs::migrate_legacy_specs_md(dir)?;
         Ok(state)
     } else {
         let mut state = BlackboardState::default();
-        // C91 : idem — migration specs.md d'abord (état embarqué -> state.yaml).
+        // Legacy specs.md first: its embedded state moves to state.yaml.
         let legacy_specs = dir.join("specs.md");
         if legacy_specs.exists()
             && let Ok(text) = read_to_string(&legacy_specs)
@@ -315,7 +313,7 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
     }
 }
 
-/// Écrit `state.yaml` (harnais seul).
+/// Writes `state.yaml` (harness only).
 pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let text = serde_yaml_ng::to_string(state).context("Unable to serialize `state.yaml`")?;
@@ -324,39 +322,38 @@ pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     Ok(())
 }
 
-/// Mémorise la dernière phase explicitement activée (`"specs"`, `"audit"`,
-/// `"plan"`, `"exec"`, `"review"`) dans `state.yaml`.
+/// Stores the last explicitly activated phase (`"specs"`, `"audit"`,
+/// `"plan"`, `"exec"`, `"review"`) in `state.yaml`.
 pub fn set_active_phase(dir: &Path, phase: &str) -> Result<()> {
     let mut state = load_state(dir)?;
     state.active_phase = Some(phase.to_string());
     save_state(dir, &state)
 }
 
-/// Dernière phase explicitement activée, ou `None` si jamais renseignée
-/// (migration : comportement historique inchangé).
+/// Last explicitly activated phase, or `None` if never set.
 #[allow(dead_code)]
 pub fn active_phase(dir: &Path) -> Option<String> {
     load_state(dir).ok()?.active_phase
 }
 
-/// Mémorise l'empreinte du dépôt Git (`git rev-parse HEAD` au bootstrap
-/// initial) dans `state.yaml`.
+/// Stores the Git repository fingerprint (`git rev-parse HEAD` at initial
+/// bootstrap) in `state.yaml`.
 pub fn set_repo_fingerprint(dir: &Path, fingerprint: &str) -> Result<()> {
     let mut state = load_state(dir)?;
     state.repo_fingerprint = Some(fingerprint.to_string());
     save_state(dir, &state)
 }
 
-/// Empreinte du dépôt enregistrée dans `state.yaml`, ou `None` (migration).
+/// Repository fingerprint recorded in `state.yaml`, or `None` (legacy session).
 #[allow(dead_code)]
 pub fn repo_fingerprint(dir: &Path) -> Option<String> {
     load_state(dir).ok()?.repo_fingerprint
 }
 
-// --- Migration : état embarqué -> state.yaml ---
+// --- Migration: embedded state -> state.yaml ---
 
-/// Extrait le bloc d'état `---\n...\n---` en tête de `text` s'il est
-/// bien formé ; retourne `(paires, corps)` ou `None` si absent.
+/// Extracts the leading `---\n...\n---` state block of `text` if it is
+/// well-formed; returns `(pairs, body)` or `None` if missing.
 fn split_legacy_header(text: &str) -> Option<(Vec<(String, String)>, String)> {
     let trimmed = text.trim_start_matches('\u{feff}');
     let rest = trimmed.strip_prefix("---")?;
@@ -380,8 +377,8 @@ fn split_legacy_header(text: &str) -> Option<(Vec<(String, String)>, String)> {
     Some((pairs, body))
 }
 
-/// Applique les paires `clé: valeur` d'un état legacy sur la clé
-/// `state.yaml` correspondant au fichier `file`.
+/// Applies the `key: value` pairs of a legacy state to the `state.yaml` key
+/// matching the file `file`.
 fn apply_legacy_pairs(state: &mut BlackboardState, file: &str, pairs: &[(String, String)]) {
     let key = match state_key(file) {
         Some(k) => k,
@@ -439,10 +436,10 @@ fn apply_legacy_pairs(state: &mut BlackboardState, file: &str, pairs: &[(String,
     }
 }
 
-/// Migration au démarrage : pour chaque fichier blackboard existant
-/// contenant encore un état, transférer ce état dans `state`
-/// (si la clé est manquante) puis réécrire le `.md` sans état.
-/// Idempotent. Si `state` a été modifié, `state.yaml` est réécrit.
+/// Startup migration: for each existing blackboard file that still contains
+/// an embedded state, move that state into `state` (if the key is missing)
+/// then rewrite the `.md` without it.
+/// Idempotent. If `state` was modified, `state.yaml` is rewritten.
 pub fn migrate_legacy_header(dir: &Path, state: &mut BlackboardState) -> Result<()> {
     let mut changed = false;
     for file in BLACKBOARD_FILES {
@@ -450,8 +447,8 @@ pub fn migrate_legacy_header(dir: &Path, state: &mut BlackboardState) -> Result<
         if !path.exists() {
             continue;
         }
-        // C91 : specs.md legacy est archivé à part (migrate_legacy_specs_md),
-        // pas traité comme un fichier blackboard actif avec état embarqué.
+        // Legacy specs.md is archived separately (migrate_legacy_specs_md), not
+        // handled as an active blackboard file with an embedded state.
         if file == "specs.md" {
             continue;
         }
@@ -476,14 +473,14 @@ pub fn migrate_legacy_header(dir: &Path, state: &mut BlackboardState) -> Result<
     Ok(())
 }
 
-// --- C90 : migration blackboard existant (plan.md legacy) ---
+// --- Migration of an existing blackboard (legacy plan.md) ---
 
-/// Nom du fichier d'archive d'un ancien `plan.md` (C90).
-pub const LEGACY_PLAN_ARCHIVE: &str = "plan.md.pre-refonte";
+/// Archive file name for a legacy `plan.md`.
+pub const LEGACY_PLAN_ARCHIVE: &str = "plan.md.pre-migration";
 
-/// C90 : si un ancien `plan.md` existe dans le blackboard `dir`, l'archiver
-/// en `plan.md.pre-refonte`, le supprimer du blackboard actif, purger la clé
-/// `plan` de `state.yaml` et poser `backlog: PENDING`. Idempotent.
+/// If a legacy `plan.md` exists in the blackboard `dir`, archives it as
+/// `plan.md.pre-migration`, removing it from the active blackboard, and sets
+/// `backlog: PENDING`. Idempotent.
 pub fn migrate_legacy_plan(dir: &Path, state: &mut BlackboardState) -> Result<()> {
     let plan_path = dir.join("plan.md");
     if !plan_path.exists() {
@@ -497,9 +494,8 @@ pub fn migrate_legacy_plan(dir: &Path, state: &mut BlackboardState) -> Result<()
             archive.display()
         )
     })?;
-    // Purge la clé `plan` (structure sans champ dédié : rien à purger dans
-    // BlackboardState, mais on s'assure qu'aucun résidu n'est conservé) et
-    // pose `backlog: PENDING`.
+    // Set `backlog: PENDING`. The legacy `plan` key needs no purge: it has no
+    // field in BlackboardState, so it is dropped on save.
     state.backlog = Some(SimpleState {
         status: None,
         verdict: Some(Verdict::Pending),
@@ -508,21 +504,21 @@ pub fn migrate_legacy_plan(dir: &Path, state: &mut BlackboardState) -> Result<()
     Ok(())
 }
 
-// --- Accès typé par fichier ---
+// --- Typed access per file ---
 
-/// Lit l'état de `specs` (défaut `DRAFT` + `base_branch` vide si absent).
+/// Reads the state of `specs` (empty fields if missing).
 pub fn spec_state(dir: &Path) -> Result<SpecState> {
     let state = load_state(dir)?;
     Ok(state.specs.unwrap_or_default())
 }
 
-/// Lit l'état de `audit` (défaut PENDING/PENDING si absent).
+/// Reads the state of `audit` (empty fields if missing).
 pub fn audit_state(dir: &Path) -> Result<AuditState> {
     let state = load_state(dir)?;
     Ok(state.audit.unwrap_or_default())
 }
 
-/// Lit l'état `status`/`verdict` d'un fichier simple (backlog, review, …).
+/// Reads the `status`/`verdict` state of a simple file (backlog, review, …).
 pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
     let state = load_state(dir)?;
     let s = match state_key(file) {
@@ -535,7 +531,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
     Ok(s.unwrap_or_default())
 }
 
-/// Valeurs par défaut d'un fichier simple absent de `state.yaml`.
+/// Default values of a simple file missing from `state.yaml`.
 fn default_simple(file: &str) -> SimpleState {
     match file {
         "fix.md" | "architecture.md" => SimpleState {
@@ -550,8 +546,8 @@ fn default_simple(file: &str) -> SimpleState {
     }
 }
 
-/// État d'un fichier blackboard, avec valeurs par défaut si la clé est
-/// manquante (correction C1 : fichiers créés par phase).
+/// State of a blackboard file, with default values if the key is missing
+/// (files are created per phase).
 #[allow(dead_code)]
 pub fn file_state_or_default(dir: &Path, file: &str) -> Result<BlackboardState> {
     let mut state = load_state(dir)?;
@@ -583,10 +579,10 @@ pub fn file_state_or_default(dir: &Path, file: &str) -> Result<BlackboardState> 
     Ok(state)
 }
 
-// --- Lecture legacy : paires clé/valeur d'un fichier depuis state.yaml ---
+// --- Key/value pairs of a file from state.yaml ---
 
-/// Lit les paires `clé: valeur` de l'état d'un fichier blackboard depuis
-/// `state.yaml` (remplace l'ancienne lecture du état embarqué).
+/// Reads the `key: value` pairs of a blackboard file's state from
+/// `state.yaml`.
 pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> {
     let state = load_state(dir)?;
     let mut out = Vec::new();
@@ -634,10 +630,10 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
     Ok(out)
 }
 
-// --- Écriture harnais seul : state.yaml ---
+// --- Harness-only writes: state.yaml ---
 
-/// Met à jour des clés de l'état d'un fichier blackboard dans `state.yaml`
-/// (écriture harnais seul). `file` est le nom du fichier (`specs.md`, …).
+/// Updates state keys of a blackboard file in `state.yaml` (harness-only
+/// write). `file` is the file name (`specs.yaml`, …).
 pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> Result<()> {
     let mut state = load_state(dir)?;
     let key = state_key(file).ok_or_else(|| anyhow::anyhow!("Not a blackboard file: {file}"))?;
@@ -684,13 +680,13 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
     save_state(dir, &state)
 }
 
-// --- Corps Markdown pur ---
+// --- Pure Markdown body ---
 
-/// Enregistre le checksum SHA-256 du fichier `file` dans `state.yaml`.
+/// Records the SHA-256 checksum of the file `file` in `state.yaml`.
 ///
-/// Charge `state.yaml` directement (sans déclencher la migration legacy :
-/// un bloc `---` liminaire conservé par `write_body` ne doit pas être
-/// strippé au passage).
+/// Loads `state.yaml` directly (without triggering the legacy migration: a
+/// leading `---` block kept by `write_body` must not be stripped along the
+/// way).
 pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     let path = dir.join(file);
     let content =
@@ -712,9 +708,9 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
     save_state(dir, &state)
 }
 
-/// **Écriture agent** : remplace le corps Markdown pur du fichier (le
-/// état n'est plus jamais stocké dans le `.md` ; un éventuel bloc
-/// `---` liminaire fourni par un agent est conservé tel quel).
+/// **Agent write**: replaces the pure Markdown body of the file (the state is
+/// never stored in the `.md`; a leading `---` block provided by an agent is
+/// kept as is).
 pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
     let path = dir.join(file);
     write(&path, body.trim_start_matches('\n'))
@@ -723,13 +719,13 @@ pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-/// Crée un fichier Blackboard : corps Markdown pur dans le `.md` + état par
-/// défaut dans `state.yaml` (utilisé par l'initialisation et les tests).
+/// Creates a Blackboard file: pure Markdown body in the `.md` + default state
+/// in `state.yaml` (used by initialization and tests).
 #[allow(dead_code)]
-pub fn write_blackboard_file(dir: &Path, file: &str, état: &str, body: &str) -> Result<()> {
+pub fn write_blackboard_file(dir: &Path, file: &str, header: &str, body: &str) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    // Parse le bloc d'état fourni (format `clé: valeur`) et met à jour state.yaml.
-    let pairs: Vec<(String, String)> = état
+    // Parse the provided state block (`key: value` format) and update state.yaml.
+    let pairs: Vec<(String, String)> = header
         .lines()
         .filter_map(|l| {
             l.split_once(':')
@@ -745,9 +741,9 @@ pub fn write_blackboard_file(dir: &Path, file: &str, état: &str, body: &str) ->
     record_checksum(dir, file)
 }
 
-// --- Déduction de phase ---
+// --- Phase deduction ---
 
-/// Les 5 phases du pipeline + fin de pipeline.
+/// The 5 pipeline phases + end of pipeline.
 #[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -767,11 +763,11 @@ impl Phase {
             Phase::Phase3Plan => "Phase 3 (Plan)",
             Phase::Phase4Exec => "Phase 4 (Exec)",
             Phase::Phase5Review => "Phase 5 (Review)",
-            Phase::EndOfPipeline => "Fin de pipeline",
+            Phase::EndOfPipeline => "End of pipeline",
         }
     }
 
-    /// Pilote actif de la phase (spec section 2).
+    /// Active pilot of the phase.
     pub fn pilot(&self) -> &'static str {
         match self {
             Phase::Phase1Spec => "%specifier%",
@@ -784,39 +780,39 @@ impl Phase {
     }
 }
 
-/// État typé de `specs` (pour la table de vérité).
+/// Typed state of `specs` (for the truth table).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecSnapshot {
     pub status: Status,
     pub base_branch: String,
 }
 
-/// État typé de `audit`.
+/// Typed state of `audit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditSnapshot {
     pub verdict: Verdict,
     pub gate: Gate,
 }
 
-/// État typé de `backlog`.
+/// Typed state of `backlog`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanSnapshot {
     pub status: Status,
 }
 
-/// État typé de `review`.
+/// Typed state of `review`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewSnapshot {
     pub verdict: Verdict,
 }
 
-/// Déduit la phase courante uniquement des états des 4 fichiers
-/// (table de vérité de la spec section 2).
+/// Deduces the current phase solely from the states of the 4 files (truth
+/// table).
 ///
-/// C87 : la transition Phase 3 -> Phase 4 n'est déduite que quand
-/// `backlog: APPROVED` — verrou posé exclusivement par `finish_backlog`,
-/// qui exige déjà `specs: LOCKED` + `gate: APPROVED` (jamais
-/// `audit: APPROVED`) + `architecture: APPROVED` + backlog non vide.
+/// The Phase 3 -> Phase 4 transition is only deduced when
+/// `backlog: APPROVED` — a lock set exclusively by `finish_backlog`, which
+/// already requires `specs: LOCKED` + `gate: APPROVED` (never
+/// `audit: APPROVED`) + `architecture: APPROVED` + non-empty backlog.
 pub fn deduce_phase(
     spec: &SpecSnapshot,
     audit: &AuditSnapshot,
@@ -833,8 +829,8 @@ pub fn deduce_phase(
             Gate::Approved => match plan.status {
                 Status::Draft => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
-                    // C56 : CHANGES_REQUESTED en Phase 5 -> retour Phase 1
-                    // (specs DRAFT), la phase courante reflète ce choix.
+                    // CHANGES_REQUESTED in Phase 5 -> back to Phase 1 (specs
+                    // DRAFT), the current phase reflects that choice.
                     Verdict::Pending => Phase::Phase4Exec,
                     Verdict::ChangesRequested => Phase::Phase1Spec,
                     _ => Phase::Phase5Review,
@@ -846,8 +842,8 @@ pub fn deduce_phase(
     }
 }
 
-/// Déduit la phase courante depuis le dossier Blackboard `dir` (lecture de
-/// `state.yaml`, avec valeurs par défaut pour les fichiers non créés — C1).
+/// Deduces the current phase from the Blackboard directory `dir` (reads
+/// `state.yaml`, with default values for files not created yet).
 pub fn current_phase(dir: &Path) -> Result<Phase> {
     let state = load_state(dir)?;
     let spec = state.specs.clone().unwrap_or_default();
@@ -875,26 +871,26 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
         verdict: review.verdict.unwrap_or(Verdict::Pending),
     };
     let deduced = deduce_phase(&spec, &audit, &plan, &review);
-    // Surcharge unidirectionnelle : une phase explicitement activée en
-    // review fait avancer la déduction Phase 4 -> Phase 5 (ex. `:next` /
-    // `:review` après épuisement du backlog, review encore PENDING).
-    // Aucun retour arrière n'est jamais forcé.
+    // One-way override: a phase explicitly activated as review moves the
+    // deduction forward from Phase 4 to Phase 5 (e.g. `:next` / `:review` once
+    // the backlog is exhausted, review still PENDING).
+    // Going backwards is never forced.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() == Some("review") {
         return Ok(Phase::Phase5Review);
     }
-    // Phase 3 -> Phase 4 manuelle : `finish_backlog` pose `backlog: APPROVED`
-    // (déduction Phase 4), mais la Phase 4 n'est réelle que quand elle a été
-    // explicitement lancée (`:next` / `:exec` pose `active_phase: "exec"`).
-    // Sinon on reste en Phase 3 (Plan) — la main n'est pas passée à Lead
-    // automatiquement.
+    // Manual Phase 3 -> Phase 4: `finish_backlog` sets `backlog: APPROVED`
+    // (Phase 4 deduced), but Phase 4 is only real once it has been explicitly
+    // started (`:next` / `:exec` sets `active_phase: "exec"`).
+    // Otherwise stay in Phase 3 (Plan) — control is not handed to Lead
+    // automatically.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() != Some("exec") {
         return Ok(Phase::Phase3Plan);
     }
     Ok(deduced)
 }
 
-/// Phase associée à un pilote de session (`%specifier%` -> Phase 1, …) ;
-/// `None` pour `%dev%` (pas de phase propre).
+/// Phase associated with a session pilot (`%specifier%` -> Phase 1, …);
+/// `None` for `%dev%` (no phase of its own).
 pub fn pilot_phase(pilot: &str) -> Option<Phase> {
     match pilot {
         "%specifier%" => Some(Phase::Phase1Spec),
@@ -906,12 +902,12 @@ pub fn pilot_phase(pilot: &str) -> Option<Phase> {
     }
 }
 
-/// Phase courante réelle : si le pilote actif correspond à une phase
-/// antérieure à la phase déduite de `state.yaml`, c'est celle du pilote.
+/// Actual current phase: if the active pilot belongs to a phase earlier than
+/// the one deduced from `state.yaml`, the pilot's phase wins.
 pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Phase> {
     let phase = current_phase(dir)?;
-    // Fin de pipeline (Q6) : aucun pilote de phase antérieure ne rétrograde
-    // la phase — `EndOfPipeline` reste la phase courante (menu de clôture).
+    // End of pipeline: no pilot of an earlier phase downgrades the phase —
+    // `EndOfPipeline` remains the current phase (close menu).
     if phase == Phase::EndOfPipeline {
         return Ok(phase);
     }
@@ -923,11 +919,10 @@ pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<P
     Ok(phase)
 }
 
-/// Vérifie l'intégrité des fichiers blackboard contre les checksums
-/// enregistrés dans `state.yaml`. Retourne la liste des fichiers modifiés
-/// hors harnais ; pour chacun, réinitialise les verrous (status/verdict
-/// retombe à DRAFT/PENDING) via `update_state_typed` et recalcule le
-/// checksum.
+/// Verifies the integrity of the blackboard files against the checksums
+/// recorded in `state.yaml`. Returns the list of files modified outside the
+/// harness; for each one, resets the locks (status/verdict falls back to
+/// DRAFT/PENDING) via `update_state_typed` and recomputes the checksum.
 pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
     let state = load_state(dir)?;
     let Some(checksums) = state.checksums.clone() else {
@@ -946,7 +941,7 @@ pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
         }
     }
     for file in &tampered {
-        // Reset des verrous du fichier modifié.
+        // Reset the locks of the modified file.
         if let Some(key) = state_key(file) {
             match key {
                 "specs" => {
@@ -968,13 +963,13 @@ pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
                 }
             }
         }
-        // Recalcule le checksum sur le contenu actuel.
+        // Recompute the checksum on the current content.
         let _ = record_checksum(dir, file);
     }
     Ok(tampered)
 }
 
-/// Phase courante du projet courant (dossier harness du cwd).
+/// Current phase of the current project (harness directory of the cwd).
 #[allow(dead_code)]
 pub fn current_project_phase() -> Result<Phase> {
     let dir = crate::harness::project_harness_dir()?;
@@ -1006,7 +1001,7 @@ mod tests {
         d
     }
 
-    // --- state.yaml : sérialisation ---
+    // --- state.yaml: serialization ---
 
     #[test]
     fn state_yaml_roundtrip() {
@@ -1028,16 +1023,16 @@ mod tests {
         let loaded = load_state(&dir).unwrap();
         assert_eq!(loaded, state);
         let text = read_to_string(state_path(&dir)).unwrap();
-        assert!(text.contains("specs:"), "clé specs présente: {text}");
-        assert!(text.contains("status: LOCKED"), "status sérialisé: {text}");
+        assert!(text.contains("specs:"), "specs key present: {text}");
+        assert!(text.contains("status: LOCKED"), "status serialized: {text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn active_phase_review_overrides_phase4_when_backlog_done() {
         let dir = tmp_dir("activephase");
-        // Backlog APPROVED, toutes tâches done, review PENDING, specs LOCKED,
-        // gate APPROVED : déduction seule -> Phase4Exec.
+        // Backlog APPROVED, all tasks done, review PENDING, specs LOCKED,
+        // gate APPROVED: deduction alone -> Phase4Exec.
         let mut state = BlackboardState::default();
         state.specs = Some(SpecState {
             status: Some(Status::Locked),
@@ -1056,19 +1051,19 @@ mod tests {
             verdict: Some(Verdict::Pending),
         });
         save_state(&dir, &state).unwrap();
-        // Sans active_phase=exec : la Phase 4 n'est pas lancée -> on reste en
-        // Phase 3 (transition manuelle, pas de passage auto à Phase 4).
+        // Without active_phase=exec: Phase 4 is not started -> stay in Phase 3
+        // (manual transition, no automatic move to Phase 4).
         assert_eq!(
             current_phase(&dir).unwrap(),
             Phase::Phase3Plan,
-            "sans active_phase=exec: Phase3Plan"
+            "without active_phase=exec: Phase3Plan"
         );
-        // active_phase="exec" -> Phase4Exec (Phase 4 explicitement lancée).
+        // active_phase="exec" -> Phase4Exec (Phase 4 explicitly started).
         set_active_phase(&dir, "exec").unwrap();
         assert_eq!(
             current_phase(&dir).unwrap(),
             Phase::Phase4Exec,
-            "avec active_phase=exec: Phase4Exec"
+            "with active_phase=exec: Phase4Exec"
         );
         // active_phase="review" -> Phase5Review.
         set_active_phase(&dir, "review").unwrap();
@@ -1076,7 +1071,7 @@ mod tests {
         assert_eq!(
             current_phase(&dir).unwrap(),
             Phase::Phase5Review,
-            "avec active_phase=review: Phase5Review"
+            "with active_phase=review: Phase5Review"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1089,7 +1084,7 @@ mod tests {
         let text = read_to_string(dir.join("review.md")).unwrap();
         assert_eq!(
             text, "# review body",
-            "le .md reste du Markdown pur: {text}"
+            "the .md stays pure Markdown: {text}"
         );
         let pairs = read_state_file(&dir, "review.md").unwrap();
         assert_eq!(pairs, vec![("verdict".to_string(), "APPROVED".to_string())]);
@@ -1104,22 +1099,22 @@ mod tests {
         assert_eq!(
             repo_fingerprint(&dir),
             None,
-            "absent par défaut (migration)"
+            "missing by default (migration)"
         );
         set_repo_fingerprint(&dir, "abc123").unwrap();
         assert_eq!(repo_fingerprint(&dir).as_deref(), Some("abc123"));
-        // Sérialisé dans state.yaml et absent quand None.
+        // Serialized in state.yaml and missing when None.
         let text = read_to_string(state_path(&dir)).unwrap();
         assert!(
             text.contains("repo_fingerprint: abc123"),
-            "clé sérialisée: {text}"
+            "key serialized: {text}"
         );
         let state = BlackboardState::default();
         save_state(&dir, &state).unwrap();
         let text = read_to_string(state_path(&dir)).unwrap();
         assert!(
             !text.contains("repo_fingerprint"),
-            "skippé quand None: {text}"
+            "skipped when None: {text}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1128,27 +1123,27 @@ mod tests {
     fn repo_changed_comparison_logic() {
         assert!(
             repo_changed(None, "abc"),
-            "session legacy sans empreinte = non vérifiable = orpheline"
+            "legacy session without fingerprint = unverifiable = orphaned"
         );
         assert!(
             !repo_changed(Some("abc"), "abc"),
-            "identique = reprise normale"
+            "identical = normal resume"
         );
         assert!(
             repo_changed(Some("abc"), "def"),
-            "différent = session orpheline"
+            "different = orphaned session"
         );
-        assert!(repo_changed(Some(""), "abc"), "vide != courant");
+        assert!(repo_changed(Some(""), "abc"), "empty != current");
     }
 
-    // --- Migration legacy ---
+    // --- Legacy migration ---
 
     #[test]
-    fn migration_moves_legacy_état_to_state_yaml() {
+    fn migration_moves_legacy_header_to_state_yaml() {
         let dir = tmp_dir("mig");
         write(
             dir.join("specs.md"),
-            "---\nstatus: LOCKED\nbase_branch: main\n---\n\n# Spec\n\ncorps\n",
+            "---\nstatus: LOCKED\nbase_branch: main\n---\n\n# Spec\n\nbody\n",
         )
         .unwrap();
         write(
@@ -1156,7 +1151,7 @@ mod tests {
             "---\nverdict: GO\ngate: APPROVED\n---\n# Audit\n",
         )
         .unwrap();
-        // Déclenche la migration via load_state (state.yaml absent).
+        // Trigger the migration via load_state (state.yaml missing).
         let state = load_state(&dir).unwrap();
         assert_eq!(state.specs.as_ref().unwrap().status, Some(Status::Locked));
         assert_eq!(
@@ -1164,22 +1159,22 @@ mod tests {
             Some("main")
         );
         assert_eq!(state.audit.as_ref().unwrap().verdict, Some(Verdict::Go));
-        // C91 : specs.md legacy archivé en .pre-refonte, specs.yaml créé.
-        assert!(!dir.join("specs.md").exists(), "specs.md archivé (C91)");
+        // Legacy specs.md archived as .pre-migration, specs.yaml created.
+        assert!(!dir.join("specs.md").exists(), "specs.md archived");
         assert!(
             dir.join(crate::harness::specs::LEGACY_SPECS_MD_ARCHIVE)
                 .exists()
         );
         assert!(dir.join("specs.yaml").exists());
-        // audit.md réécrit sans état.
+        // audit.md rewritten without the state.
         let audit = read_to_string(dir.join("audit.md")).unwrap();
-        assert!(!audit.contains("---"), "état retiré de audit.md: {audit}");
+        assert!(!audit.contains("---"), "state removed from audit.md: {audit}");
         assert!(audit.contains("# Audit"));
         assert!(
             state_path(&dir).exists(),
-            "state.yaml créé par la migration"
+            "state.yaml created by the migration"
         );
-        // Idempotent : second appel ne change rien.
+        // Idempotent: a second call changes nothing.
         let state2 = load_state(&dir).unwrap();
         assert_eq!(state, state2);
         let _ = std::fs::remove_dir_all(&dir);
@@ -1188,14 +1183,14 @@ mod tests {
     #[test]
     fn migration_does_not_overwrite_existing_state_keys() {
         let dir = tmp_dir("mig2");
-        // state.yaml existe déjà avec specs LOCKED.
+        // state.yaml already exists with specs LOCKED.
         let mut state = BlackboardState::default();
         state.specs = Some(SpecState {
             status: Some(Status::Locked),
             base_branch: Some("dev".into()),
         });
         save_state(&dir, &state).unwrap();
-        // specs.md legacy dit DRAFT : la clé existante (LOCKED) prime.
+        // Legacy specs.md says DRAFT: the existing key (LOCKED) wins.
         write(
             dir.join("specs.md"),
             "---\nstatus: DRAFT\nbase_branch: main\n---\n# Spec\n",
@@ -1207,18 +1202,18 @@ mod tests {
             loaded.specs.as_ref().unwrap().base_branch.as_deref(),
             Some("dev")
         );
-        // C91 : specs.md archivé (specs.yaml absent -> migration one-shot).
+        // specs.md archived (specs.yaml missing -> one-shot migration).
         assert!(!dir.join("specs.md").exists());
         assert!(dir.join("specs.yaml").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // --- C90 : migration plan.md legacy ---
+    // --- Legacy plan.md migration ---
 
     #[test]
-    fn c90_migrates_legacy_plan_md() {
-        let dir = tmp_dir("c90plan");
-        // Blackboard legacy : plan.md APPROVED + tâches + backlog existant.
+    fn migrates_legacy_plan_md() {
+        let dir = tmp_dir("plan");
+        // Legacy blackboard: plan.md APPROVED + tasks + existing backlog.
         write(
             dir.join("plan.md"),
             "---\nstatus: APPROVED\n---\n\n# Plan\n\n- [ ] T-1\n- [ ] T-2\n",
@@ -1235,22 +1230,22 @@ mod tests {
             gate: Some(Gate::Approved),
         });
         save_state(&dir, &state).unwrap();
-        // Déclenche la migration via load_state.
+        // Trigger the migration via load_state.
         let loaded = load_state(&dir).unwrap();
-        // plan.md archivé et supprimé du blackboard actif.
+        // plan.md archived and removed from the active blackboard.
         assert!(
             !dir.join("plan.md").exists(),
-            "plan.md supprimé du blackboard actif"
+            "plan.md removed from the active blackboard"
         );
         let archive = read_to_string(dir.join(LEGACY_PLAN_ARCHIVE)).unwrap();
-        assert!(archive.contains("# Plan"), "contenu archivé: {archive}");
-        // backlog posé à PENDING.
+        assert!(archive.contains("# Plan"), "archived content: {archive}");
+        // backlog set to PENDING.
         assert_eq!(
             loaded.backlog.as_ref().unwrap().verdict,
             Some(Verdict::Pending),
-            "backlog: PENDING posé"
+            "backlog: PENDING set"
         );
-        // Phase déduite correcte : specs LOCKED + gate APPROVED + backlog PENDING -> Phase 3.
+        // Correct deduced phase: specs LOCKED + gate APPROVED + backlog PENDING -> Phase 3.
         assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
         // Idempotent.
         let loaded2 = load_state(&dir).unwrap();
@@ -1258,7 +1253,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // --- write_body : Markdown pur ---
+    // --- write_body: pure Markdown ---
 
     #[test]
     fn write_body_writes_pure_markdown() {
@@ -1270,13 +1265,13 @@ mod tests {
             "# old body",
         )
         .unwrap();
-        write_body(&dir, "audit.md", "# Nouveau corps\n\ntexte agent\n").unwrap();
+        write_body(&dir, "audit.md", "# New body\n\nagent text\n").unwrap();
         let content = read_to_string(dir.join("audit.md")).unwrap();
         assert_eq!(
-            content, "# Nouveau corps\n\ntexte agent\n",
-            "Markdown pur: {content}"
+            content, "# New body\n\nagent text\n",
+            "Pure Markdown: {content}"
         );
-        // L'état est intact dans state.yaml.
+        // The state is intact in state.yaml.
         let pairs = read_state_file(&dir, "audit.md").unwrap();
         assert!(pairs.contains(&("verdict".to_string(), "PENDING".to_string())));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1284,47 +1279,47 @@ mod tests {
 
     #[test]
     fn write_body_keeps_leading_delimiter_block_as_is() {
-        // Depuis C36, les locks vivent dans state.yaml : un bloc `---`
-        // liminaire fourni par un agent est conservé tel quel par write_body.
-        // NB : toute lecture ultérieure via load_state déclenche la migration
-        // legacy qui strippe le bloc du .md, donc on vérifie le contenu brut
-        // du fichier juste après l'écriture.
+        // Locks live in state.yaml: a leading `---` block provided by an agent
+        // is kept as is by write_body.
+        // NB: any later read via load_state triggers the legacy migration, which
+        // strips the block from the .md, so check the raw file content right
+        // after the write.
         let dir = tmp_dir("dupfm");
-        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# ancien corps").unwrap();
+        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# old body").unwrap();
         write_body(
             &dir,
             "architecture.md",
-            "---\nstatus: APPROVED\n---\n# corps agent\n",
+            "---\nstatus: APPROVED\n---\n# agent body\n",
         )
         .unwrap();
         let content = read_to_string(dir.join("architecture.md")).unwrap();
         assert_eq!(
-            content, "---\nstatus: APPROVED\n---\n# corps agent\n",
-            "bloc `---` conservé: {content}"
+            content, "---\nstatus: APPROVED\n---\n# agent body\n",
+            "`---` block kept: {content}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn write_body_accepts_unclosed_leading_delimiter() {
-        // Plus de rejet : un `---` liminaire non fermé est écrit tel quel.
+        // An unclosed leading `---` is not rejected: it is written as is.
         let dir = tmp_dir("badfm");
-        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# ancien corps").unwrap();
+        write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# old body").unwrap();
         write_body(
             &dir,
             "architecture.md",
-            "---\nstatus: APPROVED\n# corps sans fermeture",
+            "---\nstatus: APPROVED\n# body without closing",
         )
         .unwrap();
         let content = read_to_string(dir.join("architecture.md")).unwrap();
         assert_eq!(
-            content, "---\nstatus: APPROVED\n# corps sans fermeture",
-            "écrit tel quel: {content}"
+            content, "---\nstatus: APPROVED\n# body without closing",
+            "written as is: {content}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // --- Table de vérité des phases ---
+    // --- Phase truth table ---
 
     fn spec(status: Status) -> SpecSnapshot {
         SpecSnapshot {
@@ -1387,7 +1382,7 @@ mod tests {
                 &plan(Status::Approved),
                 &review(Verdict::ChangesRequested)
             ),
-            // C56 : CHANGES_REQUESTED -> retour Phase 1 (specifier).
+            // CHANGES_REQUESTED -> back to Phase 1 (specifier).
             Phase::Phase1Spec
         );
         assert_eq!(
@@ -1454,7 +1449,7 @@ mod tests {
         assert!(Gate::parse("MAYBE").is_err());
     }
 
-    // --- Point 5 : phase courante réelle (pilote) ---
+    // --- Actual current phase (pilot) ---
 
     #[test]
     fn pilot_phase_maps_each_pilot() {
@@ -1469,7 +1464,7 @@ mod tests {
     #[test]
     fn current_phase_with_pilot_prefers_earlier_pilot_phase() {
         let dir = tmp_dir("pilot");
-        // state.yaml : specs LOCKED + audit GO/APPROVED -> phase déduite P3.
+        // state.yaml: specs LOCKED + audit GO/APPROVED -> deduced Phase 3.
         let mut state = BlackboardState::default();
         state.specs = Some(SpecState {
             status: Some(Status::Locked),
@@ -1481,17 +1476,17 @@ mod tests {
         });
         save_state(&dir, &state).unwrap();
         assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
-        // Pilote %specifier% (P1) < P3 -> phase réelle = P1.
+        // Pilot %specifier% (Phase 1) < Phase 3 -> actual phase = Phase 1.
         assert_eq!(
             current_phase_with_pilot(&dir, Some("%specifier%")).unwrap(),
             Phase::Phase1Spec
         );
-        // Pilote %planner% (P3) == P3 -> inchangé.
+        // Pilot %planner% (Phase 3) == Phase 3 -> unchanged.
         assert_eq!(
             current_phase_with_pilot(&dir, Some("%planner%")).unwrap(),
             Phase::Phase3Plan
         );
-        // Sans pilote -> phase déduite.
+        // No pilot -> deduced phase.
         assert_eq!(
             current_phase_with_pilot(&dir, None).unwrap(),
             Phase::Phase3Plan
@@ -1499,7 +1494,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // --- Point 3 : checksums blackboard ---
+    // --- Blackboard checksums ---
 
     #[test]
     fn write_body_records_checksum_and_verify_detects_tampering() {
@@ -1511,19 +1506,19 @@ mod tests {
             "objectives: []\n",
         )
         .unwrap();
-        // Checksum enregistré.
+        // Checksum recorded.
         let state = load_state(&dir).unwrap();
         assert!(state.checksums.as_ref().unwrap().contains_key("specs.yaml"));
-        // Aucun tampering -> liste vide.
+        // No tampering -> empty list.
         assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
-        // Modification hors harnais.
-        std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modifié\n").unwrap();
+        // Modification outside the harness.
+        std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
         let tampered = verify_blackboard_integrity(&dir).unwrap();
         assert_eq!(tampered, vec!["specs.yaml".to_string()]);
-        // Verrou réinitialisé.
+        // Lock reset.
         let s = spec_state(&dir).unwrap();
         assert_eq!(s.status, Some(Status::Draft));
-        // Checksum recalculé -> plus de tampering.
+        // Checksum recomputed -> no more tampering.
         assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1540,14 +1535,14 @@ mod tests {
         .unwrap();
         let sums = current_pilot_checksums(&dir, "specs");
         assert!(sums.contains_key("specs.yaml"));
-        // Fichier inchangé -> mêmes checksums.
+        // Unchanged file -> same checksums.
         let sums2 = current_pilot_checksums(&dir, "specs");
         assert_eq!(sums, sums2);
-        // Fichier modifié -> checksum différent.
-        std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modifié\n").unwrap();
+        // Modified file -> different checksum.
+        std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
         let sums3 = current_pilot_checksums(&dir, "specs");
         assert_ne!(sums, sums3);
-        // last_pilot_checksums sérialisé dans state.yaml.
+        // last_pilot_checksums serialized in state.yaml.
         let mut state = load_state(&dir).unwrap();
         state.last_pilot_checksums = Some(sums3.clone());
         save_state(&dir, &state).unwrap();

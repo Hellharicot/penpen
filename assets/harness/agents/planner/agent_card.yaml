@@ -1,4 +1,4 @@
 name: planner
-description: Architecte de fait de la Phase 3 — produit architecture.md lui-même, puis délègue le découpage en tâches au backlogger.
+description: De facto architect of Phase 3 — produces architecture.md itself, then delegates the task breakdown to the backlogger.
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

@@ -159,28 +159,28 @@ PenPen supports custom dark and light themes, which highlight response text and 
 
 ![penpen-themes](https://github.com/hellharicot/penpen/assets/4012553/29fa8b79-031e-405d-9caa-70d24fa0acf8)
 
-## Surcharger la configuration d'un agent du harnais
+## Override a Harness Agent's Configuration
 
-Chaque agent du harnais (ex: `%specifier%`) peut être personnalisé sans modifier les fichiers embarqués : il suffit de créer un dossier dédié dans votre configuration utilisateur :
+Each harness agent (e.g. `%specifier%`) can be customized without modifying the embedded files: create a dedicated folder in your user configuration:
 
 ```
 ~/.config/penpen/agents/%<role>%/config.yaml
 ```
 
-Par exemple, pour que `%specifier%` utilise Mistral Small au lieu du modèle par défaut (`dev_model`) :
+For example, to make `%specifier%` use Mistral Small instead of the default model (`dev_model`):
 
 ```yaml
 # ~/.config/penpen/agents/%specifier%/config.yaml
 model: mistral_think:mistral-small-latest
 ```
 
-Les champs supportés dans ce `config.yaml` sont : `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` et `variables`.
+The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` and `variables`.
 
-Dans les prompts REPL personnalisés (`left_prompt` / `right_prompt`), deux placeholders sont disponibles : `{reasoning}` = niveau de reasoning configuré du modèle (ex. `high`, via `reasoning_effort` dans `models.yaml` ; vide si aucun) et `{thinking}` = dernier bloc `<think>...</think>` du dernier message assistant (vide si aucun).
+In custom REPL prompts (`left_prompt` / `right_prompt`), two placeholders are available: `{reasoning}` = the model's configured reasoning level (e.g. `high`, through `reasoning_effort` in `models.yaml`; empty if none) and `{thinking}` = the last `<think>...</think>` block of the last assistant message (empty if none).
 
-Dans le même dossier `~/.config/penpen/agents/%<role>%/`, vous pouvez également surcharger la carte de l'agent (`agent.yaml`) ainsi que son fichier de messages (`messages.md`).
+In the same `~/.config/penpen/agents/%<role>%/` folder, you can also override the agent card (`agent.yaml`) and its messages file (`messages.md`).
 
-Enfin, les variables d'environnement du type `%ROLE%_MODEL` (ex: `SPECIFIER_MODEL=mistral_think:mistral-small-latest`) fonctionnent également pour surcharger le modèle d'un rôle.
+Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL=mistral_think:mistral-small-latest`) also work to override a role's model.
 
 ## Documentation
 

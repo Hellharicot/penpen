@@ -126,9 +126,9 @@ impl Conversation {
             return Ok(());
         }
         if self.working_mode.is_dev() && !mode.is_dev() {
-            // Changer le mode AVANT de quitter la session : `exit_session` se base
-            // sur `working_mode.is_repl()` pour décider s'il faut proposer la
-            // sauvegarde ; en DEV→CHAT il faut donc que le mode soit déjà Repl.
+            // Change the mode BEFORE leaving the session: `exit_session` relies on
+            // `working_mode.is_repl()` to decide whether to offer to save, so in
+            // DEV→CHAT the mode must already be Repl.
             self.working_mode = mode;
             self.exit_session()?;
         }
@@ -140,8 +140,8 @@ impl Conversation {
             if !model_id.is_empty() && self.model.id() != model_id {
                 self.set_model(&model_id)?;
             } else {
-                // Le model est déjà résolu : on invalide juste le cache pour que
-                // la prochaine résolution reflète le nouveau mode (étape 14).
+                // The model is already resolved: only invalidate the cache so that
+                // the next resolution reflects the new mode.
                 *self.base_model_cache.write().unwrap() = None;
             }
         }

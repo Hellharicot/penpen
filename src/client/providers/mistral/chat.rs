@@ -589,10 +589,10 @@ mod tests {
 
     #[test]
     fn assistant_toolcalls_without_text_is_valid() {
-        // Bug C8 : un message assistant ToolCalls avec tool_results non vide et
-        // texte vide doit produire `tool_calls: [...]` non vide et AUCUN content,
-        // sinon l'API Mistral rejette le message ("must have either content or
-        // tool_calls, but not none").
+        // An assistant ToolCalls message with non-empty tool_results and empty
+        // text must produce a non-empty `tool_calls: [...]` and NO content,
+        // otherwise the Mistral API rejects the message ("must have either
+        // content or tool_calls, but not none").
         let call = ToolCall {
             id: Some("call00001".into()),
             name: "read_spec".into(),
@@ -614,10 +614,10 @@ mod tests {
         assert_eq!(assistant["role"], "assistant");
         assert!(
             assistant.get("content").is_none(),
-            "pas de content quand le texte est vide"
+            "no content when the text is empty"
         );
         let calls = assistant["tool_calls"].as_array().unwrap();
-        assert_eq!(calls.len(), 1, "tool_calls ne doit jamais être vide ici");
+        assert_eq!(calls.len(), 1, "tool_calls must never be empty here");
         assert_eq!(calls[0]["function"]["name"], "read_spec");
     }
 
@@ -658,16 +658,16 @@ mod tests {
 
     #[test]
     fn test_extract_chat_completion_with_reasoning_content() {
-        // Non-streaming : le reasoning renvoyé dans message["reasoning_content"]
-        // (ou message["reasoning"]) doit être rendu en <think> AVANT le content.
+        // Non-streaming: the reasoning returned in message["reasoning_content"]
+        // (or message["reasoning"]) must be rendered as <think> BEFORE the content.
         let data = json!({
             "id": "chatcmpl_2",
             "choices": [{
                 "index": 0,
                 "message": {
                     "role": "assistant",
-                    "reasoning_content": "je réfléchis étape par étape",
-                    "content": "Réponse."
+                    "reasoning_content": "I think step by step",
+                    "content": "Answer."
                 }
             }],
             "usage": {"prompt_tokens": 10, "completion_tokens": 5}
@@ -675,24 +675,24 @@ mod tests {
         let output = MistralFormat.parse_reply(&data).unwrap();
         assert_eq!(
             output.text,
-            "<think>\nje réfléchis étape par étape\n</think>\n\nRéponse."
+            "<think>\nI think step by step\n</think>\n\nAnswer."
         );
         assert!(output.tool_calls.is_empty());
 
-        // Variante avec le champ "reasoning".
+        // Variant with the "reasoning" field.
         let data = json!({
             "choices": [{
                 "message": {
                     "role": "assistant",
-                    "reasoning": "autre think",
+                    "reasoning": "other think",
                     "content": "OK."
                 }
             }]
         });
         let output = MistralFormat.parse_reply(&data).unwrap();
-        assert_eq!(output.text, "<think>\nautre think\n</think>\n\nOK.");
+        assert_eq!(output.text, "<think>\nother think\n</think>\n\nOK.");
 
-        // Sans reasoning : inchangé.
+        // Without reasoning: unchanged.
         let data = json!({
             "choices": [{
                 "message": {"role": "assistant", "content": "Hello."}

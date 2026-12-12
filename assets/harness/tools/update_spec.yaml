@@ -1,27 +1,27 @@
 name: update_spec
-description: Met à jour un objectif existant de specs.yaml (C91). Seuls les champs fournis sont remplacés. Erreur si l'ID est inconnu.
+description: Updates an existing objective in specs.yaml. Only the provided fields are replaced. Fails if the ID is unknown.
 parameters:
   type: object
   properties:
     id:
       type: string
-      description: Identifiant de l'objectif à modifier (format OBJ-<n>).
+      description: Identifier of the objective to modify (format OBJ-<n>).
     title:
       type: string
-      description: Nouvel intitulé (optionnel).
+      description: New title (optional).
     given:
       type: string
-      description: Nouveau contexte / précondition (optionnel).
+      description: New context / precondition (optional).
     when:
       type: string
-      description: Nouveau déclencheur / action (optionnel).
+      description: New trigger / action (optional).
     then:
       type: string
-      description: Nouveau résultat attendu (optionnel).
+      description: New expected result (optional).
     covers:
       type: array
       items:
         type: string
-      description: Nouvelle liste d'IDs OBJ-x couverts (optionnel).
+      description: New list of covered OBJ-x IDs (optional).
   required:
     - id

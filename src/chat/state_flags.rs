@@ -48,7 +48,7 @@ pub enum AssertState {
     True(StateFlags),
     False(StateFlags),
     TrueFalse(StateFlags, StateFlags),
-    // Variante volontaire de l'API de filtrage des commandes REPL (réservée aux étapes ultérieures).
+    // Deliberate variant of the REPL command filtering API, not used yet.
     #[allow(dead_code)]
     Equal(StateFlags),
 }
@@ -58,7 +58,7 @@ impl AssertState {
         AssertState::False(StateFlags::empty())
     }
 
-    // Constructeur volontaire de la variante `Equal` (API de filtrage des commandes REPL).
+    // Deliberate constructor of the `Equal` variant (REPL command filtering API).
     #[allow(dead_code)]
     pub fn bare() -> Self {
         AssertState::Equal(StateFlags::empty())

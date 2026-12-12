@@ -1,10 +1,10 @@
 name: ask_fixer
-description: Délègue le diagnostic/correctif d'une tâche T-x bloquée en Phase 4 à l'agent %fixer% (session temporaire) et retourne son correctif (fix.md). Le contexte de la tâche est construit automatiquement par le harnais depuis backlog.yaml — ne fournis que le task_id.
+description: Delegates the diagnosis/fix of a T-x task blocked in Phase 4 to the %fixer% agent (temporary session) and returns its fix (fix.md). The task context is built automatically by the harness from backlog.yaml — provide only the task_id.
 parameters:
   type: object
   properties:
     task_id:
       type: string
-      description: Identifiant de la tâche concernée (ex. T-1) dans backlog.yaml. Doit exister, être pending/blocked, avec toutes ses dépendances done.
+      description: Identifier of the task concerned (e.g. T-1) in backlog.yaml. Must exist and be pending/blocked, with all its dependencies done.
   required:
     - task_id

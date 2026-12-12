@@ -1,7 +1,7 @@
 use inquire::{Confirm, InquireError, Select};
 
-/// Mappe un raccourci numérique ('1'..='9') vers un index de liste (0-based).
-/// Retourne `None` si le caractère n'est pas un raccourci valide pour `len` options.
+/// Maps a numeric shortcut ('1'..='9') to a list index (0-based).
+/// Returns `None` if the character is not a valid shortcut for `len` options.
 pub fn shortcut_to_index(c: char, len: usize) -> Option<usize> {
     let digit = c.to_digit(10)?;
     if digit >= 1 && (digit as usize) <= len {
@@ -11,22 +11,22 @@ pub fn shortcut_to_index(c: char, len: usize) -> Option<usize> {
     }
 }
 
-/// Affiche un menu de sélection navigable au clavier via `inquire::Select`.
+/// Shows a selection menu navigable with the keyboard through `inquire::Select`.
 ///
-/// Raccourcis supportés :
-/// - ↑/↓ (et j/k via le mode vim d'inquire) pour naviguer
-/// - Entrée pour valider
-/// - Échap (Esc) pour annuler -> retourne `None`
-/// - chiffres 1-9 : raccourci direct vers l'option correspondante, résolu
-///   via [`shortcut_to_index`] et affiché dans le titre (étape 41).
+/// Supported shortcuts:
+/// - ↑/↓ (and j/k via inquire's vim mode) to navigate
+/// - Enter to confirm
+/// - Esc to cancel -> returns `None`
+/// - digits 1-9: direct shortcut to the matching option, resolved by
+///   [`shortcut_to_index`] and shown in the title.
 ///
-/// Retourne l'index (0-based) de l'option choisie, ou `None` si annulé.
+/// Returns the (0-based) index of the chosen option, or `None` if cancelled.
 pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
     if options.is_empty() {
         return None;
     }
-    // Câblage étape 41 : les raccourcis numériques 1-9 sont exposés dans le
-    // titre pour que l'utilisateur puisse choisir directement au clavier.
+    // The numeric shortcuts 1-9 are shown in the title so that the user can
+    // choose directly from the keyboard.
     let hinted: Vec<String> = options
         .iter()
         .enumerate()
@@ -39,7 +39,7 @@ pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
         })
         .collect();
     let title = format!(
-        "{title} (raccourcis 1-{}, ↑/↓ + Entrée)",
+        "{title} (shortcuts 1-{}, ↑/↓ + Enter)",
         options.len().min(9)
     );
     match Select::new(&title, hinted.clone())
@@ -55,30 +55,30 @@ pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
     }
 }
 
-/// Résout un raccourci numérique saisi par l'utilisateur (étape 41) :
-/// délègue à [`shortcut_to_index`]. API volontaire pour les appelants qui
-/// interceptent les touches en amont d'un menu (les tests unitaires inclus).
+/// Resolves a numeric shortcut typed by the user: delegates to
+/// [`shortcut_to_index`]. Deliberate API for callers that intercept keys
+/// ahead of a menu (including unit tests).
 #[allow(dead_code)]
 pub fn menu_shortcut(c: char, len: usize) -> Option<usize> {
     shortcut_to_index(c, len)
 }
 
-/// Construit le suffixe d'affichage `Y/n` ou `y/N` selon le défaut.
+/// Builds the `Y/n` or `y/N` display suffix for the default.
 ///
-/// `default_yes = true` -> `Y/n` (défaut oui), `false` -> `y/N` (défaut non).
+/// `default_yes = true` -> `Y/n` (default yes), `false` -> `y/N` (default no).
 #[allow(dead_code)]
 pub fn confirm_hint(default_yes: bool) -> &'static str {
     if default_yes { "Y/n" } else { "y/N" }
 }
 
-/// Affiche une confirmation booléenne inline via `inquire::Confirm`.
+/// Shows an inline boolean confirmation through `inquire::Confirm`.
 ///
-/// - `default_yes = true` affiche `Y/n`, `false` affiche `y/N`.
-/// - Entrée seule valide le défaut ; `y`/`Y`/`n`/`N` sont acceptés.
-/// - Échap (Esc) / interruption -> retourne `None` (annulation).
+/// - `default_yes = true` shows `Y/n`, `false` shows `y/N`.
+/// - Enter alone accepts the default; `y`/`Y`/`n`/`N` are accepted.
+/// - Esc / interruption -> returns `None` (cancelled).
 pub fn confirm(prompt: &str, default_yes: bool) -> Option<bool> {
-    // Correction C5 : `inquire::Confirm` affiche déjà son propre indicateur
-    // (Y/n) via `with_default` — aucun suffixe manuel.
+    // `inquire::Confirm` already shows its own (Y/n) indicator through
+    // `with_default`: no manual suffix.
     match Confirm::new(prompt).with_default(default_yes).prompt() {
         Ok(value) => Some(value),
         Err(InquireError::OperationCanceled) | Err(InquireError::OperationInterrupted) => None,

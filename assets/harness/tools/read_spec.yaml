@@ -1,10 +1,10 @@
 name: read_spec
-description: Lit un objectif OBJ-<n> de specs.yaml (source de vérité machine du harnais, C91). Erreur si l'ID est inconnu.
+description: Reads one OBJ-<n> objective from specs.yaml (the harness's machine-readable source of truth). Fails if the ID is unknown.
 parameters:
   type: object
   properties:
     id:
       type: string
-      description: Identifiant de l'objectif à lire (format OBJ-<n>).
+      description: Identifier of the objective to read (format OBJ-<n>).
   required:
     - id
