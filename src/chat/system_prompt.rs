@@ -21,44 +21,31 @@ pub fn patch_messages(messages: &mut Vec<Message>, model: &Model, system_prompt_
     }
 }
 
-/// Returns whether a line was replaced.
-fn replace_date_line(text: &mut String, date_line: &str) -> bool {
-    if !text.lines().any(|line| line.starts_with("Current date:")) {
-        return false;
-    }
-    let lines: Vec<String> = text
-        .lines()
-        .map(|line| {
-            if line.starts_with("Current date:") {
-                date_line.to_string()
-            } else {
-                line.to_string()
-            }
-        })
-        .collect();
-    *text = lines.join("\n");
-    true
+/// Returns whether the text already contains a `Current date:` line.
+fn has_date_line(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with("Current date:"))
 }
 
-/// Replaces the date line if there is one, so that patching twice is harmless.
+/// Keeps an existing `Current date:` line as-is (frozen at the first patch of the
+/// session, e.g. when the session was loaded from YAML); inserts the current date
+/// line only if there is none.
 fn patch_current_date_line(messages: &mut Vec<Message>) {
-    let date_line = crate::utils::current_date_line();
     if messages[0].role.is_system() {
-        let replaced = match &mut messages[0].content {
-            MessageContent::Text(text) => replace_date_line(text, &date_line),
-            MessageContent::Array(parts) => parts.iter_mut().any(|part| {
+        let has_date = match &messages[0].content {
+            MessageContent::Text(text) => has_date_line(text),
+            MessageContent::Array(parts) => parts.iter().any(|part| {
                 let MessageContentPart::Text { text } = part else {
                     return false;
                 };
-                replace_date_line(text, &date_line)
+                has_date_line(text)
             }),
             MessageContent::ToolCalls(_) => false,
         };
-        if replaced {
+        if has_date {
             return;
         }
     }
-    add_system_prefix(messages, MessageContent::Text(date_line));
+    add_system_prefix(messages, MessageContent::Text(crate::utils::current_date_line()));
 }
 
 fn add_system_prefix(messages: &mut Vec<Message>, prefix: MessageContent) {
@@ -136,6 +123,34 @@ mod tests {
             json!([["user", "Current date: <date>\n\ns\n\nu"]])
         );
         assert_eq!(patched(&[], json!({"name": "m"})), json!([]));
+    }
+
+    #[test]
+    fn patching_twice_produces_an_identical_prefix() {
+        let model = patched_model(json!({"name": "m"}));
+        let mut messages = vec![
+            Message::new(MessageRole::System, text("s")),
+            Message::new(MessageRole::User, text("u")),
+        ];
+        patch_messages(&mut messages, &model, true);
+        let first = messages[0].content.to_text();
+        patch_messages(&mut messages, &model, true);
+        assert_eq!(messages[0].content.to_text(), first);
+    }
+
+    #[test]
+    fn existing_date_line_is_kept_as_is() {
+        let model = patched_model(json!({"name": "m"}));
+        let frozen = "Current date: 2000-01-01T00:00:00+00:00[Europe/Paris]";
+        let mut messages = vec![
+            Message::new(MessageRole::System, text(&format!("s\n\n{frozen}"))),
+            Message::new(MessageRole::User, text("u")),
+        ];
+        patch_messages(&mut messages, &model, true);
+        assert_eq!(messages[0].content.to_text(), format!("s\n\n{frozen}"));
+        patch_messages(&mut messages, &model, true);
+        assert_eq!(messages[0].content.to_text(), format!("s\n\n{frozen}"));
+        assert!(!messages[0].content.to_text().contains(&crate::utils::current_date_line()));
     }
 
     #[test]
