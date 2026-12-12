@@ -18,6 +18,11 @@ parameters:
     then:
       type: string
       description: New expected result (optional).
+    examples:
+      type: array
+      items:
+        type: string
+      description: New list of examples, which replaces the current one (optional).
     covers:
       type: array
       items:

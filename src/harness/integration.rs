@@ -621,8 +621,8 @@ mod tests {
         init_blackboard(&bb, "main").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
 
-        let id1 = add_spec(&bb, "objective one", "g1", "w1", "t1", &[]).unwrap();
-        let id2 = add_spec(&bb, "objective two", "g2", "w2", "t2", &[]).unwrap();
+        let id1 = add_spec(&bb, "objective one", "g1", "w1", "t1", &[], &[]).unwrap();
+        let id2 = add_spec(&bb, "objective two", "g2", "w2", "t2", &[], &[]).unwrap();
         assert_eq!(id1, "OBJ-1");
         assert_eq!(id2, "OBJ-2");
         let specs = read_specs(&bb).unwrap();
@@ -675,8 +675,8 @@ mod tests {
         let repo = temp_git_repo("uncov-list");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
-        add_spec(&bb, "covered", "g", "w", "t", &[]).unwrap();
-        add_spec(&bb, "not covered", "g", "w", "t", &[]).unwrap();
+        add_spec(&bb, "covered", "g", "w", "t", &[], &[]).unwrap();
+        add_spec(&bb, "not covered", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();

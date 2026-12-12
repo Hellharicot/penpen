@@ -1,7 +1,7 @@
 //! Running the harness from the REPL: pilot sessions, the Phase 4 loop, `:next` and the
 //! closing menu.
 use crate::chat::{AppContext, internal_agent_role};
-use crate::client::{Message, MessageContent, MessageRole, Model, ModelType};
+use crate::client::{Message, MessageContent, MessageRole};
 use crate::config::WorkingMode;
 use crate::function::truncate_tool_output_with;
 use crate::harness::agents::resolve_harness_agent;
@@ -256,7 +256,7 @@ async fn run_pilot_turn(
             0.0,
         );
     }
-    let (text, in_tok, cached_tok, out_tok, _new_messages) = result?;
+    let (text, ..) = result?;
     // The session may have moved to another phase: the prompt shows its pilot. After
     // `finish_backlog` it stays `%planner%`, as Phase 4 only starts on request.
     if let Ok(dir) = project_harness_dir()
@@ -265,23 +265,6 @@ async fn run_pilot_turn(
     {
         crate::harness::set_dev_pilot(config, pilot);
     }
-    let cost = {
-        let cfg = config.conversation.read();
-        let model_id = dev_state(&cfg)
-            .pilot_model
-            .clone()
-            .unwrap_or_else(|| cfg.dev_model_id().to_string());
-        let model =
-            Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)?;
-        model
-            .calculate_cost(in_tok, cached_tok, out_tok)
-            .unwrap_or(0.0)
-    };
-    // `record_subagent_usage` feeds the same counter in DEV mode: calling it too would
-    // count twice.
-    dev_state_mut(&mut config.conversation.write())
-        .usage
-        .add(in_tok, cached_tok, out_tok, cost);
     // Streamed text has already been displayed.
     if !text.is_empty() && !config.settings.run.read().stream {
         println!("{text}");

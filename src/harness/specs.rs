@@ -21,6 +21,9 @@ pub struct SpecObjective {
     pub when: String,
     #[serde(default)]
     pub then: String,
+    /// Inputs with their expected result, given or confirmed by the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub covers: Vec<String>,
 }
@@ -119,6 +122,7 @@ pub fn add_spec(
     given: &str,
     when: &str,
     then: &str,
+    examples: &[String],
     covers: &[String],
 ) -> Result<String> {
     let mut specs = load_specs_yaml(dir)?;
@@ -129,6 +133,7 @@ pub fn add_spec(
         given: given.to_string(),
         when: when.to_string(),
         then: then.to_string(),
+        examples: examples.to_vec(),
         covers: covers.to_vec(),
     });
     persist_specs_yaml(dir, &specs)?;
@@ -136,6 +141,7 @@ pub fn add_spec(
 }
 
 /// Only the given fields are replaced.
+#[allow(clippy::too_many_arguments)]
 pub fn update_spec(
     dir: &Path,
     id: &str,
@@ -143,6 +149,7 @@ pub fn update_spec(
     given: Option<&str>,
     when: Option<&str>,
     then: Option<&str>,
+    examples: Option<&[String]>,
     covers: Option<&[String]>,
 ) -> Result<()> {
     let mut specs = load_specs_yaml(dir)?;
@@ -162,6 +169,9 @@ pub fn update_spec(
     }
     if let Some(v) = then {
         obj.then = v.to_string();
+    }
+    if let Some(v) = examples {
+        obj.examples = v.to_vec();
     }
     if let Some(v) = covers {
         obj.covers = v.to_vec();
@@ -196,7 +206,7 @@ pub fn read_specs(dir: &Path) -> Result<Vec<SpecObjective>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{add_spec, read_specs, remove_spec};
+    use super::{add_spec, read_spec, read_specs, remove_spec};
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -215,10 +225,12 @@ mod tests {
     #[test]
     fn add_spec_allocates_obj_1_then_obj_2_after_remove() {
         let dir = tmp_dir("crud");
-        let id1 = add_spec(&dir, "t1", "g", "w", "t", &[]).unwrap();
+        let examples = ["Alice 60, Bob 0 -> Bob owes Alice 30".to_string()];
+        let id1 = add_spec(&dir, "t1", "g", "w", "t", &examples, &[]).unwrap();
+        assert_eq!(read_spec(&dir, &id1).unwrap().examples, examples);
         assert_eq!(id1, "OBJ-1");
         remove_spec(&dir, "OBJ-1").unwrap();
-        let id2 = add_spec(&dir, "t2", "", "", "", &[]).unwrap();
+        let id2 = add_spec(&dir, "t2", "", "", "", &[], &[]).unwrap();
         assert_eq!(id2, "OBJ-2", "the removed ID must not be reused");
         let all = read_specs(&dir).unwrap();
         assert_eq!(all.len(), 1);

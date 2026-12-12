@@ -124,7 +124,7 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             .and_then(|v| v.as_str())
             .map(|s| s.to_string())
     };
-    let covers_arg = |name: &str| -> Vec<String> {
+    let list_arg = |name: &str| -> Vec<String> {
         arguments
             .get(name)
             .and_then(|v| v.as_array())
@@ -142,6 +142,7 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             "given": o.given,
             "when": o.when,
             "then": o.then,
+            "examples": o.examples,
             "covers": o.covers,
         })
     };
@@ -153,17 +154,14 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 &str_arg("given")?,
                 &str_arg("when")?,
                 &str_arg("then")?,
-                &covers_arg("covers"),
+                &list_arg("examples"),
+                &list_arg("covers"),
             )?;
             Ok(json!({"tool": tool, "file": hs::SPECS_FILE, "id": id, "status": "added"}))
         }
         "update_spec" => {
             let id = str_arg("id")?;
-            let covers = arguments.get("covers").and_then(|v| v.as_array()).map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect::<Vec<_>>()
-            });
+            let opt_list_arg = |name: &str| arguments.get(name)?.as_array().map(|_| list_arg(name));
             hs::update_spec(
                 dir,
                 &id,
@@ -171,7 +169,8 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 opt_str_arg("given").as_deref(),
                 opt_str_arg("when").as_deref(),
                 opt_str_arg("then").as_deref(),
-                covers.as_deref(),
+                opt_list_arg("examples").as_deref(),
+                opt_list_arg("covers").as_deref(),
             )?;
             Ok(json!({"tool": tool, "file": hs::SPECS_FILE, "id": id, "status": "updated"}))
         }

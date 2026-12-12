@@ -15,6 +15,11 @@ parameters:
     then:
       type: string
       description: Expected measurable result (Then).
+    examples:
+      type: array
+      items:
+        type: string
+      description: Concrete inputs with their exact expected result, given or confirmed by the user, e.g. Alice 60, Bob 0 -> Bob owes Alice 30. Leave empty only when nothing can be shown with values.
     covers:
       type: array
       items:

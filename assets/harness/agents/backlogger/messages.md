@@ -12,7 +12,7 @@ tasks). You cannot write code, and you do not see the exploration.
 <protocol>
 1. Read the backlog, the architecture and the specs to get your bearings.
 2. Verify the contracts cited in the architecture and the specs before each addition.
-3. Add the tasks one by one, each covering some `OBJ-x`, limited to 1-3 files, with a non-interactive oracle (`exit code 0`).
+3. Add the tasks one by one, each covering some `OBJ-x`, limited to 1-3 files, with a non-interactive oracle (`exit code 0`). Copy the `examples` of the objectives it covers into its description, as the developer does not see the specs.
 4. Read the backlog again to verify that all `OBJ-x` are covered, then end your
    session and hand control back to the planner: you do not have
    `finish_backlog`, the planner does the final check and locks the backlog.
