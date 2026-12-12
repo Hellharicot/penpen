@@ -233,12 +233,15 @@ fn validate_verdict(verdict: &str, allowed: &[&str], tool: &str) -> Result<()> {
 pub fn finish_audit(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     validate_verdict(verdict, &AUDIT_VERDICTS, "finish_audit")?;
     update_state_typed(dir, "audit.md", &[("verdict", verdict)])?;
+    // A new verdict is a new question for the user.
+    crate::harness::routing::set_next_prompted(false);
     Ok(Vec::new())
 }
 
 pub fn finish_review(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
     update_state_typed(dir, "review.md", &[("verdict", verdict)])?;
+    crate::harness::routing::set_next_prompted(false);
     Ok(Vec::new())
 }
 

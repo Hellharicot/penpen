@@ -81,6 +81,10 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             "review" => check_review()?,
             _ => {}
         }
+        if phase == "exec" && is_execution_started()? {
+            harness::repl::run_phase4_loop(config, abort_signal).await?;
+            return Ok(Flow::Continue);
+        }
         harness::apply_phase_command(phase)?;
         // Each phase starts from the blackboard alone.
         harness::routing::purge_ram(config)?;
@@ -94,6 +98,13 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         }
         Ok(Flow::Continue)
     })
+}
+
+/// `:exec` then goes on with the sessions of the interrupted agents.
+fn is_execution_started() -> Result<bool> {
+    let dir = harness::project_harness_dir()?;
+    Ok(harness::check_blackboard(&dir)?
+        && harness::state::current_phase(&dir)? == Phase::Phase4Exec)
 }
 
 fn check_specs() -> Result<()> {

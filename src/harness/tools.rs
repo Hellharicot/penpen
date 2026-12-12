@@ -12,7 +12,9 @@ use crate::harness::dev_state::dev_state;
 use crate::harness::oracle::{Decision, decide, eval_git_diff, is_oracle_tool, run_command};
 use crate::harness::project_harness_dir;
 use crate::harness::routing::{caller_pilot, enqueue_pending_message};
-use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, select_menu};
+use crate::utils::{
+    AbortSignal, IS_STDIN_TERMINAL, create_abort_signal, ensure_newline_if_needed, select_menu,
+};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -33,6 +35,9 @@ impl NativeTools for HarnessTools {
         call: &ToolCall,
         abort_signal: Option<AbortSignal>,
     ) -> Option<Value> {
+        if abort_signal.as_ref().is_some_and(|v| v.aborted()) {
+            return Some(json!({"error": "not run: the user interrupted"}));
+        }
         log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
         if is_question(call) {
             let question = str_argument(call, "question");
@@ -58,9 +63,7 @@ impl NativeTools for HarnessTools {
             return Some(to_output(result.map(Some)));
         }
         if is_delegate_tool(&call.name) {
-            return Some(to_output(
-                eval_delegate_tool(context, &call.name, &call.arguments, abort_signal).await,
-            ));
+            return Some(delegate(context, call, abort_signal).await);
         }
         None
     }
@@ -168,6 +171,44 @@ fn eval_control(call: &ToolCall) -> Value {
         .unwrap_or_else(|err| json!({"error": err.to_string()}))
 }
 
+/// CTRL+C stops the sub-agent only, so it gets a signal of its own. The user then tells
+/// the pilot how to go on, or stops it too.
+async fn delegate(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Value {
+    let signal = create_abort_signal();
+    let result =
+        eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())).await;
+    if result.is_ok() || !signal.aborted_ctrlc() {
+        return to_output(result);
+    }
+    let pilot = current_pilot(context).unwrap_or_default();
+    print!("{}", ensure_newline_if_needed());
+    println!(
+        "⏸ sub-agent interrupted ({}), its session is kept.",
+        call.name
+    );
+    let question = format!("Message for {pilot} (Enter to stop it too):");
+    let message = spawn_blocking(move || ReplPrompter.prompt(&question)).await;
+    let mut output = json!({
+        "interrupted": format!(
+            "The user stopped the sub-agent. Calling `{}` again resumes its session.",
+            call.name
+        ),
+    });
+    match message {
+        Ok(Ok(text)) if !text.trim().is_empty() => output["user_message"] = text.trim().into(),
+        _ => {
+            if let Some(signal) = abort_signal {
+                signal.set_ctrlc();
+            }
+        }
+    }
+    output
+}
+
 async fn eval_shell_command(
     context: &AppContext,
     call: &ToolCall,
@@ -267,6 +308,7 @@ mod tests {
     use crate::chat::{AppContext, eval_tool_calls};
     use crate::client::ToolCall;
     use crate::harness::dev_state::dev_state_mut;
+    use crate::utils::create_abort_signal;
 
     use serde_json::{Value, json};
 
@@ -339,6 +381,17 @@ mod tests {
             let results = eval_tool_calls(&config, calls, None).await.unwrap();
             assert_eq!(results[0].output[key], expected, "{line}");
         }
+    }
+
+    #[tokio::test]
+    async fn nothing_more_runs_after_an_interruption() {
+        let signal = create_abort_signal();
+        signal.set_ctrlc();
+        let calls = vec![call("run_read", json!({"command": "echo no"}))];
+        let results = eval_tool_calls(&test_config(), calls, Some(signal))
+            .await
+            .unwrap();
+        assert_eq!(results[0].output["error"], "not run: the user interrupted");
     }
 
     #[test]
