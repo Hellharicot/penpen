@@ -48,15 +48,6 @@ pub fn is_delegate_tool(name: &str) -> bool {
     DELEGATE_TOOLS.contains(&name)
 }
 
-fn is_delegate_tool_name(name: &str) -> bool {
-    is_delegate_tool(name)
-}
-
-/// Pilots keep their delegation tools.
-pub fn is_pilot_role(role: &str) -> bool {
-    matches!(role, "specifier" | "auditor" | "planner" | "lead")
-}
-
 pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
     let card = agent_card(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
     let messages =
@@ -64,19 +55,15 @@ pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
     Ok(format!("{card}\n\n{messages}"))
 }
 
-/// The requested tools within the role's cap, without the delegation tools.
+/// The requested tools within the role's cap, which is what keeps a sub-agent from
+/// delegating.
 pub fn build_subagent_functions(
     role: &str,
     requested: &[&str],
     available: &[FunctionDeclaration],
 ) -> Vec<FunctionDeclaration> {
-    let cap = harness_role_tool_cap(role);
-    let kept = filter_tools_for_role(role, requested);
     let mut out = vec![];
-    for name in kept {
-        if !is_pilot_role(role) && is_delegate_tool_name(name) {
-            continue; // anti-recursion: never any delegation in a non-pilot sub-agent
-        }
+    for name in filter_tools_for_role(role, requested) {
         if let Some(schema) = harness_tool_schema(name)
             && let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema)
         {
@@ -89,7 +76,6 @@ pub fn build_subagent_functions(
     }
     // Keeps requests reproducible.
     out.sort_by(|a, b| a.name.cmp(&b.name));
-    let _ = cap;
     out
 }
 
@@ -682,48 +668,28 @@ mod tests {
         subagent_chat_completions,
     };
     use crate::client::FunctionDeclaration;
+    use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
 
     use anyhow::Context;
 
-    fn decl(name: &str) -> FunctionDeclaration {
-        serde_yaml_ng::from_str(&format!(
-            "name: {name}\ndescription: test\nparameters:\n  type: object\n  properties: {{}}\n  required: []\n"
-        ))
-        .unwrap()
-    }
-
     #[test]
-    fn subagent_functions_never_include_delegation() {
-        let requested = vec![
-            "ask_explorer",
-            "dispatch_backlogger",
-            "ask_tester",
-            "ask_fixer",
-            "dispatch_dev",
-            "read_spec",
-            "run_read",
-            "run_write",
-            "run_oracle",
-        ];
-        let available = vec![decl("code_read"), decl("fs_write")];
-        for role in [
-            "explorer",
-            "backlogger",
-            "tester",
-            "dev",
-            "fixer",
-            "reviewer",
-        ] {
-            let fns = build_subagent_functions(role, &requested, &available);
-            for f in &fns {
-                assert!(
-                    !is_delegate_tool(&f.name),
-                    "delegation exposed to {role}: {}",
-                    f.name
-                );
-                assert_ne!(f.name, "delegate_agent");
-            }
+    fn every_role_is_offered_exactly_its_tools() {
+        for role in HARNESS_ROLES {
+            let cap = harness_role_tool_cap(role);
+            let mut expected: Vec<&str> = cap.to_vec();
+            expected.sort_unstable();
+            let functions = build_subagent_functions(role, &HARNESS_TOOLS, &[]);
+            let names: Vec<&str> = functions.iter().map(|v| v.name.as_str()).collect();
+            assert_eq!(names, expected, "{role}");
         }
+        let can_delegate = |role: &&str| {
+            harness_role_tool_cap(role)
+                .iter()
+                .any(|v| is_delegate_tool(v))
+        };
+        let delegating: Vec<&str> = HARNESS_ROLES.into_iter().filter(can_delegate).collect();
+        // Never an agent that another one calls, or they could call each other for ever.
+        assert_eq!(delegating, ["auditor", "lead", "planner", "reviewer"]);
     }
 
     #[test]
