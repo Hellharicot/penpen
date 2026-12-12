@@ -1,13 +1,13 @@
 //! Closing the pipeline after the review: merge, go back to the specs or abandon, then
 //! archive the blackboard.
 
+use crate::harness::archive::archive_session;
 use crate::harness::state::{
     BLACKBOARD_FILES, Verdict, read_state_file, simple_state, update_state_typed,
 };
 use crate::harness::{PENPEN_BRANCH, timestamp};
 
 use anyhow::{Context, Result, bail};
-use std::fs::create_dir_all;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,12 +78,12 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
         }
         CloseAction::MergeAndClose => {
             merge_penpen_into_base(&base_branch)?;
-            let archive = archive_blackboard(dir, &timestamp())?;
+            let archive = archive_session(dir, &timestamp())?;
             Ok(CloseOutcome::MergedAndArchived { archive })
         }
         CloseAction::Abandon => {
             delete_penpen_branch(&base_branch)?;
-            let archive = archive_blackboard(dir, &timestamp())?;
+            let archive = archive_session(dir, &timestamp())?;
             Ok(CloseOutcome::AbandonedAndArchived { archive })
         }
     }
@@ -122,46 +122,6 @@ pub fn delete_penpen_branch(base_branch: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn archive_blackboard(dir: &Path, ts: &str) -> Result<PathBuf> {
-    let dest = dir.join("archive").join(ts);
-    create_dir_all(&dest).with_context(|| format!("Unable to create `{}`", dest.display()))?;
-    if !dir.join("specs.yaml").exists() {
-        bail!(
-            "Blackboard file `specs.yaml` missing in `{}`: unable to archive",
-            dir.display()
-        );
-    }
-    for name in BLACKBOARD_FILES {
-        let src = dir.join(name);
-        if src.exists() {
-            std::fs::rename(&src, dest.join(name))
-                .with_context(|| format!("Unable to move `{name}` to archive"))?;
-        }
-    }
-    let backlog_src = dir.join(crate::harness::backlog::BACKLOG_FILE);
-    if backlog_src.exists() {
-        std::fs::rename(
-            &backlog_src,
-            dest.join(crate::harness::backlog::BACKLOG_FILE),
-        )
-        .with_context(|| "Unable to move `backlog.yaml` to archive".to_string())?;
-    }
-    let state_src = crate::harness::state::state_path(dir);
-    if state_src.exists() {
-        std::fs::rename(&state_src, dest.join("state.yaml"))
-            .with_context(|| "Unable to move `state.yaml` to archive".to_string())?;
-    }
-    let activity_src = dir.join(crate::harness::activity::ACTIVITY_FILE);
-    if activity_src.exists() {
-        std::fs::rename(
-            &activity_src,
-            dest.join(crate::harness::activity::ACTIVITY_FILE),
-        )
-        .with_context(|| "Unable to move `activity.csv` to archive".to_string())?;
-    }
-    Ok(dest)
-}
-
 pub fn blackboard_root_is_empty(dir: &Path) -> bool {
     BLACKBOARD_FILES.iter().all(|n| !dir.join(n).exists())
         && !dir.join(crate::harness::backlog::BACKLOG_FILE).exists()
@@ -182,8 +142,8 @@ fn git(args: &[&str]) -> Result<(bool, String, String)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CloseAction, CloseOutcome, PENPEN_BRANCH, Path, apply_close_action, archive_blackboard,
-        merge_penpen_into_base, read_state_file, update_state_typed,
+        CloseAction, CloseOutcome, PENPEN_BRANCH, Path, apply_close_action, merge_penpen_into_base,
+        read_state_file, update_state_typed,
     };
     use crate::harness::state::{Phase, current_phase, write_blackboard_file};
     use std::env;
@@ -293,14 +253,5 @@ mod tests {
         assert!(ok);
         assert!(!status.contains("UU"), "merge not cancelled: {status}");
         let _ = fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn archive_blackboard_fails_if_specs_missing() {
-        let dir = temp_dir("archive-no-specs");
-        init_bb(&dir, "main");
-        fs::remove_file(dir.join("specs.yaml")).unwrap();
-        assert!(archive_blackboard(&dir, "2024-01-01T00-00-00").is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

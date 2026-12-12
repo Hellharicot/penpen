@@ -99,7 +99,9 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
-    let reply = run_pilot_turn(config, abort_signal.clone(), pilot, message, is_kickoff).await?;
+    let reply = run_pilot_turn(config, abort_signal.clone(), pilot, message, is_kickoff).await;
+    crate::harness::record_repo_state();
+    let reply = reply?;
     if reply.is_none() {
         println!("⏸ {pilot} interrupted — type a message to go on.");
         return Ok(());
@@ -300,7 +302,9 @@ async fn run_pilot_turn(
 /// Runs the tasks one after the other, then offers to start the review. A task that failed
 /// is tried again with the explorer's help, then the fixer's, then the user's.
 pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    match run_tasks(config, abort_signal.clone()).await {
+    let result = run_tasks(config, abort_signal.clone()).await;
+    crate::harness::record_repo_state();
+    match result {
         Ok(false) => Ok(()),
         Ok(true) => {
             crate::harness::routing::set_next_prompted(false);
