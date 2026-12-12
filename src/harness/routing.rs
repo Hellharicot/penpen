@@ -2,20 +2,16 @@
 //! agent is running, a queue read when it returns. Also the state to forget between
 //! phases.
 use crate::chat::AppContext;
+use crate::harness::attempts;
 use crate::harness::dev_state::dev_state_mut;
-use crate::harness::phases::BlockedCounter;
 use crate::harness::state::{Phase, current_phase};
 use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 
-use std::sync::{LazyLock, Mutex};
+use std::sync::Mutex;
 
 static PENDING_MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// In RAM only, see [`purge_ram`].
-static BLOCKED_COUNTER: LazyLock<Mutex<BlockedCounter>> =
-    LazyLock::new(|| Mutex::new(BlockedCounter::new()));
 
 /// While set, the REPL queues what the user types.
 static EXECUTION_IN_PROGRESS: Mutex<bool> = Mutex::new(false);
@@ -115,26 +111,6 @@ pub fn is_aborted(abort_signal: &AbortSignal) -> bool {
     abort_signal.aborted_ctrlc()
 }
 
-pub fn record_blocked(task_id: &str) -> u32 {
-    match BLOCKED_COUNTER.lock() {
-        Ok(mut c) => c.record_blocked(task_id),
-        Err(_) => 0,
-    }
-}
-
-pub fn blocked_count(task_id: &str) -> u32 {
-    match BLOCKED_COUNTER.lock() {
-        Ok(c) => c.count(task_id),
-        Err(_) => 0,
-    }
-}
-
-pub fn reset_blocked(task_id: &str) {
-    if let Ok(mut c) = BLOCKED_COUNTER.lock() {
-        c.reset(task_id);
-    }
-}
-
 /// Forgets everything but the blackboard, from which the work then resumes. Called on
 /// every phase change and on `:reload`.
 pub fn purge_ram(config: &AppContext) -> Result<()> {
@@ -151,17 +127,14 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
         .subagent_sessions
         .clear();
     let _ = drain_pending_messages();
-    if let Ok(mut c) = BLOCKED_COUNTER.lock() {
-        c.clear();
-    }
+    attempts::forget_all();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        Phase, blocked_count, enqueue_pending_message, pending_count, purge_ram, record_blocked,
-        route_target_pilot,
+        Phase, attempts, enqueue_pending_message, pending_count, purge_ram, route_target_pilot,
     };
     use crate::chat::AppContext;
     use crate::harness::dev_state::dev_state;
@@ -172,17 +145,17 @@ mod tests {
     }
 
     #[test]
-    fn purge_ram_clears_pending_queue_and_blocked_counter() {
+    fn purge_ram_clears_the_pending_queue_and_the_attempts() {
         enqueue_pending_message("pending");
-        record_blocked("T-1");
+        attempts::record_failure("T-purge", "reason");
         assert!(pending_count() > 0);
-        assert!(blocked_count("T-1") > 0);
+        assert!(attempts::failure_count("T-purge") > 0);
 
         let config: crate::chat::AppContext = AppContext::default();
         purge_ram(&config).unwrap();
 
         assert_eq!(pending_count(), 0);
-        assert_eq!(blocked_count("T-1"), 0);
+        assert_eq!(attempts::failure_count("T-purge"), 0);
         assert!(config.conversation.read().session.is_none());
         assert!(
             dev_state(&config.conversation.read())

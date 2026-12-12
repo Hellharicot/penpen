@@ -3,26 +3,34 @@
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole, Model, ModelType};
 use crate::config::WorkingMode;
+use crate::function::truncate_tool_output_with;
 use crate::harness::agents::resolve_harness_agent;
+use crate::harness::attempts::{self, Help};
+use crate::harness::backlog::{
+    BacklogStatus, BacklogTask, all_tasks_done, build_task_context, load_backlog,
+    next_pending_task, read_task,
+};
+use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
     CloseAction, CloseOutcome, apply_close_action, blackboard_root_is_empty, close_action_label,
     current_review_verdict, verdict_options,
 };
+use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
-use crate::harness::phases::{Escalation, commit_task_if_dirty, escalation_action};
+use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::project_harness_dir;
 use crate::harness::routing::{
-    blocked_count, enqueue_pending_message, execution_in_progress, is_aborted, pending_count,
-    record_blocked, reset_blocked, route_free_message, set_execution_in_progress,
+    enqueue_pending_message, execution_in_progress, is_aborted, pending_count, route_free_message,
+    set_execution_in_progress,
 };
 use crate::harness::state::{Phase, Verdict};
 use crate::utils::{AbortSignal, dimmed_text, ensure_newline_if_needed, select_menu};
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use std::path::Path;
 
@@ -277,103 +285,150 @@ async fn run_pilot_message(
     Ok(())
 }
 
-/// Runs the tasks one after the other. A blocked task is retried with the explorer's
-/// help, then the backlogger's, then handed to the user.
+/// Runs the tasks one after the other, then offers to start the review. A task that failed
+/// is tried again with the explorer's help, then the fixer's, then the user's.
 pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     match run_tasks(config, abort_signal.clone()).await {
+        Ok(false) => Ok(()),
+        Ok(true) => {
+            crate::harness::routing::set_next_prompted(false);
+            maybe_prompt_next_phase(config, abort_signal).await
+        }
         Err(_) if is_aborted(&abort_signal) => {
             print!("{}", ensure_newline_if_needed());
             println!("⏸ Phase 4 interrupted — `:exec` to go on.");
             Ok(())
         }
-        result => result,
+        Err(err) => Err(err),
     }
 }
 
-async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
+/// Returns whether all the tasks are done.
+async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<bool> {
     crate::harness::set_dev_pilot(config, "%lead%");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
-    loop {
+    while let Some(task) = next_pending_task(&dir)? {
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
         }
-        let Some(task) = crate::harness::backlog::next_pending_task(&dir)? else {
-            println!("✓ All backlog tasks are checked.");
-            break;
-        };
         println!("→ task {}: {}", task.id, task.title);
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
         }
+        let failures_before = attempts::failure_count(&task.id);
         let args = json!({"task_id": task.id});
-        let result =
-            eval_delegate_tool(config, "dispatch_dev", &args, Some(abort_signal.clone())).await?;
-        let response = result
-            .and_then(|v| {
-                v.get("response")
-                    .and_then(|r| r.as_str())
-                    .map(|s| s.to_string())
-            })
-            .unwrap_or_default();
-        if response.contains("BLOCKED") {
-            let n = record_blocked(&task.id);
-            println!(
-                "✗ task {} BLOCKED #{n} (RAM counter: {})",
-                task.id,
-                blocked_count(&task.id)
-            );
-            match escalation_action(n) {
-                Escalation::ConsultExplorer => {
-                    let q = json!({"question": format!("Task {} is blocked (BLOCKED #{n}). Where should we look in the repository?", task.id)});
-                    eval_delegate_tool(config, "ask_explorer", &q, Some(abort_signal.clone()))
-                        .await?;
-                }
-                Escalation::ConsultArchitect => {
-                    let q = json!({"question": format!("Task {} is blocked (BLOCKED #{n}). Which alternative approach?", task.id)});
-                    eval_delegate_tool(
-                        config,
-                        "dispatch_backlogger",
-                        &q,
-                        Some(abort_signal.clone()),
-                    )
-                    .await?;
-                }
-                Escalation::Interrupt => {
-                    // The lead may have reported BLOCKED without asking the user.
-                    let message =
-                        format!("Task {} blocked after 3 failures (BLOCKED #3).", task.id);
-                    let question = format!(
-                        "Diagnosis: task {} cannot be completed via dispatch_dev. What should we do? (manual resume, backlog change, abandon...)",
-                        task.id
-                    );
-                    let _ = tokio::task::spawn_blocking(move || {
-                        use crate::harness::control::UserPrompter;
-                        let mut prompter = crate::harness::control::ReplPrompter;
-                        let _ = prompter.prompt(&format!("{message}\n{question}"));
-                    })
-                    .await;
-                    println!("✗ BLOCKED #3: loop interrupted, manual resume required.");
-                    // `:exec` gives the task as many attempts again.
-                    reset_blocked(&task.id);
-                    break;
-                }
-            }
-        } else {
+        let reply = ask_agent(config, "dispatch_dev", &args, &abort_signal).await?;
+        if read_task(&dir, &task.id)?.status == BacklogStatus::Done {
             let plan_task = crate::harness::phases::PlanTask {
                 id: task.id.clone(),
                 title: task.title.clone(),
                 done: true,
             };
+            // What was changed after the report.
             commit_task_if_dirty(&plan_task, &task.title)?;
-            crate::harness::backlog::mark_task_done(&dir, &task.id)?;
-            reset_blocked(&task.id);
-            println!("✓ task {} completed and checked.", task.id);
+            attempts::forget_task(&task.id);
+            println!("✓ task {} done.", task.id);
+            continue;
+        }
+        let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
+        let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
+        println!("✗ task {} failed (attempt {failures}).", task.id);
+        if !find_help(config, &dir, &task, failures, &abort_signal).await? {
+            // `:exec` starts again from the first attempt.
+            attempts::forget_task(&task.id);
+            println!("⏸ Phase 4 stopped on {} — `:exec` to try again.", task.id);
+            return Ok(false);
         }
     }
-    let _ = crate::harness::backlog::all_tasks_done(&dir)?;
-    Ok(())
+    if all_tasks_done(&dir)? {
+        return Ok(true);
+    }
+    println!("⚠ No task can start:");
+    for task in load_backlog(&dir)? {
+        match task.status {
+            BacklogStatus::Done => {}
+            BacklogStatus::Blocked => println!("  {} is set as blocked", task.id),
+            BacklogStatus::Pending => {
+                println!("  {} waits for {}", task.id, task.depends_on.join(", "));
+            }
+        }
+    }
+    Ok(false)
+}
+
+async fn ask_agent(
+    config: &AppContext,
+    tool: &str,
+    args: &Value,
+    abort_signal: &AbortSignal,
+) -> Result<String> {
+    let output = eval_delegate_tool(config, tool, args, Some(abort_signal.clone())).await?;
+    print!("{}", ensure_newline_if_needed());
+    let reply = output.as_ref().and_then(|v| v["response"].as_str());
+    Ok(reply.unwrap_or_default().to_string())
+}
+
+/// Gets advice for the next attempt. Returns `false` if the user stops there.
+async fn find_help(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    failures: usize,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    let (from, advice) = match Help::after(failures) {
+        Help::Explorer => {
+            println!("→ %explorer% looks for the cause");
+            let question = format!(
+                "The task below failed. Find in the repository the facts that explain why, and \
+                 what the next attempt needs to know.\n\n{}{}",
+                build_task_context(task),
+                attempts::describe_failures(&task.id)
+            );
+            let args = json!({"question": question});
+            let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
+            // The reply is only a summary: the facts are in the files.
+            let files = eval_blackboard_tool("read_exploration", &json!({}));
+            ("%explorer%", with_document(reply, files))
+        }
+        Help::Fixer => {
+            println!("→ %fixer% looks for a fix");
+            let path = dir.join("fix.md");
+            let before = std::fs::read_to_string(&path).unwrap_or_default();
+            let args = json!({"task_id": task.id});
+            let reply = ask_agent(config, "ask_fixer", &args, abort_signal).await?;
+            let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
+            let file = match is_new {
+                true => eval_blackboard_tool("read_fix", &json!({})),
+                false => Ok(None),
+            };
+            ("%fixer%", with_document(reply, file))
+        }
+        Help::User => {
+            println!("{}", attempts::describe_failures(&task.id));
+            let question = format!("How should %dev% go on with {}? (Enter to stop)", task.id);
+            let answer = tokio::task::spawn_blocking(move || ReplPrompter.prompt(&question)).await;
+            match answer {
+                Ok(Ok(text)) if !text.trim().is_empty() => ("the user", text),
+                _ => return Ok(false),
+            }
+        }
+    };
+    let max_chars = config.settings.tools.read().max_tool_output_chars;
+    let advice = truncate_tool_output_with(advice, max_chars);
+    attempts::advise(&task.id, from, &advice);
+    Ok(true)
+}
+
+/// Agents that cannot read the document get it with the reply.
+fn with_document(reply: String, document: Result<Option<Value>>) -> String {
+    let document = document.ok().flatten();
+    match document.as_ref().and_then(|v| v["content"].as_str()) {
+        Some(content) if !content.trim().is_empty() => format!("{reply}\n\n{content}"),
+        _ => reply,
+    }
 }
 
 pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
@@ -659,6 +714,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     }
     let dir = project_harness_dir()?;
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
+    let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     let audit = audit_to_approve(&dir, dev_pilot.as_deref())?;
     let (question, default) = match audit {
         Some(Verdict::Go) => (
@@ -672,10 +728,12 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
         None if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() => {
             return Ok(());
         }
+        None if phase == Phase::Phase4Exec => {
+            ("All the tasks are done. Start the review (Phase 5)?", true)
+        }
         None => ("Move to the next phase?", true),
     };
     set_next_prompted(true);
-    let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     if matches!(phase, Phase::Phase5Review | Phase::EndOfPipeline) {
         // The closing menu already asks.
         return next_phase(config, abort_signal).await;

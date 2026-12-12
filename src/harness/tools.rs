@@ -4,12 +4,15 @@ use crate::chat::{AppContext, NativeTools};
 use crate::client::{ToolCall, ToolResult};
 use crate::harness::activity::log_event;
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
+use crate::harness::backlog::read_task;
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
-use crate::harness::oracle::{Decision, decide, eval_git_diff, is_oracle_tool, run_command};
+use crate::harness::oracle::{
+    Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
+};
 use crate::harness::project_harness_dir;
 use crate::harness::routing::{caller_pilot, enqueue_pending_message};
 use crate::utils::{
@@ -50,7 +53,11 @@ impl NativeTools for HarnessTools {
             return Some(output);
         }
         if is_control_tool(&call.name) {
-            return Some(eval_control(call));
+            return Some(match check_report(context, call, abort_signal).await {
+                Ok(None) => eval_control(call),
+                Ok(Some(refusal)) => refusal,
+                Err(err) => json!({"error": err.to_string()}),
+            });
         }
         if is_blackboard_tool(&call.name) {
             return Some(to_output(eval_blackboard_tool(&call.name, &call.arguments)));
@@ -161,6 +168,20 @@ fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Valu
     Some(json!({"error": format!(
         "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
     )}))
+}
+
+/// An agent saying that a task is done is not enough. Returns why it is refused, if so.
+async fn check_report(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    if call.name != "report_task" || str_argument(call, "status") != "done" {
+        return Ok(None);
+    }
+    let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    verify_task(&context.settings, &project, &task, abort_signal).await
 }
 
 fn eval_control(call: &ToolCall) -> Value {

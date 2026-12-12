@@ -175,6 +175,8 @@ read_commands:    # read more
 
 Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git.
 
+PenPen also runs the success command of a task before accepting it as done, when `test_commands` allows it. Otherwise it trusts the agent's report.
+
 Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. For everything else, PenPen asks you, or tells the agent why it was refused.
 
 ## Override a Harness Agent's Configuration

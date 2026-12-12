@@ -4,6 +4,7 @@
 pub mod activity;
 pub mod agents;
 pub mod assets;
+pub mod attempts;
 pub mod backlog;
 pub mod blackboard;
 pub mod close;
