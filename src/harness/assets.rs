@@ -225,7 +225,8 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 /// Choices that are not obvious from the lists:
 /// - only pilots delegate, so a sub-agent can never start another one;
 /// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`;
-/// - the backlogger writes tasks, but the planner checks and locks the backlog.
+/// - the backlogger writes tasks, but the planner checks and locks the backlog. The lead
+///   can have a task corrected, which the user then has to accept.
 pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
     match role {
         "specifier" => &[
@@ -288,6 +289,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_tasks",
             "read_task",
             "dispatch_dev",
+            "dispatch_backlogger",
             "ask_explorer",
             "ask_fixer",
             "escalate_user",
@@ -424,7 +426,7 @@ mod tests {
             ("write_fix", &["fixer"]),
             ("write_architecture", &["planner"]),
             ("ask_explorer", &["auditor", "planner", "lead"]),
-            ("dispatch_backlogger", &["planner"]),
+            ("dispatch_backlogger", &["planner", "lead"]),
             ("ask_tester", &["reviewer"]),
             ("ask_fixer", &["lead"]),
             ("dispatch_dev", &["lead"]),

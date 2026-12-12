@@ -44,6 +44,14 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         harness::set_dev_pilot(config, pilot);
         let kickoff = harness::phase_kickoff(kickoff_phase);
         let abort_signal = call.abort_signal.clone();
+        if phase == Phase::Phase4Exec {
+            if harness::backlog::all_tasks_done(&dir)? {
+                harness::repl::maybe_prompt_next_phase(config, abort_signal).await?;
+            } else {
+                println!("→ `:exec` to run the remaining tasks, or talk to {pilot}.");
+            }
+            return Ok(Flow::Continue);
+        }
         harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
         Ok(Flow::Continue)
     })
@@ -198,6 +206,9 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 /// A message that is no command, in DEV mode, goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) -> Flow {
+    if line.trim().is_empty() {
+        return Flow::Continue;
+    }
     let routed = harness::repl::route_and_run_free_message(config, abort_signal, line);
     if let Err(err) = routed.await {
         render_error(err);

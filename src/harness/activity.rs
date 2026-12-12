@@ -1,5 +1,6 @@
 //! Agent activity log: `activity.csv`, next to the blackboard. Archived with it and
 //! restored on `:reload`.
+use crate::chat::TokenUsage;
 use crate::config::settings::{HarnessSettings, Shared};
 
 use anyhow::{Context, Result};
@@ -138,6 +139,25 @@ pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
     Ok(lines[start..].join("\n"))
 }
 
+/// What all the agents of the session spent.
+pub fn total_usage(dir: &Path) -> TokenUsage {
+    let mut total = TokenUsage::default();
+    let text = std::fs::read_to_string(activity_path(dir)).unwrap_or_default();
+    for line in text.lines().filter(|v| v.contains(",llm_round,")) {
+        // From the end, as the detail may contain commas.
+        let mut fields = line.rsplit(',');
+        let cost = fields.next().and_then(|v| v.parse().ok());
+        let mut tokens = fields.skip(1).map(|v| v.parse().ok());
+        let mut next = || tokens.next().flatten();
+        if let (Some(cost), Some(output), Some(cached), Some(input)) =
+            (cost, next(), next(), next())
+        {
+            total.add(input, cached, output, cost);
+        }
+    }
+    total
+}
+
 pub fn activity_log_enabled(harness: &Shared<HarnessSettings>) -> bool {
     harness.read().activity_log
 }
@@ -232,5 +252,25 @@ mod tests {
             "the post-rotation row is in the current file"
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_total_usage_adds_up_the_calls_to_models() {
+        let dir = temp_dir("total");
+        let log = |event: &str, detail: &str, input, cached, output, cost| {
+            let total = input + output;
+            append_activity(
+                &dir, 100, "p", "dev", event, "", detail, "m", input, cached, output, total, cost,
+            )
+            .unwrap();
+        };
+        log("llm_round", "round 0", 100, 10, 5, 0.5);
+        log("llm_round", "with, commas", 200, 20, 7, 0.25);
+        // Already counted round by round.
+        log("delegate_end", "", 300, 30, 12, 0.0);
+        let usage = super::total_usage(&dir);
+        assert_eq!((usage.input_tokens, usage.cached_tokens), (300, 30));
+        assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -161,7 +161,7 @@ PenPen supports custom dark and light themes, which highlight response text and 
 
 ## Commands Agents Can Run
 
-In DEV mode, agents can read your project without asking, with `ls`, `cat`, `head`, `tail`, `wc`, `du`, `grep`, `rg`, `find`, `sort`, `uniq` and `git status/log/diff/show/blame/ls-files/rev-parse`. Options that write a file or run another program are refused, and so are paths outside the project.
+In DEV mode, agents can read your project without asking, with `ls`, `cat`, `head`, `tail`, `wc`, `du`, `grep`, `rg`, `find`, `sort`, `uniq`, `which` and `git status/log/diff/show/blame/ls-files/ls-tree/branch/rev-parse`. Options that write a file or run another program are refused, and so are paths outside the project.
 
 List in `config.yaml` the other commands you trust:
 

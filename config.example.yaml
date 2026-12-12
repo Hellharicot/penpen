@@ -80,7 +80,7 @@ left_prompt:
   # Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
   # Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
 right_prompt:
-  '{color.purple}{?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}{color.reset}'
+  '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ${consume_cost}}{color.reset}'
 
 # ---- harness (DEV mode) ----
 # Agents can read your project without asking (ls, cat, rg, git log...). Anything else

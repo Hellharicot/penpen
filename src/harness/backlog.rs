@@ -1,5 +1,5 @@
 //! `backlog.yaml`: the atomic tasks `T-x`. Every write also records the file's checksum
-//! in `state.yaml`, which `verify_blackboard_integrity` compares.
+//! in `state.yaml`, which `changed_files` compares.
 
 use crate::harness::state::record_checksum;
 
@@ -61,6 +61,12 @@ pub struct BacklogTask {
     pub history: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<String>,
+}
+
+impl BacklogTask {
+    pub fn success_command(&self) -> &str {
+        self.oracle.trim().trim_matches('`').trim()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -174,6 +180,11 @@ pub fn add_task(
     Ok(id)
 }
 
+pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Result<()> {
+    update_task(dir, task_id, None, None, None, None, None, Some(command))
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn update_task(
     dir: &Path,
     task_id: &str,
@@ -182,6 +193,7 @@ pub fn update_task(
     review: Option<&str>,
     covers: Option<&[String]>,
     notes: Option<&str>,
+    oracle: Option<&str>,
 ) -> Result<()> {
     let mut tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
@@ -208,6 +220,11 @@ pub fn update_task(
         && !n.trim().is_empty()
     {
         task.notes = n.to_string();
+    }
+    if let Some(o) = oracle.filter(|v| !v.trim().is_empty() && v.trim() != task.oracle) {
+        task.history
+            .push(format!("oracle `{}` -> `{}`", task.oracle, o.trim()));
+        task.oracle = o.trim().to_string();
     }
     save_backlog(dir, &tasks)
 }

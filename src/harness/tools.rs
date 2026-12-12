@@ -4,7 +4,7 @@ use crate::chat::{AppContext, NativeTools};
 use crate::client::{ToolCall, ToolResult};
 use crate::harness::activity::log_event;
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
-use crate::harness::backlog::read_task;
+use crate::harness::backlog::{BacklogStatus, read_task};
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
@@ -14,14 +14,18 @@ use crate::harness::oracle::{
     Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
 };
 use crate::harness::routing::{Caller, ask_caller};
+use crate::harness::state::{Status, simple_state};
 use crate::harness::{CommitType, project_harness_dir};
 use crate::utils::{
-    AbortSignal, IS_STDIN_TERMINAL, create_abort_signal, ensure_newline_if_needed, select_menu,
+    AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, ensure_newline_if_needed,
+    select_menu,
 };
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
+
+use std::path::Path;
 
 const REFUSED: &str = "command denied by the user (NO)";
 
@@ -42,6 +46,11 @@ impl NativeTools for HarnessTools {
         log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
         if let Some(output) = refuse_outside_role_cap(context, call) {
             return Some(output);
+        }
+        if let Some(change) = backlog_change(call)
+            && !ask_backlog_change(context, &change).await
+        {
+            return Some(json!({"error": "refused by the user: the backlog is approved"}));
         }
         if call.name == "request_info" && ask_caller(str_argument(call, "question")) {
             return Some(json!({"status": "asked: the answer will be your next message"}));
@@ -146,6 +155,52 @@ fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Valu
     Some(json!({"error": format!(
         "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
     )}))
+}
+
+/// What an agent wants to change in an approved backlog, when it could make a task easier
+/// to finish than what the user accepted.
+fn backlog_change(call: &ToolCall) -> Option<String> {
+    let dir = project_harness_dir().ok()?;
+    let backlog = simple_state(&dir, "backlog.yaml").ok()?;
+    (backlog.status == Some(Status::Approved))
+        .then(|| describe_backlog_change(&dir, call))
+        .flatten()
+}
+
+fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
+    let id = str_argument(call, "task_id");
+    let oracle = str_argument(call, "oracle").trim();
+    match call.name.as_str() {
+        "add_task" => {
+            let title = str_argument(call, "title");
+            Some(format!("add a task: {title}\n  success command: {oracle}"))
+        }
+        "remove_task" => Some(format!("remove {id}")),
+        "update_task" => {
+            let task = read_task(dir, id).ok()?;
+            let mut changes = vec![];
+            if !oracle.is_empty() && oracle != task.oracle {
+                changes.push(format!(
+                    "change the success command of {id}\n  from: {}\n  to:   {oracle}",
+                    task.oracle
+                ));
+            }
+            if str_argument(call, "status") == "done" && task.status != BacklogStatus::Done {
+                changes.push(format!("mark {id} as done, without checking it"));
+            }
+            (!changes.is_empty()).then(|| changes.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
+    if !*IS_STDIN_TERMINAL {
+        return false;
+    }
+    print_intervention_banner(context, &format!("wants to {}", printable(change)));
+    let answer = spawn_blocking(|| confirm("Accept this change to the backlog?", false)).await;
+    matches!(answer, Ok(Some(true)))
 }
 
 /// An agent saying that a task is done is not enough. Returns why it is refused, if so.
@@ -318,7 +373,7 @@ async fn ask_authorization(
 
 #[cfg(test)]
 mod tests {
-    use super::{Caller, HarnessTools};
+    use super::{Caller, HarnessTools, describe_backlog_change};
     use crate::chat::{AppContext, eval_tool_calls};
     use crate::client::ToolCall;
     use crate::harness::dev_state::dev_state_mut;
@@ -407,6 +462,36 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(results[0].output["error"], "not run: the user interrupted");
+    }
+
+    #[test]
+    fn what_makes_a_task_easier_to_finish_needs_approval() {
+        let dir = std::env::temp_dir().join(format!("penpen-approval-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let task =
+            json!({"id": "T-1", "title": "t", "status": "pending", "oracle": "cargo test a b"});
+        let tasks = [serde_json::from_value(task).unwrap()];
+        crate::harness::backlog::save_backlog(&dir, &tasks).unwrap();
+        let change = |tool, mut args: Value| {
+            args["task_id"] = "T-1".into();
+            describe_backlog_change(&dir, &call(tool, args))
+        };
+        let reworded = change("update_task", json!({"oracle": "cargo test -- a b"})).unwrap();
+        assert!(reworded.contains("from: cargo test a b"), "{reworded}");
+        assert!(reworded.contains("to:   cargo test -- a b"), "{reworded}");
+        assert!(change("update_task", json!({"status": "done"})).is_some());
+        assert!(change("remove_task", json!({})).is_some());
+        assert!(change("add_task", json!({"title": "t"})).is_some());
+        assert_eq!(
+            change("update_task", json!({"oracle": "cargo test a b"})),
+            None
+        );
+        assert_eq!(
+            change("update_task", json!({"notes": "n", "status": "blocked"})),
+            None
+        );
+        assert_eq!(change("read_task", json!({})), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

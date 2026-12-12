@@ -12,8 +12,9 @@ use std::str::Chars;
 const MAX_GLOB_MATCHES: usize = 5000;
 
 /// Nothing here can write a file or run another program, whatever the arguments.
-const HARMLESS: [&str; 12] = [
+const HARMLESS: [&str; 13] = [
     "cat", "du", "echo", "false", "head", "ls", "printf", "pwd", "tail", "test", "true", "wc",
+    "which",
 ];
 
 /// These only print or compare their arguments.
@@ -132,6 +133,26 @@ const GIT_LS_FILES: Options = Options {
         "cached", "deleted", "eol", "error-unmatch", "exclude", "exclude-standard", "full-name",
         "ignored", "modified", "others", "stage", "unmerged",
     ],
+};
+
+const GIT_LS_TREE: Options = Options {
+    short: "dlrtz",
+    short_with_value: "",
+    long: &[
+        "abbrev",
+        "full-name",
+        "full-tree",
+        "long",
+        "name-only",
+        "name-status",
+    ],
+};
+
+/// Without any name, or it would create a branch.
+const GIT_BRANCH: Options = Options {
+    short: "arv",
+    short_with_value: "",
+    long: &["all", "list", "remotes", "show-current", "verbose"],
 };
 
 #[rustfmt::skip]
@@ -385,6 +406,8 @@ fn check_git(args: &[String]) -> Result<(), Reason> {
         "status" => GIT_STATUS,
         "blame" => GIT_BLAME,
         "ls-files" => GIT_LS_FILES,
+        "ls-tree" => GIT_LS_TREE,
+        "branch" if args.iter().all(|v| v.starts_with('-')) => GIT_BRANCH,
         "rev-parse" => GIT_REV_PARSE,
         _ => {
             return Err(format!(
@@ -795,6 +818,10 @@ mod tests {
             "git diff HEAD~1 --stat",
             "git show HEAD:src/main.rs",
             "git blame -L 1,5 src/main.rs",
+            "git ls-tree -r --name-only HEAD",
+            "git branch",
+            "git branch -a --list",
+            "which cargo",
             "ls nothing 2>/dev/null || echo none",
             "ls 2>&1 > /dev/null",
             "ls &> /dev/null;",
@@ -892,6 +919,9 @@ mod tests {
             "git clean -fdx",
             "git checkout .",
             "git branch -D main",
+            "git branch new",
+            "git branch -a new",
+            "git branch -f main HEAD~1",
             "git grep -Orm foo",
             "git -c core.pager=rm log",
             "git -C .. log",

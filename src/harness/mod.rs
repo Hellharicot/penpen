@@ -176,10 +176,45 @@ pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &
     )
 }
 
+const GITIGNORE: &str = "/target/\nnode_modules/\n__pycache__/\n.venv/\n.env\n";
+
+/// Without one, what a build produces would be committed with the tasks. Returns whether
+/// the file was created.
+fn ensure_gitignore(repo: &Path) -> Result<bool> {
+    let path = repo.join(".gitignore");
+    if path.exists() {
+        return Ok(false);
+    }
+    std::fs::write(&path, GITIGNORE)
+        .with_context(|| format!("Unable to create `{}`", path.display()))?;
+    let repo = repo.to_string_lossy();
+    // Committed before there was a `.gitignore`.
+    let (_, tracked, _) = git(&["-C", &repo, "ls-files", "-ci", "--exclude-standard"])?;
+    for folder in ["target", "node_modules", "__pycache__", ".venv"] {
+        if tracked
+            .lines()
+            .any(|v| v.split('/').any(|part| part == folder))
+        {
+            let pattern = format!(":(glob)**/{folder}/**");
+            git(&["-C", &repo, "rm", "-r", "-q", "--cached", "--", &pattern])?;
+        }
+    }
+    Ok(true)
+}
+
+fn repo_root() -> Result<PathBuf> {
+    let (ok, root, stderr) = git(&["rev-parse", "--show-toplevel"])?;
+    if !ok {
+        bail!("Not in a Git repository: {}", stderr.trim());
+    }
+    Ok(PathBuf::from(root.trim()))
+}
+
 pub fn git_commit_task(task_id: &str, commit_type: CommitType, summary: &str) -> Result<bool> {
     if !is_git_dirty()? {
         return Ok(false);
     }
+    ensure_gitignore(&repo_root()?)?;
     git(&["add", "-A"])?;
     let msg = angular_commit_message(commit_type, task_id, summary);
     let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
@@ -461,6 +496,11 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
         git(&["checkout", "-b", PENPEN_BRANCH])?;
     }
 
+    if ensure_gitignore(&repo_root()?)? {
+        git(&["add", "-A"])?;
+        git(&["commit", "-m", "chore: add .gitignore"])?;
+        println!("✓ `.gitignore` created, so that build files are not committed.");
+    }
     init_blackboard(&harness_dir, &base_branch)?;
     let fingerprint = current_repo_fingerprint(&harness_dir)?;
     crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
@@ -506,6 +546,17 @@ pub(crate) fn force_stream_in_dev(config: &AppContext) {
     }
 }
 
+/// The total of the session goes on after a restart.
+fn restore_usage(config: &AppContext, dir: &Path) {
+    let logged = crate::harness::activity::total_usage(dir);
+    let mut conversation = config.conversation.write();
+    let usage = &mut dev_state_mut(&mut conversation).usage;
+    // The log may be disabled, or know less than this process.
+    if logged.input_tokens > usage.input_tokens {
+        *usage = logged;
+    }
+}
+
 pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     match bootstrap_dev().await? {
         BootstrapOutcome::Initialized => {
@@ -546,6 +597,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             force_stream_in_dev(config);
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
+            restore_usage(config, &dir);
             check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
@@ -661,14 +713,21 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
     Ok(rev_list_count_beyond(&cwd, &base) > 0)
 }
 
-/// Resets the locks of the files changed outside the harness, and says so. Returns
-/// whether there was none.
+/// The user decides for the files changed outside the harness: an agent may have done it.
+/// Returns whether all the locks are still there.
 pub fn check_blackboard(dir: &Path) -> Result<bool> {
-    let tampered = crate::harness::state::verify_blackboard_integrity(dir)?;
-    for f in &tampered {
-        println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
+    let mut is_intact = true;
+    for file in crate::harness::state::changed_files(dir)? {
+        let question = format!("`{file}` was changed outside PenPen. Keep the change?");
+        if *crate::utils::IS_STDIN_TERMINAL && confirm(&question, true) == Some(true) {
+            crate::harness::state::record_checksum(dir, &file)?;
+        } else {
+            crate::harness::state::unlock_file(dir, &file)?;
+            println!("⚠ `{file}` is unlocked: its phase has to be validated again.");
+            is_intact = false;
+        }
     }
-    Ok(tampered.is_empty())
+    Ok(is_intact)
 }
 
 pub fn apply_phase_command(phase: &str) -> Result<()> {
@@ -825,6 +884,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
         .set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
     force_stream_in_dev(config);
+    restore_usage(config, &dir);
     let phase = crate::harness::state::current_phase(&dir)?;
     set_dev_pilot(config, phase.pilot());
     println!(
@@ -1311,5 +1371,32 @@ mod tests {
         )
         .unwrap();
         ok && !stdout.trim().is_empty()
+    }
+
+    #[test]
+    fn a_gitignore_is_created_and_build_files_are_no_longer_tracked() {
+        let repo = env::temp_dir().join(format!("penpen-gitignore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        create_dir_all(repo.join("target/debug")).unwrap();
+        write(repo.join("target/debug/app"), "binary").unwrap();
+        write(repo.join("main.rs"), "fn main() {}").unwrap();
+        let path = repo.to_string_lossy().into_owned();
+        let git_in = |args: &[&str]| {
+            let args = [&["-C", &path], args].concat();
+            run_command_with_output("git", &args, None).unwrap().1
+        };
+        git_in(&["init", "-q"]);
+        git_in(&["add", "-A"]);
+        assert!(super::ensure_gitignore(&repo).unwrap());
+        git_in(&["add", "-A"]);
+        assert_eq!(git_in(&["ls-files"]), ".gitignore\nmain.rs\n");
+        assert!(repo.join("target/debug/app").exists());
+        write(repo.join(".gitignore"), "mine").unwrap();
+        assert!(!super::ensure_gitignore(&repo).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(repo.join(".gitignore")).unwrap(),
+            "mine"
+        );
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

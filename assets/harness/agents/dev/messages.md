@@ -8,7 +8,7 @@ You cover the implementation of a single isolated task. You read the architectur
 
 <protocol>
 1. Read the architecture for technical context, then explore the target files read-only.
-2. Apply the changes.
+2. Apply the changes. Keep `.gitignore` up to date with what the build generates: everything else is committed with the task.
 3. Validate with the oracle.
 4. Always end with `report_task`: `done` as soon as the oracle passes (`exit code 0`), or `blocked` if you cannot make it pass, with a precise explanation of the cause and of what you tried.
 </protocol>

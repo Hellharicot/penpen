@@ -1,10 +1,10 @@
 name: dispatch_backlogger
-description: "Passes `architecture.md` to the %backlogger% agent so that it produces backlog.yaml."
+description: "Asks the %backlogger% agent to write the tasks of backlog.yaml from `architecture.md`, or to correct one, such as a wrong success command."
 parameters:
   type: object
   properties:
     question:
       type: string
-      description: Context to pass to %backlogger% (architecture.md, delta to cover, OBJ-x already covered).
+      description: Context to pass to %backlogger% (delta to cover and OBJ-x already covered, or the task to correct, what is wrong and why).
   required:
     - question

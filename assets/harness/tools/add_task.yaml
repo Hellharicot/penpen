@@ -11,7 +11,7 @@ parameters:
       description: Detailed description of the task.
     oracle:
       type: string
-      description: Command that succeeds (exit code 0) only when the task is done, e.g. cargo test parser. Only the command, without any other text, as the harness runs it to accept the task.
+      description: Command that succeeds (exit code 0) only when the task is done, e.g. cargo test parser. Only write a command whose syntax you are sure of, as it cannot be tried before the code exists (cargo test takes a single filter, several go after --, as in cargo test -- parse money). Only the command, without any other text, as the harness runs it to accept the task.
     depends_on:
       type: array
       items:

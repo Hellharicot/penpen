@@ -2,6 +2,8 @@
 //! `chat::DevMode`. Only meaningful in `WorkingMode::Dev`, never persisted as such.
 use crate::chat::session::Session;
 use crate::chat::{Conversation, DevMode, TokenUsage};
+use crate::harness::pilot_session::phase_session_name;
+use crate::harness::state::pilot_phase;
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -40,8 +42,14 @@ impl DevState {
 
 impl DevMode for DevState {
     fn prompt_variables(&self) -> Vec<(&'static str, String)> {
-        let pilot = self.pilot.clone();
-        pilot.map(|v| ("dev_pilot", v)).into_iter().collect()
+        let Some(pilot) = self.pilot.clone() else {
+            return vec![];
+        };
+        // Prompts show the tokens next to the session: here, that of the pilot.
+        let session = pilot_phase(&pilot).and_then(phase_session_name);
+        let mut variables = vec![("dev_pilot", pilot)];
+        variables.extend(session.map(|v| ("session", v.to_string())));
+        variables
     }
 
     fn model_id(&self) -> Option<&str> {
@@ -93,7 +101,16 @@ pub fn dev_state_mut(conversation: &mut Conversation) -> &mut DevState {
 
 #[cfg(test)]
 mod tests {
-    use super::{DevState, Session};
+    use super::{DevMode, DevState, Session};
+
+    #[test]
+    fn the_prompt_shows_the_session_of_the_pilot() {
+        let mut state = DevState::default();
+        assert!(state.prompt_variables().is_empty());
+        state.pilot = Some("%lead%".to_string());
+        let variables = state.prompt_variables();
+        assert!(variables.contains(&("session", "exec".to_string())));
+    }
 
     #[test]
     fn a_pilot_never_takes_over_the_session_of_another() {

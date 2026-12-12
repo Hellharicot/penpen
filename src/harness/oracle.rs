@@ -64,15 +64,14 @@ pub async fn run_command(
     command_runner::run(job, Duration::from_secs(timeout), max_chars, abort_signal).await
 }
 
-/// Runs the success command of a task, when the user lists it. Returns why the task is
-/// not done, if so.
-pub async fn verify_task(
+/// Runs the success command of a task. `None` if the user does not list it.
+pub async fn run_success_command(
     settings: &Settings,
     project: &Path,
     task: &BacklogTask,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Option<Value>> {
-    let line = task.oracle.trim().trim_matches('`').trim();
+    let line = task.success_command();
     let plan = CommandPolicy::new(&settings.harness.read(), project).and_then(|v| v.check(line));
     let plan = match plan {
         Ok(plan) if plan.has_oracle() => plan,
@@ -83,18 +82,33 @@ pub async fn verify_task(
         dimmed_text(&format!(">> checking {}: {line}", task.id))
     );
     let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
-    if result["exit_code"] == 0 {
-        return Ok(None);
+    match result["exit_code"] == 0 {
+        true => println!("✓ `{line}` passes."),
+        false => println!("✗ `{line}` fails."),
     }
-    println!("✗ `{line}` fails: {} is not accepted.", task.id);
-    Ok(Some(json!({
-        "error": format!(
-            "{} is not done: its success command `{line}` fails. Fix it and report again, or \
-             report it as `blocked` with the cause.",
-            task.id
-        ),
-        "result": result,
-    })))
+    Ok(Some(result))
+}
+
+/// Returns why the task is not done, if so. Trusts the report when there is no check.
+pub async fn verify_task(
+    settings: &Settings,
+    project: &Path,
+    task: &BacklogTask,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let result = run_success_command(settings, project, task, abort_signal).await?;
+    Ok(result.filter(|v| v["exit_code"] != 0).map(|result| {
+        json!({
+            "error": format!(
+                "{} is not done: its success command `{}` fails. Fix it and report again, or \
+                 report it as `blocked` with the cause. If the command itself is wrong, say so: \
+                 only the user can accept another one.",
+                task.id,
+                task.success_command()
+            ),
+            "result": result,
+        })
+    }))
 }
 
 /// Tells the agents which commands the user listed, so they need not guess.
