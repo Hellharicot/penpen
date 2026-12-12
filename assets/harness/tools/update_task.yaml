@@ -26,6 +26,9 @@ parameters:
       items:
         type: string
       description: New list of covered OBJ-x objectives (replaces the existing one).
+    oracle:
+      type: string
+      description: New success command, when the current one is wrong. It must check as much as before. Once the backlog is approved, the user has to accept the change.
     notes:
       type: string
       description: Notes, replaced if non-empty.

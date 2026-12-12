@@ -747,13 +747,10 @@ pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<P
     Ok(phase)
 }
 
-/// Files changed outside the harness lose their locks. Returns their names.
-pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
-    let state = load_state(dir)?;
-    let Some(checksums) = state.checksums.clone() else {
-        return Ok(Vec::new());
-    };
-    let mut tampered = Vec::new();
+/// Files changed outside the harness since it last wrote them.
+pub fn changed_files(dir: &Path) -> Result<Vec<String>> {
+    let checksums = load_state(dir)?.checksums.unwrap_or_default();
+    let mut changed = Vec::new();
     for (file, expected) in &checksums {
         let path = dir.join(file);
         if !path.exists() {
@@ -762,43 +759,34 @@ pub fn verify_blackboard_integrity(dir: &Path) -> Result<Vec<String>> {
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
         if crate::utils::sha256(&content) != *expected {
-            tampered.push(file.clone());
+            changed.push(file.clone());
         }
     }
-    for file in &tampered {
-        if let Some(key) = state_key(file) {
-            match key {
-                "specs" => {
-                    let _ = update_state_typed(dir, file, &[("status", "DRAFT")]);
-                }
-                "audit" => {
-                    let _ = update_state_typed(
-                        dir,
-                        file,
-                        &[("verdict", "PENDING"), ("gate", "PENDING")],
-                    );
-                }
-                _ => {
-                    let _ = update_state_typed(
-                        dir,
-                        file,
-                        &[("status", "DRAFT"), ("verdict", "PENDING")],
-                    );
-                }
-            }
-        }
-        let _ = record_checksum(dir, file);
+    changed.sort();
+    Ok(changed)
+}
+
+/// A file whose change is not approved has to be validated again.
+pub fn unlock_file(dir: &Path, file: &str) -> Result<()> {
+    let reset: &[(&str, &str)] = match state_key(file) {
+        Some("specs") => &[("status", "DRAFT")],
+        Some("audit") => &[("verdict", "PENDING"), ("gate", "PENDING")],
+        Some(_) => &[("status", "DRAFT"), ("verdict", "PENDING")],
+        None => &[],
+    };
+    if !reset.is_empty() {
+        update_state_typed(dir, file, reset)?;
     }
-    Ok(tampered)
+    record_checksum(dir, file)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         AuditSnapshot, AuditState, BlackboardState, Gate, Phase, PlanSnapshot, ReviewSnapshot,
-        SpecSnapshot, SpecState, Status, Verdict, create_dir_all, current_phase,
+        SpecSnapshot, SpecState, Status, Verdict, changed_files, create_dir_all, current_phase,
         current_phase_with_pilot, deduce_phase, load_state, read_to_string, save_state, spec_state,
-        state_path, verify_blackboard_integrity, write, write_blackboard_file,
+        state_path, unlock_file, write, write_blackboard_file,
     };
     use std::env;
     use std::path::PathBuf;
@@ -1004,13 +992,14 @@ mod tests {
         .unwrap();
         let state = load_state(&dir).unwrap();
         assert!(state.checksums.as_ref().unwrap().contains_key("specs.yaml"));
-        assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
+        assert!(changed_files(&dir).unwrap().is_empty());
         std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
-        let tampered = verify_blackboard_integrity(&dir).unwrap();
+        let tampered = changed_files(&dir).unwrap();
+        unlock_file(&dir, "specs.yaml").unwrap();
         assert_eq!(tampered, vec!["specs.yaml".to_string()]);
         let s = spec_state(&dir).unwrap();
         assert_eq!(s.status, Some(Status::Draft));
-        assert!(verify_blackboard_integrity(&dir).unwrap().is_empty());
+        assert!(changed_files(&dir).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -29,7 +29,7 @@ pub use self::loader::{
     DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,
     load_protocol_path, load_recursive_url, load_url,
 };
-pub use self::menu::{confirm, select_menu};
+pub use self::menu::{confirm, edit_text, select_menu};
 pub use self::path::{
     expand_glob_paths, get_patch_extension, list_file_names, resolve_home_dir, safe_join_path,
     to_absolute_path,

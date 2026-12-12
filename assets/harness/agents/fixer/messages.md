@@ -18,7 +18,9 @@ consult the explorer, the blackboard or the user.
 2. Dig into the code yourself read-only (`run_read`) to establish the facts.
 3. If something the code cannot tell is still missing, ask the lead through
    `request_info`, with what you found so far.
-4. Write `fix.md` with a single root cause proven by `file:line` references, a
+4. If the code is right and the success command of the task is wrong, tell the lead
+   through `request_info`: only it can have the command corrected.
+5. Write `fix.md` with a single root cause proven by `file:line` references, a
    minimal fix (1-3 files) and a non-interactive oracle (`exit code 0`).
 </protocol>
 

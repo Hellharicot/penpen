@@ -254,6 +254,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             let review = opt_str_arg("review");
             let covers = opt_vec_arg("covers");
             let notes = opt_str_arg("notes");
+            let oracle = opt_str_arg("oracle");
             hb::update_task(
                 dir,
                 &id,
@@ -262,6 +263,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 review.as_deref(),
                 covers.as_deref(),
                 notes.as_deref(),
+                oracle.as_deref(),
             )?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "updated"}))
         }

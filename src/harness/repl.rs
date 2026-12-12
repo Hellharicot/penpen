@@ -7,27 +7,28 @@ use crate::function::truncate_tool_output_with;
 use crate::harness::agents::resolve_harness_agent;
 use crate::harness::attempts::{self, Help};
 use crate::harness::backlog::{
-    BacklogStatus, BacklogTask, all_tasks_done, build_task_context, load_backlog,
-    next_pending_task, read_task,
+    BacklogStatus, BacklogTask, all_tasks_done, build_task_context, change_success_command,
+    load_backlog, mark_task_done, next_pending_task, read_task,
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
     CloseAction, CloseOutcome, apply_close_action, blackboard_root_is_empty, close_action_label,
     current_review_verdict, verdict_options,
 };
-use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::oracle::run_success_command;
 use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{CommitType, project_harness_dir};
-use crate::utils::{AbortSignal, dimmed_text, ensure_newline_if_needed, select_menu};
+use crate::utils::{AbortSignal, dimmed_text, edit_text, ensure_newline_if_needed, select_menu};
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
 
 use std::path::Path;
 
@@ -134,18 +135,6 @@ async fn run_pilot_turn(
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
     println!();
-    crate::harness::activity::log_event(
-        &config.settings.harness,
-        role,
-        "pilot_start",
-        "",
-        &format!("pilot {pilot} started"),
-        "",
-        0,
-        0,
-        0,
-        0.0,
-    );
     let phase_name = match pilot {
         "%specifier%" => "specs",
         "%auditor%" => "audit",
@@ -175,17 +164,34 @@ async fn run_pilot_turn(
         }
         dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
     }
-    // A resumed session already has its context.
-    let inject_message = !is_kickoff || is_new_session;
+    let is_resumed = dev_state_mut(&mut config.conversation.write())
+        .pilot_session
+        .as_mut()
+        .is_some_and(|v| v.messages_mut().len() > 1);
+    if is_kickoff && is_resumed {
+        // Some APIs refuse a conversation that ends with a reply, so wait for the user.
+        println!("→ {pilot} is back with its conversation: type a message to go on.");
+        return Ok(Some(String::new()));
+    }
+    crate::harness::activity::log_event(
+        &config.settings.harness,
+        role,
+        "pilot_start",
+        "",
+        &format!("pilot {pilot} started"),
+        "",
+        0,
+        0,
+        0,
+        0.0,
+    );
     let result = {
         let user_msg = Message::new(MessageRole::User, MessageContent::Text(message.to_string()));
         let mut session = dev_state_mut(&mut config.conversation.write())
             .pilot_session
             .take()
             .unwrap_or_default();
-        if inject_message {
-            session.push_message(user_msg);
-        }
+        session.push_message(user_msg);
         let max_rounds = config.settings.harness.read().max_rounds;
         let result = run_subagent_session_inner(
             config,
@@ -337,13 +343,8 @@ async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<boo
         let args = json!({"task_id": task.id});
         let reply = ask_agent(config, "dispatch_dev", &args, &abort_signal).await?;
         if read_task(&dir, &task.id)?.status == BacklogStatus::Done {
-            let plan_task = crate::harness::phases::PlanTask {
-                id: task.id.clone(),
-                title: task.title.clone(),
-                done: true,
-            };
             // What was changed after the report.
-            commit_task_if_dirty(&plan_task, CommitType::Chore, &task.title)?;
+            commit_task(&task, CommitType::Chore)?;
             attempts::forget_task(&task.id);
             println!("✓ task {} done.", task.id);
             continue;
@@ -351,11 +352,20 @@ async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<boo
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
         println!("✗ task {} failed (attempt {failures}).", task.id);
-        if !find_help(config, &dir, &task, failures, &abort_signal).await? {
-            // `:exec` starts again from the first attempt.
-            attempts::forget_task(&task.id);
-            println!("⏸ Phase 4 stopped on {} — `:exec` to try again.", task.id);
-            return Ok(false);
+        match find_help(config, &dir, &task, failures, &abort_signal).await? {
+            Next::Retry => {}
+            Next::Accept => {
+                mark_task_done(&dir, &task.id)?;
+                commit_task(&task, CommitType::Feat)?;
+                attempts::forget_task(&task.id);
+                println!("✓ task {} accepted.", task.id);
+            }
+            Next::Stop => {
+                // `:exec` starts again from the first attempt.
+                attempts::forget_task(&task.id);
+                println!("⏸ Phase 4 stopped on {} — `:exec` to try again.", task.id);
+                return Ok(false);
+            }
         }
     }
     if all_tasks_done(&dir)? {
@@ -374,6 +384,22 @@ async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<boo
     Ok(false)
 }
 
+/// What to do with a task that failed.
+enum Next {
+    Retry,
+    Accept,
+    Stop,
+}
+
+fn commit_task(task: &BacklogTask, commit_type: CommitType) -> Result<bool> {
+    let plan_task = crate::harness::phases::PlanTask {
+        id: task.id.clone(),
+        title: task.title.clone(),
+        done: true,
+    };
+    commit_task_if_dirty(&plan_task, commit_type, &task.title)
+}
+
 async fn ask_agent(
     config: &AppContext,
     tool: &str,
@@ -386,14 +412,14 @@ async fn ask_agent(
     Ok(reply.unwrap_or_default().to_string())
 }
 
-/// Gets advice for the next attempt. Returns `false` if the user stops there.
+/// Gets advice for the next attempt, or the decision of the user.
 async fn find_help(
     config: &AppContext,
     dir: &Path,
     task: &BacklogTask,
     failures: usize,
     abort_signal: &AbortSignal,
-) -> Result<bool> {
+) -> Result<Next> {
     let (from, advice) = match Help::after(failures) {
         Help::Explorer => {
             println!("→ %explorer% looks for the cause");
@@ -421,20 +447,59 @@ async fn find_help(
             };
             ("%fixer%", with_document(reply, file))
         }
-        Help::User => {
-            println!("{}", attempts::describe_failures(&task.id));
-            let question = format!("How should %dev% go on with {}? (Enter to stop)", task.id);
-            let answer = tokio::task::spawn_blocking(move || ReplPrompter.prompt(&question)).await;
-            match answer {
-                Ok(Ok(text)) if !text.trim().is_empty() => ("the user", text),
-                _ => return Ok(false),
-            }
-        }
+        Help::User => return ask_user(config, dir, task, abort_signal).await,
     };
     let max_chars = config.settings.tools.read().max_tool_output_chars;
     let advice = truncate_tool_output_with(advice, max_chars);
     attempts::advise(&task.id, from, &advice);
-    Ok(true)
+    Ok(Next::Retry)
+}
+
+/// The user has the last word on a task.
+async fn ask_user(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    abort_signal: &AbortSignal,
+) -> Result<Next> {
+    println!("{}", attempts::describe_failures(&task.id));
+    let title = format!("{} failed. What do you want to do?", task.id);
+    let options = vec![
+        "Give advice to %dev% and try again".to_string(),
+        format!("Change its success command (`{}`)", task.success_command()),
+        "Accept the task as done".to_string(),
+        "Stop here".to_string(),
+    ];
+    match spawn_blocking(move || select_menu(&title, options)).await? {
+        Some(0) => {
+            let question = format!("How should %dev% go on with {}?", task.id);
+            let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
+                return Ok(Next::Stop);
+            };
+            attempts::advise(&task.id, "the user", &advice);
+            Ok(Next::Retry)
+        }
+        Some(1) => {
+            let current = task.success_command().to_string();
+            let edited = spawn_blocking(move || edit_text("Success command:", &current)).await?;
+            let Some(command) = edited else {
+                return Ok(Next::Stop);
+            };
+            change_success_command(dir, &task.id, &command)?;
+            let task = read_task(dir, &task.id)?;
+            let project = std::env::current_dir()?;
+            let signal = Some(abort_signal.clone());
+            let result = run_success_command(&config.settings, &project, &task, signal).await?;
+            if result.is_some_and(|v| v["exit_code"] == 0) {
+                return Ok(Next::Accept);
+            }
+            let advice = format!("The success command is now `{command}`.");
+            attempts::advise(&task.id, "the user", &advice);
+            Ok(Next::Retry)
+        }
+        Some(2) => Ok(Next::Accept),
+        _ => Ok(Next::Stop),
+    }
 }
 
 /// The lead answers the questions of the fixer: it knows the specs, the backlog and what
@@ -456,7 +521,8 @@ async fn ask_fixer(
             "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer on the \
              blackboard, with `ask_explorer`, or from the user with `escalate_user`. Your reply is \
              passed on to the fixer as is, so only write the answer, self-contained. Do not call \
-             `ask_fixer` or `dispatch_dev`: the harness goes on with the task."
+             `ask_fixer` or `dispatch_dev`: the harness goes on with the task. If its success \
+             command is itself wrong, have it corrected with `dispatch_backlogger` first."
         );
         let signal = abort_signal.clone();
         let Some(answer) = run_pilot_turn(config, signal, "%lead%", &message, false).await? else {

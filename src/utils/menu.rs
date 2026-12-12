@@ -1,4 +1,4 @@
-use inquire::{Confirm, InquireError, Select};
+use inquire::{Confirm, InquireError, Select, Text};
 
 /// Returns the index of the option, or `None` if cancelled.
 pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
@@ -31,6 +31,16 @@ pub fn select_menu(title: &str, options: Vec<String>) -> Option<usize> {
             None
         }
     }
+}
+
+/// Edits `initial`. Returns `None` if cancelled or empty.
+pub fn edit_text(prompt: &str, initial: &str) -> Option<String> {
+    let text = Text::new(prompt)
+        .with_initial_value(initial)
+        .prompt()
+        .ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
 }
 
 /// Returns `None` if cancelled.
