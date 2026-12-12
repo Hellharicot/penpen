@@ -1,22 +1,22 @@
-# Exploration : [Sujet exploré]
+# Exploration: [Subject explored]
 
-Produit par `%explorer%`.
+Produced by `%explorer%`.
 
-## 1. Périmètre exploré
+## 1. Scope explored
 
-- **Question de départ** : [Question précise à laquelle répondre]
-- **Fichiers / zones du dépôt concernées** : [Liste]
+- **Initial question**: [Precise question to answer]
+- **Files / areas of the repository involved**: [List]
 
-## 2. Carte factuelle du code
+## 2. Factual map of the code
 
-- `src/chemin/fichier.rs:42` — [Rôle exact de ce symbole/bloc]
-- `src/autre.rs:10` — [Comportement observé]
+- `src/path/file.rs:42` — [Exact role of this symbol/block]
+- `src/other.rs:10` — [Observed behavior]
 
-## 3. Contraintes & observations
+## 3. Constraints & observations
 
-- [Contrainte technique découverte]
-- [Dette ou friction identifiée]
+- [Technical constraint discovered]
+- [Debt or friction identified]
 
-## 4. Synthèse
+## 4. Summary
 
-- [Réponse courte à la question de départ, factuelle]
+- [Short, factual answer to the initial question]

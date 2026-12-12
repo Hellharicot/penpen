@@ -1,10 +1,10 @@
 name: remove_task
-description: Supprime une tâche du backlog.yaml.
+description: Removes a task from backlog.yaml.
 parameters:
   type: object
   properties:
     task_id:
       type: string
-      description: Identifiant de la tâche à supprimer (ex. T-1).
+      description: Identifier of the task to remove (e.g. T-1).
   required:
     - task_id

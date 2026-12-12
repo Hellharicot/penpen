@@ -1,18 +1,18 @@
-//! `specs.yaml` structuré (C85) : objectifs `OBJ-x` du blackboard, à la
-//! racine du dossier harness (à côté de `state.yaml` et `backlog.yaml`).
+//! Structured `specs.yaml`: the blackboard's `OBJ-x` objectives, at the root
+//! of the harness directory (next to `state.yaml` and `backlog.yaml`).
 //!
-//! - [`SpecsYaml`] : enveloppe `{objectives: Vec<SpecObjective>, next_id}` ;
-//! - [`SpecObjective`] : `{id: OBJ-x, title, given, when, then, covers?}` ;
-//! - [`persist_specs_yaml`] / [`load_specs_yaml`] : persistance YAML + checksum
-//!   dans `state.yaml` (lecture tolérante si le fichier est absent) ;
-//! - CRUD (C91) : [`add_spec`] / [`update_spec`] / [`remove_spec`] /
-//!   [`read_spec`] / [`read_specs`] — les IDs `OBJ-<n>` sont alloués par le
-//!   harnais (max+1, jamais réutilisés après `remove_spec`, compteur
-//!   persistant `next_id`) ;
-//! - `specs.yaml` est créé à l'init du blackboard avec le template
-//!   `objectives: []`.
+//! - [`SpecsYaml`]: envelope `{objectives: Vec<SpecObjective>, next_id}`;
+//! - [`SpecObjective`]: `{id: OBJ-x, title, given, when, then, covers?}`;
+//! - [`persist_specs_yaml`] / [`load_specs_yaml`]: YAML persistence + checksum
+//!   in `state.yaml` (a missing file is tolerated on read);
+//! - CRUD: [`add_spec`] / [`update_spec`] / [`remove_spec`] /
+//!   [`read_spec`] / [`read_specs`] — `OBJ-<n>` IDs are allocated by the
+//!   harness (max+1, never reused after `remove_spec`, persistent
+//!   `next_id` counter);
+//! - `specs.yaml` is created when the blackboard is initialized, with the
+//!   `objectives: []` template.
 //!
-//! Aucune fonction de ce module ne fait d'appel LLM réel.
+//! No function in this module makes a real LLM call.
 
 use crate::harness::state::record_checksum;
 
@@ -21,17 +21,17 @@ use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
 
-/// Nom du fichier specs structurées à la racine du dossier harness.
+/// Name of the structured specs file at the root of the harness directory.
 pub const SPECS_FILE: &str = "specs.yaml";
 
-/// Template YAML vide de `specs.yaml` (créé à l'init du blackboard).
+/// Empty YAML template for `specs.yaml` (created at blackboard init).
 #[allow(dead_code)]
 pub const SPECS_TEMPLATE: &str = "objectives: []\nnext_id: 1\n";
 
-/// Un objectif `OBJ-x` de `specs.yaml` (C85).
+/// An `OBJ-x` objective in `specs.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecObjective {
-    /// Identifiant `OBJ-<n>`.
+    /// Identifier `OBJ-<n>`.
     pub id: String,
     #[serde(default)]
     pub title: String,
@@ -41,18 +41,18 @@ pub struct SpecObjective {
     pub when: String,
     #[serde(default)]
     pub then: String,
-    /// Objectifs liés couverts par celui-ci (optionnel).
+    /// Related objectives covered by this one (optional).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub covers: Vec<String>,
 }
 
-/// Enveloppe racine de `specs.yaml`.
+/// Root envelope of `specs.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SpecsYaml {
     #[serde(default)]
     pub objectives: Vec<SpecObjective>,
-    /// Compteur persistant d'allocation des IDs `OBJ-<n>` (C91) : vaut
-    /// max+1 des IDs jamais alloués (jamais réutilisé après `remove_spec`).
+    /// Persistent allocation counter for `OBJ-<n>` IDs: max+1 of all IDs ever
+    /// allocated (never reused after `remove_spec`).
     #[serde(default = "default_next_id")]
     pub next_id: u64,
 }
@@ -62,11 +62,11 @@ fn default_next_id() -> u64 {
 }
 
 impl SpecsYaml {
-    /// Prochain ID `OBJ-<n>` alloué (max+1 persistant, C91).
+    /// Next allocated `OBJ-<n>` ID (persistent max+1).
     pub fn allocate_id(&mut self) -> String {
-        // Le compteur ne descend jamais, même si des objectifs ont été
-        // supprimés : on prend le max entre `next_id` et le max des IDs
-        // encore présents + 1 (robustesse si next_id absent d'un vieux fichier).
+        // The counter never goes down, even if objectives were removed: take
+        // the max of `next_id` and the highest ID still present + 1 (robust
+        // when `next_id` is missing from an old file).
         let max_present = self
             .objectives
             .iter()
@@ -85,12 +85,12 @@ impl SpecsYaml {
     }
 }
 
-/// Chemin de `specs.yaml` dans le dossier harness `dir`.
+/// Path of `specs.yaml` in the harness directory `dir`.
 pub fn specs_path(dir: &Path) -> std::path::PathBuf {
     dir.join(SPECS_FILE)
 }
 
-/// Écrit `specs.yaml` (écriture harnais) et enregistre son checksum dans
+/// Writes `specs.yaml` (harness write) and records its checksum in
 /// `state.yaml`.
 pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
@@ -101,8 +101,8 @@ pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
     Ok(())
 }
 
-/// Charge `specs.yaml` ; retourne une structure vide si le fichier est absent
-/// (tolérant).
+/// Loads `specs.yaml`; returns an empty structure if the file is missing
+/// (tolerant).
 pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
     let path = specs_path(dir);
     if !path.exists() {
@@ -115,8 +115,8 @@ pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
     Ok(specs)
 }
 
-/// Crée `specs.yaml` (template `objectives: []`) s'il n'existe pas encore.
-/// Retourne `true` si le fichier a été créé.
+/// Creates `specs.yaml` (`objectives: []` template) if it does not exist yet.
+/// Returns `true` if the file was created.
 pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
     let path = specs_path(dir);
     if path.exists() {
@@ -126,15 +126,15 @@ pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-// --- C91 : migration one-shot specs.md -> specs.yaml ---
+// --- One-shot migration specs.md -> specs.yaml ---
 
-/// Nom du fichier d'archive d'un ancien `specs.md` (C91).
-pub const LEGACY_SPECS_MD_ARCHIVE: &str = "specs.md.pre-refonte";
+/// Archive file name for a legacy `specs.md`.
+pub const LEGACY_SPECS_MD_ARCHIVE: &str = "specs.md.pre-migration";
 
-/// C91 : migration one-shot — si un ancien `specs.md` existe dans le
-/// blackboard `dir` et que `specs.yaml` n'existe pas encore, archiver
-/// `specs.md` en `specs.md.pre-refonte` et créer `specs.yaml` (template
-/// vide). Idempotent.
+/// One-shot migration: if a legacy `specs.md` exists in the blackboard `dir`
+/// and `specs.yaml` does not exist yet, archive `specs.md` as
+/// `specs.md.pre-migration` and create `specs.yaml` (empty template).
+/// Idempotent.
 pub fn migrate_legacy_specs_md(dir: &Path) -> Result<()> {
     let legacy = dir.join("specs.md");
     if !legacy.exists() || specs_path(dir).exists() {
@@ -152,11 +152,11 @@ pub fn migrate_legacy_specs_md(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// --- C91 : CRUD des specs ---
+// --- Specs CRUD ---
 
-/// `add_spec(title, given, when, then, covers)` : ajoute un objectif à
-/// `specs.yaml` avec un ID `OBJ-<n>` alloué par le harnais (max+1 persistant,
-/// jamais réutilisé). Retourne l'ID alloué.
+/// `add_spec(title, given, when, then, covers)`: adds an objective to
+/// `specs.yaml` with an `OBJ-<n>` ID allocated by the harness (persistent
+/// max+1, never reused). Returns the allocated ID.
 pub fn add_spec(
     dir: &Path,
     title: &str,
@@ -179,8 +179,8 @@ pub fn add_spec(
     Ok(id)
 }
 
-/// `update_spec(id, ...)` : met à jour un objectif existant (champs fournis
-/// remplacés, `covers` remplacée si non vide). Erreur si l'ID est inconnu.
+/// `update_spec(id, ...)`: updates an existing objective (only the provided
+/// fields are replaced, `covers` included). Fails if the ID is unknown.
 pub fn update_spec(
     dir: &Path,
     id: &str,
@@ -215,8 +215,8 @@ pub fn update_spec(
     Ok(())
 }
 
-/// `remove_spec(id)` : supprime un objectif de `specs.yaml`. L'ID n'est jamais
-/// réutilisé (compteur `next_id` persistant). Erreur si l'ID est inconnu.
+/// `remove_spec(id)`: removes an objective from `specs.yaml`. The ID is never
+/// reused (persistent `next_id` counter). Fails if the ID is unknown.
 pub fn remove_spec(dir: &Path, id: &str) -> Result<()> {
     let mut specs = load_specs_yaml(dir)?;
     let before = specs.objectives.len();
@@ -228,8 +228,8 @@ pub fn remove_spec(dir: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// `read_spec(id)` : retourne un objectif de `specs.yaml`. Erreur si l'ID est
-/// inconnu.
+/// `read_spec(id)`: returns an objective from `specs.yaml`. Fails if the ID is
+/// unknown.
 pub fn read_spec(dir: &Path, id: &str) -> Result<SpecObjective> {
     let specs = load_specs_yaml(dir)?;
     specs
@@ -239,7 +239,7 @@ pub fn read_spec(dir: &Path, id: &str) -> Result<SpecObjective> {
         .ok_or_else(|| anyhow::anyhow!("Unknown spec id `{id}` in `{SPECS_FILE}`"))
 }
 
-/// `read_specs()` : retourne tous les objectifs de `specs.yaml`.
+/// `read_specs()`: returns all objectives from `specs.yaml`.
 pub fn read_specs(dir: &Path) -> Result<Vec<SpecObjective>> {
     Ok(load_specs_yaml(dir)?.objectives)
 }
@@ -271,15 +271,15 @@ mod tests {
             objectives: vec![
                 SpecObjective {
                     id: "OBJ-1".into(),
-                    title: "Premier objectif".into(),
-                    given: "un contexte".into(),
-                    when: "une action".into(),
-                    then: "un résultat".into(),
+                    title: "First objective".into(),
+                    given: "a context".into(),
+                    when: "an action".into(),
+                    then: "a result".into(),
                     covers: Vec::new(),
                 },
                 SpecObjective {
                     id: "OBJ-2".into(),
-                    title: "Second objectif".into(),
+                    title: "Second objective".into(),
                     given: "g".into(),
                     when: "w".into(),
                     then: "t".into(),
@@ -296,7 +296,7 @@ mod tests {
         let specs = sample_specs();
         persist_specs_yaml(&dir, &specs).unwrap();
         assert_eq!(load_specs_yaml(&dir).unwrap(), specs);
-        // Checksum enregistré -> pas de tampering détecté.
+        // Checksum recorded -> no tampering detected.
         assert!(
             crate::harness::state::verify_blackboard_integrity(&dir)
                 .unwrap()
@@ -317,35 +317,35 @@ mod tests {
     fn ensure_specs_file_writes_empty_template_once() {
         let dir = tmp_dir("ensure");
         assert!(ensure_specs_file(&dir).unwrap());
-        assert!(!ensure_specs_file(&dir).unwrap(), "déjà créé");
+        assert!(!ensure_specs_file(&dir).unwrap(), "already created");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn c91_migrate_legacy_specs_md_archives_and_creates_yaml() {
-        let dir = tmp_dir("c91-mig");
-        fs::write(dir.join("specs.md"), "# Ancienne spec\n").unwrap();
+    fn migrate_legacy_specs_md_archives_and_creates_yaml() {
+        let dir = tmp_dir("mig");
+        fs::write(dir.join("specs.md"), "# Old spec\n").unwrap();
         migrate_legacy_specs_md(&dir).unwrap();
-        assert!(!dir.join("specs.md").exists(), "specs.md archivé");
+        assert!(!dir.join("specs.md").exists(), "specs.md archived");
         assert!(dir.join(LEGACY_SPECS_MD_ARCHIVE).exists());
-        assert!(dir.join(SPECS_FILE).exists(), "specs.yaml créé");
+        assert!(dir.join(SPECS_FILE).exists(), "specs.yaml created");
         // Idempotent.
         migrate_legacy_specs_md(&dir).unwrap();
         let _ = fs::remove_dir_all(&dir);
     }
 
-    // --- C91 : CRUD ---
+    // --- CRUD ---
 
     #[test]
-    fn c91_add_spec_allocates_obj_1_then_obj_2_after_remove() {
-        let dir = tmp_dir("c91-crud");
+    fn add_spec_allocates_obj_1_then_obj_2_after_remove() {
+        let dir = tmp_dir("crud");
         // add_spec -> OBJ-1.
         let id1 = add_spec(&dir, "t1", "g", "w", "t", &[]).unwrap();
         assert_eq!(id1, "OBJ-1");
-        // remove_spec puis add_spec -> OBJ-2 (pas de réutilisation).
+        // remove_spec then add_spec -> OBJ-2 (no reuse).
         remove_spec(&dir, "OBJ-1").unwrap();
         let id2 = add_spec(&dir, "t2", "", "", "", &[]).unwrap();
-        assert_eq!(id2, "OBJ-2", "l'ID supprimé ne doit pas être réutilisé");
+        assert_eq!(id2, "OBJ-2", "the removed ID must not be reused");
         let all = read_specs(&dir).unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].id, "OBJ-2");
@@ -353,8 +353,8 @@ mod tests {
     }
 
     #[test]
-    fn c91_update_spec_replaces_fields_and_unknown_id_errors() {
-        let dir = tmp_dir("c91-upd");
+    fn update_spec_replaces_fields_and_unknown_id_errors() {
+        let dir = tmp_dir("upd");
         add_spec(&dir, "t1", "g", "w", "t", &[]).unwrap();
         update_spec(
             &dir,
@@ -368,7 +368,7 @@ mod tests {
         .unwrap();
         let obj = read_spec(&dir, "OBJ-1").unwrap();
         assert_eq!(obj.title, "t1b");
-        assert_eq!(obj.given, "g", "champ non fourni conservé");
+        assert_eq!(obj.given, "g", "field not provided is kept");
         assert_eq!(obj.when, "w2");
         assert_eq!(obj.covers, vec!["OBJ-9".to_string()]);
         assert!(update_spec(&dir, "OBJ-42", Some("x"), None, None, None, None).is_err());

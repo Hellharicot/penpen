@@ -1,20 +1,20 @@
 name: report_task
-description: "Clôture la tâche en cours : le harnais enregistre le résultat et, si le working tree est dirty, commit automatiquement (le commit est effectué par le harnais, pas par dev) au standard Angular `type(T-x): <sujet>` — le type (feat/fix/refactor/test/docs/chore) est déduit du résumé `summary` et le sujet en est le résumé nettoyé. À utiliser avec `status: done` pour valider une tâche terminée (fichiers modifiés, tests passés) ou `status: blocked` pour signaler un blocage. Fournis toujours un `summary` descriptif du travail réel (jamais quelque chose comme « cargo test fait »)."
+description: "Closes the current task: the harness records the result and, if the working tree is dirty, commits automatically (the commit is made by the harness, not by dev) following the Angular standard `type(T-x): <subject>` — the type (feat/fix/refactor/test/docs/chore) is inferred from `summary` and the subject is the cleaned-up summary. Use it with `status: done` to validate a finished task (files modified, tests passed) or `status: blocked` to report a blocker. Always provide a `summary` that describes the actual work (never something like 'cargo test done')."
 parameters:
   type: object
   properties:
     task_id:
       type: string
-      description: Identifiant de la tâche (ex. T-1).
+      description: Task identifier (e.g. T-1).
     status:
       type: string
       enum:
         - done
         - blocked
-      description: Statut de la tâche.
+      description: Status of the task.
     summary:
       type: string
-      description: Résumé du travail effectué ou des blocages rencontrés.
+      description: Summary of the work done or the blockers encountered.
   required:
     - task_id
     - status

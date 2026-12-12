@@ -1,4 +1,4 @@
 name: explorer
-description: Répond par des faits vérifiés issus du dépôt ou de la documentation externe.
+description: Answers with verified facts from the repository or external documentation.
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

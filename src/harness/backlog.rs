@@ -1,14 +1,14 @@
-//! Backlog dédié `backlog.yaml` (C57b) : les tâches atomiques `T-x` vivent
-//! dans `backlog.yaml`, à la racine du dossier harness (à côté de
+//! Dedicated `backlog.yaml` backlog: the atomic tasks `T-x` live in
+//! `backlog.yaml`, at the root of the harness directory (next to
 //! `state.yaml`).
 //!
-//! - [`BacklogTask`] : entrée `{id, title, description, oracle, status:
-//!   pending|done|blocked, depends_on, notes, history, review}` ;
-//! - le checksum SHA-256 de `backlog.yaml` est enregistré dans `state.yaml`
-//!   (vérifié par `verify_blackboard_integrity`) ;
-//! - `backlog.yaml` est archivé/rechargé avec le reste du blackboard.
+//! - [`BacklogTask`]: entry `{id, title, description, oracle, status:
+//!   pending|done|blocked, depends_on, covers, notes, history, review}`;
+//! - the SHA-256 checksum of `backlog.yaml` is recorded in `state.yaml`
+//!   (checked by `verify_blackboard_integrity`);
+//! - `backlog.yaml` is archived/reloaded with the rest of the blackboard.
 //!
-//! Aucune fonction de ce module ne fait d'appel LLM réel.
+//! No function in this module makes a real LLM call.
 
 use crate::harness::state::record_checksum;
 
@@ -17,10 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::fs::{create_dir_all, read_to_string, write};
 use std::path::Path;
 
-/// Nom du fichier backlog à la racine du dossier harness.
+/// Name of the backlog file at the root of the harness directory.
 pub const BACKLOG_FILE: &str = "backlog.yaml";
 
-/// Statut d'une tâche du backlog (`pending|done|blocked`).
+/// Status of a backlog task (`pending|done|blocked`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BacklogStatus {
     #[serde(rename = "pending")]
@@ -54,7 +54,7 @@ impl BacklogStatus {
     }
 }
 
-/// Une tâche atomique du backlog (`backlog.yaml`).
+/// An atomic backlog task (`backlog.yaml`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BacklogTask {
     pub id: String,
@@ -66,7 +66,7 @@ pub struct BacklogTask {
     pub status: BacklogStatus,
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Objectifs `OBJ-x` de `specs.yaml` couverts par cette tâche (C84).
+    /// `OBJ-x` objectives of `specs.yaml` covered by this task.
     #[serde(default)]
     pub covers: Vec<String>,
     #[serde(default)]
@@ -77,19 +77,19 @@ pub struct BacklogTask {
     pub review: Option<String>,
 }
 
-/// Enveloppe racine de `backlog.yaml`.
+/// Root envelope of `backlog.yaml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct Backlog {
     #[serde(default)]
     pub tasks: Vec<BacklogTask>,
 }
 
-/// Chemin de `backlog.yaml` dans le dossier harness `dir`.
+/// Path of `backlog.yaml` in the harness directory `dir`.
 pub fn backlog_path(dir: &Path) -> std::path::PathBuf {
     dir.join(BACKLOG_FILE)
 }
 
-/// Charge le backlog depuis `backlog.yaml`.
+/// Loads the backlog from `backlog.yaml`.
 pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
     let path = backlog_path(dir);
     if !path.exists() {
@@ -102,7 +102,7 @@ pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
     Ok(backlog.tasks)
 }
 
-/// Charge le backlog depuis `backlog.yaml` (alias de [`load_backlog`]).
+/// Loads the backlog from `backlog.yaml` (alias of [`load_backlog`]).
 pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
     let path = backlog_path(dir);
     if !path.exists() {
@@ -115,7 +115,7 @@ pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
     Ok(backlog.tasks)
 }
 
-/// Écrit `backlog.yaml` (écriture harnais) et enregistre son checksum dans
+/// Writes `backlog.yaml` (harness write) and records its checksum in
 /// `state.yaml`.
 pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
@@ -129,8 +129,8 @@ pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
     Ok(())
 }
 
-/// Crée `backlog.yaml` (template `tasks: []`) s'il n'existe pas encore.
-/// Retourne `true` si le fichier a été créé.
+/// Creates `backlog.yaml` (template `tasks: []`) if it does not exist yet.
+/// Returns `true` if the file was created.
 pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
     let path = backlog_path(dir);
     if path.exists() {
@@ -140,14 +140,14 @@ pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-/// `true` si toutes les tâches du backlog sont `done` (au moins une requise).
+/// `true` if all backlog tasks are `done` (at least one required).
 pub fn all_tasks_done(dir: &Path) -> Result<bool> {
     let tasks = load_backlog(dir)?;
     Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status == BacklogStatus::Done))
 }
 
-/// Prochaine tâche `pending` dont toutes les `depends_on` sont `done`,
-/// dans l'ordre du backlog.
+/// Next `pending` task whose `depends_on` are all `done`,
+/// in backlog order.
 pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
     let tasks = load_backlog(dir)?;
     Ok(tasks
@@ -163,9 +163,9 @@ pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
         .cloned())
 }
 
-/// Ajoute une tâche au backlog (C92 `add_task`) : id auto `T-N` (N = max
-/// existant + 1, au moins 1), champs `title`/`description`/`oracle`/`depends_on`/`covers`/`notes`.
-/// Retourne l'id attribué. Écriture harnais + checksum mis à jour.
+/// Adds a task to the backlog (`add_task`): auto id `T-N` (N = existing
+/// max + 1, at least 1), fields `title`/`description`/`oracle`/`depends_on`/`covers`/`notes`.
+/// Returns the assigned id. Harness write + checksum updated.
 pub fn add_task(
     dir: &Path,
     title: &str,
@@ -176,7 +176,7 @@ pub fn add_task(
     notes: &str,
 ) -> Result<String> {
     if title.trim().is_empty() {
-        bail!("`add_task` exige un `title` non vide");
+        bail!("`add_task` requires a non-empty `title`");
     }
     let mut tasks = load_backlog(dir)?;
     let next = tasks
@@ -202,9 +202,9 @@ pub fn add_task(
     Ok(id)
 }
 
-/// Met à jour une tâche du backlog (C92 `update_task`) : modifie `status`
-/// (`pending|done|blocked`, avec entrée `history`), `depends_on`, `review`,
-/// `covers` (champs fournis remplacés). Écriture harnais + checksum mis à jour.
+/// Updates a backlog task (`update_task`): changes `status`
+/// (`pending|done|blocked`, with a `history` entry), `depends_on`, `review`,
+/// `covers` (provided fields are replaced). Harness write + checksum updated.
 pub fn update_task(
     dir: &Path,
     task_id: &str,
@@ -216,7 +216,7 @@ pub fn update_task(
 ) -> Result<()> {
     let mut tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
-        bail!("Tâche `{task_id}` introuvable dans `backlog.yaml`");
+        bail!("Task `{task_id}` not found in `backlog.yaml`");
     };
     if let Some(s) = status {
         let status = BacklogStatus::parse(s)?;
@@ -228,7 +228,7 @@ pub fn update_task(
     }
     if let Some(r) = review {
         if r.trim().is_empty() {
-            bail!("`update_task` exige un `review` non vide");
+            bail!("`update_task` requires a non-empty `review`");
         }
         task.review = Some(r.to_string());
     }
@@ -243,50 +243,50 @@ pub fn update_task(
     save_backlog(dir, &tasks)
 }
 
-/// Supprime une tâche du backlog (C92 `remove_task`). Interdit si la tâche
-/// est référencée dans les `depends_on` d'une autre tâche, ou si son statut
-/// est `done` (verrouillée). Écriture harnais + checksum mis à jour.
+/// Removes a task from the backlog (`remove_task`). Forbidden if the task
+/// is referenced in the `depends_on` of another task, or if its status
+/// is `done` (locked). Harness write + checksum updated.
 pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
     let mut tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
-        bail!("Tâche `{task_id}` introuvable dans `backlog.yaml`");
+        bail!("Task `{task_id}` not found in `backlog.yaml`");
     };
     if task.status == BacklogStatus::Done {
-        bail!("Tâche `{task_id}` verrouillée : statut `done`, suppression interdite");
+        bail!("Task `{task_id}` locked: status `done`, removal forbidden");
     }
     if tasks
         .iter()
         .any(|t| t.id != task_id && t.depends_on.iter().any(|d| d == task_id))
     {
         bail!(
-            "Tâche `{task_id}` référencée dans les `depends_on` d'une autre tâche, suppression interdite"
+            "Task `{task_id}` referenced in the `depends_on` of another task, removal forbidden"
         );
     }
     tasks.retain(|t| t.id != task_id);
     save_backlog(dir, &tasks)
 }
 
-/// Lit une tâche du backlog (C92 `read_task`). Erreur si l'id est inconnu.
+/// Reads a backlog task (`read_task`). Error if the id is unknown.
 pub fn read_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
     load_backlog(dir)?
         .into_iter()
         .find(|t| t.id == task_id)
-        .ok_or_else(|| anyhow::anyhow!("Tâche `{task_id}` introuvable dans `backlog.yaml`"))
+        .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.yaml`"))
 }
 
-/// Valide qu'une tâche est dispatchable vers un sous-agent (C57e2) :
-/// `task_id` doit exister dans `backlog.yaml`, être `pending` ou `blocked`,
-/// et toutes ses `depends_on` doivent être `done`. Erreur explicite sinon.
+/// Validates that a task can be dispatched to a sub-agent:
+/// `task_id` must exist in `backlog.yaml`, be `pending` or `blocked`,
+/// and all its `depends_on` must be `done`. Explicit error otherwise.
 pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
     if task_id.trim().is_empty() {
-        bail!("`task_id` obligatoire et non vide requis pour la délégation");
+        bail!("a non-empty `task_id` is required for delegation");
     }
     let tasks = load_backlog_no_migrate(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
-        bail!("Tâche `{task_id}` introuvable dans `backlog.yaml`");
+        bail!("Task `{task_id}` not found in `backlog.yaml`");
     };
     if task.status == BacklogStatus::Done {
-        bail!("Tâche `{task_id}` déjà `done` — non dispatchable");
+        bail!("Task `{task_id}` already `done` — not dispatchable");
     }
     let unresolved: Vec<&str> = task
         .depends_on
@@ -300,51 +300,51 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
         .collect();
     if !unresolved.is_empty() {
         bail!(
-            "Tâche `{task_id}` non dispatchable : dépendances non résolues ({})",
+            "Task `{task_id}` not dispatchable: unresolved dependencies ({})",
             unresolved.join(", ")
         );
     }
     Ok(task.clone())
 }
 
-/// Construit le contexte injecté au sous-agent pour une tâche (C57e2) :
-/// titre, description, oracle, dépendances, notes — lu depuis `backlog.yaml`.
+/// Builds the context injected into the sub-agent for a task:
+/// title, description, oracle, dependencies, notes, read from `backlog.yaml`.
 pub fn build_task_context(task: &BacklogTask) -> String {
-    let mut ctx = format!("## Tâche {}\n\n**Titre** : {}\n", task.id, task.title);
+    let mut ctx = format!("## Task {}\n\n**Title**: {}\n", task.id, task.title);
     if !task.description.trim().is_empty() {
         ctx.push_str(&format!(
-            "\n**Description** :\n{}\n",
+            "\n**Description**:\n{}\n",
             task.description.trim()
         ));
     }
     if !task.oracle.trim().is_empty() {
         ctx.push_str(&format!(
-            "\n**Oracle (critère de réussite)** :\n{}\n",
+            "\n**Oracle (success criterion)**:\n{}\n",
             task.oracle.trim()
         ));
     }
     if !task.depends_on.is_empty() {
         ctx.push_str(&format!(
-            "\n**Dépendances** : {}\n",
+            "\n**Dependencies**: {}\n",
             task.depends_on.join(", ")
         ));
     }
     if !task.notes.trim().is_empty() {
-        ctx.push_str(&format!("\n**Notes** :\n{}\n", task.notes.trim()));
+        ctx.push_str(&format!("\n**Notes**:\n{}\n", task.notes.trim()));
     }
     ctx
 }
 
-/// Passe la tâche `task_id` à `done` dans `backlog.yaml` (écriture harnais,
-/// checksum mis à jour).
+/// Sets the task `task_id` to `done` in `backlog.yaml` (harness write,
+/// checksum updated).
 pub fn mark_task_done(dir: &Path, task_id: &str) -> Result<()> {
     let mut tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
-        bail!("Tâche `{task_id}` introuvable dans `backlog.yaml`");
+        bail!("Task `{task_id}` not found in `backlog.yaml`");
     };
     if task.status == BacklogStatus::Done {
-        // C61 : idempotent — déjà cochée n'est pas une erreur (la boucle
-        // Phase 4 appelle `mark_task_done` après `report_task done`).
+        // Idempotent: already checked is not an error (the Phase 4 loop
+        // calls `mark_task_done` after `report_task done`).
         return Ok(());
     }
     task.status = BacklogStatus::Done;
@@ -373,16 +373,16 @@ mod tests {
     }
 
     #[test]
-    fn c57e2_validate_dispatch_task_rules() {
+    fn validate_dispatch_task_rules() {
         let dir = tmp_dir("dispatch");
         save_backlog(
             &dir,
             &[
                 BacklogTask {
                     id: "T-1".into(),
-                    title: "tâche un".into(),
-                    description: "desc un".into(),
-                    oracle: "cargo test vert".into(),
+                    title: "task one".into(),
+                    description: "desc one".into(),
+                    oracle: "cargo test green".into(),
                     status: BacklogStatus::Pending,
                     depends_on: vec!["T-2".into()],
                     covers: Vec::new(),
@@ -392,7 +392,7 @@ mod tests {
                 },
                 BacklogTask {
                     id: "T-2".into(),
-                    title: "tâche deux".into(),
+                    title: "task two".into(),
                     description: String::new(),
                     oracle: String::new(),
                     status: BacklogStatus::Pending,
@@ -404,7 +404,7 @@ mod tests {
                 },
                 BacklogTask {
                     id: "T-3".into(),
-                    title: "tâche trois".into(),
+                    title: "task three".into(),
                     description: String::new(),
                     oracle: String::new(),
                     status: BacklogStatus::Done,
@@ -417,39 +417,39 @@ mod tests {
             ],
         )
         .unwrap();
-        // task_id vide -> erreur.
+        // empty task_id -> error.
         assert!(validate_dispatch_task(&dir, "").is_err());
-        // task_id inconnu -> erreur.
+        // unknown task_id -> error.
         let err = validate_dispatch_task(&dir, "T-42").unwrap_err();
         assert!(err.to_string().contains("T-42"), "got: {err}");
-        // done -> erreur.
+        // done -> error.
         let err = validate_dispatch_task(&dir, "T-3").unwrap_err();
         assert!(err.to_string().contains("done"), "got: {err}");
-        // depends_on non résolue -> erreur.
+        // unresolved depends_on -> error.
         let err = validate_dispatch_task(&dir, "T-1").unwrap_err();
         assert!(err.to_string().contains("T-2"), "got: {err}");
-        // pending sans dépendances -> OK.
+        // pending without dependencies -> OK.
         let task = validate_dispatch_task(&dir, "T-2").unwrap();
         assert_eq!(task.id, "T-2");
-        // Contexte construit depuis backlog.yaml.
+        // Context built from backlog.yaml.
         let ctx = build_task_context(&task);
         assert!(
-            ctx.contains("T-2") && ctx.contains("tâche deux"),
+            ctx.contains("T-2") && ctx.contains("task two"),
             "ctx: {ctx}"
         );
         let ctx1 = build_task_context(&validate_dispatch_task(&dir, "T-2").unwrap());
-        assert!(!ctx1.contains("Oracle"), "pas d'oracle vide: {ctx1}");
+        assert!(!ctx1.contains("Oracle"), "no empty oracle: {ctx1}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn c57e2_task_context_includes_all_fields() {
+    fn task_context_includes_all_fields() {
         let dir = tmp_dir("ctx");
         save_backlog(
             &dir,
             &[BacklogTask {
                 id: "T-7".into(),
-                title: "Titre X".into(),
+                title: "Title X".into(),
                 description: "Description X".into(),
                 oracle: "Oracle X".into(),
                 status: BacklogStatus::Blocked,
@@ -461,11 +461,11 @@ mod tests {
             }],
         )
         .unwrap();
-        // blocked est dispatchable (ask_fixer).
+        // blocked is dispatchable (ask_fixer).
         let task = validate_dispatch_task(&dir, "T-7").unwrap();
         let ctx = build_task_context(&task);
-        for expected in ["T-7", "Titre X", "Description X", "Oracle X", "Notes X"] {
-            assert!(ctx.contains(expected), "champ {expected} absent de: {ctx}");
+        for expected in ["T-7", "Title X", "Description X", "Oracle X", "Notes X"] {
+            assert!(ctx.contains(expected), "field {expected} missing from: {ctx}");
         }
         let _ = fs::remove_dir_all(&dir);
     }
@@ -503,7 +503,7 @@ mod tests {
             ],
         )
         .unwrap();
-        // T-1 dépend de T-2 (pending) -> la prochaine est T-2.
+        // T-1 depends on T-2 (pending) -> the next one is T-2.
         assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-2");
         mark_task_done(&dir, "T-2").unwrap();
         assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-1");
@@ -534,7 +534,7 @@ mod tests {
         .unwrap();
         mark_task_done(&dir, "T-1").unwrap();
         assert_eq!(load_backlog(&dir).unwrap()[0].status, BacklogStatus::Done);
-        // Checksum à jour -> pas de tampering détecté.
+        // Checksum up to date -> no tampering detected.
         assert!(
             crate::harness::state::verify_blackboard_integrity(&dir)
                 .unwrap()
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn c61_mark_task_done_is_idempotent_when_already_done() {
+    fn mark_task_done_is_idempotent_when_already_done() {
         let dir = tmp_dir("done-idem");
         save_backlog(
             &dir,
@@ -564,7 +564,7 @@ mod tests {
         )
         .unwrap();
         mark_task_done(&dir, "T-1").unwrap();
-        // C61 : second appel -> Ok (pas d'erreur "déjà cochée").
+        // Second call -> Ok (no "already checked" error).
         mark_task_done(&dir, "T-1").unwrap();
         assert_eq!(load_backlog(&dir).unwrap()[0].status, BacklogStatus::Done);
         let _ = fs::remove_dir_all(&dir);
@@ -575,14 +575,14 @@ mod tests {
         let dir = tmp_dir("rt");
         let task = BacklogTask {
             id: "T-1".into(),
-            title: "Titre".into(),
+            title: "Title".into(),
             description: "desc".into(),
             oracle: "cargo test".into(),
             status: BacklogStatus::Blocked,
             depends_on: vec!["T-0".into()],
             covers: vec!["OBJ-1".into()],
             notes: "note".into(),
-            history: vec!["2024-01-01: créé".into()],
+            history: vec!["2024-01-01: created".into()],
             review: Some("OK".into()),
         };
         save_backlog(&dir, std::slice::from_ref(&task)).unwrap();

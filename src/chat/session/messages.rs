@@ -7,17 +7,17 @@ use crate::client::{Message, MessageContent, MessageRole};
 use anyhow::Result;
 
 impl Session {
-    /// Accès immutable aux messages de la session.
+    /// Immutable access to the session's messages.
     pub fn messages(&self) -> &Vec<Message> {
         &self.messages
     }
 
-    /// Accès mutable aux messages (sessions temporaires du harnais, étape 4).
+    /// Mutable access to the messages (temporary harness sessions).
     pub fn messages_mut(&mut self) -> &mut Vec<Message> {
         &mut self.messages
     }
 
-    /// Pousse un message brut dans la session (sessions temporaires du harnais).
+    /// Pushes a raw message into the session (temporary harness sessions).
     pub fn push_message(&mut self, message: Message) {
         self.messages.push(message);
     }

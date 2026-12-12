@@ -1,10 +1,10 @@
 name: write_audit
-description: Écrit (remplace) le contenu de audit.md sur le blackboard du harnais, incluant le verdict (GO | BLOCKED).
+description: Writes (replaces) the content of audit.md on the harness blackboard, including the verdict (GO | BLOCKED).
 parameters:
   type: object
   properties:
     body:
       type: string
-      description: Contenu complet de audit.md à écrire.
+      description: Full content of audit.md to write.
   required:
     - body

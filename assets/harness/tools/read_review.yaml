@@ -1,5 +1,5 @@
 name: read_review
-description: Lit le contenu actuel de review.md depuis le blackboard du harnais (s'il existe).
+description: Reads the current content of review.md from the harness blackboard (if it exists).
 parameters:
   type: object
   properties: {}

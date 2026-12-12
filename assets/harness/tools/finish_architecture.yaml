@@ -1,8 +1,8 @@
 name: finish_architecture
 description: >-
-  Verrouille l'architecture : pose architecture APPROVED dans state.yaml
-  (exige architecture.md non vide, écrit via write_architecture), ce qui
-  débloque add_task.
+  Locks the architecture: sets architecture APPROVED in state.yaml (requires a
+  non-empty architecture.md, written with write_architecture), which unlocks
+  add_task.
 parameters:
   type: object
   properties: {}

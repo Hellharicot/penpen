@@ -1,9 +1,9 @@
-//! Sessions temporaires persistantes par phase en mode `:dev` (backlog étape 2).
+//! Temporary persistent per-phase sessions in `:dev` mode.
 //!
-//! Chaque phase du harnais peut persister sa `Session` dans
-//! `<project_dir>/pilot_sessions/<phase>.yaml` afin de la recharger à la
-//! reprise. On réutilise la sérialisation YAML existante de `Session`
-//! (serde_yaml), sans toucher au répertoire `sessions/`.
+//! Each harness phase can persist its `Session` in
+//! `<project_dir>/pilot_sessions/<phase>.yaml` so that it can be reloaded on
+//! resume. This reuses the existing YAML serialization of `Session`
+//! (serde_yaml) and leaves the `sessions/` directory untouched.
 use crate::chat::session::Session;
 
 use anyhow::{Context, Result};
@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use std::fs::{create_dir_all, read_to_string, remove_dir_all, remove_file, write};
 use std::path::{Path, PathBuf};
 
-/// Chemin du fichier de session de pilotage pour une phase donnée :
+/// Path of the pilot session file for a given phase:
 /// `<project_dir>/pilot_sessions/<phase>.yaml`.
 fn pilot_session_path(project_dir: &Path, phase: &str) -> PathBuf {
     project_dir
@@ -19,14 +19,14 @@ fn pilot_session_path(project_dir: &Path, phase: &str) -> PathBuf {
         .join(format!("{phase}.yaml"))
 }
 
-/// Charge la session de pilotage d'une phase, ou `None` si le fichier est absent.
+/// Loads the pilot session of a phase, or `None` if the file is missing.
 pub fn load_pilot_session(project_dir: &Path, phase: &str) -> Option<Session> {
     let path = pilot_session_path(project_dir, phase);
     let content = read_to_string(&path).ok()?;
     serde_yaml_ng::from_str(&content).ok()
 }
 
-/// Persiste la session de pilotage d'une phase (crée `pilot_sessions/` si besoin).
+/// Persists the pilot session of a phase (creates `pilot_sessions/` if needed).
 pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) -> Result<()> {
     let path = pilot_session_path(project_dir, phase);
     if let Some(parent) = path.parent() {
@@ -37,8 +37,8 @@ pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) ->
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
 
-/// Nom de fichier de session pour une [`Phase`] du harnais (`None` si la phase
-/// n'a pas de pilote, ex. fin de pipeline).
+/// Session file name for a harness [`Phase`] (`None` if the phase has no
+/// pilot, e.g. end of pipeline).
 pub fn phase_session_name(phase: crate::harness::state::Phase) -> Option<&'static str> {
     use crate::harness::state::Phase;
     match phase {
@@ -51,7 +51,7 @@ pub fn phase_session_name(phase: crate::harness::state::Phase) -> Option<&'stati
     }
 }
 
-/// Supprime la session de pilotage d'une phase si elle existe (pas d'erreur sinon).
+/// Deletes the pilot session of a phase if it exists (no error otherwise).
 pub fn delete_pilot_session(project_dir: &Path, phase: &str) -> Result<()> {
     let path = pilot_session_path(project_dir, phase);
     match remove_file(&path) {
@@ -61,9 +61,9 @@ pub fn delete_pilot_session(project_dir: &Path, phase: &str) -> Result<()> {
     }
 }
 
-// --- Étape 6 : sessions temporaires persistantes des SUBAGENTS (par rôle) ---
+// --- Temporary persistent SUB-AGENT sessions (per role) ---
 
-/// Chemin du fichier de session d'un sous-agent pour une phase et un rôle :
+/// Path of a sub-agent's session file for a phase and a role:
 /// `<project_dir>/pilot_sessions/<phase>/<role>.yaml`.
 pub fn subagent_session_path(project_dir: &Path, phase: &str, role: &str) -> PathBuf {
     project_dir
@@ -72,15 +72,15 @@ pub fn subagent_session_path(project_dir: &Path, phase: &str, role: &str) -> Pat
         .join(format!("{role}.yaml"))
 }
 
-/// Charge la session persistante d'un sous-agent (phase + rôle), ou `None`
-/// si le fichier est absent.
+/// Loads the persistent session of a sub-agent (phase + role), or `None` if
+/// the file is missing.
 pub fn load_subagent_session(project_dir: &Path, phase: &str, role: &str) -> Option<Session> {
     let path = subagent_session_path(project_dir, phase, role);
     let content = read_to_string(&path).ok()?;
     serde_yaml_ng::from_str(&content).ok()
 }
 
-/// Persiste la session d'un sous-agent (crée `pilot_sessions/<phase>/` si besoin).
+/// Persists a sub-agent's session (creates `pilot_sessions/<phase>/` if needed).
 pub fn save_subagent_session(
     project_dir: &Path,
     phase: &str,
@@ -96,7 +96,7 @@ pub fn save_subagent_session(
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
 
-/// Supprime la session persistante d'un sous-agent si elle existe (pas d'erreur sinon).
+/// Deletes the persistent session of a sub-agent if it exists (no error otherwise).
 #[cfg(test)]
 pub fn delete_subagent_session(project_dir: &Path, phase: &str, role: &str) -> Result<()> {
     let path = subagent_session_path(project_dir, phase, role);
@@ -107,8 +107,8 @@ pub fn delete_subagent_session(project_dir: &Path, phase: &str, role: &str) -> R
     }
 }
 
-/// Supprime tout le sous-répertoire `pilot_sessions/<phase>/` des sessions de
-/// sous-agents (idempotent : pas d'erreur si le répertoire est absent).
+/// Deletes the whole `pilot_sessions/<phase>/` subdirectory of sub-agent
+/// sessions (idempotent: no error if the directory is missing).
 pub fn delete_subagent_sessions_for_phase(project_dir: &Path, phase: &str) -> Result<()> {
     let dir = project_dir.join("pilot_sessions").join(phase);
     match remove_dir_all(&dir) {
@@ -143,10 +143,10 @@ mod tests {
         let dir = temp_dir("roundtrip");
         let phase = "phase4";
 
-        // Absent au départ.
+        // Missing at first.
         assert!(load_pilot_session(&dir, phase).is_none());
 
-        // Sauvegarde puis rechargement.
+        // Save, then reload.
         let session = Session::default();
         save_pilot_session(&dir, phase, &session).unwrap();
         assert!(pilot_session_path(&dir, phase).exists());
@@ -155,7 +155,7 @@ mod tests {
         let reloaded = serde_yaml_ng::to_string(&loaded).unwrap();
         assert_eq!(original, reloaded);
 
-        // Suppression, puis suppression à nouveau sans erreur.
+        // Delete, then delete again without error.
         delete_pilot_session(&dir, phase).unwrap();
         assert!(load_pilot_session(&dir, phase).is_none());
         delete_pilot_session(&dir, phase).unwrap();
@@ -178,10 +178,10 @@ mod tests {
         let phase = "specs";
         let role = "explorer";
 
-        // Absent au départ.
+        // Missing at first.
         assert!(load_subagent_session(&dir, phase, role).is_none());
 
-        // Sauvegarde puis rechargement (crée le sous-répertoire <phase>/).
+        // Save, then reload (creates the <phase>/ subdirectory).
         let session = Session::default();
         save_subagent_session(&dir, phase, role, &session).unwrap();
         let path = dir
@@ -194,7 +194,7 @@ mod tests {
         let reloaded = serde_yaml_ng::to_string(&loaded).unwrap();
         assert_eq!(original, reloaded);
 
-        // Suppression individuelle, puis suppression à nouveau sans erreur.
+        // Individual delete, then delete again without error.
         delete_subagent_session(&dir, phase, role).unwrap();
         assert!(load_subagent_session(&dir, phase, role).is_none());
         delete_subagent_session(&dir, phase, role).unwrap();
@@ -214,7 +214,7 @@ mod tests {
 
         delete_subagent_sessions_for_phase(&dir, phase).unwrap();
         assert!(!subdir.exists());
-        // Idempotent : pas d'erreur si le sous-répertoire est déjà absent.
+        // Idempotent: no error if the subdirectory is already gone.
         delete_subagent_sessions_for_phase(&dir, phase).unwrap();
 
         let _ = fs::remove_dir_all(&dir);

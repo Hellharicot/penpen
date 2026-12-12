@@ -1,4 +1,4 @@
 name: backlogger
-description: Traduit l'architecture technique (architecture.md) en backlog de tâches atomiques (backlog.yaml).
+description: Translates the technical architecture (architecture.md) into a backlog of atomic tasks (backlog.yaml).
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

@@ -1,10 +1,10 @@
 name: write_review
-description: Écrit (remplace) le contenu de review.md sur le blackboard du harnais, incluant le verdict (APPROVED | REJECTED).
+description: Writes (replaces) the content of review.md on the harness blackboard, including the verdict (APPROVED | REJECTED).
 parameters:
   type: object
   properties:
     body:
       type: string
-      description: Contenu complet de review.md à écrire.
+      description: Full content of review.md to write.
   required:
     - body

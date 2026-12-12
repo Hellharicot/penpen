@@ -1,7 +1,7 @@
 name: finish_audit
 description: >-
-  Rend le verdict de l'audit (GO | BLOCKED) dans audit.md. Le verdict GO avec
-  gate APPROVED (posé via `:next`) permet de passer à la Phase 3 (Plan).
+  Gives the audit verdict (GO | BLOCKED) in audit.md. A GO verdict with gate
+  APPROVED (set with `:next`) allows moving to Phase 3 (Plan).
 parameters:
   type: object
   properties:
@@ -10,6 +10,6 @@ parameters:
       enum:
         - GO
         - BLOCKED
-      description: Verdict final de l'audit.
+      description: Final verdict of the audit.
   required:
     - verdict

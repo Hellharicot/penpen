@@ -141,8 +141,8 @@ impl Conversation {
                 }
                 "highlight" => complete_bool(self.settings.display.read().highlight),
                 "show_thinking" => complete_bool(self.settings.display.read().show_thinking),
-                // Pas de complétion de valeurs pour `reasoning` : n'importe
-                // quelle valeur tapée est acceptée (validée côté API Mistral).
+                // No value completion for `reasoning`: any typed value is
+                // accepted (validated by the Mistral API).
                 "reasoning" => vec![],
                 _ => vec![],
             };

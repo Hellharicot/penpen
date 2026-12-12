@@ -1,12 +1,12 @@
 name: get_git_diff
 description: >-
-  Retourne le diff git read-only des changements courants par rapport à
-  `base_branch` (branche de base configurée), limité au dépôt courant.
-  Utilise `file` pour ne retourner que le diff d'un fichier précis.
+  Returns the read-only git diff of the current changes against `base_branch`
+  (configured base branch), limited to the current repository.
+  Use `file` to return only the diff of a specific file.
 parameters:
   type: object
   properties:
     file:
       type: string
-      description: (Optionnel) Chemin relatif d'un fichier du dépôt pour restreindre le diff à ce fichier ; rejeté si hors du dépôt.
+      description: (Optional) Relative path of a repository file, to restrict the diff to that file; rejected if outside the repository.
   required: []

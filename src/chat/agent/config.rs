@@ -89,25 +89,22 @@ impl AgentConfig {
     }
 }
 
-/// Applique le champ `reasoning` de la config agent au modèle résolu, pour **tout**
-/// agent (harnais ou non). La config agent est la couche la plus spécifique : son
-/// `reasoning`, quand il est présent, prime sur celui défini sur le modèle
-/// (config globale models.yaml).
+/// Applies the agent config's `reasoning` field to the resolved model, for **any**
+/// agent (harness or not). The agent config is the most specific layer: its
+/// `reasoning`, when present, takes priority over the one set on the model
+/// (global config, models.yaml).
 pub(super) fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
     if let Some(reasoning) = &agent_config.reasoning {
         model.data_mut().reasoning = Some(reasoning.clone());
     }
 }
 
-/// Modèle par défaut d'un agent sans `model` explicite (étape 13) : un agent harnais
-/// `%role%` (nom réservé) utilise `dev_model` (fallback `chat_model`, décision Q2) ;
-/// un agent libre conserve le modèle courant.
+/// Default model of an agent without an explicit `model`: a harness agent
+/// `%role%` (reserved name) uses `dev_model` (falling back on `chat_model`);
+/// any other agent keeps the current model.
 ///
-/// Cause racine (OBJ-2) de l'ignorage passé du champ `reasoning` hors harnais : la
-/// résolution du modèle par défaut était conditionnée à `internal_agent_role(name).is_some()`,
-/// ce qui restreignait l'application effective du champ `reasoning` de la config agent
-/// aux seuls agents du harnais. Depuis T-1, le `reasoning` est appliqué à tout modèle
-/// résolu via `apply_agent_reasoning` (appelé dans `Agent::init`), indépendamment du rôle.
+/// `reasoning` does not depend on this choice: `apply_agent_reasoning` (called in
+/// `Agent::init`) applies it to any resolved model, whatever the role.
 pub(super) fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if internal_agent_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();

@@ -21,7 +21,7 @@ pub(super) fn list_agents_from(agents_dir: &Path) -> Vec<String> {
                 && path.join(paths::AGENT_CARD_FILE_NAME).is_file()
                 && let Some(name) = path.file_name().and_then(|n| n.to_str())
             {
-                // Internal agents (`%...%`) are not listed (étape 12).
+                // Internal agents (`%...%`) are not listed.
                 if !is_internal_agent_name(name) {
                     agents.insert(name.to_string());
                 }

@@ -65,13 +65,13 @@ Type ":help" for additional help.
                     }
                 }
                 Ok(Signal::CtrlC(_)) => {
-                    // Étape 33 : CTRL+C global en mode DEV annule l'appel LLM /
-                    // outil / sous-agent en cours via l'AbortSignal partagé et
-                    // rend la main au REPL sans quitter.
+                    // Global CTRL+C in DEV mode cancels the running LLM call /
+                    // tool / sub-agent through the shared AbortSignal and
+                    // returns to the REPL without quitting.
                     if self.config.conversation.read().working_mode.is_dev() {
                         crate::harness::routing::trigger_global_abort(&self.abort_signal);
                         println!(
-                            "(Interrompu — exécution harnais annulée, REPL actif. Ctrl+D pour quitter)\n"
+                            "(Interrupted — harness execution cancelled, REPL active. Ctrl+D to quit)\n"
                         );
                     } else {
                         self.abort_signal.set_ctrlc();

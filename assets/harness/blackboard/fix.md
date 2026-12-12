@@ -1,17 +1,17 @@
-# Correctif : [Titre du problème corrigé]
+# Fix: [Title of the problem fixed]
 
-Produit par `%fixer%`.
+Produced by `%fixer%`.
 
-## 1. Diagnostic
+## 1. Diagnosis
 
-- **Symptôme** : [Comportement observé]
-- **Cause racine** : [Explication technique]
+- **Symptom**: [Observed behavior]
+- **Root cause**: [Technical explanation]
 
-## 2. Correctif appliqué
+## 2. Fix applied
 
-- `src/chemin/fichier.rs:42` — [Modification effectuée]
+- `src/path/file.rs:42` — [Change made]
 
-## 3. Vérification
+## 3. Verification
 
-- **Commande** : [`cargo test`, ...]
-- **Résultat** : [Succès / échec, exit code]
+- **Command**: [`cargo test`, ...]
+- **Result**: [Success / failure, exit code]

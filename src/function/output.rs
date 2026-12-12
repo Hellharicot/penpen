@@ -3,8 +3,8 @@ use crate::utils::{ensure_newline_if_needed, tool_call_text};
 
 use std::io::Write;
 
-/// Troncature des sorties d'outils au plafond configuré
-/// (`Conversation::max_tool_output_chars`, défaut 12 000 caractères).
+/// Truncates tool outputs to the configured cap
+/// (`Conversation::max_tool_output_chars`, default 12,000 characters).
 pub fn truncate_tool_output_with(output: String, max_chars: usize) -> String {
     match output.char_indices().nth(max_chars) {
         Some((byte_idx, _)) => {
@@ -25,8 +25,8 @@ pub fn truncate_tool_output(output: String, tools: &Shared<ToolSettings>) -> Str
     truncate_tool_output_with(output, max_chars)
 }
 
-/// Affiche `>> tool <name> <args>` dans le REPL avec la couleur configurée
-/// (`DisplaySettings::tool_color`, dimmed par défaut), args tronqués à 120 caractères.
+/// Prints `>> tool <name> <args>` in the REPL with the configured color
+/// (`DisplaySettings::tool_color`, dimmed by default), args truncated to 120 characters.
 pub fn print_tool_call(display: &Shared<DisplaySettings>, name: &str, args: &serde_json::Value) {
     let raw = args.to_string();
     let chars: Vec<char> = raw.chars().collect();
@@ -35,8 +35,8 @@ pub fn print_tool_call(display: &Shared<DisplaySettings>, name: &str, args: &ser
     } else {
         raw
     };
-    // Toujours à la ligne : si le curseur n'est pas en colonne 0 (ex. texte
-    // streamé sans retour chariot final), on force un retour à la ligne.
+    // Always on its own line: if the cursor is not in column 0 (e.g. text
+    // streamed without a final newline), force a line break.
     print!("{}", ensure_newline_if_needed());
     println!(
         "{}",
@@ -45,11 +45,11 @@ pub fn print_tool_call(display: &Shared<DisplaySettings>, name: &str, args: &ser
             display.read().tool_color.as_deref()
         )
     );
-    // C96/C99 : ligne vide inconditionnelle après le tool call affiché —
-    // `cursor::position()` ne suffit pas (stdout bufferisé / non-TTY /
-    // curseur mal rapporté), le bloc suivant (ex. `<think>`) restait
-    // collé au `>> tool ...`. Flush explicite avant le saut pour vider
-    // tout buffer stdout.
+    // Unconditional blank line after the displayed tool call:
+    // `cursor::position()` is not enough (buffered stdout / non-TTY /
+    // misreported cursor), and the next block (e.g. `<think>`) would stick
+    // to the `>> tool ...` line. Explicit flush before the line break to
+    // empty any stdout buffer.
     let _ = std::io::stdout().flush();
     println!();
 }

@@ -15,19 +15,19 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
         harness::enter_dev_mode(config).await?;
-        // Correction C6 : démarrage autonome du pilote — aucun prompt manuel, on
-        // injecte directement le kickoff de la phase.
+        // The pilot starts on its own: no manual prompt, the phase kickoff is
+        // injected directly.
         if !config.conversation.read().working_mode.is_dev() {
             return Ok(Flow::Continue);
         }
-        // Reprise : la phase courante réelle (pilote actif pris en compte) est
-        // déduite de state.yaml pour choisir le pilote et le kickoff.
+        // Resume: the actual current phase (active pilot taken into account) is
+        // derived from state.yaml to choose the pilot and the kickoff.
         let dir = harness::project_harness_dir()?;
         let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
         let pilot = phase.pilot();
         if pilot.is_empty() {
-            println!("✓ Mode DEV actif. {} — aucun pilote actif.", phase.as_str());
+            println!("✓ DEV mode active. {} — no active pilot.", phase.as_str());
             return Ok(Flow::Continue);
         }
         let kickoff_phase = match phase {
@@ -40,7 +40,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         };
         if phase != Phase::Phase1Spec {
             println!(
-                "✓ Mode DEV actif. Reprise {} — pilote {}.",
+                "✓ DEV mode active. Resuming {} — pilot {}.",
                 phase.as_str(),
                 pilot
             );
@@ -60,11 +60,11 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .conversation
         .write()
         .set_working_mode(WorkingMode::Repl)?;
-    // Appliquer le `repl_prelude` (ex. `temp:default`) après être revenu en CHAT :
-    // `set_working_mode` a quitté la session DEV, l'état est donc vide.
+    // Apply the `repl_prelude` (e.g. `temp:default`) after returning to CHAT:
+    // `set_working_mode` has left the DEV session, so the state is empty.
     config.conversation.write().apply_prelude()?;
     println!(
-        "✓ Switched back to CHAT mode. Usage harnais DEV : {:.1}k/{:.1}k tok ~${:.3}",
+        "✓ Switched back to CHAT mode. DEV harness usage: {:.1}k/{:.1}k tok ~${:.3}",
         usage.input_tokens as f64 / 1000.0,
         usage.output_tokens as f64 / 1000.0,
         usage.cost_usd
@@ -87,92 +87,92 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             _ => {}
         }
         harness::apply_phase_command(phase)?;
-        // Étape 40 : purge complète de la RAM à chaque transition de phase —
-        // l'historique pilote est détruit, la reprise se fait depuis le Blackboard.
+        // Full RAM purge on each phase transition: the pilot history is
+        // destroyed, and work resumes from the Blackboard.
         harness::routing::purge_ram(config)?;
-        // Étape 34 : le kickoff est injecté comme premier message du pilote.
+        // The kickoff is injected as the pilot's first message.
         let start = harness::phases::start_phase_pilot(phase)?;
-        // Étape 47 : le prompt reflète le pilote de la phase courante.
+        // The prompt reflects the pilot of the current phase.
         harness::set_dev_pilot(config, start.pilot);
-        // C11 : `:exec` démarre directement la boucle Phase 4.
+        // `:exec` starts the Phase 4 loop directly.
         if phase == "exec" {
             harness::repl::run_phase4_loop(config, abort_signal).await?;
         } else {
             let (pilot, kickoff) = (start.pilot, start.kickoff);
             harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
         }
-        // C37 : l'avancement se fait manuellement via `:next`.
+        // Moving forward is done manually with `:next`.
         Ok(Flow::Continue)
     })
 }
 
-/// Étape 45 : confirmation `y/N` si la Phase 4 a déjà produit des commits.
+/// `y/N` confirmation if Phase 4 has already produced commits.
 fn check_specs() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if harness::penpen_has_phase4_commits(&dir)? {
         let question =
-            "La branche `penpen` contient déjà des commits de la Phase 4. Réappliquer `:specs` ?";
+            "The `penpen` branch already contains Phase 4 commits. Apply `:specs` again?";
         if crate::utils::confirm(question, false) != Some(true) {
-            bail!("`:specs` annulé — aucun verrou modifié.");
+            bail!("`:specs` cancelled — no lock changed.");
         }
     }
     Ok(())
 }
 
-/// C39 : sans `audit.md`, propose de sauter l'audit.
+/// Without `audit.md`, offers to skip the audit.
 fn check_plan() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if dir.join("audit.md").exists() {
         return Ok(());
     }
-    if crate::utils::confirm("Aucun `audit.md` — sauter l'audit ?", false) != Some(true) {
-        bail!("`:plan` annulé — lancez d'abord `:audit`.");
+    if crate::utils::confirm("No `audit.md` — skip the audit?", false) != Some(true) {
+        bail!("`:plan` cancelled — run `:audit` first.");
     }
-    // C66 : le verdict de l'audit est indicatif, le vrai verrou est `gate: APPROVED`.
+    // The audit verdict is indicative, the real lock is `gate: APPROVED`.
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
-    println!("✓ Audit sauté — `audit.md` gate APPROVED (verdict indicatif conservé).");
+    println!("✓ Audit skipped — `audit.md` gate APPROVED (indicative verdict kept).");
     Ok(())
 }
 
-/// C40 : la Phase 4 exige `specs.yaml` et un `backlog.yaml` APPROVED.
+/// Phase 4 requires `specs.yaml` and an APPROVED `backlog.yaml`.
 fn check_exec() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("specs.yaml").exists() {
         bail!(
-            "⚠ Phase 4 requiert `specs.yaml` + `backlog.yaml` — aucun `specs.yaml` trouvé. Lancez d'abord `%specifier%` (`:specs`)."
+            "⚠ Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:specs`)."
         );
     }
     if !dir.join("backlog.yaml").exists() {
-        bail!("⚠ `backlog.yaml` manquant — lancez d'abord `%planner%` (`:plan`).");
+        bail!("⚠ `backlog.yaml` missing — run `%planner%` first (`:plan`).");
     }
     let backlog_status = backlog_status(&dir)?;
     if backlog_status != Status::Approved {
         bail!(
-            "⚠ `backlog.yaml` non APPROVED (status: {}) — terminez la Phase 3 via `:plan`.",
+            "⚠ `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:plan`.",
             backlog_status.as_str()
         );
     }
     Ok(())
 }
 
-/// C72 : la Phase 5 exige un backlog APPROVED dont toutes les tâches sont `done`.
+/// Phase 5 requires an APPROVED backlog whose tasks are all `done`.
 fn check_review() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("backlog.yaml").exists() {
         bail!(
-            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` manquant. Lancez d'abord `%planner%` (`:plan`)."
+            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:plan`)."
         );
     }
     let backlog_status = backlog_status(&dir)?;
     if backlog_status != Status::Approved {
         bail!(
-            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — `backlog.yaml` status: {}.",
+            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` status: {}.",
             backlog_status.as_str()
         );
     }
     if !harness::backlog::all_tasks_done(&dir)? {
         bail!(
-            "⚠ Phase 5 requiert un backlog APPROVED et toutes les tâches done — des tâches de `backlog.yaml` sont encore pending. Lancez d'abord `:exec`."
+            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:exec` first."
         );
     }
     Ok(())
@@ -197,8 +197,8 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-/// A message that is no command, in DEV mode. Étapes 31, 32 et 41 : pendant une
-/// exécution, il attend son retour ; sinon il va au pilote de la phase courante.
+/// A message that is no command, in DEV mode: during an execution it waits for
+/// its return, otherwise it goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) -> Flow {
     if !harness::repl::queue_message_while_running(line) {

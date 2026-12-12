@@ -1,24 +1,24 @@
-# Architecture : [Titre]
+# Architecture: [Title]
 
-## 1. Vue d'Ensemble
+## 1. Overview
 
-- **Objectif** : [résumé de l'architecture retenue]
-- **Contraintes structurantes** : [contraintes non négociables identifiées en Phase 2]
+- **Objective**: [summary of the chosen architecture]
+- **Structural constraints**: [non-negotiable constraints identified in Phase 2]
 
-## 2. Composants & Modules
+## 2. Components & Modules
 
-- **Composant A** : [responsabilité, interfaces publiques]
-- **Composant B** : [responsabilité, interfaces publiques]
+- **Component A**: [responsibility, public interfaces]
+- **Component B**: [responsibility, public interfaces]
 
-## 3. Flux de Données
+## 3. Data Flow
 
-- [description du flux principal, entrée -> sortie]
+- [description of the main flow, input -> output]
 
-## 4. Choix Techniques & Justifications
+## 4. Technical Choices & Justifications
 
-- **Choix 1** : [décision] — [justification]
-- **Choix 2** : [décision] — [justification]
+- **Choice 1**: [decision] — [justification]
+- **Choice 2**: [decision] — [justification]
 
-## 5. Traçabilité `specs.yaml`
+## 5. `specs.yaml` Traceability
 
-- `OBJ-1` -> [composants / décisions couvrant cet objectif]
+- `OBJ-1` -> [components / decisions covering this objective]

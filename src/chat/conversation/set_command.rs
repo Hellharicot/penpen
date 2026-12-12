@@ -5,8 +5,8 @@ use anyhow::{Context, Result, anyhow, bail};
 
 impl Conversation {
     pub fn update(config: &AppContext, data: &str) -> Result<()> {
-        // `value` = tout le reste de la ligne (supporte le JSON avec espaces,
-        // ex. `:set reasoning {"reasoning_effort": "high"}`).
+        // `value` = the whole rest of the line (supports JSON with spaces,
+        // e.g. `:set reasoning {"reasoning_effort": "high"}`).
         let (key, value) = match data.split_once(' ') {
             Some((key, value)) => (key, value.trim()),
             None => bail!("Usage: /set <key> <value>. If value is null, unset key."),
@@ -14,8 +14,7 @@ impl Conversation {
         if value.is_empty() {
             bail!("Usage: /set <key> <value>. If value is null, unset key.");
         }
-        // Premier token pour les clés historiques qui n'acceptent qu'un seul
-        // token (comportement identique à l'ancien parsing par split_whitespace).
+        // First token, for the keys that accept only a single token.
         let token = value.split_whitespace().next().unwrap_or(value);
         match key {
             "temperature" => {

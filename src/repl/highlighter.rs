@@ -35,8 +35,8 @@ impl Highlighter for ReplHighlighter {
             let buffer_split: Vec<&str> = line.splitn(2, &longest_match).collect();
 
             styled_text.push((Default::default(), buffer_split[0].to_string()));
-            // Style non rendu + texte brut : reedline applique le style au
-            // rendu (évite d'afficher les codes ANSI littéralement).
+            // Unrendered style + raw text: reedline applies the style when it
+            // renders (avoids showing the ANSI codes literally).
             styled_text.push((MATCH_COLOR.into(), longest_match));
             styled_text.push((Default::default(), buffer_split[1].to_string()));
         } else {

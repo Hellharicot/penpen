@@ -1,29 +1,29 @@
 name: add_task
-description: Ajoute une tâche atomique au backlog (backlog.yaml) avec un id auto T-N (max+1). Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Réservé à %backlogger%.
+description: Adds an atomic task to the backlog (backlog.yaml) with an automatic T-N id (max+1). Locked until architecture.md is APPROVED (finish_architecture). Reserved for %backlogger%.
 parameters:
   type: object
   properties:
     title:
       type: string
-      description: Titre impératif court de la tâche.
+      description: Short imperative title of the task.
     description:
       type: string
-      description: Description détaillée de la tâche.
+      description: Detailed description of the task.
     oracle:
       type: string
-      description: Critère de vérification (oracle) — comment prouver que la tâche est faite.
+      description: Verification criterion (oracle) — how to prove that the task is done.
     depends_on:
       type: array
       items:
         type: string
-      description: Ids des tâches prérequises (ex. [T-1]), toutes done avant exécution.
+      description: Ids of the prerequisite tasks (e.g. [T-1]), all done before execution.
     notes:
       type: string
-      description: Notes libres pour l'exécutant.
+      description: Free-form notes for the implementer.
     covers:
       type: array
       items:
         type: string
-      description: Objectifs OBJ-x de specs.yaml couverts par cette tâche (ex. [OBJ-1, OBJ-2]).
+      description: OBJ-x objectives of specs.yaml covered by this task (e.g. [OBJ-1, OBJ-2]).
   required:
     - title

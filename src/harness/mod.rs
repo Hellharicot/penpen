@@ -1,13 +1,11 @@
-//! Harnais d'orchestration DEV — bootstrap à l'entrée en mode DEV (backlog partie E).
+//! DEV orchestration harness: bootstrap on entering DEV mode.
 //!
-//! Contient :
-//! - les utilitaires de nommage (`project_name`, `timestamp`) ;
-//! - la séquence d'init interactive (confirmation lecture pwd, état Git, branche
-//!   `penpen`) ;
-//! - l'initialisation du Blackboard (4 fichiers + états par défaut).
-//!
-//! L'hydratation à froid (reprise quand `specs.md` existe déjà) est hors périmètre
-//! ici (partie F).
+//! Contains:
+//! - naming utilities (`project_name`, `timestamp`);
+//! - the interactive init sequence (confirmation to read the pwd, Git state,
+//!   `penpen` branch);
+//! - Blackboard initialization (`specs.yaml`, `state.yaml`, default states);
+//! - phase commands and `:reload` from an archive.
 
 pub mod activity;
 pub mod agents;
@@ -43,21 +41,21 @@ use std::env;
 use std::fs::{create_dir_all, write};
 use std::path::{Path, PathBuf};
 
-/// Nom de la branche de travail du harnais.
+/// Name of the harness working branch.
 pub const PENPEN_BRANCH: &str = "penpen";
 
-/// Mutex **global** partagé par tous les tests qui modifient le cwd du
-/// process (`std::env::set_current_dir`) : `crate::harness::close.rs`,
-/// `crate::harness::control.rs`, `crate::harness::integration.rs` et `harness.rs`.
-/// Sans ce mutex commun, un `set_current_dir` d'un module peut croiser
-/// celui d'un autre en parallèle et faire échouer les tests Git.
+/// **Global** mutex shared by every test that changes the process cwd
+/// (`std::env::set_current_dir`): `crate::harness::close`,
+/// `crate::harness::control`, `crate::harness::integration` and this module.
+/// Without this common mutex, a `set_current_dir` in one module can interleave
+/// with another one running in parallel and break the Git tests.
 #[cfg(test)]
 pub static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Translittération des accents puis sanitisation en minuscules ASCII :
-/// tout caractère non alphanumérique devient `-`, les tirets consécutifs sont
-/// fusionnés, on trim les tirets de début/fin, et `default` si vide.
-/// Ex. `My Project!.git` -> `my-project-git`, `café` -> `cafe`.
+/// Transliterates accents, then sanitizes to lowercase ASCII: every
+/// non-alphanumeric character becomes `-`, consecutive dashes are merged,
+/// leading/trailing dashes are trimmed, and an empty result gives `default`.
+/// E.g. `My Project!.git` -> `my-project-git`, `café` -> `cafe`.
 pub fn project_name(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
@@ -89,52 +87,52 @@ pub fn project_name(raw: &str) -> String {
     }
 }
 
-/// Timestamp compact `YYYY-MM-DDTHH-MM-SS` (compatible tous systèmes de fichiers).
+/// Compact timestamp `YYYY-MM-DDTHH-MM-SS` (valid on every file system).
 pub fn timestamp() -> String {
     jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
 }
 
-/// `project_name` dérivé du `basename` du dossier courant (`pwd`).
+/// `project_name` derived from the `basename` of the current directory (`pwd`).
 pub fn current_project_name() -> Result<String> {
     let pwd = env::current_dir().context("Unable to read current directory")?;
     let base = pwd.file_name().and_then(|v| v.to_str()).unwrap_or_default();
     Ok(project_name(base))
 }
 
-/// Chemin du dossier harness du projet courant.
+/// Path of the harness directory of the current project.
 pub fn project_harness_dir() -> Result<PathBuf> {
     Ok(paths::harness_project_dir(&current_project_name()?))
 }
 
-/// Chemin du dossier d'archive horodaté : `<harness>/<project>/archive/<timestamp>/`.
+/// Path of the timestamped archive directory: `<harness>/<project>/archive/<timestamp>/`.
 pub fn archive_dir(ts: &str) -> Result<PathBuf> {
     Ok(project_harness_dir()?.join("archive").join(ts))
 }
 
-// --- Helpers Git (exécutés dans le cwd courant) ---
+// --- Git helpers (run in the current cwd) ---
 
 fn git_ok(args: &[&str]) -> Result<bool> {
     Ok(git(args)?.0)
 }
 
-/// `true` si le cwd courant est un dépôt Git.
+/// `true` if the current cwd is a Git repository.
 pub fn is_git_repo() -> bool {
     git_ok(&["rev-parse", "--is-inside-work-tree"]).unwrap_or(false)
 }
 
-/// `true` si le working tree est sale (`git status --porcelain` non vide).
+/// `true` if the working tree is dirty (non-empty `git status --porcelain`).
 pub fn is_git_dirty() -> Result<bool> {
     let (ok, stdout, _) = git(&["status", "--porcelain"])?;
     Ok(ok && !stdout.trim().is_empty())
 }
 
-/// `true` si la branche `penpen` existe localement.
+/// `true` if the `penpen` branch exists locally.
 pub fn penpen_branch_exists() -> Result<bool> {
     git_ok(&["show-ref", "--verify", "--quiet", "refs/heads/penpen"])
 }
 
-/// Type de commit Angular (Conventional Commits) déduit de la nature du
-/// travail rapporté (backlog étape 6).
+/// Angular commit type (Conventional Commits) inferred from the nature of the
+/// reported work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitType {
     Feat,
@@ -158,29 +156,29 @@ impl CommitType {
     }
 }
 
-/// Déduit le type Angular d'un commit depuis le résumé de `report_task`
-/// (minuscules, recherche par mots-clés ; `feat` par défaut).
+/// Infers the Angular type of a commit from the `report_task` summary
+/// (lowercased, keyword search; `feat` by default).
 pub fn commit_type_for_summary(summary: &str) -> CommitType {
     let s = summary.to_lowercase();
     let has = |keywords: &[&str]| keywords.iter().any(|k| s.contains(k));
     if has(&["test", "tests", "cargo test", "unit test"]) {
         CommitType::Test
-    } else if has(&["fix", "bug", "hotfix", "corrige", "répare", "repare"]) {
+    } else if has(&["fix", "bug", "hotfix", "repair"]) {
         CommitType::Fix
-    } else if has(&["refactor", "refacto", "clean", "nettoie", "renomme", "renomme"]) {
+    } else if has(&["refactor", "clean", "rename"]) {
         CommitType::Refactor
     } else if has(&["doc", "readme", "documentation"]) {
         CommitType::Docs
-    } else if has(&["chore", "ci", "deps", "dépendance", "dependance", "config"]) {
+    } else if has(&["chore", "ci", "deps", "dependenc", "config"]) {
         CommitType::Chore
     } else {
         CommitType::Feat
     }
 }
 
-/// Nettoie un sujet de commit : espaces/sauts de ligne ramenés à une seule
-/// espace, trim, tronqué à 72 caractères sans couper un mot ; repli
-/// descriptif si vide.
+/// Cleans a commit subject: whitespace/newlines collapsed to a single space,
+/// trimmed, truncated to 72 characters without splitting a word; descriptive
+/// fallback if empty.
 pub fn sanitize_commit_subject(summary: &str) -> String {
     let collapsed: String = summary
         .split_whitespace()
@@ -188,7 +186,7 @@ pub fn sanitize_commit_subject(summary: &str) -> String {
         .join(" ");
     let trimmed = collapsed.trim();
     if trimmed.is_empty() {
-        return "tâche terminée".to_string();
+        return "task completed".to_string();
     }
     const MAX: usize = 72;
     if trimmed.len() <= MAX {
@@ -201,8 +199,8 @@ pub fn sanitize_commit_subject(summary: &str) -> String {
     }
 }
 
-/// Construit le message de commit au standard Angular
-/// `type(scope): sujet`, ex. `feat(T-1): ajoute le flag --x`.
+/// Builds the commit message in the Angular format
+/// `type(scope): subject`, e.g. `feat(T-1): add the --x flag`.
 pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &str) -> String {
     format!(
         "{}({}): {}",
@@ -212,10 +210,10 @@ pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &
     )
 }
 
-/// Commit automatique d'une tâche Phase 4 (backlog étape 36) au standard
-/// Angular `type(T-x): <sujet>` sur la branche courante, le type étant
-/// déduit du résumé et le sujet étant le résumé nettoyé. Retourne `Ok(true)`
-/// si un commit a été créé, `Ok(false)` si le working tree était propre.
+/// Automatic commit of a Phase 4 task in the Angular format
+/// `type(T-x): <subject>` on the current branch; the type is inferred from the
+/// summary and the subject is the cleaned summary. Returns `Ok(true)` if a
+/// commit was created, `Ok(false)` if the working tree was clean.
 pub fn git_commit_task(task_id: &str, summary: &str) -> Result<bool> {
     if !is_git_dirty()? {
         return Ok(false);
@@ -224,13 +222,13 @@ pub fn git_commit_task(task_id: &str, summary: &str) -> Result<bool> {
     let msg = angular_commit_message(commit_type_for_summary(summary), task_id, summary);
     let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
     if !ok {
-        bail!("Échec du commit automatique `{msg}` : {stderr}");
+        bail!("Automatic commit `{msg}` failed: {stderr}");
     }
     Ok(true)
 }
 
-/// Détermine `base_branch` : branche courante si différente de `penpen`,
-/// sinon la branche par défaut (`main` puis `master`).
+/// Determines `base_branch`: the current branch if it is not `penpen`,
+/// otherwise the default branch (`main`, then `master`).
 pub fn determine_base_branch() -> Result<String> {
     let current = current_branch()?;
     if !current.is_empty() && current != PENPEN_BRANCH {
@@ -251,47 +249,47 @@ pub fn determine_base_branch() -> Result<String> {
     bail!("Unable to determine base branch (neither current branch nor main/master)")
 }
 
-// --- Séquence d'init interactive ---
+// --- Interactive init sequence ---
 
-/// Vérifie l'intégrité Git au démarrage/reprise du harnais (backlog étape 48) :
-/// 1. `.git` doit exister à la racine du projet (cwd courant) ;
-/// 2. si `specs.md` existe (reprise), la branche courante doit être la
-///    branche de travail du harnais `penpen` (`PENPEN_BRANCH`).
+/// Checks Git integrity when the harness starts or resumes:
+/// 1. `.git` must exist at the project root (current cwd);
+/// 2. if `specs.yaml` exists (resume), the current branch must be the harness
+///    working branch `penpen` (`PENPEN_BRANCH`).
 ///
-/// Toute anomalie produit une erreur explicite et arrêt.
+/// Any anomaly produces an explicit error and stops.
 pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
     let current = current_branch()?;
     verify_git_integrity(harness_dir, Path::new(".git"), &current)
 }
 
-/// Cœur testable de [`ensure_git_integrity`] : `git_dir` et `current` sont
-/// injectés pour permettre les tests sans changer de cwd (tests parallèles).
+/// Testable core of [`ensure_git_integrity`]: `git_dir` and `current` are
+/// injected so tests need not change the cwd (parallel tests).
 fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Result<()> {
     if !git_dir.exists() {
         bail!(
-            "Dossier `.git` absent à la racine du projet (cwd courant) : le harnais exige un dépôt Git. Arrêt."
+            "No `.git` directory at the project root (current cwd): the harness requires a Git repository. Stopping."
         );
     }
     let specs = harness_dir.join("specs.yaml");
     if specs.exists() && current != PENPEN_BRANCH {
         bail!(
-            "Branche courante `{current}` != branche attendue `{PENPEN_BRANCH}` (reprise du harnais, `specs.yaml` présent dans `{}`) : reprise refusée pour éviter toute modification sur une mauvaise branche.",
+            "Current branch `{current}` != expected branch `{PENPEN_BRANCH}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
             harness_dir.display()
         );
     }
     Ok(())
 }
 
-/// Applique le choix de l'utilisateur face à une session harnais orpheline
-/// (`.git` absent alors que `specs.md` existe) :
-/// - `Some(0)` : copie le dossier harness vers
-///   `<harness_dir>/archives/<project>-<timestamp>/` puis supprime le dossier
-///   harness du projet ;
-/// - `Some(1)` : supprime le dossier harness du projet ;
-/// - `Some(2)` ou `None` : aucun effet de bord, retourne `Ok(None)`.
+/// Applies the user's choice for an orphan harness session (`.git` missing
+/// while `specs.yaml` exists, or repository changed):
+/// - `Some(0)`: copies the harness directory to
+///   `<harness_dir>/archives/<project>-<timestamp>/`, then removes the
+///   project's harness directory;
+/// - `Some(1)`: removes the project's harness directory;
+/// - `Some(2)` or `None`: no side effect, returns `Ok(None)`.
 ///
-/// Retourne `Ok(Some(()))` si le flux « nouveau projet » doit continuer,
-/// `Ok(None)` pour un retour en CHAT sans effet de bord.
+/// Returns `Ok(Some(()))` if the "new project" flow must continue,
+/// `Ok(None)` to go back to CHAT without side effects.
 fn apply_orphan_session_choice(
     harness_dir: &Path,
     project: &str,
@@ -305,8 +303,8 @@ fn apply_orphan_session_choice(
     )
 }
 
-/// Cœur testable de [`apply_orphan_session_choice`] : `archives_root` est
-/// injecté pour permettre les tests sans toucher au vrai `~/.config`.
+/// Testable core of [`apply_orphan_session_choice`]: `archives_root` is
+/// injected so tests do not touch the real `~/.config`.
 fn apply_orphan_session_choice_in(
     archives_root: &Path,
     harness_dir: &Path,
@@ -321,20 +319,20 @@ fn apply_orphan_session_choice_in(
             copy_dir_recursive(harness_dir, &dest)?;
             std::fs::remove_dir_all(harness_dir)
                 .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
-            println!("✓ Session orpheline archivée dans `{}`.", dest.display());
+            println!("✓ Orphan session archived in `{}`.", dest.display());
             Ok(Some(()))
         }
         Some(1) => {
             std::fs::remove_dir_all(harness_dir)
                 .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
-            println!("✓ Session orpheline supprimée.");
+            println!("✓ Orphan session deleted.");
             Ok(Some(()))
         }
         _ => Ok(None),
     }
 }
 
-/// Copie récursive `src` -> `dest` (répertoires inclus).
+/// Recursive copy `src` -> `dest` (directories included).
 fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
     create_dir_all(dest).with_context(|| format!("Unable to create `{}`", dest.display()))?;
     for entry in
@@ -355,29 +353,29 @@ fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Résultat du bootstrap : succès (blackboard initialisé) ou retour en CHAT.
+/// Bootstrap result: success (blackboard initialized) or back to CHAT.
 pub enum BootstrapOutcome {
-    /// Bootstrap terminé, blackboard initialisé (nouveau projet).
+    /// Bootstrap finished, blackboard initialized (new project).
     Initialized,
-    /// Reprise d'une session existante (specs.md existe déjà) : on ne doit
-    /// PAS reset `harness_usage` (le cumul continue).
+    /// Existing session resumed (`specs.yaml` already exists): `harness_usage`
+    /// must NOT be reset (the running total continues).
     Resumed,
-    /// L'utilisateur a refusé/annulé : retour en mode CHAT, aucun effet de bord.
+    /// The user refused/cancelled: back to CHAT mode, no side effect.
     BackToChat,
 }
 
-/// Empreinte composite de l'état exact laissé dans le dépôt courant :
-/// `"{branche}|{HEAD}|{sha256(git status --porcelain)}"`.
-/// - branche : `git rev-parse --abbrev-ref HEAD` ;
-/// - commit : `git rev-parse HEAD` ;
-/// - working tree : `git status --porcelain` (inclut les fichiers non trackés,
-///   donc couvre le cas « tout supprimé sauf `.git` » → plein de ` D`), hashé
-///   en sha256 hex via `crate::utils::sha256`.
+/// Composite fingerprint of the exact state left in the current repository:
+/// `"{branch}|{HEAD}|{sha256(git status --porcelain)}"`.
+/// - branch: `git rev-parse --abbrev-ref HEAD`;
+/// - commit: `git rev-parse HEAD`;
+/// - working tree: `git status --porcelain` (includes untracked files, and
+///   covers "everything deleted except `.git`" -> many ` D` lines), hashed to
+///   sha256 hex via `crate::utils::sha256`.
 ///
-/// Un commit sur la branche de base (ex. merge de `penpen` après clôture de
-/// pipeline) ne change pas l'empreinte tant que la branche `penpen` et son
-/// working tree sont inchangés ; toute modification du working tree, elle,
-/// invalide la reprise.
+/// A commit on the base branch (e.g. merging `penpen` after the pipeline is
+/// closed) does not change the fingerprint as long as the `penpen` branch and
+/// its working tree are unchanged; any working tree change does invalidate the
+/// resume.
 fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
     let (ok, branch, _) = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
     if !ok || branch.trim().is_empty() {
@@ -399,99 +397,99 @@ fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
     ))
 }
 
-/// Séquence d'init à l'entrée en mode DEV (backlog étapes 16-18).
+/// Init sequence on entering DEV mode.
 ///
-/// Si `specs.md` existe déjà dans le dossier harness du projet, on reprend
-/// (l'hydratation est partie F) : retourne `Initialized` sans réinitialiser.
-/// Chaque refus/annulation ramène en mode CHAT sans effet de bord.
+/// If `specs.yaml` already exists in the project's harness directory, the
+/// session is resumed: returns `Resumed` without reinitializing.
+/// Every refusal/cancellation goes back to CHAT mode without side effects.
 pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     let project = current_project_name()?;
     let harness_dir = paths::harness_project_dir(&project);
     let specs_path = harness_dir.join("specs.yaml");
 
-    // Reprise : specs.yaml existe déjà -> on reprend (hydratation partie F).
+    // `specs.yaml` already exists: resume, unless the session is orphan.
     if specs_path.exists() {
         if !Path::new(".git").exists() {
-            // Session orpheline : `.git` a disparu, la reprise est impossible.
-            // Menu interactif au lieu d'un arrêt dur.
+            // Orphan session: `.git` is gone, resuming is impossible.
+            // Interactive menu instead of a hard stop.
             let options = vec![
-                "Archiver la session orpheline et repartir à zéro".to_string(),
-                "Supprimer la session orpheline et repartir à zéro".to_string(),
-                "Annuler".to_string(),
+                "Archive the orphan session and start from scratch".to_string(),
+                "Delete the orphan session and start from scratch".to_string(),
+                "Cancel".to_string(),
             ];
             match apply_orphan_session_choice(
                 &harness_dir,
                 &project,
                 select_menu(
-                    "Le dossier `.git` du projet a disparu : la session harnais est orpheline. Que faire ?",
+                    "The project's `.git` directory is gone: the harness session is orphan. What do you want to do?",
                     options,
                 ),
             )? {
                 Some(()) => {
-                    // Flux « nouveau projet » : on continue ci-dessous.
+                    // "New project" flow: continue below.
                 }
                 None => {
-                    println!("Retour en mode CHAT.");
+                    println!("Back to CHAT mode.");
                     return Ok(BootstrapOutcome::BackToChat);
                 }
             }
         } else {
-            // Détection d'un changement de dépôt : si l'empreinte enregistrée
-            // diffère de celle du dépôt courant, la session est orpheline.
+            // Repository change detection: if the saved fingerprint differs from
+            // the current repository's, the session is orphan.
             let saved = crate::harness::state::repo_fingerprint(&harness_dir);
             let current = current_repo_fingerprint(&harness_dir)?;
             if crate::harness::state::repo_changed(saved.as_deref(), &current) {
                 let options = vec![
-                    "Archiver la session orpheline et repartir à zéro".to_string(),
-                    "Supprimer la session orpheline et repartir à zéro".to_string(),
-                    "Annuler".to_string(),
+                    "Archive the orphan session and start from scratch".to_string(),
+                    "Delete the orphan session and start from scratch".to_string(),
+                    "Cancel".to_string(),
                 ];
                 match apply_orphan_session_choice(
                     &harness_dir,
                     &project,
                     select_menu(
-                        "Le dépôt Git du dossier courant ne correspond plus à celui de la session harnais (fingerprint différent) : la session est orpheline. Que faire ?",
+                        "The Git repository in the current directory no longer matches the harness session's (different fingerprint): the session is orphan. What do you want to do?",
                         options,
                     ),
                 )? {
                     Some(()) => {
-                        // Flux « nouveau projet » : on continue ci-dessous.
+                        // "New project" flow: continue below.
                     }
                     None => {
-                        println!("Retour en mode CHAT.");
+                        println!("Back to CHAT mode.");
                         return Ok(BootstrapOutcome::BackToChat);
                     }
                 }
             } else {
-                // Étape 48 : intégrité Git vérifiée avant toute reprise.
+                // Git integrity is checked before any resume.
                 ensure_git_integrity(&harness_dir)?;
                 println!(
-                    "✓ Reprise du harnais pour le projet `{project}` (specs.yaml existe déjà)."
+                    "✓ Resuming the harness for project `{project}` (specs.yaml already exists)."
                 );
                 return Ok(BootstrapOutcome::Resumed);
             }
         }
     }
 
-    // 1. Confirmation Y/n : autoriser la lecture du dossier courant.
+    // 1. Y/n confirmation: allow reading the current directory.
     match confirm(
         &format!(
-            "Autoriser la lecture du dossier courant `{}` ?",
+            "Allow reading the current directory `{}`?",
             env::current_dir()?.display()
         ),
         true,
     ) {
         Some(true) => {}
         _ => {
-            println!("Retour en mode CHAT.");
+            println!("Back to CHAT mode.");
             return Ok(BootstrapOutcome::BackToChat);
         }
     }
 
-    // 2. Vérification de l'état Git.
+    // 2. Git state check.
     if !is_git_repo() {
         match confirm(
-            "Le dossier courant n'est pas un dépôt Git. Exécuter `git init` + commit vide initial ?",
+            "The current directory is not a Git repository. Run `git init` + an initial empty commit?",
             true,
         ) {
             Some(true) => {
@@ -504,13 +502,13 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 ])?;
             }
             _ => {
-                println!("Retour en mode CHAT.");
+                println!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
     } else if is_git_dirty()? {
         match confirm(
-            "Le dépôt Git est sale. Créer un commit WIP `chore: wip before penpen` ?",
+            "The Git repository is dirty. Create a WIP commit `chore: wip before penpen`?",
             true,
         ) {
             Some(true) => {
@@ -518,33 +516,33 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 git(&["commit", "-m", "chore: wip before penpen"])?;
             }
             _ => {
-                println!("Retour en mode CHAT.");
+                println!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
     }
 
-    // Étape 48 (chemin « nouveau projet ») : intégrité Git vérifiée APRÈS le
-    // bloc git init/commit/dirty, jamais avant — sans dépôt initial, `.git`
-    // n'existe pas encore et la vérification échouerait prématurément.
+    // "New project" path: Git integrity is checked AFTER the git
+    // init/commit/dirty block, never before. Without an initial repository,
+    // `.git` does not exist yet and the check would fail prematurely.
     ensure_git_integrity(&harness_dir)?;
 
-    // 3. Gestion de la branche `penpen`.
+    // 3. `penpen` branch handling.
     let base_branch = determine_base_branch()?;
     if penpen_branch_exists()? {
         let options = vec![
-            "Reprendre sur la branche penpen existante".to_string(),
-            format!("Supprimer la branche penpen et repartir proprement de {base_branch}"),
-            "Annuler et revenir en mode :chat".to_string(),
+            "Resume on the existing penpen branch".to_string(),
+            format!("Delete the penpen branch and start clean from {base_branch}"),
+            "Cancel and go back to :chat mode".to_string(),
         ];
-        match select_menu("Une branche `penpen` existe déjà :", options) {
+        match select_menu("A `penpen` branch already exists:", options) {
             Some(0) => {
                 git(&["checkout", PENPEN_BRANCH])?;
             }
             Some(1) => {
                 match confirm(
                     &format!(
-                        "Supprimer la branche `penpen` et la recréer depuis `{base_branch}` ?"
+                        "Delete the `penpen` branch and recreate it from `{base_branch}`?"
                     ),
                     false,
                 ) {
@@ -554,13 +552,13 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                         git(&["checkout", "-b", PENPEN_BRANCH])?;
                     }
                     _ => {
-                        println!("Retour en mode CHAT.");
+                        println!("Back to CHAT mode.");
                         return Ok(BootstrapOutcome::BackToChat);
                     }
                 }
             }
             _ => {
-                println!("Retour en mode CHAT.");
+                println!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
@@ -568,21 +566,21 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
         git(&["checkout", "-b", PENPEN_BRANCH])?;
     }
 
-    // 4. Initialisation du Blackboard.
+    // 4. Blackboard initialization.
     init_blackboard(&harness_dir, &base_branch)?;
-    // Empreinte composite de l'état laissé (branche + HEAD + working tree)
-    // pour détecter toute divergence à la reprise — même fonction que la
-    // comparaison.
+    // Composite fingerprint of the state left behind (branch + HEAD + working
+    // tree) to detect any divergence on resume; same function as the
+    // comparison.
     let fingerprint = current_repo_fingerprint(&harness_dir)?;
     crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
-    println!("✓ Blackboard initialisé dans `{}`.", harness_dir.display());
+    println!("✓ Blackboard initialized in `{}`.", harness_dir.display());
     Ok(BootstrapOutcome::Initialized)
 }
 
-/// Vide le rôle courant sans `guard_empty` (étape 43) : en mode DEV la session
-/// est 100 % RAM/purgée, donc `exit_role()` échouerait si la session contient
-/// des messages. On vide donc le rôle directement, que la session existe ou non,
-/// pour garantir l'état « role + agent simultané » interdit.
+/// Clears the current role without `guard_empty`: in DEV mode the session is
+/// fully in-memory/purged, so `exit_role()` would fail if it contains messages.
+/// The role is therefore cleared directly, whether or not a session exists, to
+/// guarantee that a role and an agent are never active together.
 pub fn clear_role_for_dev(config: &AppContext) {
     let mut cfg = config.conversation.write();
     cfg.role = None;
@@ -591,19 +589,19 @@ pub fn clear_role_for_dev(config: &AppContext) {
     }
 }
 
-/// Enregistre le pilote actif de la phase courante (étape 47) : exposé au
-/// prompt du REPL via la variable `dev_pilot` (ex. `[DEV/%specifier%]`).
+/// Records the active pilot of the current phase, exposed to the REPL prompt
+/// through the `dev_pilot` variable (e.g. `[DEV/%specifier%]`).
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
-    // P6 : à chaque changement de pilote, on recharge la surcharge agent
-    // (model + température + top_p) associée.
+    // On every pilot change, reload the matching agent override
+    // (model + temperature + top_p).
     load_pilot_agent_override(config, pilot);
 }
 
-/// P6 : charge la surcharge `~/.config/penpen/agents/%role%/config.yaml` du
-/// pilote actif et stocke `model` / `temperature` / `top_p` résolus sur
-/// `Conversation` (`dev_pilot_model`, `dev_pilot_temperature`, `dev_pilot_top_p`).
-/// Sans surcharge (fichier absent), les champs sont remis à `None`.
+/// Loads the active pilot's override `~/.config/penpen/agents/%role%/config.yaml`
+/// and stores the resolved `model` / `temperature` / `top_p` in the DEV state
+/// (`pilot_model`, `pilot_temperature`, `pilot_top_p`).
+/// Without an override (missing file), the fields are reset to `None`.
 pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
     use crate::chat::AgentConfig;
     let path = crate::config::paths::agent_config_file(pilot);
@@ -618,9 +616,9 @@ pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut cfg).pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
 }
 
-/// C59 : force `stream = true` UNIQUEMENT en mode DEV (jamais globalement),
-/// même si la config utilisateur a `stream: false`, afin que pilotes et
-/// sous-agents affichent leurs réponses en live via `render_stream`.
+/// Forces `stream = true` ONLY in DEV mode (never globally), even if the user
+/// config has `stream: false`, so that pilots and sub-agents display their
+/// responses live via `render_stream`.
 pub(crate) fn force_stream_in_dev(config: &AppContext) {
     let cfg = config.conversation.write();
     if cfg.working_mode.is_dev() {
@@ -628,7 +626,7 @@ pub(crate) fn force_stream_in_dev(config: &AppContext) {
     }
 }
 
-/// Applique le bootstrap : si l'utilisateur revient en CHAT, bascule le mode.
+/// Applies the bootstrap: if the user goes back to CHAT, switches the mode.
 pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     match bootstrap_dev().await? {
         BootstrapOutcome::Initialized => {
@@ -636,39 +634,38 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
                 .conversation
                 .write()
                 .set_working_mode(WorkingMode::Dev)?;
-            // Quitte proprement une éventuelle session CHAT active : en DEV il
-            // ne doit rester que des sessions pilotes 100 % RAM (exit_session
-            // force save_session=false en mode Dev, aucune proposition de
-            // sauvegarde car working_mode n'est pas Repl).
+            // Cleanly exits any active CHAT session: in DEV only fully
+            // in-memory pilot sessions may remain (exit_session forces
+            // save_session=false in Dev mode, and no save is offered because
+            // working_mode is not Repl).
             config.conversation.write().exit_session()?;
-            // C59 : streaming effectif des réponses des agents en DEV.
+            // Live streaming of agent responses in DEV.
             force_stream_in_dev(config);
-            // Reset du compteur tokens/coût harnais UNIQUEMENT à l'init d'un
-            // nouveau projet — pas en reprise (BootstrapOutcome::Resumed),
-            // sinon le cumul `harness_usage` est perdu à chaque `:dev`.
+            // Reset the harness token/cost counter ONLY when a new project is
+            // initialized, not on resume (BootstrapOutcome::Resumed),
+            // otherwise the `harness_usage` total is lost on every `:dev`.
             dev_state_mut(&mut config.conversation.write()).usage =
                 crate::chat::TokenUsage::default();
             clear_role_for_dev(config);
-            // Intégrité du blackboard à l'entrée en DEV (point 3).
+            // Blackboard integrity on entering DEV.
             let dir = crate::harness::project_harness_dir()?;
             let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
             for f in &tampered {
-                println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+                println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
             }
-            // Étape 47 : le prompt reflète le pilote de la phase courante dès
-            // l'entrée en DEV — en cas de reprise, la phase est déduite de
-            // `state.yaml` (table de vérité) et affichée.
+            // The prompt shows the pilot of the current phase as soon as DEV is
+            // entered; the phase is deduced from `state.yaml` (truth table).
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
-            // P6 : surcharge agent du pilote de phase au démarrage.
+            // Agent override of the phase pilot at startup.
             load_pilot_agent_override(config, phase.pilot());
             if phase == crate::harness::state::Phase::Phase1Spec {
-                println!("✓ Mode DEV actif. Phase 1 (Spec) démarrée.");
+                println!("✓ DEV mode active. Phase 1 (Spec) started.");
             } else {
                 println!(
-                    "✓ Mode DEV actif. Reprise phase {} — pilote {}.",
+                    "✓ DEV mode active. Resuming phase {} — pilot {}.",
                     phase.as_str(),
                     phase.pilot()
                 );
@@ -679,25 +676,25 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
                 .conversation
                 .write()
                 .set_working_mode(WorkingMode::Dev)?;
-            // Idem : aucune session CHAT active ne doit persister en DEV.
+            // Same here: no active CHAT session may persist in DEV.
             config.conversation.write().exit_session()?;
-            // C59 : idem branche reprise — streaming forcé en DEV uniquement.
+            // Same on resume: streaming is forced in DEV only.
             force_stream_in_dev(config);
-            // Reprise : `harness_usage` conservé (pas de reset).
+            // Resume: `harness_usage` is kept (no reset).
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
             let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
             for f in &tampered {
-                println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+                println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
             }
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
-            // P6 : surcharge agent du pilote de phase à la reprise.
+            // Agent override of the phase pilot on resume.
             load_pilot_agent_override(config, phase.pilot());
             println!(
-                "✓ Mode DEV actif. Reprise phase {} — pilote {}.",
+                "✓ DEV mode active. Resuming phase {} — pilot {}.",
                 phase.as_str(),
                 phase.pilot()
             );
@@ -714,16 +711,16 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
 
 // --- Blackboard ---
 
-/// Construit le contenu Markdown pur d'un fichier du Blackboard : corps du
-/// template embarqué (privé de son propre bloc d'état s'il en a un). Le
-/// état des verrous vit désormais dans `state.yaml`.
-pub fn blackboard_file_content(template_name: &str, _état: &str) -> Result<String> {
+/// Builds the pure Markdown content of a Blackboard file: body of the embedded
+/// template (without its own state block, if any). The lock state lives in
+/// `state.yaml`.
+pub fn blackboard_file_content(template_name: &str, _state: &str) -> Result<String> {
     let template = blackboard_template(template_name)
         .with_context(|| format!("Unknown blackboard template `{template_name}`"))?;
     Ok(strip_leading_delimiter(template).to_string())
 }
 
-/// Supprime le bloc d'état `--- ... ---` en tête de fichier, s'il existe.
+/// Removes the `--- ... ---` state block at the top of the file, if present.
 fn strip_leading_delimiter(text: &str) -> &str {
     let trimmed = text.trim_start_matches('\u{feff}');
     if let Some(rest) = trimmed.strip_prefix("---")
@@ -734,19 +731,18 @@ fn strip_leading_delimiter(text: &str) -> &str {
     trimmed
 }
 
-/// Initialise le Blackboard dans `dir` (backlog étape 18, correction C1 +
-/// C91) : seul `specs.yaml` (template `objectives: []`) est créé au démarrage
-/// (Phase 1, `specs.md` supprimé du blackboard) et `state.yaml` est créé avec
-/// l'état par défaut (`specs: {status: DRAFT, base_branch: <base>}`, lock
-/// `specs` attaché à `specs.yaml`). Chaque autre fichier est créé à l'entrée
-/// de sa phase via [`ensure_blackboard_file`].
+/// Initializes the Blackboard in `dir`: only `specs.yaml` (template
+/// `objectives: []`) is created at startup (Phase 1), and `state.yaml` is
+/// created with the default state (`specs: {status: DRAFT, base_branch: <base>}`,
+/// `specs` lock attached to `specs.yaml`). Every other file is created on
+/// entering its phase via [`ensure_blackboard_file`].
 pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    // C79 : dossier `explorations/` créé à l'init (vide ; vidé à chaque
-    // changement de phase/tâche via `clear_explorations`).
+    // `explorations/` is created at init (empty; emptied on every phase/task
+    // change via `clear_explorations`).
     create_dir_all(dir.join("explorations"))
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
-    // C91 : specs.yaml (template `objectives: []`) créé à l'init.
+    // `specs.yaml` (template `objectives: []`) is created at init.
     crate::harness::specs::ensure_specs_file(dir)?;
     crate::harness::state::update_state_typed(
         dir,
@@ -756,21 +752,21 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     Ok(())
 }
 
-/// Crée le fichier Blackboard `file` dans `dir` (Markdown pur) avec son état
-/// par défaut dans `state.yaml` s'il n'existe pas encore (correction C1 :
-/// création par phase). Retourne `true` si le fichier a été créé.
+/// Creates the Blackboard file `file` in `dir` (pure Markdown) with its default
+/// state in `state.yaml` if it does not exist yet (files are created phase by
+/// phase). Returns `true` if the file was created.
 pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
     let path = dir.join(file);
     if path.exists() {
         return Ok(false);
     }
     let Some(fm) = crate::harness::state::default_state(file) else {
-        bail!("Pas d'état par défaut pour `{file}`");
+        bail!("No default state for `{file}`");
     };
     let template = file.strip_suffix(".md").unwrap_or(file);
     let content = blackboard_file_content(template, fm)?;
     write(&path, content).with_context(|| format!("Unable to write `{}`", path.display()))?;
-    // Enregistre l'état par défaut dans state.yaml.
+    // Records the default state in state.yaml.
     let pairs: Vec<(&str, &str)> = fm
         .lines()
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
@@ -779,35 +775,35 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
     Ok(true)
 }
 
-// --- Verrous d'état & commandes de phase (backlog partie D, étapes 22-24) ---
-// La lecture/écriture de l'état est déléguée au module strict
+// --- State locks & phase commands ---
+// Reading/writing the state is delegated to the strict module
 // `crate::harness::state` (read_state_file / update_state_typed).
 
-/// Message de kickoff de chaque phase (spec section 2).
+/// Kickoff message of each phase.
 pub fn phase_kickoff(phase: &str) -> &'static str {
     match phase {
         "specs" => {
-            "Depuis `specs.yaml` (`DRAFT`) sur le blackboard, invite l'utilisateur à formuler son idée et affine-la avec lui jusqu'à obtenir une spec complète et vérifiable, que tu écris dans `specs.yaml` via `add_spec`/`update_spec`."
+            "From `specs.yaml` (`DRAFT`) on the blackboard, invite the user to state their idea and refine it with them until you have a complete, verifiable spec, which you write to `specs.yaml` via `add_spec`/`update_spec`."
         }
         "audit" => {
-            "Depuis `specs.yaml` (`LOCKED`) sur le blackboard, confronte la spec au dépôt réel et rends ton verdict dans `audit.md`."
+            "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "Depuis `specs.yaml` (`LOCKED`) et `architecture.md` sur le blackboard, fais produire le découpage en tâches `T-x` dans `backlog.yaml` (via `dispatch_backlogger` + `add_task`, champ `covers` obligatoire) et valide sa couverture des objectifs de `specs.yaml` avant `finish_backlog` (qui exige `backlog: APPROVED` + `architecture: APPROVED` + backlog non vide + `specs: LOCKED` + `gate: APPROVED` pour passer en Phase 4)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, have the breakdown into `T-x` tasks produced in `backlog.yaml` (via `dispatch_backlogger` + `add_task`, `covers` field mandatory) and validate its coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `backlog: APPROVED` + `architecture: APPROVED` + non-empty backlog + `specs: LOCKED` + `gate: APPROVED` to move to Phase 4)."
         }
         "exec" => {
-            "Depuis `backlog.yaml` (`APPROVED`) sur le blackboard, enchaîne les tâches `pending` dans l'ordre via `%dev%` jusqu'à épuisement du backlog."
+            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."
         }
         "review" => {
-            "Depuis `specs.yaml` et le diff de la branche `penpen`, évalue la conformité et rends ton verdict dans `review.md`."
+            "From `specs.yaml` and the diff of the `penpen` branch, assess compliance and give your verdict in `review.md`."
         }
         _ => "",
     }
 }
 
-/// Nombre de commits de `penpen` au-delà de `base` dans le dépôt `repo`
-/// (`git -C <repo> rev-list --count <base>..penpen`). Retourne 0 si la
-/// branche `penpen` n'existe pas ou si la commande échoue.
+/// Number of commits on `penpen` beyond `base` in the repository `repo`
+/// (`git -C <repo> rev-list --count <base>..penpen`). Returns 0 if the
+/// `penpen` branch does not exist or the command fails.
 fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
     let range = format!("{base}..{PENPEN_BRANCH}");
     let (ok, stdout, _) = git(&["-C", &repo.to_string_lossy(), "rev-list", "--count", &range])
@@ -818,9 +814,8 @@ fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
     stdout.trim().parse::<u64>().unwrap_or(0)
 }
 
-/// `true` si la branche `penpen` contient des commits au-delà de la
-/// `base_branch` déclarée dans `state.yaml` (clé `specs.base_branch`)
-/// (backlog étape 45 : détection des commits produits par la Phase 4).
+/// `true` if the `penpen` branch has commits beyond the `base_branch` declared
+/// in `state.yaml` (key `specs.base_branch`), i.e. commits produced by Phase 4.
 pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
     let fm = read_state_file(harness_dir, "specs.yaml")?;
     let base = fm
@@ -832,34 +827,33 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
     Ok(rev_list_count_beyond(&cwd, &base) > 0)
 }
 
-/// Applique les transitions de verrous d'état d'une commande de phase
-/// (backlog étape 23). Retourne le nom de la phase activée.
+/// Applies the state lock transitions of the phase command `phase`.
 pub fn apply_phase_command(phase: &str) -> Result<()> {
     let dir = project_harness_dir()?;
-    // Intégrité du blackboard avant toute transition (point 3).
+    // Blackboard integrity before any transition.
     let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
     for f in &tampered {
-        println!("⚠ Blackboard modifié hors harnais : `{f}` — verrous réinitialisés.");
+        println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
     }
     let specs = dir.join("specs.yaml");
     if !specs.exists() {
         bail!(
-            "Blackboard non initialisé (`{}` manquant). Entrez d'abord en mode DEV.",
+            "Blackboard not initialized (`{}` missing). Enter DEV mode first.",
             specs.display()
         );
     }
-    // Étape 5 : avant de changer de phase, on détruit la session persistante
-    // de l'ancienne phase (fichier `<phase>.yaml` + `pilot_session = None`),
-    // pour qu'un retour ultérieur sur cette phase démarre une session neuve.
+    // Before changing phase, destroy the persistent session of the old phase
+    // (`<phase>.yaml` file), so that coming back to that phase later starts a
+    // fresh session.
     if let Ok(old_phase) = crate::harness::state::current_phase(&dir)
         && let Some(name) = crate::harness::pilot_session::phase_session_name(old_phase)
     {
         let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
-        // Étape 9 : on détruit aussi les sessions persistantes des
-        // sous-agents de l'ancienne phase (sous-répertoire `<phase>/`).
+        // Also destroy the persistent sub-agent sessions of the old phase
+        // (`<phase>/` subdirectory).
         let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
     }
-    // Correction C1 : création du fichier de la phase à son entrée.
+    // The files of a phase are created on entering it.
     let phase_files: &[&str] = match phase {
         "specs" => &[],
         "audit" => &["audit.md"],
@@ -875,7 +869,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    // C79 : à chaque transition de phase, on vide le buffer explorations/.
+    // Every phase transition empties the explorations/ buffer.
     crate::harness::blackboard::clear_explorations(&dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
@@ -908,30 +902,30 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             )?;
         }
         "plan" => {
-            // C10 : on quitte la Phase 1 — specs.md est verrouillé.
+            // Leaving Phase 1: specs.yaml is locked.
             update(&specs, &[("status", "LOCKED")])?;
             update_if_exists(&dir.join("audit.md"), &[("gate", "APPROVED")])?;
             update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         "exec" => {
-            // C40 : plus de forçage — les guards `:exec` (repl/mod.rs)
-            // exigent déjà specs.md présent et backlog APPROVED.
+            // Nothing is forced here: the `:exec` guards (`check_exec`) already
+            // require specs.yaml to exist and the backlog to be APPROVED.
         }
         "review" => {
-            // C10 : on quitte la Phase 1 — specs.md est verrouillé.
+            // Leaving Phase 1: specs.yaml is locked.
             update(&specs, &[("status", "LOCKED")])?;
             update(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         _ => unreachable!(),
     }
-    // Mémorise la phase explicitement activée (surcharge de la déduction,
-    // ex. review après épuisement du backlog).
+    // Remembers the explicitly activated phase (overrides the deduction,
+    // e.g. review once the backlog is exhausted).
     crate::harness::state::set_active_phase(&dir, phase)?;
     Ok(())
 }
 
-/// `:reload [timestamp]` (backlog étape 24) : reprise depuis une archive.
+/// `:reload [timestamp]`: resumes from an archive.
 pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result<()> {
     let dir = project_harness_dir()?;
     let archive_root = dir.join("archive");
@@ -951,29 +945,29 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
             }
             entries.sort();
             entries.reverse();
-            match select_menu("Archives disponibles :", entries.clone()) {
+            match select_menu("Available archives:", entries.clone()) {
                 Some(i) => entries[i].clone(),
-                None => bail!("Rechargement annulé."),
+                None => bail!("Reload cancelled."),
             }
         }
     };
     let src = archive_root.join(&ts);
     if !src.join("specs.yaml").exists() {
         bail!(
-            "Archive `{ts}` incomplète : `specs.yaml` manquant dans `{}`",
+            "Archive `{ts}` is incomplete: `specs.yaml` missing in `{}`",
             src.display()
         );
     }
-    // Working tree propre requis AVANT toute mutation (étape 46) : aucune
-    // copie, purge RAM ou changement de mode ne doit avoir lieu si sale.
+    // A clean working tree is required BEFORE any mutation: no copy, RAM
+    // purge or mode change may happen if it is dirty.
     if is_git_dirty()? {
-        bail!("Working tree Git sale : commit ou stash avant `:reload`.");
+        bail!("Dirty Git working tree: commit or stash before `:reload`.");
     }
-    // Étape 48 : intégrité Git vérifiée avant toute reprise depuis archive.
+    // Git integrity is checked before any resume from an archive.
     ensure_git_integrity(&dir)?;
-    // Confirmation si une session active existe déjà à la racine.
+    // Confirmation if an active session already exists at the root.
     if dir.join("specs.yaml").exists() {
-        match confirm("Archiver la session courante avant de recharger ?", false) {
+        match confirm("Archive the current session before reloading?", false) {
             Some(true) => {
                 let dest = archive_dir(&timestamp())?;
                 create_dir_all(&dest)?;
@@ -983,7 +977,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
                         std::fs::copy(from, dest.join(name))?;
                     }
                 }
-                // C57b : backlog.yaml copié avec le blackboard.
+                // backlog.yaml is copied along with the blackboard.
                 let backlog_from = dir.join(crate::harness::backlog::BACKLOG_FILE);
                 if backlog_from.exists() {
                     std::fs::copy(
@@ -995,7 +989,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
                 if state_from.exists() {
                     std::fs::copy(state_from, dest.join("state.yaml"))?;
                 }
-                // C58 : activity.csv copié avec le blackboard.
+                // activity.csv is copied along with the blackboard.
                 let activity_from = dir.join(crate::harness::activity::ACTIVITY_FILE);
                 if activity_from.exists() {
                     std::fs::copy(
@@ -1004,11 +998,11 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
                     )?;
                 }
             }
-            _ => bail!("Rechargement annulé."),
+            _ => bail!("Reload cancelled."),
         }
     }
-    // Purge RAM complète (étape 40) + copie des 8 fichiers vers la racine
-    // harness : la reprise se base uniquement sur le Blackboard.
+    // Full RAM purge + copy of the archived files to the harness root: the
+    // resume relies only on the Blackboard.
     crate::harness::routing::purge_ram(config)?;
     create_dir_all(&dir)?;
     for name in crate::harness::state::BLACKBOARD_FILES {
@@ -1018,7 +1012,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
                 .with_context(|| format!("Unable to copy `{name}` from archive"))?;
         }
     }
-    // C57b : backlog.yaml rechargé depuis l'archive.
+    // backlog.yaml is reloaded from the archive.
     let backlog_from = src.join(crate::harness::backlog::BACKLOG_FILE);
     if backlog_from.exists() {
         std::fs::copy(
@@ -1032,7 +1026,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
         std::fs::copy(state_from, crate::harness::state::state_path(&dir))
             .with_context(|| "Unable to copy `state.yaml` from archive".to_string())?;
     }
-    // C58 : activity.csv rechargé depuis l'archive + événement `reload`.
+    // activity.csv is reloaded from the archive + `reload` event.
     let activity_from = src.join(crate::harness::activity::ACTIVITY_FILE);
     if activity_from.exists() {
         std::fs::copy(
@@ -1049,24 +1043,24 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
             .unwrap_or(""),
         "reload",
         "",
-        &format!("reprise depuis l'archive `{ts}`"),
+        &format!("resumed from archive `{ts}`"),
         "",
         0,
         0,
         0,
         0.0,
     );
-    // Passage en DEV.
+    // Switch to DEV.
     config
         .conversation
         .write()
         .set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
-    // Étape 47 : hydratation du pilote de phase depuis state.yaml.
+    // Hydrate the phase pilot from state.yaml.
     if let Ok(phase) = crate::harness::state::current_phase(&dir) {
         set_dev_pilot(config, phase.pilot());
     }
-    // Checkout de la branche enregistrée (erreur explicite si absente, Q11).
+    // Checkout of the harness branch (explicit error if missing).
     read_state_file(&dir, "specs.yaml")?;
     let target = PENPEN_BRANCH;
     if !git_ok(&[
@@ -1078,15 +1072,15 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
     .unwrap_or(false)
     {
         bail!(
-            "La branche `{target}` enregistrée dans l'archive n'existe plus localement : aucune reprise possible (pas de fallback sur base_branch)."
+            "Branch `{target}` recorded in the archive no longer exists locally: cannot resume (no fallback to base_branch)."
         );
     }
     git(&["checkout", target])?;
-    println!("✓ Reprise depuis l'archive `{ts}` (branche `{target}`).");
-    // Hook d'hydratation à froid (partie F) : la déduction de phase sera branchée ici.
+    println!("✓ Resumed from archive `{ts}` (branch `{target}`).");
+    // Cold hydration: the phase is deduced from the reloaded state.
     if let Ok(phase) = crate::harness::state::current_phase(&dir) {
         println!(
-            "(Hydratation à froid : reprise phase {} — pilote {}.)",
+            "(Cold hydration: resuming phase {} — pilot {}.)",
             phase.as_str(),
             phase.pilot()
         );
@@ -1119,7 +1113,7 @@ mod tests {
     #[test]
     fn project_name_transliterates_accents() {
         assert_eq!(project_name("café"), "cafe");
-        assert_eq!(project_name("Élève à çù"), "eleve-a-cu");
+        assert_eq!(project_name("Ñandú à çù"), "nandu-a-cu");
     }
 
     #[test]
@@ -1137,19 +1131,19 @@ mod tests {
 
     #[test]
     fn commit_type_for_summary_detects_nature_of_work() {
-        assert_eq!(commit_type_for_summary("Ajoute les tests unitaires"), CommitType::Test);
-        assert_eq!(commit_type_for_summary("cargo test passe enfin"), CommitType::Test);
-        assert_eq!(commit_type_for_summary("Corrige le bug du parseur"), CommitType::Fix);
-        assert_eq!(commit_type_for_summary("Refactor du module harness"), CommitType::Refactor);
-        assert_eq!(commit_type_for_summary("Met à jour le README"), CommitType::Docs);
-        assert_eq!(commit_type_for_summary("Chore: bump des dépendances"), CommitType::Chore);
-        assert_eq!(commit_type_for_summary("Implémente le flag --x"), CommitType::Feat);
+        assert_eq!(commit_type_for_summary("Add unit tests"), CommitType::Test);
+        assert_eq!(commit_type_for_summary("cargo test finally passes"), CommitType::Test);
+        assert_eq!(commit_type_for_summary("Fix the parser bug"), CommitType::Fix);
+        assert_eq!(commit_type_for_summary("Refactor the harness module"), CommitType::Refactor);
+        assert_eq!(commit_type_for_summary("Update the README"), CommitType::Docs);
+        assert_eq!(commit_type_for_summary("Chore: bump dependencies"), CommitType::Chore);
+        assert_eq!(commit_type_for_summary("Implement the --x flag"), CommitType::Feat);
     }
 
     #[test]
     fn sanitize_commit_subject_collapses_and_truncates() {
-        assert_eq!(sanitize_commit_subject("  ligne1\n  ligne2  "), "ligne1 ligne2");
-        assert_eq!(sanitize_commit_subject("   "), "tâche terminée");
+        assert_eq!(sanitize_commit_subject("  line1\n  line2  "), "line1 line2");
+        assert_eq!(sanitize_commit_subject("   "), "task completed");
         let long = "a ".repeat(100);
         let s = sanitize_commit_subject(&long);
         assert!(s.len() <= 72, "subject truncated to 72: {s:?}");
@@ -1159,12 +1153,12 @@ mod tests {
     #[test]
     fn angular_commit_message_format_type_scope_subject() {
         assert_eq!(
-            angular_commit_message(CommitType::Feat, "T-1", "Ajoute le flag --x"),
-            "feat(T-1): Ajoute le flag --x"
+            angular_commit_message(CommitType::Feat, "T-1", "Add the --x flag"),
+            "feat(T-1): Add the --x flag"
         );
         assert_eq!(
-            angular_commit_message(CommitType::Test, "T-2", "Ajoute les tests du parseur"),
-            "test(T-2): Ajoute les tests du parseur"
+            angular_commit_message(CommitType::Test, "T-2", "Add the parser tests"),
+            "test(T-2): Add the parser tests"
         );
     }
 
@@ -1189,12 +1183,12 @@ mod tests {
         git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
         git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
 
-        // Tree propre -> aucun commit.
+        // Clean tree -> no commit.
         let (created, log) = {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
             env::set_current_dir(&repo).unwrap();
-            let created = git_commit_task("T-9", "Ajoute la fonctionnalité X").unwrap();
+            let created = git_commit_task("T-9", "Add feature X").unwrap();
             let log = run_command_with_output("git", &["log", "--oneline"], None)
                 .unwrap()
                 .1;
@@ -1204,13 +1198,13 @@ mod tests {
         assert!(!created, "clean tree must not commit");
         assert!(!log.contains("feat(T-9)"), "no commit on clean tree: {log}");
 
-        // Tree dirty -> commit Angular avec le résumé nettoyé.
+        // Dirty tree -> Angular commit with the cleaned summary.
         write(repo.join("g.txt"), "work").unwrap();
         let (created, log) = {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
             env::set_current_dir(&repo).unwrap();
-            let created = git_commit_task("T-9", "Corrige le bug du parseur\nAjout des tests").unwrap();
+            let created = git_commit_task("T-9", "Fix the parser bug\nAdd tests").unwrap();
             let log = run_command_with_output("git", &["log", "--oneline", "-1"], None)
                 .unwrap()
                 .1;
@@ -1219,7 +1213,7 @@ mod tests {
         };
         assert!(created, "dirty tree must commit");
         assert!(
-            log.contains("test(T-9): Corrige le bug du parseur Ajout des tests"),
+            log.contains("test(T-9): Fix the parser bug Add tests"),
             "angular commit expected: {log}"
         );
         assert!(!log.contains("penpen("), "no legacy prefix: {log}");
@@ -1250,9 +1244,9 @@ mod tests {
 
     #[test]
     fn strip_leading_delimiter_removes_yaml_block() {
-        let input = "---\nstatus: DRAFT\n---\n\n# Titre\n";
-        assert_eq!(strip_leading_delimiter(input), "# Titre\n");
-        assert_eq!(strip_leading_delimiter("# Sans état\n"), "# Sans état\n");
+        let input = "---\nstatus: DRAFT\n---\n\n# Title\n";
+        assert_eq!(strip_leading_delimiter(input), "# Title\n");
+        assert_eq!(strip_leading_delimiter("# No state\n"), "# No state\n");
     }
 
     #[test]
@@ -1266,18 +1260,17 @@ mod tests {
 
     #[test]
     fn init_blackboard_writes_only_specs_yaml_and_state_yaml() {
-        // C91 : seul specs.yaml est créé au démarrage + state.yaml (specs.md
-        // supprimé du blackboard).
+        // Only specs.yaml and state.yaml are created at startup.
         let dir = env::temp_dir().join(format!("penpen-bb-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         init_blackboard(&dir, "main").unwrap();
         assert!(
             !dir.join("specs.md").exists(),
-            "specs.md ne doit plus exister après init (C91)"
+            "specs.md must not exist after init"
         );
         assert!(
             crate::harness::state::state_path(&dir).exists(),
-            "state.yaml créé à l'init"
+            "state.yaml created at init"
         );
         let fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(fm.contains(&("status".to_string(), "DRAFT".to_string())));
@@ -1291,30 +1284,30 @@ mod tests {
         ] {
             assert!(
                 !dir.join(name).exists(),
-                "{name} ne doit pas exister après init (C1)"
+                "{name} must not exist after init"
             );
         }
-        // C79 : le dossier explorations/ est créé à l'init (vide).
+        // The explorations/ directory is created at init (empty).
         assert!(
             dir.join("explorations").is_dir(),
-            "explorations/ créé à l'init (C79)"
+            "explorations/ created at init"
         );
         assert_eq!(
             std::fs::read_dir(dir.join("explorations")).unwrap().count(),
             0
         );
-        // C91 : specs.yaml créé à l'init avec le template vide.
+        // specs.yaml is created at init with the empty template.
         let specs_yaml = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
         assert!(
             specs_yaml.contains("objectives: []"),
-            "specs.yaml template vide: {specs_yaml}"
+            "empty specs.yaml template: {specs_yaml}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn ensure_blackboard_file_creates_with_default_state() {
-        // Correction C1 : création par phase, état par défaut dans state.yaml.
+        // Files are created phase by phase, with their default state in state.yaml.
         let dir = env::temp_dir().join(format!(
             "penpen-bb-ensure-{}-{}",
             std::process::id(),
@@ -1325,12 +1318,12 @@ mod tests {
         assert!(ensure_blackboard_file(&dir, "audit.md").unwrap());
         assert!(
             !ensure_blackboard_file(&dir, "audit.md").unwrap(),
-            "déjà créé"
+            "already created"
         );
         let audit = std::fs::read_to_string(dir.join("audit.md")).unwrap();
         assert!(
             !audit.contains("---"),
-            "audit.md est du Markdown pur: {audit}"
+            "audit.md is pure Markdown: {audit}"
         );
         let fm = read_state_file(&dir, "audit.md").unwrap();
         assert!(fm.contains(&("verdict".to_string(), "PENDING".to_string())));
@@ -1343,7 +1336,7 @@ mod tests {
         );
         assert!(
             ensure_blackboard_file(&dir, "exploration.md").is_err(),
-            "exploration.md n'est plus un fichier blackboard (C79)"
+            "exploration.md is not a blackboard file"
         );
         assert!(ensure_blackboard_file(&dir, "fix.md").unwrap());
         assert!(ensure_blackboard_file(&dir, "architecture.md").unwrap());
@@ -1358,9 +1351,8 @@ mod tests {
 
     #[test]
     fn init_blackboard_then_current_phase_has_no_error() {
-        // Correction C1 : current_phase fonctionne sur un blackboard frais
-        // (seul specs.md existe ; les autres fichiers ont un état
-        // par défaut implicite PENDING/DRAFT).
+        // current_phase works on a fresh blackboard (only specs.yaml exists; the
+        // other files have an implicit default state PENDING/DRAFT).
         let dir = env::temp_dir().join(format!(
             "penpen-bb-phase-{}-{}",
             std::process::id(),
@@ -1402,15 +1394,15 @@ mod tests {
 
         update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
         let content = std::fs::read_to_string(&f).unwrap();
-        assert_eq!(content, "objectives: []\n", "le corps est inchangé");
+        assert_eq!(content, "objectives: []\n", "the body is unchanged");
         let fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(
             fm.contains(&("status".to_string(), "LOCKED".to_string())),
-            "status LOCKED dans state.yaml"
+            "status LOCKED in state.yaml"
         );
         assert!(
             fm.contains(&("base_branch".to_string(), "main".to_string())),
-            "base_branch préservé"
+            "base_branch preserved"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1425,11 +1417,11 @@ mod tests {
 
     #[test]
     fn force_stream_in_dev_sets_stream_only_in_dev_mode() {
-        // C59 : `stream` forcé à true en DEV, même si la config utilisateur
-        // avait `stream: false` ; hors DEV, la valeur utilisateur est conservée.
+        // `stream` is forced to true in DEV, even if the user config has
+        // `stream: false`; outside DEV, the user value is kept.
         let config: AppContext = AppContext::default();
 
-        // Hors DEV (Repl) : stream=false conservé.
+        // Outside DEV (Repl): stream=false is kept.
         config.settings.run.write().stream = false;
         config
             .conversation
@@ -1439,10 +1431,10 @@ mod tests {
         force_stream_in_dev(&config);
         assert!(
             !config.settings.run.read().stream,
-            "stream ne doit pas être forcé hors DEV"
+            "stream must not be forced outside DEV"
         );
 
-        // En DEV : stream forcé à true.
+        // In DEV: stream is forced to true.
         config.settings.run.write().stream = false;
         config
             .conversation
@@ -1452,18 +1444,18 @@ mod tests {
         force_stream_in_dev(&config);
         assert!(
             config.settings.run.read().stream,
-            "stream doit être forcé à true en DEV"
+            "stream must be forced to true in DEV"
         );
     }
 
     #[test]
     fn clear_role_for_dev_drops_active_role_on_dev_entry() {
-        // Étape 43 : un rôle actif (ex. `default` via prelude) ne doit pas
-        // survivre à l'entrée en mode DEV ni au démarrage d'un pilote.
+        // An active role (e.g. `default` via prelude) must not survive entering
+        // DEV mode or starting a pilot.
         use crate::chat::StateFlags;
 
         let config: AppContext = AppContext::default();
-        let role = crate::chat::Role::new("default", "Tu es le rôle default");
+        let role = crate::chat::Role::new("default", "You are the default role");
         config.conversation.write().use_role_obj(role).unwrap();
         assert!(
             config
@@ -1474,7 +1466,7 @@ mod tests {
         );
         assert_eq!(config.conversation.read().extract_role().name(), "default");
 
-        // Simulation de l'entrée en DEV (enter_dev_mode / reload_archive).
+        // Simulates entering DEV (enter_dev_mode / reload_archive).
         config
             .conversation
             .write()
@@ -1491,14 +1483,14 @@ mod tests {
         assert_ne!(config.conversation.read().extract_role().name(), "default");
     }
 
-    /// Variante testable de `apply_phase_command` sur un dossier explicite
-    /// (évite la dépendance à la env var globale PENPEN_HARNESS_DIR, source de
-    /// flakiness en tests parallèles).
+    /// Testable variant of `apply_phase_command` on an explicit directory
+    /// (avoids depending on the global env var PENPEN_HARNESS_DIR, a source of
+    /// flakiness in parallel tests).
     fn apply_phase_command_in(dir: &Path, phase: &str) -> Result<()> {
         let specs = dir.join("specs.yaml");
         if !specs.exists() {
             bail!(
-                "Blackboard non initialisé (`{}` manquant).",
+                "Blackboard not initialized (`{}` missing).",
                 specs.display()
             );
         }
@@ -1517,7 +1509,7 @@ mod tests {
                 ensure_blackboard_file(dir, f)?;
             }
         }
-        // C79 : transition de phase -> buffer explorations/ vidé.
+        // Phase transition -> explorations/ buffer emptied.
         crate::harness::blackboard::clear_explorations(dir);
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(dir, file, updates)
@@ -1560,8 +1552,8 @@ mod tests {
 
     #[test]
     fn apply_phase_command_deletes_subagent_sessions_of_old_phase() {
-        // Étape 9 : apply_phase_command supprime le sous-répertoire
-        // `pilot_sessions/<old_phase>/` des sessions de sous-agents.
+        // apply_phase_command removes the `pilot_sessions/<old_phase>/`
+        // subdirectory holding the sub-agent sessions.
         let root = env::temp_dir().join(format!(
             "penpen-phase-subagent-{}-{}",
             std::process::id(),
@@ -1578,8 +1570,8 @@ mod tests {
         let subdir = dir.join("pilot_sessions").join("specs");
         assert!(subdir.is_dir());
 
-        // Transition de phase réelle via apply_phase_command (cwd placé dans
-        // le projet pour que project_harness_dir() pointe sur `dir`).
+        // Real phase transition via apply_phase_command (cwd set inside the
+        // project so that project_harness_dir() points to `dir`).
         let prev = std::env::var("PENPEN_HARNESS_DIR").ok();
         unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &root) };
         let cwd = env::current_dir().unwrap();
@@ -1593,7 +1585,7 @@ mod tests {
         result.unwrap();
         assert!(
             !subdir.exists(),
-            "sous-répertoire <phase>/ supprimé au changement de phase"
+            "<phase>/ subdirectory removed on phase change"
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1616,7 +1608,7 @@ mod tests {
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
             "spec must be LOCKED: {spec_fm:?}"
         );
-        // C1 : audit.md créé à l'entrée de la phase.
+        // audit.md is created on entering the phase.
         let audit_fm = read_state_file(&dir, "audit.md").unwrap();
         assert!(
             audit_fm.contains(&("verdict".to_string(), "PENDING".to_string()))
@@ -1624,15 +1616,15 @@ mod tests {
         );
         assert!(
             !dir.join("exploration.md").exists(),
-            "exploration.md n'est plus créé (C79 : dossier explorations/)"
+            "exploration.md is not created (explorations/ directory instead)"
         );
 
         apply_phase_command_in(&dir, "plan").unwrap();
         assert!(
             dir.join("backlog.yaml").exists(),
-            "backlog.yaml créé en Phase 3 (C1)"
+            "backlog.yaml created in Phase 3"
         );
-        // C10 : quitter la Phase 1 verrouille specs.md.
+        // Leaving Phase 1 locks specs.yaml.
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
@@ -1645,23 +1637,23 @@ mod tests {
             "backlog must be APPROVED: {backlog_fm:?}"
         );
 
-        // C79 : chaque transition de phase vide le buffer explorations/.
+        // Every phase transition empties the explorations/ buffer.
         let expl = dir.join("explorations");
         std::fs::create_dir_all(&expl).unwrap();
-        std::fs::write(expl.join("q1.md"), "réponse").unwrap();
+        std::fs::write(expl.join("q1.md"), "answer").unwrap();
         apply_phase_command_in(&dir, "review").unwrap();
         assert!(expl.is_dir());
         assert_eq!(
             std::fs::read_dir(&expl).unwrap().count(),
             0,
-            "explorations/ vidé à la transition de phase (C79)"
+            "explorations/ emptied on phase transition"
         );
-        assert!(dir.join("fix.md").exists(), "fix.md créé en Phase 4 (C1)");
+        assert!(dir.join("fix.md").exists(), "fix.md created in Phase 4");
 
         apply_phase_command_in(&dir, "review").unwrap();
         assert!(
             dir.join("review.md").exists(),
-            "review.md créé en Phase 5 (C1)"
+            "review.md created in Phase 5"
         );
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(
@@ -1679,7 +1671,7 @@ mod tests {
 
     #[test]
     fn penpen_has_phase4_commits_detects_commits_beyond_base() {
-        // Dépôt Git temporaire : branche `main` (base) + branche `penpen`.
+        // Temporary Git repository: `main` branch (base) + `penpen` branch.
         let root = env::temp_dir().join(format!(
             "penpen-p4-test-{}-{}",
             std::process::id(),
@@ -1699,7 +1691,7 @@ mod tests {
         git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
         git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
 
-        // Harness dir avec state.yaml déclarant specs.base_branch: main.
+        // Harness dir with a state.yaml declaring specs.base_branch: main.
         let harness_dir = root.join("harness");
         create_dir_all(&harness_dir).unwrap();
         write(harness_dir.join("specs.yaml"), "objectives: []\n").unwrap();
@@ -1710,13 +1702,13 @@ mod tests {
         )
         .unwrap();
 
-        // Sans commit sur `penpen` : false (branche inexistante -> 0).
-        // Appel direct à `rev_list_count_beyond` (même module) pour ne pas
-        // changer de cwd : un `set_current_dir` non sérialisé entre en conflit
-        // avec le `with_cwd` mutexé de crate::harness::close.rs (tests parallèles).
+        // No commit on `penpen`: false (missing branch -> 0).
+        // Direct call to `rev_list_count_beyond` (same module) to avoid changing
+        // the cwd: an unserialized `set_current_dir` conflicts with the mutexed
+        // `with_cwd` of crate::harness::close (parallel tests).
         assert_eq!(rev_list_count_beyond(&repo, "main"), 0);
 
-        // Un commit sur `penpen` au-delà de main : true.
+        // One commit on `penpen` beyond main: true.
         git_in(&[
             "-C",
             &repo.to_string_lossy(),
@@ -1754,8 +1746,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Construit un dépôt git temporaire avec un commit initial sur `main`
-    /// et une branche `penpen` avec un commit dessus (état « laissé »).
+    /// Builds a temporary git repository with an initial commit on `main` and a
+    /// `penpen` branch with one commit on top (the state "left behind").
     fn mk_penpen_repo(root: &Path, name: &str, file_content: &str) -> PathBuf {
         let repo = root.join(name);
         create_dir_all(&repo).unwrap();
@@ -1783,9 +1775,9 @@ mod tests {
 
     #[test]
     fn repo_fingerprint_stable_when_base_branch_advances() {
-        // Un commit sur la branche de base entre deux sessions ne change pas
-        // l'état laissé (branche `penpen` + HEAD + working tree) : empreinte
-        // inchangée -> repo_changed = false.
+        // A commit on the base branch between two sessions does not change the
+        // state left behind (`penpen` branch + HEAD + working tree): unchanged
+        // fingerprint -> repo_changed = false.
         let root = env::temp_dir().join(format!(
             "penpen-fp-base-{}-{}",
             std::process::id(),
@@ -1806,7 +1798,7 @@ mod tests {
             let cwd = env::current_dir().unwrap();
             env::set_current_dir(&repo).unwrap();
             let fp1 = current_repo_fingerprint(&harness_dir).unwrap();
-            // Commit sur la base entre deux sessions (ex. merge de `penpen`).
+            // Commit on the base between two sessions (e.g. merge of `penpen`).
             git_in(&["-C", &repo.to_string_lossy(), "checkout", "main"]);
             write(repo.join("f.txt"), "b").unwrap();
             git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
@@ -1833,8 +1825,8 @@ mod tests {
 
     #[test]
     fn repo_fingerprint_changes_when_working_tree_files_deleted() {
-        // Suppression de fichiers du working tree (cas « tout supprimé sauf
-        // `.git` ») -> `git status --porcelain` change -> repo_changed = true.
+        // Deleting working tree files ("everything deleted except `.git`")
+        // -> `git status --porcelain` changes -> repo_changed = true.
         let root = env::temp_dir().join(format!(
             "penpen-fp-del-{}-{}",
             std::process::id(),
@@ -1869,7 +1861,7 @@ mod tests {
 
     #[test]
     fn repo_fingerprint_differs_for_different_repo_dirs() {
-        // Deux dossiers git distincts -> empreintes différentes -> repo_changed.
+        // Two distinct git directories -> different fingerprints -> repo_changed.
         let root = env::temp_dir().join(format!(
             "penpen-fp-diff-{}-{}",
             std::process::id(),
@@ -1903,7 +1895,7 @@ mod tests {
 
     #[test]
     fn repo_fingerprint_changes_when_untracked_file_added() {
-        // Working tree propre vs un fichier non tracké ajouté -> repo_changed.
+        // Clean working tree vs. an added untracked file -> repo_changed.
         let root = env::temp_dir().join(format!(
             "penpen-fp-untracked-{}-{}",
             std::process::id(),
@@ -1934,10 +1926,10 @@ mod tests {
 
     #[test]
     fn legacy_session_without_fingerprint_is_orphan() {
-        // Session créée par une build antérieure : `state.yaml` existe mais
-        // sans `repo_fingerprint`, `specs.yaml` présent, dépôt git propre.
-        // `repo_fingerprint()` renvoie None -> repo_changed(None, current)
-        // doit être true (session orpheline, pas de reprise inconditionnelle).
+        // Session in the legacy format: `state.yaml` exists but without
+        // `repo_fingerprint`, `specs.yaml` is present and the git repository is
+        // clean. `repo_fingerprint()` returns None -> repo_changed(None, current)
+        // must be true (orphan session, no unconditional resume).
         let root = env::temp_dir().join(format!(
             "penpen-fp-legacy-{}-{}",
             std::process::id(),
@@ -1963,13 +1955,13 @@ mod tests {
             let saved = crate::harness::state::repo_fingerprint(&harness_dir);
             let current = current_repo_fingerprint(&harness_dir).unwrap();
             env::set_current_dir(cwd).unwrap();
-            assert!(saved.is_none(), "state.yaml legacy sans empreinte -> None");
+            assert!(saved.is_none(), "legacy state.yaml without fingerprint -> None");
             crate::harness::state::repo_changed(saved.as_deref(), &current)
         };
 
         assert!(
             changed,
-            "session legacy sans empreinte = orpheline, jamais de reprise"
+            "legacy session without fingerprint = orphan, never resumed"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1977,8 +1969,8 @@ mod tests {
     #[tokio::test]
     #[allow(clippy::await_holding_lock)] // the guard must span the cwd change
     async fn reload_archive_dirty_tree_aborts_before_any_mutation() {
-        // Étape 46 : le check `is_git_dirty()` doit précéder toute mutation
-        // (copie, purge RAM, changement de mode) dans `reload_archive`.
+        // The `is_git_dirty()` check must come before any mutation (copy, RAM
+        // purge, mode change) in `reload_archive`.
         let root = env::temp_dir().join(format!(
             "penpen-reload-dirty-{}-{}",
             std::process::id(),
@@ -1987,7 +1979,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         create_dir_all(&root).unwrap();
 
-        // Dépôt Git temporaire avec un fichier non commité -> arbre sale.
+        // Temporary Git repository with an uncommitted file -> dirty tree.
         let repo = root.join("repo");
         create_dir_all(&repo).unwrap();
         let git_in = |args: &[&str]| {
@@ -2002,8 +1994,8 @@ mod tests {
         write(repo.join("dirty.txt"), "uncommitted").unwrap();
         assert!(is_git_dirty_in(&repo));
 
-        // Harness dir isolé avec une archive complète. Le nom de projet est
-        // dérivé du cwd : on se place d'abord dans `repo` pour fixer le dir.
+        // Isolated harness dir with a complete archive. The project name is
+        // derived from the cwd: first move into `repo` to determine the dir.
         let harness_root = root.join("harness");
         unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = {
@@ -2025,7 +2017,7 @@ mod tests {
         )
         .unwrap();
         write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
-        // Session courante présente à la racine (ne doit PAS être archivée).
+        // Current session present at the root (must NOT be archived).
         create_dir_all(&dir).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
 
@@ -2036,7 +2028,7 @@ mod tests {
             .set_working_mode(WorkingMode::Repl)
             .unwrap();
 
-        // Exécution depuis le dépôt sale : `is_git_dirty()` tourne dans le cwd.
+        // Run from the dirty repository: `is_git_dirty()` runs in the cwd.
         let res = {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
@@ -2048,11 +2040,11 @@ mod tests {
 
         let err = res.unwrap_err().to_string();
         assert!(
-            err.contains("commit ou stash avant `:reload`"),
+            err.contains("commit or stash before `:reload`"),
             "expected dirty-tree error, got: {err}"
         );
-        // Aucune mutation : pas de copie depuis l'archive, pas de nouvelle
-        // archive de la session courante, mode inchangé.
+        // No mutation: no copy from the archive, no new archive of the current
+        // session, mode unchanged.
         let copied = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
         assert!(
             copied.contains("objectives: []"),
@@ -2087,10 +2079,10 @@ mod tests {
 
         let archives = harness_root.join("archives");
         let res = apply_orphan_session_choice_in(&archives, &dir, "my-proj", Some(0)).unwrap();
-        assert!(res.is_some(), "flux nouveau projet doit continuer");
-        assert!(!dir.exists(), "dossier harness du projet supprimé");
+        assert!(res.is_some(), "new project flow must continue");
+        assert!(!dir.exists(), "project harness directory removed");
         let entries: Vec<_> = std::fs::read_dir(&archives).unwrap().collect();
-        assert_eq!(entries.len(), 1, "une archive créée");
+        assert_eq!(entries.len(), 1, "one archive created");
         let archived = entries[0].as_ref().unwrap().path();
         assert!(
             archived
@@ -2134,7 +2126,7 @@ mod tests {
         assert!(!dir.exists());
         assert!(
             !harness_root.join("archives").exists(),
-            "aucune archive créée"
+            "no archive created"
         );
 
         unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
@@ -2163,8 +2155,8 @@ mod tests {
                 choice,
             )
             .unwrap();
-            assert!(res.is_none(), "annulation -> retour CHAT");
-            assert!(dir.join("specs.yaml").exists(), "aucun effet de bord");
+            assert!(res.is_none(), "cancellation -> back to CHAT");
+            assert!(dir.join("specs.yaml").exists(), "no side effect");
             assert!(!harness_root.join("archives").exists());
         }
 
@@ -2174,7 +2166,7 @@ mod tests {
 
     #[test]
     fn ensure_git_integrity_fails_without_git_dir() {
-        // Étape 48 : pas de `.git` -> erreur explicite.
+        // No `.git` -> explicit error.
         let root = env::temp_dir().join(format!(
             "penpen-gi-nogit-{}-{}",
             std::process::id(),
@@ -2197,7 +2189,7 @@ mod tests {
 
     #[test]
     fn ensure_git_integrity_fails_on_wrong_branch() {
-        // Étape 48 : branche courante != branche attendue -> erreur explicite.
+        // Current branch != expected branch -> explicit error.
         let root = env::temp_dir().join(format!(
             "penpen-gi-branch-{}-{}",
             std::process::id(),
@@ -2211,7 +2203,7 @@ mod tests {
         create_dir_all(&harness).unwrap();
         write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
 
-        // Convention : branche attendue = penpen, courante = main -> erreur.
+        // Expected branch = penpen, current = main -> error.
         let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
         let msg = err.to_string();
         assert!(
@@ -2224,7 +2216,7 @@ mod tests {
 
     #[test]
     fn ensure_git_integrity_ok_on_matching_branch() {
-        // Étape 48 : cas nominal -> Ok.
+        // Nominal case -> Ok.
         let root = env::temp_dir().join(format!(
             "penpen-gi-ok-{}-{}",
             std::process::id(),
@@ -2240,14 +2232,14 @@ mod tests {
 
         verify_git_integrity(&harness, &git_dir, PENPEN_BRANCH).unwrap();
 
-        // Pas de specs.yaml : seule la présence de .git compte.
+        // No specs.yaml: only the presence of .git matters.
         let _ = std::fs::remove_file(harness.join("specs.yaml"));
         verify_git_integrity(&harness, &git_dir, "main").unwrap();
 
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `is_git_dirty()` dans un dépôt donné (via `git -C`), sans changer de cwd.
+    /// `is_git_dirty()` in a given repository (via `git -C`), without changing the cwd.
     fn is_git_dirty_in(repo: &Path) -> bool {
         let (ok, stdout, _) = run_command_with_output(
             "git",

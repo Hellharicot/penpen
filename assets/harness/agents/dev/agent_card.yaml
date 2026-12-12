@@ -1,4 +1,4 @@
 name: dev
-description: Implémente une tâche atomique T-x et la valide via run_oracle.
+description: Implements an atomic task T-x and validates it with run_oracle.
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

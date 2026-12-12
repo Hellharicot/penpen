@@ -1,5 +1,5 @@
 name: finish_execution
-description: "Termine l'exécution : merge la branche penpen (liste des commits de tâches `type(T-x): sujet`) dans la branche de base, produisant un commit de merge."
+description: "Finishes the execution: merges the penpen branch (list of task commits `type(T-x): subject`) into the base branch, producing a merge commit."
 parameters:
   type: object
   properties: {}

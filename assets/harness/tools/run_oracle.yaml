@@ -1,18 +1,18 @@
 name: run_oracle
 description: >-
-  Exécute une commande ORACLE (tests/compilateurs : cargo test/build/check/clippy/fmt,
-  make test, npm test, pytest, go test…) SANS autorisation utilisateur, cwd = racine du
-  projet. Timeout plafonné à oracle_timeout_secs, sortie tronquée à max_tool_output_chars.
-  Toute commande read-only ou d'écriture est rejetée — utiliser run_read ou run_write.
+  Runs an ORACLE command (tests/compilers: cargo test/build/check/clippy/fmt,
+  make test, npm test, pytest, go test…) WITHOUT user authorization, cwd = project
+  root. Timeout capped at oracle_timeout_secs, output truncated to max_tool_output_chars.
+  Any read-only or write command is rejected — use run_read or run_write.
 parameters:
   type: object
   properties:
     command:
       type: string
-      description: Commande oracle à exécuter (ex. cargo test).
+      description: Oracle command to run (e.g. cargo test).
     timeout_secs:
       type: integer
-      description: Timeout en secondes (défaut 600, max 600).
+      description: Timeout in seconds (default 600, max 600).
       default: 600
       maximum: 600
   required:

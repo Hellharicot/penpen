@@ -1,10 +1,10 @@
 name: request_info
-description: Demande une information au pilote/lead, qui peut escalader à l'utilisateur si nécessaire.
+description: Requests information from the pilot/lead, who can escalate to the user if necessary.
 parameters:
   type: object
   properties:
     question:
       type: string
-      description: Question ou demande d'information.
+      description: Question or information request.
   required:
     - question

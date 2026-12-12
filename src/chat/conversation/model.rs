@@ -19,7 +19,7 @@ impl Conversation {
         }
     }
 
-    /// `dev_model` with fallback on `chat_model` (décision Q2), independent of the working mode.
+    /// `dev_model` with fallback on `chat_model`, independent of the working mode.
     pub fn dev_model_id(&self) -> &str {
         self.dev_model.as_deref().unwrap_or(&self.chat_model)
     }
@@ -123,10 +123,10 @@ impl Conversation {
         };
     }
 
-    /// Définit le champ `reasoning` du modèle courant, à la volée.
-    /// Réservé aux modèles Mistral : `null` -> `None`, sinon la valeur est
-    /// parsée en JSON si possible (ex. `{"reasoning_effort": "high"}`),
-    /// injectée telle quelle sinon.
+    /// Sets the `reasoning` field of the current model on the fly.
+    /// Reserved for Mistral models: `null` -> `None`, otherwise the value is
+    /// parsed as JSON if possible (e.g. `{"reasoning_effort": "high"}`), and
+    /// injected as is if not.
     pub fn set_reasoning(&mut self, value: &str) -> Result<()> {
         let client = self.current_model().client_name().to_string();
         if client != "mistral" {
@@ -147,18 +147,18 @@ impl Conversation {
                 role_like.set_model(m);
             }
             None => {
-                // Met à jour le modèle réellement servi quand aucun
-                // role/session/agent ne surcharge : le cache `base_model_cache`
-                // et, si base_model_id() == self.model.id(), `self.model`
-                // lui-même (sinon base_model() retombe dessus via le fallback).
+                // Update the model actually served when no role/session/agent
+                // overrides it: the `base_model_cache` cache and, if
+                // base_model_id() == self.model.id(), `self.model` itself
+                // (otherwise base_model() falls back on it).
                 *self.base_model_cache.write().unwrap() = None;
                 if self.base_model_id() == self.model.id() {
                     self.model.data_mut().reasoning = parsed;
                 } else {
-                    // base_model() re-résout le modèle de base via
-                    // retrieve_model (copie fraîche, sans le reasoning) : on met
-                    // en cache une copie mutée pour que le reasoning soit visible
-                    // partout (extract_role, :info, {reasoning}, body Mistral).
+                    // base_model() resolves the base model again through
+                    // retrieve_model (fresh copy, without the reasoning): cache a
+                    // mutated copy so that the reasoning is visible everywhere
+                    // (extract_role, :info, {reasoning}, Mistral body).
                     let mut base = self.base_model();
                     base.data_mut().reasoning = parsed;
                     *self.base_model_cache.write().unwrap() = Some(base);
@@ -174,11 +174,11 @@ impl Conversation {
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {
-                // Étape 14 : sans role/session/agent, `base_model_id()` (chat_model
-                // en CHAT, dev_model en DEV) doit rester synchronisé avec
-                // `self.model`, sinon `base_model()` sert une copie obsolète via
-                // `base_model_cache` et les mutations de `self.model`
-                // (set_reasoning, set_max_output_tokens) deviennent invisibles.
+                // Without role/session/agent, `base_model_id()` (chat_model in
+                // CHAT, dev_model in DEV) must stay in sync with `self.model`,
+                // otherwise `base_model()` serves a stale copy from
+                // `base_model_cache` and the mutations of `self.model`
+                // (set_reasoning, set_max_output_tokens) become invisible.
                 if self.working_mode.is_dev() {
                     self.dev_model = Some(model_id.to_string());
                 } else {

@@ -4,10 +4,10 @@ use crate::config::settings::{Shared, ToolSettings};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-/// C16 : évaluation native de l'outil `web_search` — POST Tavily
-/// (`https://api.tavily.com/search`) avec `Authorization: Bearer $TAVILY_API_KEY`.
-/// Erreur explicite si la clé est absente ; la réponse est tronquée au plafond
-/// `max_tool_output_chars`.
+/// Native evaluation of the `web_search` tool — POST to Tavily
+/// (`https://api.tavily.com/search`) with `Authorization: Bearer $TAVILY_API_KEY`.
+/// Explicit error if the key is missing; the response is truncated to the
+/// `max_tool_output_chars` cap.
 pub async fn eval_web_search(tools: &Shared<ToolSettings>, arguments: &Value) -> Result<Value> {
     let query = arguments
         .get("query")

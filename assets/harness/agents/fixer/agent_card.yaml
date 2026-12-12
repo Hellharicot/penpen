@@ -1,4 +1,4 @@
 name: fixer
-description: Diagnostique les blocages d'exécution en Phase 4 et produit le correctif minimal (fix.md).
+description: Diagnoses execution blockers in Phase 4 and produces the minimal fix (fix.md).
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."

@@ -75,8 +75,8 @@ pub fn now_timestamp() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
-/// Ligne de date courante pour le system prompt, ex.
-/// `Current date: 2027-03-14T15:04:05+01:00` (ISO 8601 avec offset local).
+/// Current date line for the system prompt, e.g.
+/// `Current date: 2027-03-14T15:04:05+01:00` (ISO 8601 with local offset).
 pub fn current_date_line() -> String {
     format!("Current date: {}", jiff::Zoned::now())
 }
@@ -127,8 +127,8 @@ pub fn extract_think_tag(text: &str) -> Option<String> {
         .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
 }
 
-/// Niveau de reasoning configuré d'un modèle (`ModelData.reasoning`), sous
-/// forme de chaîne pour le placeholder `{reasoning}` du prompt.
+/// Configured reasoning level of a model (`ModelData.reasoning`), as a string
+/// for the prompt's `{reasoning}` placeholder.
 /// - `{"reasoning_effort": "high"}` -> `"high"`
 /// - `"none"` -> `"none"`
 /// - absent -> `""`
@@ -238,15 +238,15 @@ pub fn dimmed_text(input: &str) -> String {
     )
 }
 
-/// Retourne `"\n"` si `col != 0`, `""` sinon (variante pure, testable).
+/// Returns `"\n"` if `col != 0`, `""` otherwise (pure, testable variant).
 pub fn newline_prefix_for_col(col: u16) -> &'static str {
     if col == 0 { "" } else { "\n" }
 }
 
-/// Si le curseur n'est pas en colonne 0 (ex. texte streamé sans retour
-/// chariot final), retourne `"\n"` pour forcer un retour à la ligne avant
-/// d'imprimer un paragraphe à part (tool call, bloc thinking). Ne rien
-/// faire si on est déjà en début de ligne (évite les doubles sauts).
+/// If the cursor is not in column 0 (e.g. text streamed without a final
+/// newline), returns `"\n"` to force a line break before printing a separate
+/// paragraph (tool call, thinking block). Does nothing at the start of a line
+/// (avoids double line breaks).
 pub fn ensure_newline_if_needed() -> &'static str {
     match crossterm::cursor::position() {
         Ok((col, _)) => newline_prefix_for_col(col),
@@ -435,15 +435,15 @@ mod tests {
         assert!(safe_join_path("C:\\Users\\user\\dir1", "../file1").is_none());
     }
 
-    // NO_COLOR est un LazyLock initialisé avec `!IS_STDOUT_TERMINAL` : en
-    // environnement de test (stdout non-TTY) il vaut true, donc les helpers
-    // renvoient le texte brut. On teste donc le rendu brut ici, et le rendu
-    // ANSI via les styles nus de anstyle.
+    // NO_COLOR is a LazyLock initialized with `!IS_STDOUT_TERMINAL`: in a test
+    // environment (non-TTY stdout) it is true, so the helpers return the raw
+    // text. So the raw rendering is tested here, and the ANSI rendering
+    // through the bare anstyle styles.
     #[test]
     fn test_tool_call_text_no_color_returns_raw() {
         assert_eq!(tool_call_text(">> tool x", Some("Red")), ">> tool x");
         assert_eq!(tool_call_text(">> tool x", None), ">> tool x");
-        assert_eq!(thinking_text("pensée"), "pensée");
+        assert_eq!(thinking_text("thought"), "thought");
     }
 
     #[test]
@@ -481,13 +481,13 @@ mod tests {
             anstyle::Style::new()
                 .effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED)
                 .render(),
-            "pensée",
+            "thought",
             anstyle::Reset
         );
-        // anstyle combine les attributs : "\u{1b}[2;3m" = dimmed + italic
+        // anstyle combines the attributes: "\u{1b}[2;3m" = dimmed + italic
         assert!(out.contains("3m"), "expected italic ANSI code: {out:?}");
         assert!(out.contains("2"), "expected dimmed ANSI code: {out:?}");
-        assert!(out.contains("pensée"));
+        assert!(out.contains("thought"));
     }
 
     #[test]
@@ -512,18 +512,18 @@ mod tests {
 
     #[test]
     fn test_reasoning_level() {
-        // Object avec reasoning_effort -> la valeur du niveau
+        // Object with reasoning_effort -> the level's value
         assert_eq!(
             reasoning_level(Some(&serde_json::json!({"reasoning_effort": "high"}))),
             "high"
         );
-        // Object sans reasoning_effort -> vide
+        // Object without reasoning_effort -> empty
         assert_eq!(reasoning_level(Some(&serde_json::json!({"other": 1}))), "");
-        // String -> telle quelle
+        // String -> as is
         assert_eq!(reasoning_level(Some(&serde_json::json!("none"))), "none");
         // Number -> to_string
         assert_eq!(reasoning_level(Some(&serde_json::json!(3))), "3");
-        // None -> vide
+        // None -> empty
         assert_eq!(reasoning_level(None), "");
     }
 
@@ -557,12 +557,12 @@ mod tests {
         let line = current_date_line();
         let stamp = line
             .strip_prefix("Current date: ")
-            .expect("préfixe `Current date: ` attendu");
-        // La partie après le préfixe doit être un timestamp ISO 8601 valide.
+            .expect("expected the `Current date: ` prefix");
+        // The part after the prefix must be a valid ISO 8601 timestamp.
         let parsed = stamp
             .parse::<jiff::Timestamp>()
             .expect("timestamp ISO 8601 parseable via jiff");
-        // L'offset local doit être présent (format Zoned, ex. `+01:00`).
+        // The local offset must be present (Zoned format, e.g. `+01:00`).
         assert!(stamp.contains('+') || stamp.contains('-') || stamp.ends_with('Z'));
         let _ = parsed;
     }

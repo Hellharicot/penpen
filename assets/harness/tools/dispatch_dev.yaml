@@ -1,10 +1,10 @@
 name: dispatch_dev
-description: Dispatche une tâche atomique T-x du backlog.yaml à l'agent %dev% (session temporaire par tâche) et retourne son rapport. Le contexte de la tâche (titre, description, oracle, dépendances, notes) est construit automatiquement par le harnais depuis backlog.yaml — ne fournis que le task_id.
+description: Dispatches an atomic T-x task from backlog.yaml to the %dev% agent (temporary session per task) and returns its report. The task context (title, description, oracle, dependencies, notes) is built automatically by the harness from backlog.yaml — provide only the task_id.
 parameters:
   type: object
   properties:
     task_id:
       type: string
-      description: Identifiant de la tâche (ex. T-1) dans backlog.yaml. Doit exister, être pending/blocked, avec toutes ses dépendances done.
+      description: Task identifier (e.g. T-1) in backlog.yaml. Must exist and be pending/blocked, with all its dependencies done.
   required:
     - task_id

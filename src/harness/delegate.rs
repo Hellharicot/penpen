@@ -1,18 +1,18 @@
-//! Délégation inter-agents du harnais (backlog partie H, étape 30) :
+//! Inter-agent delegation of the harness:
 //!
-//! - `ask_explorer`, `dispatch_backlogger`, `ask_tester`, `dispatch_dev` : créent une
-//!   sous-session **stateless en RAM** (jamais persistée sur disque), construisent
-//!   le prompt système du rôle depuis les assets embarqués avec les outils filtrés
-//!   par `harness_role_tool_cap` / `filter_tools_for_role`, bouclent appels LLM +
-//!   tool calls jusqu'à la réponse finale, détruisent la sous-session, et remontent
-//!   la réponse + l'usage tokens via `Conversation::record_subagent_usage`.
+//! - `ask_explorer`, `dispatch_backlogger`, `ask_tester`, `ask_fixer`, `dispatch_dev`:
+//!   open the sub-session of the role (one per phase and role, persisted under
+//!   `pilot_sessions/<phase>/<role>.yaml`), build the role's system prompt from the
+//!   embedded assets with the tools filtered by `harness_role_tool_cap` /
+//!   `filter_tools_for_role`, loop over LLM calls + tool calls until the final
+//!   answer, and report the answer + the token usage (DEV state `usage`).
 //!
-//! **Pas de récursion** : un sous-agent n'a jamais accès aux outils de délégation
-//! (`ask_*`, `dispatch_dev` sont retirés de sa liste d'outils, et `delegate_agent`
-//! n'est jamais exposé — étape 27).
+//! **No recursion**: a sub-agent never has access to the delegation tools
+//! (`ask_*`, `dispatch_*` are removed from its tool list, and `delegate_agent`
+//! is never exposed).
 //!
-//! Le dispatch intervient dans `chat::eval_tool_calls` comme les outils
-//! Blackboard (étape 28) et oracle (étape 29).
+//! The dispatch happens in `chat::eval_tool_calls`, like the Blackboard and
+//! oracle tools.
 use crate::chat::{AppContext, eval_tool_calls, patch_messages};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
@@ -34,7 +34,7 @@ type SubagentFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
 >;
 
-/// Noms des 4 outils natifs de délégation du harnais.
+/// Names of the harness's native delegation tools.
 pub const DELEGATE_TOOLS: [&str; 5] = [
     "ask_explorer",
     "dispatch_backlogger",
@@ -43,7 +43,7 @@ pub const DELEGATE_TOOLS: [&str; 5] = [
     "dispatch_dev",
 ];
 
-/// Rôle cible d'un outil de délégation.
+/// Target role of a delegation tool.
 fn delegate_role(tool: &str) -> Result<&'static str> {
     match tool {
         "ask_explorer" => Ok("explorer"),
@@ -55,25 +55,25 @@ fn delegate_role(tool: &str) -> Result<&'static str> {
     }
 }
 
-/// `true` si `name` est l'un des 4 outils de délégation natifs.
+/// `true` if `name` is one of the native delegation tools.
 pub fn is_delegate_tool(name: &str) -> bool {
     DELEGATE_TOOLS.contains(&name)
 }
 
-/// Outils de délégation à retirer de la liste d'un sous-agent (anti-récursion).
+/// Delegation tools to remove from a sub-agent's list (anti-recursion).
 fn is_delegate_tool_name(name: &str) -> bool {
     is_delegate_tool(name)
 }
 
-/// `true` si `role` est un rôle pilote (peut déléguer, donc conserve ses
-/// outils `ask_*`/`dispatch_dev`) : specifier, auditor, planner, lead.
+/// `true` if `role` is a pilot role (can delegate, so it keeps its
+/// `ask_*`/`dispatch_*` tools): specifier, auditor, planner, lead.
 pub fn is_pilot_role(role: &str) -> bool {
     matches!(role, "specifier" | "auditor" | "planner" | "lead")
 }
 
-/// Construit le prompt système du rôle : carte d'agent + messages embarqués.
+/// Builds the role's system prompt: agent card + embedded messages.
 ///
-/// Retourne une erreur si le rôle est inconnu des assets embarqués.
+/// Returns an error if the role is unknown to the embedded assets.
 pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
     let card = agent_card(role).ok_or_else(|| anyhow::anyhow!("Unknown harness role `{role}`"))?;
     let messages =
@@ -81,9 +81,9 @@ pub fn build_subagent_system_prompt(role: &str) -> Result<String> {
     Ok(format!("{card}\n\n{messages}"))
 }
 
-/// Construit la liste des déclarations de fonctions d'un sous-agent :
-/// plafond du rôle filtré par `requested`, **moins** les outils de délégation
-/// (pas de récursion), résolus en schémas embarqués quand natifs.
+/// Builds the list of a sub-agent's function declarations:
+/// role cap filtered by `requested`, **minus** the delegation tools
+/// (no recursion), resolved to embedded schemas when native.
 pub fn build_subagent_functions(
     role: &str,
     requested: &[&str],
@@ -94,7 +94,7 @@ pub fn build_subagent_functions(
     let mut out = vec![];
     for name in kept {
         if !is_pilot_role(role) && is_delegate_tool_name(name) {
-            continue; // anti-récursion : jamais de délégation dans un sous-agent non-pilote
+            continue; // anti-recursion: never any delegation in a non-pilot sub-agent
         }
         if let Some(schema) = harness_tool_schema(name)
             && let Ok(decl) = serde_yaml_ng::from_str::<FunctionDeclaration>(schema)
@@ -106,14 +106,14 @@ pub fn build_subagent_functions(
             out.push(decl.clone());
         }
     }
-    // Tri déterministe pour la reproductibilité des tests.
+    // Deterministic sort for test reproducibility.
     out.sort_by(|a, b| a.name.cmp(&b.name));
     let _ = cap;
     out
 }
 
-/// Extrait le `task_id` obligatoire d'un tool call `dispatch_dev`/`ask_fixer`
-/// (C57e2) : erreur explicite si absent ou vide.
+/// Extracts the required `task_id` of a `dispatch_dev`/`ask_fixer` tool call:
+/// explicit error if missing or empty.
 fn required_task_id(tool: &str, arguments: &Value) -> Result<String> {
     arguments
         .get("task_id")
@@ -123,12 +123,12 @@ fn required_task_id(tool: &str, arguments: &Value) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for {tool}"))
 }
 
-/// Construit le message utilisateur d'une tâche de délégation (C57e2) :
-/// - `dispatch_dev` / `ask_fixer` : `task_id` **obligatoire**, validé contre
-///   `backlog.yaml` (tâche existante, `pending`/`blocked`, `depends_on`
-///   résolues) ; le contexte (titre/description/oracle/dépendances/notes) est
-///   construit par le harnais depuis `backlog.yaml`, jamais par l'appelant ;
-/// - autres `ask_*` : `question` libre.
+/// Builds the user message of a delegation:
+/// - `dispatch_dev` / `ask_fixer`: **required** `task_id`, validated against
+///   `backlog.yaml` (existing task, `pending`/`blocked`, `depends_on`
+///   resolved); the context (title/description/oracle/dependencies/notes) is
+///   built by the harness from `backlog.yaml`, never by the caller;
+/// - other delegation tools: free-form `question`.
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
     match tool {
         "dispatch_dev" | "ask_fixer" => {
@@ -150,14 +150,13 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
     }
 }
 
-/// Boucle principale d'une sous-session stateless : appels LLM + tool calls
-/// jusqu'à la réponse finale (sans tool calls). La sous-session n'existe que
-/// dans `messages` (RAM) et est détruite à la sortie de la fonction.
+/// Main loop of a sub-session: LLM calls + tool calls until the final
+/// answer (without tool calls).
 ///
-/// `max_rounds` borne la boucle (sécurité anti-boucle infinie).
-/// Vari without `AbortSignal` — conservée comme API volontaire pour les tests
-/// unitaires (les appels de production passent par
-/// `run_subagent_session_with_abort` avec le signal global, étape 41).
+/// `max_rounds` bounds the loop (safety against infinite loops).
+/// Variant without `AbortSignal`, deliberately kept as an API for unit
+/// tests (production calls go through
+/// `run_subagent_session_with_abort` with the global signal).
 #[allow(dead_code)]
 pub fn run_subagent_session<'a>(
     config: &'a AppContext,
@@ -168,8 +167,8 @@ pub fn run_subagent_session<'a>(
     run_subagent_session_with_abort(config, role, user_message, max_rounds, None)
 }
 
-/// Variante avec `AbortSignal` (étape 33) : le signal global est propagé à
-/// la boucle du sous-agent pour annuler appel LLM + outils en cours.
+/// Variant with `AbortSignal`: the global signal is propagated to the
+/// sub-agent loop to cancel the LLM call + tools in progress.
 pub fn run_subagent_session_with_abort<'a>(
     config: &'a AppContext,
     role: &'a str,
@@ -178,9 +177,9 @@ pub fn run_subagent_session_with_abort<'a>(
     abort_signal: Option<AbortSignal>,
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
-        // Étape 8 : session temporaire persistante par rôle et par phase,
-        // rechargée à la reprise et accumulée à chaque appel (jamais dans
-        // `sessions/`, persistée sous `pilot_sessions/<phase>/<role>.yaml`).
+        // Temporary session persisted per role and per phase, reloaded on
+        // resume and accumulated on each call (never in `sessions/`,
+        // persisted under `pilot_sessions/<phase>/<role>.yaml`).
         let harness_dir = crate::harness::project_harness_dir().ok();
         let phase_name = harness_dir.as_ref().and_then(|dir| {
             crate::harness::state::current_phase(dir)
@@ -188,7 +187,7 @@ pub fn run_subagent_session_with_abort<'a>(
                 .and_then(crate::harness::pilot_session::phase_session_name)
                 .map(|s| s.to_string())
         });
-        // 1. Résolution de la session du rôle : RAM d'abord, puis disque.
+        // 1. Resolve the role's session: RAM first, then disk.
         let mut session = {
             let cfg = config.conversation.read();
             dev_state(&cfg).subagent_sessions.get(role).cloned()
@@ -203,8 +202,8 @@ pub fn run_subagent_session_with_abort<'a>(
         }
         let mut session = session.unwrap_or_default();
         session.set_save_session(Some(false));
-        // Garde anti-duplication : le system prompt n'est poussé que si la
-        // session rechargée est vide (reprise après fermeture de PenPen).
+        // Anti-duplication guard: the system prompt is only pushed if the
+        // reloaded session is empty (resume after PenPen was closed).
         if session.messages_mut().is_empty() {
             let system_prompt = build_subagent_system_prompt(role)?;
             session.push_message(Message::new(
@@ -216,9 +215,9 @@ pub fn run_subagent_session_with_abort<'a>(
             MessageRole::User,
             MessageContent::Text(user_message.to_string()),
         ));
-        // 2. Boucle sur la session persistante (user+assistant accumulés) :
-        // on sort la session de la map le temps de l'appel (le write guard
-        // n'est pas Send, donc jamais maintenu à travers un .await).
+        // 2. Loop on the persistent session (accumulated user+assistant):
+        // work on a copy taken out of the map during the call (the write guard
+        // is not Send, so it is never held across an .await).
         let mut session = session;
         let result = run_subagent_session_inner(
             config,
@@ -243,8 +242,8 @@ pub fn run_subagent_session_with_abort<'a>(
         dev_state_mut(&mut config.conversation.write())
             .subagent_sessions
             .insert(role.to_string(), session);
-        // 3. En sortie (succès ET erreur/abort) : on persiste la session pour
-        // ne pas perdre l'historique.
+        // 3. On exit (success AND error/abort): persist the session so the
+        // history is not lost.
         if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
             let cfg = config.conversation.read();
             if let Some(session) = dev_state(&cfg).subagent_sessions.get(role) {
@@ -256,9 +255,9 @@ pub fn run_subagent_session_with_abort<'a>(
         Ok((text, in_tok, cached_tok, out_tok))
     })
 }
-/// Construit la requête LLM d'un sous-agent : propage le flag `stream` de la
-/// config globale (étape 49) afin que les agents du harnais streamtent comme
-/// le mode CHAT quand `stream: true`.
+/// Builds a sub-agent's LLM request: propagates the `stream` flag of the
+/// global config so that harness agents stream like CHAT mode when
+/// `stream: true`.
 pub fn build_subagent_completion_data(
     config: &AppContext,
     messages: &[Message],
@@ -266,7 +265,7 @@ pub fn build_subagent_completion_data(
 ) -> ChatCompletionsData {
     let (stream, temperature, top_p) = {
         let cfg = config.conversation.read();
-        // P6 : température/top_p de la surcharge agent du pilote actif.
+        // Temperature/top_p from the active pilot's agent override.
         (
             cfg.settings.run.read().stream,
             dev_state(&cfg).pilot_temperature,
@@ -286,14 +285,14 @@ pub fn build_subagent_completion_data(
     }
 }
 
-/// P4 : nombre max de tentatives pour un appel LLM de sous-agent
-/// (1 tentative initiale + 2 retries).
+/// Max number of attempts for a sub-agent LLM call
+/// (1 initial attempt + 2 retries).
 const LLM_MAX_ATTEMPTS: u32 = 3;
-/// P4 : backoff court entre retries (500ms après la 1re erreur, 1s après la 2e).
+/// Short backoff between retries (500ms after the 1st error, 1s after the 2nd).
 const LLM_RETRY_BACKOFF_MS: [u64; 2] = [500, 1000];
 
-/// P4 : `true` si l'erreur est transitoire et mérite un retry :
-/// réseau (connexion), timeout, ou HTTP 5xx. Jamais de retry sur HTTP 4xx.
+/// `true` if the error is transient and deserves a retry:
+/// network (connection), timeout, or HTTP 5xx. Never retries on HTTP 4xx.
 fn is_transient_llm_error(err: &anyhow::Error) -> bool {
     static STATUS_RE: std::sync::LazyLock<fancy_regex::Regex> =
         std::sync::LazyLock::new(|| fancy_regex::Regex::new(r"status: (\d{3})").unwrap());
@@ -302,7 +301,7 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
         if let Some(req_err) = cause.downcast_ref::<reqwest::Error>()
             && (req_err.is_timeout() || req_err.is_connect())
         {
-            return true; // réseau / timeout
+            return true; // network / timeout
         }
         let msg = cause.to_string();
         for cap in STATUS_RE.captures_iter(&msg) {
@@ -312,7 +311,7 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
                 if (500..600).contains(&code) {
                     saw_5xx = true;
                 } else if (400..500).contains(&code) {
-                    return false; // 4xx : jamais de retry
+                    return false; // 4xx: never retry
                 }
             }
         }
@@ -320,7 +319,7 @@ fn is_transient_llm_error(err: &anyhow::Error) -> bool {
     saw_5xx
 }
 
-/// P4 : un appel LLM de sous-agent en flux SSE (une tentative).
+/// One sub-agent LLM call as an SSE stream (a single attempt).
 async fn subagent_stream_once(
     client: &dyn crate::client::Client,
     config: &AppContext,
@@ -346,7 +345,7 @@ async fn subagent_stream_once(
         render_stream(rx, &config.settings.display, signal.clone()),
     );
     if handler.abort().aborted() {
-        bail!("Sous-agent interrompu (CTRL+C)");
+        bail!("Sub-agent interrupted (CTRL+C)");
     }
     render_ret?;
     send_ret.context("Sub-agent chat-completions streaming call failed")?;
@@ -361,14 +360,14 @@ async fn subagent_stream_once(
     })
 }
 
-/// Appelle le LLM d'un sous-agent en respectant le flag `stream` global :
-/// si `stream` est actif, passe par le flux SSE (avec rendu live) et
-/// reconstruit un `ChatCompletionsOutput` depuis le handler ; sinon retombe
-/// sur l'appel non-streaming historique.
+/// Calls a sub-agent's LLM honoring the global `stream` flag:
+/// if `stream` is on, goes through the SSE stream (with live rendering) and
+/// rebuilds a `ChatCompletionsOutput` from the handler; otherwise falls back
+/// to the non-streaming call.
 ///
-/// P4 : retry x2 (3 tentatives max) sur erreurs transitoires uniquement
-/// (réseau, timeout, HTTP 5xx — jamais 4xx), avec backoff 500ms puis 1s,
-/// que l'appel soit streaming ou non. Chaque retry est logué (`llm_retry`).
+/// 2 retries (3 attempts max) on transient errors only
+/// (network, timeout, HTTP 5xx, never 4xx), with a 500ms then 1s backoff,
+/// whether the call is streaming or not. Each retry is logged (`llm_retry`).
 async fn subagent_chat_completions(
     client: &dyn crate::client::Client,
     config: &AppContext,
@@ -399,7 +398,7 @@ async fn subagent_chat_completions(
                         "llm_retry",
                         "",
                         &format!(
-                            "tentative {attempt}/{LLM_MAX_ATTEMPTS} — erreur transitoire : {e} — retry dans {backoff}ms"
+                            "attempt {attempt}/{LLM_MAX_ATTEMPTS} — transient error: {e} — retrying in {backoff}ms"
                         ),
                         &client.model().id(),
                         0,
@@ -416,12 +415,11 @@ async fn subagent_chat_completions(
     }
 }
 
-/// Pose `dev_pilot = %{role}%` pendant l'exécution de `f`, puis restaure la
-/// valeur précédente en sortie — y compris si `f` retourne une erreur
-/// (propagation via la valeur de retour, pas via `?`). Correction C19 :
-/// pendant `eval_tool_calls` d'une sous-session, le pilote doit être celui du
-/// sous-agent, sinon les outils du rôle (ex. `add_task` pour `%backlogger%`)
-/// sont refusés.
+/// Sets `dev_pilot = %{role}%` while `f` runs, then restores the previous
+/// value on exit, even if `f` returns an error (propagated through the
+/// return value, not through `?`). During the `eval_tool_calls` of a
+/// sub-session, the pilot must be the sub-agent, otherwise the role's tools
+/// (e.g. `add_task` for `%backlogger%`) are denied.
 #[allow(dead_code)]
 pub(crate) fn with_subagent_pilot<R>(config: &AppContext, role: &str, f: impl FnOnce() -> R) -> R {
     let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
@@ -431,8 +429,8 @@ pub(crate) fn with_subagent_pilot<R>(config: &AppContext, role: &str, f: impl Fn
     res
 }
 
-/// Guard RAII : restaure `dev_pilot` au `Drop`, donc en sortie normale comme
-/// en cas d'erreur propagée par `?` dans une fonction async.
+/// RAII guard: restores `dev_pilot` on `Drop`, so on normal exit as well as
+/// on an error propagated by `?` in an async function.
 struct SubagentPilotGuard {
     config: AppContext,
     saved_pilot: Option<String>,
@@ -442,8 +440,8 @@ impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
-        // Le pilote appelant (saved_pilot) est exposé globalement pour que
-        // request_info/escalate_user d'un sous-agent routent vers lui.
+        // The calling pilot (saved_pilot) is exposed globally so that a
+        // sub-agent's request_info/escalate_user route to it.
         crate::harness::routing::set_caller_pilot(saved_pilot.clone());
         Self {
             config: config.clone(),
@@ -459,11 +457,11 @@ impl Drop for SubagentPilotGuard {
     }
 }
 
-/// Boucle interne d'une sous-session : opère sur `messages` (fourni par
-/// l'appelant) et retourne `(final_text, usage, nouveaux messages)` où les
-/// nouveaux messages sont ceux ajoutés à la session (assistant tool_calls,
-/// tool results, messages pending) — l'appelant peut ainsi les accumuler
-/// dans sa propre session persistante.
+/// Inner loop of a sub-session: operates on `messages` (provided by the
+/// caller) and returns the final text, the usage and the new messages, i.e.
+/// those added to the session (assistant tool_calls, tool results, pending
+/// messages), so the caller can accumulate them in its own persistent
+/// session.
 pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
     role: &str,
@@ -471,8 +469,8 @@ pub(crate) async fn run_subagent_session_inner(
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
-    // P6 : surcharge `agents/%role%/config.yaml` du sous-agent (model +
-    // température + top_p), sinon dev_model global.
+    // `agents/%role%/config.yaml` override of the sub-agent (model +
+    // temperature + top_p), otherwise the global dev_model.
     crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
     let model = {
         let cfg = config.conversation.read();
@@ -485,7 +483,7 @@ pub(crate) async fn run_subagent_session_inner(
     };
     let client = init_client(&config.settings.providers, model.clone())?;
 
-    // Outils du sous-agent : plafond du rôle, jamais de délégation (anti-récursion).
+    // Sub-agent tools: role cap, never any delegation (anti-recursion).
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
     let functions = {
         let cfg = config.conversation.read();
@@ -502,13 +500,13 @@ pub(crate) async fn run_subagent_session_inner(
     let mut total_out = 0u64;
     let mut final_text = String::new();
 
-    // Correction C19 : pendant toute la boucle de rounds, le pilote actif est
-    // celui du sous-agent (guard RAII restauré en sortie normale ET en erreur).
+    // During the whole round loop, the active pilot is the sub-agent
+    // (RAII guard, restored on normal exit AND on error).
     let _pilot_guard = SubagentPilotGuard::new(config, role);
-    // P2 : `max_rounds < 0` = illimité (pas de borne, CTRL+C seul arrêt).
+    // `max_rounds < 0` = unlimited (no bound, CTRL+C is the only stop).
     let mut round: i64 = 0;
-    // P3 : `completed` distingue la sortie normale (réponse finale sans tool
-    // calls) de la sortie par atteinte de `max_rounds`.
+    // `completed` distinguishes a normal exit (final answer without tool
+    // calls) from an exit caused by reaching `max_rounds`.
     let mut completed = false;
     loop {
         if max_rounds >= 0 && round >= max_rounds {
@@ -516,25 +514,25 @@ pub(crate) async fn run_subagent_session_inner(
         }
         let _round = round;
         round += 1;
-        // Étape 33 : CTRL+C global annule le sous-agent en cours.
+        // A global CTRL+C cancels the sub-agent in progress.
         if let Some(ref signal) = abort_signal
             && is_aborted(signal)
         {
-            bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
+            bail!("Sub-agent `%{role}%` interrupted (CTRL+C)");
         }
         let system_prompt_date = config.settings.run.read().system_prompt_date;
         patch_messages(messages, &model, system_prompt_date);
         let data = build_subagent_completion_data(config, messages, &functions);
-        // CTRL+C : interruption de l'agent courant sans quitter le process —
-        // on annule la requête en cours et on rend la main au pilote.
+        // CTRL+C: interrupts the current agent without leaving the process;
+        // the request in progress is cancelled and control returns to the pilot.
         let output = tokio::select! {
             biased;
             _ = tokio::signal::ctrl_c() => {
-                println!("⏸ interrompu — retour au pilote");
+                println!("⏸ interrupted — back to the pilot");
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
-                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)")
+                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
             }
             ret = subagent_chat_completions(&*client, config, role, data, abort_signal.clone()) => {
                 ret.context("Sub-agent chat-completions call failed")?
@@ -544,7 +542,7 @@ pub(crate) async fn run_subagent_session_inner(
             total_in += in_tok;
             total_out += out_tok;
             total_cached += output.cached_tokens.unwrap_or(0);
-            // C58 : log `llm_round` par round (usage + coût via Model::calculate_cost).
+            // `llm_round` log per round (usage + cost via Model::calculate_cost).
             let cached = output.cached_tokens.unwrap_or(0);
             let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
             crate::harness::activity::log_event(
@@ -565,21 +563,21 @@ pub(crate) async fn run_subagent_session_inner(
             completed = true;
             break;
         }
-        // Boucle tool calls : évalue dans la sous-session RAM (jamais persistée).
-        // Le log visible de chaque tool call est fait par eval_tool_calls
-        // (point unique d'affichage, src/function.rs) — pas de double affichage.
+        // Tool call loop: evaluated inside the sub-session.
+        // The visible log of each tool call is done by eval_tool_calls
+        // (single display point, src/function.rs), so no double display.
         let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
             .await
             .context("Sub-agent tool call evaluation failed")?;
-        // Le message assistant ToolCalls embarque les tool_results : chaque
-        // client (mistral, openai, claude, bedrock, vertexai) génère lui-même
-        // la paire assistant tool_calls + tool results à partir de ce message.
-        // Aucun message `MessageRole::Tool` séparé n'est poussé : mistral.rs
-        // ne gère pas ce rôle et l'émettrait comme `{"role":"user",...}`,
-        // ce qui casse la séquence tool_calls/tool attendue par l'API.
-        // Fallback : si `results` est vide (cas `is_all_null` de
-        // eval_tool_calls), on reconstruit des ToolResult factices depuis
-        // `output.tool_calls` pour garder des tool_calls non vides.
+        // The assistant ToolCalls message embeds the tool_results: each
+        // client (mistral, openai, claude, bedrock, vertexai) generates the
+        // assistant tool_calls + tool results pair itself from this message.
+        // No separate `MessageRole::Tool` message is pushed: mistral.rs
+        // does not handle this role and would emit it as `{"role":"user",...}`,
+        // which breaks the tool_calls/tool sequence expected by the API.
+        // Fallback: if `results` is empty (`is_all_null` case of
+        // eval_tool_calls), dummy ToolResults are rebuilt from
+        // `output.tool_calls` to keep tool_calls non-empty.
         let results = if results.is_empty() {
             output
                 .tool_calls
@@ -598,8 +596,8 @@ pub(crate) async fn run_subagent_session_inner(
         );
         messages.push(assistant_msg.clone());
         new_messages.push(assistant_msg);
-        // Étape 32 : au retour du sous-agent, injecte les messages saisis
-        // pendant l'exécution dans le contexte du pilote.
+        // When the sub-agent returns, injects the messages typed during
+        // the execution into the pilot's context.
         let pending = drain_pending_messages();
         if !pending.is_empty() {
             let pending_msg = Message::new(
@@ -612,11 +610,11 @@ pub(crate) async fn run_subagent_session_inner(
         final_text = output.text;
     }
 
-    // P3 : sortie par atteinte de `max_rounds` sans réponse finale -> warning
-    // explicite + retour de la dernière réponse partielle (pas d'Err bloquant).
+    // Exit by reaching `max_rounds` without a final answer -> explicit
+    // warning + last partial response returned (no blocking Err).
     if !completed && max_rounds >= 0 {
         let warning = format!(
-            "Sous-agent %{role}% a atteint la limite de {max_rounds} rounds — réponse partielle retournée ; augmentez max_rounds dans config.yaml pour aller plus loin"
+            "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
         );
         println!("⚠ {warning}");
         crate::harness::activity::log_event(
@@ -637,11 +635,10 @@ pub(crate) async fn run_subagent_session_inner(
     Ok((final_text, total_in, total_cached, total_out, new_messages))
 }
 
-/// Exécute un outil de délégation natif : crée la sous-session stateless,
-/// la fait tourner, remonte la réponse + l'usage tokens via
-/// `record_subagent_usage`, détruit la sous-session.
+/// Executes a native delegation tool: runs the role's sub-session, then
+/// reports the answer + the token usage.
 ///
-/// Retourne `Ok(None)` si `tool` n'est pas un outil de délégation.
+/// Returns `Ok(None)` if `tool` is not a delegation tool.
 pub async fn eval_delegate_tool(
     config: &AppContext,
     tool: &str,
@@ -654,13 +651,12 @@ pub async fn eval_delegate_tool(
     let role = delegate_role(tool)?;
     let user_message = build_delegate_user_message(tool, arguments)?;
     let max_rounds = config.settings.harness.read().max_rounds;
-    // C58 : delegate_start. C63 : détail uniforme "début délégation vers %x%".
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
         "delegate_start",
         tool,
-        &format!("début délégation vers %{role}%"),
+        &format!("delegation start to %{role}%"),
         "",
         0,
         0,
@@ -675,8 +671,8 @@ pub async fn eval_delegate_tool(
         abort_signal.clone(),
     )
     .await;
-    // C63 : interruption CTRL+C -> événement distinct `interrupted`, pas de
-    // `delegate_end` standard.
+    // CTRL+C interruption -> distinct `interrupted` event, no standard
+    // `delegate_end`.
     if session.is_err()
         && abort_signal
             .as_ref()
@@ -698,13 +694,12 @@ pub async fn eval_delegate_tool(
         return session.map(|_| None);
     }
     let (text, in_tok, cached_tok, out_tok) = session?;
-    // C58 : delegate_end. C63 : détail uniforme "fin délégation retour de %x%".
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
         "delegate_end",
         tool,
-        &format!("fin délégation retour de %{role}%"),
+        &format!("delegation end, back from %{role}%"),
         "",
         in_tok,
         cached_tok,
@@ -722,15 +717,13 @@ pub async fn eval_delegate_tool(
             .calculate_cost(in_tok, cached_tok, out_tok)
             .unwrap_or(0.0)
     };
-    // C54 : point d'alimentation unique — `record_harness_usage_full` (avec
-    // cached) alimente `harness_usage` ; on ne se repose plus sur
-    // `record_subagent_usage` (double comptage en mode DEV, et la
-    // sous-session étant stateless/RAM, `session` est None en DEV).
+    // Single feeding point of the harness usage (cached tokens included).
+    // `record_subagent_usage` is not called here: it would count twice in
+    // DEV mode.
     dev_state_mut(&mut config.conversation.write())
         .usage
         .add(in_tok, cached_tok, out_tok, cost);
-    // Étape 8 : la sous-session est persistante (par phase et par rôle),
-    // plus « stateless ».
+    // The sub-session is persistent (per phase and per role).
     let phase = crate::harness::project_harness_dir()
         .ok()
         .and_then(|dir| {
@@ -754,9 +747,9 @@ pub async fn eval_delegate_tool(
     })))
 }
 
-/// Version testable sans appel LLM : valide les arguments et construit le
-/// message utilisateur + le rôle cible. API volontaire pour tests unitaires
-/// (le câblage REPL passe par `eval_delegate_tool`, étape 41).
+/// Version testable without an LLM call: validates the arguments and builds
+/// the user message + the target role. Deliberate API for unit tests
+/// (the REPL wiring goes through `eval_delegate_tool`).
 #[allow(dead_code)]
 pub fn prepare_delegate_call(tool: &str, arguments: &Value) -> Result<(&'static str, String)> {
     if !is_delegate_tool(tool) {
@@ -811,15 +804,15 @@ mod tests {
     fn system_prompt_contains_card_and_messages() {
         for role in ["explorer", "backlogger", "tester", "dev", "fixer"] {
             let prompt = build_subagent_system_prompt(role).unwrap();
-            assert!(prompt.contains("name:"), "card manquante pour {role}");
+            assert!(prompt.contains("name:"), "missing card for {role}");
             assert!(!prompt.is_empty());
         }
-        assert!(build_subagent_system_prompt("inconnu").is_err());
+        assert!(build_subagent_system_prompt("unknown").is_err());
     }
 
     #[test]
     fn subagent_functions_never_include_delegation() {
-        // Même si on demande explicitement les outils de délégation, ils sont retirés.
+        // Even when the delegation tools are explicitly requested, they are removed.
         let requested = vec![
             "ask_explorer",
             "dispatch_backlogger",
@@ -844,7 +837,7 @@ mod tests {
             for f in &fns {
                 assert!(
                     !is_delegate_tool(&f.name),
-                    "délégation exposée à {role}: {}",
+                    "delegation exposed to {role}: {}",
                     f.name
                 );
                 assert_ne!(f.name, "delegate_agent");
@@ -854,17 +847,17 @@ mod tests {
 
     #[test]
     fn pilot_roles_keep_their_delegation_tools() {
-        // C18 : les pilotes (specifier, auditor, planner, lead) conservent leurs ask_*.
+        // Pilots (specifier, auditor, planner, lead) keep their ask_* tools.
         let planner_cap = harness_role_tool_cap("planner");
         let fns = build_subagent_functions("planner", planner_cap, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
         assert!(
             names.contains(&"dispatch_backlogger"),
-            "planner doit garder dispatch_backlogger"
+            "planner must keep dispatch_backlogger"
         );
         assert!(
             names.contains(&"ask_explorer"),
-            "planner doit garder ask_explorer"
+            "planner must keep ask_explorer"
         );
 
         let lead_cap = harness_role_tool_cap("lead");
@@ -888,7 +881,7 @@ mod tests {
 
     #[test]
     fn subagent_functions_respect_role_cap() {
-        // dev : plafond = run_read + run_write + run_oracle + report_task ; read_spec demandé mais hors plafond.
+        // dev: cap = run_read + run_write + run_oracle + report_task; read_spec requested but outside the cap.
         let requested = vec![
             "read_spec",
             "run_read",
@@ -922,10 +915,10 @@ mod tests {
     }
 
     #[test]
-    fn p5_dev_never_gets_ask_explorer_even_if_available() {
-        // P5 non-régression : un schéma `ask_explorer` présent dans `available`
-        // (ex. ~/.config/penpen/tools/) ne doit JAMAIS fuiter vers %dev%, même
-        // si `requested` le contient — le cap du rôle filtre en amont.
+    fn dev_never_gets_ask_explorer_even_if_available() {
+        // An `ask_explorer` schema present in `available`
+        // (e.g. ~/.config/penpen/tools/) must NEVER leak to %dev%, even
+        // if `requested` contains it: the role cap filters upstream.
         let available = vec![decl("ask_explorer"), decl("run_read")];
         let requested = vec![
             "ask_explorer",
@@ -939,10 +932,10 @@ mod tests {
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
         assert!(
             !names.contains(&"ask_explorer"),
-            "fuite ask_explorer vers dev: {names:?}"
+            "ask_explorer leaked to dev: {names:?}"
         );
         assert!(names.contains(&"run_read"));
-        assert_eq!(fns.len(), 5, "cap dev = 5 outils, got: {names:?}");
+        assert_eq!(fns.len(), 5, "dev cap = 5 tools, got: {names:?}");
     }
 
     #[test]
@@ -950,21 +943,21 @@ mod tests {
         assert!(DELEGATE_TOOLS.contains(&"ask_fixer"));
         assert!(is_delegate_tool("ask_fixer"));
         assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
-        // C57e2 : ask_fixer exige un task_id (contexte construit par le harnais).
-        assert!(prepare_delegate_call("ask_fixer", &json!({"question": "T-3 bloquée"})).is_err());
+        // ask_fixer requires a task_id (context built by the harness).
+        assert!(prepare_delegate_call("ask_fixer", &json!({"question": "T-3 blocked"})).is_err());
     }
 
     #[test]
     fn delegate_user_message_question() {
         let (_, msg) =
-            prepare_delegate_call("ask_explorer", &json!({"question": "Où est main ?"})).unwrap();
-        assert_eq!(msg, "Où est main ?");
+            prepare_delegate_call("ask_explorer", &json!({"question": "Where is main?"})).unwrap();
+        assert_eq!(msg, "Where is main?");
     }
 
     #[test]
     fn delegate_missing_params_error() {
         assert!(prepare_delegate_call("ask_explorer", &json!({})).is_err());
-        // C57e2 : dispatch_dev/ask_fixer sans task_id -> erreur.
+        // dispatch_dev/ask_fixer without task_id -> error.
         assert!(prepare_delegate_call("dispatch_dev", &json!({})).is_err());
         assert!(prepare_delegate_call("dispatch_dev", &json!({"instructions": "x"})).is_err());
         assert!(prepare_delegate_call("ask_fixer", &json!({})).is_err());
@@ -973,8 +966,8 @@ mod tests {
     }
 
     #[test]
-    fn c57e2_dispatch_dev_requires_existing_pending_task() {
-        // Sans backlog.yaml (cwd projet sans harness) : task_id inconnu -> erreur.
+    fn dispatch_dev_requires_existing_pending_task() {
+        // Without backlog.yaml (project cwd without a harness): unknown task_id -> error.
         let err = prepare_delegate_call("dispatch_dev", &json!({"task_id": "T-999"})).unwrap_err();
         assert!(
             err.to_string().contains("T-999") || err.to_string().contains("backlog"),
@@ -992,16 +985,16 @@ mod tests {
             MessageRole::User,
             MessageContent::Text("hello".to_string()),
         )];
-        // stream: true (défaut) → propagé dans la requête du sous-agent.
+        // stream: true (default) → propagated to the sub-agent request.
         config.settings.run.write().stream = true;
         let data = build_subagent_completion_data(&config, &messages, &[]);
-        assert!(data.stream, "stream=true global doit être propagé");
+        assert!(data.stream, "global stream=true must be propagated");
         assert!(data.functions.is_none());
-        // stream: false → propagé tel quel.
+        // stream: false → propagated as is.
         config.settings.run.write().stream = false;
         let data = build_subagent_completion_data(&config, &messages, &[]);
-        assert!(!data.stream, "stream=false global doit être propagé");
-        // Avec fonctions : Some(...) conservé.
+        assert!(!data.stream, "global stream=false must be propagated");
+        // With functions: Some(...) kept.
         config.settings.run.write().stream = true;
         let fns = vec![decl("run_oracle")];
         let data = build_subagent_completion_data(&config, &messages, &fns);
@@ -1009,8 +1002,8 @@ mod tests {
         assert_eq!(data.functions.as_ref().unwrap().len(), 1);
     }
 
-    /// P4 : mock `Client` qui échoue N fois avec une erreur transitoire
-    /// (HTTP 503) puis réussit — vérifie le retry x2 (3 appels au total).
+    /// Mock `Client` that fails N times with a transient error
+    /// (HTTP 503) then succeeds: checks the 2 retries (3 calls in total).
     struct FlakyThenOkClient {
         model: Model,
         calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1033,20 +1026,20 @@ mod tests {
             if n <= self.failures {
                 bail!("Service Unavailable (status: 503)");
             }
-            Ok(crate::client::ChatCompletionsOutput::new("ok après retry"))
+            Ok(crate::client::ChatCompletionsOutput::new("ok after retry"))
         }
         async fn chat_completions_streaming(
             &self,
             _handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
-            bail!("streaming non supporté par le mock")
+            bail!("streaming not supported by the mock")
         }
     }
 
     #[tokio::test]
-    async fn p4_retry_x2_on_transient_then_success() {
-        // P4 : 2 échecs transitoires (503) puis succès -> 3 appels, Ok final.
+    async fn llm_call_retries_twice_on_transient_then_success() {
+        // 2 transient failures (503) then success -> 3 calls, final Ok.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
@@ -1068,18 +1061,18 @@ mod tests {
         };
         let out = subagent_chat_completions(&client, &config, "explorer", data, None)
             .await
-            .expect("le 3e appel doit réussir");
-        assert_eq!(out.text, "ok après retry");
+            .expect("the 3rd call must succeed");
+        assert_eq!(out.text, "ok after retry");
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst),
             3,
-            "1 tentative + 2 retries = 3 appels"
+            "1 attempt + 2 retries = 3 calls"
         );
     }
 
     #[tokio::test]
-    async fn p4_no_retry_on_4xx() {
-        // P4 : HTTP 400 -> jamais de retry, l'erreur remonte immédiatement.
+    async fn llm_call_does_not_retry_on_4xx() {
+        // HTTP 400 -> never any retry, the error is returned immediately.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
@@ -1108,7 +1101,7 @@ mod tests {
                 _handler: &mut SseHandler,
                 _data: ChatCompletionsData,
             ) -> Result<()> {
-                bail!("streaming non supporté par le mock")
+                bail!("streaming not supported by the mock")
             }
         }
         let client = Always400 {
@@ -1127,20 +1120,20 @@ mod tests {
         };
         let err = subagent_chat_completions(&client, &config, "explorer", data, None)
             .await
-            .expect_err("400 ne doit pas être retenté");
+            .expect_err("400 must not be retried");
         let full = format!("{err:#}");
         assert!(full.contains("400"), "got: {full}");
         assert_eq!(
             calls.load(std::sync::atomic::Ordering::SeqCst),
             1,
-            "aucun retry sur 4xx"
+            "no retry on 4xx"
         );
     }
 
     #[test]
     fn with_subagent_pilot_sets_and_restores_pilot() {
-        // C19 : à l'intérieur, dev_pilot vaut le rôle du sous-agent ; après,
-        // il est restauré — même si la closure retourne Err.
+        // Inside, dev_pilot is the sub-agent's role; afterwards it is
+        // restored, even if the closure returns Err.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".to_string());
@@ -1193,22 +1186,22 @@ mod tests {
 
     #[test]
     fn subagent_system_prompt_pushed_only_once_on_reload() {
-        // Étape 10 : quand une session non vide est rechargée (reprise), le
-        // system prompt ne doit PAS être poussé une seconde fois.
+        // When a non-empty session is reloaded (resume), the system prompt
+        // must NOT be pushed a second time.
         use crate::chat::session::Session;
         let mut session = Session::default();
         session.set_save_session(Some(false));
-        // Session rechargée non vide : un system prompt + un échange déjà présents.
+        // Non-empty reloaded session: a system prompt + one exchange already present.
         session.push_message(Message::new(
             MessageRole::System,
-            MessageContent::Text("system existant".to_string()),
+            MessageContent::Text("existing system".to_string()),
         ));
         session.push_message(Message::new(
             MessageRole::User,
-            MessageContent::Text("ancienne question".to_string()),
+            MessageContent::Text("old question".to_string()),
         ));
         let before = session.messages_mut().len();
-        // Garde anti-duplication : messages non vides -> pas de nouveau system.
+        // Anti-duplication guard: non-empty messages -> no new system prompt.
         if session.messages_mut().is_empty() {
             session.push_message(Message::new(
                 MessageRole::System,
@@ -1218,7 +1211,7 @@ mod tests {
         assert_eq!(
             session.messages_mut().len(),
             before,
-            "pas de system prompt dupliqué au rechargement"
+            "no duplicated system prompt on reload"
         );
         let system_count = session
             .messages_mut()
@@ -1228,7 +1221,7 @@ mod tests {
         assert_eq!(system_count, 1);
     }
 
-    /// Mock LLM qui retourne toujours un tool call (jamais de réponse finale).
+    /// Mock LLM that always returns a tool call (never a final answer).
     struct AlwaysToolCallClient {
         model: Model,
     }
@@ -1246,7 +1239,7 @@ mod tests {
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
             Ok(crate::client::ChatCompletionsOutput {
-                text: "réponse partielle".to_string(),
+                text: "partial response".to_string(),
                 tool_calls: vec![crate::client::ToolCall::new(
                     "read_spec".to_string(),
                     json!({"spec_id": "S-1"}),
@@ -1269,22 +1262,22 @@ mod tests {
             _handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
-            bail!("streaming non supporté par le mock")
+            bail!("streaming not supported by the mock")
         }
     }
 
     #[tokio::test]
-    async fn p3_max_rounds_reached_returns_partial_with_warning() {
-        // P3 : max_rounds = 1 + LLM qui retourne toujours des tool_calls ->
-        // la boucle s'arrête sur la limite, la dernière réponse partielle est
-        // retournée avec un warning explicite (pas d'Err bloquant).
+    async fn max_rounds_reached_returns_partial_with_warning() {
+        // max_rounds = 1 + an LLM that always returns tool_calls ->
+        // the loop stops at the limit, the last partial response is
+        // returned with an explicit warning (no blocking Err).
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
         config.conversation.write().chat_model = "mock:mock-model".to_string();
         config.tool_registry.write().functions = {
             let mut f = crate::function::Functions::default();
-            // Enregistre read_spec pour que eval_tool_calls ne baille pas.
+            // Registers read_spec so that eval_tool_calls does not bail.
             let decl: FunctionDeclaration = serde_yaml_ng::from_str(
                 "name: read_spec\ndescription: test\nparameters:\n  type: object\n  properties: {}\n  required: []\n",
             )
@@ -1296,32 +1289,32 @@ mod tests {
             MessageRole::User,
             MessageContent::Text("question test".to_string()),
         )];
-        // On remplace init_client par un client mock via une closure interne :
-        // run_subagent_session_inner appelle init_client, donc on passe par
-        // un chemin de test dédié (voir p3_run_inner_with_mock ci-dessous).
+        // run_subagent_session_inner calls init_client, which cannot be
+        // mocked, so this goes through a dedicated test path
+        // (see run_inner_with_mock below).
         let client = AlwaysToolCallClient {
             model: Model::new("mock", "mock-model"),
         };
         let (text, _in, _cached, _out, _new) =
-            p3_run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
+            run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
                 .await
-                .expect("pas d'Err bloquant attendue");
+                .expect("expected no blocking Err");
         assert!(
-            text.contains("réponse partielle"),
-            "la réponse partielle doit être retournée, got: {text}"
+            text.contains("partial response"),
+            "the partial response must be returned, got: {text}"
         );
         assert!(
-            text.contains("a atteint la limite de 1 rounds"),
-            "le warning explicite doit être présent, got: {text}"
+            text.contains("reached the limit of 1 rounds"),
+            "the explicit warning must be present, got: {text}"
         );
         assert!(
             text.contains("max_rounds"),
-            "le warning doit mentionner max_rounds, got: {text}"
+            "the warning must mention max_rounds, got: {text}"
         );
     }
 
-    /// Mock LLM qui capture le dernier `ChatCompletionsData` envoyé et
-    /// retourne immédiatement une réponse finale (pas de tool call).
+    /// Mock LLM that captures the last `ChatCompletionsData` sent and
+    /// immediately returns a final answer (no tool call).
     struct CapturingClient {
         model: Model,
         last_data: std::sync::Arc<std::sync::Mutex<Option<ChatCompletionsData>>>,
@@ -1340,26 +1333,26 @@ mod tests {
             data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
             *self.last_data.lock().unwrap() = Some(data);
-            Ok(crate::client::ChatCompletionsOutput::new("fin"))
+            Ok(crate::client::ChatCompletionsOutput::new("end"))
         }
         async fn chat_completions_streaming(
             &self,
             _handler: &mut SseHandler,
             _data: ChatCompletionsData,
         ) -> Result<()> {
-            bail!("streaming non supporté par le mock")
+            bail!("streaming not supported by the mock")
         }
     }
 
     #[tokio::test]
     async fn subagent_system_message_contains_current_date() {
-        // La date courante doit être injectée (ligne `Current date:`) dans le
-        // message système de l'agent délégué : run_subagent_session_inner appelle
-        // patch_messages(messages, &model, system_prompt_date) à chaque round.
+        // The current date must be injected (`Current date:` line) into the
+        // system message of the delegated agent: run_subagent_session_inner calls
+        // patch_messages(messages, &model, system_prompt_date) on each round.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
-        // system_prompt_date activé par défaut (DEFAULT_SYSTEM_PROMPT_DATE).
+        // system_prompt_date enabled by default (DEFAULT_SYSTEM_PROMPT_DATE).
         assert!(config.settings.run.read().system_prompt_date);
         let mut messages = vec![Message::new(
             MessageRole::System,
@@ -1375,36 +1368,36 @@ mod tests {
             last_data: last_data.clone(),
         };
         let (text, _in, _cached, _out, _new) =
-            p3_run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
+            run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
                 .await
-                .expect("appel mock réussi");
-        assert_eq!(text, "fin");
-        let data = last_data.lock().unwrap().clone().expect("data capturée");
+                .expect("mock call succeeded");
+        assert_eq!(text, "end");
+        let data = last_data.lock().unwrap().clone().expect("captured data");
         let system = data
             .messages
             .iter()
             .find(|m| m.role == MessageRole::System)
-            .expect("un message system présent");
+            .expect("a system message present");
         let sys_text = system.content.to_text();
         assert!(
             sys_text.lines().any(|l| l.starts_with("Current date: ")),
-            "le system message de l'agent délégué doit contenir une ligne `Current date:`, eu: {sys_text}"
+            "the delegated agent's system message must contain a `Current date:` line, got: {sys_text}"
         );
-        // Le messages[0] passé à patch_messages a aussi été patché in-place.
+        // The messages[0] passed to patch_messages was also patched in place.
         let sys0 = messages
             .first()
             .filter(|m| m.role == MessageRole::System)
-            .expect("system en tête");
+            .expect("leading system message");
         assert!(
             sys0.content.to_text().lines().any(|l| l.starts_with("Current date: ")),
-            "patch_messages doit avoir injecté la date dans messages[0], eu: {}",
+            "patch_messages must have injected the date into messages[0], got: {}",
             sys0.content.to_text()
         );
     }
 
-    /// Variante testable de `run_subagent_session_inner` acceptant un client
-    /// mock (évite init_client qui requiert une config provider réelle).
-    async fn p3_run_inner_with_mock(
+    /// Testable variant of `run_subagent_session_inner` accepting a mock
+    /// client (avoids init_client, which requires a real provider config).
+    async fn run_inner_with_mock(
         config: &AppContext,
         role: &str,
         messages: &mut Vec<Message>,
@@ -1439,7 +1432,7 @@ mod tests {
             if let Some(ref signal) = abort_signal
                 && is_aborted(signal)
             {
-                bail!("Sous-agent `%{role}%` interrompu (CTRL+C)");
+                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)");
             }
             let system_prompt_date = config.settings.run.read().system_prompt_date;
             patch_messages(messages, &model, system_prompt_date);
@@ -1483,7 +1476,7 @@ mod tests {
         }
         if !completed && max_rounds >= 0 {
             let warning = format!(
-                "Sous-agent %{role}% a atteint la limite de {max_rounds} rounds — réponse partielle retournée ; augmentez max_rounds dans config.yaml pour aller plus loin"
+                "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
             );
             println!("⚠ {warning}");
             crate::harness::activity::log_event(
@@ -1504,9 +1497,9 @@ mod tests {
     }
 
     #[test]
-    fn c54_harness_usage_full_is_single_feeding_point() {
-        // C54 : record_harness_usage_full alimente harness_usage (in/cached/out/cost)
-        // sans double comptage.
+    fn harness_usage_accumulates_without_double_counting() {
+        // The DEV state usage accumulates in/cached/out/cost without
+        // double counting.
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         dev_state_mut(&mut config.conversation.write())
@@ -1526,15 +1519,15 @@ mod tests {
 
     #[test]
     fn patch_messages_injects_current_date_when_enabled() {
-        // Vérifie que patch_messages injecte la ligne `Current date:` dans le
-        // message système d'une conversation de sous-agent quand
-        // system_prompt_date=true (délégation : delegate.rs appelle
-        // patch_messages(messages, &model, system_prompt_date) à chaque round).
+        // Checks that patch_messages injects the `Current date:` line into the
+        // system message of a sub-agent conversation when
+        // system_prompt_date=true (delegation: delegate.rs calls
+        // patch_messages(messages, &model, system_prompt_date) on each round).
         let model = Model::new("mock", "mock-model");
         let mut messages = vec![
             Message::new(
                 MessageRole::System,
-                MessageContent::Text("Tu es un sous-agent.".to_string()),
+                MessageContent::Text("You are a sub-agent.".to_string()),
             ),
             Message::new(
                 MessageRole::User,
@@ -1545,10 +1538,10 @@ mod tests {
         let sys_text = messages[0].content.to_text();
         assert!(
             sys_text.lines().any(|l| l.starts_with("Current date:")),
-            "le message system doit contenir une ligne `Current date:`, eu: {sys_text}"
+            "the system message must contain a `Current date:` line, got: {sys_text}"
         );
 
-        // Idempotence : un second appel remplace la ligne au lieu d'en ajouter une.
+        // Idempotence: a second call replaces the line instead of adding one.
         let count_before = sys_text.lines().filter(|l| l.starts_with("Current date:")).count();
         patch_messages(&mut messages, &model, true);
         let sys_text2 = messages[0].content.to_text();
@@ -1559,10 +1552,10 @@ mod tests {
         assert_eq!(count_before, 1);
         assert_eq!(count_after, 1);
 
-        // Sans system message en tête, la date est injectée en créant un message system.
+        // Without a leading system message, the date is injected by creating a system message.
         let mut no_sys = vec![Message::new(
             MessageRole::User,
-            MessageContent::Text("salut".to_string()),
+            MessageContent::Text("hello".to_string()),
         )];
         patch_messages(&mut no_sys, &model, true);
         assert!(no_sys[0].role.is_system());
@@ -1574,10 +1567,10 @@ mod tests {
                 .any(|l| l.starts_with("Current date:"))
         );
 
-        // system_prompt_date=false : aucune ligne `Current date:` injectée.
+        // system_prompt_date=false: no `Current date:` line injected.
         let mut messages_off = vec![Message::new(
             MessageRole::System,
-            MessageContent::Text("Tu es un sous-agent.".to_string()),
+            MessageContent::Text("You are a sub-agent.".to_string()),
         )];
         patch_messages(&mut messages_off, &model, false);
         assert!(

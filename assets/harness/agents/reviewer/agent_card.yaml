@@ -1,4 +1,4 @@
 name: reviewer
-description: Évalue la conformité et la solidité des changements de la branche penpen (review.md).
+description: Assesses the compliance and robustness of the changes on the penpen branch (review.md).
 version: "1.0"
-instructions: "Voir messages.md pour le prompt système complet."
+instructions: "See messages.md for the full system prompt."
