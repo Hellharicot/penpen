@@ -11,7 +11,7 @@ parameters:
       description: Detailed description of the task.
     oracle:
       type: string
-      description: Verification criterion (oracle) — how to prove that the task is done.
+      description: Command that succeeds (exit code 0) only when the task is done, e.g. cargo test parser. Only the command, without any other text, as the harness runs it to accept the task.
     depends_on:
       type: array
       items:

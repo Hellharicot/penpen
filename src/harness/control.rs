@@ -1,7 +1,7 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
-use crate::harness::phases::{Escalation, commit_task_if_dirty, escalation_action};
-use crate::harness::routing::{record_blocked, reset_blocked};
+use crate::harness::attempts::{forget_task, record_failure};
+use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::state::{Phase, Status, update_state_typed};
 
 use anyhow::{Context, Result, bail};
@@ -116,8 +116,7 @@ pub fn eval_control_tool_in(
                 "status": match report.status { TaskStatus::Done => "done", TaskStatus::Blocked => "blocked" },
                 "committed": report.committed,
                 "commit_message": report.commit_message,
-                "blocked_count": report.blocked_count,
-                "escalation": report.escalation.map(|e| format!("{e:?}")),
+                "failures": report.failures,
             }))
         }
         "escalate_user" => {
@@ -404,12 +403,11 @@ pub struct TaskReport {
     pub status: TaskStatus,
     pub committed: bool,
     pub commit_message: Option<String>,
-    pub blocked_count: u32,
-    pub escalation: Option<Escalation>,
+    pub failures: usize,
 }
 
-/// `done` commits the working tree if it is dirty. `blocked` counts the failure and
-/// returns what to do next.
+/// `done` commits the working tree if it is dirty. `blocked` leaves the task pending, and
+/// keeps the reason for the next attempt.
 pub fn report_task(dir: &Path, task_id: &str, status: &str, summary: &str) -> Result<TaskReport> {
     if !is_valid_task_id(task_id) {
         bail!("Invalid task_id `{task_id}` (expected `^T-\\d+$`, e.g. T-1)");
@@ -434,25 +432,23 @@ pub fn report_task(dir: &Path, task_id: &str, status: &str, summary: &str) -> Re
                 summary,
             );
             let committed = commit_task_if_dirty(&plan_task, summary)?;
-            reset_blocked(task_id);
+            forget_task(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
                 status,
                 committed,
                 commit_message: committed.then_some(commit_message),
-                blocked_count: 0,
-                escalation: None,
+                failures: 0,
             })
         }
         TaskStatus::Blocked => {
-            let n = record_blocked(task_id);
+            let failures = record_failure(task_id, summary);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
                 status,
                 committed: false,
                 commit_message: None,
-                blocked_count: n,
-                escalation: Some(escalation_action(n)),
+                failures,
             })
         }
     }
@@ -644,7 +640,7 @@ mod tests {
             crate::harness::backlog::BacklogStatus::Done,
             "task must be done in backlog.yaml"
         );
-        assert_eq!(crate::harness::routing::blocked_count("T-1"), 0);
+        assert_eq!(crate::harness::attempts::failure_count("T-1"), 0);
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&repo);
     }

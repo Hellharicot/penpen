@@ -1,12 +1,13 @@
 //! The tools that run commands. `run_read` and `run_oracle` run those that
 //! `command_policy` accepts; the user decides for `run_write`, and for `run_oracle` when a
 //! command is not listed. Also `get_git_diff`.
+use super::backlog::BacklogTask;
 use super::command_policy::{CommandPolicy, Plan};
 use super::command_runner::{self, Job};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
-use crate::utils::AbortSignal;
+use crate::utils::{AbortSignal, dimmed_text};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -61,6 +62,39 @@ pub async fn run_command(
     let max_chars = settings.tools.read().max_tool_output_chars;
     let timeout = timeout_secs.unwrap_or(max_timeout).min(max_timeout).max(1);
     command_runner::run(job, Duration::from_secs(timeout), max_chars, abort_signal).await
+}
+
+/// Runs the success command of a task, when the user lists it. Returns why the task is
+/// not done, if so.
+pub async fn verify_task(
+    settings: &Settings,
+    project: &Path,
+    task: &BacklogTask,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let line = task.oracle.trim().trim_matches('`').trim();
+    let plan = CommandPolicy::new(&settings.harness.read(), project).and_then(|v| v.check(line));
+    let plan = match plan {
+        Ok(plan) if plan.has_oracle() => plan,
+        _ => return Ok(None),
+    };
+    println!(
+        "{}",
+        dimmed_text(&format!(">> checking {}: {line}", task.id))
+    );
+    let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
+    if result["exit_code"] == 0 {
+        return Ok(None);
+    }
+    println!("✗ `{line}` fails: {} is not accepted.", task.id);
+    Ok(Some(json!({
+        "error": format!(
+            "{} is not done: its success command `{line}` fails. Fix it and report again, or \
+             report it as `blocked` with the cause.",
+            task.id
+        ),
+        "result": result,
+    })))
 }
 
 /// Tells the agents which commands the user listed, so they need not guess.
@@ -159,7 +193,10 @@ fn diff_base_for_current_phase() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decision, HarnessSettings, decide, get_git_diff_in, run_command_with_output_in};
+    use super::{
+        Decision, HarnessSettings, Settings, decide, get_git_diff_in, json,
+        run_command_with_output_in, verify_task,
+    };
     use std::fs;
     use std::path::PathBuf;
 
@@ -196,6 +233,29 @@ mod tests {
             assert_eq!(decision("run_read", line), read, "run_read {line}");
             assert_eq!(decision("run_oracle", line), oracle, "run_oracle {line}");
             assert_eq!(decision("run_write", line), write, "run_write {line}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_listed_success_command_decides_whether_a_task_is_done() {
+        let settings = Settings::default();
+        settings.harness.write().test_commands = vec!["sh -c".into()];
+        for (oracle, is_done) in [
+            ("sh -c 'exit 0'", true),
+            ("sh -c 'exit 1'", false),
+            ("`sh -c 'exit 1'`", false),
+            ("sh -c 'exit 1' | cat", false),
+            // Not listed, or not a command: the report is trusted.
+            ("false", true),
+            ("make check", true),
+            ("The parser accepts empty files", true),
+            ("", true),
+        ] {
+            let yaml = json!({"id": "T-1", "title": "t", "status": "pending", "oracle": oracle});
+            let task = serde_json::from_value(yaml).unwrap();
+            let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
+            assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
         }
     }
 

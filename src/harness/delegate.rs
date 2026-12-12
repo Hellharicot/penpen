@@ -110,7 +110,8 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;
             let task = crate::harness::backlog::validate_dispatch_task(&dir, &task_id)?;
-            Ok(crate::harness::backlog::build_task_context(&task))
+            Ok(crate::harness::backlog::build_task_context(&task)
+                + &crate::harness::attempts::describe_failures(&task_id))
         }
         _ => {
             let question = arguments

@@ -1,11 +1,10 @@
-//! Starting a phase, committing its tasks, and what to do when a task is blocked.
+//! Starting a phase, and committing its tasks.
 
 use crate::harness::phase_kickoff;
 use crate::harness::state::Phase;
 use crate::harness::{git_commit_task, project_harness_dir};
 
 use anyhow::{Result, bail};
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseStart {
@@ -61,49 +60,4 @@ pub struct PlanTask {
 /// Returns whether there was anything to commit.
 pub fn commit_task_if_dirty(task: &PlanTask, summary: &str) -> Result<bool> {
     git_commit_task(&task.id, summary)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Escalation {
-    ConsultExplorer,
-    ConsultArchitect,
-    Interrupt,
-}
-
-pub fn escalation_action(blocked_count: u32) -> Escalation {
-    match blocked_count {
-        1 => Escalation::ConsultExplorer,
-        2 => Escalation::ConsultArchitect,
-        _ => Escalation::Interrupt,
-    }
-}
-
-/// How often each task was blocked. Never written to disk: a new phase starts from zero.
-#[derive(Debug, Default)]
-pub struct BlockedCounter {
-    counts: HashMap<String, u32>,
-}
-
-impl BlockedCounter {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn record_blocked(&mut self, task_id: &str) -> u32 {
-        let c = self.counts.entry(task_id.to_string()).or_insert(0);
-        *c += 1;
-        *c
-    }
-
-    pub fn count(&self, task_id: &str) -> u32 {
-        *self.counts.get(task_id).unwrap_or(&0)
-    }
-
-    pub fn reset(&mut self, task_id: &str) {
-        self.counts.remove(task_id);
-    }
-
-    pub fn clear(&mut self) {
-        self.counts.clear();
-    }
 }

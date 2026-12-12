@@ -350,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn report_task_blocked_escalation_levels() {
+    fn a_blocked_task_stays_pending() {
         let repo = temp_dir("blocked");
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
@@ -371,27 +371,11 @@ mod tests {
             }],
         )
         .unwrap();
-        let r1 = report_task(&bb, "T-1", "blocked", "Blocked pending clarification").unwrap();
-        assert_eq!(r1.blocked_count, 1);
-        assert!(r1.escalation.is_some());
-        let r2 = report_task(
-            &bb,
-            "T-1",
-            "blocked",
-            "Still blocked after consulting the explorer",
-        )
-        .unwrap();
-        assert_eq!(r2.blocked_count, 2);
-        let r3 = report_task(
-            &bb,
-            "T-1",
-            "blocked",
-            "Still blocked after consulting the architect",
-        )
-        .unwrap();
-        assert_eq!(r3.blocked_count, 3);
-        let backlog = fs::read_to_string(bb.join("backlog.yaml")).unwrap();
-        assert!(!backlog.contains("BLOCKED"));
+        let report = report_task(&bb, "T-1", "blocked", "Missing dependency").unwrap();
+        assert!(report.failures >= 1);
+        assert!(!report.committed);
+        let next = crate::harness::backlog::next_pending_task(&bb).unwrap();
+        assert_eq!(next.unwrap().id, "T-1");
         let _ = fs::remove_dir_all(&repo);
     }
 
