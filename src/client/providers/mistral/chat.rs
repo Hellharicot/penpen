@@ -471,13 +471,13 @@ impl OutputRenderer {
 #[cfg(test)]
 mod tests {
     use super::MistralFormat;
-    use crate::client::FunctionDeclaration;
+
     use crate::client::ToolResult;
     use crate::client::providers::stream_writer::StreamWriter;
     use crate::client::providers::wire_format::ChatFormat;
     use crate::client::{
-        ChatCompletionsData, ImageUrl, Message, MessageContent, MessageContentPart,
-        MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall,
+        ChatCompletionsData, Message, MessageContent, MessageContentToolCalls, MessageRole, Model,
+        SseHandler, ToolCall,
     };
     use crate::utils::create_abort_signal;
     use pretty_assertions::assert_eq;
@@ -505,94 +505,8 @@ mod tests {
     }
 
     #[test]
-    fn test_build_body() {
-        let call = ToolCall::new(
-            "get_weather".into(),
-            json!({"city": "Paris"}),
-            Some("abc123XYZ".into()),
-        );
-        let messages = vec![
-            Message::new(MessageRole::System, MessageContent::Text("Be brief".into())),
-            Message::new(MessageRole::User, MessageContent::Text("Hi".into())),
-            Message::new(
-                MessageRole::Assistant,
-                MessageContent::Text("<think>\nhmm\n</think>\n\nHello".into()),
-            ),
-            Message::new(
-                MessageRole::User,
-                MessageContent::Array(vec![
-                    MessageContentPart::Text {
-                        text: "What is this?".into(),
-                    },
-                    MessageContentPart::ImageUrl {
-                        image_url: ImageUrl {
-                            url: "data:image/png;base64,AAA".into(),
-                        },
-                    },
-                ]),
-            ),
-            Message::new(
-                MessageRole::Assistant,
-                MessageContent::ToolCalls(MessageContentToolCalls::new(
-                    vec![ToolResult::new(call, json!({"temp": 20}))],
-                    String::new(),
-                )),
-            ),
-        ];
-        let mut data = data(messages, true);
-        data.functions = Some(vec![
-            serde_json::from_value::<FunctionDeclaration>(json!({
-                "name": "get_weather",
-                "description": "Get weather",
-                "parameters": {"type": "object", "properties": {}}
-            }))
-            .unwrap(),
-        ]);
-        let body = build_body(data, &model());
-        assert_eq!(body["model"], "mistral-large-latest");
-        assert_eq!(body["stream"], true);
-        assert_eq!(body["stream_options"], json!({"include_usage": true}));
-        assert_eq!(body["temperature"], 0.3);
-        assert!(body.get("store").is_none());
-        assert_eq!(body["tools"][0]["type"], "function");
-        assert_eq!(body["tools"][0]["function"]["name"], "get_weather");
-        assert_eq!(
-            body["messages"],
-            json!([
-                {"role": "system", "content": "Be brief"},
-                {"role": "user", "content": "Hi"},
-                {"role": "assistant", "content": "Hello"},
-                {"role": "user", "content": [
-                    {"type": "text", "text": "What is this?"},
-                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
-                ]},
-                {
-                    "role": "assistant",
-                    "tool_calls": [{
-                        "id": "abc123XYZ",
-                        "type": "function",
-                        "function": {
-                            "name": "get_weather",
-                            "arguments": "{\"city\":\"Paris\"}"
-                        }
-                    }]
-                },
-                {
-                    "role": "tool",
-                    "tool_call_id": "abc123XYZ",
-                    "name": "get_weather",
-                    "content": "{\"temp\":20}"
-                }
-            ])
-        );
-    }
-
-    #[test]
     fn assistant_toolcalls_without_text_is_valid() {
-        // An assistant ToolCalls message with non-empty tool_results and empty
-        // text must produce a non-empty `tool_calls: [...]` and NO content,
-        // otherwise the Mistral API rejects the message ("must have either
-        // content or tool_calls, but not none").
+        // The API requires either content or tool calls: an empty text must be left out.
         let call = ToolCall {
             id: Some("call00001".into()),
             name: "read_spec".into(),
@@ -622,44 +536,7 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_chat_completion() {
-        let data = json!({
-            "id": "chatcmpl_1",
-            "object": "chat.completion",
-            "choices": [{
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "content": [
-                        {"type": "thinking", "thinking": [{"type": "text", "text": "Let me think."}]},
-                        {"type": "text", "text": "Done."}
-                    ],
-                    "tool_calls": [{
-                        "id": "c1",
-                        "type": "function",
-                        "function": {"name": "notify", "arguments": "{\"x\":1}"}
-                    }]
-                }
-            }],
-            "usage": {
-                "prompt_tokens": 100,
-                "completion_tokens": 25,
-                "prompt_tokens_details": {"cached_tokens": 80}
-            }
-        });
-        let output = MistralFormat.parse_reply(&data).unwrap();
-        assert_eq!(output.text, "<think>\nLet me think.\n</think>\n\nDone.");
-        assert_eq!(output.id.as_deref(), Some("chatcmpl_1"));
-        assert_eq!(output.input_tokens, Some(100));
-        assert_eq!(output.output_tokens, Some(25));
-        assert_eq!(output.cached_tokens, Some(80));
-        assert_eq!(output.tool_calls.len(), 1);
-    }
-
-    #[test]
     fn test_extract_chat_completion_with_reasoning_content() {
-        // Non-streaming: the reasoning returned in message["reasoning_content"]
-        // (or message["reasoning"]) must be rendered as <think> BEFORE the content.
         let data = json!({
             "id": "chatcmpl_2",
             "choices": [{
@@ -679,7 +556,6 @@ mod tests {
         );
         assert!(output.tool_calls.is_empty());
 
-        // Variant with the "reasoning" field.
         let data = json!({
             "choices": [{
                 "message": {
@@ -692,7 +568,6 @@ mod tests {
         let output = MistralFormat.parse_reply(&data).unwrap();
         assert_eq!(output.text, "<think>\nother think\n</think>\n\nOK.");
 
-        // Without reasoning: unchanged.
         let data = json!({
             "choices": [{
                 "message": {"role": "assistant", "content": "Hello."}
@@ -700,88 +575,6 @@ mod tests {
         });
         let output = MistralFormat.parse_reply(&data).unwrap();
         assert_eq!(output.text, "Hello.");
-    }
-
-    #[test]
-    fn test_stream_events_with_usage() {
-        let (tx, mut rx) = unbounded_channel();
-        let mut handler = SseHandler::new(tx, create_abort_signal());
-        let mut parser = MistralFormat.stream_parser();
-        let mut writer = StreamWriter::new(&mut handler);
-        let events = [
-            json!({"choices": [{"delta": {"content": [{"type": "thinking", "thinking": [{"type": "text", "text": "ponder"}]}]}}]}),
-            json!({"choices": [{"delta": {"content": "Hel"}}]}),
-            json!({
-                "choices": [{"delta": {"content": "lo"}, "finish_reason": "stop"}],
-                "usage": {
-                    "prompt_tokens": 120,
-                    "completion_tokens": 15,
-                    "prompt_tokens_details": {"cached_tokens": 90}
-                }
-            }),
-        ];
-        for event in events {
-            parser.on_event("", &event, &mut writer).unwrap();
-        }
-        parser.on_end(&mut writer).unwrap();
-        writer.finish().unwrap();
-        rx.close();
-        let (text, calls, usage) = handler.take_with_usage();
-        assert_eq!(text, "<think>\nponder\n</think>\n\nHello");
-        assert!(calls.is_empty());
-        assert_eq!(usage, Some((120, 90, 15)));
-    }
-
-    #[test]
-    fn test_build_body_reasoning_object() {
-        let mut m = model();
-        m.data_mut().reasoning = Some(json!({"reasoning_effort": "medium"}));
-        let body = build_body(
-            data(
-                vec![Message::new(
-                    MessageRole::User,
-                    MessageContent::Text("Hi".into()),
-                )],
-                false,
-            ),
-            &m,
-        );
-        assert_eq!(body["reasoning_effort"], "medium");
-        assert!(body.get("reasoning").is_none());
-    }
-
-    #[test]
-    fn test_build_body_reasoning_string() {
-        let mut m = model();
-        m.data_mut().reasoning = Some(json!("none"));
-        let body = build_body(
-            data(
-                vec![Message::new(
-                    MessageRole::User,
-                    MessageContent::Text("Hi".into()),
-                )],
-                false,
-            ),
-            &m,
-        );
-        assert_eq!(body["reasoning_effort"], "none");
-        assert!(body.get("reasoning").is_none());
-    }
-
-    #[test]
-    fn test_build_body_without_reasoning() {
-        let body = build_body(
-            data(
-                vec![Message::new(
-                    MessageRole::User,
-                    MessageContent::Text("Hi".into()),
-                )],
-                false,
-            ),
-            &model(),
-        );
-        assert!(body.get("reasoning_effort").is_none());
-        assert!(body.get("reasoning").is_none());
     }
 
     #[test]

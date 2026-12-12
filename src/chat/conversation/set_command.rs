@@ -5,8 +5,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 impl Conversation {
     pub fn update(config: &AppContext, data: &str) -> Result<()> {
-        // `value` = the whole rest of the line (supports JSON with spaces,
-        // e.g. `:set reasoning {"reasoning_effort": "high"}`).
+        // The value may be JSON with spaces.
         let (key, value) = match data.split_once(' ') {
             Some((key, value)) => (key, value.trim()),
             None => bail!("Usage: /set <key> <value>. If value is null, unset key."),
@@ -14,7 +13,6 @@ impl Conversation {
         if value.is_empty() {
             bail!("Usage: /set <key> <value>. If value is null, unset key.");
         }
-        // First token, for the keys that accept only a single token.
         let token = value.split_whitespace().next().unwrap_or(value);
         match key {
             "temperature" => {

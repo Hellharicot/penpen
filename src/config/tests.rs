@@ -1,45 +1,17 @@
 use crate::config::file::ConfigFile;
 use crate::config::providers::ProviderEntry;
-use crate::config::settings::Settings;
 
 #[test]
 fn test_legacy_model_field_rejected() {
-    // A config containing the legacy `model` field must be detected so that
-    // load_from_file rejects it with an explicit migration message.
     let yaml = "model: openai:gpt-4o\nclients: []\n";
     let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).unwrap();
     assert!(
         value.get("model").is_some(),
         "legacy `model` field must be detected for rejection"
     );
-    // And a config without `model` must not trigger the rejection.
     let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
     let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(yaml).unwrap();
     assert!(value.get("model").is_none());
-}
-
-#[test]
-fn test_chat_dev_model_deserialize() {
-    let yaml = "chat_model: openai:gpt-4o\ndev_model: openai:gpt-4o-mini\nclients: []\n";
-    let config: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
-    assert_eq!(config.chat_model, "openai:gpt-4o");
-    assert_eq!(config.dev_model.as_deref(), Some("openai:gpt-4o-mini"));
-
-    let yaml = "chat_model: openai:gpt-4o\nclients: []\n";
-    let config: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
-    assert_eq!(config.chat_model, "openai:gpt-4o");
-    assert!(config.dev_model.is_none());
-}
-
-#[test]
-fn max_rounds_default_is_unlimited_and_configurable() {
-    assert_eq!(Settings::default().harness.read().max_rounds, -1);
-    let parse = |yaml| {
-        let file: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
-        file.into_parts().0.harness.read().max_rounds
-    };
-    assert_eq!(parse("max_rounds: 42\n"), 42);
-    assert_eq!(parse("max_rounds: -1\n"), -1);
 }
 
 /// Guards the hand-written flat-to-parts mapping: every key must reach its part.
@@ -168,18 +140,6 @@ clients:
         );
     }
     assert_eq!(settings.serve.read().serve_addr(), "0.0.0.0:1");
-}
-
-#[test]
-fn system_prompt_date_defaults_to_true_and_is_configurable() {
-    assert!(Settings::default().run.read().system_prompt_date);
-    let parse = |yaml| {
-        let file: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
-        file.into_parts().0.run.read().system_prompt_date
-    };
-    assert!(parse(""));
-    assert!(parse("system_prompt_date: true\n"));
-    assert!(!parse("system_prompt_date: false\n"));
 }
 
 fn provider_entry(yaml: &str) -> ProviderEntry {

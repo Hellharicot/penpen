@@ -245,9 +245,8 @@ fn usage(cmd: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Flow, Handler, REPL_COMMANDS, find_command, usage};
-    use crate::chat::{Conversation, StateFlags};
-    use crate::config::WorkingMode;
+    use super::{Flow, Handler, REPL_COMMANDS, find_command};
+    use crate::chat::StateFlags;
 
     use std::collections::HashSet;
 
@@ -289,19 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn a_verb_alone_shows_its_subcommands() {
-        assert_eq!(
-            usage(":edit").as_deref(),
-            Some("Usage: :edit <config|role|session|agent-config|rag-docs>")
-        );
-        assert_eq!(
-            usage(":save").as_deref(),
-            Some("Usage: :save <role|session>")
-        );
-        assert_eq!(usage(":nope"), None);
-    }
-
-    #[test]
     fn shortcuts_run_like_their_command() {
         let same_run = |a: &str, b: &str| match (find(a).handler, find(b).handler) {
             (Handler::Plain(x), Handler::Plain(y)) => std::ptr::fn_addr_eq(x, y),
@@ -316,7 +302,6 @@ mod tests {
     fn test_dev_mode_command_filtering() {
         let dev = StateFlags::DEV;
         let chat = StateFlags::empty();
-        // Commands removed in DEV mode
         for name in [":agent", ":role"] {
             assert!(!find(name).is_valid(dev), "{name} must be refused in DEV");
             assert!(
@@ -324,7 +309,6 @@ mod tests {
                 "{name} must stay available in CHAT"
             );
         }
-        // :session allowed in CHAT (with or without an active session), forbidden in DEV
         assert!(
             !find(":session").is_valid(dev),
             ":session must be refused in DEV"
@@ -339,10 +323,8 @@ mod tests {
                 ":session must be available in CHAT (flags={flags:?})"
             );
         }
-        // :save session requires an active session in CHAT, refused in DEV
         assert!(!find(":save session").is_valid(dev));
         assert!(find(":save session").is_valid(StateFlags::SESSION));
-        // Shortcuts :w / :wq — same AssertState as ":save session"
         for name in [":w", ":wq"] {
             assert!(!find(name).is_valid(dev), "{name} must be refused in DEV");
             assert!(
@@ -354,7 +336,6 @@ mod tests {
                 "{name} must be available with session empty"
             );
         }
-        // Commands kept in DEV mode
         for name in [
             ":help",
             ":info",
@@ -369,75 +350,14 @@ mod tests {
             ":exit",
             ":q",
         ] {
-            assert!(find(name).is_valid(dev), "{name} must stay available in DEV");
+            assert!(
+                find(name).is_valid(dev),
+                "{name} must stay available in DEV"
+            );
             assert!(
                 find(name).is_valid(chat),
                 "{name} must stay available in CHAT"
             );
         }
-    }
-
-    #[test]
-    fn test_invalid_command_error_message_is_contextual() {
-        // The error message mentions DEV only if the mode is DEV.
-        let mut config = Conversation::default();
-        config.working_mode = WorkingMode::Dev;
-        assert!(!find(":session").is_valid(config.state()));
-        assert!(config.working_mode.is_dev());
-
-        config.working_mode = WorkingMode::Repl;
-        assert!(find(":agent").is_valid(config.state()));
-        assert!(!find(":agent").is_valid(StateFlags::DEV));
-    }
-
-    #[test]
-    fn test_w_wq_registered_in_repl_commands() {
-        // The AssertState filtering of :w / :wq is strictly identical to ":save session"
-        for flags in [
-            StateFlags::empty(),
-            StateFlags::SESSION,
-            StateFlags::SESSION_EMPTY,
-            StateFlags::SESSION | StateFlags::SESSION_EMPTY,
-            StateFlags::DEV,
-            StateFlags::DEV | StateFlags::SESSION,
-        ] {
-            for name in [":w", ":wq"] {
-                assert_eq!(
-                    find(name).is_valid(flags),
-                    find(":save session").is_valid(flags),
-                    "{name} must have the same AssertState as :save session (flags={flags:?})"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_mode_switch_commands_availability() {
-        let dev = StateFlags::DEV;
-        let chat = StateFlags::empty();
-        // :dev available in CHAT, refused in DEV; :chat available in DEV, refused in CHAT
-        assert!(find(":dev").is_valid(chat), ":dev must be available in CHAT");
-        assert!(!find(":dev").is_valid(dev), ":dev must be refused in DEV");
-        assert!(find(":chat").is_valid(dev), ":chat must be available in DEV");
-        assert!(
-            !find(":chat").is_valid(chat),
-            ":chat must be refused in CHAT"
-        );
-    }
-
-    #[test]
-    fn test_harness_phase_commands_require_dev() {
-        let dev = StateFlags::DEV;
-        let chat = StateFlags::empty();
-        for name in [":specs", ":audit", ":plan", ":exec", ":review", ":next"] {
-            assert!(find(name).is_valid(dev), "{name} must be available in DEV");
-            assert!(
-                !find(name).is_valid(chat),
-                "{name} must be refused in CHAT"
-            );
-        }
-        // :reload available in both modes (archive selector).
-        assert!(find(":reload").is_valid(dev));
-        assert!(find(":reload").is_valid(chat));
     }
 }

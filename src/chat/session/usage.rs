@@ -23,22 +23,6 @@ impl Session {
         self.dirty = true;
     }
 
-    /// Token usage accumulated by the sub-agents (input, cached, output).
-    #[allow(dead_code)]
-    pub fn subagent_usage_tokens(&self) -> (u64, u64, u64) {
-        (
-            self.subagent_input_tokens,
-            self.subagent_cached_tokens,
-            self.subagent_output_tokens,
-        )
-    }
-
-    /// USD cost accumulated by the sub-agents.
-    #[allow(dead_code)]
-    pub fn subagent_cost(&self) -> f64 {
-        self.subagent_cost_usd
-    }
-
     pub fn usage_tokens(&self) -> (u64, u64, u64) {
         (
             self.total_input_tokens + self.subagent_input_tokens,

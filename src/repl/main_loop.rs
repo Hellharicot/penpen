@@ -65,9 +65,7 @@ Type ":help" for additional help.
                     }
                 }
                 Ok(Signal::CtrlC(_)) => {
-                    // Global CTRL+C in DEV mode cancels the running LLM call /
-                    // tool / sub-agent through the shared AbortSignal and
-                    // returns to the REPL without quitting.
+                    // The signal is shared with the running call, tool or sub-agent.
                     if self.config.conversation.read().working_mode.is_dev() {
                         crate::harness::routing::trigger_global_abort(&self.abort_signal);
                         println!(

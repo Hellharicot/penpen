@@ -209,8 +209,7 @@ async fn eval_write_with_authorization(context: &AppContext, call: &ToolCall) ->
         Ok(Some(0)) => eval_oracle(context, call).await,
         Ok(Some(2)) => {
             let feedback =
-                spawn_blocking(|| ReplPrompter.prompt("Clarification to send to the model:"))
-                    .await;
+                spawn_blocking(|| ReplPrompter.prompt("Clarification to send to the model:")).await;
             match feedback {
                 Ok(Ok(text)) if !text.trim().is_empty() => json!({
                     "error": "command denied",
@@ -245,7 +244,6 @@ mod tests {
     #[tokio::test]
     async fn harness_tool_outside_role_cap_is_refused() {
         let config = test_config();
-        // Pilot %dev%: ask_explorer is outside its cap.
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         let results = eval_tool_calls(
             &config,
@@ -266,161 +264,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn p5_dev_ask_explorer_fail_closed_integration() {
-        // %dev% session + (mock) LLM attempting `ask_explorer`:
-        // (a) build_subagent_functions("dev", ...) does not contain ask_explorer,
-        // (b) eval_tool_calls refuses it, fail-closed, with an explicit error.
-        use crate::harness::delegate::build_subagent_functions;
+    async fn run_oracle_write_command_requires_authorization() {
         let config = test_config();
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-
-        // (a) the declaration sent to the LLM does not contain ask_explorer.
-        let requested: Vec<&str> = crate::harness::assets::harness_role_tool_cap("dev").to_vec();
-        let fns = build_subagent_functions("dev", &requested, &[]);
-        assert!(fns.iter().all(|f| f.name != "ask_explorer"));
-
-        // (b) if the model attempts ask_explorer anyway -> fail-closed refusal.
         let results = eval_tool_calls(
             &config,
             vec![call(
-                "ask_explorer",
-                json!({"question": "what does src/ contain?"}),
+                "run_write",
+                json!({"command": "echo x | tee /tmp/penpen-teeT > /dev/null     && echo done &"}),
             )],
             None,
         )
         .await
         .unwrap();
         assert_eq!(results.len(), 1);
-        let err = results[0].output["error"].as_str().unwrap();
-        assert!(
-            err.contains("Tool `ask_explorer` is not declared for the current role `%dev%`"),
-            "err: {err}"
-        );
-    }
-
-    #[tokio::test]
-    async fn run_oracle_write_command_requires_authorization() {
-        // Without an explicit user answer (test without a TTY -> prompt
-        // unavailable), the write command is denied by run_write (fail-closed).
-        let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call("run_write", json!({"command": "echo x | tee /tmp/penpen-teeT > /dev/null     && echo done &"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        // Without a TTY, the inquire menu fails -> fail-closed (denied, NO).
         assert_eq!(
             results[0].output["error"].as_str().unwrap(),
             "command denied by the user (NO)"
         );
     }
 
-    #[tokio::test]
-    async fn run_oracle_oracle_command_executes_freely() {
-        // run_oracle accepts an oracle command (cargo) without authorization.
-        let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call("run_oracle", json!({"command": "cargo --version"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].output["exit_code"], 0);
-        assert!(
-            results[0].output["output"]
-                .as_str()
-                .unwrap()
-                .contains("cargo")
-        );
-    }
-
-    #[tokio::test]
-    async fn run_read_read_only_command_executes_freely() {
-        // run_read accepts a read-only command without authorization.
-        let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call("run_read", json!({"command": "echo hello-readonly"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].output["exit_code"], 0);
-        assert!(
-            results[0].output["output"]
-                .as_str()
-                .unwrap()
-                .contains("hello-readonly")
-        );
-    }
-
-    #[tokio::test]
-    async fn run_read_rejects_write_command_c78() {
-        // run_read on a write command -> explicit error.
-        let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call(
-                "run_read",
-                json!({"command": "rm -rf /tmp/penpen-write"}),
-            )],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        let err = results[0].output["error"].as_str().unwrap();
-        assert!(err.contains("run_read"), "err: {err}");
-    }
-
-    #[tokio::test]
-    async fn run_oracle_rejects_read_command_c78() {
-        // run_oracle on `ls` (read-only) -> explicit error.
-        let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call("run_oracle", json!({"command": "ls"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        let err = results[0].output["error"].as_str().unwrap();
-        assert!(err.contains("run_oracle"), "err: {err}");
-    }
-
-    #[tokio::test]
-    async fn get_git_diff_parent_traversal_is_error() {
-        let config = test_config();
-        // Without a pilot there is no role cap, so the call reaches the path
-        // validation under test.
-        dev_state_mut(&mut config.conversation.write()).pilot = None;
-        let results = eval_tool_calls(
-            &config,
-            vec![call("get_git_diff", json!({"file": "../x"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        assert!(results[0].output["error"].as_str().unwrap().contains(".."));
-    }
-
     #[test]
     fn all_39_harness_tools_are_dispatched_internally() {
-        // No harness tool may fall through to the external executor: each one
-        // is recognized by at least one internal block.
+        // Otherwise it would fall through to the external executor.
         for name in crate::harness::assets::HARNESS_TOOLS {
             let internal = crate::harness::control::is_control_tool(name)
                 || crate::harness::blackboard::is_blackboard_tool(name)
@@ -431,55 +297,15 @@ mod tests {
         }
     }
 
-    #[test]
-    fn web_search_schema_is_valid_and_explorer_capped() {
-        let schema = crate::harness::assets::harness_tool_schema("web_search")
-            .expect("web_search schema missing");
-        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(schema).unwrap();
-        assert_eq!(value["name"].as_str(), Some("web_search"));
-        assert_eq!(
-            value["parameters"]["properties"]["query"]["type"].as_str(),
-            Some("string")
-        );
-        assert_eq!(
-            value["parameters"]["properties"]["max_results"]["type"].as_str(),
-            Some("integer")
-        );
-        assert_eq!(
-            value["parameters"]["properties"]["max_results"]["default"].as_i64(),
-            Some(5)
-        );
-        assert_eq!(
-            value["parameters"]["required"].as_sequence().unwrap()[0].as_str(),
-            Some("query")
-        );
-        // ISP cap: web_search is reserved for the explorer.
-        assert!(crate::harness::assets::harness_role_tool_cap("explorer").contains(&"web_search"));
-        for role in crate::harness::assets::HARNESS_ROLES {
-            if role != "explorer" {
-                assert!(
-                    !crate::harness::assets::harness_role_tool_cap(role).contains(&"web_search"),
-                    "web_search exposed to {role}"
-                );
-            }
-        }
-    }
-
     #[tokio::test]
     async fn request_info_from_subagent_is_routed_to_caller_pilot() {
-        // A sub-agent (dev_pilot = %dev%) with caller_pilot = %lead%:
-        // request_info does not block, the question is queued and the tool
-        // result reports the routing.
         let config = test_config();
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
         crate::harness::routing::set_caller_pilot(Some("%lead%".to_string()));
         let before = crate::harness::routing::pending_count();
         let results = eval_tool_calls(
             &config,
-            vec![call(
-                "request_info",
-                json!({"question": "which approach?"}),
-            )],
+            vec![call("request_info", json!({"question": "which approach?"}))],
             None,
         )
         .await

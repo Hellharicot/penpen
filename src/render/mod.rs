@@ -23,7 +23,6 @@ pub async fn render_stream(
     let rx = if show_thinking {
         rx
     } else {
-        // Hides the reasoning: removes the <think>...</think> tags from the stream.
         let (tx, rx2) = tokio::sync::mpsc::unbounded_channel();
         let mut rx = rx;
         tokio::spawn(async move {

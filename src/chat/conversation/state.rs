@@ -10,7 +10,6 @@ use anyhow::Result;
 
 use std::sync::Arc;
 
-/// The live chat: selected model, role, session, agent and RAG.
 #[derive(Debug)]
 pub struct Conversation {
     pub settings: Settings,
@@ -126,9 +125,7 @@ impl Conversation {
             return Ok(());
         }
         if self.working_mode.is_dev() && !mode.is_dev() {
-            // Change the mode BEFORE leaving the session: `exit_session` relies on
-            // `working_mode.is_repl()` to decide whether to offer to save, so in
-            // DEV→CHAT the mode must already be Repl.
+            // Before leaving the session: `exit_session` only offers to save in REPL mode.
             self.working_mode = mode;
             self.exit_session()?;
         }
@@ -140,8 +137,6 @@ impl Conversation {
             if !model_id.is_empty() && self.model.id() != model_id {
                 self.set_model(&model_id)?;
             } else {
-                // The model is already resolved: only invalidate the cache so that
-                // the next resolution reflects the new mode.
                 *self.base_model_cache.write().unwrap() = None;
             }
         }

@@ -89,22 +89,15 @@ impl AgentConfig {
     }
 }
 
-/// Applies the agent config's `reasoning` field to the resolved model, for **any**
-/// agent (harness or not). The agent config is the most specific layer: its
-/// `reasoning`, when present, takes priority over the one set on the model
-/// (global config, models.yaml).
+/// The agent's `reasoning` wins over the one set on the model.
 pub(super) fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfig) {
     if let Some(reasoning) = &agent_config.reasoning {
         model.data_mut().reasoning = Some(reasoning.clone());
     }
 }
 
-/// Default model of an agent without an explicit `model`: a harness agent
-/// `%role%` (reserved name) uses `dev_model` (falling back on `chat_model`);
-/// any other agent keeps the current model.
-///
-/// `reasoning` does not depend on this choice: `apply_agent_reasoning` (called in
-/// `Agent::init`) applies it to any resolved model, whatever the role.
+/// For an agent without a `model`: internal agents run the DEV model, the others keep
+/// the current one.
 pub(super) fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if internal_agent_role(name).is_some() {
         let dev_model_id = config.dev_model_id().to_string();

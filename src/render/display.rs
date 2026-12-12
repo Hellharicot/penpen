@@ -61,8 +61,6 @@ pub fn print_markdown(settings: &DisplaySettings, text: &str) -> Result<()> {
     } else {
         strip_think_tag(text)
     };
-    // Separate paragraph: if the cursor is not in column 0 (e.g. text
-    // streamed without a final newline), force a line break.
     print!("{}", crate::utils::ensure_newline_if_needed());
     if *IS_STDOUT_TERMINAL {
         let render_options = render_options(settings)?;

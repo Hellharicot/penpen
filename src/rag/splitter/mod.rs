@@ -171,10 +171,8 @@ impl RecursiveCharacterTextSplitter {
             }
         }
 
-        // Now that we have the separator, split the text
         let splits = split_on_separator(text, &separator, keep_separator);
 
-        // Now go merging things, recursively splitting longer texts.
         let mut good_splits = Vec::new();
         let _separator = if keep_separator { "" } else { &separator };
         for s in splits {
@@ -207,25 +205,19 @@ impl RecursiveCharacterTextSplitter {
         let mut total = 0;
         for d in splits {
             let _len = (self.length_function)(d);
-            if total + _len + current_doc.len() * separator.len() > self.chunk_size {
-                if total > self.chunk_size {
-                    // warn!("Warning: Created a chunk of size {}, which is longer than the specified {}", total, self.chunk_size);
+            if total + _len + current_doc.len() * separator.len() > self.chunk_size
+                && !current_doc.is_empty()
+            {
+                let doc = self.join_docs(&current_doc, separator);
+                if let Some(doc) = doc {
+                    docs.push(doc);
                 }
-                if !current_doc.is_empty() {
-                    let doc = self.join_docs(&current_doc, separator);
-                    if let Some(doc) = doc {
-                        docs.push(doc);
-                    }
-                    // Keep on popping if:
-                    // - we have a larger chunk than in the chunk overlap
-                    // - or if we still have any chunks and the length is long
-                    while total > self.chunk_overlap
-                        || (total + _len + current_doc.len() * separator.len() > self.chunk_size
-                            && total > 0)
-                    {
-                        total -= (self.length_function)(&current_doc[0]);
-                        current_doc.remove(0);
-                    }
+                while total > self.chunk_overlap
+                    || (total + _len + current_doc.len() * separator.len() > self.chunk_size
+                        && total > 0)
+                {
+                    total -= (self.length_function)(&current_doc[0]);
+                    current_doc.remove(0);
                 }
             }
             current_doc.push(d.to_string());
@@ -259,14 +251,12 @@ impl Default for SplitterChunkHeaderOptions {
 }
 
 impl SplitterChunkHeaderOptions {
-    // Set the value of chunk_header
     #[allow(unused)]
     pub fn with_chunk_header(mut self, header: &str) -> Self {
         self.chunk_header = header.to_string();
         self
     }
 
-    // Set the value of chunk_overlap_header
     #[allow(unused)]
     pub fn with_chunk_overlap_header(mut self, overlap_header: &str) -> Self {
         self.chunk_overlap_header = Some(overlap_header.to_string());
