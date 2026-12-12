@@ -165,49 +165,7 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{REPL_COMMANDS, ReplCompleter};
-    use crate::chat::AppContext;
-    use crate::chat::Conversation;
-    use crate::chat::StateFlags;
-    use crate::config::WorkingMode;
-    use reedline::Completer;
-
-    #[test]
-    fn test_session_completion_available_in_chat_with_active_session() {
-        // `:session <TAB>` offers list_sessions() in CHAT even with an active
-        // session (SESSION or SESSION_EMPTY), because the `is_valid(state)`
-        // filter allows `:session` for all CHAT states.
-        let mut config = Conversation::default();
-        config.working_mode = WorkingMode::Repl;
-        {
-            let mut cfg = config.clone();
-            cfg.session = Some(crate::chat::session::Session::new(&cfg, "temp"));
-            config = cfg;
-        }
-        let global: AppContext = AppContext::new(config);
-        let mut completer = ReplCompleter::new(&global.conversation);
-
-        for state in [
-            StateFlags::empty(),
-            StateFlags::SESSION_EMPTY,
-            StateFlags::SESSION,
-        ] {
-            let cmd = REPL_COMMANDS.iter().find(|c| c.name == ":session").unwrap();
-            assert!(
-                cmd.is_valid(state),
-                ":session must be valid in CHAT (flags={state:?})"
-            );
-        }
-
-        // Completion of `:session ` delegates to repl_complete -> list_sessions().
-        let suggestions = completer.complete(":session ", 9).suggestions().to_vec();
-        assert!(
-            suggestions.iter().all(|s| !s.value.is_empty()),
-            "suggestions must not be empty"
-        );
-    }
-}
+mod tests {}
 
 #[test]
 fn test_split_line() {

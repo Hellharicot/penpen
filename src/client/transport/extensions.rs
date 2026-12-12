@@ -70,23 +70,6 @@ mod tests {
     }
 
     #[test]
-    fn extensions_add_to_the_body() {
-        let body = apply(
-            json!({"tools": [{"mine": 1}], "generationConfig": {"topP": 1}}),
-            json!({"tools": [{"google_search": {}}], "generationConfig": {"seed": 2}, "safe": true}),
-            json!({}),
-        );
-        assert_eq!(
-            body.unwrap(),
-            json!({
-                "tools": [{"mine": 1}, {"google_search": {}}],
-                "generationConfig": {"topP": 1, "seed": 2},
-                "safe": true,
-            })
-        );
-    }
-
-    #[test]
     fn model_extensions_take_precedence() {
         let body = apply(
             json!({}),

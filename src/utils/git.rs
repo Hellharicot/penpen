@@ -7,7 +7,6 @@ pub fn git(args: &[&str]) -> Result<(bool, String, String)> {
         .with_context(|| format!("Unable to run `git {}`", args.join(" ")))
 }
 
-/// Current branch, or an empty string on error.
 pub fn current_branch() -> Result<String> {
     let (ok, stdout, _) = git(&["branch", "--show-current"])?;
     Ok(if ok {

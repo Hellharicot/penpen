@@ -3,8 +3,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use std::io::{Write, stdout};
 
-/// Reads a single character from stdin without requiring Enter
-/// Returns the character if it's one of the valid options, or the default if Enter is pressed
+/// Reads a key without waiting for Enter, which stands for `default`.
 pub fn read_single_key(valid_chars: &[char], default: char, prompt: &str) -> Result<char> {
     print!("{prompt}");
     stdout().flush()?;
@@ -24,21 +23,17 @@ pub fn read_single_key(valid_chars: &[char], default: char, prompt: &str) -> Res
                     if valid_chars.contains(&c) {
                         break Ok(c);
                     }
-                    // Invalid character, continue loop
                 }
                 KeyCode::Enter => {
                     break Ok(default);
                 }
-                _ => {
-                    // Other keys are ignored, continue loop
-                }
+                _ => {}
             }
         }
     };
 
     disable_raw_mode()?;
 
-    // Print the chosen character and newline for clean output
     if let Ok(chosen) = &result {
         println!("{chosen}");
     }

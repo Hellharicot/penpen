@@ -15,13 +15,9 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
         harness::enter_dev_mode(config).await?;
-        // The pilot starts on its own: no manual prompt, the phase kickoff is
-        // injected directly.
         if !config.conversation.read().working_mode.is_dev() {
             return Ok(Flow::Continue);
         }
-        // Resume: the actual current phase (active pilot taken into account) is
-        // derived from state.yaml to choose the pilot and the kickoff.
         let dir = harness::project_harness_dir()?;
         let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
@@ -60,8 +56,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .conversation
         .write()
         .set_working_mode(WorkingMode::Repl)?;
-    // Apply the `repl_prelude` (e.g. `temp:default`) after returning to CHAT:
-    // `set_working_mode` has left the DEV session, so the state is empty.
+    // `set_working_mode` has left the DEV session, so the prelude starts afresh.
     config.conversation.write().apply_prelude()?;
     println!(
         "✓ Switched back to CHAT mode. DEV harness usage: {:.1}k/{:.1}k tok ~${:.3}",
@@ -87,26 +82,20 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             _ => {}
         }
         harness::apply_phase_command(phase)?;
-        // Full RAM purge on each phase transition: the pilot history is
-        // destroyed, and work resumes from the Blackboard.
+        // Each phase starts from the blackboard alone.
         harness::routing::purge_ram(config)?;
-        // The kickoff is injected as the pilot's first message.
         let start = harness::phases::start_phase_pilot(phase)?;
-        // The prompt reflects the pilot of the current phase.
         harness::set_dev_pilot(config, start.pilot);
-        // `:exec` starts the Phase 4 loop directly.
         if phase == "exec" {
             harness::repl::run_phase4_loop(config, abort_signal).await?;
         } else {
             let (pilot, kickoff) = (start.pilot, start.kickoff);
             harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
         }
-        // Moving forward is done manually with `:next`.
         Ok(Flow::Continue)
     })
 }
 
-/// `y/N` confirmation if Phase 4 has already produced commits.
 fn check_specs() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if harness::penpen_has_phase4_commits(&dir)? {
@@ -119,7 +108,6 @@ fn check_specs() -> Result<()> {
     Ok(())
 }
 
-/// Without `audit.md`, offers to skip the audit.
 fn check_plan() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if dir.join("audit.md").exists() {
@@ -128,13 +116,12 @@ fn check_plan() -> Result<()> {
     if crate::utils::confirm("No `audit.md` — skip the audit?", false) != Some(true) {
         bail!("`:plan` cancelled — run `:audit` first.");
     }
-    // The audit verdict is indicative, the real lock is `gate: APPROVED`.
+    // The verdict is only indicative: the gate is the lock.
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
     println!("✓ Audit skipped — `audit.md` gate APPROVED (indicative verdict kept).");
     Ok(())
 }
 
-/// Phase 4 requires `specs.yaml` and an APPROVED `backlog.yaml`.
 fn check_exec() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("specs.yaml").exists() {
@@ -155,7 +142,6 @@ fn check_exec() -> Result<()> {
     Ok(())
 }
 
-/// Phase 5 requires an APPROVED backlog whose tasks are all `done`.
 fn check_review() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("backlog.yaml").exists() {

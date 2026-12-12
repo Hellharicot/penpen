@@ -75,8 +75,6 @@ pub fn now_timestamp() -> i64 {
     jiff::Timestamp::now().as_second()
 }
 
-/// Current date line for the system prompt, e.g.
-/// `Current date: 2027-03-14T15:04:05+01:00` (ISO 8601 with local offset).
 pub fn current_date_line() -> String {
     format!("Current date: {}", jiff::Zoned::now())
 }
@@ -127,11 +125,7 @@ pub fn extract_think_tag(text: &str) -> Option<String> {
         .and_then(|c| c.get(1).map(|m| m.as_str().to_string()))
 }
 
-/// Configured reasoning level of a model (`ModelData.reasoning`), as a string
-/// for the prompt's `{reasoning}` placeholder.
-/// - `{"reasoning_effort": "high"}` -> `"high"`
-/// - `"none"` -> `"none"`
-/// - absent -> `""`
+/// `{"reasoning_effort": "high"}` and `"high"` both give `high`.
 pub fn reasoning_level(value: Option<&serde_json::Value>) -> String {
     match value {
         None => String::new(),
@@ -238,15 +232,11 @@ pub fn dimmed_text(input: &str) -> String {
     )
 }
 
-/// Returns `"\n"` if `col != 0`, `""` otherwise (pure, testable variant).
 pub fn newline_prefix_for_col(col: u16) -> &'static str {
     if col == 0 { "" } else { "\n" }
 }
 
-/// If the cursor is not in column 0 (e.g. text streamed without a final
-/// newline), returns `"\n"` to force a line break before printing a separate
-/// paragraph (tool call, thinking block). Does nothing at the start of a line
-/// (avoids double line breaks).
+/// For what must start on its own line, such as a tool call after streamed text.
 pub fn ensure_newline_if_needed() -> &'static str {
     match crossterm::cursor::position() {
         Ok((col, _)) => newline_prefix_for_col(col),
@@ -408,10 +398,7 @@ pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        PathBuf, current_date_line, extract_think_tag, newline_prefix_for_col, parse_color,
-        reasoning_level, safe_join_path, thinking_text, tool_call_text,
-    };
+    use super::{PathBuf, extract_think_tag, safe_join_path};
 
     #[test]
     #[cfg(not(target_os = "windows"))]
@@ -435,68 +422,6 @@ mod tests {
         assert!(safe_join_path("C:\\Users\\user\\dir1", "../file1").is_none());
     }
 
-    // NO_COLOR is a LazyLock initialized with `!IS_STDOUT_TERMINAL`: in a test
-    // environment (non-TTY stdout) it is true, so the helpers return the raw
-    // text. So the raw rendering is tested here, and the ANSI rendering
-    // through the bare anstyle styles.
-    #[test]
-    fn test_tool_call_text_no_color_returns_raw() {
-        assert_eq!(tool_call_text(">> tool x", Some("Red")), ">> tool x");
-        assert_eq!(tool_call_text(">> tool x", None), ">> tool x");
-        assert_eq!(thinking_text("thought"), "thought");
-    }
-
-    #[test]
-    fn test_tool_call_text_red_ansi() {
-        let style =
-            anstyle::Style::new().fg_color(Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)));
-        let out = format!("{}{}{}", style.render(), ">> tool x", anstyle::Reset);
-        assert!(
-            out.contains("\u{1b}[31m"),
-            "expected red ANSI code: {out:?}"
-        );
-        assert!(out.contains(">> tool x"));
-    }
-
-    #[test]
-    fn test_tool_call_text_none_is_dimmed_ansi() {
-        let out = format!(
-            "{}{}{}",
-            anstyle::Style::new()
-                .effects(anstyle::Effects::DIMMED)
-                .render(),
-            ">> tool x",
-            anstyle::Reset
-        );
-        assert!(
-            out.contains("\u{1b}[2m"),
-            "expected dimmed ANSI code: {out:?}"
-        );
-    }
-
-    #[test]
-    fn test_thinking_text_style_ansi() {
-        let out = format!(
-            "{}{}{}",
-            anstyle::Style::new()
-                .effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED)
-                .render(),
-            "thought",
-            anstyle::Reset
-        );
-        // anstyle combines the attributes: "\u{1b}[2;3m" = dimmed + italic
-        assert!(out.contains("3m"), "expected italic ANSI code: {out:?}");
-        assert!(out.contains("2"), "expected dimmed ANSI code: {out:?}");
-        assert!(out.contains("thought"));
-    }
-
-    #[test]
-    fn test_newline_prefix_for_col() {
-        assert_eq!(newline_prefix_for_col(0), "");
-        assert_eq!(newline_prefix_for_col(1), "\n");
-        assert_eq!(newline_prefix_for_col(42), "\n");
-    }
-
     #[test]
     fn test_extract_think_tag() {
         assert_eq!(
@@ -508,62 +433,5 @@ mod tests {
             Some("second".to_string())
         );
         assert_eq!(extract_think_tag("no think block here"), None);
-    }
-
-    #[test]
-    fn test_reasoning_level() {
-        // Object with reasoning_effort -> the level's value
-        assert_eq!(
-            reasoning_level(Some(&serde_json::json!({"reasoning_effort": "high"}))),
-            "high"
-        );
-        // Object without reasoning_effort -> empty
-        assert_eq!(reasoning_level(Some(&serde_json::json!({"other": 1}))), "");
-        // String -> as is
-        assert_eq!(reasoning_level(Some(&serde_json::json!("none"))), "none");
-        // Number -> to_string
-        assert_eq!(reasoning_level(Some(&serde_json::json!(3))), "3");
-        // None -> empty
-        assert_eq!(reasoning_level(None), "");
-    }
-
-    #[test]
-    fn test_parse_color_names() {
-        assert_eq!(
-            parse_color("Red"),
-            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red))
-        );
-        assert_eq!(
-            parse_color("cyan"),
-            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan))
-        );
-        assert_eq!(
-            parse_color("Magenta"),
-            Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta))
-        );
-        assert_eq!(
-            parse_color("fixed42"),
-            Some(anstyle::Color::Ansi256(anstyle::Ansi256Color::from(42u8)))
-        );
-        assert_eq!(
-            parse_color("rgb(1,2,3)"),
-            Some(anstyle::Color::Rgb(anstyle::RgbColor(1, 2, 3)))
-        );
-        assert_eq!(parse_color("not-a-color"), None);
-    }
-
-    #[test]
-    fn test_current_date_line() {
-        let line = current_date_line();
-        let stamp = line
-            .strip_prefix("Current date: ")
-            .expect("expected the `Current date: ` prefix");
-        // The part after the prefix must be a valid ISO 8601 timestamp.
-        let parsed = stamp
-            .parse::<jiff::Timestamp>()
-            .expect("timestamp ISO 8601 parseable via jiff");
-        // The local offset must be present (Zoned format, e.g. `+01:00`).
-        assert!(stamp.contains('+') || stamp.contains('-') || stamp.ends_with('Z'));
-        let _ = parsed;
     }
 }

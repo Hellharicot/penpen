@@ -42,7 +42,9 @@ impl Functions {
             entries.sort();
             for toolkit_dir in entries {
                 let mut files: Vec<PathBuf> = fs::read_dir(&toolkit_dir)
-                    .with_context(|| format!("Failed to read toolkit dir {}", toolkit_dir.display()))?
+                    .with_context(|| {
+                        format!("Failed to read toolkit dir {}", toolkit_dir.display())
+                    })?
                     .filter_map(|e| e.ok().map(|e| e.path()))
                     .filter(|p| p.extension().is_some_and(|ext| ext == "yaml"))
                     .collect();
@@ -83,7 +85,6 @@ impl Functions {
         self.declarations.is_empty()
     }
 
-    /// Registers a declaration (tests only).
     #[cfg(test)]
     pub fn add_for_test(&mut self, decl: FunctionDeclaration) {
         self.declarations.push(decl);

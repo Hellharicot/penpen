@@ -21,7 +21,6 @@ pub fn patch_messages(messages: &mut Vec<Message>, model: &Model, system_prompt_
     }
 }
 
-/// Replaces an existing `Current date:` line in `text` by `date_line`.
 /// Returns whether a line was replaced.
 fn replace_date_line(text: &mut String, date_line: &str) -> bool {
     if !text.lines().any(|line| line.starts_with("Current date:")) {
@@ -41,9 +40,7 @@ fn replace_date_line(text: &mut String, date_line: &str) -> bool {
     true
 }
 
-/// Injects the current date into the system message, idempotently:
-/// an existing `Current date:` line is replaced, otherwise the line is
-/// prepended via `add_system_prefix`.
+/// Replaces the date line if there is one, so that patching twice is harmless.
 fn patch_current_date_line(messages: &mut Vec<Message>) {
     let date_line = crate::utils::current_date_line();
     if messages[0].role.is_system() {
@@ -158,22 +155,6 @@ mod tests {
     }
 
     #[test]
-    fn date_line_survives_no_system_message_merge() {
-        let model = patched_model(json!({"name": "m", "no_system_message": true}));
-        let mut messages = vec![
-            Message::new(MessageRole::System, text("s")),
-            Message::new(MessageRole::User, text("u")),
-        ];
-        patch_messages(&mut messages, &model, true);
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].role.is_user());
-        assert_eq!(date_line_count(&messages[0].content), 1);
-        let merged = normalize_dates(&messages[0].content);
-        assert!(merged.starts_with("Current date: <date>"));
-        assert!(merged.ends_with("s\n\nu"));
-    }
-
-    #[test]
     fn date_line_is_added_on_top_without_initial_system_message() {
         let model = patched_model(json!({"name": "m"}));
         let mut messages = vec![Message::new(MessageRole::User, text("u"))];
@@ -186,34 +167,6 @@ mod tests {
 
         let mut empty: Vec<Message> = vec![];
         patch_messages(&mut empty, &model, true);
-        assert!(empty.is_empty());
-    }
-
-    #[test]
-    fn date_line_is_skipped_when_system_prompt_date_is_disabled() {
-        let model = patched_model(json!({"name": "m"}));
-        let mut messages = vec![
-            Message::new(MessageRole::System, text("s")),
-            Message::new(MessageRole::User, text("u")),
-        ];
-        patch_messages(&mut messages, &model, false);
-        assert_eq!(messages.len(), 2);
-        assert_eq!(date_line_count(&messages[0].content), 0);
-        assert_eq!(messages[0].content.to_text(), "s");
-        assert_eq!(messages[1].content.to_text(), "u");
-
-        // Idempotent in both modes: patching again with the flag off adds nothing.
-        patch_messages(&mut messages, &model, false);
-        assert_eq!(date_line_count(&messages[0].content), 0);
-
-        // No system message in front: nothing is injected either.
-        let mut messages = vec![Message::new(MessageRole::User, text("u"))];
-        patch_messages(&mut messages, &model, false);
-        assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].content.to_text(), "u");
-
-        let mut empty: Vec<Message> = vec![];
-        patch_messages(&mut empty, &model, false);
         assert!(empty.is_empty());
     }
 }

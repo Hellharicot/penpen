@@ -8,7 +8,6 @@ use parking_lot::RwLock;
 
 use std::sync::Arc;
 
-/// Settings plus the live conversation, for orchestration code.
 #[derive(Debug, Clone)]
 pub struct AppContext {
     pub settings: Settings,

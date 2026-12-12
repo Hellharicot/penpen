@@ -34,9 +34,6 @@ impl Conversation {
             if let Some(dev) = &self.dev {
                 output.extend(dev.prompt_variables());
             }
-            // In DEV without a session, the RIGHT_PROMPT consume_* variables
-            // are filled from the DEV mode usage (same variables as the
-            // session).
             if self.session.is_none() {
                 let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
                 output.insert(
@@ -51,10 +48,7 @@ impl Conversation {
             output.insert("mode.chat", "true".to_string());
         }
         let role = self.extract_role();
-        // In DEV, `{model}` must reflect the model the harness actually uses:
-        // the active pilot's overridden model (`agents/%role%/config.yaml`),
-        // otherwise dev_model — never the model of a CHAT session that may be
-        // active.
+        // The model the harness runs, never that of a CHAT session left active.
         let prompt_model = if self.working_mode.is_dev() {
             match self.dev.as_ref().and_then(|v| v.model_id()) {
                 Some(model_id) => Model::retrieve_model(
@@ -69,8 +63,6 @@ impl Conversation {
             role.model().clone()
         };
         output.insert("model", prompt_model.id());
-        // {reasoning} = configured reasoning level of the displayed model
-        // (e.g. "high" via reasoning_effort in models.yaml), empty if none.
         output.insert(
             "reasoning",
             crate::utils::reasoning_level(prompt_model.reasoning()),
@@ -128,7 +120,6 @@ impl Conversation {
             output.insert("billed_input_tokens", billed_in.to_string());
             output.insert("billed_cached_tokens", billed_cached.to_string());
             output.insert("billed_output_tokens", billed_out.to_string());
-            // Last <think>...</think> block of the last assistant message.
             let thinking = session
                 .messages()
                 .iter()
@@ -143,14 +134,11 @@ impl Conversation {
                 .unwrap_or_default();
             output.insert("thinking", thinking);
         } else if let Some(last_message) = &self.last_message {
-            // Outside a session (CHAT without session, DEV): {thinking} is filled
-            // from the think of the last known output (last_message.output), which
-            // contains the <think>...</think> block rendered by the client.
+            // Without a session, the last reply is the only place to find it.
             let thinking =
                 crate::utils::extract_think_tag(&last_message.output).unwrap_or_default();
             output.insert("thinking", thinking);
         } else {
-            // Always insert the key, empty by default.
             output.insert("thinking", String::new());
         }
         if let Some(rag) = &self.rag {

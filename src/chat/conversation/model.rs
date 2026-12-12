@@ -123,10 +123,7 @@ impl Conversation {
         };
     }
 
-    /// Sets the `reasoning` field of the current model on the fly.
-    /// Reserved for Mistral models: `null` -> `None`, otherwise the value is
-    /// parsed as JSON if possible (e.g. `{"reasoning_effort": "high"}`), and
-    /// injected as is if not.
+    /// For Mistral models only. `value` is `null`, JSON, or an effort such as `high`.
     pub fn set_reasoning(&mut self, value: &str) -> Result<()> {
         let client = self.current_model().client_name().to_string();
         if client != "mistral" {
@@ -147,18 +144,12 @@ impl Conversation {
                 role_like.set_model(m);
             }
             None => {
-                // Update the model actually served when no role/session/agent
-                // overrides it: the `base_model_cache` cache and, if
-                // base_model_id() == self.model.id(), `self.model` itself
-                // (otherwise base_model() falls back on it).
                 *self.base_model_cache.write().unwrap() = None;
                 if self.base_model_id() == self.model.id() {
                     self.model.data_mut().reasoning = parsed;
                 } else {
-                    // base_model() resolves the base model again through
-                    // retrieve_model (fresh copy, without the reasoning): cache a
-                    // mutated copy so that the reasoning is visible everywhere
-                    // (extract_role, :info, {reasoning}, Mistral body).
+                    // `base_model()` returns a fresh copy without the reasoning, so the changed copy
+                    // is cached.
                     let mut base = self.base_model();
                     base.data_mut().reasoning = parsed;
                     *self.base_model_cache.write().unwrap() = Some(base);
@@ -174,11 +165,8 @@ impl Conversation {
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {
-                // Without role/session/agent, `base_model_id()` (chat_model in
-                // CHAT, dev_model in DEV) must stay in sync with `self.model`,
-                // otherwise `base_model()` serves a stale copy from
-                // `base_model_cache` and the mutations of `self.model`
-                // (set_reasoning, set_max_output_tokens) become invisible.
+                // `base_model_id()` must follow `self.model`, or `base_model()` serves a stale
+                // copy that later changes to `self.model` do not reach.
                 if self.working_mode.is_dev() {
                     self.dev_model = Some(model_id.to_string());
                 } else {

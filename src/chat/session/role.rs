@@ -64,9 +64,7 @@ impl RoleLike for Session {
     }
 
     fn set_model(&mut self, model: Model) {
-        // Always apply the given model: `:set reasoning` mutates a clone of the
-        // current model (same id), so a check on the id would skip the update
-        // and the reasoning would stay invisible.
+        // `:set reasoning` changes a clone of the model, whose id stays the same.
         if self.model().id() != model.id() || self.model().reasoning() != model.reasoning() {
             self.model_id = model.id();
             self.model = model;

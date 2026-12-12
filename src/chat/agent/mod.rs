@@ -117,9 +117,4 @@ impl Agent {
     pub fn stream(&self) -> Option<bool> {
         self.config.stream
     }
-
-    #[cfg(test)]
-    pub fn set_stream(&mut self, value: Option<bool>) {
-        self.config.stream = value;
-    }
 }

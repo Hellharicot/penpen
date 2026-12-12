@@ -156,11 +156,8 @@ mod tests {
     #[test]
     fn test_render_conditional_reasoning() {
         let prompt = "{?reasoning ({reasoning})}";
-        // non-empty reasoning -> shows "(content)"
         assert_render!(prompt, [("reasoning", "think hard"),], "(think hard)");
-        // empty reasoning -> shows nothing
         assert_render!(prompt, [("reasoning", ""),], "");
-        // reasoning missing from the context -> shows nothing
         assert_render!(prompt, [], "");
     }
 }

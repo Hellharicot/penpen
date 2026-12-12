@@ -54,8 +54,7 @@ impl ToolCall {
     pub fn dedup(calls: Vec<Self>) -> Vec<Self> {
         let mut new_calls = vec![];
         let mut seen_ids = HashSet::new();
-        // Calls without an id (Mistral streaming) are deduplicated by
-        // (name, arguments) key, to avoid duplicate `>> tool ...` lines.
+        // Mistral streams calls without an id.
         let mut seen_no_id = HashSet::new();
 
         for call in calls.into_iter().rev() {
@@ -110,7 +109,6 @@ mod tests {
 
     #[test]
     fn dedup_removes_duplicate_calls_without_id() {
-        // Calls without an id (Mistral streaming): exact duplicate (name+args) removed.
         let calls = vec![
             ToolCall::new("run_oracle".into(), json!({"command": "ls"}), None),
             ToolCall::new("run_oracle".into(), json!({"command": "ls"}), None),
@@ -120,7 +118,6 @@ mod tests {
         assert_eq!(out.len(), 2, "got: {out:?}");
         assert_eq!(out[0].arguments, json!({"command": "ls"}));
         assert_eq!(out[1].arguments, json!({"command": "pwd"}));
-        // Calls with an id are still deduplicated by id.
         let with_id = vec![
             call("run_oracle", json!({"command": "ls"})),
             call("run_oracle", json!({"command": "ls"})),

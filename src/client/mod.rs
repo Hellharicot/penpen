@@ -15,7 +15,6 @@ mod stream_handler;
 mod tool;
 mod transport;
 
-// What the rest of PenPen uses.
 pub use self::client_io::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, RerankData,
 };
@@ -31,6 +30,5 @@ pub use self::providers::{
 pub use self::stream_handler::{SseEvent, SseHandler};
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
 
-// Only for the modules inside `client`.
 use self::client_io::RerankOutput;
 use self::message::extract_system_message;
