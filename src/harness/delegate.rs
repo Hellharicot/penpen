@@ -12,7 +12,7 @@ use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
 use crate::harness::dev_state::{dev_state, dev_state_mut};
-use crate::harness::oracle::describe_listed_commands;
+use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
 use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, wait_abort_signal};
@@ -174,9 +174,12 @@ pub fn run_subagent_session_with_abort<'a>(
             role,
             session.messages_mut(),
             max_rounds,
-            abort_signal,
+            abort_signal.clone(),
         )
         .await;
+        if result.is_err() && abort_signal.is_some_and(|v| is_aborted(&v)) {
+            note_interruption(session.messages_mut());
+        }
         let result = match result {
             Ok((text, in_tok, cached_tok, out_tok, _new)) => {
                 if !text.is_empty() {
@@ -375,6 +378,15 @@ impl Drop for SubagentPilotGuard {
     }
 }
 
+/// Ends the turn of an agent, so that its session can go on with a new message: some
+/// APIs refuse one right after a tool result.
+pub fn note_interruption(messages: &mut Vec<Message>) {
+    messages.push(Message::new(
+        MessageRole::Assistant,
+        MessageContent::Text("(interrupted by the user)".to_string()),
+    ));
+}
+
 /// Returns the final text, the usage, and the messages to add to the session.
 pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
@@ -432,7 +444,6 @@ pub(crate) async fn run_subagent_session_inner(
         let output = tokio::select! {
             biased;
             _ = tokio::signal::ctrl_c() => {
-                println!("⏸ interrupted — back to the pilot");
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
@@ -466,9 +477,22 @@ pub(crate) async fn run_subagent_session_inner(
             completed = true;
             break;
         }
-        let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
-            .await
-            .context("Sub-agent tool call evaluation failed")?;
+        // Commands and sub-agents handle CTRL+C themselves: it must only stop them.
+        let handles_ctrl_c = output
+            .tool_calls
+            .iter()
+            .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name));
+        let results = tokio::select! {
+            _ = tokio::signal::ctrl_c(), if !handles_ctrl_c => {
+                if let Some(ref signal) = abort_signal {
+                    signal.set_ctrlc();
+                }
+                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+            }
+            ret = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone()) => {
+                ret.context("Sub-agent tool call evaluation failed")?
+            }
+        };
         // One assistant message holds the calls and their results: each client
         // splits it as its API expects. A separate `Tool` message would be sent
         // as a user message by the Mistral client and break the sequence.

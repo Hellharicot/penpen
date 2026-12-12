@@ -8,7 +8,7 @@ use crate::harness::close::{
     CloseAction, CloseOutcome, apply_close_action, blackboard_root_is_empty, close_action_label,
     current_review_verdict, verdict_options,
 };
-use crate::harness::delegate::{eval_delegate_tool, run_subagent_session_inner};
+use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::phases::{Escalation, commit_task_if_dirty, escalation_action};
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
@@ -18,7 +18,7 @@ use crate::harness::routing::{
     record_blocked, reset_blocked, route_free_message, set_execution_in_progress,
 };
 use crate::harness::state::{Phase, Verdict};
-use crate::utils::{AbortSignal, dimmed_text, select_menu};
+use crate::utils::{AbortSignal, dimmed_text, ensure_newline_if_needed, select_menu};
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
@@ -130,6 +130,7 @@ async fn run_pilot_message(
         _ => "",
     };
     let harness_dir = project_harness_dir().ok();
+    dev_state_mut(&mut config.conversation.write()).forget_session_of_other_pilots(pilot);
     let is_new_session = dev_state(&config.conversation.read())
         .pilot_session
         .is_none();
@@ -153,31 +154,26 @@ async fn run_pilot_message(
     let inject_message = !is_kickoff || is_new_session;
     let result = {
         let user_msg = Message::new(MessageRole::User, MessageContent::Text(message.to_string()));
-        let result = tokio::select! {
-            biased;
-            _ = tokio::signal::ctrl_c() => {
-                abort_signal.set_ctrlc();
-                println!("⏸ interrupted — back to the pilot");
-                Err(anyhow::anyhow!("interrupted (CTRL+C)"))
-            }
-            ret = async {
-                let mut session = dev_state_mut(&mut config.conversation.write()).pilot_session.take().unwrap_or_default();
-                if inject_message {
-                    session.push_message(user_msg);
-                }
-                let max_rounds = config.settings.harness.read().max_rounds;
-                let ret = run_subagent_session_inner(
-                    config,
-                    role,
-                    session.messages_mut(),
-                    max_rounds,
-                    Some(abort_signal.clone()),
-                )
-                .await;
-                dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
-                ret
-            } => ret,
-        };
+        let mut session = dev_state_mut(&mut config.conversation.write())
+            .pilot_session
+            .take()
+            .unwrap_or_default();
+        if inject_message {
+            session.push_message(user_msg);
+        }
+        let max_rounds = config.settings.harness.read().max_rounds;
+        let result = run_subagent_session_inner(
+            config,
+            role,
+            session.messages_mut(),
+            max_rounds,
+            Some(abort_signal.clone()),
+        )
+        .await;
+        if result.is_err() && abort_signal.aborted_ctrlc() {
+            note_interruption(session.messages_mut());
+        }
+        dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
         if let Ok((text, _, _, _, _)) = &result
             && !text.is_empty()
             && let Some(session) = dev_state_mut(&mut config.conversation.write())
@@ -214,6 +210,9 @@ async fn run_pilot_message(
             0,
             0.0,
         );
+        print!("{}", ensure_newline_if_needed());
+        println!("⏸ {pilot} interrupted — type a message to go on.");
+        return Ok(());
     } else {
         crate::harness::activity::log_event(
             &config.settings.harness,
@@ -281,13 +280,23 @@ async fn run_pilot_message(
 /// Runs the tasks one after the other. A blocked task is retried with the explorer's
 /// help, then the backlogger's, then handed to the user.
 pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
+    match run_tasks(config, abort_signal.clone()).await {
+        Err(_) if is_aborted(&abort_signal) => {
+            print!("{}", ensure_newline_if_needed());
+            println!("⏸ Phase 4 interrupted — `:exec` to go on.");
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     crate::harness::set_dev_pilot(config, "%lead%");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
     loop {
         if is_aborted(&abort_signal) {
-            println!("(Phase 4 loop interrupted — CTRL+C)");
-            break;
+            bail!("interrupted (CTRL+C)");
         }
         let Some(task) = crate::harness::backlog::next_pending_task(&dir)? else {
             println!("✓ All backlog tasks are checked.");
@@ -346,6 +355,8 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
                     })
                     .await;
                     println!("✗ BLOCKED #3: loop interrupted, manual resume required.");
+                    // `:exec` gives the task as many attempts again.
+                    reset_blocked(&task.id);
                     break;
                 }
             }
@@ -365,7 +376,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
     Ok(())
 }
 
-pub async fn close_pipeline_menu(config: &AppContext) -> Result<()> {
+pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     let dir = project_harness_dir()?;
     let verdict = current_review_verdict(&dir)?;
     let actions: Vec<CloseAction> = verdict_options(verdict);
@@ -389,6 +400,7 @@ pub async fn close_pipeline_menu(config: &AppContext) -> Result<()> {
                 }
                 CloseOutcome::BackToPhase1 => {
                     println!("✓ Back to Phase 1 (:specs), `review.md` kept.");
+                    return restart_from_specs(config, &dir, abort_signal).await;
                 }
                 CloseOutcome::AbandonedAndArchived { archive } => {
                     println!(
@@ -529,15 +541,40 @@ pub fn phase_completion_blocker_with_pilot(
     }
 }
 
+/// The locks already say Phase 1: hands over from the reviewer to the specifier.
+async fn restart_from_specs(
+    config: &AppContext,
+    dir: &Path,
+    abort_signal: AbortSignal,
+) -> Result<()> {
+    // The next review must not resume this one.
+    let _ = crate::harness::pilot_session::delete_pilot_session(dir, "review");
+    let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "review");
+    crate::harness::apply_phase_command("specs")?;
+    crate::harness::routing::purge_ram(config)?;
+    crate::harness::routing::set_next_prompted(false);
+    let start = crate::harness::phases::start_phase_pilot("specs")?;
+    crate::harness::set_dev_pilot(config, start.pilot);
+    start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
+}
+
+/// The verdict of an audit that only waits for the user: its gate is their decision.
+fn audit_to_approve(dir: &Path, dev_pilot: Option<&str>) -> Result<Option<Verdict>> {
+    use crate::harness::state::{Gate, audit_state, current_phase_with_pilot};
+    if current_phase_with_pilot(dir, dev_pilot)? != Phase::Phase2Audit {
+        return Ok(None);
+    }
+    let audit = audit_state(dir)?;
+    let is_open = audit.gate != Some(Gate::Approved);
+    Ok(audit.verdict.filter(|v| is_open && *v != Verdict::Pending))
+}
+
 /// Locks the current phase if needed, then moves to the next one.
 #[async_recursion::async_recursion]
 pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     use crate::harness::state::{current_phase_with_pilot, update_state_typed};
     let dir = project_harness_dir()?;
-    let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
-    for f in &tampered {
-        println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
-    }
+    crate::harness::check_blackboard(&dir)?;
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
     let phase = current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     if let Some(missing) = phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())? {
@@ -595,30 +632,7 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
         Phase::Phase3Plan => "exec",
         Phase::Phase4Exec => "review",
         Phase::Phase5Review | Phase::EndOfPipeline => {
-            // CHANGES_REQUESTED goes back to the specs, it never restarts the reviewer.
-            if phase == Phase::Phase5Review {
-                let verdict = crate::harness::close::current_review_verdict(&dir)?;
-                if verdict == Verdict::ChangesRequested {
-                    println!("→ verdict CHANGES_REQUESTED — back to Phase 1 (specifier):");
-                    let outcome =
-                        crate::harness::close::apply_close_action(&dir, CloseAction::BackToSpecs)?;
-                    if matches!(outcome, CloseOutcome::BackToPhase1) {
-                        println!(
-                            "✓ `specs.md` reset to DRAFT, audit PENDING, backlog DRAFT — `review.md` kept."
-                        );
-                    }
-                    crate::harness::apply_phase_command("specs")?;
-                    crate::harness::routing::purge_ram(config)?;
-                    crate::harness::routing::set_next_prompted(false);
-                    let start = crate::harness::phases::start_phase_pilot("specs")?;
-                    crate::harness::set_dev_pilot(config, start.pilot);
-                    start_pilot_session(config, abort_signal.clone(), start.pilot, start.kickoff)
-                        .await?;
-                    return Ok(());
-                }
-            }
-            println!("→ Phase 5 finished — close menu:");
-            close_pipeline_menu(config).await?;
+            close_pipeline_menu(config, abort_signal).await?;
             return Ok(());
         }
     };
@@ -645,12 +659,33 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     }
     let dir = project_harness_dir()?;
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
-    if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() {
-        return Ok(());
-    }
+    let audit = audit_to_approve(&dir, dev_pilot.as_deref())?;
+    let (question, default) = match audit {
+        Some(Verdict::Go) => (
+            "Audit verdict: GO. Approve it and move to Phase 3 (Plan)?",
+            true,
+        ),
+        Some(_) => (
+            "Audit verdict: BLOCKED. Move to Phase 3 (Plan) anyway?",
+            false,
+        ),
+        None if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() => {
+            return Ok(());
+        }
+        None => ("Move to the next phase?", true),
+    };
     set_next_prompted(true);
-    match crate::utils::confirm("Move to the next phase?", true) {
+    let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
+    if matches!(phase, Phase::Phase5Review | Phase::EndOfPipeline) {
+        // The closing menu already asks.
+        return next_phase(config, abort_signal).await;
+    }
+    match crate::utils::confirm(question, default) {
         Some(true) => {
+            if audit.is_some() {
+                let approved = [("gate", "APPROVED")];
+                crate::harness::state::update_state_typed(&dir, "audit.md", &approved)?;
+            }
             next_phase(config, abort_signal).await?;
         }
         _ => {
@@ -672,7 +707,10 @@ pub fn queue_message_while_running(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, phase_completion_blocker, phase_completion_blocker_with_pilot};
+    use super::{
+        Phase, Verdict, audit_to_approve, phase_completion_blocker,
+        phase_completion_blocker_with_pilot,
+    };
 
     fn tmp_bb(tag: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!(
@@ -727,6 +765,24 @@ mod tests {
         let a = crate::harness::state::audit_state(&dir).unwrap();
         assert_eq!(a.verdict, Some(crate::harness::state::Verdict::Pending));
         assert_eq!(a.gate, Some(crate::harness::state::Gate::Approved));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_audit_waits_for_the_user_once_it_has_a_verdict() {
+        let dir = tmp_bb("audit-prompt");
+        seed_state(&dir, "specs:\n  status: LOCKED\n");
+        let set = |updates: &[(&str, &str)]| {
+            crate::harness::state::update_state_typed(&dir, "audit.md", updates).unwrap();
+        };
+        let waiting = || audit_to_approve(&dir, Some("%auditor%")).unwrap();
+        assert_eq!(waiting(), None);
+        set(&[("verdict", "GO")]);
+        assert_eq!(waiting(), Some(Verdict::Go));
+        set(&[("verdict", "BLOCKED")]);
+        assert_eq!(waiting(), Some(Verdict::Blocked));
+        set(&[("gate", "APPROVED")]);
+        assert_eq!(waiting(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

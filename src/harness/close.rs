@@ -72,6 +72,8 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
                 &[("verdict", "PENDING"), ("gate", "PENDING")],
             )?;
             update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+            // An approved review would still mean the end of the pipeline.
+            update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
             Ok(CloseOutcome::BackToPhase1)
         }
         CloseAction::MergeAndClose => {
@@ -183,7 +185,7 @@ mod tests {
         CloseAction, CloseOutcome, PENPEN_BRANCH, Path, apply_close_action, archive_blackboard,
         merge_penpen_into_base, read_state_file, update_state_typed,
     };
-    use crate::harness::state::write_blackboard_file;
+    use crate::harness::state::{Phase, current_phase, write_blackboard_file};
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -237,24 +239,29 @@ mod tests {
     }
 
     #[test]
-    fn close_action_back_to_specs_resets_gates_and_keeps_review() {
-        let dir = temp_dir("back-to-specs");
-        init_bb(&dir, "main");
-        update_state_typed(&dir, "review.md", &[("verdict", "CHANGES_REQUESTED")]).unwrap();
-        let out = apply_close_action(&dir, CloseAction::BackToSpecs).unwrap();
-        assert_eq!(out, CloseOutcome::BackToPhase1);
-        let specs = read_state_file(&dir, "specs.yaml").unwrap();
-        let audit = read_state_file(&dir, "audit.md").unwrap();
-        let backlog = read_state_file(&dir, "backlog.yaml").unwrap();
-        let review = read_state_file(&dir, "review.md").unwrap();
-        assert!(specs.contains(&("status".to_string(), "DRAFT".to_string())));
-        assert!(
-            audit.contains(&("verdict".to_string(), "PENDING".to_string()))
-                && audit.contains(&("gate".to_string(), "PENDING".to_string()))
-        );
-        assert!(backlog.contains(&("status".to_string(), "DRAFT".to_string())));
-        assert!(review.contains(&("verdict".to_string(), "CHANGES_REQUESTED".to_string())));
-        let _ = fs::remove_dir_all(&dir);
+    fn going_back_to_the_specs_reopens_phase_1_and_keeps_the_review() {
+        for verdict in ["APPROVED", "CHANGES_REQUESTED"] {
+            let dir = temp_dir(&format!("back-to-specs-{verdict}"));
+            init_bb(&dir, "main");
+            update_state_typed(&dir, "review.md", &[("verdict", verdict)]).unwrap();
+            let out = apply_close_action(&dir, CloseAction::BackToSpecs).unwrap();
+            assert_eq!(out, CloseOutcome::BackToPhase1);
+            assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec, "{verdict}");
+            for (file, key, value) in [
+                ("specs.yaml", "status", "DRAFT"),
+                ("audit.md", "verdict", "PENDING"),
+                ("audit.md", "gate", "PENDING"),
+                ("backlog.yaml", "status", "DRAFT"),
+            ] {
+                let state = read_state_file(&dir, file).unwrap();
+                assert!(
+                    state.contains(&(key.into(), value.into())),
+                    "{file} {state:?}"
+                );
+            }
+            assert!(dir.join("review.md").exists());
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

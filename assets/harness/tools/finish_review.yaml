@@ -1,7 +1,7 @@
 name: finish_review
 description: >-
-  Gives the review verdict: APPROVED (end of pipeline with `:next`) or
-  CHANGES_REQUESTED (back to Phase 1 specification with `:next`).
+  Gives the review verdict. The user is then asked what to do: merge, go back to
+  Phase 1 with the review, or abandon.
 parameters:
   type: object
   properties:
@@ -10,6 +10,6 @@ parameters:
       enum:
         - APPROVED
         - CHANGES_REQUESTED
-      description: Final verdict APPROVED | CHANGES_REQUESTED; CHANGES_REQUESTED returns to the specifier phase.
+      description: Final verdict of the review.
   required:
     - verdict

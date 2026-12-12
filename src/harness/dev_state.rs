@@ -20,9 +20,22 @@ pub struct DevState {
     /// Persistent session of the current phase's pilot. `save_session` is forced to
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
+
+    /// The pilot that `pilot_session` belongs to.
+    pub pilot_session_owner: Option<String>,
     /// Persistent sub-agent sessions of the current phase, by role. Stored under
     /// `pilot_sessions/<phase>/<role>.yaml`, like `pilot_session` never in `sessions/`.
     pub subagent_sessions: HashMap<String, Session>,
+}
+
+impl DevState {
+    /// Another pilot would go on as the one whose system prompt the session holds.
+    pub fn forget_session_of_other_pilots(&mut self, pilot: &str) {
+        if self.pilot_session_owner.as_deref() != Some(pilot) {
+            self.pilot_session = None;
+            self.pilot_session_owner = Some(pilot.to_string());
+        }
+    }
 }
 
 impl DevMode for DevState {
@@ -76,4 +89,20 @@ pub fn dev_state_mut(conversation: &mut Conversation) -> &mut DevState {
     }
     let state = conversation.dev.as_mut().unwrap().as_any_mut();
     state.downcast_mut::<DevState>().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DevState, Session};
+
+    #[test]
+    fn a_pilot_never_takes_over_the_session_of_another() {
+        let mut state = DevState::default();
+        state.forget_session_of_other_pilots("%reviewer%");
+        state.pilot_session = Some(Session::default());
+        state.forget_session_of_other_pilots("%reviewer%");
+        assert!(state.pilot_session.is_some());
+        state.forget_session_of_other_pilots("%specifier%");
+        assert!(state.pilot_session.is_none());
+    }
 }

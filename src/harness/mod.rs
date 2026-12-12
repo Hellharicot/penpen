@@ -540,10 +540,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
                 crate::chat::TokenUsage::default();
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
-            let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
-            for f in &tampered {
-                println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
-            }
+            check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
@@ -568,10 +565,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             force_stream_in_dev(config);
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
-            let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
-            for f in &tampered {
-                println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
-            }
+            check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
@@ -686,12 +680,19 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
     Ok(rev_list_count_beyond(&cwd, &base) > 0)
 }
 
-pub fn apply_phase_command(phase: &str) -> Result<()> {
-    let dir = project_harness_dir()?;
-    let tampered = crate::harness::state::verify_blackboard_integrity(&dir)?;
+/// Resets the locks of the files changed outside the harness, and says so. Returns
+/// whether there was none.
+pub fn check_blackboard(dir: &Path) -> Result<bool> {
+    let tampered = crate::harness::state::verify_blackboard_integrity(dir)?;
     for f in &tampered {
         println!("⚠ Blackboard modified outside the harness: `{f}` — locks reset.");
     }
+    Ok(tampered.is_empty())
+}
+
+pub fn apply_phase_command(phase: &str) -> Result<()> {
+    let dir = project_harness_dir()?;
+    check_blackboard(&dir)?;
     let specs = dir.join("specs.yaml");
     if !specs.exists() {
         bail!(
