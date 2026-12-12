@@ -718,6 +718,7 @@ mod tests {
                         given: "g".into(),
                         when: "w".into(),
                         then: "t".into(),
+                        examples: Vec::new(),
                         covers: Vec::new(),
                     },
                     crate::harness::specs::SpecObjective {
@@ -726,6 +727,7 @@ mod tests {
                         given: "g".into(),
                         when: "w".into(),
                         then: "t".into(),
+                        examples: Vec::new(),
                         covers: Vec::new(),
                     },
                 ],
@@ -819,6 +821,7 @@ mod tests {
                 given: String::new(),
                 when: String::new(),
                 then: String::new(),
+                examples: Vec::new(),
                 covers: Vec::new(),
             })
             .collect();

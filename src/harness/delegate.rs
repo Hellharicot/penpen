@@ -378,7 +378,11 @@ impl SubagentPilotGuard {
 
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
-        dev_state_mut(&mut self.config.conversation.write()).pilot = self.saved_pilot.clone();
+        match &self.saved_pilot {
+            // With its model and temperature, which the sub-agent replaced.
+            Some(pilot) => crate::harness::set_dev_pilot(&self.config, pilot),
+            None => dev_state_mut(&mut self.config.conversation.write()).pilot = None,
+        }
     }
 }
 
@@ -462,7 +466,11 @@ pub(crate) async fn run_subagent_session_inner(
             total_out += out_tok;
             total_cached += output.cached_tokens.unwrap_or(0);
             let cached = output.cached_tokens.unwrap_or(0);
+            // Here, as each agent may have its own model.
             let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
+            dev_state_mut(&mut config.conversation.write())
+                .usage
+                .add(in_tok, cached, out_tok, cost);
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,
@@ -576,6 +584,7 @@ pub async fn eval_delegate_tool(
         0,
         0.0,
     );
+    let cost_before = dev_state(&config.conversation.read()).usage.cost_usd;
     let session_name = session_name(role, arguments);
     let session = run_subagent_session_with_abort(
         config,
@@ -619,22 +628,7 @@ pub async fn eval_delegate_tool(
         out_tok,
         0.0,
     );
-    let cost = {
-        let cfg = config.conversation.read();
-        let model = Model::retrieve_model(
-            &cfg.settings.providers.read(),
-            cfg.dev_model_id(),
-            ModelType::Chat,
-        )?;
-        model
-            .calculate_cost(in_tok, cached_tok, out_tok)
-            .unwrap_or(0.0)
-    };
-    // `record_subagent_usage` feeds the same counter in DEV mode: calling it too
-    // would count twice.
-    dev_state_mut(&mut config.conversation.write())
-        .usage
-        .add(in_tok, cached_tok, out_tok, cost);
+    let cost = dev_state(&config.conversation.read()).usage.cost_usd - cost_before;
     let phase = crate::harness::project_harness_dir()
         .ok()
         .and_then(|dir| {
