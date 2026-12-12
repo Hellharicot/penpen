@@ -132,24 +132,20 @@ impl CommitType {
             CommitType::Chore => "chore",
         }
     }
-}
 
-/// From keywords in the summary; `feat` by default.
-pub fn commit_type_for_summary(summary: &str) -> CommitType {
-    let s = summary.to_lowercase();
-    let has = |keywords: &[&str]| keywords.iter().any(|k| s.contains(k));
-    if has(&["test", "tests", "cargo test", "unit test"]) {
-        CommitType::Test
-    } else if has(&["fix", "bug", "hotfix", "repair"]) {
-        CommitType::Fix
-    } else if has(&["refactor", "clean", "rename"]) {
-        CommitType::Refactor
-    } else if has(&["doc", "readme", "documentation"]) {
-        CommitType::Docs
-    } else if has(&["chore", "ci", "deps", "dependenc", "config"]) {
-        CommitType::Chore
-    } else {
-        CommitType::Feat
+    pub fn parse(value: &str) -> Result<Self> {
+        let types = [
+            Self::Feat,
+            Self::Fix,
+            Self::Refactor,
+            Self::Test,
+            Self::Docs,
+            Self::Chore,
+        ];
+        match types.into_iter().find(|v| v.as_str() == value) {
+            Some(commit_type) => Ok(commit_type),
+            None => bail!("`type` must be {}", types.map(|v| v.as_str()).join(", ")),
+        }
     }
 }
 
@@ -161,10 +157,10 @@ pub fn sanitize_commit_subject(summary: &str) -> String {
         return "task completed".to_string();
     }
     const MAX: usize = 72;
-    if trimmed.len() <= MAX {
+    let Some((end, _)) = trimmed.char_indices().nth(MAX) else {
         return trimmed.to_string();
-    }
-    let cut = &trimmed[..MAX];
+    };
+    let cut = &trimmed[..end];
     match cut.rfind(' ') {
         Some(idx) if idx > 0 => cut[..idx].to_string(),
         _ => cut.to_string(),
@@ -180,12 +176,12 @@ pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &
     )
 }
 
-pub fn git_commit_task(task_id: &str, summary: &str) -> Result<bool> {
+pub fn git_commit_task(task_id: &str, commit_type: CommitType, summary: &str) -> Result<bool> {
     if !is_git_dirty()? {
         return Ok(false);
     }
     git(&["add", "-A"])?;
-    let msg = angular_commit_message(commit_type_for_summary(summary), task_id, summary);
+    let msg = angular_commit_message(commit_type, task_id, summary);
     let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
     if !ok {
         bail!("Automatic commit `{msg}` failed: {stderr}");
@@ -926,11 +922,11 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
 #[cfg(test)]
 mod tests {
     use super::{
-        AppContext, CWD_TEST_LOCK, CommitType, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
-        apply_orphan_session_choice_in, bail, commit_type_for_summary, create_dir_all,
-        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, project_harness_dir,
-        project_name, read_state_file, reload_archive, rev_list_count_beyond,
-        sanitize_commit_subject, timestamp, update_state_typed, verify_git_integrity, write,
+        AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
+        apply_orphan_session_choice_in, bail, create_dir_all, current_repo_fingerprint,
+        ensure_blackboard_file, init_blackboard, project_harness_dir, project_name,
+        read_state_file, reload_archive, rev_list_count_beyond, sanitize_commit_subject, timestamp,
+        update_state_typed, verify_git_integrity, write,
     };
     use crate::utils::run_command_with_output;
 
@@ -943,35 +939,6 @@ mod tests {
     }
 
     #[test]
-    fn commit_type_for_summary_detects_nature_of_work() {
-        assert_eq!(commit_type_for_summary("Add unit tests"), CommitType::Test);
-        assert_eq!(
-            commit_type_for_summary("cargo test finally passes"),
-            CommitType::Test
-        );
-        assert_eq!(
-            commit_type_for_summary("Fix the parser bug"),
-            CommitType::Fix
-        );
-        assert_eq!(
-            commit_type_for_summary("Refactor the harness module"),
-            CommitType::Refactor
-        );
-        assert_eq!(
-            commit_type_for_summary("Update the README"),
-            CommitType::Docs
-        );
-        assert_eq!(
-            commit_type_for_summary("Chore: bump dependencies"),
-            CommitType::Chore
-        );
-        assert_eq!(
-            commit_type_for_summary("Implement the --x flag"),
-            CommitType::Feat
-        );
-    }
-
-    #[test]
     fn sanitize_commit_subject_collapses_and_truncates() {
         assert_eq!(sanitize_commit_subject("  line1\n  line2  "), "line1 line2");
         assert_eq!(sanitize_commit_subject("   "), "task completed");
@@ -979,6 +946,8 @@ mod tests {
         let s = sanitize_commit_subject(&long);
         assert!(s.len() <= 72, "subject truncated to 72: {s:?}");
         assert!(!s.ends_with(' '), "no trailing space: {s:?}");
+        let accented = format!("{} and more", "é".repeat(72));
+        assert_eq!(sanitize_commit_subject(&accented), "é".repeat(72));
     }
 
     /// `apply_phase_command` on an explicit directory, rather than one taken from a

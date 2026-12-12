@@ -1,5 +1,5 @@
 name: finish_execution
-description: "Finishes the execution: merges the penpen branch (list of task commits `type(T-x): subject`) into the base branch, producing a merge commit."
+description: Checks that all the tasks of the backlog are done, and fails if some are still pending. It merges nothing, as the user decides that after the review (Phase 5).
 parameters:
   type: object
   properties: {}

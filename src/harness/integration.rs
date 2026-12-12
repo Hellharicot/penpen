@@ -194,7 +194,7 @@ mod tests {
             "T-1 must be pending"
         );
         let r = with_cwd(&repo, || {
-            report_task(&bb, "T-1", "done", "Implement backlog task T-1")
+            report_task(&bb, "T-1", "done", "feat", "Implement backlog task T-1")
         })
         .unwrap_or_else(|e| panic!("T-1 done: {e}"));
         assert!(
@@ -202,7 +202,7 @@ mod tests {
             "commit expected (backlog.yaml modified by mark_task_done): {r:?}"
         );
         let r = with_cwd(&repo, || {
-            report_task(&bb, "T-2", "done", "Add unit tests for task T-2")
+            report_task(&bb, "T-2", "done", "test", "Add unit tests for task T-2")
         })
         .unwrap_or_else(|e| panic!("T-2 done: {e}"));
         assert!(
@@ -371,7 +371,7 @@ mod tests {
             }],
         )
         .unwrap();
-        let report = report_task(&bb, "T-1", "blocked", "Missing dependency").unwrap();
+        let report = report_task(&bb, "T-1", "blocked", "", "Missing dependency").unwrap();
         assert!(report.failures >= 1);
         assert!(!report.committed);
         let next = crate::harness::backlog::next_pending_task(&bb).unwrap();

@@ -1,5 +1,5 @@
 name: write_review
-description: Writes (replaces) the content of review.md on the harness blackboard, including the verdict (APPROVED | REJECTED).
+description: Writes (replaces) the content of review.md on the harness blackboard, including the verdict (APPROVED | CHANGES_REQUESTED).
 parameters:
   type: object
   properties:

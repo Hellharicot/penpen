@@ -2,7 +2,7 @@
 
 use crate::harness::phase_kickoff;
 use crate::harness::state::Phase;
-use crate::harness::{git_commit_task, project_harness_dir};
+use crate::harness::{CommitType, git_commit_task, project_harness_dir};
 
 use anyhow::{Result, bail};
 
@@ -58,6 +58,10 @@ pub struct PlanTask {
 }
 
 /// Returns whether there was anything to commit.
-pub fn commit_task_if_dirty(task: &PlanTask, summary: &str) -> Result<bool> {
-    git_commit_task(&task.id, summary)
+pub fn commit_task_if_dirty(
+    task: &PlanTask,
+    commit_type: CommitType,
+    summary: &str,
+) -> Result<bool> {
+    git_commit_task(&task.id, commit_type, summary)
 }
