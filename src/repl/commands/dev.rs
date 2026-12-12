@@ -194,15 +194,12 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-/// A message that is no command, in DEV mode: during an execution it waits for
-/// its return, otherwise it goes to the pilot of the current phase.
+/// A message that is no command, in DEV mode, goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) -> Flow {
-    if !harness::repl::queue_message_while_running(line) {
-        let routed = harness::repl::route_and_run_free_message(config, abort_signal, line);
-        if let Err(err) = routed.await {
-            render_error(err);
-        }
+    let routed = harness::repl::route_and_run_free_message(config, abort_signal, line);
+    if let Err(err) = routed.await {
+        render_error(err);
     }
     Flow::Continue
 }

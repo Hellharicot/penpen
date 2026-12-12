@@ -21,10 +21,7 @@ use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::project_harness_dir;
-use crate::harness::routing::{
-    enqueue_pending_message, execution_in_progress, is_aborted, pending_count, route_free_message,
-    set_execution_in_progress,
-};
+use crate::harness::routing::{is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
 use crate::utils::{AbortSignal, dimmed_text, ensure_newline_if_needed, select_menu};
 
@@ -116,7 +113,6 @@ async fn run_pilot_message(
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
     println!();
-    set_execution_in_progress(true);
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
@@ -204,7 +200,6 @@ async fn run_pilot_message(
         }
         result
     };
-    set_execution_in_progress(false);
     if result.is_err() && abort_signal.aborted_ctrlc() {
         crate::harness::activity::log_event(
             &config.settings.harness,
@@ -751,16 +746,6 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
         }
     }
     Ok(())
-}
-
-pub fn queue_message_while_running(line: &str) -> bool {
-    if execution_in_progress() {
-        enqueue_pending_message(line);
-        println!("(message queued — {} message(s) pending)", pending_count());
-        true
-    } else {
-        false
-    }
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ use crate::harness::oracle::{
     Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
 };
 use crate::harness::project_harness_dir;
-use crate::harness::routing::{caller_pilot, enqueue_pending_message};
+use crate::harness::routing::{Caller, ask_caller};
 use crate::utils::{
     AbortSignal, IS_STDIN_TERMINAL, create_abort_signal, ensure_newline_if_needed, select_menu,
 };
@@ -30,8 +30,6 @@ pub struct HarnessTools;
 
 #[async_trait::async_trait]
 impl NativeTools for HarnessTools {
-    /// Order matters: a sub-agent's question is routed to its pilot before the
-    /// role cap is checked, and the cap is checked before anything runs.
     async fn try_eval(
         &self,
         context: &AppContext,
@@ -42,15 +40,14 @@ impl NativeTools for HarnessTools {
             return Some(json!({"error": "not run: the user interrupted"}));
         }
         log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
-        if is_question(call) {
-            let question = str_argument(call, "question");
-            print_intervention_banner(context, &format!("is waiting for your answer: {question}"));
-        }
-        if let Some(output) = route_question_to_pilot(context, call) {
-            return Some(output);
-        }
         if let Some(output) = refuse_outside_role_cap(context, call) {
             return Some(output);
+        }
+        if call.name == "request_info" && ask_caller(str_argument(call, "question")) {
+            return Some(json!({"status": "asked: the answer will be your next message"}));
+        }
+        if is_question(call) {
+            print_intervention_banner(context, "has a question for you.");
         }
         if is_control_tool(&call.name) {
             return Some(match check_report(context, call, abort_signal).await {
@@ -136,25 +133,6 @@ fn print_intervention_banner(context: &AppContext, message: &str) {
     println!("────────────────────────────────");
 }
 
-/// A sub-agent never blocks on the user: its question is queued for the pilot
-/// that called it.
-fn route_question_to_pilot(context: &AppContext, call: &ToolCall) -> Option<Value> {
-    if !is_question(call) {
-        return None;
-    }
-    let pilot = caller_pilot()?;
-    if current_pilot(context).as_deref() == Some(pilot.as_str()) {
-        return None;
-    }
-    let question = str_argument(call, "question");
-    enqueue_pending_message(&format!("[request_info from {pilot}] {question}"));
-    Some(json!({
-        "routed_to": pilot,
-        "status": "pending",
-        "answer": "(question forwarded to the pilot; its answer will be injected on the next turn)"
-    }))
-}
-
 /// Fail-closed: with an active pilot, a harness tool must be in that role's cap.
 fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Value> {
     let name = call.name.as_str();
@@ -200,8 +178,21 @@ async fn delegate(
     abort_signal: Option<AbortSignal>,
 ) -> Value {
     let signal = create_abort_signal();
+    let caller = Caller::listen();
     let result =
         eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())).await;
+    let question = caller.take_question();
+    if let (Ok(Some(output)), Some(question)) = (&result, question) {
+        return json!({
+            "agent": output["agent"],
+            "question": question,
+            "next": format!(
+                "It waits for your answer: find it, then call `{}` again with the same \
+                 arguments and `answer`.",
+                call.name
+            ),
+        });
+    }
     if result.is_ok() || !signal.aborted_ctrlc() {
         return to_output(result);
     }
@@ -325,10 +316,11 @@ async fn ask_authorization(
 
 #[cfg(test)]
 mod tests {
-    use super::HarnessTools;
+    use super::{Caller, HarnessTools};
     use crate::chat::{AppContext, eval_tool_calls};
     use crate::client::ToolCall;
     use crate::harness::dev_state::dev_state_mut;
+    use crate::harness::routing::is_caller_asked;
     use crate::utils::create_abort_signal;
 
     use serde_json::{Value, json};
@@ -429,29 +421,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_info_from_subagent_is_routed_to_caller_pilot() {
+    async fn a_question_goes_to_the_calling_agent_if_there_is_one() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        crate::harness::routing::set_caller_pilot(Some("%lead%".to_string()));
-        let before = crate::harness::routing::pending_count();
-        let results = eval_tool_calls(
-            &config,
-            vec![call("request_info", json!({"question": "which approach?"}))],
-            None,
-        )
-        .await
-        .unwrap();
-        crate::harness::routing::set_caller_pilot(None);
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].output["routed_to"], "%lead%");
-        assert_eq!(results[0].output["status"], "pending");
-        assert_eq!(crate::harness::routing::pending_count(), before + 1);
-        let drained = crate::harness::routing::drain_pending_messages();
-        assert!(
-            drained
-                .last()
-                .unwrap()
-                .contains("[request_info from %lead%] which approach?")
-        );
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%fixer%".to_string());
+        let ask = async || {
+            let calls = vec![call("request_info", json!({"question": "which file?"}))];
+            let results = eval_tool_calls(&config, calls, None).await.unwrap();
+            results[0].output.clone()
+        };
+        let caller = Caller::listen();
+        assert!(!is_caller_asked());
+        assert!(ask().await["status"].is_string());
+        assert!(is_caller_asked());
+        assert_eq!(caller.take_question().as_deref(), Some("which file?"));
+        // Only the user is left, and tests have no terminal.
+        let error = ask().await["error"].as_str().unwrap().to_string();
+        assert!(error.contains("request_info"), "{error}");
     }
 }
