@@ -1,6 +1,6 @@
 //! Delegation between agents: each `ask_*` or `dispatch_*` tool runs a sub-agent until
-//! its final answer. A sub-agent has one session per phase and role, kept in
-//! `pilot_sessions/<phase>/<role>.yaml`.
+//! its final answer. A sub-agent has one session per phase and role, or per task for
+//! those that work on one, kept in `pilot_sessions/<phase>/`.
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
 use crate::chat::{AppContext, eval_tool_calls, patch_messages};
@@ -102,6 +102,15 @@ fn required_task_id(tool: &str, arguments: &Value) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for {tool}"))
 }
 
+/// A task has sessions of its own: its attempts go on from each other, but the next task
+/// does not pay for them again.
+fn session_name(role: &str, arguments: &Value) -> String {
+    match arguments["task_id"].as_str() {
+        Some(task_id) => format!("{role}-{task_id}"),
+        None => role.to_string(),
+    }
+}
+
 /// The context of `dispatch_dev` and `ask_fixer` is built from `backlog.yaml`, never by
 /// the caller, who only gives a `task_id`. The other tools take a free `question`.
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
@@ -135,6 +144,7 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
 pub fn run_subagent_session_with_abort<'a>(
     config: &'a AppContext,
     role: &'a str,
+    session_name: &'a str,
     user_message: &'a str,
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
@@ -149,14 +159,14 @@ pub fn run_subagent_session_with_abort<'a>(
         });
         let mut session = {
             let cfg = config.conversation.read();
-            dev_state(&cfg).subagent_sessions.get(role).cloned()
+            dev_state(&cfg).subagent_sessions.get(session_name).cloned()
         };
         if session.is_none() {
             session = harness_dir
                 .as_ref()
                 .zip(phase_name.as_ref())
                 .and_then(|(dir, phase)| {
-                    crate::harness::pilot_session::load_subagent_session(dir, phase, role)
+                    crate::harness::pilot_session::load_subagent_session(dir, phase, session_name)
                 });
         }
         let mut session = session.unwrap_or_default();
@@ -201,13 +211,17 @@ pub fn run_subagent_session_with_abort<'a>(
         };
         dev_state_mut(&mut config.conversation.write())
             .subagent_sessions
-            .insert(role.to_string(), session);
+            .insert(session_name.to_string(), session);
         // Also after an error or an abort, so the history is not lost.
         if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
             let cfg = config.conversation.read();
-            if let Some(session) = dev_state(&cfg).subagent_sessions.get(role) {
-                let _ =
-                    crate::harness::pilot_session::save_subagent_session(dir, phase, role, session);
+            if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
+                let _ = crate::harness::pilot_session::save_subagent_session(
+                    dir,
+                    phase,
+                    session_name,
+                    session,
+                );
             }
         }
         let (text, in_tok, cached_tok, out_tok) = result?;
@@ -576,9 +590,11 @@ pub async fn eval_delegate_tool(
         0,
         0.0,
     );
+    let session_name = session_name(role, arguments);
     let session = run_subagent_session_with_abort(
         config,
         role,
+        &session_name,
         &user_message,
         max_rounds,
         abort_signal.clone(),
@@ -652,7 +668,7 @@ pub async fn eval_delegate_tool(
             "output_tokens": out_tok,
             "cost_usd": cost,
         },
-        "session": format!("persistent-pilot_sessions/{phase}/{role}.yaml"),
+        "session": format!("persistent-pilot_sessions/{phase}/{session_name}.yaml"),
     })))
 }
 

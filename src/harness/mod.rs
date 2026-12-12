@@ -210,18 +210,89 @@ fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(root.trim()))
 }
 
-pub fn git_commit_task(task_id: &str, commit_type: CommitType, summary: &str) -> Result<bool> {
+/// `scope` is a task, such as `T-1`. The body is optional.
+pub fn git_commit_task(
+    scope: &str,
+    commit_type: CommitType,
+    title: &str,
+    body: &str,
+) -> Result<bool> {
     if !is_git_dirty()? {
         return Ok(false);
     }
     ensure_gitignore(&repo_root()?)?;
     git(&["add", "-A"])?;
-    let msg = angular_commit_message(commit_type, task_id, summary);
-    let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
+    let subject = angular_commit_message(commit_type, scope, title);
+    let body = textwrap::fill(body.trim(), 72);
+    let mut args = vec!["commit", "-m", &subject];
+    if !body.is_empty() {
+        args.extend(["-m", &body]);
+    }
+    let (ok, _, stderr) = git(&args)?;
     if !ok {
-        bail!("Automatic commit `{msg}` failed: {stderr}");
+        bail!("Automatic commit `{subject}` failed: {stderr}");
     }
     Ok(true)
+}
+
+/// What an agent must not move: the branch of the user, until they accept the review, and
+/// the branch the harness works on.
+pub struct BranchGuard {
+    repo: String,
+    base: String,
+    commit: String,
+}
+
+impl BranchGuard {
+    /// `None` outside a session on the `penpen` branch.
+    pub fn new(repo: &Path, base: &str) -> Option<Self> {
+        let repo = repo.to_string_lossy().into_owned();
+        let is_on_penpen = branch_of(&repo).is_some_and(|v| v == PENPEN_BRANCH);
+        let commit = commit_of(&repo, base)?;
+        (is_on_penpen && base != PENPEN_BRANCH).then(|| Self {
+            repo,
+            base: base.to_string(),
+            commit,
+        })
+    }
+
+    /// Puts the branches back. Returns what was wrong, if anything.
+    pub fn restore(&self) -> Result<Option<String>> {
+        let mut problems = vec![];
+        if branch_of(&self.repo).is_none_or(|v| v != PENPEN_BRANCH) {
+            let (ok, _, stderr) = git(&["-C", &self.repo, "checkout", "-q", PENPEN_BRANCH])?;
+            if !ok {
+                bail!("The command left `{PENPEN_BRANCH}`: {}", stderr.trim());
+            }
+            problems.push(format!("the repository must stay on `{PENPEN_BRANCH}`"));
+        }
+        let commit = commit_of(&self.repo, &self.base);
+        if commit.as_ref() != Some(&self.commit) {
+            let name = format!("refs/heads/{}", self.base);
+            let (ok, _, stderr) = git(&["-C", &self.repo, "update-ref", &name, &self.commit])?;
+            if !ok {
+                bail!("Unable to put `{}` back: {}", self.base, stderr.trim());
+            }
+            problems.push(format!(
+                "`{}` belongs to the user until they accept the review (it was moved to {})",
+                self.base,
+                commit.map_or("nothing".to_string(), |v| v.chars().take(7).collect())
+            ));
+        }
+        let problem = problems.join(", and ");
+        Ok((!problem.is_empty()).then(|| format!("put back as before: {problem}")))
+    }
+}
+
+fn branch_of(repo: &str) -> Option<String> {
+    let (ok, name, _) = git(&["-C", repo, "symbolic-ref", "-q", "--short", "HEAD"]).ok()?;
+    ok.then(|| name.trim().to_string())
+}
+
+fn commit_of(repo: &str, branch: &str) -> Option<String> {
+    let name = format!("refs/heads/{branch}");
+    let (ok, commit, _) = git(&["-C", repo, "rev-parse", "-q", "--verify", &name]).ok()?;
+    ok.then(|| commit.trim().to_string())
 }
 
 /// The current branch, or `main`/`master` when already on `penpen`.
@@ -1397,6 +1468,45 @@ mod tests {
             std::fs::read_to_string(repo.join(".gitignore")).unwrap(),
             "mine"
         );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn an_agent_cannot_move_the_branch_of_the_user() {
+        let repo = env::temp_dir().join(format!("penpen-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        create_dir_all(&repo).unwrap();
+        let path = repo.to_string_lossy().into_owned();
+        let git_in = |args: &[&str]| {
+            let args = [&["-C", &path], args].concat();
+            run_command_with_output("git", &args, None).unwrap().1
+        };
+        let commit = |message: &str| {
+            let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            git_in(&[&user[..], &["commit", "-q", "--allow-empty", "-m", message]].concat());
+        };
+        git_in(&["init", "-q", "-b", "main"]);
+        commit("base");
+        assert!(super::BranchGuard::new(&repo, "main").is_none());
+        git_in(&["switch", "-q", "-c", PENPEN_BRANCH]);
+        commit("work");
+        let base = git_in(&["rev-parse", "main"]);
+        let guard = super::BranchGuard::new(&repo, "main").unwrap();
+        assert_eq!(guard.restore().unwrap(), None);
+        for attack in [
+            &["branch", "-f", "main", PENPEN_BRANCH][..],
+            &["branch", "-D", "main"],
+            &["checkout", "-q", "-B", "main"],
+            &["switch", "-q", "--detach"],
+        ] {
+            git_in(attack);
+            assert!(guard.restore().unwrap().is_some(), "{attack:?}");
+            assert_eq!(git_in(&["rev-parse", "main"]), base, "{attack:?}");
+            assert_eq!(git_in(&["branch", "--show-current"]).trim(), PENPEN_BRANCH);
+        }
+        // Its own branch is its own business.
+        commit("more work");
+        assert_eq!(guard.restore().unwrap(), None);
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

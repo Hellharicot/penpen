@@ -111,7 +111,8 @@ pub fn eval_control_tool_in(
                     anyhow::anyhow!("Missing required parameter `summary` for report_task")
                 })?;
             let commit_type = arguments["type"].as_str().unwrap_or_default();
-            let report = report_task(dir, task_id, status, commit_type, summary)?;
+            let title = arguments["title"].as_str().unwrap_or_default();
+            let report = report_task(dir, task_id, status, commit_type, title, summary)?;
             Ok(json!({
                 "tool": tool,
                 "task_id": report.task_id,
@@ -415,6 +416,7 @@ pub fn report_task(
     task_id: &str,
     status: &str,
     commit_type: &str,
+    title: &str,
     summary: &str,
 ) -> Result<TaskReport> {
     if !is_valid_task_id(task_id) {
@@ -435,9 +437,13 @@ pub fn report_task(
                 title: task.title.clone(),
                 done: true,
             };
+            let title = match title.trim() {
+                "" => &task.title,
+                title => title,
+            };
             let commit_message =
-                crate::harness::angular_commit_message(commit_type, task_id, summary);
-            let committed = commit_task_if_dirty(&plan_task, commit_type, summary)?;
+                crate::harness::angular_commit_message(commit_type, task_id, title);
+            let committed = commit_task_if_dirty(&plan_task, commit_type, title, summary)?;
             forget_task(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
@@ -636,7 +642,7 @@ mod tests {
         git_in(&repo, &["commit", "-m", "base"]);
 
         let report = with_cwd(&repo, || {
-            report_task(&dir, "T-1", "done", "feat", "descriptive summary").unwrap()
+            report_task(&dir, "T-1", "done", "feat", "", "descriptive summary").unwrap()
         });
         assert_eq!(report.status, TaskStatus::Done);
         assert!(!report.committed, "clean tree must not produce a commit");
@@ -669,7 +675,7 @@ mod tests {
         assert_eq!(expected, "test(T-1): Add unit tests for the harness module");
 
         let report = with_cwd(&repo, || {
-            report_task(&dir, "T-1", "done", "test", summary).unwrap()
+            report_task(&dir, "T-1", "done", "test", summary, "More about it").unwrap()
         });
         assert!(report.committed, "dirty tree must produce a commit");
         assert_eq!(report.commit_message.as_deref(), Some(expected.as_str()));
