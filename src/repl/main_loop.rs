@@ -83,6 +83,9 @@ Type ":help" for additional help.
                 _ => {}
             }
         }
+        if self.config.conversation.read().working_mode.is_dev() {
+            crate::harness::record_repo_state();
+        }
         self.config.conversation.write().exit_session()?;
         Ok(())
     }

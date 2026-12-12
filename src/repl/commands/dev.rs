@@ -52,6 +52,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 pub fn chat(call: &Invocation) -> Result<Flow> {
     let config = &call.config;
     let usage = dev_state(&config.conversation.read()).usage.clone();
+    harness::record_repo_state();
     config
         .conversation
         .write()

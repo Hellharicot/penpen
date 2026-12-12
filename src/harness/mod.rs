@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod archive;
 pub mod assets;
 pub mod attempts;
 pub mod backlog;
@@ -26,6 +27,9 @@ pub mod tools;
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::config::paths;
+use crate::harness::archive::{
+    archive_session, delete_session, list_archives, restore_session, set_aside,
+};
 use crate::harness::assets::blackboard_template;
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::state::{read_state_file, update_state_typed};
@@ -88,10 +92,6 @@ pub fn current_project_name() -> Result<String> {
 
 pub fn project_harness_dir() -> Result<PathBuf> {
     Ok(paths::harness_project_dir(&current_project_name()?))
-}
-
-pub fn archive_dir(ts: &str) -> Result<PathBuf> {
-    Ok(project_harness_dir()?.join("archive").join(ts))
 }
 
 fn git_ok(args: &[&str]) -> Result<bool> {
@@ -235,63 +235,47 @@ fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Re
 
 /// For a session whose repository is gone or has changed: archive it (0), delete it (1)
 /// or cancel. Returns `None` to go back to CHAT, with nothing changed.
-fn apply_orphan_session_choice(
-    harness_dir: &Path,
-    project: &str,
-    choice: Option<usize>,
-) -> Result<Option<()>> {
-    apply_orphan_session_choice_in(
-        &paths::harness_dir().join("archives"),
-        harness_dir,
-        project,
-        choice,
-    )
-}
-
-/// `archives_root` is injected so that tests do not touch the real `~/.config`.
-fn apply_orphan_session_choice_in(
-    archives_root: &Path,
-    harness_dir: &Path,
-    project: &str,
-    choice: Option<usize>,
-) -> Result<Option<()>> {
+fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Result<Option<()>> {
     match choice {
         Some(0) => {
-            let dest = archives_root.join(format!("{project}-{}", timestamp()));
-            create_dir_all(&dest)
-                .with_context(|| format!("Unable to create `{}`", dest.display()))?;
-            copy_dir_recursive(harness_dir, &dest)?;
-            std::fs::remove_dir_all(harness_dir)
-                .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
-            println!("✓ Orphan session archived in `{}`.", dest.display());
+            let archive = archive_session(harness_dir, &timestamp())?;
+            println!("✓ Session archived in `{}`.", archive.display());
             Ok(Some(()))
         }
         Some(1) => {
-            std::fs::remove_dir_all(harness_dir)
-                .with_context(|| format!("Unable to remove `{}`", harness_dir.display()))?;
-            println!("✓ Orphan session deleted.");
+            delete_session(harness_dir)?;
+            println!("✓ Session deleted.");
             Ok(Some(()))
         }
         _ => Ok(None),
     }
 }
 
-fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<()> {
-    create_dir_all(dest).with_context(|| format!("Unable to create `{}`", dest.display()))?;
-    for entry in
-        std::fs::read_dir(src).with_context(|| format!("Unable to read `{}`", src.display()))?
+/// Remembers how the harness leaves the repository, to recognize it on resume. To be
+/// called whenever control goes back to the user: the agents commit and edit files.
+pub fn record_repo_state() {
+    if let Ok(dir) = project_harness_dir()
+        && dir.join("specs.yaml").exists()
+        && let Ok(fingerprint) = current_repo_fingerprint(&dir)
     {
-        let entry = entry?;
-        let ty = entry.file_type()?;
-        let from = entry.path();
-        let to = dest.join(entry.file_name());
-        if ty.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            std::fs::copy(&from, &to).with_context(|| {
-                format!("Unable to copy `{}` -> `{}`", from.display(), to.display())
-            })?;
-        }
+        let _ = crate::harness::state::set_repo_fingerprint(&dir, &fingerprint);
+    }
+}
+
+/// The user knows that the changes are fine.
+fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
+    if current_branch()? != PENPEN_BRANCH {
+        checkout_penpen()?;
+    }
+    ensure_git_integrity(harness_dir)?;
+    record_repo_state();
+    Ok(())
+}
+
+fn checkout_penpen() -> Result<()> {
+    let (ok, _, stderr) = git(&["checkout", PENPEN_BRANCH])?;
+    if !ok {
+        bail!("Unable to switch to `{PENPEN_BRANCH}`: {}", stderr.trim());
     }
     Ok(())
 }
@@ -344,7 +328,6 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             ];
             match apply_orphan_session_choice(
                 &harness_dir,
-                &project,
                 select_menu(
                     "The project's `.git` directory is gone: the harness session is orphan. What do you want to do?",
                     options,
@@ -361,23 +344,24 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             let current = current_repo_fingerprint(&harness_dir)?;
             if crate::harness::state::repo_changed(saved.as_deref(), &current) {
                 let options = vec![
-                    "Archive the orphan session and start from scratch".to_string(),
-                    "Delete the orphan session and start from scratch".to_string(),
+                    "Resume it anyway, on the `penpen` branch".to_string(),
+                    "Archive it and start from scratch".to_string(),
+                    "Delete it and start from scratch".to_string(),
                     "Cancel".to_string(),
                 ];
-                match apply_orphan_session_choice(
-                    &harness_dir,
-                    &project,
-                    select_menu(
-                        "The Git repository in the current directory no longer matches the harness session's (different fingerprint): the session is orphan. What do you want to do?",
-                        options,
-                    ),
-                )? {
-                    Some(()) => {}
-                    None => {
-                        println!("Back to CHAT mode.");
-                        return Ok(BootstrapOutcome::BackToChat);
-                    }
+                let choice = select_menu(
+                    "The repository has changed since the harness session was left. What do you want to do?",
+                    options,
+                );
+                if choice == Some(0) {
+                    resume_changed_repo(&harness_dir)?;
+                    println!("✓ Resuming the harness for project `{project}`.");
+                    return Ok(BootstrapOutcome::Resumed);
+                }
+                let choice = choice.map(|v| v - 1);
+                if apply_orphan_session_choice(&harness_dir, choice)?.is_none() {
+                    println!("Back to CHAT mode.");
+                    return Ok(BootstrapOutcome::BackToChat);
                 }
             } else {
                 ensure_git_integrity(&harness_dir)?;
@@ -770,115 +754,65 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result<()> {
+pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<()> {
     let dir = project_harness_dir()?;
-    let archive_root = dir.join("archive");
-    let ts = match ts_arg {
-        Some(t) => t.to_string(),
+    let mut archives = list_archives()?;
+    if archives.is_empty() {
+        bail!("No archived session for this project.");
+    }
+    let index = match name {
+        Some(name) => archives.iter().position(|v| v.name == name),
         None => {
-            let mut entries: Vec<String> = Vec::new();
-            if archive_root.exists() {
-                for e in std::fs::read_dir(&archive_root)? {
-                    let e = e?;
-                    if e.path().is_dir()
-                        && let Some(name) = e.file_name().to_str()
-                    {
-                        entries.push(name.to_string());
-                    }
-                }
-            }
-            entries.sort();
-            entries.reverse();
-            match select_menu("Available archives:", entries.clone()) {
-                Some(i) => entries[i].clone(),
+            let labels = archives
+                .iter()
+                .map(|v| format!("{}  {}", v.name, v.description()))
+                .collect();
+            match select_menu("Available archives:", labels) {
+                Some(i) => Some(i),
                 None => bail!("Reload cancelled."),
             }
         }
     };
-    let src = archive_root.join(&ts);
-    if !src.join("specs.yaml").exists() {
-        bail!(
-            "Archive `{ts}` is incomplete: `specs.yaml` missing in `{}`",
-            src.display()
-        );
-    }
-    // Before any change: a dirty tree must leave everything as it was.
+    let Some(index) = index else {
+        bail!("Unknown archive `{}`.", name.unwrap_or_default());
+    };
+    let archive = archives.swap_remove(index);
+    // Before any change: a failed reload must leave everything as it was.
     if is_git_dirty()? {
         bail!("Dirty Git working tree: commit or stash before `:reload`.");
     }
-    ensure_git_integrity(&dir)?;
+    if !penpen_branch_exists()? {
+        bail!(
+            "The `{PENPEN_BRANCH}` branch no longer exists: the work of this archive is gone, so it cannot be resumed."
+        );
+    }
     if dir.join("specs.yaml").exists() {
-        match confirm("Archive the current session before reloading?", false) {
-            Some(true) => {
-                let dest = archive_dir(&timestamp())?;
-                create_dir_all(&dest)?;
-                for name in crate::harness::state::BLACKBOARD_FILES {
-                    let from = dir.join(name);
-                    if from.exists() {
-                        std::fs::copy(from, dest.join(name))?;
-                    }
-                }
-                let backlog_from = dir.join(crate::harness::backlog::BACKLOG_FILE);
-                if backlog_from.exists() {
-                    std::fs::copy(
-                        backlog_from,
-                        dest.join(crate::harness::backlog::BACKLOG_FILE),
-                    )?;
-                }
-                let state_from = crate::harness::state::state_path(&dir);
-                if state_from.exists() {
-                    std::fs::copy(state_from, dest.join("state.yaml"))?;
-                }
-                let activity_from = dir.join(crate::harness::activity::ACTIVITY_FILE);
-                if activity_from.exists() {
-                    std::fs::copy(
-                        activity_from,
-                        dest.join(crate::harness::activity::ACTIVITY_FILE),
-                    )?;
-                }
-            }
-            _ => bail!("Reload cancelled."),
+        let question = format!(
+            "A session is in progress. Archive it and reload `{}`?",
+            archive.name
+        );
+        if confirm(&question, true) != Some(true) {
+            bail!("Reload cancelled.");
         }
     }
-    crate::harness::routing::purge_ram(config)?;
+    checkout_penpen()?;
+    if dir.join("specs.yaml").exists() {
+        let archived = archive_session(&dir, &timestamp())?;
+        println!("✓ Current session archived in `{}`.", archived.display());
+    } else if dir.exists() {
+        // Leftovers would mix with the archive.
+        set_aside(&dir, &timestamp())?;
+    }
     create_dir_all(&dir)?;
-    for name in crate::harness::state::BLACKBOARD_FILES {
-        let from = src.join(name);
-        if from.exists() {
-            std::fs::copy(from, dir.join(name))
-                .with_context(|| format!("Unable to copy `{name}` from archive"))?;
-        }
-    }
-    let backlog_from = src.join(crate::harness::backlog::BACKLOG_FILE);
-    if backlog_from.exists() {
-        std::fs::copy(
-            backlog_from,
-            dir.join(crate::harness::backlog::BACKLOG_FILE),
-        )
-        .with_context(|| "Unable to copy `backlog.yaml` from archive".to_string())?;
-    }
-    let state_from = src.join("state.yaml");
-    if state_from.exists() {
-        std::fs::copy(state_from, crate::harness::state::state_path(&dir))
-            .with_context(|| "Unable to copy `state.yaml` from archive".to_string())?;
-    }
-    let activity_from = src.join(crate::harness::activity::ACTIVITY_FILE);
-    if activity_from.exists() {
-        std::fs::copy(
-            &activity_from,
-            dir.join(crate::harness::activity::ACTIVITY_FILE),
-        )
-        .with_context(|| "Unable to copy `activity.csv` from archive".to_string())?;
-    }
+    crate::harness::routing::purge_ram(config)?;
+    restore_session(&archive.path, &dir)?;
+    record_repo_state();
     crate::harness::activity::log_event(
         &config.settings.harness,
-        dev_state(&config.conversation.read())
-            .pilot
-            .as_deref()
-            .unwrap_or(""),
+        "",
         "reload",
         "",
-        &format!("resumed from archive `{ts}`"),
+        &format!("resumed from archive `{}`", archive.name),
         "",
         0,
         0,
@@ -890,32 +824,15 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
         .write()
         .set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
-    if let Ok(phase) = crate::harness::state::current_phase(&dir) {
-        set_dev_pilot(config, phase.pilot());
-    }
-    read_state_file(&dir, "specs.yaml")?;
-    let target = PENPEN_BRANCH;
-    if !git_ok(&[
-        "show-ref",
-        "--verify",
-        "--quiet",
-        &format!("refs/heads/{target}"),
-    ])
-    .unwrap_or(false)
-    {
-        bail!(
-            "Branch `{target}` recorded in the archive no longer exists locally: cannot resume (no fallback to base_branch)."
-        );
-    }
-    git(&["checkout", target])?;
-    println!("✓ Resumed from archive `{ts}` (branch `{target}`).");
-    if let Ok(phase) = crate::harness::state::current_phase(&dir) {
-        println!(
-            "(Cold hydration: resuming phase {} — pilot {}.)",
-            phase.as_str(),
-            phase.pilot()
-        );
-    }
+    force_stream_in_dev(config);
+    let phase = crate::harness::state::current_phase(&dir)?;
+    set_dev_pilot(config, phase.pilot());
+    println!(
+        "✓ Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
+        archive.name,
+        phase.as_str(),
+        phase.pilot()
+    );
     Ok(())
 }
 
@@ -923,7 +840,7 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
 mod tests {
     use super::{
         AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
-        apply_orphan_session_choice_in, bail, create_dir_all, current_repo_fingerprint,
+        apply_orphan_session_choice, bail, create_dir_all, current_repo_fingerprint,
         ensure_blackboard_file, init_blackboard, project_harness_dir, project_name,
         read_state_file, reload_archive, rev_list_count_beyond, sanitize_commit_subject, timestamp,
         update_state_typed, verify_git_integrity, write,
@@ -1336,105 +1253,29 @@ mod tests {
     }
 
     #[test]
-    fn orphan_choice_archive_copies_then_removes_harness_dir() {
-        let root = env::temp_dir().join(format!(
-            "penpen-orphan-arch-{}-{}",
-            std::process::id(),
-            timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let harness_root = root.join("harness");
-        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
-        let dir = harness_root.join("my-proj");
-        create_dir_all(dir.join("sub")).unwrap();
-        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
-        write(dir.join("sub").join("note.txt"), "data").unwrap();
-
-        let archives = harness_root.join("archives");
-        let res = apply_orphan_session_choice_in(&archives, &dir, "my-proj", Some(0)).unwrap();
-        assert!(res.is_some(), "new project flow must continue");
-        assert!(!dir.exists(), "project harness directory removed");
-        let entries: Vec<_> = std::fs::read_dir(&archives).unwrap().collect();
-        assert_eq!(entries.len(), 1, "one archive created");
-        let archived = entries[0].as_ref().unwrap().path();
-        assert!(
-            archived
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("my-proj-")
-        );
-        assert!(archived.join("specs.yaml").exists());
-        assert_eq!(
-            std::fs::read_to_string(archived.join("sub").join("note.txt")).unwrap(),
-            "data"
-        );
-
-        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn orphan_choice_delete_removes_harness_dir_without_archive() {
-        let root = env::temp_dir().join(format!(
-            "penpen-orphan-del-{}-{}",
-            std::process::id(),
-            timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let harness_root = root.join("harness");
-        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
-        let dir = harness_root.join("my-proj");
-        create_dir_all(&dir).unwrap();
-        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
-
-        let res = apply_orphan_session_choice_in(
-            &harness_root.join("archives"),
-            &dir,
-            "my-proj",
-            Some(1),
-        )
-        .unwrap();
-        assert!(res.is_some());
-        assert!(!dir.exists());
-        assert!(
-            !harness_root.join("archives").exists(),
-            "no archive created"
-        );
-
-        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn orphan_choice_cancel_has_no_side_effect() {
-        let root = env::temp_dir().join(format!(
-            "penpen-orphan-cancel-{}-{}",
-            std::process::id(),
-            timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        let harness_root = root.join("harness");
-        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
-        let dir = harness_root.join("my-proj");
-        create_dir_all(&dir).unwrap();
-        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
-
-        for choice in [Some(2), None] {
-            let res = apply_orphan_session_choice_in(
-                &harness_root.join("archives"),
-                &dir,
-                "my-proj",
-                choice,
-            )
-            .unwrap();
-            assert!(res.is_none(), "cancellation -> back to CHAT");
-            assert!(dir.join("specs.yaml").exists(), "no side effect");
-            assert!(!harness_root.join("archives").exists());
+    fn an_orphan_session_is_archived_deleted_or_left_alone() {
+        for (choice, goes_on) in [
+            (Some(0), true),
+            (Some(1), true),
+            (Some(2), false),
+            (None, false),
+        ] {
+            let dir =
+                env::temp_dir().join(format!("penpen-orphan-{choice:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            create_dir_all(dir.join("archive/older")).unwrap();
+            write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+            let result = apply_orphan_session_choice(&dir, choice).unwrap();
+            assert_eq!(result.is_some(), goes_on, "{choice:?}");
+            assert_eq!(dir.join("specs.yaml").exists(), !goes_on, "{choice:?}");
+            let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
+            assert_eq!(
+                archives,
+                if choice == Some(0) { 2 } else { 1 },
+                "{choice:?}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
         }
-
-        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -66,16 +66,17 @@ impl Completer for ReplCompleter {
             let span = Span::new(parts[parts_len - 1].1, pos);
             let args_line = &line[parts[1].1..];
             let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
-            suggestions.extend(
-                self.conversation
+            let values = match cmd {
+                ":reload" => complete_archives(&args),
+                _ => self
+                    .conversation
                     .read()
-                    .repl_complete(cmd, &args, args_line)
-                    .iter()
-                    .map(|(value, description)| {
-                        let description = description.as_deref().unwrap_or_default();
-                        create_suggestion(value, description, span)
-                    }),
-            )
+                    .repl_complete(cmd, &args, args_line),
+            };
+            suggestions.extend(values.iter().map(|(value, description)| {
+                let description = description.as_deref().unwrap_or_default();
+                create_suggestion(value, description, span)
+            }))
         }
 
         if suggestions.is_empty() {
@@ -94,6 +95,18 @@ impl Completer for ReplCompleter {
         }
         CompletionResult::fresh(suggestions)
     }
+}
+
+fn complete_archives(args: &[&str]) -> Vec<(String, Option<String>)> {
+    let [filter] = args else {
+        return vec![];
+    };
+    let archives = crate::harness::archive::list_archives().unwrap_or_default();
+    let values = archives
+        .into_iter()
+        .map(|v| (v.name.clone(), Some(v.description())))
+        .collect();
+    fuzzy_filter(values, |v: &(String, Option<String>)| v.0.as_str(), filter)
 }
 
 pub struct ReplCompleter {

@@ -379,7 +379,7 @@ mod tests {
         let _ = fs::remove_dir_all(&repo);
     }
 
-    use crate::harness::close::archive_blackboard;
+    use crate::harness::archive::{archive_session, restore_session};
     use crate::harness::delegate::build_delegate_user_message;
 
     fn task(
@@ -447,7 +447,7 @@ mod tests {
         assert!(bb.join("backlog.yaml").exists());
         assert!(bb.join("architecture.md").exists());
 
-        let archive = archive_blackboard(&bb, "2024-06-01T12-00-00").unwrap();
+        let archive = archive_session(&bb, "2024-06-01T12-00-00").unwrap();
         assert!(
             archive.join("backlog.yaml").exists(),
             "backlog.yaml archived"
@@ -466,24 +466,7 @@ mod tests {
             "architecture.md moved out of the root"
         );
 
-        for name in crate::harness::state::BLACKBOARD_FILES {
-            let from = archive.join(name);
-            if from.exists() {
-                fs::copy(&from, bb.join(name)).unwrap();
-            }
-        }
-        let backlog_from = archive.join(crate::harness::backlog::BACKLOG_FILE);
-        if backlog_from.exists() {
-            fs::copy(
-                &backlog_from,
-                bb.join(crate::harness::backlog::BACKLOG_FILE),
-            )
-            .unwrap();
-        }
-        let state_from = archive.join("state.yaml");
-        if state_from.exists() {
-            fs::copy(&state_from, crate::harness::state::state_path(&bb)).unwrap();
-        }
+        restore_session(&archive, &bb).unwrap();
         assert!(bb.join("backlog.yaml").exists(), "backlog.yaml reloaded");
         assert!(
             bb.join("architecture.md").exists(),

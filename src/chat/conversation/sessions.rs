@@ -10,7 +10,7 @@ use log::warn;
 
 use std::env;
 use std::fs::remove_file;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub const TEMP_SESSION_NAME: &str = "temp";
 
@@ -19,6 +19,18 @@ pub(in crate::chat) const SUMMARIZE_PROMPT: &str =
 
 pub(in crate::chat) const SUMMARY_PROMPT: &str =
     "This is a summary of the chat history as a recap: ";
+
+fn list_sessions_in(dir: &Path) -> Vec<String> {
+    let mut names = list_file_names(dir, ".yaml");
+    for folder in list_file_names(dir, "") {
+        // Unnamed sessions are only completed after `_/`.
+        if folder != "_" && dir.join(&folder).is_dir() {
+            let sessions = list_file_names(dir.join(&folder), ".yaml");
+            names.extend(sessions.iter().map(|v| format!("{folder}/{v}")));
+        }
+    }
+    names
+}
 
 impl Conversation {
     pub fn sessions_dir(&self) -> PathBuf {
@@ -188,8 +200,9 @@ impl Conversation {
         Ok(())
     }
 
+    /// Those in folders are named `folder/session`.
     pub fn list_sessions(&self) -> Vec<String> {
-        list_file_names(self.sessions_dir(), ".yaml")
+        list_sessions_in(&self.sessions_dir())
     }
 
     pub fn list_autoname_sessions(&self) -> Vec<String> {
@@ -326,5 +339,30 @@ impl Conversation {
             bail!("No chat history");
         }
         bail!("Auto-naming is not available: builtin roles have been removed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::list_sessions_in;
+
+    use std::fs;
+
+    #[test]
+    fn sessions_in_folders_are_listed() {
+        let dir = std::env::temp_dir().join(format!("penpen-sessions-{}", std::process::id()));
+        for file in [
+            "b.yaml",
+            "a.yaml",
+            "lead/plan.yaml",
+            "_/20260101.yaml",
+            "lead/notes.md",
+        ] {
+            let path = dir.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        assert_eq!(list_sessions_in(&dir), ["a", "b", "lead/plan"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
