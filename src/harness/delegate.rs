@@ -1,6 +1,6 @@
 //! Délégation inter-agents du harnais (backlog partie H, étape 30) :
 //!
-//! - `ask_explorer`, `ask_backlogger`, `ask_tester`, `dispatch_dev` : créent une
+//! - `ask_explorer`, `dispatch_backlogger`, `ask_tester`, `dispatch_dev` : créent une
 //!   sous-session **stateless en RAM** (jamais persistée sur disque), construisent
 //!   le prompt système du rôle depuis les assets embarqués avec les outils filtrés
 //!   par `harness_role_tool_cap` / `filter_tools_for_role`, bouclent appels LLM +
@@ -37,7 +37,7 @@ type SubagentFuture<'a> = std::pin::Pin<
 /// Noms des 4 outils natifs de délégation du harnais.
 pub const DELEGATE_TOOLS: [&str; 5] = [
     "ask_explorer",
-    "ask_backlogger",
+    "dispatch_backlogger",
     "ask_tester",
     "ask_fixer",
     "dispatch_dev",
@@ -47,7 +47,7 @@ pub const DELEGATE_TOOLS: [&str; 5] = [
 fn delegate_role(tool: &str) -> Result<&'static str> {
     match tool {
         "ask_explorer" => Ok("explorer"),
-        "ask_backlogger" => Ok("backlogger"),
+        "dispatch_backlogger" => Ok("backlogger"),
         "ask_tester" => Ok("tester"),
         "ask_fixer" => Ok("fixer"),
         "dispatch_dev" => Ok("dev"),
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn delegate_role_mapping() {
         assert_eq!(delegate_role("ask_explorer").unwrap(), "explorer");
-        assert_eq!(delegate_role("ask_backlogger").unwrap(), "backlogger");
+        assert_eq!(delegate_role("dispatch_backlogger").unwrap(), "backlogger");
         assert_eq!(delegate_role("ask_tester").unwrap(), "tester");
         assert_eq!(delegate_role("ask_fixer").unwrap(), "fixer");
         assert_eq!(delegate_role("dispatch_dev").unwrap(), "dev");
@@ -822,7 +822,7 @@ mod tests {
         // Même si on demande explicitement les outils de délégation, ils sont retirés.
         let requested = vec![
             "ask_explorer",
-            "ask_backlogger",
+            "dispatch_backlogger",
             "ask_tester",
             "ask_fixer",
             "dispatch_dev",
@@ -859,8 +859,8 @@ mod tests {
         let fns = build_subagent_functions("planner", planner_cap, &[]);
         let names: Vec<&str> = fns.iter().map(|f| f.name.as_str()).collect();
         assert!(
-            names.contains(&"ask_backlogger"),
-            "planner doit garder ask_backlogger"
+            names.contains(&"dispatch_backlogger"),
+            "planner doit garder dispatch_backlogger"
         );
         assert!(
             names.contains(&"ask_explorer"),
@@ -1320,6 +1320,88 @@ mod tests {
         );
     }
 
+    /// Mock LLM qui capture le dernier `ChatCompletionsData` envoyé et
+    /// retourne immédiatement une réponse finale (pas de tool call).
+    struct CapturingClient {
+        model: Model,
+        last_data: std::sync::Arc<std::sync::Mutex<Option<ChatCompletionsData>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::client::Client for CapturingClient {
+        fn model(&self) -> &Model {
+            &self.model
+        }
+        fn model_mut(&mut self) -> &mut Model {
+            &mut self.model
+        }
+        async fn chat_completions(
+            &self,
+            data: ChatCompletionsData,
+        ) -> Result<crate::client::ChatCompletionsOutput> {
+            *self.last_data.lock().unwrap() = Some(data);
+            Ok(crate::client::ChatCompletionsOutput::new("fin"))
+        }
+        async fn chat_completions_streaming(
+            &self,
+            _handler: &mut SseHandler,
+            _data: ChatCompletionsData,
+        ) -> Result<()> {
+            bail!("streaming non supporté par le mock")
+        }
+    }
+
+    #[tokio::test]
+    async fn subagent_system_message_contains_current_date() {
+        // La date courante doit être injectée (ligne `Current date:`) dans le
+        // message système de l'agent délégué : run_subagent_session_inner appelle
+        // patch_messages(messages, &model, system_prompt_date) à chaque round.
+        let config = AppContext::default()
+            .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
+        config.settings.run.write().stream = false;
+        // system_prompt_date activé par défaut (DEFAULT_SYSTEM_PROMPT_DATE).
+        assert!(config.settings.run.read().system_prompt_date);
+        let mut messages = vec![Message::new(
+            MessageRole::System,
+            MessageContent::Text(build_subagent_system_prompt("explorer").unwrap()),
+        )];
+        messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("question test".to_string()),
+        ));
+        let last_data = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let client = CapturingClient {
+            model: Model::new("mock", "mock-model"),
+            last_data: last_data.clone(),
+        };
+        let (text, _in, _cached, _out, _new) =
+            p3_run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
+                .await
+                .expect("appel mock réussi");
+        assert_eq!(text, "fin");
+        let data = last_data.lock().unwrap().clone().expect("data capturée");
+        let system = data
+            .messages
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("un message system présent");
+        let sys_text = system.content.to_text();
+        assert!(
+            sys_text.lines().any(|l| l.starts_with("Current date: ")),
+            "le system message de l'agent délégué doit contenir une ligne `Current date:`, eu: {sys_text}"
+        );
+        // Le messages[0] passé à patch_messages a aussi été patché in-place.
+        let sys0 = messages
+            .first()
+            .filter(|m| m.role == MessageRole::System)
+            .expect("system en tête");
+        assert!(
+            sys0.content.to_text().lines().any(|l| l.starts_with("Current date: ")),
+            "patch_messages doit avoir injecté la date dans messages[0], eu: {}",
+            sys0.content.to_text()
+        );
+    }
+
     /// Variante testable de `run_subagent_session_inner` acceptant un client
     /// mock (évite init_client qui requiert une config provider réelle).
     async fn p3_run_inner_with_mock(
@@ -1440,5 +1522,70 @@ mod tests {
             (30, 2, 12)
         );
         assert!((u.cost_usd - 0.003).abs() < 1e-9);
+    }
+
+    #[test]
+    fn patch_messages_injects_current_date_when_enabled() {
+        // Vérifie que patch_messages injecte la ligne `Current date:` dans le
+        // message système d'une conversation de sous-agent quand
+        // system_prompt_date=true (délégation : delegate.rs appelle
+        // patch_messages(messages, &model, system_prompt_date) à chaque round).
+        let model = Model::new("mock", "mock-model");
+        let mut messages = vec![
+            Message::new(
+                MessageRole::System,
+                MessageContent::Text("Tu es un sous-agent.".to_string()),
+            ),
+            Message::new(
+                MessageRole::User,
+                MessageContent::Text("question test".to_string()),
+            ),
+        ];
+        patch_messages(&mut messages, &model, true);
+        let sys_text = messages[0].content.to_text();
+        assert!(
+            sys_text.lines().any(|l| l.starts_with("Current date:")),
+            "le message system doit contenir une ligne `Current date:`, eu: {sys_text}"
+        );
+
+        // Idempotence : un second appel remplace la ligne au lieu d'en ajouter une.
+        let count_before = sys_text.lines().filter(|l| l.starts_with("Current date:")).count();
+        patch_messages(&mut messages, &model, true);
+        let sys_text2 = messages[0].content.to_text();
+        let count_after = sys_text2
+            .lines()
+            .filter(|l| l.starts_with("Current date:"))
+            .count();
+        assert_eq!(count_before, 1);
+        assert_eq!(count_after, 1);
+
+        // Sans system message en tête, la date est injectée en créant un message system.
+        let mut no_sys = vec![Message::new(
+            MessageRole::User,
+            MessageContent::Text("salut".to_string()),
+        )];
+        patch_messages(&mut no_sys, &model, true);
+        assert!(no_sys[0].role.is_system());
+        assert!(
+            no_sys[0]
+                .content
+                .to_text()
+                .lines()
+                .any(|l| l.starts_with("Current date:"))
+        );
+
+        // system_prompt_date=false : aucune ligne `Current date:` injectée.
+        let mut messages_off = vec![Message::new(
+            MessageRole::System,
+            MessageContent::Text("Tu es un sous-agent.".to_string()),
+        )];
+        patch_messages(&mut messages_off, &model, false);
+        assert!(
+            !messages_off[0]
+                .content
+                .to_text()
+                .lines()
+                .any(|l| l.starts_with("Current date:"))
+        );
     }
 }

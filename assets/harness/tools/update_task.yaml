@@ -1,5 +1,5 @@
 name: update_task
-description: Met à jour une tâche du backlog.yaml (status pending|done|blocked avec entrée d'historique, depends_on, review, covers, notes). Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Checksum mis à jour. Réservé à %lead%.
+description: Met à jour une tâche du backlog.yaml.
 parameters:
   type: object
   properties:

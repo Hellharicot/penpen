@@ -1,5 +1,5 @@
 name: request_info
-description: Demande une information complémentaire (précision, contexte manquant) avant de poursuivre.
+description: Demande une information au pilote/lead, qui peut escalader à l'utilisateur si nécessaire.
 parameters:
   type: object
   properties:

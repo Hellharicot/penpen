@@ -1,5 +1,5 @@
 name: escalate_user
-description: Escalade une décision ou un blocage vers l'utilisateur humain (question ouverte, choix requis).
+description: Pose une question bloquante à l'utilisateur et attend sa réponse.
 parameters:
   type: object
   properties:

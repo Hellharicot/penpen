@@ -135,7 +135,7 @@ pub const HARNESS_TOOLS: [&str; 39] = [
     "write_fix",
     "write_architecture",
     "ask_explorer",
-    "ask_backlogger",
+    "dispatch_backlogger",
     "ask_tester",
     "ask_fixer",
     "dispatch_dev",
@@ -173,7 +173,7 @@ harness_asset!(TOOL_WRITE_REVIEW, "tools/write_review.yaml");
 harness_asset!(TOOL_WRITE_EXPLORATION, "tools/write_exploration.yaml");
 harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.yaml");
 harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_explorer.yaml");
-harness_asset!(TOOL_ASK_BACKLOGGER, "tools/ask_backlogger.yaml");
+harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_backlogger.yaml");
 harness_asset!(TOOL_ASK_TESTER, "tools/ask_tester.yaml");
 harness_asset!(TOOL_ASK_FIXER, "tools/ask_fixer.yaml");
 harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_dev.yaml");
@@ -220,7 +220,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "write_fix" => Some(TOOL_WRITE_FIX),
         "write_architecture" => Some(TOOL_WRITE_ARCHITECTURE),
         "ask_explorer" => Some(TOOL_ASK_EXPLORER),
-        "ask_backlogger" => Some(TOOL_ASK_BACKLOGGER),
+        "dispatch_backlogger" => Some(TOOL_DISPATCH_BACKLOGGER),
         "ask_tester" => Some(TOOL_ASK_TESTER),
         "ask_fixer" => Some(TOOL_ASK_FIXER),
         "dispatch_dev" => Some(TOOL_DISPATCH_DEV),
@@ -251,7 +251,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 // | specifier  | add_spec, update_spec, remove_spec, read_spec, read_specs, read_audit, read_review, read_architecture, read_tasks (REPL direct avec l'utilisateur, SANS escalate_user ; C91 : CRUD specs.yaml, specifier seul en écriture) |
 // | auditor    | read_spec, read_specs, read_audit, write_audit, read_exploration, ask_explorer, finish_audit, run_read, run_oracle (SANS read_architecture ; SANS run_write ; C91 : lecture specs.yaml) |
 // | explorer   | read_architecture, run_read, web_search, write_exploration (SANS escalate_user, request_info, run_oracle) |
-// | planner    | read_spec, read_specs, read_exploration, read_architecture, write_architecture, ask_explorer, ask_backlogger, finish_architecture, finish_backlog, run_read (C82 : planner architecte de fait, SANS read_review) |
+// | planner    | read_spec, read_specs, read_exploration, read_architecture, write_architecture, ask_explorer, dispatch_backlogger, finish_architecture, finish_backlog, run_read (C82 : planner architecte de fait, SANS read_review) |
 // | backlogger | read_spec, read_specs, read_architecture, read_tasks, read_task, add_task, update_task, remove_task, run_read (CRUD tâches complet ; SANS finish_backlog — réservé au planner) |
 // | lead       | read_spec, read_specs, read_exploration, read_fix, read_architecture, read_tasks, read_task, dispatch_dev, ask_explorer, ask_fixer, escalate_user, finish_execution, update_task, remove_task, read_activity (C92 : CRUD tâches) |
 // | dev        | read_architecture, run_read, run_write, run_oracle, report_task (SANS read_tasks ; SANS update_task/remove_task) |
@@ -321,7 +321,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_architecture",
             "write_architecture",
             "ask_explorer",
-            "ask_backlogger",
+            "dispatch_backlogger",
             "finish_architecture",
             "finish_backlog",
             "run_read",
@@ -646,22 +646,22 @@ mod tests {
         );
         for t in [
             "ask_explorer",
-            "ask_backlogger",
+            "dispatch_backlogger",
             "ask_tester",
             "ask_fixer",
             "dispatch_dev",
         ] {
             assert!(!cap.contains(&t), "délégation {t} exposée au fixer");
         }
-        // Isolation des ask_* : auditor → ask_explorer seul ; planner → ask_backlogger + ask_explorer ;
-        // lead → ask_explorer + ask_fixer + dispatch_dev (jamais ask_backlogger/ask_tester).
+        // Isolation des ask_* : auditor → ask_explorer seul ; planner → dispatch_backlogger + ask_explorer ;
+        // lead → ask_explorer + ask_fixer + dispatch_dev (jamais dispatch_backlogger/ask_tester).
         let auditor = harness_role_tool_cap("auditor");
         assert!(auditor.contains(&"ask_explorer"));
-        for t in ["ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
+        for t in ["dispatch_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
             assert!(!auditor.contains(&t), "délégation {t} exposée à l'auditor");
         }
         let planner = harness_role_tool_cap("planner");
-        assert!(planner.contains(&"ask_backlogger") && planner.contains(&"ask_explorer"));
+        assert!(planner.contains(&"dispatch_backlogger") && planner.contains(&"ask_explorer"));
         for t in ["ask_tester", "ask_fixer", "dispatch_dev"] {
             assert!(!planner.contains(&t), "délégation {t} exposée au planner");
         }
@@ -671,7 +671,7 @@ mod tests {
                 && lead.contains(&"ask_fixer")
                 && lead.contains(&"dispatch_dev")
         );
-        for t in ["ask_backlogger", "ask_tester"] {
+        for t in ["dispatch_backlogger", "ask_tester"] {
             assert!(!lead.contains(&t), "délégation {t} exposée au lead");
         }
     }
@@ -769,7 +769,7 @@ mod tests {
             ("write_fix", &["fixer"]),
             ("write_architecture", &["planner"]),
             ("ask_explorer", &["auditor", "planner", "lead"]),
-            ("ask_backlogger", &["planner"]),
+            ("dispatch_backlogger", &["planner"]),
             ("ask_tester", &["reviewer"]),
             ("ask_fixer", &["lead"]),
             ("dispatch_dev", &["lead"]),
@@ -854,7 +854,7 @@ mod tests {
         for role in ["explorer", "dev", "tester", "specifier", "backlogger"] {
             for t in [
                 "ask_explorer",
-                "ask_backlogger",
+                "dispatch_backlogger",
                 "ask_tester",
                 "ask_fixer",
                 "dispatch_dev",
@@ -866,7 +866,7 @@ mod tests {
             }
         }
         // Le fixer a ask_explorer seul, aucune autre délégation.
-        for t in ["ask_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
+        for t in ["dispatch_backlogger", "ask_tester", "ask_fixer", "dispatch_dev"] {
             assert!(
                 !harness_role_tool_cap("fixer").contains(&t),
                 "délégation {t} exposée au fixer"

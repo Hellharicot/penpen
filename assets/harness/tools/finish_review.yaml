@@ -1,5 +1,7 @@
 name: finish_review
-description: Termine la phase de review en rendant le verdict final (APPROVED | CHANGES_REQUESTED).
+description: >-
+  Rend le verdict de la review : APPROVED (fin de pipeline via `:next`) ou
+  CHANGES_REQUESTED (retour à la Phase 1 spécification via `:next`).
 parameters:
   type: object
   properties:
@@ -7,7 +9,7 @@ parameters:
       type: string
       enum:
         - APPROVED
-        - REJECTED
-      description: Verdict final de la review.
+        - CHANGES_REQUESTED
+      description: Verdict final APPROVED | CHANGES_REQUESTED ; CHANGES_REQUESTED renvoie à la phase specifier.
   required:
     - verdict

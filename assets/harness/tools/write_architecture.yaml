@@ -1,5 +1,5 @@
 name: write_architecture
-description: Écrit (remplace) le contenu de architecture.md sur le blackboard du harnais. Réservé au rôle architect.
+description: Écrit (remplace) le contenu de architecture.md sur le blackboard du harnais.
 parameters:
   type: object
   properties:

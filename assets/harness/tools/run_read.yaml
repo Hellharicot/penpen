@@ -1,8 +1,8 @@
 name: run_read
 description: >-
-  Exécute une commande shell READ-ONLY (ls, tree, rg, cat, head, tail,
-  git status/log/diff/show, find, wc, file, du, sort, uniq…) SANS autorisation
-  utilisateur, cwd = racine du projet. Les pipes de lecture sont autorisés
+  Exécute une commande shell READ-ONLY (ls, tree, cat, grep, rg, find, head,
+  tail, wc, file, du, pwd, echo, test, true, false, git, sort, uniq) SANS
+  autorisation utilisateur, cwd = racine du projet. Les pipes de lecture sont autorisés
   (| head, | tail, | grep, | sort, | uniq) ainsi que les redirections vers le
   vide (2>/dev/null, 2>&1, > /dev/null, &> /dev/null). Timeout plafonné à
   oracle_timeout_secs, sortie tronquée à max_tool_output_chars. Toute commande
@@ -16,8 +16,7 @@ parameters:
       description: Commande read-only à exécuter (ex. rg "pattern", git status, ls -la).
     timeout_secs:
       type: integer
-      description: Timeout en secondes (défaut 600, max 600).
+      description: Timeout en secondes
       default: 600
-      maximum: 600
   required:
     - command

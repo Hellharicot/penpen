@@ -1,5 +1,5 @@
 name: report_task
-description: Rapporte le résultat d'une tâche atomique T-x exécutée par %dev% (fichiers modifiés, tests, blocages).
+description: "Clôture la tâche en cours : le harnais enregistre le résultat et, si le working tree est dirty, commit automatiquement (le commit est effectué par le harnais, pas par dev) au standard Angular `type(T-x): <sujet>` — le type (feat/fix/refactor/test/docs/chore) est déduit du résumé `summary` et le sujet en est le résumé nettoyé. À utiliser avec `status: done` pour valider une tâche terminée (fichiers modifiés, tests passés) ou `status: blocked` pour signaler un blocage. Fournis toujours un `summary` descriptif du travail réel (jamais quelque chose comme « cargo test fait »)."
 parameters:
   type: object
   properties:
