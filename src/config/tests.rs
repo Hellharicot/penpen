@@ -56,6 +56,8 @@ serve_addr: 0.0.0.0:1
 user_agent: agent/1
 save_shell_history: false
 sync_models_url: https://example.test/models.yaml
+read_commands: [jq]
+test_commands: [cargo test]
 oracle_timeout_secs: 7
 max_tool_output_chars: 8
 max_rounds: 3
@@ -125,6 +127,8 @@ clients:
     }
     {
         let harness = settings.harness.read();
+        assert_eq!(harness.read_commands, ["jq"]);
+        assert_eq!(harness.test_commands, ["cargo test"]);
         assert_eq!(harness.oracle_timeout_secs, 7);
         assert_eq!(harness.max_rounds, 3);
         assert!(!harness.activity_log);

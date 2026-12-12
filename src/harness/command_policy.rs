@@ -1,0 +1,975 @@
+//! Which commands may run without asking the user.
+//!
+//! A line is only accepted when all of it is understood and every program in it is
+//! listed, here or in the user's config. The result is a [`Plan`]: programs and their
+//! exact arguments, run without a shell, so nothing can read the line differently.
+use crate::config::settings::HarnessSettings;
+
+use std::iter::Peekable;
+use std::path::{Path, PathBuf};
+use std::str::Chars;
+
+const MAX_GLOB_MATCHES: usize = 5000;
+
+/// Nothing here can write a file or run another program, whatever the arguments.
+const HARMLESS: [&str; 12] = [
+    "cat", "du", "echo", "false", "head", "ls", "printf", "pwd", "tail", "test", "true", "wc",
+];
+
+/// These only print or compare their arguments.
+const IGNORES_PATHS: [&str; 5] = ["echo", "false", "printf", "pwd", "true"];
+
+/// The only options accepted for a program that has dangerous ones.
+struct Options {
+    /// One-letter options, which can be grouped: `-la`.
+    short: &'static str,
+    /// One-letter options that take the rest of the group as their value: `-n5`.
+    short_with_value: &'static str,
+    long: &'static [&'static str],
+}
+
+#[rustfmt::skip]
+const GREP: Options = Options {
+    short: "0123456789EFGHILPTUZabchilnoqrsvwxz",
+    short_with_value: "ABCefm",
+    long: &[
+        "after-context", "basic-regexp", "before-context", "binary-files", "byte-offset", "color",
+        "colour", "context", "count", "exclude", "exclude-dir", "extended-regexp", "file",
+        "files-with-matches", "files-without-match", "fixed-strings", "ignore-case", "include",
+        "initial-tab", "invert-match", "line-number", "line-regexp", "max-count", "no-filename",
+        "no-messages", "null", "null-data", "only-matching", "perl-regexp", "quiet", "recursive",
+        "regexp", "silent", "text", "with-filename", "word-regexp",
+    ],
+};
+
+/// Not `--pre` and `--hostname-bin`, which run a program, nor `-L`, which follows links
+/// out of the project.
+#[rustfmt::skip]
+const RG: Options = Options {
+    short: ".0FHINPSUVabchilnopqsuvwx",
+    short_with_value: "ABCEMTdefgjmrt",
+    long: &[
+        "after-context", "before-context", "byte-offset", "case-sensitive", "color", "colors",
+        "column", "context", "count", "count-matches", "crlf", "encoding", "file", "files",
+        "files-with-matches", "files-without-match", "fixed-strings", "glob",
+        "glob-case-insensitive", "heading", "hidden", "iglob", "ignore-case", "invert-match",
+        "json", "line-number", "line-regexp", "max-columns", "max-count", "max-depth",
+        "max-filesize", "multiline", "multiline-dotall", "no-config", "no-filename", "no-heading",
+        "no-ignore", "no-ignore-parent", "no-ignore-vcs", "no-line-number", "no-messages", "null",
+        "only-matching", "passthru", "pcre2", "pretty", "quiet", "regexp", "replace", "smart-case",
+        "sort", "sortr", "stats", "text", "threads", "trim", "type", "type-list", "type-not",
+        "unrestricted", "vimgrep", "with-filename", "word-regexp",
+    ],
+};
+
+/// Not `-o`, which writes a file, nor `--compress-program`, which runs one.
+#[rustfmt::skip]
+const SORT: Options = Options {
+    short: "MVbcdfghinrsuz",
+    short_with_value: "kt",
+    long: &[
+        "check", "dictionary-order", "field-separator", "general-numeric-sort",
+        "human-numeric-sort", "ignore-case", "ignore-leading-blanks", "key", "month-sort",
+        "numeric-sort", "reverse", "stable", "unique", "version-sort", "zero-terminated",
+    ],
+};
+
+const UNIQ: Options = Options {
+    short: "cdiuz",
+    short_with_value: "",
+    long: &["count", "ignore-case", "repeated", "unique"],
+};
+
+/// `git log`, `diff` and `show`. Not `--output`, which writes a file, nor `--ext-diff`,
+/// which runs a program.
+#[rustfmt::skip]
+const GIT_HISTORY: Options = Options {
+    short: "0123456789BCDEFMPRWabcgimpqrstuwz",
+    short_with_value: "GLSUln",
+    long: &[
+        "abbrev", "abbrev-commit", "all", "all-match", "author", "author-date-order", "before",
+        "binary", "branches", "cached", "check", "cherry-mark", "cherry-pick", "color",
+        "color-words", "committer", "compact-summary", "date", "date-order", "decorate",
+        "diff-algorithm", "diff-filter", "dirstat", "exit-code", "extended-regexp",
+        "find-copies", "find-renames", "first-parent", "fixed-strings", "follow", "format",
+        "full-history", "full-index", "function-context", "graph", "grep", "histogram",
+        "ignore-all-space", "ignore-blank-lines", "ignore-space-at-eol", "ignore-space-change",
+        "invert-grep", "left-right", "max-count", "merge-base", "merges", "minimal", "name-only",
+        "name-status", "no-color", "no-decorate", "no-ext-diff", "no-merges", "no-patch",
+        "no-prefix", "no-renames", "no-textconv", "numstat", "oneline", "patch", "patience",
+        "perl-regexp", "pickaxe-all", "pickaxe-regex", "pretty", "quiet", "raw",
+        "regexp-ignore-case", "relative", "remotes", "reverse", "shortstat", "since", "skip",
+        "staged", "stat", "summary", "tags", "text", "topo-order", "unified", "until",
+        "word-diff", "word-diff-regex",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_STATUS: Options = Options {
+    short: "bsvz",
+    short_with_value: "u",
+    long: &[
+        "ahead-behind", "branch", "ignored", "long", "no-renames", "porcelain", "short",
+        "show-stash", "untracked-files", "verbose",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_BLAME: Options = Options {
+    short: "0123456789CMbceflnpstw",
+    short_with_value: "L",
+    long: &[
+        "abbrev", "date", "line-porcelain", "porcelain", "root", "show-email", "show-name",
+        "show-number", "since",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_LS_FILES: Options = Options {
+    short: "cdikmostuvz",
+    short_with_value: "x",
+    long: &[
+        "cached", "deleted", "eol", "error-unmatch", "exclude", "exclude-standard", "full-name",
+        "ignored", "modified", "others", "stage", "unmerged",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_REV_PARSE: Options = Options {
+    short: "q",
+    short_with_value: "",
+    long: &[
+        "abbrev-ref", "git-dir", "is-inside-work-tree", "quiet", "short", "show-prefix",
+        "show-toplevel", "symbolic-full-name", "verify",
+    ],
+};
+
+/// Tests and actions are whole words here. Not `-delete`, `-exec`, `-ok` and `-fprint`,
+/// nor `-L`, which follows links out of the project.
+#[rustfmt::skip]
+const FIND: &[&str] = &[
+    "-a", "-and", "-depth", "-empty", "-executable", "-false", "-group", "-iname", "-ipath",
+    "-iregex", "-links", "-ls", "-maxdepth", "-mindepth", "-mmin", "-mount", "-mtime", "-name",
+    "-newer", "-not", "-o", "-or", "-path", "-perm", "-print", "-print0", "-printf", "-prune",
+    "-quit", "-readable", "-regex", "-regextype", "-size", "-true", "-type", "-user",
+    "-wholename", "-writable", "-xdev",
+];
+
+/// Where a stream of a program goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stream {
+    /// The next program of the pipe, or the result.
+    Out,
+    /// The result.
+    Err,
+    Null,
+}
+
+#[derive(Debug)]
+pub struct Step {
+    pub argv: Vec<String>,
+    pub stdout: Stream,
+    pub stderr: Stream,
+    /// From the user's `test_commands`: its exit code is the result of the line.
+    pub is_oracle: bool,
+}
+
+/// How a pipeline depends on what ran before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Joint {
+    Always,
+    IfOk,
+    IfFailed,
+}
+
+#[derive(Debug)]
+pub struct Plan {
+    pub cwd: PathBuf,
+    pub pipelines: Vec<(Joint, Vec<Step>)>,
+}
+
+impl Plan {
+    pub fn has_oracle(&self) -> bool {
+        self.pipelines
+            .iter()
+            .any(|(_, steps)| steps.iter().any(|v| v.is_oracle))
+    }
+}
+
+/// Why a line cannot run on its own, for the user and for the agent.
+type Reason = String;
+
+pub struct CommandPolicy {
+    root: PathBuf,
+    read: Vec<Vec<String>>,
+    oracle: Vec<Vec<String>>,
+}
+
+impl CommandPolicy {
+    pub fn new(settings: &HarnessSettings, project: &Path) -> Result<Self, Reason> {
+        Ok(Self {
+            root: project
+                .canonicalize()
+                .map_err(|err| format!("the project folder is unreadable: {err}"))?,
+            read: parse_entries("read_commands", &settings.read_commands)?,
+            oracle: parse_entries("test_commands", &settings.test_commands)?,
+        })
+    }
+
+    pub fn check(&self, line: &str) -> Result<Plan, Reason> {
+        let mut raw = parse_line(line)?;
+        let cwd = self.leading_cd(&mut raw)?;
+        let mut pipelines = vec![];
+        for (joint, commands) in raw {
+            let mut steps = vec![];
+            for command in commands {
+                let mut argv = vec![];
+                for word in &command.words {
+                    argv.extend(word.expand(&cwd)?);
+                }
+                let is_oracle = self.check_program(&argv, &cwd)?;
+                if argv[0].contains('/') {
+                    argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
+                }
+                steps.push(Step {
+                    argv,
+                    stdout: command.stdout,
+                    stderr: command.stderr,
+                    is_oracle,
+                });
+            }
+            pipelines.push((joint, steps));
+        }
+        Ok(Plan { cwd, pipelines })
+    }
+
+    /// Only at the start, as later on it might not run, and the paths that follow could
+    /// not be checked.
+    fn leading_cd(&self, raw: &mut Vec<(Joint, Vec<RawCommand>)>) -> Result<PathBuf, Reason> {
+        let is_cd = |v: &[RawCommand]| v[0].words[0].text() == "cd";
+        if !is_cd(&raw[0].1) {
+            return Ok(self.root.clone());
+        }
+        let (_, commands) = raw.remove(0);
+        let followed_by_and = matches!(raw.first(), Some((Joint::IfOk, _)));
+        let [command] = &commands[..] else {
+            return Err("`cd` cannot be part of a pipe".into());
+        };
+        if !followed_by_and || command.words.len() != 2 {
+            return Err("`cd` is only accepted as `cd <folder> && ...`".into());
+        }
+        let folder = command.words[1].text();
+        let path = self
+            .root
+            .join(&folder)
+            .canonicalize()
+            .map_err(|err| format!("cannot enter `{folder}`: {err}"))?;
+        if !path.starts_with(&self.root) {
+            return Err(format!("`{folder}` is outside the project"));
+        }
+        raw[0].0 = Joint::Always;
+        Ok(path)
+    }
+
+    /// Returns whether the program is one of the user's oracle commands.
+    fn check_program(&self, argv: &[String], cwd: &Path) -> Result<bool, Reason> {
+        let is_listed = |entries: &[Vec<String>]| {
+            // `./test.sh` names another file once in a subfolder.
+            let same_program = !argv[0].contains('/') || cwd == self.root;
+            same_program && entries.iter().any(|entry| argv.starts_with(entry))
+        };
+        if is_listed(&self.read) {
+            return Ok(false);
+        }
+        match self.check_built_in(argv, cwd) {
+            Ok(()) => Ok(false),
+            Err(_) if is_listed(&self.oracle) => Ok(true),
+            Err(reason) => Err(reason),
+        }
+    }
+
+    fn check_built_in(&self, argv: &[String], cwd: &Path) -> Result<(), Reason> {
+        let (program, args) = (argv[0].as_str(), &argv[1..]);
+        match program {
+            "cd" => return Err("`cd` is only accepted at the start of the line".into()),
+            "find" => check_find(args)?,
+            "git" => check_git(args)?,
+            "grep" => GREP.check("grep", args)?,
+            "rg" => RG.check("rg", args)?,
+            "sort" => SORT.check("sort", args)?,
+            "uniq" => {
+                UNIQ.check("uniq", args)?;
+                if args.iter().filter(|v| !v.starts_with('-')).count() > 1 {
+                    return Err("`uniq` writes to its second file".into());
+                }
+            }
+            _ if HARMLESS.contains(&program) => {}
+            _ if program.contains('=') => {
+                return Err(format!("`{program}` sets a variable"));
+            }
+            _ => {
+                return Err(format!(
+                    "`{program}` is not on the list of allowed commands"
+                ));
+            }
+        }
+        if !IGNORES_PATHS.contains(&program) {
+            for arg in args {
+                self.check_path(arg, cwd)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Text that names no existing file is fine: it may be a pattern, such as `/api`.
+    fn check_path(&self, arg: &str, cwd: &Path) -> Result<(), Reason> {
+        let mut candidates = vec![arg];
+        if let Some((_, value)) = arg.split_once('=') {
+            candidates.push(value);
+        }
+        if arg.starts_with('-') && !arg.starts_with("--") {
+            // The value of `-f` in `-nf../file` can start anywhere.
+            candidates.extend(arg.char_indices().skip(2).map(|(i, _)| &arg[i..]));
+        }
+        for candidate in candidates {
+            if let Ok(path) = cwd.join(candidate).canonicalize()
+                && !path.starts_with(&self.root)
+            {
+                return Err(format!("`{candidate}` is outside the project"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Options {
+    /// Also checks what follows `--`: it may be the value of the option before it, and
+    /// the program would then still read options after it.
+    fn check(&self, program: &str, args: &[String]) -> Result<(), Reason> {
+        match args.iter().find(|v| !self.accepts(v)) {
+            Some(arg) => Err(format!("`{arg}` is not an allowed option of `{program}`")),
+            None => Ok(()),
+        }
+    }
+
+    fn accepts(&self, arg: &str) -> bool {
+        if let Some(name) = arg.strip_prefix("--") {
+            let name = name.split('=').next().unwrap_or_default();
+            return name.is_empty() && arg == "--" || self.long.contains(&name);
+        }
+        let Some(letters) = arg.strip_prefix('-') else {
+            return true;
+        };
+        for letter in letters.chars() {
+            if self.short_with_value.contains(letter) {
+                return true;
+            }
+            if !self.short.contains(letter) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn check_git(args: &[String]) -> Result<(), Reason> {
+    let args = match args {
+        [first, rest @ ..] if first == "--no-pager" => rest,
+        _ => args,
+    };
+    let Some((subcommand, args)) = args.split_first() else {
+        return Err("`git` needs a subcommand".into());
+    };
+    let options = match subcommand.as_str() {
+        "log" | "diff" | "show" => GIT_HISTORY,
+        "status" => GIT_STATUS,
+        "blame" => GIT_BLAME,
+        "ls-files" => GIT_LS_FILES,
+        "rev-parse" => GIT_REV_PARSE,
+        _ => {
+            return Err(format!(
+                "`git {subcommand}` is not on the list of allowed commands"
+            ));
+        }
+    };
+    options.check(&format!("git {subcommand}"), args)
+}
+
+fn check_find(args: &[String]) -> Result<(), Reason> {
+    let is_age = |v: &str| v[1..].starts_with(|c: char| c.is_ascii_digit());
+    match args
+        .iter()
+        .find(|v| v.starts_with('-') && !FIND.contains(&v.as_str()) && !is_age(v))
+    {
+        Some(arg) => Err(format!("`{arg}` is not an allowed option of `find`")),
+        None => Ok(()),
+    }
+}
+
+fn parse_entries(setting: &str, entries: &[String]) -> Result<Vec<Vec<String>>, Reason> {
+    let parse = |entry: &String| match &parse_line(entry).ok()?[..] {
+        [(_, commands)] if commands.len() == 1 && !commands[0].is_redirected() => {
+            Some(commands[0].words.iter().map(Word::text).collect())
+        }
+        _ => None,
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            parse(entry).ok_or_else(|| {
+                format!(
+                    "`{entry}` in `{setting}` (config.yaml) must be the start of a single \
+                     command, such as `cargo test`"
+                )
+            })
+        })
+        .collect()
+}
+
+struct RawCommand {
+    words: Vec<Word>,
+    stdout: Stream,
+    stderr: Stream,
+}
+
+impl RawCommand {
+    fn new() -> Self {
+        Self {
+            words: vec![],
+            stdout: Stream::Out,
+            stderr: Stream::Err,
+        }
+    }
+
+    fn is_redirected(&self) -> bool {
+        (self.stdout, self.stderr) != (Stream::Out, Stream::Err)
+    }
+}
+
+/// Each character, and whether it was quoted: a quoted `*` is only a star.
+#[derive(Default)]
+struct Word(Vec<(char, bool)>);
+
+impl Word {
+    fn text(&self) -> String {
+        self.0.iter().map(|(c, _)| c).collect()
+    }
+
+    /// The files a pattern such as `src/*.rs` stands for, or the word itself.
+    fn expand(&self, cwd: &Path) -> Result<Vec<String>, Reason> {
+        let is_pattern = |part: &[(char, bool)]| part.iter().any(|v| is_wildcard(*v));
+        if !is_pattern(&self.0) {
+            return Ok(vec![self.text()]);
+        }
+        let mut found = vec![String::new()];
+        for (i, part) in self.0.split(|(c, _)| *c == '/').enumerate() {
+            let mut next = vec![];
+            for base in &found {
+                let prefix = if i == 0 {
+                    String::new()
+                } else {
+                    format!("{base}/")
+                };
+                if !is_pattern(part) {
+                    let path = prefix + &part.iter().map(|(c, _)| c).collect::<String>();
+                    if path.is_empty() || cwd.join(&path).exists() {
+                        next.push(path);
+                    }
+                    continue;
+                }
+                let Ok(entries) = std::fs::read_dir(cwd.join(&prefix)) else {
+                    continue;
+                };
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let is_hidden = name.starts_with('.') && part[0].0 != '.';
+                    if !is_hidden && matches_pattern(part, &name) {
+                        next.push(format!("{prefix}{name}"));
+                    }
+                }
+                if next.len() > MAX_GLOB_MATCHES {
+                    return Err(format!("`{}` matches too many files", self.text()));
+                }
+            }
+            found = next;
+        }
+        if found.is_empty() {
+            return Ok(vec![self.text()]);
+        }
+        found.sort();
+        // A file named like an option must not become one.
+        Ok(found
+            .into_iter()
+            .map(|v| {
+                if v.starts_with('-') {
+                    format!("./{v}")
+                } else {
+                    v
+                }
+            })
+            .collect())
+    }
+}
+
+fn is_wildcard((c, quoted): (char, bool)) -> bool {
+    !quoted && matches!(c, '*' | '?' | '[')
+}
+
+fn matches_pattern(pattern: &[(char, bool)], name: &str) -> bool {
+    let name: Vec<char> = name.chars().collect();
+    let (mut p, mut n) = (0, 0);
+    let mut last_star = None;
+    while n < name.len() {
+        if pattern.get(p) == Some(&('*', false)) {
+            p += 1;
+            last_star = Some((p, n));
+        } else if let Some(len) = matches_char(&pattern[p..], name[n]) {
+            p += len;
+            n += 1;
+        } else if let Some((after_star, start)) = last_star {
+            (p, n) = (after_star, start + 1);
+            last_star = Some((after_star, start + 1));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|v| *v == ('*', false))
+}
+
+/// The length of what matched `c` at the start of the pattern.
+fn matches_char(pattern: &[(char, bool)], c: char) -> Option<usize> {
+    match *pattern.first()? {
+        ('?', false) => Some(1),
+        ('[', false) => {
+            let negated = matches!(pattern.get(1), Some(('!' | '^', false)));
+            let start = if negated { 2 } else { 1 };
+            let len = pattern.get(start + 1..)?.iter().position(|v| v.0 == ']')?;
+            let set = &pattern[start..start + 1 + len];
+            let mut found = false;
+            let mut i = 0;
+            while i < set.len() {
+                if i + 2 < set.len() && set[i + 1] == ('-', false) {
+                    found |= (set[i].0..=set[i + 2].0).contains(&c);
+                    i += 3;
+                } else {
+                    found |= set[i].0 == c;
+                    i += 1;
+                }
+            }
+            (found != negated).then_some(start + set.len() + 1)
+        }
+        (expected, _) => (expected == c).then_some(1),
+    }
+}
+
+/// Cuts a line into pipelines of commands. Refuses all it does not handle.
+fn parse_line(line: &str) -> Result<Vec<(Joint, Vec<RawCommand>)>, Reason> {
+    let mut chars = line.trim().chars().peekable();
+    let mut pipelines = vec![];
+    let mut joint = Joint::Always;
+    let mut commands = vec![];
+    let mut command = RawCommand::new();
+    let mut word: Option<Word> = None;
+    let incomplete = || Reason::from("the command is incomplete");
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => command.words.extend(word.take()),
+            '\n' | '\r' => return Err("only one line is accepted: join commands with `&&`".into()),
+            '\'' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match chars.next().ok_or_else(incomplete)? {
+                        '\'' => break,
+                        c => word.0.push((c, true)),
+                    }
+                }
+            }
+            '"' => read_double_quotes(&mut chars, word.get_or_insert_default())?,
+            '\\' => match chars.next() {
+                None | Some('\n' | '\r') => return Err(incomplete()),
+                Some(c) => word.get_or_insert_default().0.push((c, true)),
+            },
+            '`' => return Err(substitution()),
+            '$' if !matches!(chars.peek(), None | Some(' ' | '\t')) => {
+                return Err(dollar(chars.peek()));
+            }
+            '(' | ')' => return Err("parentheses are not accepted, quote them if needed".into()),
+            '<' => return Err("`<` is not accepted: give the file as an argument".into()),
+            '~' if word.is_none() => {
+                return Err("`~` is not accepted: use a path inside the project".into());
+            }
+            '#' if word.is_none() => return Err("comments are not accepted".into()),
+            '>' => {
+                let from_stderr = matches!(word.as_ref().map(|v| &v.0[..]), Some([('2', false)]));
+                let is_numbered =
+                    from_stderr || matches!(word.as_ref().map(|v| &v.0[..]), Some([('1', false)]));
+                if is_numbered {
+                    word = None;
+                }
+                command.words.extend(word.take());
+                let target = read_redirection(&mut chars, &command)?;
+                if from_stderr {
+                    command.stderr = target;
+                } else {
+                    command.stdout = target;
+                }
+            }
+            '&' if chars.next_if_eq(&'>').is_some() => {
+                command.words.extend(word.take());
+                if read_redirection(&mut chars, &command)? != Stream::Null {
+                    return Err(writes_file());
+                }
+                (command.stdout, command.stderr) = (Stream::Null, Stream::Null);
+            }
+            '|' | '&' | ';' => {
+                command.words.extend(word.take());
+                if command.words.is_empty() {
+                    return Err(incomplete());
+                }
+                commands.push(std::mem::replace(&mut command, RawCommand::new()));
+                let next_joint = match (c, chars.next_if_eq(&c).is_some()) {
+                    ('|', false) if chars.peek() == Some(&'&') => {
+                        return Err("`|&` is not accepted: use `2>&1 |`".into());
+                    }
+                    ('|', false) => continue,
+                    ('|', true) => Joint::IfFailed,
+                    ('&', true) => Joint::IfOk,
+                    ('&', false) => return Err("running in the background is not accepted".into()),
+                    _ => Joint::Always,
+                };
+                pipelines.push((joint, std::mem::take(&mut commands)));
+                joint = next_joint;
+                if c == ';' && chars.peek().is_none() {
+                    return Ok(pipelines);
+                }
+            }
+            c => word.get_or_insert_default().0.push((c, false)),
+        }
+    }
+    command.words.extend(word);
+    if command.words.is_empty() {
+        return Err(incomplete());
+    }
+    commands.push(command);
+    pipelines.push((joint, commands));
+    Ok(pipelines)
+}
+
+fn read_double_quotes(chars: &mut Peekable<Chars>, word: &mut Word) -> Result<(), Reason> {
+    loop {
+        match chars.next().ok_or("a quote is not closed")? {
+            '"' => return Ok(()),
+            '`' => return Err(substitution()),
+            '\\' => match chars.next_if(|c| matches!(c, '$' | '`' | '"' | '\\')) {
+                Some(c) => word.0.push((c, true)),
+                None if chars.peek() == Some(&'\n') => {
+                    return Err("only one line is accepted".into());
+                }
+                None => word.0.push(('\\', true)),
+            },
+            // The end of a pattern, as in `"foo$"`.
+            '$' if !matches!(chars.peek(), Some('"' | ' ' | '|' | ')')) => {
+                return Err(dollar(chars.peek()));
+            }
+            c => word.0.push((c, true)),
+        }
+    }
+}
+
+/// What follows `>`. Only `/dev/null` and the other stream are accepted.
+fn read_redirection(chars: &mut Peekable<Chars>, command: &RawCommand) -> Result<Stream, Reason> {
+    chars.next_if_eq(&'>');
+    let is_stream = chars.next_if_eq(&'&').is_some();
+    while !is_stream && chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
+    let mut target = String::new();
+    while let Some(c) = chars.next_if(|c| !matches!(c, ' ' | '\t' | '|' | '&' | ';' | '>' | '\n')) {
+        target.push(c);
+    }
+    match (is_stream, target.as_str()) {
+        (true, "1") => Ok(command.stdout),
+        (true, "2") => Ok(command.stderr),
+        (false, "/dev/null") => Ok(Stream::Null),
+        _ => Err(writes_file()),
+    }
+}
+
+fn writes_file() -> Reason {
+    "it writes to a file: output can only go to `/dev/null`".into()
+}
+
+fn substitution() -> Reason {
+    "it runs a command inside another one".into()
+}
+
+fn dollar(next: Option<&char>) -> Reason {
+    match next {
+        Some('(') => substitution(),
+        Some('?') => "`$?` is not accepted: exit codes are part of the result".into(),
+        _ => "variables are not accepted: use single quotes if `$` is plain text".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommandPolicy, HarnessSettings, Plan, Stream};
+
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// `<tmp>/project`, next to a `secret` file it must not reach.
+    struct Project {
+        dir: PathBuf,
+        policy: CommandPolicy,
+    }
+
+    impl Project {
+        fn new(tag: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("penpen-policy-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let root = dir.join("project");
+            fs::create_dir_all(root.join("src")).unwrap();
+            fs::write(dir.join("secret"), "secret").unwrap();
+            for file in [
+                "a.txt",
+                "b.txt",
+                "-delete",
+                "src/main.rs",
+                "src/lib.rs",
+                "run.sh",
+            ] {
+                fs::write(root.join(file), "text").unwrap();
+            }
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(dir.join("secret"), root.join("link")).unwrap();
+            let settings = HarnessSettings {
+                read_commands: vec!["jq".into()],
+                test_commands: vec![
+                    "cargo test".into(),
+                    "cargo clippy".into(),
+                    "./run.sh".into(),
+                ],
+                ..Default::default()
+            };
+            let policy = CommandPolicy::new(&settings, &root).unwrap();
+            Self { dir, policy }
+        }
+
+        fn argv(&self, line: &str) -> Vec<String> {
+            let mut plan = self.plan(line);
+            plan.pipelines.remove(0).1.remove(0).argv
+        }
+
+        fn plan(&self, line: &str) -> Plan {
+            self.policy
+                .check(line)
+                .unwrap_or_else(|reason| panic!("{line:?} refused: {reason}"))
+        }
+    }
+
+    impl Drop for Project {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn reading_runs_freely() {
+        let project = Project::new("read");
+        for line in [
+            "ls -la",
+            "cat src/main.rs a.txt",
+            "cat src/../a.txt",
+            "head -n 10 a.txt && tail -5 b.txt",
+            "rg foo | sort -u | head",
+            "rg -n --glob '*.rs' 'fn \\w+\\(' src",
+            "rg \"/api/users\"",
+            "rg 'a|b' ; rg \"end$\"",
+            "grep -rn --include=*.rs foo src",
+            "find . -name '*.rs' -not -path './target/*' -mtime -5",
+            "find . \\( -name a -o -name b \\) -print",
+            "sort -t, -k2,2n a.txt | uniq -c",
+            "git status --short",
+            "git --no-pager log --oneline -5",
+            "git log -n 3 --format=%h -- src",
+            "git diff HEAD~1 --stat",
+            "git show HEAD:src/main.rs",
+            "git blame -L 1,5 src/main.rs",
+            "ls nothing 2>/dev/null || echo none",
+            "ls 2>&1 > /dev/null",
+            "ls &> /dev/null;",
+            "cd src && cat main.rs",
+            "echo \"=== a > b ===\"",
+            "echo '$(rm x)' \\$HOME",
+            "test -f a.txt && echo yes",
+            "jq . /etc/hosts",
+        ] {
+            assert!(!project.plan(line).has_oracle(), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_users_test_commands_take_any_argument() {
+        let project = Project::new("oracle");
+        for line in [
+            "cargo test",
+            "cargo test --lib -- --nocapture",
+            "cargo test 2>&1 | tail -50",
+            "cargo clippy && echo --- && cargo test",
+            "cd src && cargo test",
+            "./run.sh fast",
+        ] {
+            assert!(project.plan(line).has_oracle(), "{line}");
+        }
+    }
+
+    #[test]
+    fn anything_else_is_refused() {
+        let project = Project::new("refused");
+        for line in [
+            "",
+            "rm -rf x",
+            "ls && rm -rf x",
+            "ls\nrm -rf x",
+            "ls & rm x",
+            "ls |& rm x",
+            "ls | | wc",
+            "ls &&",
+            "echo $(rm x)",
+            "echo \"$(rm x)\"",
+            "echo `rm x`",
+            "echo \"`rm x`\"",
+            "echo $HOME",
+            "echo $'x'",
+            "echo \"$HOME\"",
+            "cargo test; echo \"exit: $?\"",
+            "cat <(rm x)",
+            "(rm x)",
+            "echo 'open",
+            "echo hi > out.txt",
+            "echo hi >out.txt",
+            "echo hi >> out.txt",
+            "echo hi >| out.txt",
+            "echo hi &> out.txt",
+            "echo hi >& out.txt",
+            "echo hi > /dev/null/../../out.txt",
+            "cargo test > out.txt",
+            "ls | tee out.txt",
+            "find . | xargs rm",
+            "env rm x",
+            "sh -c 'rm x'",
+            "PAGER=rm git log",
+            "/tmp/ls",
+            "./ls",
+            "src/run.sh",
+            "cd src && ./run.sh",
+            "cargo publish",
+            "cargo testing",
+            "cargo",
+            "make",
+            "tree -o out.txt",
+            // Options that write or run something.
+            "find . -delete",
+            "find . -exec rm {} +",
+            "find . -execdir rm {} +",
+            "find . -ok rm {} +",
+            "find . -fprint out.txt",
+            "find -L .",
+            "rg --pre rm foo",
+            "rg --pre=rm foo",
+            "rg -e -- --pre=rm foo",
+            "rg --hostname-bin=rm foo",
+            "rg -nL foo",
+            "grep -R foo .",
+            "sort -o out.txt a.txt",
+            "sort -uo out.txt a.txt",
+            "sort --outp=out.txt a.txt",
+            "sort --compress-program=rm a.txt",
+            "uniq a.txt out.txt",
+            "git",
+            "git push --force",
+            "git reset --hard HEAD~3",
+            "git clean -fdx",
+            "git checkout .",
+            "git branch -D main",
+            "git grep -Orm foo",
+            "git -c core.pager=rm log",
+            "git -C .. log",
+            "git diff --output=out.txt",
+            "git diff --outp=out.txt",
+            "git log --ext-diff",
+            // Outside the project.
+            "cat ../secret",
+            "cat src/../../secret",
+            "cat ~/.ssh/id_rsa",
+            "ls /",
+            "grep -f../secret a.txt",
+            "grep -nf../secret a.txt",
+            "grep --file=../secret a.txt",
+            "git diff --no-index a.txt ../secret",
+            "cd .. && ls",
+            "cd src; ls",
+            "cd src || ls",
+            "cd src",
+            "ls && cd src && ls",
+        ] {
+            let result = project.policy.check(line);
+            assert!(result.is_err(), "{line:?} accepted: {result:?}");
+        }
+        #[cfg(unix)]
+        for line in [
+            "cat /etc/passwd",
+            "cat /etc/pass*",
+            "cat link",
+            "cat lin*",
+            "grep -flink a.txt",
+        ] {
+            assert!(project.policy.check(line).is_err(), "{line:?} accepted");
+        }
+    }
+
+    #[test]
+    fn arguments_are_what_a_shell_would_pass() {
+        let project = Project::new("argv");
+        for (line, expected) in [
+            (r#"echo a"b c"'d e'\ f"#, vec!["echo", "ab cd e f"]),
+            (r#"echo "" "\"\$\n""#, vec!["echo", "", "\"$\\n"]),
+            ("ls *.txt", vec!["ls", "a.txt", "b.txt"]),
+            ("ls '*.txt' no*pe", vec!["ls", "*.txt", "no*pe"]),
+            ("ls s?c/[l-m]*.rs", vec!["ls", "src/lib.rs", "src/main.rs"]),
+            ("ls [!ab]*.sh", vec!["ls", "run.sh"]),
+            ("ls *delete", vec!["ls", "./-delete"]),
+        ] {
+            assert_eq!(project.argv(line), expected, "{line}");
+        }
+    }
+
+    #[test]
+    fn redirections_apply_in_order() {
+        let project = Project::new("streams");
+        for (line, stdout, stderr) in [
+            ("ls 2>&1", Stream::Out, Stream::Out),
+            ("ls >/dev/null 2>&1", Stream::Null, Stream::Null),
+            ("ls 2>&1 >/dev/null", Stream::Null, Stream::Out),
+            ("echo 2 >&2", Stream::Err, Stream::Err),
+        ] {
+            let plan = project.plan(line);
+            let step = &plan.pipelines[0].1[0];
+            assert_eq!((step.stdout, step.stderr), (stdout, stderr), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_config_entry_is_the_start_of_one_command() {
+        for entry in ["", "cargo test && rm x", "cargo test > out", "ls | wc"] {
+            let settings = HarnessSettings {
+                test_commands: vec![entry.into()],
+                ..Default::default()
+            };
+            let reason = CommandPolicy::new(&settings, &std::env::temp_dir())
+                .err()
+                .unwrap_or_else(|| panic!("{entry:?} accepted"));
+            assert!(reason.contains("test_commands"), "{reason}");
+        }
+    }
+}

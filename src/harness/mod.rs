@@ -7,6 +7,8 @@ pub mod assets;
 pub mod backlog;
 pub mod blackboard;
 pub mod close;
+pub mod command_policy;
+pub mod command_runner;
 pub mod control;
 pub mod delegate;
 pub mod dev_state;

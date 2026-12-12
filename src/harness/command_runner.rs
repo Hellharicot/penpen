@@ -1,0 +1,460 @@
+//! Runs the commands of the agents, with their output, a time limit and CTRL+C.
+use super::command_policy::{Joint, Plan, Step, Stream};
+use crate::utils::{AbortSignal, SHELL};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+
+use std::collections::VecDeque;
+use std::io::{PipeReader, PipeWriter, Read, Write, pipe};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(20);
+/// For programs left in the background, which keep the output open.
+const OUTPUT_GRACE: Duration = Duration::from_millis(500);
+const NOT_STARTED: i32 = 127;
+
+pub enum Job {
+    /// Checked: run without a shell.
+    Plan(Plan),
+    /// Approved by the user: run as written, by their shell.
+    Approved { line: String, cwd: PathBuf },
+}
+
+/// Stops the command when the caller stops waiting for it, for whatever reason.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Runs the job in the background. CTRL+C stops it.
+pub async fn run(
+    job: Job,
+    timeout: Duration,
+    max_chars: usize,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let _guard = CancelOnDrop(cancelled.clone());
+    let flag = cancelled.clone();
+    let mut task =
+        tokio::task::spawn_blocking(move || run_blocking(job, timeout, max_chars, &flag));
+    tokio::select! {
+        result = &mut task => result.context("The command runner failed")?,
+        _ = tokio::signal::ctrl_c() => {
+            cancelled.store(true, Ordering::SeqCst);
+            if let Some(signal) = abort_signal {
+                signal.set_ctrlc();
+            }
+            let _ = task.await;
+            bail!("Command interrupted (CTRL+C)")
+        }
+    }
+}
+
+fn run_blocking(
+    job: Job,
+    timeout: Duration,
+    max_chars: usize,
+    cancelled: &AtomicBool,
+) -> Result<Value> {
+    let (reader, sink) = pipe().context("Unable to create a pipe")?;
+    let (output, output_done) = collect_output(reader, max_chars);
+    // An approved command may ask for a password, which takes the terminal's own group.
+    let (plan, own_group) = match job {
+        Job::Plan(plan) => (plan, true),
+        Job::Approved { line, cwd } => (shell_plan(line, cwd), false),
+    };
+    let mut runner = Runner {
+        plan: &plan,
+        sink,
+        own_group,
+        deadline: Instant::now() + timeout,
+        cancelled,
+        stopped: false,
+    };
+    let codes = runner.run_all()?;
+    let timed_out = runner.stopped;
+    drop(runner);
+    let _ = output_done.recv_timeout(OUTPUT_GRACE);
+
+    let mut result = json!({
+        "exit_code": if timed_out { -1 } else { exit_code(&plan, &codes) },
+        "timed_out": timed_out,
+        "timeout_secs": timeout.as_secs(),
+        "output": output.lock().unwrap().text(),
+    });
+    let steps = plan.pipelines.iter().flat_map(|(_, steps)| steps);
+    let commands: Vec<Value> = steps
+        .zip(codes.iter().flatten())
+        .map(|(step, code)| match code {
+            Some(code) => json!({"command": step.argv.join(" "), "exit_code": code}),
+            None => json!({"command": step.argv.join(" "), "skipped": true}),
+        })
+        .collect();
+    if commands.len() > 1 {
+        result["commands"] = commands.into();
+    }
+    Ok(result)
+}
+
+fn shell_plan(line: String, cwd: PathBuf) -> Plan {
+    let step = Step {
+        argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
+        stdout: Stream::Out,
+        stderr: Stream::Err,
+        is_oracle: false,
+    };
+    Plan {
+        cwd,
+        pipelines: vec![(Joint::Always, vec![step])],
+    }
+}
+
+/// The exit code of each command, `None` when it did not run.
+type Codes = Vec<Vec<Option<i32>>>;
+
+/// With oracle commands, they alone decide, wherever they are in the line: neither
+/// `| tail`, `|| true` nor not running at all can pass for a success.
+fn exit_code(plan: &Plan, codes: &Codes) -> i32 {
+    if !plan.has_oracle() {
+        let last = codes.iter().rev().find_map(|v| *v.last()?);
+        return last.unwrap_or_default();
+    }
+    let steps = plan.pipelines.iter().flat_map(|(_, steps)| steps);
+    steps
+        .zip(codes.iter().flatten())
+        .filter(|(step, _)| step.is_oracle)
+        .map(|(_, code)| code.unwrap_or(1))
+        .find(|code| *code != 0)
+        .unwrap_or_default()
+}
+
+struct Runner<'a> {
+    plan: &'a Plan,
+    sink: PipeWriter,
+    /// So that stopping a command also stops what it started.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    own_group: bool,
+    deadline: Instant,
+    cancelled: &'a AtomicBool,
+    stopped: bool,
+}
+
+impl Runner<'_> {
+    fn run_all(&mut self) -> Result<Codes> {
+        let mut codes = vec![];
+        let mut is_ok = true;
+        for (joint, steps) in &self.plan.pipelines {
+            let is_due = match joint {
+                Joint::Always => true,
+                Joint::IfOk => is_ok,
+                Joint::IfFailed => !is_ok,
+            };
+            if self.stopped || !is_due {
+                codes.push(vec![None; steps.len()]);
+                continue;
+            }
+            let pipeline = self.run_pipeline(steps)?;
+            is_ok = pipeline.last() == Some(&0)
+                && steps
+                    .iter()
+                    .zip(&pipeline)
+                    .all(|(v, c)| !v.is_oracle || *c == 0);
+            codes.push(pipeline.into_iter().map(Some).collect());
+        }
+        Ok(codes)
+    }
+
+    fn run_pipeline(&mut self, steps: &[Step]) -> Result<Vec<i32>> {
+        let mut children: Vec<Option<Child>> = vec![];
+        let mut input = Stdio::null();
+        for (i, step) in steps.iter().enumerate() {
+            let (next_input, stdout) = if i + 1 == steps.len() {
+                (Stdio::null(), self.sink.try_clone()?)
+            } else {
+                let (reader, writer) = pipe()?;
+                (reader.into(), writer)
+            };
+            let stdio = |stream| -> Result<Stdio> {
+                Ok(match stream {
+                    Stream::Out => stdout.try_clone()?.into(),
+                    Stream::Err => self.sink.try_clone()?.into(),
+                    Stream::Null => Stdio::null(),
+                })
+            };
+            let mut command = Command::new(&step.argv[0]);
+            command
+                .args(&step.argv[1..])
+                .current_dir(&self.plan.cwd)
+                .stdin(std::mem::replace(&mut input, next_input))
+                .stdout(stdio(step.stdout)?)
+                .stderr(stdio(step.stderr)?);
+            #[cfg(unix)]
+            if self.own_group {
+                use std::os::unix::process::CommandExt;
+                let leader = children.iter().flatten().next();
+                command.process_group(leader.map_or(0, |v| v.id() as i32));
+            }
+            children.push(match command.spawn() {
+                Ok(child) => Some(child),
+                Err(err) => {
+                    let _ = writeln!(self.sink, "{}: {err}", step.argv[0]);
+                    None
+                }
+            });
+        }
+        self.wait(children)
+    }
+
+    fn wait(&mut self, mut children: Vec<Option<Child>>) -> Result<Vec<i32>> {
+        loop {
+            let mut is_running = false;
+            // The first one is waited for last: its id is the group's until then.
+            for child in children.iter_mut().rev().flatten() {
+                is_running |= !is_running && child.try_wait()?.is_none();
+            }
+            if !is_running {
+                break;
+            }
+            if Instant::now() >= self.deadline || self.cancelled.load(Ordering::SeqCst) {
+                self.stopped = true;
+                self.kill(&mut children);
+                break;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        children
+            .iter_mut()
+            .map(|child| match child {
+                Some(child) => Ok(status_code(child.wait()?)),
+                None => Ok(NOT_STARTED),
+            })
+            .collect()
+    }
+
+    fn kill(&self, children: &mut [Option<Child>]) {
+        #[cfg(unix)]
+        if self.own_group
+            && let Some(leader) = children.iter().flatten().next()
+        {
+            // SAFETY: only sends a signal. The leader has not been waited for, so its id
+            // still names the group created for this pipeline.
+            unsafe { libc::kill(-(leader.id() as i32), libc::SIGKILL) };
+        }
+        for child in children.iter_mut().flatten() {
+            let _ = child.kill();
+        }
+    }
+}
+
+fn status_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return 128 + signal;
+        }
+    }
+    status.code().unwrap_or(-1)
+}
+
+/// Reads while the command runs: it would block once the pipe is full.
+fn collect_output(
+    mut reader: PipeReader,
+    max_chars: usize,
+) -> (Arc<Mutex<Output>>, mpsc::Receiver<()>) {
+    let output = Arc::new(Mutex::new(Output::new(max_chars)));
+    let (done, output_done) = mpsc::channel();
+    let shared = output.clone();
+    thread::spawn(move || {
+        let mut buffer = [0; 8192];
+        while let Ok(len @ 1..) = reader.read(&mut buffer) {
+            shared.lock().unwrap().push(&buffer[..len]);
+        }
+        let _ = done.send(());
+    });
+    (output, output_done)
+}
+
+/// The start and the end of the output: test runners print their summary last.
+struct Output {
+    start: Vec<u8>,
+    end: VecDeque<u8>,
+    omitted: usize,
+    half: usize,
+}
+
+impl Output {
+    fn new(max: usize) -> Self {
+        Self {
+            start: vec![],
+            end: VecDeque::new(),
+            omitted: 0,
+            half: max.div_ceil(2),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        let free = self.half - self.start.len();
+        let (start, rest) = bytes.split_at(free.min(bytes.len()));
+        self.start.extend(start);
+        self.end.extend(rest);
+        let excess = self.end.len().saturating_sub(self.half);
+        self.end.drain(..excess);
+        self.omitted += excess;
+    }
+
+    fn text(&self) -> String {
+        let end: Vec<u8> = self.end.iter().copied().collect();
+        if self.omitted == 0 {
+            return String::from_utf8_lossy(&[&self.start[..], &end].concat()).into_owned();
+        }
+        format!(
+            "{}\n\n[TRUNCATED: {} bytes omitted here]\n\n{}",
+            String::from_utf8_lossy(&self.start),
+            self.omitted,
+            String::from_utf8_lossy(&end)
+        )
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Job, run};
+    use crate::config::settings::HarnessSettings;
+    use crate::harness::command_policy::CommandPolicy;
+
+    use serde_json::Value;
+
+    use std::time::{Duration, Instant};
+
+    /// `sh -c` stands for any oracle command, with the exit code it is given.
+    async fn run_line(line: &str, timeout_secs: u64) -> Value {
+        let settings = HarnessSettings {
+            test_commands: vec!["sh -c".into()],
+            read_commands: vec!["seq".into(), "tr".into()],
+            ..Default::default()
+        };
+        let policy = CommandPolicy::new(&settings, &std::env::temp_dir()).unwrap();
+        let plan = policy.check(line).unwrap();
+        let timeout = Duration::from_secs(timeout_secs);
+        run(Job::Plan(plan), timeout, 1000, None).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn nothing_hides_the_failure_of_an_oracle_command() {
+        for (line, expected) in [
+            ("sh -c 'exit 0'", 0),
+            ("sh -c 'exit 3'", 3),
+            ("sh -c 'exit 3' | tail -5", 3),
+            ("sh -c 'exit 3' || true", 3),
+            ("sh -c 'exit 3'; echo done", 3),
+            ("sh -c 'exit 0' && sh -c 'exit 4'", 4),
+            ("false && sh -c 'exit 0'", 1),
+            ("sh -c 'echo ok' | grep FAILED", 0),
+        ] {
+            assert_eq!(run_line(line, 5).await["exit_code"], expected, "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn lines_run_as_in_a_shell() {
+        for (line, expected) in [
+            ("seq 3 | sort -r | head -2", "3\n2\n"),
+            ("false && echo a || echo b", "b\n"),
+            ("true || echo a && echo b", "b\n"),
+            ("false; echo a", "a\n"),
+            ("sh -c 'echo a; echo b >&2' 2>/dev/null", "a\n"),
+            ("sh -c 'echo b >&2' 2>&1 | tr b c", "c\n"),
+            ("echo a >&2 | tr a b", "a\n"),
+        ] {
+            assert_eq!(run_line(line, 5).await["output"], expected, "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn each_command_has_its_exit_code() {
+        let result = run_line("sh -c 'exit 3' && echo a", 5).await;
+        assert_eq!(result["commands"][0]["exit_code"], 3);
+        assert_eq!(result["commands"][1]["skipped"], true);
+    }
+
+    #[tokio::test]
+    async fn long_output_does_not_block_and_keeps_both_ends() {
+        let result = run_line("seq 200000", 20).await;
+        assert_eq!(result["timed_out"], false);
+        let output = result["output"].as_str().unwrap();
+        assert!(output.starts_with("1\n2\n"), "{output}");
+        assert!(output.ends_with("\n200000\n"), "{output}");
+        assert!(output.len() < 1200);
+    }
+
+    #[tokio::test]
+    async fn a_timeout_stops_everything_that_was_started() {
+        let file = std::env::temp_dir().join(format!("penpen-timeout-{}", std::process::id()));
+        let line = format!(
+            "sh -c '(sleep 2; touch {}) & sleep 30' | tail",
+            file.display()
+        );
+        let start = Instant::now();
+        let result = run_line(&line, 1).await;
+        assert_eq!(result["timed_out"], true);
+        assert_ne!(result["exit_code"], 0);
+        assert!(start.elapsed() < Duration::from_millis(1900));
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(!file.exists(), "a child survived the timeout");
+    }
+
+    #[tokio::test]
+    async fn a_command_nobody_waits_for_is_stopped() {
+        let file = std::env::temp_dir().join(format!("penpen-dropped-{}", std::process::id()));
+        let line = format!("sh -c 'sleep 1; touch {}'", file.display());
+        let run = run_line(&line, 10);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), run)
+                .await
+                .is_err()
+        );
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert!(!file.exists(), "the command went on");
+    }
+
+    #[tokio::test]
+    async fn a_program_left_in_the_background_does_not_hold_the_result() {
+        let start = Instant::now();
+        let result = run_line("sh -c 'sleep 5 & echo a'", 10).await;
+        assert_eq!(result["output"], "a\n");
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_is_a_failure() {
+        let settings = HarnessSettings {
+            test_commands: vec!["penpen-no-such-program".into()],
+            ..Default::default()
+        };
+        let policy = CommandPolicy::new(&settings, &std::env::temp_dir()).unwrap();
+        let plan = policy.check("penpen-no-such-program | tail").unwrap();
+        let result = run(Job::Plan(plan), Duration::from_secs(5), 1000, None).await;
+        assert_eq!(result.unwrap()["exit_code"], 127);
+    }
+
+    #[tokio::test]
+    async fn an_approved_line_is_run_by_the_shell() {
+        let job = Job::Approved {
+            line: "echo $((1 + 2))".into(),
+            cwd: std::env::temp_dir(),
+        };
+        let result = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
+        assert_eq!(result["output"], "3\n");
+    }
+}
