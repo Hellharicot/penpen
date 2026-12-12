@@ -1,6 +1,5 @@
-//! Who gets a message typed in DEV mode: the pilot of the current phase or, while an
-//! agent is running, a queue read when it returns. Also the state to forget between
-//! phases.
+//! Who gets a message: the pilot of the current phase for the user's, the calling agent for
+//! the questions of a sub-agent. Also the state to forget between phases.
 use crate::chat::AppContext;
 use crate::harness::attempts;
 use crate::harness::dev_state::dev_state_mut;
@@ -9,27 +8,53 @@ use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 
-use std::sync::Mutex;
-
-static PENDING_MESSAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
-
-/// While set, the REPL queues what the user types.
-static EXECUTION_IN_PROGRESS: Mutex<bool> = Mutex::new(false);
+use std::sync::{Mutex, MutexGuard};
 
 /// The user is only asked once whether to move to the next phase.
 static NEXT_PROMPTED: Mutex<bool> = Mutex::new(false);
 
-/// The pilot waiting for the running sub-agent, which answers its questions.
-static CALLER_PILOT: Mutex<Option<String>> = Mutex::new(None);
+/// The questions of the running sub-agent for the agent that called it. `None` when no
+/// agent is there to answer.
+static QUESTIONS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
-pub fn caller_pilot() -> Option<String> {
-    CALLER_PILOT.lock().ok().and_then(|g| g.clone())
+fn questions() -> MutexGuard<'static, Option<Vec<String>>> {
+    QUESTIONS.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-pub(crate) fn set_caller_pilot(pilot: Option<String>) {
-    if let Ok(mut g) = CALLER_PILOT.lock() {
-        *g = pilot;
+/// Held by an agent while its sub-agent runs, to get its questions.
+pub struct Caller(());
+
+impl Caller {
+    pub fn listen() -> Self {
+        *questions() = Some(vec![]);
+        Self(())
     }
+
+    /// The questions asked, if any.
+    pub fn take_question(self) -> Option<String> {
+        let asked = questions().take()?.join("\n\n");
+        (!asked.is_empty()).then_some(asked)
+    }
+}
+
+impl Drop for Caller {
+    fn drop(&mut self) {
+        *questions() = None;
+    }
+}
+
+/// Returns `false` when there is no calling agent to answer.
+pub fn ask_caller(question: &str) -> bool {
+    let mut questions = questions();
+    if let Some(asked) = questions.as_mut() {
+        asked.push(question.trim().to_string());
+    }
+    questions.is_some()
+}
+
+/// The sub-agent must then end its turn: its caller only answers once it has returned.
+pub fn is_caller_asked() -> bool {
+    questions().as_ref().is_some_and(|v| !v.is_empty())
 }
 
 pub fn next_prompted() -> bool {
@@ -42,49 +67,12 @@ pub fn set_next_prompted(prompted: bool) {
     }
 }
 
-pub fn execution_in_progress() -> bool {
-    EXECUTION_IN_PROGRESS.lock().map(|b| *b).unwrap_or(false)
-}
-
-pub fn set_execution_in_progress(running: bool) {
-    if let Ok(mut b) = EXECUTION_IN_PROGRESS.lock() {
-        *b = running;
-    }
-}
-
 /// At the end of the pipeline, a new message starts over with the specs.
 pub fn route_target_pilot(phase: Phase) -> &'static str {
     match phase {
         Phase::EndOfPipeline => Phase::Phase1Spec.pilot(),
         other => other.pilot(),
     }
-}
-
-pub fn enqueue_pending_message(message: &str) {
-    if let Ok(mut queue) = PENDING_MESSAGES.lock() {
-        queue.push(message.to_string());
-    }
-}
-
-pub fn drain_pending_messages() -> Vec<String> {
-    match PENDING_MESSAGES.lock() {
-        Ok(mut queue) => std::mem::take(&mut *queue),
-        Err(_) => Vec::new(),
-    }
-}
-
-pub fn pending_count() -> usize {
-    PENDING_MESSAGES.lock().map(|q| q.len()).unwrap_or(0)
-}
-
-/// Tells the user's messages from the sub-agent's result.
-pub fn format_pending_for_pilot(messages: &[String]) -> String {
-    let mut out = String::new();
-    for m in messages {
-        out.push_str("\n\n## User message (pending during execution)\n\n");
-        out.push_str(m.trim());
-    }
-    out
 }
 
 pub fn route_free_message(config: &AppContext, message: &str) -> Result<(String, String)> {
@@ -126,16 +114,13 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
     dev_state_mut(&mut config.conversation.write())
         .subagent_sessions
         .clear();
-    let _ = drain_pending_messages();
     attempts::forget_all();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Phase, attempts, enqueue_pending_message, pending_count, purge_ram, route_target_pilot,
-    };
+    use super::{Phase, attempts, purge_ram, route_target_pilot};
     use crate::chat::AppContext;
     use crate::harness::dev_state::dev_state;
 
@@ -145,16 +130,13 @@ mod tests {
     }
 
     #[test]
-    fn purge_ram_clears_the_pending_queue_and_the_attempts() {
-        enqueue_pending_message("pending");
+    fn purge_ram_forgets_the_session_and_the_attempts() {
         attempts::record_failure("T-purge", "reason");
-        assert!(pending_count() > 0);
         assert!(attempts::failure_count("T-purge") > 0);
 
         let config: crate::chat::AppContext = AppContext::default();
         purge_ram(&config).unwrap();
 
-        assert_eq!(pending_count(), 0);
         assert_eq!(attempts::failure_count("T-purge"), 0);
         assert!(config.conversation.read().session.is_none());
         assert!(

@@ -13,7 +13,7 @@ use crate::harness::assets::{
 };
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
-use crate::harness::routing::{drain_pending_messages, format_pending_for_pilot, is_aborted};
+use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, wait_abort_signal};
 
@@ -110,6 +110,12 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;
             let task = crate::harness::backlog::validate_dispatch_task(&dir, &task_id)?;
+            if let Some(answer) = arguments["answer"]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+            {
+                return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
+            }
             Ok(crate::harness::backlog::build_task_context(&task)
                 + &crate::harness::attempts::describe_failures(&task_id))
         }
@@ -363,8 +369,6 @@ impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
         crate::harness::set_dev_pilot(config, &format!("%{role}%"));
-        // Lets the sub-agent's questions reach the pilot that called it.
-        crate::harness::routing::set_caller_pilot(saved_pilot.clone());
         Self {
             config: config.clone(),
             saved_pilot,
@@ -375,7 +379,6 @@ impl SubagentPilotGuard {
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
         dev_state_mut(&mut self.config.conversation.write()).pilot = self.saved_pilot.clone();
-        crate::harness::routing::set_caller_pilot(None);
     }
 }
 
@@ -517,14 +520,10 @@ pub(crate) async fn run_subagent_session_inner(
         );
         messages.push(assistant_msg.clone());
         new_messages.push(assistant_msg);
-        let pending = drain_pending_messages();
-        if !pending.is_empty() {
-            let pending_msg = Message::new(
-                MessageRole::User,
-                MessageContent::Text(format_pending_for_pilot(&pending)),
-            );
-            messages.push(pending_msg.clone());
-            new_messages.push(pending_msg);
+        if is_caller_asked() {
+            final_text = "(waiting for the answer to my question)".to_string();
+            completed = true;
+            break;
         }
         final_text = output.text;
     }
