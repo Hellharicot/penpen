@@ -402,7 +402,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
                 }
                 Escalation::ConsultArchitect => {
                     let q = json!({"question": format!("La tâche {} est bloquée (BLOCKED #{n}). Quelle approche alternative ?", task.id)});
-                    eval_delegate_tool(config, "ask_backlogger", &q, Some(abort_signal.clone()))
+                    eval_delegate_tool(config, "dispatch_backlogger", &q, Some(abort_signal.clone()))
                         .await?;
                 }
                 Escalation::Interrupt => {
@@ -432,7 +432,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
                 title: task.title.clone(),
                 done: true,
             };
-            commit_task_if_dirty(&plan_task)?;
+            commit_task_if_dirty(&plan_task, &task.title)?;
             crate::harness::backlog::mark_task_done(&dir, &task.id)?;
             reset_blocked(&task.id);
             println!("✓ tâche {} terminée et cochée.", task.id);

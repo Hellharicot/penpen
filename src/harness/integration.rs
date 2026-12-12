@@ -266,14 +266,14 @@ mod tests {
                     && t.status == crate::harness::backlog::BacklogStatus::Pending),
             "T-1 doit être pending"
         );
-        let r = with_cwd(&repo, || report_task(&bb, "T-1", "done"))
+        let r = with_cwd(&repo, || report_task(&bb, "T-1", "done", "Implémente la tâche T-1 du backlog"))
             .unwrap_or_else(|e| panic!("T-1 done: {e}"));
         assert!(
             r.committed,
             "commit attendu (backlog.yaml modifié par mark_task_done): {r:?}"
         );
         // T-2 : mark_task_done modifie backlog.yaml -> commit créé.
-        let r = with_cwd(&repo, || report_task(&bb, "T-2", "done"))
+        let r = with_cwd(&repo, || report_task(&bb, "T-2", "done", "Ajoute les tests unitaires de la tâche T-2"))
             .unwrap_or_else(|e| panic!("T-2 done: {e}"));
         assert!(r.committed, "commit attendu (backlog.yaml modifié): {r:?}");
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
@@ -284,8 +284,8 @@ mod tests {
         );
         let (_, log) = git_in(&repo, &["log", "--oneline", PENPEN_BRANCH]);
         assert!(
-            log.contains("penpen(T-2):"),
-            "commit de tâche attendu: {log}"
+            log.contains("test(T-2): Ajoute les tests unitaires de la tâche T-2"),
+            "commit Angular attendu: {log}"
         );
 
         // finish_execution -> transition auto Phase 5 (toutes tâches cochées
@@ -458,12 +458,12 @@ mod tests {
             }],
         )
         .unwrap();
-        let r1 = report_task(&bb, "T-1", "blocked").unwrap();
+        let r1 = report_task(&bb, "T-1", "blocked", "Bloqué en attente de clarification").unwrap();
         assert_eq!(r1.blocked_count, 1);
         assert!(r1.escalation.is_some());
-        let r2 = report_task(&bb, "T-1", "blocked").unwrap();
+        let r2 = report_task(&bb, "T-1", "blocked", "Toujours bloqué après consultation explorer").unwrap();
         assert_eq!(r2.blocked_count, 2);
-        let r3 = report_task(&bb, "T-1", "blocked").unwrap();
+        let r3 = report_task(&bb, "T-1", "blocked", "Toujours bloqué après consultation architecte").unwrap();
         assert_eq!(r3.blocked_count, 3);
         // C57b : backlog.yaml ne contient aucun marqueur BLOCKED (décision Q7).
         let backlog = fs::read_to_string(bb.join("backlog.yaml")).unwrap();
@@ -503,8 +503,8 @@ mod tests {
     }
 
     /// C57h-1 : scénario Phase 3 complet (mock délégation) — planner →
-    /// ask_backlogger → finish_architecture → add_task → backlog APPROVED →
-    /// transition Phase 4. La délégation `ask_backlogger` est mockée (pas
+    /// dispatch_backlogger → finish_architecture → add_task → backlog APPROVED →
+    /// transition Phase 4. La délégation `dispatch_backlogger` est mockée (pas
     /// d'appel LLM) : on vérifie la chaîne de verrous côté harnais.
     #[test]
     fn c57h_phase3_full_chain_planner_to_phase4() {
@@ -523,13 +523,13 @@ mod tests {
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
 
-        // (mock) 1re délégation ask_backlogger : le planner délègue la rédaction
+        // (mock) 1re délégation dispatch_backlogger : le planner délègue la rédaction
         // de architecture.md — simulé par write_body + finish_architecture.
         write_body(&bb, "architecture.md", "# Architecture\n\nChoix.\n").unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
 
-        // (mock) 2e délégation ask_backlogger : add_task une à une.
+        // (mock) 2e délégation dispatch_backlogger : add_task une à une.
         let mut prompter = MockPrompter;
         let v = eval_control_tool_in(
             &bb,
@@ -962,13 +962,13 @@ mod tests {
             // Délégation jamais exposée aux non-pilotes.
             for t in [
                 "ask_explorer",
-                "ask_backlogger",
+                "dispatch_backlogger",
                 "ask_tester",
                 "ask_fixer",
                 "dispatch_dev",
             ] {
                 let expected = match t {
-                    "ask_backlogger" => role == "planner",
+                    "dispatch_backlogger" => role == "planner",
                     "ask_fixer" | "dispatch_dev" => role == "lead",
                     "ask_explorer" => matches!(role, "auditor" | "planner" | "lead"),
                     "ask_tester" => role == "reviewer",

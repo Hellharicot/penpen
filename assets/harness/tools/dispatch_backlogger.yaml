@@ -1,0 +1,10 @@
+name: dispatch_backlogger
+description: "Transmet `architecture.md` à l'agent %backlogger% pour qu'il produise backlog.yaml."
+parameters:
+  type: object
+  properties:
+    question:
+      type: string
+      description: Contexte à transmettre à %backlogger% (architecture.md, delta à couvrir, OBJ-x déjà couverts).
+  required:
+    - question

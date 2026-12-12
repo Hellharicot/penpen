@@ -1,5 +1,7 @@
 name: finish_audit
-description: Termine la phase d'audit en rendant le verdict final (GO | BLOCKED).
+description: >-
+  Rend le verdict de l'audit (GO | BLOCKED) dans audit.md. Le verdict GO avec
+  gate APPROVED (posé via `:next`) permet de passer à la Phase 3 (Plan).
 parameters:
   type: object
   properties:

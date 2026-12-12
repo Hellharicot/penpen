@@ -133,15 +133,95 @@ pub fn penpen_branch_exists() -> Result<bool> {
     git_ok(&["show-ref", "--verify", "--quiet", "refs/heads/penpen"])
 }
 
-/// Commit automatique d'une tâche Phase 4 (backlog étape 36) :
-/// `penpen(T-x): <titre>` sur la branche courante. Retourne `Ok(true)` si un
-/// commit a été créé, `Ok(false)` si le working tree était propre.
-pub fn git_commit_task(task_id: &str, title: &str) -> Result<bool> {
+/// Type de commit Angular (Conventional Commits) déduit de la nature du
+/// travail rapporté (backlog étape 6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitType {
+    Feat,
+    Fix,
+    Refactor,
+    Test,
+    Docs,
+    Chore,
+}
+
+impl CommitType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CommitType::Feat => "feat",
+            CommitType::Fix => "fix",
+            CommitType::Refactor => "refactor",
+            CommitType::Test => "test",
+            CommitType::Docs => "docs",
+            CommitType::Chore => "chore",
+        }
+    }
+}
+
+/// Déduit le type Angular d'un commit depuis le résumé de `report_task`
+/// (minuscules, recherche par mots-clés ; `feat` par défaut).
+pub fn commit_type_for_summary(summary: &str) -> CommitType {
+    let s = summary.to_lowercase();
+    let has = |keywords: &[&str]| keywords.iter().any(|k| s.contains(k));
+    if has(&["test", "tests", "cargo test", "unit test"]) {
+        CommitType::Test
+    } else if has(&["fix", "bug", "hotfix", "corrige", "répare", "repare"]) {
+        CommitType::Fix
+    } else if has(&["refactor", "refacto", "clean", "nettoie", "renomme", "renomme"]) {
+        CommitType::Refactor
+    } else if has(&["doc", "readme", "documentation"]) {
+        CommitType::Docs
+    } else if has(&["chore", "ci", "deps", "dépendance", "dependance", "config"]) {
+        CommitType::Chore
+    } else {
+        CommitType::Feat
+    }
+}
+
+/// Nettoie un sujet de commit : espaces/sauts de ligne ramenés à une seule
+/// espace, trim, tronqué à 72 caractères sans couper un mot ; repli
+/// descriptif si vide.
+pub fn sanitize_commit_subject(summary: &str) -> String {
+    let collapsed: String = summary
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let trimmed = collapsed.trim();
+    if trimmed.is_empty() {
+        return "tâche terminée".to_string();
+    }
+    const MAX: usize = 72;
+    if trimmed.len() <= MAX {
+        return trimmed.to_string();
+    }
+    let cut = &trimmed[..MAX];
+    match cut.rfind(' ') {
+        Some(idx) if idx > 0 => cut[..idx].to_string(),
+        _ => cut.to_string(),
+    }
+}
+
+/// Construit le message de commit au standard Angular
+/// `type(scope): sujet`, ex. `feat(T-1): ajoute le flag --x`.
+pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &str) -> String {
+    format!(
+        "{}({}): {}",
+        commit_type.as_str(),
+        task_id,
+        sanitize_commit_subject(summary)
+    )
+}
+
+/// Commit automatique d'une tâche Phase 4 (backlog étape 36) au standard
+/// Angular `type(T-x): <sujet>` sur la branche courante, le type étant
+/// déduit du résumé et le sujet étant le résumé nettoyé. Retourne `Ok(true)`
+/// si un commit a été créé, `Ok(false)` si le working tree était propre.
+pub fn git_commit_task(task_id: &str, summary: &str) -> Result<bool> {
     if !is_git_dirty()? {
         return Ok(false);
     }
     git(&["add", "-A"])?;
-    let msg = format!("penpen({task_id}): {title}");
+    let msg = angular_commit_message(commit_type_for_summary(summary), task_id, summary);
     let (ok, _, stderr) = git(&["commit", "-m", &msg])?;
     if !ok {
         bail!("Échec du commit automatique `{msg}` : {stderr}");
@@ -713,7 +793,7 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "Depuis `specs.yaml` (`LOCKED`) sur le blackboard, confronte la spec au dépôt réel et rends ton verdict dans `audit.md`."
         }
         "plan" => {
-            "Depuis `specs.yaml` (`LOCKED`) et `architecture.md` sur le blackboard, fais produire le découpage en tâches `T-x` dans `backlog.yaml` (via `ask_backlogger` + `add_task`, champ `covers` obligatoire) et valide sa couverture des objectifs de `specs.yaml` avant `finish_backlog` (qui exige `backlog: APPROVED` + `architecture: APPROVED` + backlog non vide + `specs: LOCKED` + `gate: APPROVED` pour passer en Phase 4)."
+            "Depuis `specs.yaml` (`LOCKED`) et `architecture.md` sur le blackboard, fais produire le découpage en tâches `T-x` dans `backlog.yaml` (via `dispatch_backlogger` + `add_task`, champ `covers` obligatoire) et valide sa couverture des objectifs de `specs.yaml` avant `finish_backlog` (qui exige `backlog: APPROVED` + `architecture: APPROVED` + backlog non vide + `specs: LOCKED` + `gate: APPROVED` pour passer en Phase 4)."
         }
         "exec" => {
             "Depuis `backlog.yaml` (`APPROVED`) sur le blackboard, enchaîne les tâches `pending` dans l'ordre via `%dev%` jusqu'à épuisement du backlog."
@@ -1018,11 +1098,13 @@ pub async fn reload_archive(config: &AppContext, ts_arg: Option<&str>) -> Result
 mod tests {
     use super::{
         AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
-        apply_orphan_session_choice_in, apply_phase_command, bail, blackboard_file_content,
-        clear_role_for_dev, create_dir_all, current_repo_fingerprint, ensure_blackboard_file,
-        force_stream_in_dev, init_blackboard, penpen_has_phase4_commits, phase_kickoff,
-        project_harness_dir, project_name, read_state_file, reload_archive, rev_list_count_beyond,
-        strip_leading_delimiter, timestamp, update_state_typed, verify_git_integrity, write,
+        angular_commit_message, apply_orphan_session_choice_in, apply_phase_command, bail,
+        blackboard_file_content, clear_role_for_dev, commit_type_for_summary, create_dir_all,
+        current_repo_fingerprint, ensure_blackboard_file, force_stream_in_dev, git_commit_task,
+        init_blackboard, penpen_has_phase4_commits, phase_kickoff, project_harness_dir,
+        project_name, read_state_file, reload_archive, rev_list_count_beyond,
+        sanitize_commit_subject, strip_leading_delimiter, timestamp, update_state_typed,
+        verify_git_integrity, write, CommitType,
     };
     use crate::utils::run_command_with_output;
 
@@ -1051,6 +1133,98 @@ mod tests {
         assert_eq!(project_name(""), "default");
         assert_eq!(project_name("!!!"), "default");
         assert_eq!(project_name("---"), "default");
+    }
+
+    #[test]
+    fn commit_type_for_summary_detects_nature_of_work() {
+        assert_eq!(commit_type_for_summary("Ajoute les tests unitaires"), CommitType::Test);
+        assert_eq!(commit_type_for_summary("cargo test passe enfin"), CommitType::Test);
+        assert_eq!(commit_type_for_summary("Corrige le bug du parseur"), CommitType::Fix);
+        assert_eq!(commit_type_for_summary("Refactor du module harness"), CommitType::Refactor);
+        assert_eq!(commit_type_for_summary("Met à jour le README"), CommitType::Docs);
+        assert_eq!(commit_type_for_summary("Chore: bump des dépendances"), CommitType::Chore);
+        assert_eq!(commit_type_for_summary("Implémente le flag --x"), CommitType::Feat);
+    }
+
+    #[test]
+    fn sanitize_commit_subject_collapses_and_truncates() {
+        assert_eq!(sanitize_commit_subject("  ligne1\n  ligne2  "), "ligne1 ligne2");
+        assert_eq!(sanitize_commit_subject("   "), "tâche terminée");
+        let long = "a ".repeat(100);
+        let s = sanitize_commit_subject(&long);
+        assert!(s.len() <= 72, "subject truncated to 72: {s:?}");
+        assert!(!s.ends_with(' '), "no trailing space: {s:?}");
+    }
+
+    #[test]
+    fn angular_commit_message_format_type_scope_subject() {
+        assert_eq!(
+            angular_commit_message(CommitType::Feat, "T-1", "Ajoute le flag --x"),
+            "feat(T-1): Ajoute le flag --x"
+        );
+        assert_eq!(
+            angular_commit_message(CommitType::Test, "T-2", "Ajoute les tests du parseur"),
+            "test(T-2): Ajoute les tests du parseur"
+        );
+    }
+
+    #[test]
+    fn git_commit_task_produces_angular_message_in_real_repo() {
+        let root = env::temp_dir().join(format!(
+            "penpen-angular-commit-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = root.join("repo");
+        create_dir_all(&repo).unwrap();
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
+        write(repo.join("f.txt"), "a").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
+
+        // Tree propre -> aucun commit.
+        let (created, log) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let created = git_commit_task("T-9", "Ajoute la fonctionnalité X").unwrap();
+            let log = run_command_with_output("git", &["log", "--oneline"], None)
+                .unwrap()
+                .1;
+            env::set_current_dir(cwd).unwrap();
+            (created, log)
+        };
+        assert!(!created, "clean tree must not commit");
+        assert!(!log.contains("feat(T-9)"), "no commit on clean tree: {log}");
+
+        // Tree dirty -> commit Angular avec le résumé nettoyé.
+        write(repo.join("g.txt"), "work").unwrap();
+        let (created, log) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let created = git_commit_task("T-9", "Corrige le bug du parseur\nAjout des tests").unwrap();
+            let log = run_command_with_output("git", &["log", "--oneline", "-1"], None)
+                .unwrap()
+                .1;
+            env::set_current_dir(cwd).unwrap();
+            (created, log)
+        };
+        assert!(created, "dirty tree must commit");
+        assert!(
+            log.contains("test(T-9): Corrige le bug du parseur Ajout des tests"),
+            "angular commit expected: {log}"
+        );
+        assert!(!log.contains("penpen("), "no legacy prefix: {log}");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1557,7 +1731,7 @@ mod tests {
             &repo.to_string_lossy(),
             "commit",
             "-m",
-            "penpen(T-x): work",
+            "feat(T-x): work",
         ]);
         assert_eq!(rev_list_count_beyond(&repo, "main"), 1);
 

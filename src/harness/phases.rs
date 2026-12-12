@@ -9,7 +9,7 @@
 //!   [`check_auto_transitions`] applique les verrous et retourne les phases
 //!   à enchaîner sans commande manuelle.
 //! - **Étape 36** : boucle Phase 4 `%lead%` -> `%dev%` par tâche — parsing des
-//!   tâches `T-x`, commit auto `penpen(T-x): <titre>`, coche `[x]`, protocole
+//!   tâches `T-x`, commit auto Angular `type(T-x): <sujet>`, coche `[x]`, protocole
 //!   d'escalade BLOCKED #1/#2/#3 avec compteur **purement RAM** (décision Q7 :
 //!   jamais persisté dans un fichier blackboard).
 //!
@@ -153,7 +153,7 @@ pub fn check_auto_transitions(dir: &Path) -> Result<Vec<Phase>> {
     // `architecture: APPROVED` (posé par `finish_architecture`), un backlog
     // non vide, `specs: LOCKED` et `gate: APPROVED` (jamais `audit:
     // APPROVED`) — la chaîne Phase 3 planner -> write_architecture ->
-    // finish_architecture -> ask_backlogger -> add_task -> finish_backlog
+    // finish_architecture -> dispatch_backlogger -> add_task -> finish_backlog
     // doit être complète avant Phase 4.
     // Dès que le backlog est approuvé et que la Phase 4 n'a pas encore été
     // lancée (pas de fix.md), on pousse Phase4Exec pour que la
@@ -280,7 +280,7 @@ mod c57d_tests {
     // --- C87 : chaîne Phase 3 complète -> Phase 4 ---
 
     /// C87 : chaîne complète planner -> write_architecture ->
-    /// finish_architecture -> ask_backlogger -> add_task ->
+    /// finish_architecture -> dispatch_backlogger -> add_task ->
     /// finish_backlog -> transition Phase 4.
     #[test]
     fn c87_phase3_to_4_after_full_chain_planner_to_finish_backlog() {
@@ -289,7 +289,7 @@ mod c57d_tests {
         // planner écrit l'architecture puis la verrouille.
         write_blackboard_file(&dir, "architecture.md", "status: DRAFT", "# Archi\n").unwrap();
         crate::harness::control::finish_architecture(&dir).unwrap();
-        // ask_backlogger -> add_task (backlog non vide).
+        // dispatch_backlogger -> add_task (backlog non vide).
         crate::harness::control::add_task(&dir, "t", "d", "o", &[], &[], "n").unwrap();
         // finish_backlog pose backlog: APPROVED (exige specs LOCKED + gate
         // APPROVED + architecture APPROVED + backlog non vide).
@@ -410,11 +410,13 @@ pub fn next_pending_task(plan_body: &str) -> Option<PlanTask> {
     parse_plan_tasks(plan_body).into_iter().find(|t| !t.done)
 }
 
-/// Commit automatique `penpen(T-x): <titre>` sur la branche `penpen`
-/// (étape 36). Retourne `Ok(true)` si un commit a été créé, `Ok(false)` si
-/// le working tree était propre (rien à committer).
-pub fn commit_task_if_dirty(task: &PlanTask) -> Result<bool> {
-    git_commit_task(&task.id, &task.title)
+/// Commit automatique au standard Angular `type(T-x): <sujet>` sur la
+/// branche `penpen` (étape 36 + étape 6), le sujet étant le résumé `summary`
+/// rapporté par `report_task` (jamais le titre brut de la tâche).
+/// Retourne `Ok(true)` si un commit a été créé, `Ok(false)` si le working
+/// tree était propre (rien à committer).
+pub fn commit_task_if_dirty(task: &PlanTask, summary: &str) -> Result<bool> {
+    git_commit_task(&task.id, summary)
 }
 
 /// Niveau d'escalade BLOCKED d'une tâche (étape 36, décision Q7).
@@ -763,6 +765,75 @@ mod tests {
             "# Review\n",
         )
         .unwrap();
+        let phases = check_auto_transitions(&dir).unwrap();
+        assert_eq!(phases, vec![Phase::Phase1Spec]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn step10_changes_requested_end_of_review_returns_to_phase1_spec() {
+        // Étape 10 : chemin complet fin de review CHANGES_REQUESTED -> retour
+        // effectif à Phase 1 (specifier), sans boucle Phase5Review ->
+        // Phase5Review. On part d'un blackboard en fin de Phase 5 (toutes les
+        // tâches done, fix.md présent, review CHANGES_REQUESTED) : la phase
+        // courante doit être Phase1Spec, la transition auto doit pousser
+        // Phase1Spec (jamais Phase5Review), et l'application du retour
+        // BackToSpecs doit laisser le blackboard cohérent avec Phase 1.
+        let dir = temp_dir("step10");
+        init_bb(&dir);
+        update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(&dir, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
+        write_blackboard_file(&dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
+        complete_phase3_chain(&dir);
+        crate::harness::backlog::save_backlog(
+            &dir,
+            &[crate::harness::backlog::BacklogTask {
+                id: "T-1".into(),
+                title: "tâche".into(),
+                description: String::new(),
+                oracle: String::new(),
+                status: crate::harness::backlog::BacklogStatus::Done,
+                depends_on: Vec::new(),
+                covers: Vec::new(),
+                notes: String::new(),
+                history: Vec::new(),
+                review: None,
+            }],
+        )
+        .unwrap();
+        write_blackboard_file(&dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
+        write_blackboard_file(
+            &dir,
+            "review.md",
+            "verdict: CHANGES_REQUESTED",
+            "# Review\n",
+        )
+        .unwrap();
+        // 1) Phase courante déduite : retour Phase 1 (specifier), pas Phase 5.
+        assert_eq!(
+            crate::harness::state::current_phase(&dir).unwrap(),
+            Phase::Phase1Spec
+        );
+        // 2) Transition auto en fin de review : Phase1Spec, jamais Phase5Review.
+        let phases = check_auto_transitions(&dir).unwrap();
+        assert_eq!(phases, vec![Phase::Phase1Spec]);
+        assert!(!phases.contains(&Phase::Phase5Review));
+        // 3) Application effective du retour (BackToSpecs, comme `:next`) :
+        //    specs repasse DRAFT -> la phase courante reste bien Phase 1.
+        let outcome = crate::harness::close::apply_close_action(
+            &dir,
+            crate::harness::close::CloseAction::BackToSpecs,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome,
+            crate::harness::close::CloseOutcome::BackToPhase1
+        );
+        assert_eq!(
+            crate::harness::state::current_phase(&dir).unwrap(),
+            Phase::Phase1Spec
+        );
+        // 4) Idempotence : une seconde évaluation ne relance pas la Phase 5.
         let phases = check_auto_transitions(&dir).unwrap();
         assert_eq!(phases, vec![Phase::Phase1Spec]);
         let _ = fs::remove_dir_all(&dir);

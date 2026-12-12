@@ -8,9 +8,10 @@
 //!   — correction C37 : plus aucune transition automatique ;
 //! - `finish_execution()` : erreur si des tâches `pending` restent dans
 //!   `backlog.yaml` (Q2) ;
-//! - `report_task(task_id, status)` : valide `^T-\d+$` ; sur `done` →
-//!   `mark_task_done` + `commit_task_if_dirty` (commit `penpen(T-x): …`
-//!   UNIQUEMENT si working tree dirty, Q4) + reset du compteur BLOCKED ;
+//! - `report_task(task_id, status, summary)` : valide `^T-\d+$` ; sur `done` →
+//!   `mark_task_done` + `commit_task_if_dirty` (commit Angular
+//!   `type(T-x): <sujet>` UNIQUEMENT si working tree dirty, Q4 ; le sujet
+//!   est le résumé `summary`) + reset du compteur BLOCKED ;
 //!   sur `blocked` → `record_blocked` (compteur `BlockedCounter` global RAM,
 //!   Q4/Q7) + `escalation_action` ;
 //! - `escalate_user` / `request_info` **bloquants** (Q1) : le tool call
@@ -134,12 +135,19 @@ pub fn eval_control_tool_in(
                 .ok_or_else(|| {
                     anyhow::anyhow!("Missing required parameter `status` for report_task")
                 })?;
-            let report = report_task(dir, task_id, status)?;
+            let summary = arguments
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Missing required parameter `summary` for report_task")
+                })?;
+            let report = report_task(dir, task_id, status, summary)?;
             Ok(json!({
                 "tool": tool,
                 "task_id": report.task_id,
                 "status": match report.status { TaskStatus::Done => "done", TaskStatus::Blocked => "blocked" },
                 "committed": report.committed,
+                "commit_message": report.commit_message,
                 "blocked_count": report.blocked_count,
                 "escalation": report.escalation.map(|e| format!("{e:?}")),
             }))
@@ -473,20 +481,24 @@ impl TaskStatus {
 pub struct TaskReport {
     pub task_id: String,
     pub status: TaskStatus,
-    /// `true` si un commit `penpen(T-x): …` a été créé (working tree dirty).
+    /// `true` si un commit Angular `type(T-x): …` a été créé (working tree dirty).
     pub committed: bool,
+    /// Message de commit effectivement créé (status `done` + tree dirty).
+    pub commit_message: Option<String>,
     /// Compteur BLOCKED courant (status `blocked` uniquement).
     pub blocked_count: u32,
     /// Action d'escalade déduite du compteur (status `blocked` uniquement).
     pub escalation: Option<Escalation>,
 }
 
-/// `report_task(task_id, status)` : valide `^T-\d+$` puis :
-/// - `done` → `mark_task_done` + `commit_task_if_dirty` (commit UNIQUEMENT
-///   si working tree dirty, Q4) + reset du compteur BLOCKED ;
+/// `report_task(task_id, status, summary)` : valide `^T-\d+$` puis :
+/// - `done` → `mark_task_done` + `commit_task_if_dirty` (commit Angular
+///   `type(T-x): <sujet>` UNIQUEMENT si working tree dirty, Q4 ; le type est
+///   déduit du `summary` et le sujet en est le résumé nettoyé) + reset du
+///   compteur BLOCKED ;
 /// - `blocked` → `record_blocked` (compteur global RAM, Q4/Q7) +
 ///   `escalation_action`.
-pub fn report_task(dir: &Path, task_id: &str, status: &str) -> Result<TaskReport> {
+pub fn report_task(dir: &Path, task_id: &str, status: &str, summary: &str) -> Result<TaskReport> {
     if !is_valid_task_id(task_id) {
         bail!("Invalid task_id `{task_id}` (expected `^T-\\d+$`, ex. T-1)");
     }
@@ -504,12 +516,18 @@ pub fn report_task(dir: &Path, task_id: &str, status: &str) -> Result<TaskReport
                 title: task.title.clone(),
                 done: true,
             };
-            let committed = commit_task_if_dirty(&plan_task)?;
+            let commit_message = crate::harness::angular_commit_message(
+                crate::harness::commit_type_for_summary(summary),
+                task_id,
+                summary,
+            );
+            let committed = commit_task_if_dirty(&plan_task, summary)?;
             reset_blocked(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
                 status,
                 committed,
+                commit_message: committed.then_some(commit_message),
                 blocked_count: 0,
                 escalation: None,
             })
@@ -520,6 +538,7 @@ pub fn report_task(dir: &Path, task_id: &str, status: &str) -> Result<TaskReport
                 task_id: task_id.to_string(),
                 status,
                 committed: false,
+                commit_message: None,
                 blocked_count: n,
                 escalation: Some(escalation_action(n)),
             })
@@ -695,12 +714,22 @@ mod tests {
     }
 
     fn git_in(dir: &Path, args: &[&str]) {
+        let _ = git_in_out(dir, args);
+    }
+
+    /// Variante de [`git_in`] qui retourne `(ok, stdout)` pour les assertions
+    /// sur la sortie (ex. `git log`).
+    fn git_in_out(dir: &Path, args: &[&str]) -> (bool, String) {
         let out = Command::new("git")
             .args(args)
             .current_dir(dir)
             .output()
             .expect("git must be runnable");
         assert!(out.status.success(), "git {args:?} failed");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+        )
     }
 
     /// Exécute `f` avec le cwd temporairement remplacé par `dir` (sérialisé).
@@ -814,7 +843,7 @@ mod tests {
         phase4_blackboard(&dir);
         for bad in ["T-x", "t-1", "T-", "T-1a", "X-1", "T--1"] {
             assert!(
-                report_task(&dir, bad, "done").is_err(),
+                report_task(&dir, bad, "done", "résumé").is_err(),
                 "id {bad} must be rejected"
             );
         }
@@ -836,7 +865,7 @@ mod tests {
         git_in(&repo, &["add", "-A"]);
         git_in(&repo, &["commit", "-m", "base"]);
 
-        let report = with_cwd(&repo, || report_task(&dir, "T-1", "done").unwrap());
+        let report = with_cwd(&repo, || report_task(&dir, "T-1", "done", "résumé descriptif").unwrap());
         assert_eq!(report.status, TaskStatus::Done);
         assert!(!report.committed, "clean tree must not produce a commit");
         // Tâche cochée dans backlog.yaml + compteur reset (C57b).
@@ -852,17 +881,51 @@ mod tests {
     }
 
     #[test]
+    fn report_task_done_dirty_tree_commits_angular_message_from_summary() {
+        use crate::harness::{angular_commit_message, commit_type_for_summary};
+        let dir = temp_dir("task-dirty");
+        phase4_blackboard(&dir);
+        let repo = temp_dir("task-dirty-repo");
+        git_in(&repo, &["init", "-b", "main"]);
+        git_in(&repo, &["config", "user.email", "t@t"]);
+        git_in(&repo, &["config", "user.name", "t"]);
+        fs::write(repo.join("f.txt"), "a\n").unwrap();
+        git_in(&repo, &["add", "-A"]);
+        git_in(&repo, &["commit", "-m", "base"]);
+        // Tree rendu dirty : le commit auto doit se déclencher.
+        fs::write(repo.join("dirty.txt"), "work\n").unwrap();
+
+        let summary = "Ajoute les tests unitaires du module harness";
+        let expected =
+            angular_commit_message(commit_type_for_summary(summary), "T-1", summary);
+        assert_eq!(expected, "test(T-1): Ajoute les tests unitaires du module harness");
+
+        let report =
+            with_cwd(&repo, || report_task(&dir, "T-1", "done", summary).unwrap());
+        assert!(report.committed, "dirty tree must produce a commit");
+        assert_eq!(report.commit_message.as_deref(), Some(expected.as_str()));
+        let (_, log) = git_in_out(&repo, &["log", "--oneline", "-1"]);
+        assert!(
+            log.contains("test(T-1): Ajoute les tests unitaires du module harness"),
+            "angular commit expected in git log: {log}"
+        );
+        assert!(!log.contains("penpen("), "no legacy penpen(...) prefix: {log}");
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
     fn report_task_blocked_records_counter_and_escalation() {
         let dir = temp_dir("task-blocked");
         phase4_blackboard(&dir);
         reset_blocked("T-1");
-        let r1 = report_task(&dir, "T-1", "blocked").unwrap();
+        let r1 = report_task(&dir, "T-1", "blocked", "bloqué #1").unwrap();
         assert_eq!(r1.blocked_count, 1);
         assert_eq!(r1.escalation, Some(Escalation::ConsultExplorer));
-        let r2 = report_task(&dir, "T-1", "blocked").unwrap();
+        let r2 = report_task(&dir, "T-1", "blocked", "bloqué #2").unwrap();
         assert_eq!(r2.blocked_count, 2);
         assert_eq!(r2.escalation, Some(Escalation::ConsultArchitect));
-        let r3 = report_task(&dir, "T-1", "blocked").unwrap();
+        let r3 = report_task(&dir, "T-1", "blocked", "bloqué #3").unwrap();
         assert_eq!(r3.escalation, Some(Escalation::Interrupt));
         reset_blocked("T-1");
         let _ = fs::remove_dir_all(&dir);
@@ -948,7 +1011,7 @@ mod tests {
     fn report_task_rejects_invalid_status() {
         let dir = temp_dir("task-badstatus");
         phase4_blackboard(&dir);
-        assert!(report_task(&dir, "T-1", "wip").is_err());
+        assert!(report_task(&dir, "T-1", "wip", "résumé").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1,5 +1,5 @@
 name: remove_task
-description: Supprime une tâche du backlog.yaml. Interdit si la tâche est référencée dans les depends_on d'une autre tâche, ou si son statut est done (verrouillée). Verrouillé tant que architecture.md n'est pas APPROVED (finish_architecture). Checksum mis à jour. Réservé à %lead%.
+description: Supprime une tâche du backlog.yaml.
 parameters:
   type: object
   properties:

@@ -16,7 +16,7 @@ lecture (`run_read`) pour vérifier le code réel, et produis `architecture.md`.
    - `MISSING` : absent du dépôt.
 3. Rédige `architecture.md` (`write_architecture`) en concentrant la conception cible sur les `OBJ-x` `PARTIAL` et `MISSING`, tout en documentant les `OBJ-x` `ALREADY_IMPLEMENTED` avec leurs preuves.
 4. **Valide l'architecture avec `finish_architecture`** : ce verrou `architecture: APPROVED` est obligatoire avant toute délégation. Sans lui, `add_task` échoue et tu perds des tokens.
-5. Délègue au backlogger (`ask_backlogger`) le découpage en tâches **uniquement pour les `OBJ-x` `PARTIAL` et `MISSING`**, en lui transmettant explicitement la liste des `OBJ-x` déjà couverts et le delta exact à produire. L'ordre 4 → 5 est impératif : jamais `ask_backlogger` avant `finish_architecture`.
+5. Délègue au backlogger (`dispatch_backlogger`) le découpage en tâches **uniquement pour les `OBJ-x` `PARTIAL` et `MISSING`**, en lui transmettant explicitement la liste des `OBJ-x` déjà couverts et le delta exact à produire.
 6. Termine avec `finish_backlog` quand chaque `OBJ-x` est soit prouvé `ALREADY_IMPLEMENTED` dans `architecture.md`, soit couvert par au moins une tâche auto-suffisante.
 </protocol>
 
