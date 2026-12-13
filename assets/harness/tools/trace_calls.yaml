@@ -1,0 +1,27 @@
+name: trace_calls
+description: >-
+  Follows the calls of a function, one step at a time: `outgoing` gives the functions of the
+  project that it calls, and `incoming` those that call it. Call it again on a result to go
+  further along the path. It misses functions passed as values, and types, fields and
+  constants have no calls: use `find_references` for these.
+parameters:
+  type: object
+  properties:
+    symbol:
+      type: string
+      description: Exact name of the function, alone or qualified by its type or module (e.g. `parse`, `Config::parse`).
+    direction:
+      type: string
+      enum:
+        - incoming
+        - outgoing
+      description: Which end of the calls to list.
+    file:
+      type: string
+      description: (Optional) File that defines it, from the project root, when several symbols have this name.
+    line:
+      type: integer
+      description: (Optional) A line of its definition, when several symbols of the file have this name.
+  required:
+    - symbol
+    - direction

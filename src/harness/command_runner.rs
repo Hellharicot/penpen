@@ -42,11 +42,22 @@ pub async fn run(
     max_chars: usize,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
+    run_cancellable(abort_signal, move |cancelled| {
+        run_blocking(job, timeout, max_chars, cancelled)
+    })
+    .await
+}
+
+/// Runs blocking work in the background. It must return soon after its flag is set, which
+/// CTRL+C does, and so does a caller that stops waiting.
+pub async fn run_cancellable<T: Send + 'static>(
+    abort_signal: Option<AbortSignal>,
+    work: impl FnOnce(&AtomicBool) -> Result<T> + Send + 'static,
+) -> Result<T> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let _guard = CancelOnDrop(cancelled.clone());
     let flag = cancelled.clone();
-    let mut task =
-        tokio::task::spawn_blocking(move || run_blocking(job, timeout, max_chars, &flag));
+    let mut task = tokio::task::spawn_blocking(move || work(&flag));
     tokio::select! {
         result = &mut task => result.context("The command runner failed")?,
         _ = tokio::signal::ctrl_c() => {

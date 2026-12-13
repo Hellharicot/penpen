@@ -29,16 +29,29 @@ struct Attempt {
     advice: Option<String>,
 }
 
+/// How often a task can have its outline completed. After that, the attempt failed.
+const MAX_SCOPE_GAPS: usize = 2;
+
 #[derive(Debug, Default)]
-struct Attempts(HashMap<String, Vec<Attempt>>);
+struct ScopeGaps {
+    count: usize,
+    /// What the outline misses, until it is written again.
+    open: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct Attempts {
+    failures: HashMap<String, Vec<Attempt>>,
+    gaps: HashMap<String, ScopeGaps>,
+}
 
 impl Attempts {
     fn count(&self, task_id: &str) -> usize {
-        self.0.get(task_id).map_or(0, Vec::len)
+        self.failures.get(task_id).map_or(0, Vec::len)
     }
 
     fn record(&mut self, task_id: &str, failure: &str) -> usize {
-        let attempts = self.0.entry(task_id.to_string()).or_default();
+        let attempts = self.failures.entry(task_id.to_string()).or_default();
         attempts.push(Attempt {
             failure: failure.trim().to_string(),
             advice: None,
@@ -52,7 +65,7 @@ impl Attempts {
         if self.count(task_id) <= count_before {
             return self.record(task_id, unreported);
         }
-        let attempts = self.0.entry(task_id.to_string()).or_default();
+        let attempts = self.failures.entry(task_id.to_string()).or_default();
         let repeated: Vec<String> = attempts
             .drain(count_before + 1..)
             .map(|v| v.failure)
@@ -64,15 +77,25 @@ impl Attempts {
         attempts.len()
     }
 
+    fn report_gap(&mut self, task_id: &str, missing: &str) -> bool {
+        let gaps = self.gaps.entry(task_id.to_string()).or_default();
+        if gaps.count >= MAX_SCOPE_GAPS {
+            return false;
+        }
+        gaps.count += 1;
+        gaps.open = Some(missing.trim().to_string());
+        true
+    }
+
     fn advise(&mut self, task_id: &str, from: &str, advice: &str) {
-        if let Some(attempt) = self.0.get_mut(task_id).and_then(|v| v.last_mut()) {
+        if let Some(attempt) = self.failures.get_mut(task_id).and_then(|v| v.last_mut()) {
             attempt.advice = Some(format!("{from}:\n{}", advice.trim()));
         }
     }
 
     fn describe(&self, task_id: &str) -> String {
         let mut text = String::new();
-        for (i, attempt) in self.0.get(task_id).into_iter().flatten().enumerate() {
+        for (i, attempt) in self.failures.get(task_id).into_iter().flatten().enumerate() {
             text += &format!("\n## Failed attempt {}\n\n{}\n", i + 1, attempt.failure);
             if let Some(advice) = &attempt.advice {
                 text += &format!("\n**Advice from** {advice}\n");
@@ -110,12 +133,29 @@ pub fn describe_failures(task_id: &str) -> String {
     attempts().describe(task_id)
 }
 
+/// Returns whether the outline will be completed. Otherwise it is a failure like another.
+pub fn report_scope_gap(task_id: &str, missing: &str) -> bool {
+    attempts().report_gap(task_id, missing)
+}
+
+pub fn scope_gap(task_id: &str) -> Option<String> {
+    attempts().gaps.get(task_id)?.open.clone()
+}
+
+pub fn close_scope_gap(task_id: &str) {
+    if let Some(gaps) = attempts().gaps.get_mut(task_id) {
+        gaps.open = None;
+    }
+}
+
 pub fn forget_task(task_id: &str) {
-    attempts().0.remove(task_id);
+    let mut attempts = attempts();
+    attempts.failures.remove(task_id);
+    attempts.gaps.remove(task_id);
 }
 
 pub fn forget_all() {
-    attempts().0.clear();
+    *attempts() = Attempts::default();
 }
 
 #[cfg(test)]
@@ -136,6 +176,15 @@ mod tests {
         assert!(text.contains("## Failed attempt 2\n\nfirst reason\n\nsecond reason\n"));
         assert!(!text.contains("unused"));
         assert_eq!(attempts.count("T-2"), 0);
+    }
+
+    #[test]
+    fn the_outline_is_not_completed_for_ever() {
+        let mut attempts = Attempts::default();
+        let reported: Vec<bool> = (0..3).map(|_| attempts.report_gap("T-1", "b.rs")).collect();
+        assert_eq!(reported, [true, true, false]);
+        assert_eq!(attempts.count("T-1"), 0);
+        assert!(attempts.report_gap("T-2", "b.rs"));
     }
 
     #[test]

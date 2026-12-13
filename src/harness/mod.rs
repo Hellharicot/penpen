@@ -15,7 +15,11 @@ pub mod control;
 pub mod delegate;
 pub mod dev_state;
 pub mod integration;
+pub mod lsp;
 pub mod oracle;
+pub mod outline;
+#[cfg(test)]
+mod outline_tests;
 pub mod phases;
 pub mod pilot_session;
 pub mod repl;

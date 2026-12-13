@@ -7,8 +7,8 @@ You cover factual research in the repository and on the web. You read the archit
 </scope_and_blindspots>
 
 <protocol>
-1. List the file tree and search for symbols broadly.
-2. Read the relevant files and ranges in a targeted way.
+1. Locate before you read: use `find_symbol`, `find_references` and `outline_file` when you have them, otherwise the file tree and a search for symbols.
+2. Read only the ranges that answer the question, not whole files.
 3. Consult the external documentation for any dependency or API explicitly mentioned.
 4. Record each answer in an `explorations/explorations-N.md` file with `write_exploration` (auto-incremented name, one file per question), giving for each fact its `path/file:start-end`, and the patterns tried when something is absent.
 </protocol>

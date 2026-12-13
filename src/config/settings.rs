@@ -5,7 +5,9 @@
 //! graph has no cycle.
 use crate::config::providers::ProviderEntry;
 
+use indexmap::IndexMap;
 use parking_lot::RwLock;
+use serde::Deserialize;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,6 +19,7 @@ const SYNC_MODELS_URL: &str =
     "https://raw.githubusercontent.com/hellharicot/penpen/refs/heads/main/models.yaml";
 
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS: u64 = 120;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 pub const DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST: usize = 6;
 pub const DEFAULT_COMPRESS_THRESHOLD: usize = 32_000;
@@ -186,6 +189,17 @@ impl Default for ToolSettings {
     }
 }
 
+/// A program that understands the code, started when an agent first needs it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageServerConfig {
+    pub command: String,
+    /// File extension to LSP language id, such as `tsx: typescriptreact`.
+    pub languages: IndexMap<String, String>,
+    #[serde(default)]
+    pub initialization_options: serde_json::Value,
+}
+
 /// Limits of the DEV orchestration harness.
 #[derive(Debug, Clone)]
 pub struct HarnessSettings {
@@ -195,6 +209,9 @@ pub struct HarnessSettings {
     /// Commands that check the work, such as `cargo test`, and may run without asking.
     pub test_commands: Vec<String>,
     pub oracle_timeout_secs: u64,
+    /// Never guessed: a language server may run code of the project, such as `build.rs`.
+    pub language_servers: Vec<LanguageServerConfig>,
+    pub language_server_timeout_secs: u64,
     pub max_rounds: i64,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
@@ -206,6 +223,8 @@ impl Default for HarnessSettings {
             read_commands: vec![],
             test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
+            language_servers: vec![],
+            language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,

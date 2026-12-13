@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 20] = [
+pub const BLACKBOARD_TOOLS: [&str; 21] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -28,6 +28,7 @@ pub const BLACKBOARD_TOOLS: [&str; 20] = [
     "write_exploration",
     "write_fix",
     "write_architecture",
+    "write_outline",
     "read_activity",
 ];
 
@@ -50,6 +51,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
             bail!("specs tool handled separately")
         }
         "read_activity" => bail!("read_activity handled separately"),
+        "write_outline" => bail!("write_outline handled separately"),
         other => bail!("Not a blackboard tool: {other}"),
     }
 }
@@ -77,6 +79,10 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     }
     if matches!(tool, "read_exploration" | "write_exploration") {
         return eval_exploration_tool_in(dir, tool, arguments);
+    }
+    if tool == "write_outline" {
+        let project = std::env::current_dir().context("Unable to read current directory")?;
+        return crate::harness::outline::eval_write_outline(dir, &project, arguments);
     }
     let file = blackboard_file(tool)?;
     let path = dir.join(file);
@@ -233,6 +239,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             "notes": t.notes,
             "history": t.history,
             "review": t.review,
+            "outline": t.outline,
         })
     };
     match tool {

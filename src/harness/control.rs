@@ -1,7 +1,7 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
 use crate::harness::CommitType;
-use crate::harness::attempts::{forget_task, record_failure};
+use crate::harness::attempts::{forget_task, record_failure, report_scope_gap};
 use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::state::{Phase, Status, update_state_typed};
 
@@ -112,6 +112,19 @@ pub fn eval_control_tool_in(
                 })?;
             let commit_type = arguments["type"].as_str().unwrap_or_default();
             let title = arguments["title"].as_str().unwrap_or_default();
+            let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
+            if status == "blocked"
+                && !missing_scope.trim().is_empty()
+                && is_valid_task_id(task_id)
+                && report_scope_gap(task_id, &format!("{missing_scope}\n\n{summary}"))
+            {
+                return Ok(json!({
+                    "tool": tool,
+                    "task_id": task_id,
+                    "status": "blocked",
+                    "next": "End your turn: the outline is completed, then you go on with it.",
+                }));
+            }
             let report = report_task(dir, task_id, status, commit_type, title, summary)?;
             Ok(json!({
                 "tool": tool,
@@ -588,6 +601,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();
@@ -749,6 +763,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
                 crate::harness::backlog::BacklogTask {
                     id: "T-2".into(),
@@ -761,6 +776,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
             ],
         )
@@ -846,6 +862,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();

@@ -63,6 +63,11 @@ sync_models_url: https://example.test/models.yaml
 read_commands: [jq]
 test_commands: [cargo test]
 oracle_timeout_secs: 7
+language_servers:
+  - command: rust-analyzer
+    languages: { rs: rust }
+    initialization_options: { checkOnSave: false }
+language_server_timeout_secs: 5
 max_tool_output_chars: 8
 tool_output_mask_keep_last: 3
 max_rounds: 3
@@ -143,6 +148,11 @@ clients:
         assert_eq!(harness.read_commands, ["jq"]);
         assert_eq!(harness.test_commands, ["cargo test"]);
         assert_eq!(harness.oracle_timeout_secs, 7);
+        let server = &harness.language_servers[0];
+        assert_eq!(server.command, "rust-analyzer");
+        assert_eq!(server.languages["rs"], "rust");
+        assert_eq!(server.initialization_options["checkOnSave"], false);
+        assert_eq!(harness.language_server_timeout_secs, 5);
         assert_eq!(harness.max_rounds, 3);
         assert!(!harness.activity_log);
         assert_eq!(harness.activity_log_max_lines, 11);

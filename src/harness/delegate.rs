@@ -11,11 +11,14 @@ use crate::client::{
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
+use crate::harness::backlog::validate_dispatch_task;
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
+use crate::harness::outline::{describe_request, is_outlined};
 use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::render::render_stream;
-use crate::utils::{AbortSignal, wait_abort_signal};
+use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -24,6 +27,8 @@ use tokio::sync::mpsc::unbounded_channel;
 type SubagentFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
 >;
+
+const MAX_OUTLINE_REQUESTS: usize = 2;
 
 pub const DELEGATE_TOOLS: [&str; 5] = [
     "ask_explorer",
@@ -104,7 +109,7 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
         "dispatch_dev" | "ask_fixer" => {
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;
-            let task = crate::harness::backlog::validate_dispatch_task(&dir, &task_id)?;
+            let task = validate_dispatch_task(&dir, &task_id)?;
             if let Some(answer) = arguments["answer"]
                 .as_str()
                 .filter(|v| !v.trim().is_empty())
@@ -136,6 +141,7 @@ pub fn run_subagent_session_with_abort<'a>(
     abort_signal: Option<AbortSignal>,
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
+        let _servers = ServersGuard;
         let harness_dir = crate::harness::project_harness_dir().ok();
         let phase_name = harness_dir.as_ref().and_then(|dir| {
             crate::harness::state::current_phase(dir)
@@ -428,6 +434,7 @@ pub(crate) async fn run_subagent_session_inner(
         )
     };
     describe_listed_commands(&mut functions, &config.settings.harness.read());
+    describe_code_tools(&mut functions, &config.settings.harness.read());
 
     let mut new_messages: Vec<Message> = Vec::new();
     let mut total_in = 0u64;
@@ -511,7 +518,7 @@ pub(crate) async fn run_subagent_session_inner(
         let handles_ctrl_c = output
             .tool_calls
             .iter()
-            .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name));
+            .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name) || is_code_tool(&v.name));
         let results = tokio::select! {
             _ = tokio::signal::ctrl_c(), if !handles_ctrl_c => {
                 if let Some(ref signal) = abort_signal {
@@ -588,7 +595,59 @@ pub async fn eval_delegate_tool(
         return Ok(None);
     }
     let role = delegate_role(tool)?;
+    if tool == "dispatch_dev" {
+        outline_task(config, &required_task_id(tool, arguments)?, &abort_signal).await?;
+    }
     let user_message = build_delegate_user_message(tool, arguments)?;
+    let session_name = session_name(role, arguments);
+    run_delegate(
+        config,
+        tool,
+        role,
+        &session_name,
+        &user_message,
+        abort_signal,
+    )
+    .await
+    .map(Some)
+}
+
+/// Here rather than up to the lead, so that no task starts without its scope.
+async fn outline_task(
+    config: &AppContext,
+    task_id: &str,
+    abort_signal: &Option<AbortSignal>,
+) -> Result<()> {
+    let dir = crate::harness::project_harness_dir()?;
+    let mut task = validate_dispatch_task(&dir, task_id)?;
+    if is_outlined(&task) {
+        return Ok(());
+    }
+    println!("→ %outliner% traces the scope of {task_id}");
+    let session_name = format!("outliner-{task_id}");
+    let mut request = describe_request(&task);
+    for _ in 0..MAX_OUTLINE_REQUESTS {
+        let signal = abort_signal.clone();
+        let tool = "dispatch_dev";
+        run_delegate(config, tool, "outliner", &session_name, &request, signal).await?;
+        print!("{}", ensure_newline_if_needed());
+        task = validate_dispatch_task(&dir, task_id)?;
+        if is_outlined(&task) {
+            return Ok(());
+        }
+        request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
+    }
+    bail!("%outliner% did not record the outline of {task_id}, so the task was not started")
+}
+
+async fn run_delegate(
+    config: &AppContext,
+    tool: &str,
+    role: &str,
+    session_name: &str,
+    user_message: &str,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
     let max_rounds = config.settings.harness.read().max_rounds;
     crate::harness::activity::log_event(
         &config.settings.harness,
@@ -603,12 +662,11 @@ pub async fn eval_delegate_tool(
         0.0,
     );
     let cost_before = dev_state(&config.conversation.read()).usage.cost_usd;
-    let session_name = session_name(role, arguments);
     let session = run_subagent_session_with_abort(
         config,
         role,
-        &session_name,
-        &user_message,
+        session_name,
+        user_message,
         max_rounds,
         abort_signal.clone(),
     )
@@ -631,7 +689,7 @@ pub async fn eval_delegate_tool(
             0,
             0.0,
         );
-        return session.map(|_| None);
+        return session.map(|_| Value::Null);
     }
     let (text, in_tok, cached_tok, out_tok) = session?;
     crate::harness::activity::log_event(
@@ -656,7 +714,7 @@ pub async fn eval_delegate_tool(
                 .map(|s| s.to_string())
         })
         .unwrap_or_else(|| "unknown".to_string());
-    Ok(Some(json!({
+    Ok(json!({
         "agent": format!("%{role}%"),
         "tool": tool,
         "response": text,
@@ -667,7 +725,7 @@ pub async fn eval_delegate_tool(
             "cost_usd": cost,
         },
         "session": format!("persistent-pilot_sessions/{phase}/{session_name}.yaml"),
-    })))
+    }))
 }
 
 #[cfg(test)]
