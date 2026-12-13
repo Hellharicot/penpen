@@ -64,7 +64,8 @@ pub async fn run_command(
     command_runner::run(job, Duration::from_secs(timeout), max_chars, abort_signal).await
 }
 
-/// Runs the success command of a task. `None` if the user does not list it.
+/// Runs the success command of a task: tests, or a command that only reads, such as
+/// `! grep old src`. `None` if only the user can allow it.
 pub async fn run_success_command(
     settings: &Settings,
     project: &Path,
@@ -73,9 +74,8 @@ pub async fn run_success_command(
 ) -> Result<Option<Value>> {
     let line = task.success_command();
     let plan = CommandPolicy::new(&settings.harness.read(), project).and_then(|v| v.check(line));
-    let plan = match plan {
-        Ok(plan) if plan.has_oracle() => plan,
-        _ => return Ok(None),
+    let Ok(plan) = plan else {
+        return Ok(None);
     };
     println!(
         "{}",
@@ -260,8 +260,10 @@ mod tests {
             ("sh -c 'exit 1'", false),
             ("`sh -c 'exit 1'`", false),
             ("sh -c 'exit 1' | cat", false),
+            ("sh -c 'exit 0' && false", false),
+            ("false", false),
+            ("! false", true),
             // Not listed, or not a command: the report is trusted.
-            ("false", true),
             ("make check", true),
             ("The parser accepts empty files", true),
             ("", true),

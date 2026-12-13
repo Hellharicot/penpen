@@ -175,7 +175,7 @@ read_commands:    # read more
 
 Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git.
 
-PenPen also runs the success command of a task before accepting it as done, when `test_commands` allows it. Otherwise it trusts the agent's report.
+PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 
 Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. For everything else, PenPen asks you, or tells the agent why it was refused.
 
@@ -185,7 +185,7 @@ Before a task starts, `%outliner%` traces its scope in the current code: the cri
 
 When `%dev%` finds that the outline misses something, it stops and says what. The outline is then completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
 
-When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if `test_commands` allows it, and closes it without starting `%dev%`.
+When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
 ### Language Servers
 
