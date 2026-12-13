@@ -138,6 +138,13 @@ pub fn report_scope_gap(task_id: &str, missing: &str) -> bool {
     attempts().report_gap(task_id, missing)
 }
 
+/// The user has looked at the task: its outline can be completed again.
+pub fn allow_scope_gaps(task_id: &str) {
+    if let Some(gaps) = attempts().gaps.get_mut(task_id) {
+        gaps.count = 0;
+    }
+}
+
 pub fn scope_gap(task_id: &str) -> Option<String> {
     attempts().gaps.get(task_id)?.open.clone()
 }

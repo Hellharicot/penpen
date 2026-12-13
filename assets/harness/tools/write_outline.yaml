@@ -1,7 +1,7 @@
 name: write_outline
 description: >-
   Records the outline of a task in the backlog, in place of the previous one. The developer
-  gets it with the task, and the files it changes are compared with those listed here.
+  gets it with the task, and cannot finish it with changes to files that are not listed here.
 parameters:
   type: object
   properties:
@@ -21,6 +21,9 @@ parameters:
     body:
       type: string
       description: The outline, in Markdown.
+    already_done:
+      type: boolean
+      description: (Optional) The code already does all that the task asks, so there is nothing to change, not even a test. `files` is then empty, and `body` gives the evidence. The success command of the task is run to confirm it. Default false.
   required:
     - task_id
     - files
