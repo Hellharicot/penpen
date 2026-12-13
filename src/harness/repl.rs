@@ -87,7 +87,7 @@ pub async fn route_and_run_free_message(
     let (pilot, message) = route_free_message(config, message)?;
     println!(
         "{}",
-        dimmed_text(&format!(">> [DEV] message routed to {pilot}"))
+        dimmed_text(&format!(">> [CODE] message routed to {pilot}"))
     );
     run_pilot_message(config, abort_signal, &pilot, &message, false).await
 }
