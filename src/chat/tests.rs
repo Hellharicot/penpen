@@ -191,6 +191,65 @@ fn test_dev_mode_sessions_are_ram_only() {
 }
 
 #[test]
+fn maybe_compress_session_early_returns_in_dev_mode() {
+    let mut config = Conversation::default();
+    config.working_mode = WorkingMode::Dev;
+    // A threshold of 1 guarantees need_compress() is true for any non-empty message.
+    config.settings.sessions.write().compress_threshold = 1;
+    let mut session = crate::chat::session::Session::new(&config, "pilot");
+    session.messages_mut().push(crate::client::Message::new(
+        crate::client::MessageRole::User,
+        crate::client::MessageContent::Text("hello".to_string()),
+    ));
+    session.update_tokens();
+    assert!(
+        session.need_compress(1),
+        "fixture: the session must need compression"
+    );
+    config.session = Some(session);
+
+    let global = AppContext::new(config);
+    Conversation::maybe_compress_session(global.clone());
+
+    let conversation = global.conversation.read();
+    let session = conversation.session.as_ref().expect("session must still be present");
+    assert!(
+        !session.compressing(),
+        "DEV mode must early-return before flagging the session as compressing"
+    );
+    assert!(
+        session.need_compress(1),
+        "DEV mode must not trigger compression"
+    );
+    assert_eq!(session.compressed_up_to, 0);
+    assert!(session.messages().len() == 1, "messages must be untouched");
+}
+
+#[tokio::test]
+async fn compress_session_fails_cleanly_on_unknown_compress_model() {
+    let mut config = Conversation::default();
+    let mut session = crate::chat::session::Session::new(&config, "temp");
+    session.messages_mut().push(crate::client::Message::new(
+        crate::client::MessageRole::User,
+        crate::client::MessageContent::Text("hello".to_string()),
+    ));
+    config.session = Some(session);
+    let global = AppContext::new(config);
+    global
+        .settings
+        .sessions
+        .write()
+        .compress_model = Some("unknown-client:unknown-model".to_string());
+
+    let err = Conversation::compress_session(&global).await.unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("Unable to resolve compress model 'unknown-client:unknown-model'"),
+        "unexpected error: {msg}"
+    );
+}
+
+#[test]
 fn test_agent_stream_override() {
     let mut config = Conversation::default();
     config.settings.run.write().stream = true;

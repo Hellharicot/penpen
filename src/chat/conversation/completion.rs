@@ -70,6 +70,8 @@ impl Conversation {
                         "use_tools",
                         "save_session",
                         "compress_threshold",
+                        "compress_keep_last",
+                        "compress_model",
                         "rag_reranker_model",
                         "rag_top_k",
                         "max_output_tokens",

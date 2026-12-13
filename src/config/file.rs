@@ -2,9 +2,10 @@
 use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
-    DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_MASK_KEEP_LAST_TURNS,
-    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS,
-    DEFAULT_SYSTEM_PROMPT_DATE,
+    DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_COMPRESS_KEEP_LAST,
+    DEFAULT_COMPRESS_THRESHOLD, DEFAULT_MASK_KEEP_LAST_TURNS, DEFAULT_MAX_ROUNDS,
+    DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+    DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
     DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings, RagSettings, ReplSettings,
     RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
 };
@@ -45,6 +46,8 @@ pub(crate) struct ConfigFile {
     agent_prelude: Option<String>,
     save_session: Option<bool>,
     compress_threshold: usize,
+    compress_keep_last: usize,
+    compress_model: Option<String>,
     summarize_prompt: Option<String>,
     summary_prompt: Option<String>,
     rag_embedding_model: Option<String>,
@@ -96,7 +99,9 @@ impl Default for ConfigFile {
             cmd_prelude: None,
             agent_prelude: None,
             save_session: None,
-            compress_threshold: 4000,
+            compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
+            compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
+            compress_model: None,
             summarize_prompt: None,
             summary_prompt: None,
             rag_embedding_model: None,
@@ -229,6 +234,12 @@ impl ConfigFile {
         if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("compress_threshold")) {
             self.compress_threshold = v;
         }
+        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("compress_keep_last")) {
+            self.compress_keep_last = v;
+        }
+        if let Some(v) = read_env_value::<String>(&get_env_name("compress_model")) {
+            self.compress_model = v;
+        }
         if let Some(v) = read_env_value::<String>(&get_env_name("summarize_prompt")) {
             self.summarize_prompt = v;
         }
@@ -356,6 +367,8 @@ impl ConfigFile {
                 save: self.save,
                 save_session: self.save_session,
                 compress_threshold: self.compress_threshold,
+                compress_keep_last: self.compress_keep_last,
+                compress_model: self.compress_model,
                 summarize_prompt: self.summarize_prompt,
                 summary_prompt: self.summary_prompt,
             }),

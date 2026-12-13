@@ -1,8 +1,9 @@
 use crate::chat::session::Session;
-use crate::chat::{AppContext, Conversation, Input, LastMessage};
+use crate::chat::{AppContext, Conversation, Input, LastMessage, chat_completions};
+use crate::client::{Model, ModelType, init_client};
 use crate::config::paths;
 use crate::render::{MarkdownRender, render_options};
-use crate::utils::{edit_file, get_env_name, list_file_names};
+use crate::utils::{edit_file, get_env_name, list_file_names, strip_think_tag};
 
 use anyhow::{Context, Result, bail};
 use inquire::Confirm;
@@ -330,7 +331,26 @@ impl Conversation {
             .clone()
             .unwrap_or_else(|| SUMMARIZE_PROMPT.into());
         let input = Input::from_str(config, &prompt, None);
-        let summary = input.fetch_chat_text().await?;
+        let compress_model = config
+            .settings
+            .sessions
+            .read()
+            .compress_model
+            .clone();
+        let summary = match compress_model.as_deref() {
+            Some(model_id) => {
+                let model = Model::retrieve_model(
+                    &config.settings.providers.read(),
+                    model_id,
+                    ModelType::Chat,
+                )
+                .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
+                let client = init_client(&config.settings.providers, model)?;
+                let text = chat_completions(&*client, &input).await?.text;
+                strip_think_tag(&text).to_string()
+            }
+            None => input.fetch_chat_text().await?,
+        };
         let summary_prompt = config
             .settings
             .sessions
@@ -338,8 +358,9 @@ impl Conversation {
             .summary_prompt
             .clone()
             .unwrap_or_else(|| SUMMARY_PROMPT.into());
+        let keep_last = config.settings.sessions.read().compress_keep_last;
         if let Some(session) = config.conversation.write().session.as_mut() {
-            session.compress(format!("{summary_prompt}{summary}"));
+            session.compress(format!("{summary_prompt}{summary}"), keep_last);
         }
         config.conversation.write().discontinuous_last_message();
         Ok(())

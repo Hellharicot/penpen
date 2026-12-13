@@ -39,6 +39,18 @@ impl Conversation {
                 let value = parse_value(token)?;
                 config.conversation.write().set_compress_threshold(value);
             }
+            "compress_keep_last" => {
+                let value = token.parse().with_context(|| "Invalid value")?;
+                config
+                    .settings
+                    .sessions
+                    .write()
+                    .compress_keep_last = value;
+            }
+            "compress_model" => {
+                let value = parse_value(token)?;
+                config.settings.sessions.write().compress_model = value;
+            }
             "rag_reranker_model" => {
                 let value = parse_value(token)?;
                 Self::set_rag_reranker_model(config, value)?;
@@ -110,5 +122,30 @@ impl Conversation {
             self.settings.display.write().wrap = Some(value.into())
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_compress_model_updates_and_unsets_the_setting() {
+        let global = AppContext::default();
+        Conversation::update(&global, "compress_model openai:mini").unwrap();
+        assert_eq!(
+            global.settings.sessions.read().compress_model.as_deref(),
+            Some("openai:mini")
+        );
+
+        Conversation::update(&global, "compress_model null").unwrap();
+        assert_eq!(global.settings.sessions.read().compress_model, None);
+    }
+
+    #[test]
+    fn set_compress_keep_last_updates_the_setting() {
+        let global = AppContext::default();
+        Conversation::update(&global, "compress_keep_last 4").unwrap();
+        assert_eq!(global.settings.sessions.read().compress_keep_last, 4);
     }
 }
