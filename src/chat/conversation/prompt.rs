@@ -5,7 +5,7 @@ use crate::utils::{current_branch, render_prompt};
 
 use std::collections::HashMap;
 
-pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
+pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.dev [CODE{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
 
 pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
 

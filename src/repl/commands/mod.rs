@@ -138,8 +138,8 @@ fn commands() -> Vec<ReplCommand> {
         c(":delete", "Delete roles, sessions, RAGs, or agents", always, Plain(general::delete)),
         c(":exit", "Exit REPL", always, Plain(general::exit)),
         c(":q", "Exit REPL", always, Plain(general::exit)),
-        // DEV mode: the orchestration harness
-        c(":dev", "Switch to DEV mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
+        // CODE mode: the orchestration harness
+        c(":code", "Switch to CODE mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
         c(":chat", "Switch back to CHAT mode", True(S::DEV), Plain(dev::chat)),
         c(":specs", "Phase 1: (re)start Spec on the blackboard", True(S::DEV), Async(dev::phase)),
         c(":audit", "Phase 2: lock specs.yaml and start Audit", True(S::DEV), Async(dev::phase)),
@@ -202,7 +202,7 @@ async fn run_command(
     };
     if !command.is_valid(config.conversation.read().state()) {
         if config.conversation.read().working_mode.is_dev() {
-            bail!("Command '{cmd}' is not available in DEV mode");
+            bail!("Command '{cmd}' is not available in CODE mode");
         }
         bail!("Command '{cmd}' is not available in current mode");
     }
@@ -270,6 +270,8 @@ mod tests {
 
     #[test]
     fn subcommands_are_found_before_their_verb() {
+        // `:dev` is not a command: CODE mode is entered with `:code`.
+        assert!(find_command(":dev", None).is_none(), ":dev must be an unknown command");
         let found = |cmd: &str, args: Option<&'static str>| {
             find_command(cmd, args).map(|(command, args)| (command.name, args))
         };
@@ -306,7 +308,7 @@ mod tests {
         let dev = StateFlags::DEV;
         let chat = StateFlags::empty();
         for name in [":agent", ":role"] {
-            assert!(!find(name).is_valid(dev), "{name} must be refused in DEV");
+            assert!(!find(name).is_valid(dev), "{name} must be refused in CODE");
             assert!(
                 find(name).is_valid(chat),
                 "{name} must stay available in CHAT"
@@ -314,7 +316,7 @@ mod tests {
         }
         assert!(
             !find(":session").is_valid(dev),
-            ":session must be refused in DEV"
+            ":session must be refused in CODE"
         );
         for flags in [
             StateFlags::empty(),
@@ -329,7 +331,7 @@ mod tests {
         assert!(!find(":save session").is_valid(dev));
         assert!(find(":save session").is_valid(StateFlags::SESSION));
         for name in [":w", ":wq"] {
-            assert!(!find(name).is_valid(dev), "{name} must be refused in DEV");
+            assert!(!find(name).is_valid(dev), "{name} must be refused in CODE");
             assert!(
                 find(name).is_valid(StateFlags::SESSION),
                 "{name} must be available with session"
@@ -356,7 +358,7 @@ mod tests {
         ] {
             assert!(
                 find(name).is_valid(dev),
-                "{name} must stay available in DEV"
+                "{name} must stay available in CODE"
             );
             assert!(
                 find(name).is_valid(chat),

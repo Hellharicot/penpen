@@ -157,7 +157,7 @@ impl ConfigFile {
             bail!(
                 "Invalid config: the field `model` is no longer supported. \
                      Please migrate your config.yaml: rename `model` to `chat_model` \
-                     (and optionally add `dev_model` for DEV mode)."
+                     (and optionally add `dev_model` for CODE mode)."
             );
         }
         let config: Self = serde_yaml_ng::from_str(&content).with_context(err)?;
