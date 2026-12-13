@@ -660,10 +660,10 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
             if phase == crate::harness::state::Phase::Phase1Spec {
-                println!("✓ DEV mode active. Phase 1 (Spec) started.");
+                println!("✓ CODE mode active. Phase 1 (Spec) started.");
             } else {
                 println!(
-                    "✓ DEV mode active. Resuming phase {} — pilot {}.",
+                    "✓ CODE mode active. Resuming phase {} — pilot {}.",
                     phase.as_str(),
                     phase.pilot()
                 );
@@ -686,7 +686,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
             println!(
-                "✓ DEV mode active. Resuming phase {} — pilot {}.",
+                "✓ CODE mode active. Resuming phase {} — pilot {}.",
                 phase.as_str(),
                 phase.pilot()
             );
@@ -817,7 +817,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     let specs = dir.join("specs.yaml");
     if !specs.exists() {
         bail!(
-            "Blackboard not initialized (`{}` missing). Enter DEV mode first.",
+            "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
             specs.display()
         );
     }
