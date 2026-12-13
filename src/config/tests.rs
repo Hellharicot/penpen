@@ -40,7 +40,8 @@ compress_threshold: 123
 compress_keep_last: 3
 compress_model: openai:mini
 summarize_prompt: summarize
-summary_prompt: summary
+compress_merge: false
+merge_prompt: merge
 rag_embedding_model: embed
 rag_reranker_model: rerank
 rag_top_k: 9
@@ -63,7 +64,7 @@ read_commands: [jq]
 test_commands: [cargo test]
 oracle_timeout_secs: 7
 max_tool_output_chars: 8
-mask_keep_last_turns: 3
+tool_output_mask_keep_last: 3
 max_rounds: 3
 activity_log: false
 activity_log_max_lines: 11
@@ -116,7 +117,10 @@ clients:
         assert_eq!(SessionSettings::default().compress_threshold, DEFAULT_COMPRESS_THRESHOLD);
         assert_eq!(DEFAULT_COMPRESS_THRESHOLD, 32_000);
         assert_eq!(sessions.summarize_prompt.as_deref(), Some("summarize"));
-        assert_eq!(sessions.summary_prompt.as_deref(), Some("summary"));
+        assert!(!sessions.compress_merge);
+        assert_eq!(sessions.merge_prompt.as_deref(), Some("merge"));
+        assert!(SessionSettings::default().compress_merge, "compress_merge defaults to true");
+        assert_eq!(SessionSettings::default().merge_prompt, None);
     }
     {
         let rag = settings.rag.read();
@@ -132,7 +136,7 @@ clients:
         let tools = settings.tools.read();
         assert!(!tools.function_calling);
         assert_eq!(tools.max_tool_output_chars, 8);
-        assert_eq!(tools.mask_keep_last_turns, 3);
+        assert_eq!(tools.tool_output_mask_keep_last, 3);
     }
     {
         let harness = settings.harness.read();

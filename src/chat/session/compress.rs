@@ -1,5 +1,6 @@
 //! Compressing a long session into a summary.
 use super::Session;
+use crate::chat::role::RoleLike;
 use crate::client::{Message, MessageContent, MessageRole};
 
 impl Session {
@@ -18,7 +19,12 @@ impl Session {
         if threshold < 1 {
             return false;
         }
-        self.tokens() > threshold
+        let mut tokens = self.tokens();
+        let reintegrated = self.reintegrated_compressed();
+        if !reintegrated.is_empty() {
+            tokens += self.model().total_tokens(reintegrated);
+        }
+        tokens > threshold
     }
 
     pub fn compressing(&self) -> bool {
@@ -59,6 +65,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::role::RoleLike;
 
     fn session_with_system_and_turns(turns: usize) -> Session {
         let mut session = Session::default();
@@ -102,5 +109,40 @@ mod tests {
         assert_eq!(session.messages.len(), 3); // keep + 1
         assert_eq!(session.compressed_up_to, 1);
         assert_eq!(session.compressed_messages.len(), 1);
+    }
+
+    #[test]
+    fn need_compress_counts_reintegrated_compressed_messages() {
+        let mut session = session_with_system_and_turns(1);
+        // Move history into `compressed_messages` so a segment will be
+        // reintegrated on the next request.
+        session.compress("summary".into(), 0);
+        assert!(!session.compressed_messages.is_empty());
+        let live_tokens = session.tokens();
+        let reintegrated_tokens = session
+            .model()
+            .total_tokens(session.reintegrated_compressed());
+        assert!(reintegrated_tokens > 0);
+        let combined = live_tokens + reintegrated_tokens;
+        // Threshold just below the combined total (>= live tokens alone):
+        // compression triggers only because the reintegrated segment counts.
+        assert!(session.need_compress(combined - 1));
+        // Threshold at/above the combined total: no compression.
+        assert!(!session.need_compress(combined));
+        assert!(!session.need_compress(usize::MAX));
+    }
+
+    #[test]
+    fn need_compress_without_compressed_messages_is_unchanged() {
+        let mut session = session_with_system_and_turns(3);
+        session.update_tokens();
+        let tokens = session.tokens();
+        assert!(tokens > 0);
+        assert!(session.need_compress(tokens - 1));
+        assert!(!session.need_compress(tokens));
+        // Early returns are preserved.
+        assert!(!session.need_compress(0));
+        session.set_compressing(true);
+        assert!(!session.need_compress(1));
     }
 }

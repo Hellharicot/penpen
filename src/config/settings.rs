@@ -18,9 +18,10 @@ const SYNC_MODELS_URL: &str =
 
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
-pub const DEFAULT_MASK_KEEP_LAST_TURNS: usize = 6;
+pub const DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST: usize = 6;
 pub const DEFAULT_COMPRESS_THRESHOLD: usize = 32_000;
 pub const DEFAULT_COMPRESS_KEEP_LAST: usize = 6;
+pub const DEFAULT_COMPRESS_MERGE: bool = true;
 /// `-1` means unlimited: CTRL+C remains the only stop.
 pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
@@ -122,7 +123,8 @@ pub struct SessionSettings {
     pub compress_keep_last: usize,
     pub compress_model: Option<String>,
     pub summarize_prompt: Option<String>,
-    pub summary_prompt: Option<String>,
+    pub compress_merge: bool,
+    pub merge_prompt: Option<String>,
 }
 
 impl Default for SessionSettings {
@@ -134,7 +136,8 @@ impl Default for SessionSettings {
             compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
             compress_model: None,
             summarize_prompt: None,
-            summary_prompt: None,
+            compress_merge: DEFAULT_COMPRESS_MERGE,
+            merge_prompt: None,
         }
     }
 }
@@ -170,7 +173,7 @@ impl Default for RagSettings {
 pub struct ToolSettings {
     pub function_calling: bool,
     pub max_tool_output_chars: usize,
-    pub mask_keep_last_turns: usize,
+    pub tool_output_mask_keep_last: usize,
 }
 
 impl Default for ToolSettings {
@@ -178,7 +181,7 @@ impl Default for ToolSettings {
         Self {
             function_calling: true,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
-            mask_keep_last_turns: DEFAULT_MASK_KEEP_LAST_TURNS,
+            tool_output_mask_keep_last: DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
         }
     }
 }

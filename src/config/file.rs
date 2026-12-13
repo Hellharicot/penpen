@@ -3,8 +3,9 @@ use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
     DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_COMPRESS_KEEP_LAST,
-    DEFAULT_COMPRESS_THRESHOLD, DEFAULT_MASK_KEEP_LAST_TURNS, DEFAULT_MAX_ROUNDS,
+    DEFAULT_COMPRESS_MERGE, DEFAULT_COMPRESS_THRESHOLD, DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+    DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
     DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
     DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings, RagSettings, ReplSettings,
     RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
@@ -49,7 +50,8 @@ pub(crate) struct ConfigFile {
     compress_keep_last: usize,
     compress_model: Option<String>,
     summarize_prompt: Option<String>,
-    summary_prompt: Option<String>,
+    compress_merge: bool,
+    merge_prompt: Option<String>,
     rag_embedding_model: Option<String>,
     rag_reranker_model: Option<String>,
     rag_top_k: usize,
@@ -72,7 +74,7 @@ pub(crate) struct ConfigFile {
     test_commands: Vec<String>,
     oracle_timeout_secs: u64,
     max_tool_output_chars: usize,
-    mask_keep_last_turns: usize,
+    tool_output_mask_keep_last: usize,
     max_rounds: i64,
     activity_log: bool,
     activity_log_max_lines: usize,
@@ -103,7 +105,8 @@ impl Default for ConfigFile {
             compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
             compress_model: None,
             summarize_prompt: None,
-            summary_prompt: None,
+            compress_merge: DEFAULT_COMPRESS_MERGE,
+            merge_prompt: None,
             rag_embedding_model: None,
             rag_reranker_model: None,
             rag_top_k: 5,
@@ -126,7 +129,7 @@ impl Default for ConfigFile {
             test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
-            mask_keep_last_turns: DEFAULT_MASK_KEEP_LAST_TURNS,
+            tool_output_mask_keep_last: DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
@@ -243,8 +246,11 @@ impl ConfigFile {
         if let Some(v) = read_env_value::<String>(&get_env_name("summarize_prompt")) {
             self.summarize_prompt = v;
         }
-        if let Some(v) = read_env_value::<String>(&get_env_name("summary_prompt")) {
-            self.summary_prompt = v;
+        if let Some(Some(v)) = read_env_bool(&get_env_name("compress_merge")) {
+            self.compress_merge = v;
+        }
+        if let Some(v) = read_env_value::<String>(&get_env_name("merge_prompt")) {
+            self.merge_prompt = v;
         }
 
         if let Some(v) = read_env_value::<String>(&get_env_name("rag_embedding_model")) {
@@ -370,7 +376,8 @@ impl ConfigFile {
                 compress_keep_last: self.compress_keep_last,
                 compress_model: self.compress_model,
                 summarize_prompt: self.summarize_prompt,
-                summary_prompt: self.summary_prompt,
+                compress_merge: self.compress_merge,
+                merge_prompt: self.merge_prompt,
             }),
             rag: shared(RagSettings {
                 embedding_model: self.rag_embedding_model,
@@ -384,7 +391,7 @@ impl ConfigFile {
             tools: shared(ToolSettings {
                 function_calling: self.function_calling,
                 max_tool_output_chars: self.max_tool_output_chars,
-                mask_keep_last_turns: self.mask_keep_last_turns,
+                tool_output_mask_keep_last: self.tool_output_mask_keep_last,
             }),
             harness: shared(HarnessSettings {
                 read_commands: self.read_commands,

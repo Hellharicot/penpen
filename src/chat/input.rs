@@ -256,12 +256,28 @@ impl Input {
     ) -> Result<ChatCompletionsData> {
         let mut messages = self.build_messages()?;
         if self.session(&self.config.conversation.read().session).is_some() {
-            let keep = self.config.settings.tools.read().mask_keep_last_turns;
+            let keep = self.config.settings.tools.read().tool_output_mask_keep_last;
             mask_old_tool_outputs(&mut messages, keep);
         }
         let system_prompt_date = self.config.settings.run.read().system_prompt_date;
         patch_messages(&mut messages, model, system_prompt_date);
-        model.guard_max_input_tokens(&messages)?;
+        let conversation = self.config.conversation.read();
+        let session = self.session(&conversation.session);
+        let reintegrating = session
+            .map(|s| s.has_compressed_messages())
+            .unwrap_or(false);
+        if let Err(err) = model.guard_max_input_tokens(&messages) {
+            if reintegrating {
+                let total_tokens = model.total_tokens(&messages);
+                let max_input_tokens = model.data().max_input_tokens.unwrap_or(0);
+                log::warn!(
+                    "session context ({total_tokens} tokens) exceeds model max_input_tokens ({max_input_tokens}) \
+                     after reintegrating compressed history — raise `compress_threshold` or lower `compress_keep_last`"
+                );
+            } else {
+                return Err(err);
+            }
+        }
         let (temperature, top_p) = (self.role().temperature(), self.role().top_p());
         let functions = self
             .config

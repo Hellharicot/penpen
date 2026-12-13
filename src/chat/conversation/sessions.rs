@@ -15,11 +15,91 @@ use std::path::{Path, PathBuf};
 
 pub const TEMP_SESSION_NAME: &str = "temp";
 
-pub(in crate::chat) const SUMMARIZE_PROMPT: &str =
-    "Summarize the discussion briefly in 200 words or less to use as a prompt for future context.";
+pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
+Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
+Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
+Output ONLY bullet lines, one concise clause per bullet, tags in this order, omit empty tags:
+- INTENT: why the user wants this (stable across pivots)
+- GOAL: immediate target of the current step
+- FACTS: confirmed constants (paths, signatures, versions, observed behavior)
+- CONSTRAINTS: active rules and strict negations
+- DONE: changes confirmed by an executed tool call, diff, or test output
+- NEXT: remaining tasks, unverified edits, active errors
+No prose, no headers, no other text. Wrap the bullets in <session_state>…</session_state>.
+"#;
 
-pub(in crate::chat) const SUMMARY_PROMPT: &str =
-    "This is a summary of the chat history as a recap: ";
+pub(in crate::chat) const MERGE_PROMPT: &str = r#"You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
+Rules per tag: INTENT keep A unless B explicitly shifts it; GOAL keep only B's; FACTS dedupe, on conflict for the same symbol/file/value keep B; CONSTRAINTS keep both unless B revokes one; DONE keep A+B unless B reverted an item; NEXT drop A items present in B's DONE or dropped by B, keep the rest, add B's.
+Output ONLY bullet lines with the same tags and order as the compression format (- INTENT:, - GOAL:, - FACTS:, - CONSTRAINTS:, - DONE:, - NEXT:), omit empty tags. No prose.
+"#;
+
+pub(in crate::chat) const SESSION_STATE_OPEN_TAG: &str = "<session_state>";
+pub(in crate::chat) const SESSION_STATE_CLOSE_TAG: &str = "</session_state>";
+
+/// Extracts the first `<session_state>…</session_state>` block of a text
+/// (tags included), or `None` when the text holds no complete block.
+pub(in crate::chat) fn extract_session_state_block(text: &str) -> Option<&str> {
+    let open = text.find(SESSION_STATE_OPEN_TAG)?;
+    let rest = &text[open + SESSION_STATE_OPEN_TAG.len()..];
+    let end = rest.find(SESSION_STATE_CLOSE_TAG)?;
+    Some(&text[open..open + SESSION_STATE_OPEN_TAG.len() + end + SESSION_STATE_CLOSE_TAG.len()])
+}
+
+/// Formats session messages as a transcript for the compression prompt:
+/// one line per message, `turn N USER:` / `turn N ASSISTANT:` (turns share N).
+/// System and tool messages are skipped.
+pub(in crate::chat) fn format_compress_transcript(messages: &[crate::client::Message]) -> String {
+    let mut lines = Vec::new();
+    let mut turn = 0usize;
+    for message in messages {
+        match message.role {
+            crate::client::MessageRole::User => {
+                turn += 1;
+                lines.push(format!("turn {turn} USER: {}", message.content.to_text()));
+            }
+            crate::client::MessageRole::Assistant => {
+                lines.push(format!(
+                    "turn {turn} ASSISTANT: {}",
+                    message.content.to_text()
+                ));
+            }
+            _ => {}
+        }
+    }
+    lines.join("\n")
+}
+
+/// Wraps a summary in `<session_state>…</session_state>` (idempotent).
+pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
+    let trimmed = summary.trim();
+    if trimmed.starts_with(SESSION_STATE_OPEN_TAG) && trimmed.ends_with(SESSION_STATE_CLOSE_TAG) {
+        return trimmed.to_string();
+    }
+    format!("{SESSION_STATE_OPEN_TAG}\n{trimmed}\n{SESSION_STATE_CLOSE_TAG}")
+}
+
+/// Calls the compression model on `input`: with the dedicated `compress_model`
+/// when set, otherwise the default chat model (dry-run aware).
+async fn call_compress_model(
+    config: &AppContext,
+    compress_model: &Option<String>,
+    input: &Input,
+) -> Result<String> {
+    match compress_model.as_deref() {
+        Some(model_id) => {
+            let model = Model::retrieve_model(
+                &config.settings.providers.read(),
+                model_id,
+                ModelType::Chat,
+            )
+            .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
+            let client = init_client(&config.settings.providers, model)?;
+            let text = chat_completions(&*client, input).await?.text;
+            Ok(strip_think_tag(&text).to_string())
+        }
+        None => input.fetch_chat_text().await,
+    }
+}
 
 fn list_sessions_in(dir: &Path) -> Vec<String> {
     let mut names = list_file_names(dir, ".yaml");
@@ -132,7 +212,12 @@ impl Conversation {
                 };
                 items.push(("cost_usd", value));
             }
-            items.push(("rounds", session.user_messages_len().to_string()));
+            let uncompressed = session.uncompressed_rounds();
+            let total = session.session_rounds();
+            items.push((
+                "session_rounds",
+                format!("{total} ({uncompressed} uncompressed)"),
+            ));
         } else if self.working_mode.is_dev() {
             let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
             let d = delta.map(|v| v.input_tokens).unwrap_or(0);
@@ -330,37 +415,65 @@ impl Conversation {
             .summarize_prompt
             .clone()
             .unwrap_or_else(|| SUMMARIZE_PROMPT.into());
-        let input = Input::from_str(config, &prompt, None);
+        let transcript = {
+            let conversation = config.conversation.read();
+            let session = conversation.session.as_ref().expect("session checked above");
+            format_compress_transcript(session.messages())
+        };
+        let input = Input::from_str(config, &format!("{prompt}\n{transcript}"), None);
         let compress_model = config
             .settings
             .sessions
             .read()
             .compress_model
             .clone();
-        let summary = match compress_model.as_deref() {
-            Some(model_id) => {
-                let model = Model::retrieve_model(
-                    &config.settings.providers.read(),
-                    model_id,
-                    ModelType::Chat,
-                )
-                .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
-                let client = init_client(&config.settings.providers, model)?;
-                let text = chat_completions(&*client, &input).await?.text;
-                strip_think_tag(&text).to_string()
-            }
-            None => input.fetch_chat_text().await?,
+        let summary = call_compress_model(config, &compress_model, &input).await?;
+        // Merge the new state block B with the previous block A already in
+        // the compressed history, when enabled.
+        let compress_merge = config.settings.sessions.read().compress_merge;
+        let previous_block = if compress_merge {
+            let conversation = config.conversation.read();
+            let session = conversation.session.as_ref().expect("session checked above");
+            session
+                .compressed_messages()
+                .iter()
+                .rev()
+                .find_map(|m| {
+                    if m.role == crate::client::MessageRole::System {
+                        let text = m.content.to_text();
+                        extract_session_state_block(&text).map(|block| block.to_string())
+                    } else {
+                        None
+                    }
+                })
+        } else {
+            None
         };
-        let summary_prompt = config
-            .settings
-            .sessions
-            .read()
-            .summary_prompt
-            .clone()
-            .unwrap_or_else(|| SUMMARY_PROMPT.into());
+        let new_block = wrap_session_state(&summary);
+        let merged_block = match previous_block {
+            Some(block_a) => {
+                let merge_prompt = config
+                    .settings
+                    .sessions
+                    .read()
+                    .merge_prompt
+                    .clone()
+                    .unwrap_or_else(|| MERGE_PROMPT.into());
+                let merge_input = Input::from_str(
+                    config,
+                    &format!(
+                        "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
+                    ),
+                    None,
+                );
+                let merged = call_compress_model(config, &compress_model, &merge_input).await?;
+                wrap_session_state(&merged)
+            }
+            None => new_block,
+        };
         let keep_last = config.settings.sessions.read().compress_keep_last;
         if let Some(session) = config.conversation.write().session.as_mut() {
-            session.compress(format!("{summary_prompt}{summary}"), keep_last);
+            session.compress(merged_block, keep_last);
         }
         config.conversation.write().discontinuous_last_message();
         Ok(())
@@ -427,7 +540,11 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Conversation, list_sessions_in};
+    use super::{
+        Conversation, MERGE_PROMPT, SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG,
+        SUMMARIZE_PROMPT, extract_session_state_block, format_compress_transcript,
+        list_sessions_in, wrap_session_state,
+    };
     use crate::chat::role::RoleLike;
     use crate::chat::TokenUsage;
     use crate::chat::session::Session;
@@ -479,7 +596,7 @@ mod tests {
         assert!(stats.contains("cached_tokens     80408 (+8000)"), "{stats}");
         assert!(stats.contains("output_tokens     92106 (+400)"), "{stats}");
         assert!(stats.contains("cache_hit_rate    1%"), "{stats}");
-        assert!(stats.contains("rounds            1"), "{stats}");
+        assert!(stats.contains("session_rounds    1 (1 uncompressed)"), "{stats}");
         // The cost line ends with the delta; its exact total depends on the model price.
         let cost_line = stats.lines().find(|l| l.starts_with("cost_usd")).unwrap();
         assert!(cost_line.ends_with("(+0.048)"), "{cost_line}");
@@ -538,5 +655,351 @@ mod tests {
         }
         assert_eq!(list_sessions_in(&dir), ["a", "b", "lead/plan"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_transcript_prefixes_each_turn_with_turn_n_user_assistant() {
+        let messages = vec![
+            Message::new(MessageRole::System, MessageContent::Text("sys".into())),
+            Message::new(MessageRole::User, MessageContent::Text("first question".into())),
+            Message::new(MessageRole::Assistant, MessageContent::Text("first answer".into())),
+            Message::new(MessageRole::User, MessageContent::Text("second question".into())),
+            Message::new(MessageRole::Assistant, MessageContent::Text("second answer".into())),
+        ];
+        let transcript = format_compress_transcript(&messages);
+        assert_eq!(
+            transcript,
+            "turn 1 USER: first question\n\
+             turn 1 ASSISTANT: first answer\n\
+             turn 2 USER: second question\n\
+             turn 2 ASSISTANT: second answer"
+        );
+    }
+
+    #[test]
+    fn compress_transcript_keeps_assistant_before_first_user_on_turn_zero() {
+        let messages = vec![
+            Message::new(MessageRole::System, MessageContent::Text("sys".into())),
+            Message::new(MessageRole::Assistant, MessageContent::Text("orphan".into())),
+            Message::new(MessageRole::User, MessageContent::Text("hi".into())),
+        ];
+        let transcript = format_compress_transcript(&messages);
+        assert_eq!(transcript, "turn 0 ASSISTANT: orphan\nturn 1 USER: hi");
+    }
+
+    #[test]
+    fn wrap_session_state_wraps_the_summary_in_session_state_tags() {
+        let wrapped = wrap_session_state("- INTENT: fix the bug\n- NEXT: run tests");
+        assert_eq!(
+            wrapped,
+            format!(
+                "{SESSION_STATE_OPEN_TAG}\n- INTENT: fix the bug\n- NEXT: run tests\n{SESSION_STATE_CLOSE_TAG}"
+            )
+        );
+    }
+
+    #[test]
+    fn wrap_session_state_is_idempotent_and_trims_surrounding_whitespace() {
+        let once = wrap_session_state("- GOAL: ship it");
+        assert_eq!(wrap_session_state(&once), once);
+        assert_eq!(wrap_session_state("  \n- DONE: built\n  "), once_ddone());
+    }
+
+    fn once_ddone() -> String {
+        format!("{SESSION_STATE_OPEN_TAG}\n- DONE: built\n{SESSION_STATE_CLOSE_TAG}")
+    }
+
+    #[test]
+    fn default_summarize_prompt_is_the_tagged_english_prompt() {
+        assert!(SUMMARIZE_PROMPT.contains("- INTENT:"));
+        assert!(SUMMARIZE_PROMPT.contains("- GOAL:"));
+        assert!(SUMMARIZE_PROMPT.contains("- FACTS:"));
+        assert!(SUMMARIZE_PROMPT.contains("- CONSTRAINTS:"));
+        assert!(SUMMARIZE_PROMPT.contains("- DONE:"));
+        assert!(SUMMARIZE_PROMPT.contains("- NEXT:"));
+        assert!(SUMMARIZE_PROMPT.contains("<session_state>"));
+        assert!(SUMMARIZE_PROMPT.contains("turn N USER:"));
+    }
+
+    #[test]
+    fn extract_session_state_block_returns_the_first_complete_block() {
+        let text = format!(
+            "prefix text\n{SESSION_STATE_OPEN_TAG}\n- INTENT: debug\n- NEXT: fix it\n{SESSION_STATE_CLOSE_TAG}\nsuffix"
+        );
+        let block = extract_session_state_block(&text).expect("a block must be found");
+        assert!(block.starts_with(SESSION_STATE_OPEN_TAG));
+        assert!(block.ends_with(SESSION_STATE_CLOSE_TAG));
+        assert!(block.contains("- INTENT: debug"));
+        assert!(!block.contains("prefix text"));
+        assert!(!block.contains("suffix"));
+    }
+
+    #[test]
+    fn extract_session_state_block_returns_none_without_a_complete_block() {
+        assert_eq!(extract_session_state_block("no tags here"), None);
+        assert_eq!(
+            extract_session_state_block(&format!("{SESSION_STATE_OPEN_TAG} never closed")),
+            None
+        );
+        assert_eq!(
+            extract_session_state_block(&format!("orphan {SESSION_STATE_CLOSE_TAG}")),
+            None
+        );
+    }
+
+    #[test]
+    fn default_merge_prompt_mentions_both_blocks_and_the_canonical_tags() {
+        assert!(MERGE_PROMPT.contains("<block_a>"));
+        assert!(MERGE_PROMPT.contains("<block_b>"));
+        for tag in ["INTENT", "GOAL", "FACTS", "CONSTRAINTS", "DONE", "NEXT"] {
+            assert!(
+                MERGE_PROMPT.contains(&format!("- {tag}:")),
+                "merge prompt must mention tag {tag}"
+            );
+        }
+    }
+
+    #[test]
+    fn merged_block_lines_parse_as_canonical_tagged_bullets() {
+        use fancy_regex::Regex;
+        use std::sync::LazyLock;
+        static RE_TAG: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^- (INTENT|GOAL|FACTS|CONSTRAINTS|DONE|NEXT): ").unwrap()
+        });
+        let merged = wrap_session_state(
+            "- INTENT: debug the failing parser\n\
+             - GOAL: fix the off-by-one\n\
+             - FACTS: src/tokenizer.rs:42 uses `len - 1`\n\
+             - DONE: reproduced with `cargo test`\n\
+             - NEXT: patch src/tokenizer.rs:42",
+        );
+        let inner = merged
+            .strip_prefix(SESSION_STATE_OPEN_TAG)
+            .and_then(|v| v.strip_suffix(SESSION_STATE_CLOSE_TAG))
+            .expect("wrapped block");
+        let tags: Vec<&str> = inner
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| RE_TAG.captures(l).unwrap().unwrap().get(1).unwrap().as_str())
+            .collect();
+        assert_eq!(tags, ["INTENT", "GOAL", "FACTS", "DONE", "NEXT"]);
+    }
+
+    #[tokio::test]
+    async fn compress_session_e2e_dry_run_wraps_summary_and_prefixes_transcript() {
+        use crate::chat::AppContext;
+        let mut config = Conversation::default();
+        config.settings.run.write().dry_run = true;
+        let mut model = Model::new("openai", "gpt-5");
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            let mut data = ModelData::new("gpt-5");
+            data.max_input_tokens = Some(128_000);
+            config.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![data])];
+        }
+        model.data_mut().max_input_tokens = Some(128_000);
+        config.chat_model = model.id();
+        config.model = model.clone();
+        let mut session = Session::new(&config, "temp");
+        session.set_model(model);
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("fix the parser bug".into()),
+        ));
+        session.messages_mut().push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("will look at tokenizer.rs".into()),
+        ));
+        session.update_tokens();
+        config.session = Some(session);
+        let global = AppContext::new(config);
+
+        Conversation::compress_session(&global).await.unwrap();
+
+        let conversation = global.conversation.read();
+        let session = conversation.session.as_ref().unwrap();
+        let system = session
+            .messages()
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message must hold the summary");
+        let text = system.content.to_text();
+        assert!(text.contains(SESSION_STATE_OPEN_TAG), "{text}");
+        assert!(text.contains(SESSION_STATE_CLOSE_TAG), "{text}");
+    }
+
+    /// Builds an AppContext whose session already holds `block` as the last
+    /// System message of its compressed history (a prior compression).
+    fn config_with_compressed_state_block(block: &str) -> crate::chat::AppContext {
+        use crate::chat::AppContext;
+        let mut config = Conversation::default();
+        config.settings.run.write().dry_run = true;
+        let mut model = Model::new("openai", "gpt-5");
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            let mut data = ModelData::new("gpt-5");
+            data.max_input_tokens = Some(128_000);
+            config.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![data])];
+        }
+        model.data_mut().max_input_tokens = Some(128_000);
+        config.chat_model = model.id();
+        config.model = model.clone();
+        let mut session = Session::new(&config, "temp");
+        session.set_model(model);
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("fix the parser bug".into()),
+        ));
+        session.messages_mut().push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("will look at tokenizer.rs".into()),
+        ));
+        // Simulate a previous compression: the old state block lives in the
+        // compressed history as its last System message.
+        let mut compressed = Session::default();
+        compressed.messages_mut().push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        compressed.compress(block.to_string(), 0);
+        let old_block = compressed
+            .messages()
+            .last()
+            .expect("compressed block")
+            .content
+            .to_text();
+        session
+            .compressed_messages_mut_for_test()
+            .push(Message::new(MessageRole::System, MessageContent::Text(old_block)));
+        session.update_tokens();
+        config.session = Some(session);
+        AppContext::new(config)
+    }
+
+    #[tokio::test]
+    async fn compress_session_merges_with_existing_state_block_when_enabled() {
+        let old_block = wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
+        let global = config_with_compressed_state_block(&old_block);
+
+        Conversation::compress_session(&global).await.unwrap();
+
+        let conversation = global.conversation.read();
+        let session = conversation.session.as_ref().unwrap();
+        let system = session
+            .messages()
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message must hold the merged summary");
+        let text = system.content.to_text();
+        // The dry-run echoes the merge input, so the merged block contains the
+        // merge prompt markers around both blocks, wrapped as a state block.
+        assert!(text.contains(SESSION_STATE_OPEN_TAG), "{text}");
+        assert!(text.contains(SESSION_STATE_CLOSE_TAG), "{text}");
+        assert!(text.contains("<block_a>"), "merge must have been called: {text}");
+        assert!(text.contains("<block_b>"), "merge must have been called: {text}");
+    }
+
+    #[tokio::test]
+    async fn compress_session_skips_merge_when_compress_merge_is_false() {
+        let old_block = wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
+        let global = config_with_compressed_state_block(&old_block);
+        global.settings.sessions.write().compress_merge = false;
+
+        Conversation::compress_session(&global).await.unwrap();
+
+        let conversation = global.conversation.read();
+        let session = conversation.session.as_ref().unwrap();
+        let system = session
+            .messages()
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message must hold the summary");
+        let text = system.content.to_text();
+        assert!(text.contains(SESSION_STATE_OPEN_TAG), "{text}");
+        assert!(
+            !text.contains("<block_a>"),
+            "no merge call expected when compress_merge=false: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn compress_session_without_prior_block_does_not_merge() {
+        use crate::chat::AppContext;
+        let mut config = Conversation::default();
+        config.settings.run.write().dry_run = true;
+        let mut model = Model::new("openai", "gpt-5");
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            let mut data = ModelData::new("gpt-5");
+            data.max_input_tokens = Some(128_000);
+            config.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![data])];
+        }
+        model.data_mut().max_input_tokens = Some(128_000);
+        config.chat_model = model.id();
+        config.model = model.clone();
+        let mut session = Session::new(&config, "temp");
+        session.set_model(model);
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("fix the parser bug".into()),
+        ));
+        session.update_tokens();
+        config.session = Some(session);
+        let global = AppContext::new(config);
+
+        Conversation::compress_session(&global).await.unwrap();
+
+        let conversation = global.conversation.read();
+        let session = conversation.session.as_ref().unwrap();
+        let system = session
+            .messages()
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message must hold the summary");
+        let text = system.content.to_text();
+        assert!(text.contains(SESSION_STATE_OPEN_TAG), "{text}");
+        assert!(
+            !text.contains("<block_a>"),
+            "no prior block means no merge call: {text}"
+        );
+    }
+
+    #[test]
+    fn session_state_parser_accepts_canonical_tagged_bullets_in_order() {
+        use fancy_regex::Regex;
+        use std::sync::LazyLock;
+        static RE_TAG: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^- (INTENT|GOAL|FACTS|CONSTRAINTS|DONE|NEXT): ").unwrap()
+        });
+        static ORDER: [&str; 6] = ["INTENT", "GOAL", "FACTS", "CONSTRAINTS", "DONE", "NEXT"];
+        let example = wrap_session_state(
+            "- INTENT: debug the failing parser\n\
+            - GOAL: fix the off-by-one in token counting\n\
+            - FACTS: src/chat/tokenizer.rs:42 uses `len - 1`\n\
+            - CONSTRAINTS: do not change the public API\n\
+            - DONE: reproduced with `cargo test tokenizer`\n\
+            - NEXT: patch src/chat/tokenizer.rs:42, rerun tests",
+        );
+        let inner = example
+            .strip_prefix(SESSION_STATE_OPEN_TAG)
+            .and_then(|v| v.strip_suffix(SESSION_STATE_CLOSE_TAG))
+            .expect("wrapped block");
+        let mut seen: Vec<&str> = Vec::new();
+        for line in inner.lines().filter(|l| !l.trim().is_empty()) {
+            let caps = RE_TAG.captures(line).unwrap().unwrap();
+            let tag = caps.get(1).unwrap().as_str();
+            let rank = ORDER.iter().position(|t| *t == tag).unwrap();
+            if let Some(last) = seen.last() {
+                assert!(
+                    ORDER.iter().position(|t| *t == *last).unwrap() < rank,
+                    "tag {tag} out of canonical order in line: {line}"
+                );
+            }
+            seen.push(tag);
+        }
+        assert_eq!(seen, ORDER);
     }
 }

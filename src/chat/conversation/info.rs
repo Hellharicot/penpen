@@ -91,6 +91,14 @@ impl Conversation {
                 format_option_value(&self.settings.sessions.read().compress_model),
             ),
             (
+                "compress_merge",
+                self.settings.sessions.read().compress_merge.to_string(),
+            ),
+            (
+                "merge_prompt",
+                format_option_value(&self.settings.sessions.read().merge_prompt),
+            ),
+            (
                 "rag_reranker_model",
                 format_option_value(&rag_reranker_model),
             ),

@@ -27,6 +27,56 @@ impl Session {
         self.messages.iter().filter(|v| v.role.is_user()).count()
     }
 
+    /// Total rounds of the session: user messages still in `messages`
+    /// plus user messages moved into `compressed_messages`.
+    pub fn session_rounds(&self) -> usize {
+        self.user_messages_len()
+            + self
+                .compressed_messages
+                .iter()
+                .filter(|m| m.role == MessageRole::User)
+                .count()
+    }
+
+    /// Rounds still visible uncompressed in `messages`.
+    pub fn uncompressed_rounds(&self) -> usize {
+        self.user_messages_len()
+    }
+
+    /// Whether any history has been moved into `compressed_messages`
+    /// (i.e. will be reintegrated into the next request).
+    pub fn has_compressed_messages(&self) -> bool {
+        !self.compressed_messages.is_empty()
+    }
+
+    /// All messages moved into the compressed history.
+    pub(crate) fn compressed_messages(&self) -> &[Message] {
+        &self.compressed_messages
+    }
+
+    /// Mutable access to the compressed history (tests only).
+    #[cfg(test)]
+    pub(crate) fn compressed_messages_mut_for_test(&mut self) -> &mut Vec<Message> {
+        &mut self.compressed_messages
+    }
+
+    /// Segment of `compressed_messages` that would be reintegrated into
+    /// `build_messages` (from the last `User` message onwards), or `&[]` if
+    /// there is nothing to reintegrate.
+    pub(crate) fn reintegrated_compressed(&self) -> &[Message] {
+        if self.compressed_messages.is_empty() {
+            return &[];
+        }
+        match self
+            .compressed_messages
+            .iter()
+            .rposition(|v| v.role == MessageRole::User)
+        {
+            Some(index) => &self.compressed_messages[index..],
+            None => &[],
+        }
+    }
+
     pub fn add_message(&mut self, input: &Input, output: &str) -> Result<()> {
         if input.continue_output().is_some() {
             if let Some(message) = self.messages.last_mut()
@@ -109,13 +159,8 @@ impl Session {
         if len == 0 {
             messages = input.role().build_messages(input);
             need_add_msg = false;
-        } else if !self.compressed_messages.is_empty()
-            && let Some(index) = self
-                .compressed_messages
-                .iter()
-                .rposition(|v| v.role == MessageRole::User)
-        {
-            messages.extend(self.compressed_messages[index..].to_vec());
+        } else if !self.compressed_messages.is_empty() {
+            messages.extend(self.reintegrated_compressed().to_vec());
         }
         if need_add_msg {
             messages.push(Message::new(MessageRole::User, input.message_content()));
@@ -255,6 +300,30 @@ mod tests {
         let _ = session.masked_for_send(2);
         let after = serde_json::to_string(&session.messages).unwrap();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn session_rounds_count_user_messages_across_messages_and_compressed() {
+        let mut session = Session::default();
+        for i in 1..=5 {
+            session.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("msg{i}")),
+            ));
+            session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("reply{i}")),
+            ));
+        }
+        assert_eq!(session.session_rounds(), 5);
+        assert_eq!(session.uncompressed_rounds(), 5);
+
+        // keep_last counts messages (not rounds): keep 6 -> the 2 oldest
+        // user messages (with their replies) move to compressed_messages.
+        session.compress("summary".into(), 6);
+        assert_eq!(session.user_messages_len(), 3);
+        assert_eq!(session.uncompressed_rounds(), 3);
+        assert_eq!(session.session_rounds(), 5);
     }
 
     #[test]

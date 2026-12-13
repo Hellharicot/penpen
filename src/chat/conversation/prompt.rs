@@ -117,14 +117,21 @@ impl Conversation {
                 output.insert("session_autoname", autoname.to_string());
             }
             output.insert("dirty", session.dirty().to_string());
-            let (tokens, percent) = session.tokens_usage();
-            output.insert("consume_tokens", tokens.to_string());
+            let (billed_in, billed_cached, billed_out) = session.usage_tokens();
+            // Billed totals, same as `:stats`: no context estimation here.
+            output.insert("consume_tokens", (billed_in + billed_out).to_string());
+            let max_input_tokens = session.model().max_input_tokens().unwrap_or_default();
+            let percent = if max_input_tokens == 0 {
+                0.0
+            } else {
+                let percent = billed_in as f64 / max_input_tokens as f64 * 100.0;
+                (percent * 100.0).round() / 100.0
+            };
             output.insert("consume_percent", percent.to_string());
             output.insert("user_messages_len", session.user_messages_len().to_string());
             if let Some(cost) = session.total_cost() {
                 output.insert("consume_cost", format!("{cost:.4}"));
             }
-            let (billed_in, billed_cached, billed_out) = session.usage_tokens();
             output.insert("billed_input_tokens", billed_in.to_string());
             output.insert("billed_cached_tokens", billed_cached.to_string());
             output.insert("billed_output_tokens", billed_out.to_string());
