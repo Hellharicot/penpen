@@ -239,7 +239,7 @@ impl Conversation {
             let rounds = self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0);
             items.push(("rounds", rounds.to_string()));
         } else {
-            bail!("No session: start one with `:session`, or switch to DEV mode with `:dev`")
+            bail!("No session: start one with `:session`, or switch to CODE mode with `:code`")
         }
         let output = items
             .iter()
@@ -286,7 +286,7 @@ impl Conversation {
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
         if self.working_mode.is_dev() {
             bail!(
-                "`:save session` is forbidden in DEV mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
+                "`:save session` is forbidden in CODE mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
             );
         }
         let session_name = match &self.session {

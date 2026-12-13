@@ -75,7 +75,7 @@ pub struct Cli {
     /// List all RAGs
     #[clap(long)]
     pub list_rags: bool,
-    /// Start the REPL in DEV mode (harness); not available in one-shot mode
+    /// Start the REPL in CODE mode (harness); not available in one-shot mode
     #[clap(long)]
     pub dev: bool,
     /// Input text

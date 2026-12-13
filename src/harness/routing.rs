@@ -77,7 +77,7 @@ pub fn route_target_pilot(phase: Phase) -> &'static str {
 
 pub fn route_free_message(config: &AppContext, message: &str) -> Result<(String, String)> {
     if !config.conversation.read().working_mode.is_dev() {
-        bail!("Harness routing only applies in DEV mode");
+        bail!("Harness routing only applies in CODE mode");
     }
     let dir = crate::harness::project_harness_dir()?;
     let phase = current_phase(&dir)?;
