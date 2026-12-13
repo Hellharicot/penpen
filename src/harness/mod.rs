@@ -617,6 +617,16 @@ pub(crate) fn force_stream_in_dev(config: &AppContext) {
     }
 }
 
+/// For a new blackboard. Not when resuming, or the total would be lost on every `:dev`.
+fn start_afresh(config: &AppContext) {
+    force_stream_in_dev(config);
+    clear_role_for_dev(config);
+    // Last, as the functions above take the same lock.
+    let mut conversation = config.conversation.write();
+    dev_state_mut(&mut conversation).usage = crate::chat::TokenUsage::default();
+    conversation.last_turn_usage = None;
+}
+
 /// The total of the session goes on after a restart.
 fn restore_usage(config: &AppContext, dir: &Path) {
     let logged = crate::harness::activity::total_usage(dir);
@@ -637,12 +647,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
                 .set_working_mode(WorkingMode::Dev)?;
             // Only pilot sessions, which live in RAM, may exist in DEV mode.
             config.conversation.write().exit_session()?;
-            force_stream_in_dev(config);
-            // Not when resuming, or the total would be lost on every `:dev`.
-            let mut conversation = config.conversation.write();
-            dev_state_mut(&mut conversation).usage = crate::chat::TokenUsage::default();
-            conversation.last_turn_usage = None;
-            clear_role_for_dev(config);
+            start_afresh(config);
             let dir = crate::harness::project_harness_dir()?;
             check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
@@ -1509,5 +1514,30 @@ mod tests {
         commit("more work");
         assert_eq!(guard.restore().unwrap(), None);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_new_blackboard_starts_from_zero_without_blocking() {
+        let config = crate::chat::AppContext::default();
+        {
+            let mut conversation = config.conversation.write();
+            let usage = crate::chat::TokenUsage {
+                input_tokens: 5,
+                ..Default::default()
+            };
+            super::dev_state_mut(&mut conversation).usage = usage.clone();
+            conversation.last_turn_usage = Some(usage);
+        }
+        let (done, is_done) = std::sync::mpsc::channel();
+        let shared = config.clone();
+        std::thread::spawn(move || {
+            super::start_afresh(&shared);
+            let _ = done.send(());
+        });
+        let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(result.is_ok(), "it waits for a lock that it holds");
+        let conversation = config.conversation.read();
+        assert_eq!(super::dev_state(&conversation).usage.input_tokens, 0);
+        assert!(conversation.last_turn_usage.is_none());
     }
 }
