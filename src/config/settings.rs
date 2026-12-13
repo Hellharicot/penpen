@@ -18,6 +18,7 @@ const SYNC_MODELS_URL: &str =
 
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
+pub const DEFAULT_MASK_KEEP_LAST_TURNS: usize = 6;
 /// `-1` means unlimited: CTRL+C remains the only stop.
 pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
@@ -163,6 +164,7 @@ impl Default for RagSettings {
 pub struct ToolSettings {
     pub function_calling: bool,
     pub max_tool_output_chars: usize,
+    pub mask_keep_last_turns: usize,
 }
 
 impl Default for ToolSettings {
@@ -170,6 +172,7 @@ impl Default for ToolSettings {
         Self {
             function_calling: true,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+            mask_keep_last_turns: DEFAULT_MASK_KEEP_LAST_TURNS,
         }
     }
 }

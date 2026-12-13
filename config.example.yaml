@@ -100,6 +100,9 @@ right_prompt:
 #   - cargo tree
 oracle_timeout_secs: 600             # Max timeout (seconds) for the run_oracle harness tool
 max_tool_output_chars: 12000        # Max characters kept per tool output (truncation limit)
+# Number of most recent user turns whose tool outputs are sent as-is to the
+# model; older tool outputs are replaced by a `[MASKED: ...]` placeholder.
+mask_keep_last_turns: 6
 max_rounds: -1                       # Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
 
 # ---- misc ----

@@ -467,6 +467,92 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// `prepare_completion_data` must mask old tool outputs in the copy sent to the
+/// model while leaving the persisted session untouched.
+#[test]
+fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
+    use crate::chat::session::Session;
+    use crate::client::{
+        Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
+    };
+    use serde_json::Value;
+
+    let mut config = Conversation::default();
+    config.chat_model = "openai:gpt-4o".to_string();
+    config.model = Model::new("openai", "gpt-4o");
+    {
+        use crate::config::providers::{ModelData, ProviderEntry};
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    }
+
+    let turns = 8;
+    let mut session = Session::new(&config, "temp");
+    for i in 0..turns {
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text(format!("question {i}")),
+        ));
+        let call = ToolCall::new(format!("tool_{i}"), json!({}), None);
+        let tool_calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, Value::String(format!("output {i}")))],
+            String::new(),
+        );
+        session
+            .messages_mut()
+            .push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+    }
+    let session_before = session.messages().clone();
+    config.session = Some(session);
+
+    let global = AppContext::new(config);
+    let model = Model::new("openai", "gpt-4o");
+    let input = Input::from_str(&global, "final question", None);
+    let data = input.prepare_completion_data(&model, false).unwrap();
+
+    let tool_outputs: Vec<String> = data
+        .messages
+        .iter()
+        .filter_map(|m| match &m.content {
+            MessageContent::ToolCalls(tc) => Some(
+                tc.tool_results
+                    .iter()
+                    .map(|r| r.output.to_string())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(tool_outputs.len(), turns, "got: {tool_outputs:?}");
+
+    // DEFAULT_MASK_KEEP_LAST_TURNS = 6 user turns are kept; the new question is the
+    // 9th user message, so the 3 oldest tool outputs (turns 0..2) are masked.
+    let masked_count = turns + 1 - crate::config::settings::DEFAULT_MASK_KEEP_LAST_TURNS;
+    assert_eq!(masked_count, 3);
+    for (i, output) in tool_outputs.iter().enumerate() {
+        if i < masked_count {
+            assert!(
+                output.contains("[MASKED: output of"),
+                "turn {i} should be masked, got: {output}"
+            );
+        } else {
+            assert_eq!(
+                *output,
+                format!("\"output {}\"", i),
+                "turn {i} should keep its output"
+            );
+        }
+    }
+
+    // The persisted session must be unchanged.
+    let conversation = global.conversation.read();
+    let session = conversation.session.as_ref().unwrap();
+    let serialized = serde_yaml_ng::to_string(session.messages()).unwrap();
+    let expected = serde_yaml_ng::to_string(&session_before).unwrap();
+    assert_eq!(serialized, expected);
+}
+
 /// A server request mutates its copy; the process-wide settings must not change.
 #[test]
 fn fork_isolates_settings_and_conversation() {
