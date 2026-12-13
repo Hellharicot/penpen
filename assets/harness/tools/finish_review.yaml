@@ -1,7 +1,8 @@
 name: finish_review
 description: >-
   Gives the review verdict. APPROVED is refused until the tester has run tests in
-  this review (ask_tester). The user is then asked what to do: merge, go back to
+  this review (ask_tester). It then runs all the test commands that the user listed, and is
+  refused if one fails: no need to run them before. The user is then asked what to do: merge, go back to
   Phase 1 with the review, or abandon.
 parameters:
   type: object

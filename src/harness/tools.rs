@@ -12,7 +12,7 @@ use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
 use crate::harness::lsp::{eval_code_tool, is_code_tool, prepare_rename};
 use crate::harness::oracle::{
-    Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
+    Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
@@ -63,8 +63,10 @@ impl NativeTools for HarnessTools {
         if is_question(call) {
             print_intervention_banner(context, "has a question for you.");
         }
-        if let Some(refusal) = check_review(call) {
-            return Some(refusal);
+        match check_review(context, call, abort_signal.clone()).await {
+            Ok(None) => {}
+            Ok(Some(refusal)) => return Some(refusal),
+            Err(err) => return Some(json!({"error": err.to_string()})),
         }
         if is_control_tool(&call.name) {
             return Some(match check_report(context, call, abort_signal).await {
@@ -221,22 +223,26 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
     matches!(answer, Ok(Some(true)))
 }
 
-/// The tests of the developer have the same blind spots as the code. Returns why the review
-/// cannot approve it yet, if so.
-fn check_review(call: &ToolCall) -> Option<Value> {
+/// The tests of the developer have the same blind spots as the code, and those that an agent
+/// chooses to run may not be all of them. Returns why the review cannot approve it yet, if so.
+async fn check_review(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
-        return None;
+        return Ok(None);
     }
-    let dir = project_harness_dir().ok()?;
-    let tester = load_subagent_session(&dir, "review", "tester");
+    let tester = load_subagent_session(&project_harness_dir()?, "review", "tester");
     if tester.is_some_and(|v| has_run_tests(v.messages())) {
-        return None;
+        let project = std::env::current_dir().context("Unable to read current directory")?;
+        return verify_branch(&context.settings, &project, abort_signal).await;
     }
-    Some(json!({
+    Ok(Some(json!({
         "error": "not approved: the tester has checked nothing in this review. Ask it with \
                   `ask_tester` to try what the existing tests do not, objective by objective, \
                   then decide from its report."
-    }))
+    })))
 }
 
 fn has_run_tests(messages: &[Message]) -> bool {
