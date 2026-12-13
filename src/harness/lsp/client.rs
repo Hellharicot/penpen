@@ -98,7 +98,7 @@ impl Client {
             .stderr(Stdio::piped());
         // CTRL+C is for the agent: the server must stay for the next call.
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        crate::harness::command_runner::detach(&mut command);
         let mut child = command
             .spawn()
             .with_context(|| format!("Unable to start the language server `{program}`"))?;

@@ -79,15 +79,15 @@ fn run_blocking(
 ) -> Result<Value> {
     let (reader, sink) = pipe().context("Unable to create a pipe")?;
     let (output, output_done) = collect_output(reader, max_chars);
-    // An approved command may ask for a password, which takes the terminal's own group.
-    let (plan, own_group) = match job {
+    // An approved command may ask for a password, which takes the terminal.
+    let (plan, is_detached) = match job {
         Job::Plan(plan) => (plan, true),
         Job::Approved { line, cwd } => (shell_plan(line, cwd), false),
     };
     let mut runner = Runner {
         plan: &plan,
         sink,
-        own_group,
+        is_detached,
         deadline: Instant::now() + timeout,
         cancelled,
         stopped: false,
@@ -152,9 +152,9 @@ fn exit_code(plan: &Plan, codes: &Codes) -> i32 {
 struct Runner<'a> {
     plan: &'a Plan,
     sink: PipeWriter,
-    /// So that stopping a command also stops what it started.
+    /// See `detach`. Also, stopping a command then stops what it started.
     #[cfg_attr(not(unix), allow(dead_code))]
-    own_group: bool,
+    is_detached: bool,
     deadline: Instant,
     cancelled: &'a AtomicBool,
     stopped: bool,
@@ -210,10 +210,8 @@ impl Runner<'_> {
                 .stdout(stdio(step.stdout)?)
                 .stderr(stdio(step.stderr)?);
             #[cfg(unix)]
-            if self.own_group {
-                use std::os::unix::process::CommandExt;
-                let leader = children.iter().flatten().next();
-                command.process_group(leader.map_or(0, |v| v.id() as i32));
+            if self.is_detached {
+                detach(&mut command);
             }
             children.push(match command.spawn() {
                 Ok(child) => Some(child),
@@ -229,9 +227,8 @@ impl Runner<'_> {
     fn wait(&mut self, mut children: Vec<Option<Child>>) -> Result<Vec<i32>> {
         loop {
             let mut is_running = false;
-            // The first one is waited for last: its id is the group's until then.
-            for child in children.iter_mut().rev().flatten() {
-                is_running |= !is_running && child.try_wait()?.is_none();
+            for child in children.iter_mut().flatten() {
+                is_running |= !has_exited(child)?;
             }
             if !is_running {
                 break;
@@ -254,17 +251,54 @@ impl Runner<'_> {
 
     fn kill(&self, children: &mut [Option<Child>]) {
         #[cfg(unix)]
-        if self.own_group
-            && let Some(leader) = children.iter().flatten().next()
-        {
-            // SAFETY: only sends a signal. The leader has not been waited for, so its id
-            // still names the group created for this pipeline.
-            unsafe { libc::kill(-(leader.id() as i32), libc::SIGKILL) };
+        if self.is_detached {
+            for child in children.iter().flatten() {
+                // SAFETY: only sends a signal. The child has not been waited for, so its id
+                // still names the group that `detach` created.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            }
         }
         for child in children.iter_mut().flatten() {
             let _ = child.kill();
         }
     }
+}
+
+/// Gives the command its own session, which has no terminal. A process group is not enough:
+/// the system suspends a background group that touches the terminal, as some test suites
+/// do, and the command then hangs until its timeout.
+#[cfg(unix)]
+pub fn detach(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `setsid` is safe to call between `fork` and `exec`.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        })
+    };
+}
+
+/// Leaves the child to be waited for, so that its id is not given to another process.
+#[cfg(unix)]
+fn has_exited(child: &mut Child) -> Result<bool> {
+    // SAFETY: `info` is a plain structure that `waitid` fills. Its pid stays 0 when the
+    // child is still running.
+    let (status, pid) = unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        let status = libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags);
+        (status, info.si_pid())
+    };
+    match status {
+        0 => Ok(pid != 0),
+        _ => Err(std::io::Error::last_os_error()).context("Unable to check a command"),
+    }
+}
+
+#[cfg(not(unix))]
+fn has_exited(child: &mut Child) -> Result<bool> {
+    Ok(child.try_wait()?.is_some())
 }
 
 fn status_code(status: std::process::ExitStatus) -> i32 {
@@ -422,6 +456,27 @@ mod tests {
         assert_ne!(result["exit_code"], 0);
         assert!(start.elapsed() < Duration::from_millis(1900));
         std::thread::sleep(Duration::from_secs(2));
+        assert!(!file.exists(), "a child survived the timeout");
+    }
+
+    /// Where the tests have a terminal, a command that touches it must not be suspended.
+    #[tokio::test]
+    async fn commands_have_no_terminal() {
+        let line = "sh -c 'stty sane < /dev/tty && echo found || echo none' 2>/dev/null | tail";
+        let result = run_line(line, 5).await;
+        assert_eq!(result["timed_out"], false);
+        assert_eq!(result["output"], "none\n");
+    }
+
+    #[tokio::test]
+    async fn a_timeout_stops_what_a_finished_command_left() {
+        let file = std::env::temp_dir().join(format!("penpen-left-{}", std::process::id()));
+        let line = format!(
+            "sh -c 'sleep 30' | sh -c '(sleep 2; touch {}) & exit 0'",
+            file.display()
+        );
+        assert_eq!(run_line(&line, 1).await["timed_out"], true);
+        tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(!file.exists(), "a child survived the timeout");
     }
 
