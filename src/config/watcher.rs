@@ -66,6 +66,10 @@ impl Drop for ConfigWatcher {
 pub fn reload_config(path: &Path, settings: &Settings) {
     match ConfigFile::load_from_file(path) {
         Ok(mut file) => {
+            // Do not call `detect_terminal_theme()` here: this runs in a
+            // background thread while `reedline` reads stdin, and OSC color
+            // queries would leak their response into the prompt input.
+            // `load_envs()` reuses the theme detected at startup instead.
             file.load_envs();
             file.setup_document_loaders();
             file.setup_user_agent();
