@@ -10,9 +10,11 @@ use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
+use crate::harness::lsp::{eval_code_tool, is_code_tool, prepare_rename};
 use crate::harness::oracle::{
     Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_task,
 };
+use crate::harness::outline::changes_outside;
 use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
 use crate::harness::state::{Status, simple_state, spec_state};
@@ -65,7 +67,16 @@ impl NativeTools for HarnessTools {
         }
         if is_control_tool(&call.name) {
             return Some(match check_report(context, call, abort_signal).await {
-                Ok(None) => eval_control(call),
+                Ok(None) => {
+                    let outside = find_changes_outside(call);
+                    let output = eval_control(call);
+                    if !outside.is_empty() && output["status"] == "done" {
+                        let files = outside.join(", ");
+                        println!("⚠ Changed outside the outline of the task: {files}");
+                        log_tool_event(context, "outside_outline", call, &files);
+                    }
+                    output
+                }
                 Ok(Some(refusal)) => refusal,
                 Err(err) => json!({"error": err.to_string()}),
             });
@@ -78,6 +89,16 @@ impl NativeTools for HarnessTools {
                 "get_git_diff" => eval_git_diff(&context.settings, &call.arguments),
                 _ => eval_shell_command(context, call, abort_signal).await,
             };
+            return Some(to_output(result.map(Some)));
+        }
+        if call.name == "rename_symbol" {
+            return Some(to_output(
+                rename(context, call, abort_signal).await.map(Some),
+            ));
+        }
+        if is_code_tool(&call.name) {
+            let settings = &context.settings;
+            let result = eval_code_tool(settings, &call.name, &call.arguments, abort_signal).await;
             return Some(to_output(result.map(Some)));
         }
         if is_delegate_tool(&call.name) {
@@ -250,6 +271,32 @@ async fn check_report(
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     let project = std::env::current_dir().context("Unable to read current directory")?;
     verify_task(&context.settings, &project, &task, abort_signal).await
+}
+
+/// Before the report, which commits. Not knowing must not prevent it.
+fn find_changes_outside(call: &ToolCall) -> Vec<String> {
+    if call.name != "report_task" || str_argument(call, "status") != "done" {
+        return vec![];
+    }
+    let task = project_harness_dir().and_then(|v| read_task(&v, str_argument(call, "task_id")));
+    task.and_then(|v| changes_outside(&v))
+        .unwrap_or_else(|err| {
+            log::warn!("Unable to compare the changes with the outline: {err}");
+            vec![]
+        })
+}
+
+async fn rename(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let rename = prepare_rename(&context.settings, &call.arguments, abort_signal).await?;
+    let reason = "it writes files";
+    if let Some(refusal) = ask_authorization(context, call, &rename.describe(), reason).await {
+        return Ok(refusal);
+    }
+    Ok(json!({"output": rename.apply()?}))
 }
 
 fn eval_control(call: &ToolCall) -> Value {
@@ -522,6 +569,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn code_tools_are_for_the_roles_that_look_for_code() {
+        let config = test_config();
+        for (pilot, expected) in [
+            ("%explorer%", "No language server is listed"),
+            ("%dev%", "not declared for the current role"),
+        ] {
+            dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+            let calls = vec![call("find_symbol", json!({"symbol": "x"}))];
+            let results = eval_tool_calls(&config, calls, None).await.unwrap();
+            let error = results[0].output["error"].as_str().unwrap();
+            assert!(error.contains(expected), "{pilot}: {error}");
+        }
+    }
+
+    #[tokio::test]
     async fn nothing_more_runs_after_an_interruption() {
         let signal = create_abort_signal();
         signal.set_ctrlc();
@@ -599,13 +661,14 @@ mod tests {
     }
 
     #[test]
-    fn all_39_harness_tools_are_dispatched_internally() {
+    fn all_45_harness_tools_are_dispatched_internally() {
         // Otherwise it would fall through to the external executor.
         for name in crate::harness::assets::HARNESS_TOOLS {
             let internal = crate::harness::control::is_control_tool(name)
                 || crate::harness::blackboard::is_blackboard_tool(name)
                 || crate::harness::oracle::is_oracle_tool(name)
                 || crate::harness::delegate::is_delegate_tool(name)
+                || crate::harness::lsp::is_code_tool(name)
                 || name == "web_search";
             assert!(internal, "harness tool `{name}` not dispatched internally");
         }

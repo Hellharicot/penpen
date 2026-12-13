@@ -152,6 +152,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
                 crate::harness::backlog::BacklogTask {
                     id: "T-2".into(),
@@ -164,6 +165,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
             ],
         )
@@ -310,6 +312,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();
@@ -375,6 +378,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();
@@ -406,6 +410,7 @@ mod tests {
             notes: String::new(),
             history: Vec::new(),
             review: None,
+            outline: None,
         }
     }
 

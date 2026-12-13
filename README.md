@@ -179,6 +179,38 @@ PenPen also runs the success command of a task before accepting it as done, when
 
 Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. For everything else, PenPen asks you, or tells the agent why it was refused.
 
+## The Scope of Each Task
+
+Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. The outline is kept with the task in `backlog.yaml`, and `%dev%` gets it with the task.
+
+When `%dev%` finds that the outline misses something, it stops and says what. The outline is then completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt. When a task is done, PenPen shows which files it changed outside its outline, and `%reviewer%` finds them in the activity log.
+
+### Language Servers
+
+Agents can trace the code with your language servers, instead of reading whole files. List them in `config.yaml`:
+
+```yaml
+language_servers:
+  - command: rust-analyzer
+    languages: { rs: rust }          # file extension: LSP language id
+    initialization_options:          # optional, specific to the server
+      checkOnSave: false
+```
+
+Only the agents that need them get these tools:
+
+| Tool | Agents | Use |
+| --- | --- | --- |
+| `outline_file` | `%explorer%`, `%outliner%` | What is in this file, and on which lines? |
+| `find_symbol` | `%explorer%`, `%outliner%` | Where is this defined? With its code, if asked. |
+| `find_references` | `%explorer%`, `%outliner%` | What uses it, function by function? |
+| `trace_calls` | `%outliner%` | What does this function call, and what calls it? |
+| `rename_symbol` | `%dev%` | Renames it everywhere, once you have accepted. |
+
+A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. An agent waits for that up to `language_server_timeout_secs` (120 by default).
+
+No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. `config.example.yaml` has examples for other languages. Without any, `%outliner%` works with text searches.
+
 ## Override a Harness Agent's Configuration
 
 Each harness agent (e.g. `%specifier%`) can be customized without modifying the embedded files: create a dedicated folder in your user configuration:

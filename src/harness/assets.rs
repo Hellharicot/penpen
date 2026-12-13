@@ -2,13 +2,14 @@
 //! role may use.
 
 #[cfg(test)]
-pub const HARNESS_ROLES: [&str; 10] = [
+pub const HARNESS_ROLES: [&str; 11] = [
     "auditor",
     "backlogger",
     "dev",
     "explorer",
     "fixer",
     "lead",
+    "outliner",
     "planner",
     "reviewer",
     "specifier",
@@ -27,6 +28,7 @@ harness_asset!(AGENT_CARD_DEV, "agents/dev/agent_card.yaml");
 harness_asset!(AGENT_CARD_EXPLORER, "agents/explorer/agent_card.yaml");
 harness_asset!(AGENT_CARD_FIXER, "agents/fixer/agent_card.yaml");
 harness_asset!(AGENT_CARD_LEAD, "agents/lead/agent_card.yaml");
+harness_asset!(AGENT_CARD_OUTLINER, "agents/outliner/agent_card.yaml");
 harness_asset!(AGENT_CARD_PLANNER, "agents/planner/agent_card.yaml");
 harness_asset!(AGENT_CARD_REVIEWER, "agents/reviewer/agent_card.yaml");
 harness_asset!(AGENT_CARD_SPECIFIER, "agents/specifier/agent_card.yaml");
@@ -38,6 +40,7 @@ harness_asset!(MESSAGES_DEV, "agents/dev/messages.md");
 harness_asset!(MESSAGES_EXPLORER, "agents/explorer/messages.md");
 harness_asset!(MESSAGES_FIXER, "agents/fixer/messages.md");
 harness_asset!(MESSAGES_LEAD, "agents/lead/messages.md");
+harness_asset!(MESSAGES_OUTLINER, "agents/outliner/messages.md");
 harness_asset!(MESSAGES_PLANNER, "agents/planner/messages.md");
 harness_asset!(MESSAGES_REVIEWER, "agents/reviewer/messages.md");
 harness_asset!(MESSAGES_SPECIFIER, "agents/specifier/messages.md");
@@ -57,6 +60,7 @@ pub fn agent_card(role: &str) -> Option<&'static str> {
         "explorer" => Some(AGENT_CARD_EXPLORER),
         "fixer" => Some(AGENT_CARD_FIXER),
         "lead" => Some(AGENT_CARD_LEAD),
+        "outliner" => Some(AGENT_CARD_OUTLINER),
         "planner" => Some(AGENT_CARD_PLANNER),
         "reviewer" => Some(AGENT_CARD_REVIEWER),
         "specifier" => Some(AGENT_CARD_SPECIFIER),
@@ -73,6 +77,7 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
         "explorer" => Some(MESSAGES_EXPLORER),
         "fixer" => Some(MESSAGES_FIXER),
         "lead" => Some(MESSAGES_LEAD),
+        "outliner" => Some(MESSAGES_OUTLINER),
         "planner" => Some(MESSAGES_PLANNER),
         "reviewer" => Some(MESSAGES_REVIEWER),
         "specifier" => Some(MESSAGES_SPECIFIER),
@@ -92,7 +97,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 39] = [
+pub const HARNESS_TOOLS: [&str; 45] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -128,6 +133,12 @@ pub const HARNESS_TOOLS: [&str; 39] = [
     "run_read",
     "run_write",
     "run_oracle",
+    "outline_file",
+    "find_symbol",
+    "find_references",
+    "trace_calls",
+    "rename_symbol",
+    "write_outline",
     "get_git_diff",
     "web_search",
     "read_activity",
@@ -169,6 +180,12 @@ harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
+harness_asset!(TOOL_OUTLINE_FILE, "tools/outline_file.yaml");
+harness_asset!(TOOL_FIND_SYMBOL, "tools/find_symbol.yaml");
+harness_asset!(TOOL_FIND_REFERENCES, "tools/find_references.yaml");
+harness_asset!(TOOL_TRACE_CALLS, "tools/trace_calls.yaml");
+harness_asset!(TOOL_RENAME_SYMBOL, "tools/rename_symbol.yaml");
+harness_asset!(TOOL_WRITE_OUTLINE, "tools/write_outline.yaml");
 harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.yaml");
 harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
 harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
@@ -211,6 +228,12 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "run_read" => Some(TOOL_RUN_READ),
         "run_write" => Some(TOOL_RUN_WRITE),
         "run_oracle" => Some(TOOL_RUN_ORACLE),
+        "outline_file" => Some(TOOL_OUTLINE_FILE),
+        "find_symbol" => Some(TOOL_FIND_SYMBOL),
+        "find_references" => Some(TOOL_FIND_REFERENCES),
+        "trace_calls" => Some(TOOL_TRACE_CALLS),
+        "rename_symbol" => Some(TOOL_RENAME_SYMBOL),
+        "write_outline" => Some(TOOL_WRITE_OUTLINE),
         "get_git_diff" => Some(TOOL_GET_GIT_DIFF),
         "web_search" => Some(TOOL_WEB_SEARCH),
         "read_activity" => Some(TOOL_READ_ACTIVITY),
@@ -225,6 +248,8 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 /// Choices that are not obvious from the lists:
 /// - only pilots delegate, so a sub-agent can never start another one;
 /// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`;
+/// - the explorer answers questions and the outliner traces the scope of a task: the others
+///   get what these two found, not their tools;
 /// - the backlogger writes tasks, but the planner checks and locks the backlog. The lead
 ///   can have a task corrected, which the user then has to accept.
 pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
@@ -254,8 +279,20 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
         "explorer" => &[
             "read_architecture",
             "run_read",
+            "outline_file",
+            "find_symbol",
+            "find_references",
             "web_search",
             "write_exploration",
+        ],
+        "outliner" => &[
+            "read_architecture",
+            "run_read",
+            "outline_file",
+            "find_symbol",
+            "find_references",
+            "trace_calls",
+            "write_outline",
         ],
         "planner" => &[
             "read_spec",
@@ -302,6 +339,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_architecture",
             "run_read",
             "run_write",
+            "rename_symbol",
             "run_oracle",
             "report_task",
         ],
@@ -370,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exhaustive_10_roles_x_39_tools() {
+    fn isp_matrix_exhaustive_11_roles_x_45_tools() {
         let expected: &[(&str, &[&str])] = &[
             (
                 "read_spec",
@@ -406,6 +444,7 @@ mod tests {
                 &[
                     "specifier",
                     "explorer",
+                    "outliner",
                     "planner",
                     "backlogger",
                     "lead",
@@ -444,6 +483,7 @@ mod tests {
                     "dev",
                     "auditor",
                     "explorer",
+                    "outliner",
                     "planner",
                     "backlogger",
                     "fixer",
@@ -459,6 +499,12 @@ mod tests {
             ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
             ("read_activity", &["lead", "reviewer"]),
+            ("outline_file", &["explorer", "outliner"]),
+            ("find_symbol", &["explorer", "outliner"]),
+            ("find_references", &["explorer", "outliner"]),
+            ("trace_calls", &["outliner"]),
+            ("write_outline", &["outliner"]),
+            ("rename_symbol", &["dev"]),
         ];
         assert_eq!(expected.len(), HARNESS_TOOLS.len());
         for (tool, _) in expected {
@@ -503,7 +549,14 @@ mod tests {
                 "read_audit for {role}"
             );
         }
-        for role in ["explorer", "dev", "tester", "specifier", "backlogger"] {
+        for role in [
+            "explorer",
+            "outliner",
+            "dev",
+            "tester",
+            "specifier",
+            "backlogger",
+        ] {
             for t in [
                 "ask_explorer",
                 "dispatch_backlogger",

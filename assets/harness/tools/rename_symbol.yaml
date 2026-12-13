@@ -1,0 +1,23 @@
+name: rename_symbol
+description: >-
+  Renames a symbol where it is defined and everywhere the code of the project uses it, in one
+  step. Use it rather than editing each place. The user is shown the files and asked to allow
+  it. Comments, strings, documentation and other languages keep the old name.
+parameters:
+  type: object
+  properties:
+    symbol:
+      type: string
+      description: Exact current name, alone or qualified by its type or module (e.g. `parse`, `Config::parse`).
+    new_name:
+      type: string
+      description: New name, alone.
+    file:
+      type: string
+      description: (Optional) File that defines it, from the project root, when several symbols have this name.
+    line:
+      type: integer
+      description: (Optional) A line of its definition, when several symbols of the file have this name.
+  required:
+    - symbol
+    - new_name

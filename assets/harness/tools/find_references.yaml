@@ -1,0 +1,21 @@
+name: find_references
+description: >-
+  Finds everything in the project that uses a symbol, grouped by file and by the function
+  around each use. This is the scope of a change to that symbol: call it before you change,
+  plan to change or assess a signature, a type or a behavior. It misses uses by name in
+  strings, configuration files, documentation and other languages. The first call may wait for
+  the project to be indexed.
+parameters:
+  type: object
+  properties:
+    symbol:
+      type: string
+      description: Exact name, alone or qualified by its type or module (e.g. `parse`, `Config::parse`).
+    file:
+      type: string
+      description: (Optional) File that defines it, from the project root, when several symbols have this name.
+    line:
+      type: integer
+      description: (Optional) A line of its definition, when several symbols of the file have this name.
+  required:
+    - symbol

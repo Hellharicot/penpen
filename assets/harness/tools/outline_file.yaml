@@ -1,0 +1,13 @@
+name: outline_file
+description: >-
+  Lists the types, functions and other symbols of a source file, each with its first and last
+  lines and its declaration, without their code. Use it instead of reading a whole file, then
+  read only the lines you need.
+parameters:
+  type: object
+  properties:
+    file:
+      type: string
+      description: Path of the file, from the project root.
+  required:
+    - file

@@ -3,12 +3,13 @@ use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
     DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_COMPRESS_KEEP_LAST,
-    DEFAULT_COMPRESS_MERGE, DEFAULT_COMPRESS_THRESHOLD, DEFAULT_MAX_ROUNDS,
+    DEFAULT_COMPRESS_MERGE, DEFAULT_COMPRESS_THRESHOLD, DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
+    DEFAULT_MAX_ROUNDS,
     DEFAULT_MAX_TOOL_OUTPUT_CHARS,
     DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
     DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
-    DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings, RagSettings, ReplSettings,
-    RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
+    DisplaySettings, HarnessSettings, LanguageServerConfig, ModelDefaults, ProviderSettings,
+    RagSettings, ReplSettings, RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
@@ -73,6 +74,8 @@ pub(crate) struct ConfigFile {
     read_commands: Vec<String>,
     test_commands: Vec<String>,
     oracle_timeout_secs: u64,
+    language_servers: Vec<LanguageServerConfig>,
+    language_server_timeout_secs: u64,
     max_tool_output_chars: usize,
     tool_output_mask_keep_last: usize,
     max_rounds: i64,
@@ -128,6 +131,8 @@ impl Default for ConfigFile {
             read_commands: vec![],
             test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
+            language_servers: vec![],
+            language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
             tool_output_mask_keep_last: DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
             max_rounds: DEFAULT_MAX_ROUNDS,
@@ -397,6 +402,8 @@ impl ConfigFile {
                 read_commands: self.read_commands,
                 test_commands: self.test_commands,
                 oracle_timeout_secs: self.oracle_timeout_secs,
+                language_servers: self.language_servers,
+                language_server_timeout_secs: self.language_server_timeout_secs,
                 max_rounds: self.max_rounds,
                 activity_log: self.activity_log,
                 activity_log_max_lines: self.activity_log_max_lines,

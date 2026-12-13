@@ -28,6 +28,9 @@ parameters:
     summary:
       type: string
       description: Summary of the work done, or what blocks the task and what was tried.
+    missing_scope:
+      type: string
+      description: With `blocked` only, when the task needs a change outside its outline. The files and symbols that the outline misses, and why they must change. The outline is then completed and you go on.
   required:
     - task_id
     - status

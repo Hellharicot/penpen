@@ -1,0 +1,27 @@
+name: write_outline
+description: >-
+  Records the outline of a task in the backlog, in place of the previous one. The developer
+  gets it with the task, and the files it changes are compared with those listed here.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Task identifier (e.g. T-1).
+    files:
+      type: array
+      items:
+        type: string
+      description: Existing files that the task has to change or delete, tests included, from the project root. Not those that are only read.
+    new_files:
+      type: array
+      items:
+        type: string
+      description: (Optional) Files that the task has to create, from the project root.
+    body:
+      type: string
+      description: The outline, in Markdown.
+  required:
+    - task_id
+    - files
+    - body

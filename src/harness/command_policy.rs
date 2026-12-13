@@ -429,7 +429,7 @@ fn check_find(args: &[String]) -> Result<(), Reason> {
     }
 }
 
-fn parse_entries(setting: &str, entries: &[String]) -> Result<Vec<Vec<String>>, Reason> {
+pub fn parse_entries(setting: &str, entries: &[String]) -> Result<Vec<Vec<String>>, Reason> {
     let parse = |entry: &String| match &parse_line(entry).ok()?[..] {
         [(_, commands)] if commands.len() == 1 && !commands[0].is_redirected() => {
             Some(commands[0].words.iter().map(Word::text).collect())

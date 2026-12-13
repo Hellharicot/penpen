@@ -1,0 +1,19 @@
+name: find_symbol
+description: >-
+  Finds where a function, type, method, field or constant of the project is defined, with its
+  first and last lines. Unlike a text search, it leaves out comments, strings and uses. With
+  `with_code`, also returns its code, and only that.
+parameters:
+  type: object
+  properties:
+    symbol:
+      type: string
+      description: Exact name, alone or qualified by its type or module (e.g. `parse`, `Config::parse`).
+    file:
+      type: string
+      description: (Optional) Only look in this file, given from the project root.
+    with_code:
+      type: boolean
+      description: (Optional) Also return the code of the symbol. Default false.
+  required:
+    - symbol

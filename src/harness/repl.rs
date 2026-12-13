@@ -315,7 +315,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
 }
 
 /// Returns whether all the tasks are done.
-async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<bool> {
+pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<bool> {
     crate::harness::set_dev_pilot(config, "%lead%");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
@@ -331,11 +331,18 @@ async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result<boo
         let failures_before = attempts::failure_count(&task.id);
         let args = json!({"task_id": task.id});
         let reply = ask_agent(config, "dispatch_dev", &args, &abort_signal).await?;
-        if read_task(&dir, &task.id)?.status == BacklogStatus::Done {
+        // With the outline it got meanwhile.
+        let task = read_task(&dir, &task.id)?;
+        if task.status == BacklogStatus::Done {
             // What was changed after the report.
             commit_task(&task, CommitType::Chore)?;
             attempts::forget_task(&task.id);
             println!("✓ task {} done.", task.id);
+            continue;
+        }
+        let is_new_failure = attempts::failure_count(&task.id) > failures_before;
+        if !is_new_failure && attempts::scope_gap(&task.id).is_some() {
+            println!("→ the outline of {} misses something.", task.id);
             continue;
         }
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
@@ -973,6 +980,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();
@@ -1013,6 +1021,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();
@@ -1058,6 +1067,7 @@ mod tests {
                 notes: String::new(),
                 history: Vec::new(),
                 review: None,
+                outline: None,
             }],
         )
         .unwrap();

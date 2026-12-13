@@ -151,6 +151,26 @@ read_commands: []
 test_commands: []
 # Max timeout (seconds) for the run_oracle harness tool
 oracle_timeout_secs: 600
+# Language servers, with which agents trace the code instead of reading whole files, and rename.
+# They stop with the agent that uses them.
+# They may run code of the project, such as `build.rs`: list only those you trust.
+# `languages` gives the LSP language id of each file extension.
+# Default: empty list
+language_servers: []
+#  - command: rust-analyzer                           # A name in the PATH, or an absolute path
+#    languages: { rs: rust }
+#    initialization_options:                          # Settings of the server. Optional
+#      checkOnSave: false                             # Or its `cargo check` can hold up the agents' own
+#  - command: typescript-language-server --stdio
+#    languages: { ts: typescript, tsx: typescriptreact, js: javascript, jsx: javascriptreact }
+#  - command: pylsp
+#    languages: { py: python }
+#    initialization_options:                          # Or each import counts as a definition
+#      pylsp: { plugins: { jedi_symbols: { include_import_symbols: false } } }
+#  - command: clangd --background-index               # Writes in `.cache/`: add it to .gitignore
+#    languages: { c: c, h: c, cpp: cpp, hpp: cpp }
+# Max time (seconds) an agent waits for a language server, which first has to index the project
+language_server_timeout_secs: 120
 # Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
 max_rounds: -1
 # Write an activity log of the DEV harness runs

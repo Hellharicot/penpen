@@ -1,6 +1,7 @@
 //! `backlog.yaml`: the atomic tasks `T-x`. Every write also records the file's checksum
 //! in `state.yaml`, which `changed_files` compares.
 
+use crate::harness::outline::Outline;
 use crate::harness::state::record_checksum;
 
 use anyhow::{Context, Result, bail};
@@ -61,6 +62,8 @@ pub struct BacklogTask {
     pub history: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<Outline>,
 }
 
 impl BacklogTask {
@@ -175,9 +178,19 @@ pub fn add_task(
         notes: notes.to_string(),
         history: Vec::new(),
         review: None,
+        outline: None,
     });
     save_backlog(dir, &tasks)?;
     Ok(id)
+}
+
+pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
+    let mut tasks = load_backlog(dir)?;
+    let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
+        bail!("Task `{task_id}` not found in `backlog.yaml`");
+    };
+    task.outline = Some(outline);
+    save_backlog(dir, &tasks)
 }
 
 pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Result<()> {
@@ -309,6 +322,14 @@ pub fn build_task_context(task: &BacklogTask) -> String {
     if !task.notes.trim().is_empty() {
         ctx.push_str(&format!("\n**Notes**:\n{}\n", task.notes.trim()));
     }
+    if let Some(outline) = &task.outline {
+        ctx.push_str(&format!(
+            "\n## Outline of {}\n\n**Files to change**: {}\n\n{}\n",
+            task.id,
+            outline.files.join(", "),
+            outline.body
+        ));
+    }
     ctx
 }
 
@@ -363,6 +384,7 @@ mod tests {
                     notes: "note".into(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
                 BacklogTask {
                     id: "T-2".into(),
@@ -375,6 +397,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
                 BacklogTask {
                     id: "T-3".into(),
@@ -387,6 +410,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
             ],
         )
@@ -427,6 +451,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
                 BacklogTask {
                     id: "T-2".into(),
@@ -439,6 +464,7 @@ mod tests {
                     notes: String::new(),
                     history: Vec::new(),
                     review: None,
+                    outline: None,
                 },
             ],
         )
