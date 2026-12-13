@@ -54,7 +54,7 @@ module completions {
     --macro: string@"nu-complete penpen macro"          # Execute a macro
     --serve                                             # Serve the LLM API and WebAPP
     --execute(-e)                                       # Execute commands in natural language
-    --code(-c)                                          # Output code only
+    --code(-c)                                          # Start the REPL in CODE mode
     --file(-f): string                                  # Include files, directories, or URLs
     --no-stream(-S)                                     # Turn off stream mode
     --dry-run                                           # Display the message without sending it
@@ -65,7 +65,6 @@ module completions {
     --list-sessions                                     # List all sessions
     --list-agents                                       # List all agents
     --list-rags                                         # List all RAGs
-    --code-mode                                         # Start the REPL in CODE mode
     --list-macros                                       # List all macros
     ...text: string                                     # Input text
     --help(-h)                                          # Print help

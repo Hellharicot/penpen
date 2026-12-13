@@ -58,16 +58,15 @@ async fn main() -> Result<()> {
         || cli.list_agents
         || cli.list_rags
         || cli.list_sessions;
-    if cli.code_mode && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag)
-    {
+    if cli.code && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag) {
         bail!(
-            "--code-mode is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
+            "--code is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
         );
     }
     let working_mode = if cli.serve.is_some() {
         WorkingMode::Serve
     } else if text.is_none() && cli.file.is_empty() {
-        if cli.code_mode {
+        if cli.code {
             WorkingMode::Dev
         } else {
             WorkingMode::Repl
@@ -148,8 +147,6 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
             config.conversation.write().use_role(name)?;
         } else if cli.execute {
             bail!("--execute requires a role: builtin roles have been removed");
-        } else if cli.code {
-            bail!("--code requires a role: builtin roles have been removed");
         }
         if let Some(session) = &cli.session {
             config
@@ -204,7 +201,7 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
         false => {
             let mut input = create_input(&config, text, &cli.file, abort_signal.clone()).await?;
             input.use_embeddings(abort_signal.clone()).await?;
-            start_directive(&config, input, cli.code, abort_signal).await
+            start_directive(&config, input, abort_signal).await
         }
         true => {
             if !*IS_STDOUT_TERMINAL {
@@ -219,21 +216,12 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
 async fn start_directive(
     config: &AppContext,
     input: Input,
-    code_mode: bool,
     abort_signal: AbortSignal,
 ) -> Result<()> {
     let client = input.create_client()?;
-    let extract_code = !*IS_STDOUT_TERMINAL && code_mode;
     config.conversation.write().before_chat_completion(&input)?;
-    let (output, tool_results) = if !input.stream() || extract_code {
-        call_chat_completions(
-            &input,
-            true,
-            extract_code,
-            client.as_ref(),
-            abort_signal.clone(),
-        )
-        .await?
+    let (output, tool_results) = if !input.stream() {
+        call_chat_completions(&input, true, false, client.as_ref(), abort_signal.clone()).await?
     } else {
         call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
     };
@@ -246,7 +234,6 @@ async fn start_directive(
         start_directive(
             config,
             input.merge_tool_results(output, tool_results),
-            code_mode,
             abort_signal,
         )
         .await?;

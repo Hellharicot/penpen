@@ -42,7 +42,7 @@ pub struct Cli {
     /// Execute commands in natural language
     #[clap(short = 'e', long)]
     pub execute: bool,
-    /// Output code only
+    /// Start the REPL in CODE mode (harness); not available in one-shot mode
     #[clap(short = 'c', long)]
     pub code: bool,
     /// Include files, directories, or URLs
@@ -75,9 +75,6 @@ pub struct Cli {
     /// List all RAGs
     #[clap(long)]
     pub list_rags: bool,
-    /// Start the REPL in CODE mode (harness); not available in one-shot mode
-    #[clap(long)]
-    pub code_mode: bool,
     /// Input text
     #[clap(trailing_var_arg = true)]
     text: Vec<String>,

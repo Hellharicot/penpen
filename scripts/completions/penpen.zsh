@@ -33,8 +33,8 @@ _penpen() {
 '--serve[Serve the LLM API and WebAPP]' \
 '-e[Execute commands in natural language]' \
 '--execute[Execute commands in natural language]' \
-'-c[Output code only]' \
-'--code[Output code only]' \
+'-c[Start the REPL in CODE mode]' \
+'--code[Start the REPL in CODE mode]' \
 '*-f[Include files, directories, or URLs]:FILE:_files' \
 '*--file[Include files, directories, or URLs]:FILE:_files' \
 '-S[Turn off stream mode]' \
@@ -47,7 +47,6 @@ _penpen() {
 '--list-sessions[List all sessions]' \
 '--list-agents[List all agents]' \
 '--list-rags[List all RAGs]' \
-'--code-mode[Start the REPL in CODE mode]' \
 '--list-macros[List all macros]' \
 '-h[Print help]' \
 '--help[Print help]' \
