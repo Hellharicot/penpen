@@ -187,6 +187,8 @@ When `%dev%` finds that the outline misses something, it stops and says what. Th
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
+In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+
 ### Language Servers
 
 Agents can trace the code with your language servers, instead of reading whole files. List them in `config.yaml`:

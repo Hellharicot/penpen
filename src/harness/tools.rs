@@ -18,7 +18,8 @@ use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
 use crate::harness::state::{Status, simple_state, spec_state};
-use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir};
+use crate::harness::test_scope::TestsGuard;
+use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir, repo_root};
 use crate::utils::{
     AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, ensure_newline_if_needed,
     select_menu,
@@ -381,12 +382,30 @@ async fn eval_shell_command(
         "run_read" => None,
         _ => base_branch().and_then(|base| BranchGuard::new(&cwd, &base)),
     };
+    let is_tester = current_pilot(context).as_deref() == Some("%tester%");
+    let tests_guard = match repo_root() {
+        Ok(repo) if is_tester && call.name != "run_read" => Some(TestsGuard::new(repo)?),
+        _ => None,
+    };
     let result = run_command(&context.settings, job, timeout_secs, abort_signal).await;
     let problem = guard.map(|v| v.restore()).transpose()?.flatten();
     if let Some(problem) = &problem {
         println!("⚠ {problem}.");
     }
+    let undone = tests_guard.map(|v| v.restore()).transpose()?;
+    let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
+    if let Some(files) = &undone {
+        println!("⚠ %tester% may only change tests. Put back as before: {files}");
+        log_tool_event(context, "outside_tests", call, files);
+    }
     let mut output = result?;
+    if let Some(files) = undone {
+        output["undone"] = format!(
+            "{files}: put back as before, as you may only change tests. If the program is wrong \
+             or incomplete, do not fix it: report it, with a test that fails if possible."
+        )
+        .into();
+    }
     if let Some(problem) = problem {
         output["error"] = problem.into();
     }
@@ -478,9 +497,10 @@ mod tests {
     use crate::client::{
         Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
     };
+    use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
-    use crate::utils::create_abort_signal;
+    use crate::utils::{create_abort_signal, git};
 
     use serde_json::{Value, json};
 
@@ -550,6 +570,39 @@ mod tests {
             let results = eval_tool_calls(&config, calls, None).await.unwrap();
             assert_eq!(results[0].output[key], expected, "{line}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_tester_only_changes_tests() {
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let dir = std::env::temp_dir().join(format!("penpen-tester-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        assert!(git(&["init", "-q"]).unwrap().0);
+        let config = test_config();
+        config.settings.harness.write().test_commands = vec!["sh -c".into()];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut seen = vec![];
+        for pilot in ["%tester%", "%dev%"] {
+            dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+            let line = "sh -c 'echo x > a.py; echo x > test_a.py'";
+            let calls = vec![call("run_oracle", json!({"command": line}))];
+            let results = runtime
+                .block_on(eval_tool_calls(&config, calls, None))
+                .unwrap();
+            let is_told = results[0].output["undone"].is_string();
+            let exists = |v: &str| dir.join(v).exists();
+            seen.push((pilot, is_told, exists("a.py"), exists("test_a.py")));
+        }
+        std::env::set_current_dir(previous).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let expected = [
+            ("%tester%", true, false, true),
+            ("%dev%", false, true, true),
+        ];
+        assert_eq!(seen, expected);
     }
 
     #[tokio::test]

@@ -26,6 +26,7 @@ pub mod repl;
 pub mod routing;
 pub mod specs;
 pub mod state;
+pub mod test_scope;
 pub mod tools;
 
 use crate::chat::AppContext;

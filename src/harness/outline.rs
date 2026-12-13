@@ -136,7 +136,7 @@ fn is_committed(name: &str) -> bool {
     matches!(kind, Ok((true, kind, _)) if kind.trim() == "blob")
 }
 
-fn is_always_in_scope(file: &str) -> bool {
+pub fn is_always_in_scope(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or_default();
     ALWAYS_IN_SCOPE.contains(&name)
 }
