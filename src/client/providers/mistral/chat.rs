@@ -511,6 +511,7 @@ mod tests {
             id: Some("call00001".into()),
             name: "read_spec".into(),
             arguments: json!({"path": "BACKLOG.md"}),
+            thought_signature: None,
         };
         let messages = vec![
             Message::new(MessageRole::System, MessageContent::Text("sys".into())),
