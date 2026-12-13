@@ -473,6 +473,7 @@ async fn ask_user(
                 return Ok(Next::Stop);
             };
             attempts::advise(&task.id, "the user", &advice);
+            attempts::allow_scope_gaps(&task.id);
             Ok(Next::Retry)
         }
         Some(1) => {

@@ -323,11 +323,13 @@ pub fn build_task_context(task: &BacklogTask) -> String {
         ctx.push_str(&format!("\n**Notes**:\n{}\n", task.notes.trim()));
     }
     if let Some(outline) = &task.outline {
+        let files = match outline.already_done {
+            true => "none, as the code already does what the task asks".to_string(),
+            false => outline.files.join(", "),
+        };
         ctx.push_str(&format!(
-            "\n## Outline of {}\n\n**Files to change**: {}\n\n{}\n",
-            task.id,
-            outline.files.join(", "),
-            outline.body
+            "\n## Outline of {}\n\n**Files to change**: {files}\n\n{}\n",
+            task.id, outline.body
         ));
     }
     ctx

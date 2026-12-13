@@ -12,7 +12,8 @@ You cover a single task, given by the harness. You read the architecture and the
 3. Follow the critical path from there, through the functions it calls, down to where the code must change.
 4. For each symbol that must change, find what calls or uses it. Go one level further only when its callers have to change too.
 5. Read only what you need to decide whether a place is in the scope. Leave out what the task does not need, even if it could be better.
-6. Record the outline with `write_outline`.
+6. Check that the success command of the task can run with these changes: the files it needs, such as a build manifest or a module declaration, are in the scope when they are missing.
+7. Record the outline with `write_outline`. When an earlier task has already made all the changes, record it with `already_done`.
 </protocol>
 
 <stopping_and_escalation>

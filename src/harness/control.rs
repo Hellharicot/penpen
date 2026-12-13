@@ -113,10 +113,17 @@ pub fn eval_control_tool_in(
             let commit_type = arguments["type"].as_str().unwrap_or_default();
             let title = arguments["title"].as_str().unwrap_or_default();
             let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
-            if status == "blocked"
-                && !missing_scope.trim().is_empty()
+            let mut summary = summary.to_string();
+            let misses_scope = status == "blocked" && !missing_scope.trim().is_empty();
+            if misses_scope {
+                summary = format!(
+                    "Missing in the outline: {}\n\n{summary}",
+                    missing_scope.trim()
+                );
+            }
+            if misses_scope
                 && is_valid_task_id(task_id)
-                && report_scope_gap(task_id, &format!("{missing_scope}\n\n{summary}"))
+                && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
             {
                 return Ok(json!({
                     "tool": tool,
@@ -125,7 +132,7 @@ pub fn eval_control_tool_in(
                     "next": "End your turn: the outline is completed, then you go on with it.",
                 }));
             }
-            let report = report_task(dir, task_id, status, commit_type, title, summary)?;
+            let report = report_task(dir, task_id, status, commit_type, title, &summary)?;
             Ok(json!({
                 "tool": tool,
                 "task_id": report.task_id,

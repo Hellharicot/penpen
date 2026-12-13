@@ -11,11 +11,11 @@ use crate::client::{
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
-use crate::harness::backlog::validate_dispatch_task;
+use crate::harness::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
-use crate::harness::outline::{describe_request, is_outlined};
+use crate::harness::outline::{close_if_already_done, describe_request, is_outlined};
 use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::render::render_stream;
 use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
@@ -23,6 +23,8 @@ use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
+
+use std::path::Path;
 
 type SubagentFuture<'a> = std::pin::Pin<
     Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
@@ -596,7 +598,13 @@ pub async fn eval_delegate_tool(
     }
     let role = delegate_role(tool)?;
     if tool == "dispatch_dev" {
-        outline_task(config, &required_task_id(tool, arguments)?, &abort_signal).await?;
+        let task_id = required_task_id(tool, arguments)?;
+        if let Some(closed) = outline_task(config, &task_id, &abort_signal).await? {
+            println!("✓ {closed}");
+            return Ok(Some(
+                json!({"agent": "%outliner%", "tool": tool, "response": closed}),
+            ));
+        }
     }
     let user_message = build_delegate_user_message(tool, arguments)?;
     let session_name = session_name(role, arguments);
@@ -612,16 +620,33 @@ pub async fn eval_delegate_tool(
     .map(Some)
 }
 
-/// Here rather than up to the lead, so that no task starts without its scope.
+/// Here rather than up to the lead, so that no task starts without its scope. Returns why
+/// the task needs no developer, if so.
 async fn outline_task(
     config: &AppContext,
     task_id: &str,
     abort_signal: &Option<AbortSignal>,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let dir = crate::harness::project_harness_dir()?;
-    let mut task = validate_dispatch_task(&dir, task_id)?;
+    loop {
+        let task = write_outline(config, &dir, task_id, abort_signal).await?;
+        let signal = abort_signal.clone();
+        let closed = close_if_already_done(&config.settings, &dir, &task, signal).await?;
+        if closed.is_some() || is_outlined(&task) {
+            return Ok(closed);
+        }
+    }
+}
+
+async fn write_outline(
+    config: &AppContext,
+    dir: &Path,
+    task_id: &str,
+    abort_signal: &Option<AbortSignal>,
+) -> Result<BacklogTask> {
+    let mut task = validate_dispatch_task(dir, task_id)?;
     if is_outlined(&task) {
-        return Ok(());
+        return Ok(task);
     }
     println!("→ %outliner% traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
@@ -631,9 +656,9 @@ async fn outline_task(
         let tool = "dispatch_dev";
         run_delegate(config, tool, "outliner", &session_name, &request, signal).await?;
         print!("{}", ensure_newline_if_needed());
-        task = validate_dispatch_task(&dir, task_id)?;
+        task = validate_dispatch_task(dir, task_id)?;
         if is_outlined(&task) {
-            return Ok(());
+            return Ok(task);
         }
         request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
     }

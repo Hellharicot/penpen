@@ -183,7 +183,9 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. The outline is kept with the task in `backlog.yaml`, and `%dev%` gets it with the task.
 
-When `%dev%` finds that the outline misses something, it stops and says what. The outline is then completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt. When a task is done, PenPen shows which files it changed outside its outline, and `%reviewer%` finds them in the activity log.
+When `%dev%` finds that the outline misses something, it stops and says what. The outline is then completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
+
+When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if `test_commands` allows it, and closes it without starting `%dev%`.
 
 ### Language Servers
 

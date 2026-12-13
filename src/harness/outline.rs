@@ -1,10 +1,12 @@
 //! The outline of a task: where the code has to change, and what it affects. `%outliner%`
 //! writes it just before the task starts, as the previous ones have changed the code.
+use crate::config::settings::Settings;
 use crate::harness::attempts;
 use crate::harness::backlog::{
-    BacklogStatus, BacklogTask, build_task_context, read_task, save_outline,
+    BacklogStatus, BacklogTask, build_task_context, mark_task_done, read_task, save_outline,
 };
-use crate::utils::git;
+use crate::harness::oracle::run_success_command;
+use crate::utils::{AbortSignal, git};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -13,14 +15,30 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
-/// Agents are asked to keep it up to date, whatever the task.
-const ALWAYS_IN_SCOPE: &str = ".gitignore";
+/// Agents are asked to keep `.gitignore` up to date, and tools write the others.
+const ALWAYS_IN_SCOPE: [&str; 12] = [
+    ".gitignore",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "bun.lock",
+    "composer.lock",
+    "flake.lock",
+    "go.sum",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "yarn.lock",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outline {
     /// What the task may change or create, from the project root.
     pub files: Vec<String>,
     pub body: String,
+    /// The code already does what the task asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_done: bool,
     /// The code it describes.
     #[serde(default)]
     pub commit: String,
@@ -46,9 +64,10 @@ pub fn describe_request(task: &BacklogTask) -> String {
     );
     if let Some(gap) = gap {
         request += &format!(
-            "\n## What the outline misses\n\nThe developer stopped, and some of its changes may \
-             already be in the code. It says:\n\n{gap}\n\nCheck it in the code, then write the \
-             whole outline again. If the task does not need it, say so in the outline.\n"
+            "\n## What the outline misses\n\n{gap}\n\nCheck it in the code, where some changes of \
+             the task may already be, then write the whole outline again. List all the files of \
+             the task, also those already changed: any other change will have to be undone. If \
+             the task does not need what is asked, say so in the outline.\n"
         );
     }
     request
@@ -68,18 +87,26 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
         for file in arguments[key].as_array().into_iter().flatten() {
             let file = file.as_str().unwrap_or_default();
             let name = relative_name(file)?;
-            if must_exist && !project.join(&name).is_file() {
+            if must_exist && !project.join(&name).is_file() && !is_committed(&name) {
                 bail!("`{file}` is not an existing file. Files to create go in `new_files`");
             }
             files.insert(name);
         }
     }
-    if files.is_empty() {
-        bail!("`write_outline` requires the files to change in `files`, or in `new_files`");
+    let already_done = arguments["already_done"].as_bool().unwrap_or_default();
+    if files.is_empty() && !already_done {
+        bail!(
+            "`write_outline` requires the files to change in `files`, or in `new_files`. If the \
+             code already does all that the task asks, set `already_done`"
+        );
+    }
+    if already_done && !files.is_empty() {
+        bail!("With `already_done`, there is no file to change: leave `files` empty");
     }
     let outline = Outline {
         files: files.into_iter().collect(),
         body: body.to_string(),
+        already_done,
         commit: head_commit(),
     };
     save_outline(dir, task_id, outline)?;
@@ -101,6 +128,17 @@ fn relative_name(file: &str) -> Result<String> {
         bail!("A file has an empty name");
     }
     Ok(parts.join("/"))
+}
+
+/// The developer may have deleted it, when the outline is written again.
+fn is_committed(name: &str) -> bool {
+    let kind = git(&["cat-file", "-t", &format!("HEAD:./{name}")]);
+    matches!(kind, Ok((true, kind, _)) if kind.trim() == "blob")
+}
+
+fn is_always_in_scope(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or_default();
+    ALWAYS_IN_SCOPE.contains(&name)
 }
 
 fn head_commit() -> String {
@@ -134,11 +172,63 @@ pub fn changes_outside(task: &BacklogTask) -> Result<Vec<String>> {
             bail!("`git {}` failed: {}", args[0], stderr.trim());
         }
         let is_outside = |v: &&str| {
-            !v.is_empty() && *v != ALWAYS_IN_SCOPE && !outline.files.iter().any(|file| file == v)
+            !v.is_empty() && !is_always_in_scope(v) && !outline.files.iter().any(|file| file == v)
         };
         outside.extend(files.split('\0').filter(is_outside).map(str::to_string));
     }
     Ok(outside.into_iter().collect())
+}
+
+/// Why the task cannot be done yet, if it changed files that its outline does not list.
+pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
+    let outside = changes_outside(task)?;
+    Ok((!outside.is_empty()).then(|| {
+        json!({
+            "error": format!(
+                "{} is not done: these files are changed and are not in its outline. Undo your \
+                 changes to them if the task does not need them. Otherwise, report it as \
+                 `blocked` with `missing_scope`: the outline is completed and you go on.",
+                task.id
+            ),
+            "outside_outline": outside,
+        })
+    }))
+}
+
+/// Closes a task that its outline says is already done, if its success command agrees.
+/// Otherwise returns `None`, and the task needs an agent: `%outliner%` again if the command
+/// fails, as the outline has then a gap.
+pub async fn close_if_already_done(
+    settings: &Settings,
+    dir: &Path,
+    task: &BacklogTask,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<String>> {
+    let is_claimed = task.outline.as_ref().is_some_and(|v| v.already_done);
+    // What an earlier attempt left must be reported by the one who wrote it.
+    if !is_claimed || !changes_outside(task)?.is_empty() {
+        return Ok(None);
+    }
+    let project = std::env::current_dir()?;
+    // Without a command to run, nothing confirms it.
+    let Some(result) = run_success_command(settings, &project, task, abort_signal).await? else {
+        return Ok(None);
+    };
+    let command = task.success_command();
+    if result["exit_code"] != 0 {
+        let gap = format!(
+            "It says that the task is already done, but its success command `{command}` fails:\n\n{}",
+            result["output"].as_str().unwrap_or_default().trim()
+        );
+        attempts::report_scope_gap(&task.id, &gap);
+        return Ok(None);
+    }
+    mark_task_done(dir, &task.id)?;
+    attempts::forget_task(&task.id);
+    Ok(Some(format!(
+        "{} was already done: there is nothing to change, and `{command}` passes.",
+        task.id
+    )))
 }
 
 #[cfg(test)]
@@ -238,13 +328,21 @@ mod tests {
             (json!(["../backlog.yaml"]), json!([]), "inside the project"),
             (json!([]), json!(["/etc/new"]), "inside the project"),
             (json!([]), json!([]), "requires the files"),
+            (json!(["src/a.rs"]), json!([]), "no file to change"),
         ] {
-            let arguments =
-                json!({"task_id": id, "files": files, "new_files": new_files, "body": "x"});
+            let arguments = json!({
+                "task_id": id, "files": files, "new_files": new_files, "body": "x",
+                "already_done": expected == "no file to change",
+            });
             let error = project.write(arguments).unwrap_err().to_string();
             assert!(error.contains(expected), "{error}");
         }
         assert!(project.task(id).outline.is_none());
+        // One that the developer deleted is still part of the task.
+        fs::remove_file("src/b.rs").unwrap();
+        let arguments = json!({"task_id": id, "files": ["src/b.rs"], "body": "x"});
+        project.write(arguments).unwrap();
+        assert!(changes_outside(&project.task(id)).unwrap().is_empty());
     }
 
     #[test]
@@ -258,7 +356,7 @@ mod tests {
                 "task_id": id, "files": ["src/a.rs"], "new_files": ["src/new.rs"], "body": "x",
             }))
             .unwrap();
-        for file in ["src/a.rs", "src/new.rs", ".gitignore"] {
+        for file in ["src/a.rs", "src/new.rs", ".gitignore", "Cargo.lock"] {
             fs::write(file, "changed").unwrap();
         }
         assert!(changes_outside(&project.task(id)).unwrap().is_empty());
