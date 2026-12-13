@@ -139,7 +139,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":exit", "Exit REPL", always, Plain(general::exit)),
         c(":q", "Exit REPL", always, Plain(general::exit)),
         // DEV mode: the orchestration harness
-        c(":dev", "Switch to DEV mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
+        c(":code", "Switch to CODE mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
         c(":chat", "Switch back to CHAT mode", True(S::DEV), Plain(dev::chat)),
         c(":specs", "Phase 1: (re)start Spec on the blackboard", True(S::DEV), Async(dev::phase)),
         c(":audit", "Phase 2: lock specs.yaml and start Audit", True(S::DEV), Async(dev::phase)),
