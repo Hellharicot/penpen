@@ -32,6 +32,51 @@ fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
 }
 
 #[test]
+fn prompt_chat_shows_billed_totals_like_stats() {
+    let mut config = Conversation::default();
+    let mut session = crate::chat::session::Session::new(&config, "temp");
+    // Billed totals (incl. subagent): input 1000, cached 400, output 200.
+    session.add_usage(900, 300, 150);
+    session.add_subagent_usage(100, 100, 50, 0.0);
+    let mut model = Model::new("test", "test-model");
+    model.data_mut().max_input_tokens = Some(2000);
+    session.set_model(model);
+    config.session = Some(session);
+    let vars = config.generate_prompt_context();
+    // consume_tokens = billed input + output = 1000 + 200, not a context estimate.
+    assert_eq!(vars.get("consume_tokens").map(|s| s.as_str()), Some("1200"));
+    assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("400"));
+    assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("40%"));
+    // consume_percent = billed_input / max_input_tokens * 100 = 1000/2000 = 50.
+    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("50"));
+    let rendered = crate::utils::render_prompt(
+        "{consume_tokens}({cache_hit_rate} cached, {consume_percent}%)",
+        &vars,
+    );
+    assert_eq!(rendered, "1200(40% cached, 50%)", "{rendered}");
+}
+
+#[test]
+fn prompt_chat_consume_percent_can_exceed_100_and_is_0_without_max() {
+    let mut config = Conversation::default();
+    let mut session = crate::chat::session::Session::new(&config, "temp");
+    session.add_usage(3000, 0, 0);
+    let mut model = Model::new("test", "test-model");
+    model.data_mut().max_input_tokens = Some(2000);
+    session.set_model(model);
+    config.session = Some(session);
+    let vars = config.generate_prompt_context();
+    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("150"));
+
+    let mut config2 = Conversation::default();
+    let mut session2 = crate::chat::session::Session::new(&config2, "temp");
+    session2.add_usage(3000, 0, 0);
+    config2.session = Some(session2);
+    let vars2 = config2.generate_prompt_context();
+    assert_eq!(vars2.get("consume_percent").map(|s| s.as_str()), Some("0"));
+}
+
+#[test]
 fn prompt_exposes_the_same_variables_in_dev_mode() {
     use crate::chat::FakeDevMode;
     let mut config = Conversation::default();
@@ -585,9 +630,9 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
         .collect();
     assert_eq!(tool_outputs.len(), turns, "got: {tool_outputs:?}");
 
-    // DEFAULT_MASK_KEEP_LAST_TURNS = 6 user turns are kept; the new question is the
-    // 9th user message, so the 3 oldest tool outputs (turns 0..2) are masked.
-    let masked_count = turns + 1 - crate::config::settings::DEFAULT_MASK_KEEP_LAST_TURNS;
+    // DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST = 6 user turns are kept; the new question is
+    // the 9th user message, so the 3 oldest tool outputs (turns 0..2) are masked.
+    let masked_count = turns + 1 - crate::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
     assert_eq!(masked_count, 3);
     for (i, output) in tool_outputs.iter().enumerate() {
         if i < masked_count {
@@ -610,6 +655,80 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     let serialized = serde_yaml_ng::to_string(session.messages()).unwrap();
     let expected = serde_yaml_ng::to_string(&session_before).unwrap();
     assert_eq!(serialized, expected);
+}
+
+/// With compressed history reintegrated, exceeding `max_input_tokens` must warn
+/// instead of erroring; without compressed history the bail behavior is unchanged.
+#[test]
+fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exceeds_max() {
+    use crate::chat::session::Session;
+    use crate::client::{Message, MessageContent, MessageRole, Model};
+
+    let mut config = Conversation::default();
+    config.chat_model = "openai:gpt-4o".to_string();
+    config.model = Model::new("openai", "gpt-4o");
+    {
+        use crate::config::providers::{ModelData, ProviderEntry};
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    }
+
+    // Build a session with a compressed tail: compress() moves the oldest
+    // messages into `compressed_messages`, which `build_messages` reintegrates.
+    let mut session = Session::new(&config, "temp");
+    for i in 1..=6 {
+        session.messages_mut().push(Message::new(
+            MessageRole::User,
+            MessageContent::Text(format!("msg{i}")),
+        ));
+        session.messages_mut().push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text(format!("reply{i}")),
+        ));
+    }
+    session.compress("summary".into(), 2);
+    assert!(session.has_compressed_messages());
+    config.session = Some(session);
+
+    let global = AppContext::new(config);
+
+    // Tiny max_input_tokens: the reintegrated context must exceed it.
+    let mut model = Model::new("openai", "gpt-4o");
+    model.data_mut().max_input_tokens = Some(10);
+
+    let input = Input::from_str(&global, "nouveau", None);
+    let data = input
+        .prepare_completion_data(&model, false)
+        .expect("compressed session over the limit must warn, not bail");
+    assert!(
+        data.messages.last().unwrap().content.to_text() == "nouveau",
+        "the request must still go through untruncated"
+    );
+
+    // Same tiny limit without compressed history keeps the bail behavior.
+    let mut config2 = Conversation::default();
+    config2.chat_model = "openai:gpt-4o".to_string();
+    config2.model = Model::new("openai", "gpt-4o");
+    {
+        use crate::config::providers::{ModelData, ProviderEntry};
+        config2.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    }
+    let mut session2 = Session::new(&config2, "temp");
+    session2.messages_mut().push(Message::new(
+        MessageRole::User,
+        MessageContent::Text("hello".to_string()),
+    ));
+    config2.session = Some(session2);
+    let global2 = AppContext::new(config2);
+    let input2 = Input::from_str(&global2, "question", None);
+    let err = input2
+        .prepare_completion_data(&model, false)
+        .unwrap_err();
+    assert!(
+        format!("{err}").contains("Exceed max_input_tokens limit"),
+        "unexpected error: {err}"
+    );
 }
 
 /// A server request mutates its copy; the process-wide settings must not change.

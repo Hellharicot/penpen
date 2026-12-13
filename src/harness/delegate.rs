@@ -228,7 +228,7 @@ pub fn build_subagent_completion_data(
         )
     };
     let mut masked = messages.to_vec();
-    let keep = config.settings.tools.read().mask_keep_last_turns;
+    let keep = config.settings.tools.read().tool_output_mask_keep_last;
     crate::chat::session::mask_old_tool_outputs(&mut masked, keep);
     ChatCompletionsData {
         messages: masked,
@@ -1075,7 +1075,7 @@ mod tests {
     #[test]
     fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
         use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
-        use crate::config::settings::DEFAULT_MASK_KEEP_LAST_TURNS;
+        use crate::config::settings::DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
 
         let turns = 8;
         let mut messages: Vec<Message> = Vec::new();
@@ -1101,7 +1101,7 @@ mod tests {
             .filter(|m| m.role == MessageRole::Tool)
             .collect();
         assert_eq!(tool_messages.len(), turns);
-        let masked_count = turns - DEFAULT_MASK_KEEP_LAST_TURNS;
+        let masked_count = turns - DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST;
         for (i, m) in tool_messages.iter().enumerate() {
             let MessageContent::ToolCalls(tc) = &m.content else {
                 panic!("expected ToolCalls content");

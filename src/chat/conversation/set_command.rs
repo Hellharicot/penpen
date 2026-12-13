@@ -51,6 +51,16 @@ impl Conversation {
                 let value = parse_value(token)?;
                 config.settings.sessions.write().compress_model = value;
             }
+            "compress_merge" => {
+                let value = token
+                    .parse::<bool>()
+                    .with_context(|| "Invalid value")?;
+                config.settings.sessions.write().compress_merge = value;
+            }
+            "merge_prompt" => {
+                let value = parse_value(token)?;
+                config.settings.sessions.write().merge_prompt = value;
+            }
             "rag_reranker_model" => {
                 let value = parse_value(token)?;
                 Self::set_rag_reranker_model(config, value)?;
@@ -147,5 +157,28 @@ mod tests {
         let global = AppContext::default();
         Conversation::update(&global, "compress_keep_last 4").unwrap();
         assert_eq!(global.settings.sessions.read().compress_keep_last, 4);
+    }
+
+    #[test]
+    fn set_compress_merge_updates_the_setting() {
+        let global = AppContext::default();
+        assert!(global.settings.sessions.read().compress_merge);
+        Conversation::update(&global, "compress_merge false").unwrap();
+        assert!(!global.settings.sessions.read().compress_merge);
+        Conversation::update(&global, "compress_merge true").unwrap();
+        assert!(global.settings.sessions.read().compress_merge);
+    }
+
+    #[test]
+    fn set_merge_prompt_updates_and_unsets_the_setting() {
+        let global = AppContext::default();
+        Conversation::update(&global, "merge_prompt custom_merge_prompt").unwrap();
+        assert_eq!(
+            global.settings.sessions.read().merge_prompt.as_deref(),
+            Some("custom_merge_prompt")
+        );
+
+        Conversation::update(&global, "merge_prompt null").unwrap();
+        assert_eq!(global.settings.sessions.read().merge_prompt, None);
     }
 }

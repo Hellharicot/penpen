@@ -1,50 +1,98 @@
 # ---- llm ----
-chat_model: openai:gpt-4o        # Specify the LLM to use in CHAT mode
-dev_model: null                  # Optional LLM for DEV mode (harness). If null, falls back to chat_model
-temperature: null                # Set default temperature parameter (0, 1)
-top_p: null                      # Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
+# Specify the LLM to use in CHAT mode (default: empty, must be set)
+chat_model: openai:gpt-4o
+# Optional LLM for DEV mode (harness). If null, falls back to chat_model
+dev_model: null
+# Set default temperature parameter (0, 1)
+temperature: null
+# Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
+top_p: null
 
 # ---- behavior ----
-stream: true                     # Controls whether to use the stream-style API.
-save: true                       # Indicates whether to persist the message
-system_prompt_date: true         # Injects the current date into the system prompt of every request
-keybindings: emacs               # Choose keybinding style (emacs, vi)
-editor: null                     # Specifies the command used to edit input buffer or session. (e.g. vim, emacs, nano).
-wrap: no                         # Controls text wrapping (no, auto, <max-width>)
-wrap_code: false                 # Enables or disables wrapping of code blocks
+# Print requests and responses without sending them to the LLM
+dry_run: false
+# Controls whether to use the stream-style API
+stream: true
+# Indicates whether to persist the message
+save: false
+# Injects the current date into the system prompt of every request
+system_prompt_date: true
+# Choose keybinding style (emacs, vi)
+keybindings: emacs
+# Specifies the command used to edit input buffer or session. (e.g. vim, emacs, nano)
+editor: null
+# Controls text wrapping (no, auto, <max-width>)
+wrap: null
+# Enables or disables wrapping of code blocks
+wrap_code: false
 
 # ---- function-calling ----
 # Visit https://github.com/sigoden/llm-functions for setup instructions
-function_calling: true           # Enables or disables function calling (Globally).
-mapping_tools:                   # Alias for a tool or toolset
-  fs: 'fs_cat,fs_ls,fs_mkdir,fs_rm,fs_write'
-use_tools: null                  # Which tools to use by default. (e.g. 'fs,web_search')
+# Enables or disables function calling (Globally)
+function_calling: true
+# Which tools to use by default. (e.g. 'fs,web_search')
+use_tools: null
+# Max characters kept per tool output (truncation limit)
+max_tool_output_chars: 12000
+# Number of most recent user turns whose ToolResult outputs are sent as-is to
+# the model; ToolResult outputs of older turns are replaced by a
+# `[MASKED: ...]` placeholder
+tool_output_mask_keep_last: 6
 
 # ---- prelude ----
-repl_prelude: null               # Set a default role or session for REPL mode (e.g. role:<name>, session:<name>, <session>:<role>)
-cmd_prelude: null                # Set a default role or session for CMD mode (e.g. role:<name>, session:<name>, <session>:<role>)
-agent_prelude: null              # Set a session to use when starting a agent (e.g. temp, default)
+# Set a default role or session for REPL mode (e.g. role:<name>, session:<name>, <session>:<role>)
+repl_prelude: null
+# Set a default role or session for CMD mode (e.g. role:<name>, session:<name>, <session>:<role>)
+cmd_prelude: null
+# Set a session to use when starting a agent (e.g. temp, default)
+agent_prelude: null
 
 # ---- session ----
 # Controls the persistence of the session. if true, auto save; if false, not save; if null, asking the user
 save_session: null
 # Compress session when token count reaches or exceeds this threshold
 compress_threshold: 32000
-# compress_model: null
 # Number of most recent messages kept uncompressed when the session is compressed
-# compress_keep_last: 6
-# Text prompt used for creating a concise summary of session message
-summarize_prompt: 'Summarize the discussion briefly in 200 words or less to use as a prompt for future context.'
-# Text prompt used for including the summary of the entire session
-summary_prompt: 'This is a summary of the chat history as a recap: '
+compress_keep_last: 6
+# Optional LLM used to compress/merge the session. If null, falls back to chat_model
+compress_model: null
+# Text prompt used for creating a concise summary of session message.
+# Default (English): compresses the transcript (sent as `turn N USER:` / `turn N ASSISTANT:` lines)
+# into tagged bullets in canonical order — INTENT, GOAL, FACTS, CONSTRAINTS, DONE, NEXT — wrapped
+# in <session_state>…</session_state>. Override it to customize the compression format.
+summarize_prompt: |
+  You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
+  Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
+  Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
+  Output ONLY bullet lines, one concise clause per bullet, tags in this order, omit empty tags:
+  - INTENT: why the user wants this (stable across pivots)
+  - GOAL: immediate target of the current step
+  - FACTS: confirmed constants (paths, signatures, versions, observed behavior)
+  - CONSTRAINTS: active rules and strict negations
+  - DONE: changes confirmed by an executed tool call, diff, or test output
+  - NEXT: remaining tasks, unverified edits, active errors
+  No prose, no headers, no other text. Wrap the bullets in <session_state>…</session_state>.
+# Merge the previous compressed <session_state> block with each new one when the session compresses again
+compress_merge: true
+# Text prompt used to merge two compressed <session_state> blocks into one (block A = older, block B = newer).
+# Default (English): per-tag merge rules, output only tagged bullet lines in the compression format.
+merge_prompt: |
+  You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
+  Rules per tag: INTENT keep A unless B explicitly shifts it; GOAL keep only B's; FACTS dedupe, on conflict for the same symbol/file/value keep B; CONSTRAINTS keep both unless B revokes one; DONE keep A+B unless B reverted an item; NEXT drop A items present in B's DONE or dropped by B, keep the rest, add B's.
+  Output ONLY bullet lines with the same tags and order as the compression format (- INTENT:, - GOAL:, - FACTS:, - CONSTRAINTS:, - DONE:, - NEXT:), omit empty tags. No prose.
 
 # ---- RAG ----
 # See [RAG-Guide](https://github.com/hellharicot/penpen/wiki/RAG-Guide) for more details.
-rag_embedding_model: null        # Specifies the embedding model used for context retrieval
-rag_reranker_model: null         # Specifies the reranker model used for sorting retrieved documents
-rag_top_k: 5                     # Specifies the number of documents to retrieve for answering queries
-rag_chunk_size: null             # Defines the size of chunks for document processing in characters
-rag_chunk_overlap: null          # Defines the overlap between chunks
+# Specifies the embedding model used for context retrieval
+rag_embedding_model: null
+# Specifies the reranker model used for sorting retrieved documents
+rag_reranker_model: null
+# Specifies the number of documents to retrieve for answering queries
+rag_top_k: 5
+# Defines the size of chunks for document processing in characters
+rag_chunk_size: null
+# Defines the overlap between chunks
+rag_chunk_overlap: null
 # Defines the query structure using variables like __CONTEXT__ and __INPUT__ to tailor searches to specific needs
 rag_template: |
   Answer the query based on the context while respecting the rules. (user query, some textual context and rules, all inside xml tags)
@@ -67,51 +115,56 @@ rag_template: |
   </user_query>
 
 # Define document loaders to control how RAG and `.file`/`--file` load files of specific formats.
+# Defaults: pdf via pdftotext, docx via pandoc. You can add custom loaders:
+#   <file-extension>: <command-to-load-the-file>
+# Note: Use `$1` for input file and `$2` for output file. If `$2` is omitted, use stdout as output.
 document_loaders:
-  # You can add custom loaders using the following syntax:
-  #   <file-extension>: <command-to-load-the-file>
-  # Note: Use `$1` for input file and `$2` for output file. If `$2` is omitted, use stdout as output.
   pdf: 'pdftotext $1 -'                         # Load .pdf file, see https://poppler.freedesktop.org to set up pdftotext
   docx: 'pandoc --to plain $1'                  # Load .docx file, see https://pandoc.org to set up pandoc
 
-# ---- apperence ----
-highlight: true                  # Controls syntax highlighting
-light_theme: false               # Activates a light color theme when true. env: PENPEN_LIGHT_THEME
+# ---- appearance ----
+# Controls syntax highlighting
+highlight: true
+# Shows <think>...</think> blocks; false hides the model's reasoning
+show_thinking: true
+# Color theme (dark, light); null = auto-detected from the terminal
+theme: null
+# Color name for `>> tool ...` lines in the REPL (dimmed when unset)
+tool_color: null
 # Custom REPL left/right prompts, see https://github.com/hellharicot/penpen/wiki/Custom-REPL-Prompt for more details
-left_prompt:
-  '{?mode.dev [DEV] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
-  # Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
-  # Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
-  # Usage placeholders, available in both modes: {cached_tokens} = raw cached token count ; {cache_hit_rate} = cached/input as a percentage, e.g. 80% ; {round} = chat turns of the session in CHAT mode, LLM rounds of the pilot in DEV mode
-right_prompt:
-  '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
-  # Example with cache: '{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round} ${consume_cost}'
+left_prompt: '{?mode.dev [DEV{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+# Mode variables: {?mode.dev ...} renders only in DEV mode, {?mode.chat ...} only in CHAT mode
+# Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
+# Usage placeholders, available in both modes: {cached_tokens} = raw cached token count ; {cache_hit_rate} = cached/input as a percentage, e.g. 80% ; {round} = chat turns of the session in CHAT mode, LLM rounds of the pilot in DEV mode
+right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
+# Example with cache: '{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round} ${consume_cost}'
+# In CHAT mode with a session, {consume_tokens} = billed input + output tokens and {consume_percent} = billed input / max_input_tokens * 100 (may exceed 100%), same totals as :stats
 
 # ---- harness (DEV mode) ----
 # Agents can read your project without asking (ls, cat, rg, git log...). Anything else
 # needs your approval, unless you list it here. Each entry is the start of a command:
 # `cargo test` allows `cargo test --lib`, but not `cargo publish`.
-#
+# Default: empty list
+read_commands: []
 # Commands that check the work. They run the code agents wrote.
-# test_commands:
-#   - cargo test
-#   - cargo clippy
-#
-# More commands to read with. They can also read outside the project.
-# read_commands:
-#   - jq
-#   - cargo tree
-oracle_timeout_secs: 600             # Max timeout (seconds) for the run_oracle harness tool
-max_tool_output_chars: 12000        # Max characters kept per tool output (truncation limit)
-# Number of most recent user turns whose tool outputs are sent as-is to the
-# model; older tool outputs are replaced by a `[MASKED: ...]` placeholder.
-mask_keep_last_turns: 6
-max_rounds: -1                       # Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
+# Default: empty list
+test_commands: []
+# Max timeout (seconds) for the run_oracle harness tool
+oracle_timeout_secs: 600
+# Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
+max_rounds: -1
+# Write an activity log of the DEV harness runs
+activity_log: true
+# Max lines kept in the activity log file
+activity_log_max_lines: 50000
 
 # ---- misc ----
-serve_addr: 127.0.0.1:8000                  # Server listening address 
-user_agent: null                            # Set User-Agent HTTP header, use `auto` for penpen/<current-version>
-save_shell_history: true                    # Whether to save shell execution command to the history file
+# Server listening address
+serve_addr: 127.0.0.1:8000
+# Set User-Agent HTTP header, use `auto` for penpen/<current-version>
+user_agent: null
+# Whether to save shell execution command to the history file
+save_shell_history: true
 # URL to sync model changes from, e.g., https://cdn.jsdelivr.net/gh/hellharicot/penpen@main/models.yaml
 sync_models_url: https://raw.githubusercontent.com/hellharicot/penpen/refs/heads/main/models.yaml
 
@@ -129,10 +182,10 @@ clients:
   #       use_max_completion_tokens: true             # For OpenAI models that reject `max_tokens`
   #     - name: xxxx                                  # Embedding model
   #       type: embedding
-  #       default_chunk_size: 1500                        
+  #       default_chunk_size: 1500
   #       max_batch_size: 100
   #     - name: xxxx                                  # Reranker model
-  #       type: reranker 
+  #       type: reranker
   #   extensions:                                     # Fields added to the body of chat requests. Objects merge and lists append;
   #     <json>                                        # they cannot replace what PenPen sends. A model can have its own `extensions`
   #   params:                                         # Settings of the provider's chat format, named as in its API and checked at startup: unknown ones
@@ -309,7 +362,7 @@ clients:
   # See https://platform.minimaxi.com/document/Fast%20access
   - type: openai-compatible
     name: minimax
-    api_base: https://api.minimax.chat/v1
+    api_base: https://api.minimaxi.chat/v1
     api_key: xxx
 
   # See https://openrouter.ai/docs#quick-start
@@ -341,6 +394,6 @@ clients:
 
   # See https://docs.voyageai.com/docs/introduction
   - type: openai-compatible
-    name: voyageai
+    name: voyage
     api_base: https://api.voyageai.com/v1
     api_key: xxx

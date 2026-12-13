@@ -72,6 +72,8 @@ impl Conversation {
                         "compress_threshold",
                         "compress_keep_last",
                         "compress_model",
+                        "compress_merge",
+                        "merge_prompt",
                         "rag_reranker_model",
                         "rag_top_k",
                         "max_output_tokens",
@@ -101,6 +103,7 @@ impl Conversation {
                 "dry_run" => complete_bool(self.settings.run.read().dry_run),
                 "stream" => complete_bool(self.settings.run.read().stream),
                 "save" => complete_bool(self.settings.sessions.read().save),
+                "compress_merge" => complete_bool(self.settings.sessions.read().compress_merge),
                 "function_calling" => complete_bool(self.settings.tools.read().function_calling),
                 "use_tools" => {
                     let mut prefix = String::new();
