@@ -1,5 +1,5 @@
 use crate::chat::role::{Role, RoleLike};
-use crate::chat::session::Session;
+use crate::chat::session::{Session, mask_old_tool_outputs};
 use crate::chat::{AppContext, Conversation, LastMessage, chat_completions, patch_messages};
 use crate::client::{
     ChatCompletionsData, Client, ImageUrl, Message, MessageContent, MessageContentPart,
@@ -255,6 +255,10 @@ impl Input {
         stream: bool,
     ) -> Result<ChatCompletionsData> {
         let mut messages = self.build_messages()?;
+        if self.session(&self.config.conversation.read().session).is_some() {
+            let keep = self.config.settings.tools.read().mask_keep_last_turns;
+            mask_old_tool_outputs(&mut messages, keep);
+        }
         let system_prompt_date = self.config.settings.run.read().system_prompt_date;
         patch_messages(&mut messages, model, system_prompt_date);
         model.guard_max_input_tokens(&messages)?;

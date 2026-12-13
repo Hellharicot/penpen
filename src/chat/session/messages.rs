@@ -124,3 +124,137 @@ impl Session {
         messages
     }
 }
+
+/// Masks the outputs of tool results that sit before the `keep_last_n`-th
+/// `User` message from the end, so old (potentially huge) tool outputs are
+/// not re-sent to the model on every turn.
+///
+/// `keep_last_n == 0` disables masking entirely: nothing is masked.
+pub fn mask_old_tool_outputs(messages: &mut [Message], keep_last_n: usize) {
+    if keep_last_n == 0 {
+        return;
+    }
+
+    let user_indices: Vec<usize> = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.role == MessageRole::User)
+        .map(|(i, _)| i)
+        .collect();
+
+    if user_indices.len() < keep_last_n {
+        return;
+    }
+    let threshold = user_indices[user_indices.len() - keep_last_n];
+
+    for message in messages.iter_mut().take(threshold) {
+        if let MessageContent::ToolCalls(tc) = &mut message.content {
+            for result in tc.tool_results.iter_mut() {
+                let output_before = result.output.to_string();
+                result.output = serde_json::Value::String(format!(
+                    "[MASKED: output of {}, {} chars — re-run with line ranges if needed]",
+                    result.call.name,
+                    output_before.len()
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl Session {
+    pub fn masked_for_send(&self, keep_last_n: usize) -> Vec<Message> {
+        let mut messages = self.messages.clone();
+        mask_old_tool_outputs(&mut messages, keep_last_n);
+        messages
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+    use serde_json::Value;
+
+    fn session_with_turns(turns: usize) -> Session {
+        let mut session = Session::default();
+        for i in 0..turns {
+            session.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("question {i}")),
+            ));
+            let output = Value::String("x".repeat(i + 1));
+            let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
+            let tool_calls =
+                MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
+            session
+                .messages
+                .push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+        }
+        session
+    }
+
+    fn expected_masked(tool_name: &str, output: &Value) -> Value {
+        Value::String(format!(
+            "[MASKED: output of {}, {} chars — re-run with line ranges if needed]",
+            tool_name,
+            output.to_string().len()
+        ))
+    }
+
+    fn tool_outputs(messages: &[Message]) -> Vec<Value> {
+        messages
+            .iter()
+            .filter_map(|m| match &m.content {
+                MessageContent::ToolCalls(tc) => Some(tc.tool_results[0].output.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn masks_all_but_last_n_tool_outputs() {
+        let session = session_with_turns(8);
+        let masked = session.masked_for_send(2);
+        let outputs = tool_outputs(&masked);
+        assert_eq!(outputs.len(), 8);
+        for (i, output) in outputs.iter().enumerate().take(6) {
+            let original = Value::String("x".repeat(i + 1));
+            assert_eq!(*output, expected_masked(&format!("tool_{i}"), &original));
+        }
+        assert_eq!(outputs[6], Value::String("x".repeat(7)));
+        assert_eq!(outputs[7], Value::String("x".repeat(8)));
+    }
+
+    #[test]
+    fn keeps_everything_when_keep_last_n_covers_all_users() {
+        let session = session_with_turns(8);
+        for keep in [8, 100] {
+            let masked = session.masked_for_send(keep);
+            let outputs = tool_outputs(&masked);
+            for (i, output) in outputs.iter().enumerate() {
+                assert_eq!(*output, Value::String("x".repeat(i + 1)));
+            }
+        }
+    }
+
+    #[test]
+    fn keep_last_n_zero_disables_masking() {
+        let session = session_with_turns(8);
+        let masked = session.masked_for_send(0);
+        let outputs = tool_outputs(&masked);
+        assert_eq!(outputs.len(), 8);
+        for (i, output) in outputs.iter().enumerate() {
+            assert_eq!(*output, Value::String("x".repeat(i + 1)));
+        }
+    }
+
+    #[test]
+    fn session_messages_are_not_mutated() {
+        let session = session_with_turns(8);
+        let before = serde_json::to_string(&session.messages).unwrap();
+        let _ = session.masked_for_send(2);
+        let after = serde_json::to_string(&session.messages).unwrap();
+        assert_eq!(before, after);
+    }
+}

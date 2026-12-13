@@ -2,8 +2,9 @@
 use crate::config::env::{read_env_bool, read_env_value};
 use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
-    DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_MAX_ROUNDS,
-    DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
+    DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_MASK_KEEP_LAST_TURNS,
+    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS,
+    DEFAULT_SYSTEM_PROMPT_DATE,
     DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings, RagSettings, ReplSettings,
     RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
 };
@@ -68,6 +69,7 @@ pub(crate) struct ConfigFile {
     test_commands: Vec<String>,
     oracle_timeout_secs: u64,
     max_tool_output_chars: usize,
+    mask_keep_last_turns: usize,
     max_rounds: i64,
     activity_log: bool,
     activity_log_max_lines: usize,
@@ -119,6 +121,7 @@ impl Default for ConfigFile {
             test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
+            mask_keep_last_turns: DEFAULT_MASK_KEEP_LAST_TURNS,
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
@@ -368,6 +371,7 @@ impl ConfigFile {
             tools: shared(ToolSettings {
                 function_calling: self.function_calling,
                 max_tool_output_chars: self.max_tool_output_chars,
+                mask_keep_last_turns: self.mask_keep_last_turns,
             }),
             harness: shared(HarnessSettings {
                 read_commands: self.read_commands,

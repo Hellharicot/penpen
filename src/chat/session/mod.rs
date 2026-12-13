@@ -10,6 +10,7 @@ mod storage;
 mod usage;
 
 use self::autoname::{AutoName, RE_AUTONAME_PREFIX};
+pub(crate) use self::messages::mask_old_tool_outputs;
 use crate::chat::Conversation;
 use crate::chat::agent::AgentVariables;
 use crate::chat::role::RoleLike;

@@ -60,6 +60,7 @@ read_commands: [jq]
 test_commands: [cargo test]
 oracle_timeout_secs: 7
 max_tool_output_chars: 8
+mask_keep_last_turns: 3
 max_rounds: 3
 activity_log: false
 activity_log_max_lines: 11
@@ -124,6 +125,7 @@ clients:
         let tools = settings.tools.read();
         assert!(!tools.function_calling);
         assert_eq!(tools.max_tool_output_chars, 8);
+        assert_eq!(tools.mask_keep_last_turns, 3);
     }
     {
         let harness = settings.harness.read();

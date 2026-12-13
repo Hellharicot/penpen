@@ -227,8 +227,11 @@ pub fn build_subagent_completion_data(
             dev_state(&cfg).pilot_top_p,
         )
     };
+    let mut masked = messages.to_vec();
+    let keep = config.settings.tools.read().mask_keep_last_turns;
+    crate::chat::session::mask_old_tool_outputs(&mut masked, keep);
     ChatCompletionsData {
-        messages: messages.to_vec(),
+        messages: masked,
         temperature,
         top_p,
         functions: if functions.is_empty() {
@@ -1067,5 +1070,60 @@ mod tests {
             final_text = format!("{final_text}\n\n⚠ {warning}");
         }
         Ok((final_text, total_in, total_cached, total_out, new_messages))
+    }
+
+    #[test]
+    fn build_subagent_completion_data_masks_old_tool_outputs_in_copy_only() {
+        use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+        use crate::config::settings::DEFAULT_MASK_KEEP_LAST_TURNS;
+
+        let turns = 8;
+        let mut messages: Vec<Message> = Vec::new();
+        for i in 0..turns {
+            messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("question {i}")),
+            ));
+            let output = serde_json::Value::String(format!("output of turn {i}"));
+            let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
+            let tool_calls =
+                MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
+            messages.push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+        }
+        let source_before = messages.clone();
+
+        let config = AppContext::default();
+        let data = build_subagent_completion_data(&config, &messages, &[]);
+
+        let tool_messages: Vec<&Message> = data
+            .messages
+            .iter()
+            .filter(|m| m.role == MessageRole::Tool)
+            .collect();
+        assert_eq!(tool_messages.len(), turns);
+        let masked_count = turns - DEFAULT_MASK_KEEP_LAST_TURNS;
+        for (i, m) in tool_messages.iter().enumerate() {
+            let MessageContent::ToolCalls(tc) = &m.content else {
+                panic!("expected ToolCalls content");
+            };
+            let output = tc.tool_results[0].output.as_str().unwrap();
+            if i < masked_count {
+                assert!(
+                    output.starts_with("[MASKED: output of "),
+                    "old turn {i} must be masked, got: {output}"
+                );
+            } else {
+                assert_eq!(
+                    output,
+                    format!("output of turn {i}"),
+                    "recent turn {i} must keep its real output"
+                );
+            }
+        }
+        assert_eq!(
+            serde_json::to_string(&messages).unwrap(),
+            serde_json::to_string(&source_before).unwrap(),
+            "source Vec must be unchanged"
+        );
     }
 }
