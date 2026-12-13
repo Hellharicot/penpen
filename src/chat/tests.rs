@@ -98,6 +98,18 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
 }
 
 #[test]
+fn prompt_in_code_mode_shows_the_code_tag() {
+    let mut config = Conversation::default();
+    config.working_mode = WorkingMode::Dev;
+    config.dev = Some(Box::new(crate::chat::FakeDevMode::default()));
+    let rendered = config.render_prompt_left();
+    assert!(
+        rendered.starts_with("[CODE]"),
+        "CODE mode prompt must show [CODE], got: {rendered:?}"
+    );
+}
+
+#[test]
 fn thinking_var_full_flow_session_think_then_render_prompt() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
@@ -222,7 +234,7 @@ fn test_dev_mode_sessions_are_ram_only() {
     let before = count(&sessions_dir);
     config.exit_session().unwrap();
     let after = count(&sessions_dir);
-    assert_eq!(before, after, "nothing written to sessions/ in DEV mode");
+    assert_eq!(before, after, "nothing written to sessions/ in CODE mode");
     assert!(config.session.is_none());
 
     let mut config = Conversation::default();
@@ -260,11 +272,11 @@ fn maybe_compress_session_early_returns_in_dev_mode() {
     let session = conversation.session.as_ref().expect("session must still be present");
     assert!(
         !session.compressing(),
-        "DEV mode must early-return before flagging the session as compressing"
+        "CODE mode must early-return before flagging the session as compressing"
     );
     assert!(
         session.need_compress(1),
-        "DEV mode must not trigger compression"
+        "CODE mode must not trigger compression"
     );
     assert_eq!(session.compressed_up_to, 0);
     assert!(session.messages().len() == 1, "messages must be untouched");
@@ -404,7 +416,7 @@ fn test_dev_to_chat_exits_session_as_repl() {
     assert_eq!(config.working_mode, WorkingMode::Repl);
     assert!(
         config.session.is_none(),
-        "session must be exited on DEV→CHAT"
+        "session must be exited on CODE→CHAT"
     );
 }
 
@@ -423,7 +435,7 @@ fn test_chat_command_applies_repl_prelude_after_dev() {
     assert!(config.state().contains(StateFlags::SESSION_EMPTY));
 
     config.set_working_mode(WorkingMode::Repl).unwrap();
-    assert!(config.session.is_none(), "the DEV session must be left");
+    assert!(config.session.is_none(), "the CODE session must be left");
     assert!(config.state().is_empty());
 
     config.apply_prelude().unwrap();
