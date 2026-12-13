@@ -23,9 +23,14 @@ use std::collections::HashMap;
 use std::env;
 use std::fs::read_to_string;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) const CLIENTS_FIELD: &str = "clients";
+
+/// Terminal dark/light theme detected once at startup via OSC color queries.
+/// Reused by hot reloads so the background watcher never talks to the terminal
+/// while `reedline` owns stdin/stdout.
+static DETECTED_TERMINAL_THEME: OnceLock<Option<&'static str>> = OnceLock::new();
 
 #[derive(Debug, Deserialize)]
 #[serde(default)]
@@ -320,14 +325,8 @@ impl ConfigFile {
         if self.highlight && self.theme.is_none() {
             if let Some(v) = read_env_value::<String>(&get_env_name("theme")) {
                 self.theme = v;
-            } else if *IS_STDOUT_TERMINAL
-                && let Ok(color_scheme) = color_scheme(QueryOptions::default())
-            {
-                let theme = match color_scheme {
-                    ColorScheme::Dark => "dark",
-                    ColorScheme::Light => "light",
-                };
-                self.theme = Some(theme.into());
+            } else if let Some(Some(theme)) = DETECTED_TERMINAL_THEME.get() {
+                self.theme = Some((*theme).into());
             }
         }
         if let Some(v) = read_env_value::<String>(&get_env_name("left_prompt")) {
@@ -351,6 +350,26 @@ impl ConfigFile {
         }
         if let Some(Some(v)) = read_env_bool(&get_env_name("system_prompt_date")) {
             self.system_prompt_date = v;
+        }
+    }
+
+    /// Probes the terminal once to infer a dark/light theme when none is set.
+    ///
+    /// Must only be called before an interactive line editor (`reedline`) takes
+    /// over stdin/stdout: sending OSC color queries from a background reload
+    /// races with `reedline` reading the terminal and leaks the response into
+    /// the input buffer.
+    pub(crate) fn detect_terminal_theme(&mut self) {
+        if self.highlight && self.theme.is_none() && *IS_STDOUT_TERMINAL {
+            let detected = *DETECTED_TERMINAL_THEME.get_or_init(|| {
+                color_scheme(QueryOptions::default())
+                    .ok()
+                    .map(|scheme| match scheme {
+                        ColorScheme::Dark => "dark",
+                        ColorScheme::Light => "light",
+                    })
+            });
+            self.theme = detected.map(Into::into);
         }
     }
 

@@ -32,6 +32,7 @@ impl Conversation {
             None => ConfigFile::load_from_file(&config_path)?,
         };
         file.load_envs();
+        file.detect_terminal_theme();
         file.setup_document_loaders();
         file.setup_user_agent();
 
