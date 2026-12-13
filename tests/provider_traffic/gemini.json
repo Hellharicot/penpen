@@ -47,7 +47,8 @@
                   "args": {
                     "city": "Paris"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-1"
               },
               {
                 "functionCall": {
@@ -55,12 +56,13 @@
                   "args": {
                     "city": "Oslo"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-2"
               }
             ]
           },
           {
-            "role": "function",
+            "role": "user",
             "parts": [
               {
                 "functionResponse": {
@@ -103,7 +105,8 @@
                   "args": {
                     "city": "Rome"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-3"
               },
               {
                 "functionCall": {
@@ -111,12 +114,13 @@
                   "args": {
                     "city": "Bern"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-4"
               }
             ]
           },
           {
-            "role": "function",
+            "role": "user",
             "parts": [
               {
                 "functionResponse": {
@@ -183,14 +187,15 @@
       }
     },
     "result": {
-      "text": "Sunny.\n\nWarm.",
+      "text": "<think>Sunny.</think>\n\nWarm.",
       "tool_calls": [
         {
           "name": "weather",
           "arguments": {
             "city": "Nice"
           },
-          "id": null
+          "id": null,
+          "thoughtSignature": "sig-nice=="
         }
       ],
       "id": null,
@@ -249,7 +254,8 @@
                   "args": {
                     "city": "Paris"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-1"
               },
               {
                 "functionCall": {
@@ -257,12 +263,13 @@
                   "args": {
                     "city": "Oslo"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-2"
               }
             ]
           },
           {
-            "role": "function",
+            "role": "user",
             "parts": [
               {
                 "functionResponse": {
@@ -305,7 +312,8 @@
                   "args": {
                     "city": "Rome"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-3"
               },
               {
                 "functionCall": {
@@ -313,12 +321,13 @@
                   "args": {
                     "city": "Bern"
                   }
-                }
+                },
+                "thoughtSignature": "sig-call-4"
               }
             ]
           },
           {
-            "role": "function",
+            "role": "user",
             "parts": [
               {
                 "functionResponse": {
@@ -385,14 +394,15 @@
       }
     },
     "result": {
-      "text": "Sunny.",
+      "text": "<think>\nSun\n</think>\n\nny.",
       "tool_calls": [
         {
           "name": "weather",
           "arguments": {
             "city": "Nice"
           },
-          "id": null
+          "id": null,
+          "thoughtSignature": "sig-nice=="
         }
       ],
       "usage": [

@@ -198,7 +198,8 @@ fn user(text: &str) -> Message {
 /// One of everything a conversation can hold.
 fn rich_chat(stream: bool) -> ChatCompletionsData {
     let call = |id: &str, city: &str| {
-        let call = ToolCall::new("weather".into(), json!({"city": city}), Some(id.into()));
+        let call = ToolCall::new("weather".into(), json!({"city": city}), Some(id.into()))
+            .with_thought_signature(Some(format!("sig-{id}")));
         ToolResult::new(call, json!({"sky": "clear"}))
     };
     let calls = |results, sequence| {
@@ -439,9 +440,9 @@ fn claude_events() -> Reply {
 fn gemini_reply() -> Reply {
     Reply::json(json!({
         "candidates": [{"content": {"parts": [
-            {"text": "Sunny."},
+            {"text": "Sunny.", "thought": true},
             {"text": "Warm."},
-            {"functionCall": {"name": "weather", "args": {"city": "Nice"}}},
+            {"functionCall": {"name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
         ]}}],
         "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20},
     }))
@@ -450,13 +451,13 @@ fn gemini_reply() -> Reply {
 fn gemini_events() -> Reply {
     Reply::json(json!([
         {
-            "candidates": [{"content": {"parts": [{"text": "Sun"}]}}],
+            "candidates": [{"content": {"parts": [{"text": "Sun", "thought": true}]}}],
             "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 1},
         },
         {
             "candidates": [{"content": {"parts": [
                 {"text": "ny."},
-                {"functionCall": {"name": "weather", "args": {"city": "Nice"}}},
+                {"functionCall": {"name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
             ]}}],
             "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20},
         },

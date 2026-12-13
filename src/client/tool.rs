@@ -48,6 +48,8 @@ pub struct ToolCall {
     pub name: String,
     pub arguments: Value,
     pub id: Option<String>,
+    #[serde(rename = "thoughtSignature", skip_serializing_if = "Option::is_none")]
+    pub thought_signature: Option<String>,
 }
 
 impl ToolCall {
@@ -81,7 +83,13 @@ impl ToolCall {
             name,
             arguments,
             id,
+            thought_signature: None,
         }
+    }
+
+    pub fn with_thought_signature(mut self, thought_signature: Option<String>) -> Self {
+        self.thought_signature = thought_signature;
+        self
     }
 }
 
@@ -123,5 +131,48 @@ mod tests {
             call("run_oracle", json!({"command": "ls"})),
         ];
         assert_eq!(ToolCall::dedup(with_id).len(), 1);
+    }
+
+    #[test]
+    fn serde_round_trip_with_thought_signature() {
+        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()))
+            .with_thought_signature(Some("sig-abc123==".into()));
+        let json = serde_json::to_value(&original).unwrap();
+        assert_eq!(json["thoughtSignature"], json!("sig-abc123=="));
+        let back: ToolCall = serde_json::from_value(json).unwrap();
+        assert_eq!(back.thought_signature.as_deref(), Some("sig-abc123=="));
+    }
+
+    #[test]
+    fn serde_omits_thought_signature_when_none() {
+        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()));
+        let json = serde_json::to_value(&original).unwrap();
+        assert!(json.get("thoughtSignature").is_none(), "got: {json}");
+        assert!(json.get("thought_signature").is_none(), "got: {json}");
+        let back: ToolCall = serde_json::from_value(json).unwrap();
+        assert_eq!(back.thought_signature, None);
+    }
+
+    #[test]
+    fn yaml_round_trip_with_thought_signature() {
+        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()))
+            .with_thought_signature(Some("sig-abc123==".into()));
+        let yaml = serde_yaml_ng::to_string(&original).unwrap();
+        assert!(yaml.contains("thoughtSignature: sig-abc123=="), "got: {yaml}");
+        let back: ToolCall = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(back.thought_signature.as_deref(), Some("sig-abc123=="));
+        assert_eq!(back.name, "load_toolkit");
+        assert_eq!(back.id.as_deref(), Some("id-1"));
+    }
+
+    #[test]
+    fn yaml_without_thought_signature_deserializes_to_none() {
+        // Old session files persisted before the field existed must still load.
+        let yaml = "name: load_toolkit\narguments:\n  name: web\nid: id-1\n";
+        let back: ToolCall = serde_yaml_ng::from_str(yaml).unwrap();
+        assert_eq!(back.thought_signature, None);
+        // And the field must be omitted again when re-serialized.
+        let out = serde_yaml_ng::to_string(&back).unwrap();
+        assert!(!out.contains("thoughtSignature"), "got: {out}");
     }
 }

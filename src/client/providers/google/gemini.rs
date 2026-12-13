@@ -65,7 +65,13 @@ impl WireFormat for GeminiFormat {
         let mut texts = vec![];
         let mut tool_calls = vec![];
         for part in response.parts() {
-            texts.extend(part.text.as_deref());
+            match part.text.as_deref() {
+                Some(text) if part.thought == Some(true) => {
+                    texts.push(format!("<think>{text}</think>"));
+                }
+                Some(text) => texts.push(text.to_string()),
+                None => {}
+            }
             tool_calls.extend(part.tool_call());
         }
         let text = texts.join("\n\n");
@@ -96,10 +102,19 @@ impl WireFormat for GeminiFormat {
         }
         for (i, part) in event.parts().iter().enumerate() {
             if let Some(text) = &part.text {
+                let thought = part.thought == Some(true);
                 if i > 0 {
-                    out.text("\n\n")?;
+                    if thought {
+                        out.thinking("\n\n")?;
+                    } else {
+                        out.text("\n\n")?;
+                    }
                 }
-                out.text(text)?;
+                if thought {
+                    out.thinking(text)?;
+                } else {
+                    out.text(text)?;
+                }
             } else if let Some(call) = part.tool_call() {
                 out.tool_call(call)?;
             }
@@ -167,19 +182,78 @@ struct Content {
 }
 
 /// Each part is an object with a single field, named after its kind.
-#[derive(Serialize)]
+///
+/// `thoughtSignature` is a sibling of the part (not nested inside
+/// `functionCall`): the API rejects it at `functionCall.thoughtSignature`.
 enum Part {
-    #[serde(rename = "text")]
     Text(String),
-    #[serde(rename = "inline_data")]
     InlineData { mime_type: String, data: String },
-    #[serde(rename = "functionCall")]
-    FunctionCall { name: String, args: Value },
-    #[serde(rename = "functionResponse")]
+    FunctionCall {
+        name: String,
+        args: Value,
+        thought_signature: Option<String>,
+    },
     FunctionResponse {
         name: String,
         response: FunctionResult,
     },
+}
+
+#[derive(Serialize)]
+struct InlineDataBody<'a> {
+    mime_type: &'a str,
+    data: &'a str,
+}
+
+#[derive(Serialize)]
+struct FunctionCallBody<'a> {
+    name: &'a str,
+    args: &'a Value,
+}
+
+#[derive(Serialize)]
+struct FunctionResponseBody<'a> {
+    name: &'a str,
+    response: &'a FunctionResult,
+}
+
+impl Serialize for Part {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        match self {
+            Part::Text(text) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("text", text)?;
+                map.end()
+            }
+            Part::InlineData { mime_type, data } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("inline_data", &InlineDataBody { mime_type, data })?;
+                map.end()
+            }
+            Part::FunctionCall {
+                name,
+                args,
+                thought_signature,
+            } => {
+                let mut map =
+                    serializer.serialize_map(Some(if thought_signature.is_some() { 2 } else { 1 }))?;
+                map.serialize_entry("functionCall", &FunctionCallBody { name, args })?;
+                if let Some(signature) = thought_signature {
+                    map.serialize_entry("thoughtSignature", signature)?;
+                }
+                map.end()
+            }
+            Part::FunctionResponse { name, response } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("functionResponse", &FunctionResponseBody { name, response })?;
+                map.end()
+            }
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -218,7 +292,7 @@ impl From<FunctionDeclaration> for Declaration {
 /// followed by the functions' responses.
 fn build_contents(message: Message) -> Vec<Content> {
     let role = match message.role {
-        MessageRole::User => "user",
+        MessageRole::User | MessageRole::Tool => "user",
         _ => "model",
     };
     let parts = match message.content {
@@ -237,13 +311,16 @@ fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<Content> {
         calls_parts.push(Part::FunctionCall {
             name: name.clone(),
             args: result.call.arguments,
+            thought_signature: result.call.thought_signature,
         });
+        // `functionResponse.response` must be a JSON object: wrap scalar outputs.
+        let content = match result.output {
+            Value::Object(_) => result.output,
+            other => json!({ "result": other }),
+        };
         responses.push(Part::FunctionResponse {
             name: name.clone(),
-            response: FunctionResult {
-                name,
-                content: result.output,
-            },
+            response: FunctionResult { name, content },
         });
     }
     vec![
@@ -252,7 +329,7 @@ fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<Content> {
             parts: calls_parts,
         },
         Content {
-            role: "function",
+            role: "user",
             parts: responses,
         },
     ]
@@ -303,6 +380,9 @@ struct CandidateContent {
 struct ReplyPart {
     text: Option<String>,
     function_call: Option<FunctionCall>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thought_signature: Option<String>,
+    thought: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -352,7 +432,10 @@ impl ReplyPart {
     fn tool_call(&self) -> Option<ToolCall> {
         let call = self.function_call.as_ref()?;
         let args = call.args.as_ref()?;
-        Some(ToolCall::new(call.name.clone(), json!(args), None))
+        Some(
+            ToolCall::new(call.name.clone(), json!(args), None)
+                .with_thought_signature(self.thought_signature.clone()),
+        )
     }
 }
 
@@ -384,6 +467,443 @@ mod tests {
         assert_eq!(output.input_tokens, Some(10));
         assert_eq!(output.output_tokens, Some(5));
         assert_eq!(output.cached_tokens, Some(7));
+    }
+
+    #[test]
+    fn tool_exchange_uses_valid_gemini_roles() {
+        use crate::client::ToolResult;
+
+        let call = ToolCall::new("get_weather".to_string(), json!({ "city": "Paris" }), None);
+        let calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!({ "temp": "20C" }))],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+        assert_eq!(contents.len(), 2);
+        assert_eq!(contents[0].role, "model");
+        assert!(matches!(contents[0].parts[0], Part::FunctionCall { .. }));
+        assert_eq!(contents[1].role, "user");
+        assert!(matches!(contents[1].parts[0], Part::FunctionResponse { .. }));
+    }
+
+    #[test]
+    fn tool_exchange_serializes_thought_signature_when_present() {
+        use crate::client::ToolResult;
+
+        let call = ToolCall::new("load_toolkit".to_string(), json!({ "toolkit": "git" }), None)
+            .with_thought_signature(Some("sig-abc123==".to_string()));
+        let calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!({ "ok": true }))],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+        let serialized = serde_json::to_value(&contents).unwrap();
+        assert_eq!(
+            serialized,
+            json!([
+                {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "load_toolkit",
+                            "args": { "toolkit": "git" }
+                        },
+                        "thoughtSignature": "sig-abc123=="
+                    }]
+                },
+                {
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": "load_toolkit",
+                            "response": {
+                                "name": "load_toolkit",
+                                "content": { "ok": true }
+                            }
+                        }
+                    }]
+                }
+            ])
+        );
+    }
+
+    #[test]
+    fn tool_exchange_omits_thought_signature_when_absent() {
+        use crate::client::ToolResult;
+
+        let call = ToolCall::new("get_weather".to_string(), json!({ "city": "Paris" }), None);
+        let calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!({ "temp": "20C" }))],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+        let serialized = serde_json::to_value(&contents).unwrap();
+        let part = &serialized[0]["parts"][0];
+        let function_call = &part["functionCall"];
+        assert_eq!(
+            function_call,
+            &json!({ "name": "get_weather", "args": { "city": "Paris" } })
+        );
+        assert!(
+            part.get("thoughtSignature").is_none(),
+            "thoughtSignature must be absent (not null), got: {part}"
+        );
+    }
+
+    #[test]
+    fn lone_tool_message_maps_to_user_role() {
+        let message = Message::new(
+            MessageRole::Tool,
+            MessageContent::Text("tool output".to_string()),
+        );
+
+        let contents = build_contents(message);
+        assert_eq!(contents.len(), 1);
+        assert_eq!(contents[0].role, "user");
+        assert!(matches!(contents[0].parts[0], Part::Text(_)));
+    }
+
+    #[test]
+    fn tool_exchange_serializes_full_model_then_user_contents() {
+        use crate::client::ToolResult;
+
+        let call = ToolCall::new(
+            "get_weather".to_string(),
+            json!({ "city": "Paris", "unit": "celsius" }),
+            None,
+        );
+        let calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!({ "temp": 20, "sky": "sunny" }))],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+        let serialized = serde_json::to_value(&contents).unwrap();
+        assert_eq!(
+            serialized,
+            json!([
+                {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "get_weather",
+                            "args": { "city": "Paris", "unit": "celsius" }
+                        }
+                    }]
+                },
+                {
+                    "role": "user",
+                    "parts": [{
+                        "functionResponse": {
+                            "name": "get_weather",
+                            "response": {
+                                "name": "get_weather",
+                                "content": { "temp": 20, "sky": "sunny" }
+                            }
+                        }
+                    }]
+                }
+            ])
+        );
+    }
+
+    #[test]
+    fn parallel_tool_calls_produce_multiple_function_parts() {
+        use crate::client::ToolResult;
+
+        let calls = MessageContentToolCalls::new(
+            vec![
+                ToolResult::new(
+                    ToolCall::new("get_weather".to_string(), json!({ "city": "Paris" }), None),
+                    json!({ "temp": "20C" }),
+                ),
+                ToolResult::new(
+                    ToolCall::new("get_time".to_string(), json!({ "tz": "UTC" }), None),
+                    json!(1_700_000_000),
+                ),
+            ],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+        assert_eq!(contents.len(), 2);
+        assert_eq!(contents[0].role, "model");
+        assert_eq!(contents[1].role, "user");
+        assert_eq!(contents[0].parts.len(), 2);
+        assert_eq!(contents[1].parts.len(), 2);
+
+        let serialized = serde_json::to_value(&contents).unwrap();
+        assert_eq!(
+            serialized,
+            json!([
+                {
+                    "role": "model",
+                    "parts": [
+                        { "functionCall": { "name": "get_weather", "args": { "city": "Paris" } } },
+                        { "functionCall": { "name": "get_time", "args": { "tz": "UTC" } } }
+                    ]
+                },
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": "get_weather",
+                                "response": {
+                                    "name": "get_weather",
+                                    "content": { "temp": "20C" }
+                                }
+                            }
+                        },
+                        {
+                            "functionResponse": {
+                                "name": "get_time",
+                                "response": {
+                                    "name": "get_time",
+                                    "content": { "result": 1_700_000_000 }
+                                }
+                            }
+                        }
+                    ]
+                }
+            ])
+        );
+    }
+
+    #[test]
+    fn read_response_parses_function_call_into_tool_call() {
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "get_weather",
+                            "args": { "city": "Paris", "unit": "celsius" }
+                        }
+                    }]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 3
+            }
+        });
+        let response: Response = serde_json::from_value(payload).unwrap();
+
+        let output = GeminiFormat.read_response(response).unwrap();
+        assert_eq!(output.tool_calls.len(), 1);
+        let call = &output.tool_calls[0];
+        assert_eq!(call.name, "get_weather");
+        assert_eq!(
+            call.arguments,
+            json!({ "city": "Paris", "unit": "celsius" })
+        );
+        assert!(output.text.is_empty());
+    }
+
+    #[test]
+    fn read_response_propagates_thought_signature_to_tool_call() {
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "load_toolkit",
+                            "args": { "toolkit": "git" }
+                        },
+                        "thoughtSignature": "sig-abc123=="
+                    }]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 3
+            }
+        });
+        let response: Response = serde_json::from_value(payload).unwrap();
+
+        let output = GeminiFormat.read_response(response).unwrap();
+        assert_eq!(output.tool_calls.len(), 1);
+        let call = &output.tool_calls[0];
+        assert_eq!(call.name, "load_toolkit");
+        assert_eq!(
+            call.thought_signature.as_deref(),
+            Some("sig-abc123==")
+        );
+    }
+
+    #[test]
+    fn read_response_without_thought_signature_leaves_tool_call_none() {
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "get_weather",
+                            "args": { "city": "Paris" }
+                        }
+                    }]
+                },
+                "finishReason": "STOP"
+            }]
+        });
+        let response: Response = serde_json::from_value(payload).unwrap();
+
+        let output = GeminiFormat.read_response(response).unwrap();
+        assert_eq!(output.tool_calls.len(), 1);
+        assert_eq!(output.tool_calls[0].thought_signature, None);
+    }
+
+    #[test]
+    fn stream_event_propagates_thought_signature_to_tool_call() {
+        use crate::client::SseHandler;
+        use crate::client::providers::wire_format::ChatFormat;
+        use crate::utils::create_abort_signal;
+        use tokio::sync::mpsc::unbounded_channel;
+
+        let (tx, mut rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut parser = GeminiFormat.stream_parser();
+        let mut writer = StreamWriter::new(&mut handler);
+        let event = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [{
+                        "functionCall": {
+                            "name": "load_toolkit",
+                            "args": { "toolkit": "git" }
+                        },
+                        "thoughtSignature": "sig-abc123=="
+                    }]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 3
+            }
+        });
+        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_end(&mut writer).unwrap();
+        writer.finish().unwrap();
+        rx.close();
+        let (_text, calls, _usage) = handler.take_with_usage();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "load_toolkit");
+        assert_eq!(
+            calls[0].thought_signature.as_deref(),
+            Some("sig-abc123==")
+        );
+    }
+
+    #[test]
+    fn tool_exchange_wraps_scalar_output_in_json_object() {
+        use crate::client::ToolResult;
+
+        let call = ToolCall::new("get_weather".to_string(), json!({ "city": "Paris" }), None);
+        let calls = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!("sunny"))],
+            String::new(),
+        );
+
+        let contents = build_tool_exchange(calls);
+
+        let Part::FunctionResponse { response, .. } = &contents[1].parts[0] else {
+            panic!("expected a functionResponse part");
+        };
+        let serialized = serde_json::to_value(response).unwrap();
+        assert!(
+            serialized.is_object(),
+            "response must be a JSON object, got: {serialized}"
+        );
+        assert_eq!(
+            serialized,
+            json!({ "name": "get_weather", "content": { "result": "sunny" } })
+        );
+    }
+
+    #[test]
+    fn read_response_wraps_thought_parts_in_think_tags() {
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        { "text": "raisonnement", "thought": true },
+                        { "text": "réponse" }
+                    ]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 10,
+                "candidatesTokenCount": 5
+            }
+        });
+        let response: Response = serde_json::from_value(payload).unwrap();
+        let output = GeminiFormat.read_response(response).unwrap();
+        assert_eq!(output.text, "<think>raisonnement</think>\n\nréponse");
+    }
+
+    #[test]
+    fn stream_event_routes_thought_parts_through_thinking() {
+        use crate::client::SseHandler;
+        use crate::client::providers::wire_format::ChatFormat;
+        use crate::utils::create_abort_signal;
+        use tokio::sync::mpsc::unbounded_channel;
+
+        let (tx, mut rx) = unbounded_channel();
+        let mut handler = SseHandler::new(tx, create_abort_signal());
+        let mut parser = GeminiFormat.stream_parser();
+        let mut writer = StreamWriter::new(&mut handler);
+        let event = json!({
+            "candidates": [{
+                "content": {
+                    "role": "model",
+                    "parts": [
+                        { "text": "raisonnement", "thought": true },
+                        { "text": "réponse" }
+                    ]
+                },
+                "finishReason": "STOP"
+            }],
+            "usageMetadata": {
+                "promptTokenCount": 12,
+                "candidatesTokenCount": 3
+            }
+        });
+        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_end(&mut writer).unwrap();
+        writer.finish().unwrap();
+        rx.close();
+        let (text, _calls, _usage) = handler.take_with_usage();
+        assert!(
+            text.contains("<think>"),
+            "streamed text should contain <think>: {text:?}"
+        );
+        assert!(
+            text.contains("</think>"),
+            "streamed text should close the think block: {text:?}"
+        );
+        assert!(
+            text.contains("raisonnement"),
+            "streamed text should contain the thought: {text:?}"
+        );
+        // After the thought block, normal text resumes outside the tags.
+        let after_close = text.split("</think>").nth(1).unwrap_or("");
+        assert!(
+            after_close.contains("réponse"),
+            "text after </think> should contain the answer: {text:?}"
+        );
     }
 }
 
