@@ -7,6 +7,7 @@ mod mode;
 pub mod paths;
 pub mod providers;
 pub mod settings;
+pub mod watcher;
 
 #[cfg(test)]
 mod tests;

@@ -15,9 +15,9 @@ impl ReplSettings {
         let editor = self.editor()?;
         edit_file(&editor, &config_path)?;
         println!(
-            "NOTE: Remember to restart {} if there are changes made to '{}",
-            env!("CARGO_CRATE_NAME"),
+            "NOTE: Changes to '{}' are reloaded automatically while {} runs.",
             config_path.display(),
+            env!("CARGO_CRATE_NAME"),
         );
         Ok(())
     }
