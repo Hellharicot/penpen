@@ -1,5 +1,5 @@
 //! Runs the commands of the agents, with their output, a time limit and CTRL+C.
-use super::command_policy::{Joint, Plan, Step, Stream};
+use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
 use crate::utils::{AbortSignal, SHELL};
 
 use anyhow::{Context, Result, bail};
@@ -103,7 +103,7 @@ fn run_blocking(
         "timeout_secs": timeout.as_secs(),
         "output": output.lock().unwrap().text(),
     });
-    let steps = plan.pipelines.iter().flat_map(|(_, steps)| steps);
+    let steps = plan.pipelines.iter().flat_map(|v| &v.commands);
     let commands: Vec<Value> = steps
         .zip(codes.iter().flatten())
         .map(|(step, code)| match code {
@@ -126,27 +126,58 @@ fn shell_plan(line: String, cwd: PathBuf) -> Plan {
     };
     Plan {
         cwd,
-        pipelines: vec![(Joint::Always, vec![step])],
+        pipelines: vec![Pipeline {
+            joint: Joint::Always,
+            is_negated: false,
+            commands: vec![step],
+        }],
     }
 }
 
 /// The exit code of each command, `None` when it did not run.
 type Codes = Vec<Vec<Option<i32>>>;
 
-/// With oracle commands, they alone decide, wherever they are in the line: neither
-/// `| tail`, `|| true` nor not running at all can pass for a success.
+/// With oracle commands, each must run and succeed, wherever it is in the line: neither
+/// `| tail`, `|| true` nor not running at all can pass for a success. What is joined to them
+/// by `&&` is a check too, but what only filters their output, or follows `;`, is not.
 fn exit_code(plan: &Plan, codes: &Codes) -> i32 {
+    let ran: Vec<_> = plan.pipelines.iter().zip(codes).collect();
     if !plan.has_oracle() {
-        let last = codes.iter().rev().find_map(|v| *v.last()?);
+        let last = ran.iter().rev().find_map(|(v, codes)| status(v, codes));
         return last.unwrap_or_default();
     }
-    let steps = plan.pipelines.iter().flat_map(|(_, steps)| steps);
+    if let Some(code) = ran.iter().find_map(|(v, codes)| oracle_failure(v, codes)) {
+        return code;
+    }
+    ran.chunk_by(|_, (next, _)| next.joint != Joint::Always)
+        .filter(|chain| chain.iter().any(|(v, _)| v.has_oracle()))
+        .filter_map(|chain| {
+            // Its filters only matter when they kept the rest of the chain from running.
+            let only_filters = chain.last()?.0.has_oracle() && chain.last()?.1[0].is_some();
+            match only_filters {
+                true => None,
+                false => chain.iter().rev().find_map(|(v, codes)| status(v, codes)),
+            }
+        })
+        .find(|code| *code != 0)
+        .unwrap_or_default()
+}
+
+/// As a shell sees it: that of the last command. `None` when it did not run.
+fn status(pipeline: &Pipeline<Step>, codes: &[Option<i32>]) -> Option<i32> {
+    let code = (*codes.last()?)?;
+    Some(match pipeline.is_negated {
+        true => i32::from(code == 0),
+        false => code,
+    })
+}
+
+fn oracle_failure(pipeline: &Pipeline<Step>, codes: &[Option<i32>]) -> Option<i32> {
+    let steps = pipeline.commands.iter().zip(codes);
     steps
-        .zip(codes.iter().flatten())
         .filter(|(step, _)| step.is_oracle)
         .map(|(_, code)| code.unwrap_or(1))
         .find(|code| *code != 0)
-        .unwrap_or_default()
 }
 
 struct Runner<'a> {
@@ -164,23 +195,20 @@ impl Runner<'_> {
     fn run_all(&mut self) -> Result<Codes> {
         let mut codes = vec![];
         let mut is_ok = true;
-        for (joint, steps) in &self.plan.pipelines {
-            let is_due = match joint {
+        for pipeline in &self.plan.pipelines {
+            let is_due = match pipeline.joint {
                 Joint::Always => true,
                 Joint::IfOk => is_ok,
                 Joint::IfFailed => !is_ok,
             };
             if self.stopped || !is_due {
-                codes.push(vec![None; steps.len()]);
+                codes.push(vec![None; pipeline.commands.len()]);
                 continue;
             }
-            let pipeline = self.run_pipeline(steps)?;
-            is_ok = pipeline.last() == Some(&0)
-                && steps
-                    .iter()
-                    .zip(&pipeline)
-                    .all(|(v, c)| !v.is_oracle || *c == 0);
-            codes.push(pipeline.into_iter().map(Some).collect());
+            let ran = self.run_pipeline(&pipeline.commands)?;
+            let ran: Vec<_> = ran.into_iter().map(Some).collect();
+            is_ok = status(pipeline, &ran) == Some(0) && oracle_failure(pipeline, &ran).is_none();
+            codes.push(ran);
         }
         Ok(codes)
     }
@@ -406,6 +434,27 @@ mod tests {
             ("sh -c 'exit 0' && sh -c 'exit 4'", 4),
             ("false && sh -c 'exit 0'", 1),
             ("sh -c 'echo ok' | grep FAILED", 0),
+            ("sh -c 'echo ok'; echo a | grep b", 0),
+            ("cat no-such-file || sh -c 'exit 0'", 0),
+        ] {
+            assert_eq!(run_line(line, 5).await["exit_code"], expected, "{line}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_must_also_hold_counts_with_the_tests() {
+        for (line, expected) in [
+            ("sh -c 'exit 0' | tail -5 && false", 1),
+            ("sh -c 'exit 0' | tail -5 && ! false", 0),
+            ("sh -c 'exit 0' && ! true", 1),
+            ("sh -c 'exit 3' && ! false", 3),
+            ("sh -c 'exit 0' && false || true", 0),
+            // The second check did not run.
+            ("sh -c 'echo a' | grep b && ! false", 1),
+            ("sh -c 'exit 0' && false; echo done", 1),
+            ("! true", 1),
+            ("! false", 0),
+            ("! false && echo a | grep b", 1),
         ] {
             assert_eq!(run_line(line, 5).await["exit_code"], expected, "{line}");
         }
@@ -418,6 +467,8 @@ mod tests {
             ("false && echo a || echo b", "b\n"),
             ("true || echo a && echo b", "b\n"),
             ("false; echo a", "a\n"),
+            ("! false && echo a", "a\n"),
+            ("! true || echo b", "b\n"),
             ("sh -c 'echo a; echo b >&2' 2>/dev/null", "a\n"),
             ("sh -c 'echo b >&2' 2>&1 | tr b c", "c\n"),
             ("echo a >&2 | tr a b", "a\n"),

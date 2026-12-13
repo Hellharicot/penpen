@@ -203,17 +203,30 @@ pub enum Joint {
     IfFailed,
 }
 
+/// Commands joined by `|`.
+#[derive(Debug)]
+pub struct Pipeline<T> {
+    pub joint: Joint,
+    /// After `!`: it succeeds when its last command fails.
+    pub is_negated: bool,
+    pub commands: Vec<T>,
+}
+
 #[derive(Debug)]
 pub struct Plan {
     pub cwd: PathBuf,
-    pub pipelines: Vec<(Joint, Vec<Step>)>,
+    pub pipelines: Vec<Pipeline<Step>>,
 }
 
 impl Plan {
     pub fn has_oracle(&self) -> bool {
-        self.pipelines
-            .iter()
-            .any(|(_, steps)| steps.iter().any(|v| v.is_oracle))
+        self.pipelines.iter().any(Pipeline::has_oracle)
+    }
+}
+
+impl Pipeline<Step> {
+    pub fn has_oracle(&self) -> bool {
+        self.commands.iter().any(|v| v.is_oracle)
     }
 }
 
@@ -241,9 +254,9 @@ impl CommandPolicy {
         let mut raw = parse_line(line)?;
         let cwd = self.leading_cd(&mut raw)?;
         let mut pipelines = vec![];
-        for (joint, commands) in raw {
+        for pipeline in raw {
             let mut steps = vec![];
-            for command in commands {
+            for command in pipeline.commands {
                 let mut argv = vec![];
                 for word in &command.words {
                     argv.extend(word.expand(&cwd)?);
@@ -259,24 +272,32 @@ impl CommandPolicy {
                     is_oracle,
                 });
             }
-            pipelines.push((joint, steps));
+            let pipeline = Pipeline {
+                joint: pipeline.joint,
+                is_negated: pipeline.is_negated,
+                commands: steps,
+            };
+            if pipeline.is_negated && pipeline.has_oracle() {
+                return Err("`!` would turn the failure of a test into a success".into());
+            }
+            pipelines.push(pipeline);
         }
         Ok(Plan { cwd, pipelines })
     }
 
     /// Only at the start, as later on it might not run, and the paths that follow could
     /// not be checked.
-    fn leading_cd(&self, raw: &mut Vec<(Joint, Vec<RawCommand>)>) -> Result<PathBuf, Reason> {
+    fn leading_cd(&self, raw: &mut Vec<Pipeline<RawCommand>>) -> Result<PathBuf, Reason> {
         let is_cd = |v: &[RawCommand]| v[0].words[0].text() == "cd";
-        if !is_cd(&raw[0].1) {
+        if !is_cd(&raw[0].commands) {
             return Ok(self.root.clone());
         }
-        let (_, commands) = raw.remove(0);
-        let followed_by_and = matches!(raw.first(), Some((Joint::IfOk, _)));
-        let [command] = &commands[..] else {
+        let first = raw.remove(0);
+        let followed_by_and = raw.first().is_some_and(|v| v.joint == Joint::IfOk);
+        let [command] = &first.commands[..] else {
             return Err("`cd` cannot be part of a pipe".into());
         };
-        if !followed_by_and || command.words.len() != 2 {
+        if !followed_by_and || first.is_negated || command.words.len() != 2 {
             return Err("`cd` is only accepted as `cd <folder> && ...`".into());
         }
         let folder = command.words[1].text();
@@ -288,7 +309,7 @@ impl CommandPolicy {
         if !path.starts_with(&self.root) {
             return Err(format!("`{folder}` is outside the project"));
         }
-        raw[0].0 = Joint::Always;
+        raw[0].joint = Joint::Always;
         Ok(path)
     }
 
@@ -431,9 +452,10 @@ fn check_find(args: &[String]) -> Result<(), Reason> {
 
 pub fn parse_entries(setting: &str, entries: &[String]) -> Result<Vec<Vec<String>>, Reason> {
     let parse = |entry: &String| match &parse_line(entry).ok()?[..] {
-        [(_, commands)] if commands.len() == 1 && !commands[0].is_redirected() => {
-            Some(commands[0].words.iter().map(Word::text).collect())
-        }
+        [pipeline] if !pipeline.is_negated => match &pipeline.commands[..] {
+            [v] if !v.is_redirected() => Some(v.words.iter().map(Word::text).collect()),
+            _ => None,
+        },
         _ => None,
     };
     entries
@@ -586,10 +608,11 @@ fn matches_char(pattern: &[(char, bool)], c: char) -> Option<usize> {
 }
 
 /// Cuts a line into pipelines of commands. Refuses all it does not handle.
-fn parse_line(line: &str) -> Result<Vec<(Joint, Vec<RawCommand>)>, Reason> {
+fn parse_line(line: &str) -> Result<Vec<Pipeline<RawCommand>>, Reason> {
     let mut chars = line.trim().chars().peekable();
     let mut pipelines = vec![];
     let mut joint = Joint::Always;
+    let mut is_negated = false;
     let mut commands = vec![];
     let mut command = RawCommand::new();
     let mut word: Option<Word> = None;
@@ -620,6 +643,14 @@ fn parse_line(line: &str) -> Result<Vec<(Joint, Vec<RawCommand>)>, Reason> {
             '<' => return Err("`<` is not accepted: give the file as an argument".into()),
             '~' if word.is_none() => {
                 return Err("`~` is not accepted: use a path inside the project".into());
+            }
+            '!' if !is_negated
+                && word.is_none()
+                && command.words.is_empty()
+                && commands.is_empty()
+                && matches!(chars.peek(), Some(' ' | '\t')) =>
+            {
+                is_negated = true;
             }
             '#' if word.is_none() => return Err("comments are not accepted".into()),
             '>' => {
@@ -660,7 +691,11 @@ fn parse_line(line: &str) -> Result<Vec<(Joint, Vec<RawCommand>)>, Reason> {
                     ('&', false) => return Err("running in the background is not accepted".into()),
                     _ => Joint::Always,
                 };
-                pipelines.push((joint, std::mem::take(&mut commands)));
+                pipelines.push(Pipeline {
+                    joint,
+                    is_negated: std::mem::take(&mut is_negated),
+                    commands: std::mem::take(&mut commands),
+                });
                 joint = next_joint;
                 if c == ';' && chars.peek().is_none() {
                     return Ok(pipelines);
@@ -674,7 +709,11 @@ fn parse_line(line: &str) -> Result<Vec<(Joint, Vec<RawCommand>)>, Reason> {
         return Err(incomplete());
     }
     commands.push(command);
-    pipelines.push((joint, commands));
+    pipelines.push(Pipeline {
+        joint,
+        is_negated,
+        commands,
+    });
     Ok(pipelines)
 }
 
@@ -780,7 +819,7 @@ mod tests {
 
         fn argv(&self, line: &str) -> Vec<String> {
             let mut plan = self.plan(line);
-            plan.pipelines.remove(0).1.remove(0).argv
+            plan.pipelines.remove(0).commands.remove(0).argv
         }
 
         fn plan(&self, line: &str) -> Plan {
@@ -830,6 +869,8 @@ mod tests {
             "echo '$(rm x)' \\$HOME",
             "test -f a.txt && echo yes",
             "jq . /etc/hosts",
+            "! grep -rn foo src",
+            "ls && ! rg foo | head",
         ] {
             assert!(!project.plan(line).has_oracle(), "{line}");
         }
@@ -845,6 +886,7 @@ mod tests {
             "cargo clippy && echo --- && cargo test",
             "cd src && cargo test",
             "./run.sh fast",
+            "cargo test 2>&1 | tail -5 && ! grep -rniE 'a|\\[B' src",
         ] {
             assert!(project.plan(line).has_oracle(), "{line}");
         }
@@ -890,6 +932,15 @@ mod tests {
             "./ls",
             "src/run.sh",
             "cd src && ./run.sh",
+            "! cargo test",
+            "! cargo test | tail",
+            "!",
+            "! ",
+            "! ! ls",
+            "!ls",
+            "ls | ! wc",
+            "! rm x",
+            "! cd src && ls",
             "cargo publish",
             "cargo testing",
             "cargo",
@@ -984,14 +1035,20 @@ mod tests {
             ("echo 2 >&2", Stream::Err, Stream::Err),
         ] {
             let plan = project.plan(line);
-            let step = &plan.pipelines[0].1[0];
+            let step = &plan.pipelines[0].commands[0];
             assert_eq!((step.stdout, step.stderr), (stdout, stderr), "{line}");
         }
     }
 
     #[test]
     fn a_config_entry_is_the_start_of_one_command() {
-        for entry in ["", "cargo test && rm x", "cargo test > out", "ls | wc"] {
+        for entry in [
+            "",
+            "cargo test && rm x",
+            "cargo test > out",
+            "ls | wc",
+            "! cargo test",
+        ] {
             let settings = HarnessSettings {
                 test_commands: vec![entry.into()],
                 ..Default::default()

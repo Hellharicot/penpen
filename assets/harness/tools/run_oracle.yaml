@@ -3,9 +3,10 @@ description: >-
   Runs a command that checks the work, such as tests, a compiler or a linter, at the project
   root. The commands listed by the user run without asking; for any other, the user is
   asked. Write listed commands simply, without variables, $(...) or redirections to a file;
-  they can be joined with run_read commands by |, &&, || and ;. `exit_code` is then that of
-  the listed commands: it is not 0 if one failed or did not run, even before a pipe. Long
-  output keeps its start and its end.
+  they can be joined with run_read commands by |, &&, || and ;. `exit_code` is then not 0 if
+  a listed command failed or did not run, even before a pipe, or if what follows it after &&
+  failed. `! grep -rn old src` succeeds when nothing is found. Long output keeps its start
+  and its end.
 parameters:
   type: object
   properties:
