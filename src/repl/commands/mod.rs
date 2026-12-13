@@ -95,7 +95,7 @@ fn commands() -> Vec<ReplCommand> {
     vec![
         c(":help", "Show this help guide", always, Plain(general::help)),
         c(":info", "Show system info", always, Plain(general::info)),
-        c(":edit config", "Modify configuration file", False(S::AGENT), Plain(general::edit_config)),
+        c(":edit config", "Modify configuration file", always, Plain(general::edit_config)),
         c(":model", "Switch LLM model", always, Plain(general::model)),
         c(":prompt", "Set a temporary role using a prompt", False(S::SESSION | S::AGENT), Plain(general::prompt)),
         // Roles
@@ -363,5 +363,10 @@ mod tests {
                 "{name} must stay available in CHAT"
             );
         }
+        // `:edit config` must also work inside an agent.
+        assert!(
+            find(":edit config").is_valid(StateFlags::AGENT),
+            ":edit config must stay available in AGENT mode"
+        );
     }
 }
