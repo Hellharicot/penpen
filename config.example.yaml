@@ -147,6 +147,7 @@ right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tok
 # Default: empty list
 read_commands: []
 # Commands that check the work. They run the code agents wrote.
+# All must pass, as listed here, before a review can approve the branch.
 # Default: empty list
 test_commands: []
 # Max timeout (seconds) for the run_oracle harness tool

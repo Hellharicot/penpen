@@ -173,7 +173,7 @@ read_commands:    # read more
   - jq
 ```
 
-Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git.
+Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git. Each entry of `test_commands` must also work as it is, on the whole project, as PenPen runs it before a review can approve your branch.
 
 PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 
@@ -187,7 +187,7 @@ When `%dev%` finds that the outline misses something, it stops and says what. Th
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
-In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once all the `test_commands` pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### Language Servers
 

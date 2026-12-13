@@ -1,8 +1,16 @@
 //! Tasks from their outline to their commit, with a scripted model.
-use crate::chat::AppContext;
+use crate::chat::session::Session;
+use crate::chat::{AppContext, eval_tool_calls};
+use crate::client::{
+    Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
+};
 use crate::harness::backlog::{all_tasks_done, save_backlog};
+use crate::harness::close::current_review_verdict;
+use crate::harness::dev_state::dev_state_mut;
+use crate::harness::pilot_session::save_subagent_session;
 use crate::harness::project_harness_dir;
 use crate::harness::repl::run_tasks;
+use crate::harness::state::Verdict;
 use crate::harness::tools::HarnessTools;
 use crate::utils::{create_abort_signal, git};
 
@@ -10,6 +18,7 @@ use serde_json::{Value, json};
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::{env, fs, thread};
@@ -164,7 +173,7 @@ async fn in_its_own_process() {
     config.conversation.write().code_model = Some("fake:model".into());
 
     let result = run_tasks(&config, create_abort_signal()).await;
-    let problems = problems.lock().unwrap();
+    let problems = problems.lock().unwrap().clone();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());
     assert_eq!(steps_left.lock().unwrap().len(), 0);
@@ -174,6 +183,38 @@ async fn in_its_own_process() {
     let first = ["feat(T-1): change", "Cargo.lock", "a.txt", "b.txt"];
     assert_eq!(log[..2], ["feat(T-3): change", "b.txt"], "{log:?}");
     assert_eq!(log[2..6], first, "{log:?}");
+
+    check_approval(&config, &dir).await;
+}
+
+/// The branch is approved once the tester has run tests, and all the listed ones pass.
+async fn check_approval(config: &AppContext, dir: &Path) {
+    let call = |name: &str, args: Value| ToolCall::new(name.into(), args, Some("id".into()));
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("%reviewer%".into());
+    let approve = async |commands: &[&str]| {
+        config.settings.harness.write().test_commands =
+            commands.iter().map(|v| v.to_string()).collect();
+        let calls = vec![call("finish_review", json!({"verdict": "APPROVED"}))];
+        let results = eval_tool_calls(config, calls, None).await.unwrap();
+        let is_approved = current_review_verdict(dir).unwrap() == Verdict::Approved;
+        (is_approved, results[0].output["error"].to_string())
+    };
+    let passing = "git grep later b.txt";
+    let (is_approved, error) = approve(&[passing]).await;
+    assert!(!is_approved && error.contains("the tester"), "{error}");
+
+    let ran = ToolResult::new(call("run_oracle", json!({})), json!({"exit_code": 0}));
+    let ran = MessageContentToolCalls::new(vec![ran], String::new());
+    let mut tester = Session::default();
+    tester.push_message(Message::new(
+        MessageRole::Assistant,
+        MessageContent::ToolCalls(ran),
+    ));
+    save_subagent_session(dir, "review", "tester", &tester).unwrap();
+    let (is_approved, error) = approve(&[passing, "git grep nowhere a.txt"]).await;
+    assert!(!is_approved && error.contains("nowhere"), "{error}");
+    let (is_approved, error) = approve(&[passing]).await;
+    assert!(is_approved, "{error}");
 }
 
 fn serve(steps: Arc<Mutex<Vec<Step>>>, problems: Arc<Mutex<Vec<String>>>) -> String {

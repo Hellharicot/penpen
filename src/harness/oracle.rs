@@ -9,7 +9,7 @@ use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
 use crate::utils::{AbortSignal, dimmed_text};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use std::path::Path;
@@ -77,16 +77,53 @@ pub async fn run_success_command(
     let Ok(plan) = plan else {
         return Ok(None);
     };
-    println!(
-        "{}",
-        dimmed_text(&format!(">> checking {}: {line}", task.id))
-    );
+    run_check(settings, &task.id, line, plan, abort_signal)
+        .await
+        .map(Some)
+}
+
+async fn run_check(
+    settings: &Settings,
+    what: &str,
+    line: &str,
+    plan: Plan,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    println!("{}", dimmed_text(&format!(">> checking {what}: {line}")));
     let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
     match result["exit_code"] == 0 {
         true => println!("✓ `{line}` passes."),
         false => println!("✗ `{line}` fails."),
     }
-    Ok(Some(result))
+    Ok(result)
+}
+
+/// Runs all the `test_commands` as they are listed, so on the whole project. Returns why the
+/// branch cannot be approved, if so.
+pub async fn verify_branch(
+    settings: &Settings,
+    project: &Path,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Option<Value>> {
+    let lines = settings.harness.read().test_commands.clone();
+    for line in lines {
+        let plan = CommandPolicy::new(&settings.harness.read(), project)
+            .and_then(|v| v.check(&line))
+            .map_err(|reason| anyhow!("Unable to check the branch with `{line}`: {reason}"))?;
+        let signal = abort_signal.clone();
+        let result = run_check(settings, "the branch", &line, plan, signal).await?;
+        if result["exit_code"] != 0 {
+            return Ok(Some(json!({
+                "error": format!(
+                    "not approved: `{line}` fails, and must pass on the whole branch. Say what \
+                     fails in `review.md` and finish with `CHANGES_REQUESTED`: the user can still \
+                     decide to merge."
+                ),
+                "result": result,
+            })));
+        }
+    }
+    Ok(None)
 }
 
 /// Returns why the task is not done, if so. Trusts the report when there is no check.
@@ -209,7 +246,7 @@ fn diff_base_for_current_phase() -> String {
 mod tests {
     use super::{
         Decision, HarnessSettings, Settings, decide, get_git_diff_in, json,
-        run_command_with_output_in, verify_task,
+        run_command_with_output_in, verify_branch, verify_task,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -272,6 +309,27 @@ mod tests {
             let task = serde_json::from_value(yaml).unwrap();
             let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
             assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn every_listed_test_command_must_pass_on_the_branch() {
+        for (commands, failing) in [
+            (vec![], None),
+            (vec!["sh -c 'exit 0'"], None),
+            (vec!["sh -c 'exit 0'", "sh -c 'exit 3'"], Some("exit 3")),
+            (vec!["penpen-no-such-program"], Some("no-such-program")),
+        ] {
+            let settings = Settings::default();
+            settings.harness.write().test_commands =
+                commands.iter().map(|v| v.to_string()).collect();
+            let refusal = verify_branch(&settings, &std::env::temp_dir(), None).await;
+            let error = refusal.unwrap().map(|v| v["error"].to_string());
+            match failing {
+                Some(name) => assert!(error.unwrap().contains(name), "{commands:?}"),
+                None => assert_eq!(error, None, "{commands:?}"),
+            }
         }
     }
 
