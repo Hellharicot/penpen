@@ -1,4 +1,4 @@
-//! DEV mode: the orchestration harness, its phases, and messages to its pilot.
+//! CODE mode: the orchestration harness, its phases, and messages to its pilot.
 use super::{Flow, Invocation};
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
@@ -23,7 +23,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
         let pilot = phase.pilot();
         if pilot.is_empty() {
-            println!("✓ DEV mode active. {} — no active pilot.", phase.as_str());
+            println!("✓ CODE mode active. {} — no active pilot.", phase.as_str());
             return Ok(Flow::Continue);
         }
         let kickoff_phase = match phase {
@@ -36,7 +36,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         };
         if phase != Phase::Phase1Spec {
             println!(
-                "✓ DEV mode active. Resuming {} — pilot {}.",
+                "✓ CODE mode active. Resuming {} — pilot {}.",
                 phase.as_str(),
                 pilot
             );
@@ -65,10 +65,10 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .conversation
         .write()
         .set_working_mode(WorkingMode::Repl)?;
-    // `set_working_mode` has left the DEV session, so the prelude starts afresh.
+    // `set_working_mode` has left the CODE session, so the prelude starts afresh.
     config.conversation.write().apply_prelude()?;
     println!(
-        "✓ Switched back to CHAT mode. DEV harness usage: {:.1}k/{:.1}k tok ~${:.3}",
+        "✓ Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
         usage.input_tokens as f64 / 1000.0,
         usage.output_tokens as f64 / 1000.0,
         usage.cost_usd
@@ -203,7 +203,7 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-/// A message that is no command, in DEV mode, goes to the pilot of the current phase.
+/// A message that is no command, in CODE mode, goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) -> Flow {
     if line.trim().is_empty() {
