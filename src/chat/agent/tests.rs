@@ -24,7 +24,7 @@ pub(super) fn test_config_with_models() -> Conversation {
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".into();
-    config.dev_model = Some("openai:gpt-4o-mini".into());
+    config.code_model = Some("openai:gpt-4o-mini".into());
     config.working_mode = WorkingMode::Repl;
     config.model = Model::new("openai", "gpt-4o");
     let openai_config = ProviderEntry::new(
@@ -36,7 +36,7 @@ pub(super) fn test_config_with_models() -> Conversation {
 }
 
 #[test]
-pub(super) fn harness_agent_without_model_uses_dev_model() {
+pub(super) fn harness_agent_without_model_uses_code_model() {
     let config = test_config_with_models();
     let model = resolve_default_agent_model(&config, "%dev%").unwrap();
     assert_eq!(model.id(), "openai:gpt-4o-mini");

@@ -65,6 +65,7 @@ module completions {
     --list-sessions                                     # List all sessions
     --list-agents                                       # List all agents
     --list-rags                                         # List all RAGs
+    --code-mode                                         # Start the REPL in CODE mode
     --list-macros                                       # List all macros
     ...text: string                                     # Input text
     --help(-h)                                          # Print help

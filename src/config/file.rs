@@ -31,7 +31,7 @@ pub(crate) const CLIENTS_FIELD: &str = "clients";
 #[serde(default)]
 pub(crate) struct ConfigFile {
     pub chat_model: String,
-    pub dev_model: Option<String>,
+    pub code_model: Option<String>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     dry_run: bool,
@@ -88,7 +88,7 @@ impl Default for ConfigFile {
     fn default() -> Self {
         Self {
             chat_model: Default::default(),
-            dev_model: None,
+            code_model: None,
             temperature: None,
             top_p: None,
             dry_run: false,
@@ -147,6 +147,30 @@ fn shared<T>(part: T) -> Arc<RwLock<T>> {
     Arc::new(RwLock::new(part))
 }
 
+/// They would be ignored without a word: another model would run, and the prompt would miss
+/// a part.
+pub(super) fn reject_old_names(content: &str) -> Result<()> {
+    let Ok(config) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(content) else {
+        return Ok(());
+    };
+    if config.get("dev_model").is_some() {
+        bail!("`dev_model` is now `code_model`: rename it");
+    }
+    for field in ["left_prompt", "right_prompt"] {
+        let prompt = config.get(field).and_then(|v| v.as_str()).unwrap_or("");
+        for (old, new) in [
+            ("dev_pilot", "code_pilot"),
+            ("dev_branch", "code_branch"),
+            ("mode.dev", "mode.code"),
+        ] {
+            if prompt.contains(old) {
+                bail!("`{old}` is now `{new}`: rename it in `{field}`");
+            }
+        }
+    }
+    Ok(())
+}
+
 impl ConfigFile {
     pub(crate) fn load_from_file(config_path: &Path) -> Result<Self> {
         let err = || format!("Failed to load config at '{}'", config_path.display());
@@ -157,9 +181,10 @@ impl ConfigFile {
             bail!(
                 "Invalid config: the field `model` is no longer supported. \
                      Please migrate your config.yaml: rename `model` to `chat_model` \
-                     (and optionally add `dev_model` for CODE mode)."
+                     (and optionally add `code_model` for CODE mode)."
             );
         }
+        reject_old_names(&content).with_context(err)?;
         let config: Self = serde_yaml_ng::from_str(&content).with_context(err)?;
         for entry in &config.clients {
             entry.reject_patch().with_context(err)?;
@@ -419,7 +444,7 @@ impl ConfigFile {
         };
         let defaults = ModelDefaults {
             chat_model: self.chat_model,
-            dev_model: self.dev_model,
+            code_model: self.code_model,
             temperature: self.temperature,
             top_p: self.top_p,
             use_tools: self.use_tools,

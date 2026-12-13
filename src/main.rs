@@ -58,15 +58,16 @@ async fn main() -> Result<()> {
         || cli.list_agents
         || cli.list_rags
         || cli.list_sessions;
-    if cli.dev && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag) {
+    if cli.code_mode && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag)
+    {
         bail!(
-            "--dev is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
+            "--code-mode is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
         );
     }
     let working_mode = if cli.serve.is_some() {
         WorkingMode::Serve
     } else if text.is_none() && cli.file.is_empty() {
-        if cli.dev {
+        if cli.code_mode {
             WorkingMode::Dev
         } else {
             WorkingMode::Repl

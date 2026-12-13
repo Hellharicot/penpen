@@ -161,7 +161,7 @@ async fn in_its_own_process() {
         "models": [{"name": "model", "supports_function_calling": true}],
     }]))
     .unwrap();
-    config.conversation.write().dev_model = Some("fake:model".into());
+    config.conversation.write().code_model = Some("fake:model".into());
 
     let result = run_tasks(&config, create_abort_signal()).await;
     let problems = problems.lock().unwrap();

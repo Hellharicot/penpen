@@ -100,10 +100,10 @@ pub(super) fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfi
 /// the current one.
 pub(super) fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if internal_agent_role(name).is_some() {
-        let dev_model_id = config.dev_model_id().to_string();
+        let code_model_id = config.code_model_id().to_string();
         Model::retrieve_model(
             &config.settings.providers.read(),
-            &dev_model_id,
+            &code_model_id,
             ModelType::Chat,
         )
     } else {

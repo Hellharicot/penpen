@@ -94,7 +94,7 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
     assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("40"));
     assert_eq!(vars.get("round").map(|s| s.as_str()), Some("0"));
-    assert_eq!(vars.get("mode.dev").map(|s| s.as_str()), Some("true"));
+    assert_eq!(vars.get("mode.code").map(|s| s.as_str()), Some("true"));
 }
 
 #[test]
@@ -342,7 +342,7 @@ fn test_set_working_mode_resolves_base_model() {
 
     let mut config = Conversation::default();
     config.chat_model = "openai:gpt-4o".into();
-    config.dev_model = Some("openai:gpt-4o-mini".into());
+    config.code_model = Some("openai:gpt-4o-mini".into());
     let openai_config = ProviderEntry::new(
         "openai",
         vec![ModelData::new("gpt-4o"), ModelData::new("gpt-4o-mini")],

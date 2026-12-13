@@ -2,7 +2,7 @@
 # Specify the LLM to use in CHAT mode (default: empty, must be set)
 chat_model: openai:gpt-4o
 # Optional LLM for CODE mode (harness). If null, falls back to chat_model
-dev_model: null
+code_model: null
 # Set default temperature parameter (0, 1)
 temperature: null
 # Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
@@ -132,11 +132,11 @@ theme: null
 # Color name for `>> tool ...` lines in the REPL (dimmed when unset)
 tool_color: null
 # Custom REPL left/right prompts, see https://github.com/hellharicot/penpen/wiki/Custom-REPL-Prompt for more details
-left_prompt: '{?mode.dev [CODE{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
-# Mode variables: {?mode.dev ...} renders only in CODE mode, {?mode.chat ...} only in CHAT mode
+left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+# Mode variables: {?mode.code ...} renders only in CODE mode, {?mode.chat ...} only in CHAT mode
 # Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
 # Usage placeholders, available in both modes: {cached_tokens} = raw cached token count ; {cache_hit_rate} = cached/input as a percentage, e.g. 80% ; {round} = chat turns of the session in CHAT mode, LLM rounds of the pilot in CODE mode
-right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
+right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
 # Example with cache: '{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round} ${consume_cost}'
 # In CHAT mode with a session, {consume_tokens} = billed input + output tokens and {consume_percent} = billed input / max_input_tokens * 100 (may exceed 100%), same totals as :stats
 
