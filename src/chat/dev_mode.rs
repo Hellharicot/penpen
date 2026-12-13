@@ -6,7 +6,7 @@ use std::any::Any;
 use std::fmt::Debug;
 
 pub trait DevMode: Debug + Send + Sync {
-    /// Variables for the prompt templates, such as `dev_pilot`.
+    /// Variables for the prompt templates, such as `code_pilot`.
     fn prompt_variables(&self) -> Vec<(&'static str, String)>;
 
     /// The model DEV mode runs, shown as `{model}`, when it is not the DEV model.
@@ -51,7 +51,7 @@ pub struct FakeDevMode {
 impl DevMode for FakeDevMode {
     fn prompt_variables(&self) -> Vec<(&'static str, String)> {
         let pilot = self.pilot.clone();
-        pilot.map(|v| ("dev_pilot", v)).into_iter().collect()
+        pilot.map(|v| ("code_pilot", v)).into_iter().collect()
     }
 
     fn model_id(&self) -> Option<&str> {

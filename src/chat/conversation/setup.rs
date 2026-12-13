@@ -13,7 +13,7 @@ impl Conversation {
         Self {
             settings,
             chat_model: defaults.chat_model,
-            dev_model: defaults.dev_model,
+            code_model: defaults.code_model,
             temperature: defaults.temperature,
             top_p: defaults.top_p,
             use_tools: defaults.use_tools,
@@ -66,7 +66,7 @@ impl Conversation {
 
     pub(in crate::chat) fn setup_model(&mut self) -> Result<()> {
         let mut model_id = if self.working_mode.is_dev() {
-            self.dev_model
+            self.code_model
                 .clone()
                 .unwrap_or_else(|| self.chat_model.clone())
         } else {
@@ -81,7 +81,7 @@ impl Conversation {
         };
         self.set_model(&model_id)?;
         if self.working_mode.is_dev() {
-            self.dev_model = Some(model_id.clone());
+            self.code_model = Some(model_id.clone());
         } else {
             self.chat_model = model_id.clone();
         }

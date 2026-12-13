@@ -5,9 +5,9 @@ use crate::utils::{current_branch, render_prompt};
 
 use std::collections::HashMap;
 
-pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.dev [CODE{?dev_pilot /{dev_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
+pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
 
-pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.dev {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
+pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
 
 impl Conversation {
     pub fn render_prompt_left(&self) -> String {
@@ -31,7 +31,7 @@ impl Conversation {
     pub(in crate::chat) fn generate_prompt_context(&self) -> HashMap<&str, String> {
         let mut output = HashMap::new();
         if self.working_mode.is_dev() {
-            output.insert("mode.dev", "true".to_string());
+            output.insert("mode.code", "true".to_string());
             if let Some(dev) = &self.dev {
                 output.extend(dev.prompt_variables());
             }
@@ -51,7 +51,7 @@ impl Conversation {
                 output.insert("consume_percent", "0".to_string());
                 output.insert("consume_cost", format!("{:.4}", u.cost_usd));
             }
-            output.insert("dev_branch", current_branch().unwrap_or_default());
+            output.insert("code_branch", current_branch().unwrap_or_default());
         } else {
             output.insert("mode.chat", "true".to_string());
         }

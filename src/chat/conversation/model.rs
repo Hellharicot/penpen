@@ -13,22 +13,22 @@ impl Conversation {
             role.model().clone()
         } else {
             // No role/session/agent override: the base model follows the working
-            // mode (dev_model in DEV). `self.model` is only a fallback when the
+            // mode (code_model in CODE). `self.model` is only a fallback when the
             // mode's model id cannot be resolved to a known model.
             self.base_model()
         }
     }
 
-    /// `dev_model` with fallback on `chat_model`, independent of the working mode.
-    pub fn dev_model_id(&self) -> &str {
-        self.dev_model.as_deref().unwrap_or(&self.chat_model)
+    /// `code_model` with fallback on `chat_model`, independent of the working mode.
+    pub fn code_model_id(&self) -> &str {
+        self.code_model.as_deref().unwrap_or(&self.chat_model)
     }
 
     /// Model id selected by the working mode when no role/session/agent overrides it:
-    /// `chat_model` in CHAT, `dev_model` (fallback `chat_model`) in DEV.
+    /// `chat_model` in CHAT, `code_model` (fallback `chat_model`) in CODE.
     pub(in crate::chat) fn base_model_id(&self) -> &str {
         if self.working_mode.is_dev() {
-            self.dev_model_id()
+            self.code_model_id()
         } else {
             &self.chat_model
         }
@@ -168,7 +168,7 @@ impl Conversation {
                 // `base_model_id()` must follow `self.model`, or `base_model()` serves a stale
                 // copy that later changes to `self.model` do not reach.
                 if self.working_mode.is_dev() {
-                    self.dev_model = Some(model_id.to_string());
+                    self.code_model = Some(model_id.to_string());
                 } else {
                     self.chat_model = model_id.to_string();
                 }

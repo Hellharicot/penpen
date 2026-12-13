@@ -77,7 +77,7 @@ pub struct Cli {
     pub list_rags: bool,
     /// Start the REPL in CODE mode (harness); not available in one-shot mode
     #[clap(long)]
-    pub dev: bool,
+    pub code_mode: bool,
     /// Input text
     #[clap(trailing_var_arg = true)]
     text: Vec<String>,

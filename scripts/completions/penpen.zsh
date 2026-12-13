@@ -47,6 +47,7 @@ _penpen() {
 '--list-sessions[List all sessions]' \
 '--list-agents[List all agents]' \
 '--list-rags[List all RAGs]' \
+'--code-mode[Start the REPL in CODE mode]' \
 '--list-macros[List all macros]' \
 '-h[Print help]' \
 '--help[Print help]' \

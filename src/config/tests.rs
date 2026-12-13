@@ -15,12 +15,32 @@ fn test_legacy_model_field_rejected() {
     assert!(value.get("model").is_none());
 }
 
+#[test]
+fn old_names_of_code_mode_are_refused() {
+    for (config, expected) in [
+        ("dev_model: a:b", Some("`code_model`")),
+        ("left_prompt: '{?dev_pilot x}'", Some("`code_pilot`")),
+        ("right_prompt: '{dev_branch}'", Some("`code_branch`")),
+        ("left_prompt: '{?mode.dev x}'", Some("`mode.code`")),
+        ("left_prompt: '{?mode.code {code_pilot}}'", None),
+        ("code_model: a:b", None),
+        ("left_prompt: null", None),
+    ] {
+        let error = super::file::reject_old_names(config).err();
+        let error = error.map(|v| v.to_string());
+        match expected {
+            Some(name) => assert!(error.unwrap().contains(name), "{config}"),
+            None => assert_eq!(error, None, "{config}"),
+        }
+    }
+}
+
 /// Guards the hand-written flat-to-parts mapping: every key must reach its part.
 #[test]
 fn config_file_distributes_every_field_to_its_part() {
     let yaml = r#"
 chat_model: openai:chat
-dev_model: openai:dev
+code_model: openai:dev
 temperature: 0.5
 top_p: 0.25
 dry_run: true
@@ -81,7 +101,7 @@ clients:
     let file: ConfigFile = serde_yaml_ng::from_str(yaml).unwrap();
     let (settings, defaults) = file.into_parts();
     assert_eq!(defaults.chat_model, "openai:chat");
-    assert_eq!(defaults.dev_model.as_deref(), Some("openai:dev"));
+    assert_eq!(defaults.code_model.as_deref(), Some("openai:dev"));
     assert_eq!(defaults.temperature, Some(0.5));
     assert_eq!(defaults.top_p, Some(0.25));
     assert_eq!(defaults.use_tools.as_deref(), Some("fs"));

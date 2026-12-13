@@ -35,7 +35,7 @@ pub const DEFAULT_SYSTEM_PROMPT_DATE: bool = true;
 #[derive(Debug, Clone, Default)]
 pub struct ModelDefaults {
     pub chat_model: String,
-    pub dev_model: Option<String>,
+    pub code_model: Option<String>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
     pub use_tools: Option<String>,

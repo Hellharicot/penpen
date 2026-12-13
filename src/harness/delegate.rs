@@ -420,7 +420,7 @@ pub(crate) async fn run_subagent_session_inner(
         let model_id = dev_state(&cfg)
             .pilot_model
             .clone()
-            .unwrap_or_else(|| cfg.dev_model_id().to_string());
+            .unwrap_or_else(|| cfg.code_model_id().to_string());
         Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)
             .context("Unable to resolve dev model for sub-agent")?
     };

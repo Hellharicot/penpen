@@ -50,7 +50,7 @@ impl DevMode for DevState {
         if let Some(pilot) = self.pilot.clone() {
             // Prompts show the tokens next to the session: here, that of the pilot.
             let session = pilot_phase(&pilot).and_then(phase_session_name);
-            variables.push(("dev_pilot", pilot));
+            variables.push(("code_pilot", pilot));
             variables.extend(session.map(|v| ("session", v.to_string())));
         }
         variables

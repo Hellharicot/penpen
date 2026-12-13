@@ -223,7 +223,7 @@ Each harness agent (e.g. `%specifier%`) can be customized without modifying the 
 ~/.config/penpen/agents/%<role>%/config.yaml
 ```
 
-For example, to make `%specifier%` use Mistral Small instead of the default model (`dev_model`):
+For example, to make `%specifier%` use Mistral Small instead of the default model (`code_model`):
 
 ```yaml
 # ~/.config/penpen/agents/%specifier%/config.yaml
