@@ -83,6 +83,14 @@ impl Conversation {
                 self.settings.sessions.read().compress_threshold.to_string(),
             ),
             (
+                "compress_keep_last",
+                self.settings.sessions.read().compress_keep_last.to_string(),
+            ),
+            (
+                "compress_model",
+                format_option_value(&self.settings.sessions.read().compress_model),
+            ),
+            (
                 "rag_reranker_model",
                 format_option_value(&rag_reranker_model),
             ),

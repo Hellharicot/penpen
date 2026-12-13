@@ -29,7 +29,7 @@ impl Session {
         self.compressing = compressing;
     }
 
-    pub fn compress(&mut self, mut prompt: String) {
+    pub fn compress(&mut self, mut prompt: String, keep_last: usize) {
         if let Some(system_prompt) = self.messages.first().and_then(|v| {
             if MessageRole::System == v.role {
                 let content = v.content.to_text();
@@ -41,12 +41,66 @@ impl Session {
         }) {
             prompt = format!("{system_prompt}\n\n{prompt}",);
         }
-        self.compressed_messages.append(&mut self.messages);
+        let len = self.messages.len();
+        let keep = keep_last.min(len.saturating_sub(1));
+        let moved = len - keep;
+        self.compressed_messages
+            .extend(self.messages.drain(..moved));
+        self.compressed_up_to += moved;
         self.messages.push(Message::new(
             MessageRole::System,
             MessageContent::Text(prompt),
         ));
         self.dirty = true;
         self.update_tokens();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session_with_system_and_turns(turns: usize) -> Session {
+        let mut session = Session::default();
+        session.messages.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        for i in 0..turns {
+            session.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("msg{}", i + 1)),
+            ));
+        }
+        session
+    }
+
+    #[test]
+    fn compress_keeps_last_turns_and_counts_compressed_up_to() {
+        let mut session = session_with_system_and_turns(6);
+        assert_eq!(session.messages.len(), 7);
+        session.compress("summary".into(), 2);
+        // keep = min(2, 7-1) = 2 ; moved = 5 -> messages = [msg5, msg6, résumé]
+        assert_eq!(session.messages.len(), 3); // keep + 1
+        assert_eq!(session.compressed_up_to, 5);
+        assert_eq!(session.compressed_messages.len(), 5);
+        assert_eq!(session.compressed_up_to, session.compressed_messages.len());
+        assert_eq!(session.messages[0].content.to_text(), "msg5");
+        assert_eq!(session.messages[1].content.to_text(), "msg6");
+        assert_eq!(session.messages[2].role, MessageRole::System);
+        assert!(session.messages[2].content.to_text().contains("system prompt"));
+        assert!(session.messages[2].content.to_text().contains("summary"));
+        assert!(session.dirty());
+    }
+
+    #[test]
+    fn compress_keeps_at_least_one_message_when_keep_last_is_large() {
+        let mut session = session_with_system_and_turns(2);
+        assert_eq!(session.messages.len(), 3);
+        session.compress("summary".into(), 100);
+        // keep = min(100, 3-1) = 2 ; moved = 1
+        assert_eq!(session.messages.len(), 3); // keep + 1
+        assert_eq!(session.compressed_up_to, 1);
+        assert_eq!(session.compressed_messages.len(), 1);
     }
 }

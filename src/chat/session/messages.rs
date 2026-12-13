@@ -109,8 +109,7 @@ impl Session {
         if len == 0 {
             messages = input.role().build_messages(input);
             need_add_msg = false;
-        } else if len == 1
-            && self.compressed_messages.len() >= 2
+        } else if !self.compressed_messages.is_empty()
             && let Some(index) = self
                 .compressed_messages
                 .iter()
@@ -256,5 +255,46 @@ mod tests {
         let _ = session.masked_for_send(2);
         let after = serde_json::to_string(&session.messages).unwrap();
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn build_messages_reintegrates_compressed_tail_from_last_user() {
+        use crate::chat::input::Input;
+
+        let mut session = Session::default();
+        for i in 1..=6 {
+            session.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("msg{i}")),
+            ));
+            session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("reply{i}")),
+            ));
+        }
+        session.compress("summary".into(), 2);
+        // 12 messages ; keep = 2 -> messages = [msg6, reply6, résumé],
+        // compressed_messages = [msg1, reply1, ..., msg5, reply5] (10 messages)
+        assert_eq!(session.messages.len(), 3);
+        assert_eq!(session.compressed_messages.len(), 10);
+
+        let input = Input::from_str(&crate::AppContext::default(), "nouveau", None);
+        let built = session.build_messages(&input);
+
+        let texts: Vec<String> = built.iter().map(|m| m.content.to_text()).collect();
+        let summary = texts[2].clone();
+        assert_eq!(
+            texts,
+            vec![
+                "msg6".to_string(),
+                "reply6".to_string(),
+                summary, // le résumé : on ne touche pas à son format
+                "msg5".to_string(), // dernier User de compressed_messages
+                "reply5".to_string(),
+                "nouveau".to_string(),
+            ]
+        );
+        assert_eq!(built.last().unwrap().role, MessageRole::User);
+        assert_eq!(built.last().unwrap().content.to_text(), "nouveau");
     }
 }

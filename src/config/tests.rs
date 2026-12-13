@@ -1,5 +1,6 @@
 use crate::config::file::ConfigFile;
 use crate::config::providers::ProviderEntry;
+use crate::config::settings::{DEFAULT_COMPRESS_THRESHOLD, SessionSettings};
 
 #[test]
 fn test_legacy_model_field_rejected() {
@@ -36,6 +37,8 @@ cmd_prelude: role:cmd
 agent_prelude: agent
 save_session: true
 compress_threshold: 123
+compress_keep_last: 3
+compress_model: openai:mini
 summarize_prompt: summarize
 summary_prompt: summary
 rag_embedding_model: embed
@@ -108,6 +111,10 @@ clients:
         assert!(sessions.save);
         assert_eq!(sessions.save_session, Some(true));
         assert_eq!(sessions.compress_threshold, 123);
+        assert_eq!(sessions.compress_keep_last, 3);
+        assert_eq!(sessions.compress_model.as_deref(), Some("openai:mini"));
+        assert_eq!(SessionSettings::default().compress_threshold, DEFAULT_COMPRESS_THRESHOLD);
+        assert_eq!(DEFAULT_COMPRESS_THRESHOLD, 32_000);
         assert_eq!(sessions.summarize_prompt.as_deref(), Some("summarize"));
         assert_eq!(sessions.summary_prompt.as_deref(), Some("summary"));
     }

@@ -45,6 +45,10 @@ impl Session {
             items.push(("compress_threshold", compress_threshold.to_string()));
         }
 
+        if self.compressed_up_to > 0 {
+            items.push(("compressed_up_to", self.compressed_up_to.to_string()));
+        }
+
         if let Some(max_input_tokens) = self.model().max_input_tokens() {
             items.push(("max_input_tokens", max_input_tokens.to_string()));
         }
@@ -137,5 +141,52 @@ impl Session {
             (percent * 100.0).round() / 100.0
         };
         (tokens, percent)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::Message;
+    use crate::render::RenderOptions;
+
+    fn render_session(session: &Session) -> String {
+        let mut render = MarkdownRender::init(RenderOptions::new(None, None, false, false))
+            .expect("failed to init MarkdownRender");
+        session.render(&mut render, &None).expect("render failed")
+    }
+
+    #[test]
+    fn render_shows_compressed_up_to_after_compression() {
+        let mut session = Session::default();
+        session.messages.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        for i in 0..4 {
+            session.messages.push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(format!("msg{}", i + 1)),
+            ));
+        }
+        session.compress("summary".into(), 2);
+        assert_eq!(session.compressed_up_to, 3);
+
+        let output = render_session(&session);
+        let line = output
+            .lines()
+            .find(|line| line.starts_with("compressed_up_to"))
+            .unwrap_or_else(|| panic!("expected `compressed_up_to` in :history output, got:\n{output}"));
+        assert!(
+            line.trim_end().ends_with('3'),
+            "expected value 3 on `compressed_up_to` line, got: {line:?}"
+        );
+    }
+
+    #[test]
+    fn render_omits_compressed_up_to_when_nothing_compressed() {
+        let session = Session::default();
+        let output = render_session(&session);
+        assert!(!output.contains("compressed_up_to"));
     }
 }

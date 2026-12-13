@@ -29,7 +29,10 @@ agent_prelude: null              # Set a session to use when starting a agent (e
 # Controls the persistence of the session. if true, auto save; if false, not save; if null, asking the user
 save_session: null
 # Compress session when token count reaches or exceeds this threshold
-compress_threshold: 4000
+compress_threshold: 32000
+# compress_model: null
+# Number of most recent messages kept uncompressed when the session is compressed
+# compress_keep_last: 6
 # Text prompt used for creating a concise summary of session message
 summarize_prompt: 'Summarize the discussion briefly in 200 words or less to use as a prompt for future context.'
 # Text prompt used for including the summary of the entire session

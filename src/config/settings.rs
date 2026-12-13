@@ -19,6 +19,8 @@ const SYNC_MODELS_URL: &str =
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
 pub const DEFAULT_MASK_KEEP_LAST_TURNS: usize = 6;
+pub const DEFAULT_COMPRESS_THRESHOLD: usize = 32_000;
+pub const DEFAULT_COMPRESS_KEEP_LAST: usize = 6;
 /// `-1` means unlimited: CTRL+C remains the only stop.
 pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
@@ -117,6 +119,8 @@ pub struct SessionSettings {
     pub save: bool,
     pub save_session: Option<bool>,
     pub compress_threshold: usize,
+    pub compress_keep_last: usize,
+    pub compress_model: Option<String>,
     pub summarize_prompt: Option<String>,
     pub summary_prompt: Option<String>,
 }
@@ -126,7 +130,9 @@ impl Default for SessionSettings {
         Self {
             save: false,
             save_session: None,
-            compress_threshold: 4000,
+            compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
+            compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
+            compress_model: None,
             summarize_prompt: None,
             summary_prompt: None,
         }
