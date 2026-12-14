@@ -74,15 +74,22 @@ impl Conversation {
             self.chat_model.clone()
         };
         if model_id.is_empty() {
-            let models = list_models(&self.settings.providers.read());
-            if models.is_empty() {
-                bail!("No available model");
+            // First run with no user config: pin the default chat model, and only fall back
+            // to the first available model as a last resort.
+            model_id = ModelDefaults::default().chat;
+            if model_id.is_empty() {
+                let models = list_models(&self.settings.providers.read());
+                if models.is_empty() {
+                    bail!("No available model");
+                }
+                model_id = models[0].id()
             }
-            model_id = models[0].id()
         };
         self.set_model(&model_id)?;
         if self.working_mode.is_dev() {
             self.code_model = Some(model_id.clone());
+            // The CODE/harness model always reasons at the high level.
+            self.set_reasoning("high");
         } else {
             self.chat_model = model_id.clone();
         }

@@ -532,6 +532,66 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn search_provider_prefers_linkup_with_linkup_only_keys() {
+        with_keys(&["LINKUP_API_KEY"], async {
+            assert_eq!(
+                search_provider(&SearchSettings::default()),
+                Some(SearchProvider::Linkup)
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn search_provider_prefers_linkup_with_linkup_and_tavily_keys() {
+        let chosen = |provider| SearchSettings {
+            provider,
+            ..Default::default()
+        };
+        with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY"], async {
+            assert_eq!(search_provider(&chosen(None)), Some(SearchProvider::Linkup));
+            // An explicit user choice still wins.
+            let tavily = Some(SearchProvider::Tavily);
+            assert_eq!(search_provider(&chosen(tavily)), tavily);
+        })
+        .await;
+    }
+
+    // OBJ-4 edge cases below
+    #[tokio::test]
+    async fn search_provider_prefers_linkup_with_all_three_keys() {
+        with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY", "STAAN_API_KEY"], async {
+            assert_eq!(
+                search_provider(&SearchSettings::default()),
+                Some(SearchProvider::Linkup)
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn search_provider_prefers_linkup_with_linkup_and_staan_keys() {
+        with_keys(&["LINKUP_API_KEY", "STAAN_API_KEY"], async {
+            assert_eq!(
+                search_provider(&SearchSettings::default()),
+                Some(SearchProvider::Linkup)
+            );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn search_provider_explicit_choice_wins_with_multiple_keys() {
+        with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY"], async {
+            let settings = SearchSettings { provider: Some(SearchProvider::Tavily), ..Default::default() };
+            assert_eq!(search_provider(&settings), Some(SearchProvider::Tavily));
+            let settings = SearchSettings { provider: Some(SearchProvider::Staan), ..Default::default() };
+            assert_eq!(search_provider(&settings), Some(SearchProvider::Staan));
+        })
+        .await;
+    }
+
     #[test]
     fn the_user_sees_who_is_asked() {
         let settings = SearchSettings {

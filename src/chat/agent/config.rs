@@ -101,7 +101,13 @@ pub(super) fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfi
 pub(super) fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if internal_agent_role(name).is_some() {
         let code_model_id = config.code_model_id().to_string();
-        Model::retrieve_model(&config.settings.providers.read(), &code_model_id)
+        let mut model = Model::retrieve_model(&config.settings.providers.read(), &code_model_id)?;
+        // The CODE/harness model reasons at the high level unless the agent says otherwise
+        // (its own `reasoning` still wins via `apply_agent_reasoning`).
+        if model.reasoning().is_none() {
+            model.data_mut().reasoning = Some(serde_json::json!("high"));
+        }
+        Ok(model)
     } else {
         Ok(config.current_model().clone())
     }

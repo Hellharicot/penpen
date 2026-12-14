@@ -1,17 +1,15 @@
-# PenPen: All-in-one LLM CLI Tool
+# PenPen: A European LLM CLI
 
 [![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
 [![Crates](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
-[![Discord](https://img.shields.io/discord/1226737085453701222?label=Discord)](https://discord.gg/mr3ZZUB9hG)
 
-PenPen is an all-in-one LLM CLI tool featuring a REPL, AI Tools & Agents, and More. 
+PenPen is a chat REPL for the command line: multi-provider, with local sessions, agents and a harness, and simplified tools.
 
 ## Install
 
 ### Package Managers
 
 - **Rust Developers:** `cargo install penpen`
-- **Homebrew/Linuxbrew Users:** `brew install penpen`
 - **Pacman Users**: `pacman -S penpen`
 - **Windows Scoop Users:** `scoop install penpen`
 - **Android Termux Users:** `pkg install penpen`
@@ -25,6 +23,15 @@ Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases]
 PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of these fonts in your terminal, or the icons show as empty boxes.
 
 ## Features
+
+### European Positioning
+
+PenPen is built with European providers and endpoints in mind:
+
+- **Mistral EU**: PenPen talks to Mistral through its EU endpoint (`endpoint: eu`), so your prompts stay in the European Union.
+- **EU providers and endpoints**: the `endpoint` of each client in `clients.yaml` points PenPen at the region you choose.
+- **Linkup search**: `web_search` can run on Linkup, a European search API, alongside Tavily and Staan.
+- **Local-first data**: your sessions, roles, agents and cache live on your machine, in `~/.config/penpen/` and `~/.cache/penpen/`.
 
 ### Multi-Providers
 
@@ -365,7 +372,7 @@ Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL
 PenPen
 Copyright (c) 2026 Hellharicot
 
-This product is a fork of [aichat](https://github.com/sigoden/aichat),
+PenPen builds on the work of sigoden,
 Copyright (c) 2023-2025 sigoden, licensed under MIT / Apache-2.0.
 
 PenPen is made available under the terms of either the MIT License or the Apache License 2.0, at your option.

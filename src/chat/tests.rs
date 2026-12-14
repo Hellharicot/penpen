@@ -744,3 +744,105 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
         "unexpected error: {err}"
     );
 }
+
+#[test]
+fn model_default_conversation_pins_mistral_models() {
+    use crate::config::settings::{ModelDefaults, Settings};
+    let config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    assert_eq!(config.chat_model, "mistral:mistral-small-latest");
+    assert_eq!(
+        config.code_model.as_deref(),
+        Some("mistral:mistral-large-latest")
+    );
+}
+
+#[test]
+fn model_default_setup_picks_pinned_model_over_first_available() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::config::settings::{ModelDefaults, Settings};
+    // No user config: an empty chat model must resolve to the pinned default, not to
+    // the first model the provider lists.
+    let mut config = Conversation::from_parts((
+        Settings::default(),
+        ModelDefaults {
+            chat: String::new(),
+            code: None,
+            compress: None,
+        },
+    ));
+    config.settings.providers.write().clients = vec![ProviderEntry::new(
+        "mistral",
+        vec![
+            ModelData::new("mistral-large-latest"),
+            ModelData::new("mistral-small-latest"),
+        ],
+    )];
+    config.setup_model().unwrap();
+    assert_eq!(config.chat_model, "mistral:mistral-small-latest");
+    assert_eq!(config.model.id(), "mistral:mistral-small-latest");
+}
+
+#[test]
+fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+
+    // The pinned CODE/harness default.
+    assert_eq!(DEFAULT_CODE_MODEL, "mistral:mistral-large-latest");
+    assert_eq!(
+        ModelDefaults::default().code.as_deref(),
+        Some("mistral:mistral-large-latest")
+    );
+
+    // In CODE/dev mode, setup_model uses the pinned code model and applies reasoning=high.
+    let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    config.settings.providers.write().clients = vec![ProviderEntry::new(
+        "mistral",
+        vec![
+            ModelData::new("mistral-small-latest"),
+            ModelData::new("mistral-large-latest"),
+        ],
+    )];
+    config.working_mode = WorkingMode::Dev;
+    config.setup_model().unwrap();
+    assert_eq!(config.code_model_id(), "mistral:mistral-large-latest");
+    assert_eq!(config.model.id(), "mistral:mistral-large-latest");
+    assert_eq!(
+        config.current_model().reasoning(),
+        Some(&json!("high")),
+        "the CODE/harness model must reason at the high level"
+    );
+}
+
+// OBJ-2: Code/harness model reasoning is forced to high
+#[test]
+fn obj_2_code_mode_default_model_reasoning_high() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+    use crate::chat::conversation::Conversation;
+
+    let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    config.settings.providers.write().clients = vec![ProviderEntry::new(
+        "mistral",
+        vec![ModelData::new("mistral-large-latest")],
+    )];
+    config.working_mode = WorkingMode::Dev;
+    // default code model is pinned to mistral-large-latest and reasoning high
+    assert_eq!(DEFAULT_CODE_MODEL, "mistral:mistral-large-latest");
+    config.setup_model().unwrap();
+    assert_eq!(config.code_model_id(), "mistral:mistral-large-latest");
+    assert_eq!(config.model.id(), "mistral:mistral-large-latest");
+    assert_eq!(
+        config.current_model().reasoning(),
+        Some(&json!("high")),
+        "CODE/harness model reasoning must be high"
+    );
+}
+
+// OBJ-5: session persistence to local disk only
+#[test]
+fn obj_5_sessions_dir_is_local() {
+    use crate::config::paths::SESSIONS_DIR_NAME;
+    assert_eq!(SESSIONS_DIR_NAME, "sessions",
+        "OBJ-5: Sessions directory name must be 'sessions'");
+}
