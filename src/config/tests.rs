@@ -16,7 +16,7 @@ fn load(config: &str) -> (Settings, ModelDefaults) {
 fn groups_are_distributed_to_their_parts() {
     let (settings, models) = load(
         r#"
-models: { chat: a:chat, code: a:code, compress: a:mini, embedding: a:embed, reranker: a:rank }
+models: { chat: a:chat, code: a:code, compress: a:mini }
 start: { session: temp, role: short, agent_session: work }
 repl:
   keybindings: vi
@@ -38,7 +38,6 @@ history:
   compress_merge: false
   summarize_role: sum
   merge_role: merge
-rag: { top_k: 9, chunk_size: 100, chunk_overlap: 10, role: docs }
 files:
   loaders: { pdf: mine $1 }
 code:
@@ -90,14 +89,9 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(sessions.summarize_role.as_deref(), Some("sum"));
     assert_eq!(sessions.merge_role.as_deref(), Some("merge"));
 
-    let rag = settings.rag.read();
-    assert_eq!(rag.embedding_model.as_deref(), Some("a:embed"));
-    assert_eq!(rag.reranker_model.as_deref(), Some("a:rank"));
-    assert_eq!((rag.top_k, rag.chunk_size), (9, Some(100)));
-    assert_eq!(rag.chunk_overlap, Some(10));
-    assert_eq!(rag.role.as_deref(), Some("docs"));
-    assert_eq!(rag.document_loaders["pdf"], "mine $1");
-    assert!(rag.document_loaders.contains_key("docx"), "built in");
+    let files = settings.files.read();
+    assert_eq!(files.loaders["pdf"], "mine $1");
+    assert!(files.loaders.contains_key("docx"), "built in");
 
     let code = settings.harness.read();
     assert_eq!(code.read_commands, ["jq"]);
@@ -125,7 +119,12 @@ fn unknown_settings_are_errors_that_say_where() {
         let error = format!("{:#}", ConfigFile::parse(config).unwrap_err());
         assert!(error.contains(name) && error.contains("line"), "{error}");
     }
-    for config in ["", "# nothing\n", "tools:\n", "tools:\n  # use: fs\nrag:\n"] {
+    for config in [
+        "",
+        "# nothing\n",
+        "tools:\n",
+        "tools:\n  # use: fs\nhistory:\n",
+    ] {
         ConfigFile::parse(config).unwrap();
     }
 }
@@ -141,10 +140,10 @@ fn environment_variables_win_over_the_file() {
     let (settings, models) = with("PENPEN_MODELS_CHAT", "b:c", "models: { code: a:b }").unwrap();
     assert_eq!(models.chat, "b:c");
     assert_eq!(models.code.as_deref(), Some("a:b"), "the rest stays");
-    assert_eq!(settings.rag.read().top_k, 5);
-    let (settings, _) = with("PENPEN_RAG_TOP_K", "8", "rag:\n").unwrap();
-    assert_eq!(settings.rag.read().top_k, 8);
-    assert!(with("PENPEN_RAG_NOPE", "8", "").is_err());
+    assert_eq!(settings.sessions.read().compress_keep_last, 6);
+    let (settings, _) = with("PENPEN_HISTORY_COMPRESS_KEEP_LAST", "8", "history:\n").unwrap();
+    assert_eq!(settings.sessions.read().compress_keep_last, 8);
+    assert!(with("PENPEN_HISTORY_NOPE", "8", "").is_err());
     with("PENPEN_TOOLS_DIR", "/tmp", "").unwrap();
 }
 
@@ -159,7 +158,7 @@ fn examples_are_valid() {
         settings.repl.write().left_prompt = None;
         settings.repl.write().right_prompt = None;
         // In no given order.
-        let loaders = std::mem::take(&mut settings.rag.write().document_loaders);
+        let loaders = std::mem::take(&mut settings.files.write().loaders);
         assert_eq!(loaders.len(), 2);
         format!("{settings:?}")
     };

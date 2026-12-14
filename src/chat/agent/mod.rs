@@ -1,4 +1,4 @@
-//! Agents: a role with its own tools, documents, and variables.
+//! Agents: a role with its own tools and variables.
 //! `Agent` is defined here; each file adds one concern.
 
 mod catalog;
@@ -14,13 +14,10 @@ use self::config::{apply_agent_reasoning, resolve_default_agent_model};
 use self::definition::{AgentDefinition, AgentVariable};
 use crate::client::Model;
 use crate::config::paths;
-use crate::rag::Rag;
 
 use anyhow::Result;
 use indexmap::IndexMap;
 use serde_json::json;
-
-use std::sync::Arc;
 
 pub use self::catalog::{
     agent_description, complete_agent_variables, internal_agent_role, is_internal_agent_name,
@@ -39,7 +36,6 @@ pub struct Agent {
     session_variables: Option<AgentVariables>,
     shared_dynamic_instructions: Option<String>,
     session_dynamic_instructions: Option<String>,
-    rag: Option<Arc<Rag>>,
     model: Model,
 }
 
@@ -59,7 +55,6 @@ impl Agent {
             session_variables: None,
             shared_dynamic_instructions: None,
             session_dynamic_instructions: None,
-            rag: None,
             model: Model::default(),
         }
     }
@@ -90,10 +85,6 @@ impl Agent {
 
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub fn rag(&self) -> Option<Arc<Rag>> {
-        self.rag.clone()
     }
 
     pub fn agent_prelude(&self) -> Option<&str> {

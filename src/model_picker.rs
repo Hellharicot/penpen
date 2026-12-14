@@ -40,7 +40,7 @@ impl Display for Candidate {
 
 struct ModelItem {
     name: String,
-    /// Such as `embedding`, or what is worth knowing.
+    /// What is worth knowing.
     note: String,
 }
 
@@ -49,11 +49,9 @@ impl ModelItem {
         let limit = model
             .max_input_tokens
             .map(|v| format!("{}k tokens", v / 1000));
-        let kind = (model.model_type != "chat").then(|| model.model_type.clone());
-        let notes: Vec<_> = kind.into_iter().chain(limit).collect();
         Self {
             name: model.name.clone(),
-            note: notes.join(", "),
+            note: limit.unwrap_or_default(),
         }
     }
 }

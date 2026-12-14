@@ -9,10 +9,7 @@
 //! `build_request`, `read_response` and `on_event`. Its `Params` are the settings
 //! users can give it in `clients.yaml`, named as in the provider's API.
 use super::stream_writer::StreamWriter;
-use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
-    RerankData, RerankOutput,
-};
+use crate::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
@@ -160,16 +157,4 @@ pub trait StreamParser: Send {
     fn on_end(&mut self, _out: &mut StreamWriter) -> Result<()> {
         Ok(())
     }
-}
-
-pub trait EmbeddingsFormat: Send + Sync {
-    fn build_body(&self, data: &EmbeddingsData, model: &Model) -> Value;
-
-    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput>;
-}
-
-pub trait RerankFormat: Send + Sync {
-    fn build_body(&self, data: &RerankData, model: &Model) -> Value;
-
-    fn parse_reply(&self, reply: Value) -> Result<RerankOutput>;
 }

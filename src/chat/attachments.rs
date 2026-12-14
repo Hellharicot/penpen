@@ -96,7 +96,7 @@ impl Attachments {
     }
 
     pub async fn load(config: &AppContext, sources: Vec<String>) -> Result<Self> {
-        let loaders = config.settings.rag.read().document_loaders.clone();
+        let loaders = config.settings.files.read().loaders.clone();
         let mut loaded = Self::default();
         let mut seen = IndexSet::new();
         for source in sources {
@@ -168,7 +168,7 @@ impl Attachments {
                 continue;
             }
             match load_file(loaders, &path).await {
-                Ok(document) => self.add_document("FILE", &path, document.contents),
+                Ok(contents) => self.add_document("FILE", &path, contents),
                 Err(err) if is_chosen => {
                     return Err(err).with_context(|| format!("Unable to read file '{path}'"));
                 }

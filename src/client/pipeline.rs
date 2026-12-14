@@ -8,10 +8,7 @@ use super::transport::extensions::{apply_extensions, merge};
 use super::transport::framing::{json_stream, sse_stream};
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
-use super::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model, ModelType,
-    RerankData, RerankOutput, SseHandler,
-};
+use super::{ChatCompletionsData, ChatCompletionsOutput, Model, SseHandler};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::{ProviderSettings, Shared};
 use crate::utils::set_proxy;
@@ -36,14 +33,6 @@ pub trait Client: Sync + Send {
         handler: &mut SseHandler,
         data: ChatCompletionsData,
     ) -> Result<()>;
-
-    async fn embeddings(&self, _data: &EmbeddingsData) -> Result<EmbeddingsOutput> {
-        bail!("The client doesn't support embeddings api")
-    }
-
-    async fn rerank(&self, _data: &RerankData) -> Result<RerankOutput> {
-        bail!("The client doesn't support rerank api")
-    }
 }
 
 pub fn init_client(settings: &Shared<ProviderSettings>, model: Model) -> Result<Box<dyn Client>> {
@@ -65,20 +54,12 @@ pub fn init_client(settings: &Shared<ProviderSettings>, model: Model) -> Result<
 }
 
 /// The client's `params` with the model's on top, checked by the chat format.
-/// Those of the client only reach its chat models.
 fn chat_params(
     provider: &dyn Provider,
     entry: &ProviderEntry,
     model: &Model,
 ) -> Result<Map<String, Value>> {
-    let own = &model.data().params;
-    if model.model_type() != ModelType::Chat {
-        if !own.is_empty() {
-            bail!("only chat models take `params`");
-        }
-        return Ok(Map::new());
-    }
-    let params = merge(&entry.params, own);
+    let params = merge(&entry.params, &model.data().params);
     if !params.is_empty() {
         provider.chat_format().check_params(&params)?;
     }
@@ -198,28 +179,6 @@ impl Client for ApiClient {
         read_stream(request, format.framing(), parser.as_mut(), &mut writer).await?;
         parser.on_end(&mut writer)?;
         writer.finish()
-    }
-
-    async fn embeddings(&self, data: &EmbeddingsData) -> Result<EmbeddingsOutput> {
-        let call = async {
-            let Some(format) = self.provider.embeddings_format() else {
-                bail!("The client doesn't support embeddings api");
-            };
-            let body = format.build_body(data, &self.model);
-            format.parse_reply(self.send(Api::Embeddings, body).await?)
-        };
-        call.await.context("Failed to call embeddings api")
-    }
-
-    async fn rerank(&self, data: &RerankData) -> Result<RerankOutput> {
-        let call = async {
-            let Some(format) = self.provider.rerank_format() else {
-                bail!("The client doesn't support rerank api");
-            };
-            let body = format.build_body(data, &self.model);
-            format.parse_reply(self.send(Api::Rerank, body).await?)
-        };
-        call.await.context("Failed to call rerank api")
     }
 }
 

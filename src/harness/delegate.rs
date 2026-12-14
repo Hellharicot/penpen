@@ -6,7 +6,7 @@
 use crate::chat::{AppContext, eval_tool_calls, patch_messages};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
-    ModelType, SseHandler, init_client,
+    SseHandler, init_client,
 };
 use crate::function::describe_web_search;
 use crate::harness::assets::{
@@ -422,7 +422,7 @@ pub(crate) async fn run_subagent_session_inner(
             .pilot_model
             .clone()
             .unwrap_or_else(|| cfg.code_model_id().to_string());
-        Model::retrieve_model(&cfg.settings.providers.read(), &model_id, ModelType::Chat)
+        Model::retrieve_model(&cfg.settings.providers.read(), &model_id)
             .context("Unable to resolve dev model for sub-agent")?
     };
     let client = init_client(&config.settings.providers, model.clone())?;

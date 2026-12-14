@@ -1,10 +1,8 @@
 //! Helpers to build request bodies and read replies, shared by the formats.
 use crate::client::{Message, Model};
 
-use anyhow::{Context, Result, bail};
-use serde::de::DeserializeOwned;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 
 /// For `#[serde(default, deserialize_with = "nullable")]`: vendors often send `null`
 /// where they mean "none", which serde would otherwise reject for a list or a struct.
@@ -14,10 +12,6 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-pub fn parse_embeddings<T: DeserializeOwned>(reply: Value) -> Result<T> {
-    serde_json::from_value(reply).context("Invalid embeddings data")
 }
 
 /// For the formats that only take images as inline data.

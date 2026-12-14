@@ -1,7 +1,5 @@
-//! What a client takes and returns: chat, embeddings and rerank.
+//! What a client takes and returns.
 use super::{FunctionDeclaration, Message, ToolCall};
-
-use serde::Deserialize;
 
 #[derive(Debug, Clone)]
 pub struct ChatCompletionsData {
@@ -29,42 +27,4 @@ impl ChatCompletionsOutput {
             ..Default::default()
         }
     }
-}
-
-#[derive(Debug)]
-pub struct EmbeddingsData {
-    pub texts: Vec<String>,
-    pub query: bool,
-}
-
-impl EmbeddingsData {
-    pub fn new(texts: Vec<String>, query: bool) -> Self {
-        Self { texts, query }
-    }
-}
-
-pub type EmbeddingsOutput = Vec<Vec<f32>>;
-
-#[derive(Debug)]
-pub struct RerankData {
-    pub query: String,
-    pub documents: Vec<String>,
-    pub top_n: usize,
-}
-
-impl RerankData {
-    pub fn new(query: String, documents: Vec<String>, top_n: usize) -> Self {
-        Self {
-            query,
-            documents,
-            top_n,
-        }
-    }
-}
-
-pub type RerankOutput = Vec<RerankResult>;
-
-#[derive(Debug, Deserialize)]
-pub struct RerankResult {
-    pub index: usize,
 }

@@ -1,5 +1,5 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::{Model, ModelType};
+use crate::client::Model;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::edit_file;
 use crate::utils::icons::OK;
@@ -79,11 +79,7 @@ impl Conversation {
         match role.model_id() {
             Some(model_id) => {
                 if current_model.id() != model_id {
-                    let model = Model::retrieve_model(
-                        &self.settings.providers.read(),
-                        model_id,
-                        ModelType::Chat,
-                    )?;
+                    let model = Model::retrieve_model(&self.settings.providers.read(), model_id)?;
                     role.set_model(model);
                 } else {
                     role.set_model(current_model);

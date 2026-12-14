@@ -1,5 +1,5 @@
 //! The first start, without any client: finds or asks for a provider, then its models.
-use crate::client::{API_KEY, ModelType};
+use crate::client::API_KEY;
 use crate::client::{
     OPENAI_COMPATIBLE, compatible_api_base, list_client_types, list_models, providers_with_key,
     setup_prompts,
@@ -85,7 +85,7 @@ fn ask(label: &str, is_required: bool, help: Option<&str>) -> Result<String> {
 /// Writes it in a new `config.yaml`. One that exists already is for the user to change.
 fn choose_chat_model() -> Result<()> {
     let (settings, _) = load_settings(false)?;
-    let models = list_models(&settings.providers.read(), ModelType::Chat);
+    let models = list_models(&settings.providers.read());
     let active: Vec<_> = models
         .iter()
         .filter(|v| v.is_active())

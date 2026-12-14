@@ -1,11 +1,11 @@
 use super::usage::cache_hit_rate;
 use crate::chat::{Conversation, RoleLike};
-use crate::client::{Model, ModelType};
+use crate::client::Model;
 use crate::utils::{current_branch, render_prompt};
 
 use std::collections::HashMap;
 
-pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} ";
+pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{color.cyan}{?session )}{!session >}{color.reset} ";
 
 pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
 
@@ -66,12 +66,8 @@ impl Conversation {
         // The model the harness runs, never that of a CHAT session left active.
         let prompt_model = if self.working_mode.is_dev() {
             match self.dev.as_ref().and_then(|v| v.model_id()) {
-                Some(model_id) => Model::retrieve_model(
-                    &self.settings.providers.read(),
-                    model_id,
-                    ModelType::Chat,
-                )
-                .unwrap_or_else(|_| self.base_model()),
+                Some(model_id) => Model::retrieve_model(&self.settings.providers.read(), model_id)
+                    .unwrap_or_else(|_| self.base_model()),
                 None => self.base_model(),
             }
         } else {
@@ -162,9 +158,6 @@ impl Conversation {
             output.insert("thinking", thinking);
         } else {
             output.insert("thinking", String::new());
-        }
-        if let Some(rag) = &self.rag {
-            output.insert("rag", rag.name().to_string());
         }
         if let Some(agent) = &self.agent {
             output.insert("agent", agent.name().to_string());

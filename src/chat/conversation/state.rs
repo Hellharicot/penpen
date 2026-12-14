@@ -6,11 +6,8 @@ use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
 use crate::function::ToolRegistry;
-use crate::rag::Rag;
 
 use anyhow::Result;
-
-use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct Conversation {
@@ -32,7 +29,6 @@ pub struct Conversation {
     pub attachments: Option<Attachments>,
     pub role: Option<Role>,
     pub session: Option<Session>,
-    pub rag: Option<Arc<Rag>>,
     pub agent: Option<Agent>,
     /// Whether another agent called this one.
     pub is_delegate: bool,
@@ -65,7 +61,6 @@ impl Default for Conversation {
             attachments: None,
             role: None,
             session: None,
-            rag: None,
             agent: None,
             is_delegate: false,
             dev: Default::default(),
@@ -95,7 +90,6 @@ impl Clone for Conversation {
             attachments: self.attachments.clone(),
             role: self.role.clone(),
             session: self.session.clone(),
-            rag: self.rag.clone(),
             agent: self.agent.clone(),
             is_delegate: self.is_delegate,
             dev: self.dev.as_ref().map(|v| v.clone_box()),
@@ -123,9 +117,6 @@ impl Conversation {
         }
         if self.agent.is_some() {
             flags |= StateFlags::AGENT;
-        }
-        if self.rag.is_some() {
-            flags |= StateFlags::RAG;
         }
         if self.working_mode.is_dev() {
             flags |= StateFlags::DEV;

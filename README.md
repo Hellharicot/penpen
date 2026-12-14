@@ -4,7 +4,7 @@
 [![Crates](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
 [![Discord](https://img.shields.io/discord/1226737085453701222?label=Discord)](https://discord.gg/mr3ZZUB9hG)
 
-PenPen is an all-in-one LLM CLI tool featuring a REPL, RAG, AI Tools & Agents, and More. 
+PenPen is an all-in-one LLM CLI tool featuring a REPL, AI Tools & Agents, and More. 
 
 ## Install
 
@@ -28,7 +28,7 @@ PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of thes
 
 ### Multi-Providers
 
-Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, VoyageAI, any OpenAI-Compatible API provider.
+Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, any OpenAI-Compatible API provider.
 
 ### Shell Completion
 
@@ -109,7 +109,6 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `:role` | `show`, `edit`, `save`, `leave`, `delete` |
 | `:session` | `show`, `edit`, `save`, `clear`, `compress`, `leave`, `delete` |
 | `:agent` | `show`, `edit`, `leave`, `delete` |
-| `:rag` | `show`, `docs`, `rebuild`, `sources`, `leave`, `delete` |
 | `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review` |
 
 - **Messages:** `:file`, `:retry`, `:copy`
@@ -117,7 +116,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - **CODE mode:** `:code`, `:chat`, `:next`, `:reload`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 
-`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once. Tab completes the paths, as it does for the documents of a RAG.
+`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once. Tab completes the paths.
 
 #### Runtime settings (`:set`)
 
@@ -126,7 +125,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - `:set temperature <value>`, `:set top_p <value>`, `:set max_output_tokens <value>` — sampling parameters
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
 - `:set approval <edit|commit|merge>` — when you check the work of CODE mode
-- `:set compress_threshold <value>`, `:set rag_top_k <value>`, `:set rag_reranker_model <value>` — session compression & RAG
+- `:set compress_threshold <value>` — session compression
 - `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
 
 ### Files and Other Inputs
@@ -158,14 +157,6 @@ Maintain context-aware conversations through sessions, ensuring continuity in in
 ![penpen-session](https://github.com/user-attachments/assets/56583566-0f43-435f-95b3-730ae55df031)
 
 > The left side uses a session, while the right side does not use a session.
-
-### RAG
-
-Integrate external documents into your LLM conversations for more accurate and contextually relevant responses.
-
-To change how they are presented to the model, set `rag.role` to a role whose prompt has `__CONTEXT__`, for what was found, and `__INPUT__`, for what you said.
-
-![penpen-rag](https://github.com/user-attachments/assets/359f0cb8-ee37-432f-a89f-96a2ebab01f6)
 
 ### Function Calling
 
@@ -211,7 +202,7 @@ The agent it calls has its own model, instructions and tools. It starts from not
 
 #### AI Agents (CLI version of OpenAI GPTs)
 
-AI Agent = Instructions (Prompt) + Tools (Function Callings) + Documents (RAG).
+AI Agent = Instructions (Prompt) + Tools (Function Callings).
 
 ![penpen-agent](https://github.com/user-attachments/assets/0b7e687d-e642-4e8a-b1c1-d2d9b2da2b6b)
 
@@ -363,7 +354,6 @@ Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL
 - [Chat-REPL Guide](https://github.com/hellharicot/penpen/wiki/Chat-REPL-Guide)
 - [Command-Line Guide](https://github.com/hellharicot/penpen/wiki/Command-Line-Guide)
 - [Role Guide](https://github.com/hellharicot/penpen/wiki/Role-Guide)
-- [RAG Guide](https://github.com/hellharicot/penpen/wiki/RAG-Guide)
 - [Environment Variables](https://github.com/hellharicot/penpen/wiki/Environment-Variables)
 - [Configuration Guide](https://github.com/hellharicot/penpen/wiki/Configuration-Guide)
 - [Custom Theme](https://github.com/hellharicot/penpen/wiki/Custom-Theme)

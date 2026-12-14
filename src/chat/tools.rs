@@ -138,7 +138,7 @@ async fn eval_tool_call(
         }
         WEB_FETCH => {
             let settings = &context.settings;
-            eval_web_fetch(&settings.tools, &settings.rag, &call.arguments).await
+            eval_web_fetch(&settings.tools, &settings.files, &call.arguments).await
         }
         LOAD_TOOLKIT => Ok(load_toolkit(context, call)),
         DELEGATE => delegate(context, &call.arguments, abort_signal).await,

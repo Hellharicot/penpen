@@ -438,7 +438,6 @@
     "result": [
       {
         "name": "claude-a",
-        "type": "chat",
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
         "require_max_tokens": true,
@@ -446,7 +445,6 @@
       },
       {
         "name": "claude-b",
-        "type": "chat",
         "max_output_tokens": 8192,
         "require_max_tokens": true,
         "supports_vision": true,

@@ -469,47 +469,6 @@
       "error": "Blocked due to safety"
     }
   },
-  "embeddings": {
-    "request": {
-      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:batchEmbedContents",
-      "headers": {
-        "content-type": "application/json",
-        "x-goog-api-key": "key"
-      },
-      "body": {
-        "requests": [
-          {
-            "model": "models/test-model",
-            "content": {
-              "parts": [
-                {
-                  "text": "one"
-                }
-              ]
-            }
-          },
-          {
-            "model": "models/test-model",
-            "content": {
-              "parts": [
-                {
-                  "text": "two"
-                }
-              ]
-            }
-          }
-        ]
-      }
-    },
-    "result": [
-      [
-        0.5
-      ],
-      [
-        1.0
-      ]
-    ]
-  },
   "chat_params": {
     "contents": [
       {
@@ -542,17 +501,10 @@
     "result": [
       {
         "name": "gemini-a",
-        "type": "chat",
         "max_input_tokens": 1048576,
         "max_output_tokens": 65536,
         "supports_vision": true,
         "supports_function_calling": true
-      },
-      {
-        "name": "gemini-embedding",
-        "type": "embedding",
-        "max_input_tokens": 2048,
-        "max_tokens_per_chunk": 2048
       }
     ]
   }

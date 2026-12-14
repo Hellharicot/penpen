@@ -1,16 +1,13 @@
 //! `openai-compatible`: any server that speaks OpenAI's API. The known ones can be
 //! named directly as a `type`.
-use crate::client::providers::openai_dialect::{MODELS, OpenAiEmbeddings, OpenAiFormat};
+use crate::client::providers::openai_dialect::{MODELS, OpenAiFormat};
 use crate::client::providers::provider::{ApiKeyProvider, KnownHost};
-use crate::client::providers::rerank::CommonRerank;
 
 pub const KIND: &str = "openai-compatible";
 
 pub const OPENAI_COMPATIBLE: ApiKeyProvider = ApiKeyProvider {
     key_required: false,
     models: Some(&MODELS),
-    embeddings: Some((&OpenAiEmbeddings, "/embeddings")),
-    rerank: Some((&CommonRerank, "/rerank")),
     setup_prompts: &[],
     known_hosts: HOSTS,
     ..ApiKeyProvider::new(
@@ -30,10 +27,7 @@ pub const HOSTS: &[KnownHost] = &[
     ),
     KnownHost::new("deepinfra", "https://api.deepinfra.com/v1/openai"),
     KnownHost::new("deepseek", "https://api.deepseek.com"),
-    KnownHost {
-        rerank_path: Some("/rerankers"),
-        ..KnownHost::new("ernie", "https://qianfan.baidubce.com/v2")
-    },
+    KnownHost::new("ernie", "https://qianfan.baidubce.com/v2"),
     KnownHost::new("github", "https://models.inference.ai.azure.com"),
     KnownHost::new("groq", "https://api.groq.com/openai/v1"),
     KnownHost::new("hunyuan", "https://api.hunyuan.cloud.tencent.com/v1"),
@@ -51,9 +45,6 @@ pub const HOSTS: &[KnownHost] = &[
     ),
     KnownHost::new("xai", "https://api.x.ai/v1"),
     KnownHost::new("zhipuai", "https://open.bigmodel.cn/api/paas/v4"),
-    // RAG-dedicated
-    KnownHost::new("jina", "https://api.jina.ai/v1"),
-    KnownHost::new("voyageai", "https://api.voyageai.com/v1"),
 ];
 
 /// The `api_base` of a known server.

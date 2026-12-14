@@ -520,33 +520,6 @@
       "error": "bad key (type: auth)"
     }
   },
-  "embeddings": {
-    "request": {
-      "url": "https://api.openai.com/v1/embeddings",
-      "headers": {
-        "content-type": "application/json",
-        "openai-organization": "org",
-        "authorization": "Bearer key"
-      },
-      "body": {
-        "input": [
-          "one",
-          "two"
-        ],
-        "model": "test-model"
-      }
-    },
-    "result": [
-      [
-        0.5,
-        1.0
-      ],
-      [
-        2.0,
-        4.0
-      ]
-    ]
-  },
   "chat_params": {
     "model": "test-model",
     "messages": [
@@ -575,12 +548,10 @@
     },
     "result": [
       {
-        "name": "gpt-a",
-        "type": "chat"
+        "name": "gpt-a"
       },
       {
-        "name": "gpt-b",
-        "type": "chat"
+        "name": "gpt-b"
       }
     ]
   }

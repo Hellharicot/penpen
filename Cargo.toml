@@ -44,10 +44,7 @@ time = { version = "0.3.36", features = ["macros"] }
 ignore = "0.4"
 indexmap = { version = "2.2.6", features = ["serde"] }
 unicode-segmentation = "1.11.0"
-hnsw_rs = "0.3.0"
-scraper = { version = "0.23.1", default-features = false, features = ["deterministic"] }
 html_to_markdown = "0.1.0"
-bm25 = { version = "2.0.1", features = ["parallelism"] }
 which = "8.0.0"
 fuzzy-matcher = "0.3.7"
 terminal-colorsaurus = "0.4.8"

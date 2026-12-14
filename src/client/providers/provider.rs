@@ -1,6 +1,6 @@
 //! What PenPen needs to know about a provider.
 use super::models_api::ModelsApi;
-use super::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
+use super::wire_format::ChatFormat;
 use crate::client::Model;
 use crate::config::providers::ProviderEntry;
 
@@ -20,8 +20,6 @@ pub enum Api {
     Chat {
         stream: bool,
     },
-    Embeddings,
-    Rerank,
     /// The only one without a body nor a model.
     Models,
 }
@@ -57,14 +55,6 @@ pub trait Provider: Send + Sync {
     }
 
     fn chat_format(&self) -> &'static dyn ChatFormat;
-
-    fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
-        None
-    }
-
-    fn rerank_format(&self) -> Option<&'static dyn RerankFormat> {
-        None
-    }
 
     /// `None` when it does not list what the user can use.
     fn models_api(&self) -> Option<&'static ModelsApi> {
@@ -144,8 +134,6 @@ pub struct ApiKeyProvider {
     pub chat_path: &'static str,
     /// When streaming has a path of its own.
     pub stream_path: Option<&'static str>,
-    pub embeddings: Option<(&'static dyn EmbeddingsFormat, &'static str)>,
-    pub rerank: Option<(&'static dyn RerankFormat, &'static str)>,
     pub models: Option<&'static ModelsApi>,
     pub setup_prompts: &'static [SetupPrompt],
     /// Servers known by name: their names also work as a `type`, and give the
@@ -158,8 +146,6 @@ pub struct KnownHost {
     pub name: &'static str,
     pub api_base: &'static str,
     pub endpoints: &'static [(&'static str, &'static str)],
-    /// When its rerank API is not at the provider's usual path.
-    pub rerank_path: Option<&'static str>,
 }
 
 impl KnownHost {
@@ -168,7 +154,6 @@ impl KnownHost {
             name,
             api_base,
             endpoints: &[],
-            rerank_path: None,
         }
     }
 }
@@ -184,7 +169,7 @@ pub const API_KEY_PROMPT: SetupPrompt = SetupPrompt {
 
 impl ApiKeyProvider {
     /// A provider with its `type` and chat format, and what most providers do for the
-    /// rest: a bearer key, OpenAI's paths, no embeddings or rerank. Change any of it
+    /// rest: a bearer key, OpenAI's paths. Change any of it
     /// with `ApiKeyProvider { field: value, ..ApiKeyProvider::new(kind, chat) }`.
     pub const fn new(kind: &'static str, chat: &'static dyn ChatFormat) -> Self {
         Self {
@@ -199,8 +184,6 @@ impl ApiKeyProvider {
             chat,
             chat_path: "/chat/completions",
             stream_path: None,
-            embeddings: None,
-            rerank: None,
             models: None,
             setup_prompts: &[API_KEY_PROMPT],
             known_hosts: &[],
@@ -241,21 +224,10 @@ impl ApiKeyProvider {
         }
     }
 
-    /// The known server an entry is for, by the start of its name.
-    fn host_of(&self, entry: &ProviderEntry) -> Option<&KnownHost> {
-        let hosts = self.known_hosts.iter();
-        hosts.into_iter().find(|v| entry.name().starts_with(v.name))
-    }
-
-    fn path(&self, entry: &ProviderEntry, api: Api) -> Result<&'static str> {
+    fn path(&self, api: Api) -> Result<&'static str> {
         let path = match api {
             Api::Chat { stream: true } => self.stream_path.or(Some(self.chat_path)),
             Api::Chat { stream: false } => Some(self.chat_path),
-            Api::Embeddings => self.embeddings.map(|(_, path)| path),
-            Api::Rerank => {
-                let host_path = self.host_of(entry).and_then(|v| v.rerank_path);
-                host_path.or(self.rerank.map(|(_, path)| path))
-            }
             Api::Models => self.models.map(|v| v.path),
         };
         path.ok_or_else(|| anyhow!("Unsupported api"))
@@ -294,14 +266,6 @@ impl Provider for ApiKeyProvider {
         self.chat
     }
 
-    fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
-        self.embeddings.map(|(format, _)| format)
-    }
-
-    fn rerank_format(&self) -> Option<&'static dyn RerankFormat> {
-        self.rerank.map(|(format, _)| format)
-    }
-
     fn models_api(&self) -> Option<&'static ModelsApi> {
         self.models
     }
@@ -314,7 +278,7 @@ impl Provider for ApiKeyProvider {
         body: Value,
     ) -> Result<RequestData> {
         let api_key = self.api_key(entry)?;
-        let path = self.path(entry, api)?.replace("{model}", model.real_name());
+        let path = self.path(api)?.replace("{model}", model.real_name());
         let mut request = RequestData::new(format!("{}{path}", self.api_base(entry)?), body);
         for (header, value) in self.headers {
             request.header(header, *value);

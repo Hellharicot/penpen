@@ -43,9 +43,7 @@ impl Repl {
 
     /// `first_message` is sent before the user types anything.
     pub async fn run(&mut self, first_message: Option<String>) -> Result<()> {
-        if AssertState::False(StateFlags::AGENT | StateFlags::RAG)
-            .assert(self.config.conversation.read().state())
-        {
+        if AssertState::False(StateFlags::AGENT).assert(self.config.conversation.read().state()) {
             print!(
                 r#"Welcome to {} {}
 Type ":help" for additional help.

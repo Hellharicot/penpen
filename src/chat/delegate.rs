@@ -73,10 +73,9 @@ pub fn delegate<'a>(
         }
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
         let callee = fresh_context(context);
-        let agent = Agent::init(&callee, name, signal.clone()).await?;
+        let agent = Agent::init(&callee, name)?;
         {
             let mut conversation = callee.conversation.write();
-            conversation.rag = agent.rag();
             conversation.agent = Some(agent);
             conversation.init_agent_shared_variables()?;
         }
@@ -123,7 +122,6 @@ async fn run(
     signal: AbortSignal,
 ) -> Result<String> {
     let mut input = Input::from_str(callee, task, None);
-    input.use_embeddings(signal.clone()).await?;
     let client = input.create_client()?;
     loop {
         let reply = match input.stream() {
@@ -166,7 +164,7 @@ mod tests {
         // SAFETY: tests run on a single thread.
         unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
         let context = AppContext::default();
-        let boss = Agent::init(&context, "boss", crate::utils::create_abort_signal()).await;
+        let boss = Agent::init(&context, "boss");
         context.conversation.write().agent = Some(boss.unwrap());
         test(context).await;
         // SAFETY: as above.
@@ -209,8 +207,7 @@ mod tests {
             context.tool_registry.write().active_toolkits.insert(loaded);
             let callee = fresh_context(&context);
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
-            let signal = crate::utils::create_abort_signal();
-            let worker = Agent::init(&callee, "worker", signal).await.unwrap();
+            let worker = Agent::init(&callee, "worker").unwrap();
             callee.conversation.write().agent = Some(worker);
             assert!(delegate_declaration(&callee.conversation.read()).is_none());
             let arguments = json!({"agent": "boss", "task": "x"});

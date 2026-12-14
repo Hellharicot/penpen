@@ -27,21 +27,15 @@ pub struct Cli {
     #[clap(
         short = 'a',
         long,
-        conflicts_with_all = ["prompt", "role", "rag"],
+        conflicts_with_all = ["prompt", "role"],
         add = ArgValueCompleter::new(completion::agents)
     )]
     pub agent: Option<String>,
-    /// Use a RAG
-    #[clap(long, add = ArgValueCompleter::new(completion::rags))]
-    pub rag: Option<String>,
-    /// Update the RAG with the changes of its documents
-    #[clap(long)]
-    pub rebuild_rag: bool,
     /// Start in CODE mode
     #[clap(
         short = 'c',
         long,
-        conflicts_with_all = ["prompt", "role", "session", "agent", "rag", "rebuild_rag"]
+        conflicts_with_all = ["prompt", "role", "session", "agent"]
     )]
     pub code: bool,
     /// Attach files, directories, URLs or `commands` to the first message
@@ -71,9 +65,6 @@ pub struct Cli {
     /// List all agents
     #[clap(long)]
     pub list_agents: bool,
-    /// List all RAGs
-    #[clap(long)]
-    pub list_rags: bool,
     /// First message to send, with what is piped to PenPen
     #[clap(trailing_var_arg = true, value_hint = ValueHint::Other)]
     text: Vec<String>,
@@ -88,7 +79,6 @@ impl Cli {
             || self.list_roles
             || self.list_sessions
             || self.list_agents
-            || self.list_rags
     }
 
     /// The first message: the text, then what is piped.
@@ -125,13 +115,12 @@ mod tests {
             "-a dev -s work",
             "-c build a parser",
             "-c -f src",
-            "--rag docs --rebuild-rag",
         ] {
             assert!(is_valid(args), "{args}");
         }
         for args in [
             "-a dev -r short",
-            "-a dev --rag docs",
+            "--rag docs",
             "--prompt hi -r short",
             "-a dev --agent-variable lang rust",
             "-c -a dev",

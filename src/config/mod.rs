@@ -1,6 +1,5 @@
 pub mod clients;
 pub mod clients_edit;
-mod context;
 mod editor;
 pub(crate) mod env;
 pub(crate) mod file;
@@ -14,7 +13,6 @@ pub mod watcher;
 #[cfg(test)]
 mod tests;
 
-pub use self::context::RagContext;
 pub use self::env::{load_env_file, private_variables};
 pub use self::logging::log_config;
 pub use self::mode::WorkingMode;

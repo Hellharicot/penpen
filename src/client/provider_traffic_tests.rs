@@ -7,9 +7,9 @@ use super::known_models::ALL_PROVIDER_MODELS;
 use super::pipeline::fetch_models;
 use super::providers::kinds;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
-    ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
-    Model, RerankData, SseEvent, SseHandler, ToolCall, ToolResult, init_client,
+    ChatCompletionsData, ChatCompletionsOutput, Client, FunctionDeclaration, ImageUrl, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
+    SseHandler, ToolCall, ToolResult, init_client,
 };
 use crate::config::providers::ModelData;
 use crate::config::settings::{ProviderSettings, Shared};
@@ -257,23 +257,6 @@ async fn stream_case(client: &dyn Client, reply: Reply) -> Value {
     json!({"request": server.join().unwrap(), "result": outcome(result)})
 }
 
-async fn embeddings_case(client: &dyn Client, reply: Reply) -> Value {
-    let server = serve_once(reply);
-    let data = EmbeddingsData::new(vec!["one".into(), "two".into()], true);
-    let result = client.embeddings(&data).await.map(|v| json!(v));
-    json!({"request": server.join().unwrap(), "result": outcome(result)})
-}
-
-async fn rerank_case(client: &dyn Client, reply: Reply) -> Value {
-    let server = serve_once(reply);
-    let data = RerankData::new("q".into(), vec!["a".into(), "b".into()], 1);
-    let result = client
-        .rerank(&data)
-        .await
-        .map(|v| v.iter().map(|v| json!(v.index)).collect());
-    json!({"request": server.join().unwrap(), "result": outcome(result)})
-}
-
 async fn models_case(entry: &Value, reply: Value) -> Value {
     let server = serve_once(Reply::json(reply));
     let entry = serde_json::from_value(entry.clone()).unwrap();
@@ -347,10 +330,6 @@ fn openai_events() -> Reply {
         ],
         true,
     )
-}
-
-fn openai_vectors() -> Reply {
-    Reply::json(json!({"data": [{"embedding": [0.5, 1.0]}, {"embedding": [2.0, 4.0]}]}))
 }
 
 fn claude_reply() -> Reply {
@@ -438,10 +417,6 @@ async fn openai_like(entry: Value) -> Vec<(&'static str, Value)> {
             chat_case(client, simple_chat(), api_error()).await,
         ),
         ("stream_error", stream_case(client, api_error()).await),
-        (
-            "embeddings",
-            embeddings_case(client, openai_vectors()).await,
-        ),
     ]
 }
 
@@ -459,15 +434,7 @@ async fn openai() {
 #[tokio::test]
 async fn openai_compatible() {
     let entry = |name: &str| json!({"type": "openai-compatible", "name": name, "api_key": "key", "api_base": "https://compat.test/v1/"});
-    let scores = || Reply::json(json!({"results": [{"index": 1, "relevance_score": 0.5}]}));
     let mut cases = openai_like(entry("snap-compat")).await;
-    let client = make_client(&entry("snap-compat"), chat_model());
-    cases.push(("rerank", rerank_case(client.as_ref(), scores()).await));
-    let client = make_client(&entry("ernie-snap"), chat_model());
-    cases.push(("rerank_ernie", rerank_case(client.as_ref(), scores()).await));
-    let client = make_client(&entry("voyageai-snap"), chat_model());
-    let reply = Reply::json(json!({"data": [{"index": 0, "relevance_score": 1.0}]}));
-    cases.push(("rerank_voyageai", rerank_case(client.as_ref(), reply).await));
     let entry = json!({"type": "openai-compatible", "name": "deepseek"});
     let client = make_client(&entry, chat_model());
     let case = chat_case(client.as_ref(), simple_chat(), openai_reply()).await;
@@ -597,18 +564,7 @@ fn params_are_checked_when_the_client_is_created() {
             json!({"name": "m", "params": {"top_k": 5}}),
             "Invalid `params` for 'g:m': unknown field `top_k`, expected one of `topK`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`",
         ),
-        (openai.clone(), json!({"name": "m"}), "accepted"),
-        (
-            openai.clone(),
-            json!({"name": "e", "type": "embedding", "params": {"seed": 1}}),
-            "Invalid `params` for 'o:e': only chat models take `params`",
-        ),
-        // The client's `params` are for its chat models only.
-        (
-            openai,
-            json!({"name": "e", "type": "embedding"}),
-            "accepted",
-        ),
+        (openai, json!({"name": "m"}), "accepted"),
     ] {
         assert_eq!(init_error(entry, model), expected);
     }
@@ -619,7 +575,6 @@ async fn gemini() {
     let entry = json!({"type": "gemini", "name": "snap-gemini", "api_key": "key"});
     let client = make_client(&entry, chat_model());
     let client = client.as_ref();
-    let vectors = Reply::json(json!({"embeddings": [{"values": [0.5]}, {"values": [1.0]}]}));
     let blocked = Reply::json(json!({"promptFeedback": {"blockReason": "SAFETY"}}));
     let cases = vec![
         (
@@ -635,7 +590,6 @@ async fn gemini() {
             "chat_blocked",
             chat_case(client, simple_chat(), blocked).await,
         ),
-        ("embeddings", embeddings_case(client, vectors).await),
     ];
     let mut cases = cases;
     let params = json!({"topK": 40, "stopSequences": ["END"]});

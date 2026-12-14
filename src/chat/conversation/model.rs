@@ -1,5 +1,5 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::{Model, ModelType, list_models};
+use crate::client::{Model, list_models};
 
 use anyhow::{Result, bail};
 
@@ -32,7 +32,7 @@ impl Conversation {
     /// The active models, then the others.
     pub fn model_choices(&self) -> Vec<ModelChoice> {
         let current = self.current_model().id();
-        let models = list_models(&self.settings.providers.read(), ModelType::Chat).into_iter();
+        let models = list_models(&self.settings.providers.read()).into_iter();
         let choices = models.map(|model| ModelChoice {
             id: model.id(),
             description: model.description(),
@@ -90,7 +90,7 @@ impl Conversation {
                 return model.clone();
             }
         }
-        match Model::retrieve_model(&self.settings.providers.read(), id, ModelType::Chat) {
+        match Model::retrieve_model(&self.settings.providers.read(), id) {
             Ok(model) if model.id() == id => {
                 *self.base_model_cache.write().unwrap() = Some(model.clone());
                 model
@@ -201,8 +201,7 @@ impl Conversation {
     }
 
     pub fn set_model(&mut self, model_id: &str) -> Result<()> {
-        let model =
-            Model::retrieve_model(&self.settings.providers.read(), model_id, ModelType::Chat)?;
+        let model = Model::retrieve_model(&self.settings.providers.read(), model_id)?;
         match self.role_like_mut() {
             Some(role_like) => role_like.set_model(model),
             None => {

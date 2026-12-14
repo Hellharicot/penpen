@@ -21,27 +21,20 @@ pub use self::clipboard::set_text;
 pub use self::command::{
     SHELL, edit_file, run_command, run_command_with_output, run_loader_command,
 };
-pub use self::complete_path::{common_start, complete_path};
+pub use self::complete_path::complete_path;
 pub use self::crypto::{base64_encode, sha256};
 
 pub use self::git::{SAFE_GIT, current_branch, git, git_command};
-pub use self::loader::{
-    DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,
-    load_protocol_path, load_recursive_url, load_url,
-};
+pub use self::loader::{is_loader_protocol, load_file, load_protocol_path};
 pub use self::menu::{confirm, edit_text, select_menu};
 pub use self::path::{
-    InputFile, expand_glob_paths, get_patch_extension, list_file_names, list_input_files,
-    resolve_home_dir, safe_join_path, to_absolute_path,
+    InputFile, get_patch_extension, list_file_names, list_input_files, resolve_home_dir,
 };
 pub use self::render_prompt::render_prompt;
 pub use self::request::{
-    CrawlOptions, DEFAULT_EXTENSION, MEDIA_URL_EXTENSION, Page, RECURSIVE_URL_LOADER,
-    crawl_website, fetch_with_loaders, read_response,
+    DEFAULT_EXTENSION, MEDIA_URL_EXTENSION, fetch_with_loaders, read_response,
 };
-pub use self::spinner::{
-    Spinner, abortable_run_with_spinner, abortable_run_with_spinner_rx, spawn_spinner,
-};
+pub use self::spinner::{abortable_run_with_spinner, spawn_spinner};
 pub use self::variables::interpolate_variables;
 
 use anyhow::{Context, Result};
@@ -384,29 +377,7 @@ pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PathBuf, extract_think_tag, safe_join_path};
-
-    #[test]
-    #[cfg(not(target_os = "windows"))]
-    fn test_safe_join_path() {
-        assert_eq!(
-            safe_join_path("/home/user/dir1", "files/file1"),
-            Some(PathBuf::from("/home/user/dir1/files/file1"))
-        );
-        assert!(safe_join_path("/home/user/dir1", "/files/file1").is_none());
-        assert!(safe_join_path("/home/user/dir1", "../file1").is_none());
-    }
-
-    #[test]
-    #[cfg(target_os = "windows")]
-    fn test_safe_join_path() {
-        assert_eq!(
-            safe_join_path("C:\\Users\\user\\dir1", "files/file1"),
-            Some(PathBuf::from("C:\\Users\\user\\dir1\\files\\file1"))
-        );
-        assert!(safe_join_path("C:\\Users\\user\\dir1", "/files/file1").is_none());
-        assert!(safe_join_path("C:\\Users\\user\\dir1", "../file1").is_none());
-    }
+    use super::extract_think_tag;
 
     #[test]
     fn test_extract_think_tag() {

@@ -1,6 +1,6 @@
 //! OpenAI's list of models. OpenAI only gives names; many servers add what their models
 //! can do, each with its own fields.
-use crate::client::providers::models_api::{ModelsApi, embedding_model, read_items};
+use crate::client::providers::models_api::{ModelsApi, read_items};
 use crate::config::providers::ModelData;
 
 use fancy_regex::Regex;
@@ -14,11 +14,13 @@ pub const MODELS: ModelsApi = ModelsApi {
     read: read_models,
 };
 
+/// Models that compare texts.
 static EMBEDDING_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"((^|/)(bge-|e5-|uae-|gte-|text-embedding)|embed|multilingual-e5|minilm)").unwrap()
+    let words = r"((^|/)(bge-|e5-|uae-|gte-|text-embedding)|embed|rerank|multilingual-e5|minilm)";
+    Regex::new(words).unwrap()
 });
 
-/// Models that neither chat nor embed: speech, images, moderation...
+/// Models for something else: speech, images, moderation...
 static OTHER_RE: LazyLock<Regex> = LazyLock::new(|| {
     let words = "whisper|tts|dall-e|moderation|transcribe|realtime|audio|speech|sora|babbage|\
                  davinci|gpt-image|chatgpt-image|image-gen|video-gen";
@@ -61,37 +63,28 @@ fn read_model(Item { id, fields }: Item) -> Option<ModelData> {
     let max_input_tokens = number(&["/max_input_tokens"]);
     let shares_context = max_input_tokens.is_none() && context_tokens.is_some();
     let max_input_tokens = max_input_tokens.or(context_tokens).map(|v| v as usize);
-    // Tags that name no use PenPen has are those of a generator of images or speech.
+    // Other tags are those of what embeds, or makes images or speech.
     let tags = fields.pointer("/metadata/tags").and_then(|v| v.as_array());
     let is_other = tags.is_some_and(|tags| {
-        let is_known = |v: &Value| {
-            ["chat", "vlm", "embed", "rerank"]
-                .iter()
-                .any(|tag| v == tag)
-        };
+        let is_known = |v: &Value| ["chat", "vlm"].iter().any(|tag| v == tag);
         !tags.is_empty() && !tags.iter().any(is_known)
     });
     if is_other {
         return None;
     }
     let mut model = guess_model(&id)?;
-    if has("/metadata/tags", "embed") {
-        model = embedding_model(&id, max_input_tokens);
-    }
     model.max_input_tokens = max_input_tokens;
-    if model.model_type == "chat" {
-        model.shares_context = shares_context;
-        let max_output_tokens = number(&[
-            "/max_completion_tokens",
-            "/top_provider/max_completion_tokens",
-            "/metadata/max_tokens",
-        ]);
-        model.max_output_tokens = max_output_tokens.map(|v| v as isize);
-        model.supports_function_calling = has("/supported_parameters", "tools");
-        model.supports_vision |= has("/architecture/input_modalities", "image")
-            || has("/metadata/tags", "vision")
-            || has("/metadata/tags", "vlm");
-    }
+    model.shares_context = shares_context;
+    let max_output_tokens = number(&[
+        "/max_completion_tokens",
+        "/top_provider/max_completion_tokens",
+        "/metadata/max_tokens",
+    ]);
+    model.max_output_tokens = max_output_tokens.map(|v| v as isize);
+    model.supports_function_calling = has("/supported_parameters", "tools");
+    model.supports_vision |= has("/architecture/input_modalities", "image")
+        || has("/metadata/tags", "vision")
+        || has("/metadata/tags", "vlm");
     // Dollars per token, as text, in `pricing`; per million tokens in `metadata`.
     let price = |name: &str, other_name: &str| {
         let per_token = fields.pointer(&format!("/pricing/{name}"));
@@ -109,22 +102,21 @@ fn read_model(Item { id, fields }: Item) -> Option<ModelData> {
     Some(model)
 }
 
-/// What the name of a model tells about it. `None` when PenPen has no use for it.
+/// Whether this is not a model that only compares texts, by its name.
+pub fn can_chat(name: &str) -> bool {
+    !EMBEDDING_RE
+        .is_match(&name.to_lowercase())
+        .unwrap_or_default()
+}
+
+/// What the name of a model tells about it. `None` when it cannot chat.
 pub fn guess_model(name: &str) -> Option<ModelData> {
     let lowercase = name.to_lowercase();
-    let matches = |regex: &Regex| regex.is_match(&lowercase).unwrap_or_default();
-    let mut model = ModelData::new(name);
-    if lowercase.contains("rerank") {
-        model.model_type = "reranker".into();
-    } else if matches(&EMBEDDING_RE) {
-        model.model_type = "embedding".into();
-        model.default_chunk_size = Some(1000);
-        model.max_batch_size = Some(100);
-    } else if matches(&OTHER_RE) {
+    if !can_chat(name) || OTHER_RE.is_match(&lowercase).unwrap_or_default() {
         return None;
-    } else {
-        model.supports_vision = lowercase.contains("vision");
     }
+    let mut model = ModelData::new(name);
+    model.supports_vision = lowercase.contains("vision");
     Some(model)
 }
 
@@ -140,11 +132,15 @@ mod tests {
 
     #[test]
     fn model_properties_are_guessed_from_the_name() {
-        let kind = |name: &str| guess_model(name).map(|v| v.model_type);
-        assert_eq!(kind("BGE-Reranker").as_deref(), Some("reranker"));
-        assert_eq!(kind("nomic-embed-text").as_deref(), Some("embedding"));
-        assert_eq!(kind("llama3.3").as_deref(), Some("chat"));
-        assert_eq!(kind("whisper-1"), None);
+        for name in [
+            "BGE-Reranker",
+            "nomic-embed-text",
+            "mistral-embed",
+            "whisper-1",
+        ] {
+            assert!(guess_model(name).is_none(), "{name}");
+        }
+        assert!(!guess_model("llama3.3").unwrap().supports_vision);
         assert!(guess_model("llama3.2-vision").unwrap().supports_vision);
     }
 
@@ -161,7 +157,7 @@ mod tests {
         assert_eq!(
             read(open_router),
             json!([{
-                "name": "a/chat", "type": "chat", "max_input_tokens": 1000, "shares_context": true, "max_output_tokens": 100,
+                "name": "a/chat", "max_input_tokens": 1000, "shares_context": true, "max_output_tokens": 100,
                 "input_price": 0.15, "output_price": 0.6,
                 "supports_vision": true, "supports_function_calling": true,
             }])
@@ -178,17 +174,13 @@ mod tests {
             read(deep_infra),
             json!([
                 {
-                    "name": "b/vlm", "type": "chat", "max_input_tokens": 2000, "shares_context": true,
+                    "name": "b/vlm", "max_input_tokens": 2000, "shares_context": true,
                     "max_output_tokens": 200, "input_price": 0.08, "output_price": 0.16,
                     "supports_vision": true,
-                },
-                {
-                    "name": "b/vectors", "type": "embedding", "max_input_tokens": 512,
-                    "max_tokens_per_chunk": 512,
                 },
             ])
         );
         let open_ai = json!({"data": [{"id": "gpt-9", "object": "model"}, {"id": "tts-1"}, {}]});
-        assert_eq!(read(open_ai), json!([{"name": "gpt-9", "type": "chat"}]));
+        assert_eq!(read(open_ai), json!([{"name": "gpt-9"}]));
     }
 }

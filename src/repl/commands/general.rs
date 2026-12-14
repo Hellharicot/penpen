@@ -25,7 +25,7 @@ pub fn help(_call: &Invocation) -> Result<Flow> {
     }
     println!(
         r###"
-:role, :session, :agent, :rag, :model and :phase alone show a list to choose from.
+:role, :session, :agent, :model and :phase alone show a list to choose from.
 
 Type ::: to start multi-line editing, type ::: to finish it.
 Press Ctrl+O to open an editor for editing the input buffer.
