@@ -787,7 +787,10 @@ mod tests {
         };
         let delegating: Vec<&str> = HARNESS_ROLES.into_iter().filter(can_delegate).collect();
         // Never an agent that another one calls, or they could call each other for ever.
-        assert_eq!(delegating, ["auditor", "lead", "planner", "reviewer"]);
+        assert_eq!(
+            delegating,
+            ["auditor", "lead", "planner", "reviewer", "specifier"]
+        );
     }
 
     #[test]
