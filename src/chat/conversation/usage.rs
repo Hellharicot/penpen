@@ -58,12 +58,19 @@ impl Conversation {
         input_tokens: u64,
         cached_tokens: u64,
         output_tokens: u64,
+        cache_write_extra: u64,
     ) {
         let cost = model
-            .calculate_cost(input_tokens, cached_tokens, output_tokens)
+            .calculate_cost(
+                input_tokens,
+                cached_tokens,
+                output_tokens,
+                cache_write_extra,
+            )
             .unwrap_or(0.0);
         if let Some(session) = self.session.as_mut() {
             session.add_usage(input_tokens, cached_tokens, output_tokens);
+            session.add_cache_write(cache_write_extra);
         }
         self.last_turn_usage = Some(TokenUsage {
             input_tokens,

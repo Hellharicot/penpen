@@ -40,6 +40,11 @@ impl<'a> StreamWriter<'a> {
             .usage(input_tokens, cached_tokens, output_tokens);
     }
 
+    /// See `ChatCompletionsOutput::cache_write_extra`.
+    pub fn cache_write(&mut self, extra: u64) {
+        self.handler.cache_write(extra);
+    }
+
     /// The answer stopped at a limit.
     pub fn cut(&mut self) {
         self.handler.cut();

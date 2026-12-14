@@ -91,6 +91,7 @@ impl WireFormat for ClaudeFormat {
             input_tokens: Some(usage.all_input_tokens()),
             output_tokens: Some(usage.output_tokens),
             cached_tokens: Some(usage.cache_read_input_tokens),
+            cache_write_extra: usage.cache_write_extra(),
             is_cut,
         })
     }
@@ -118,6 +119,7 @@ impl WireFormat for ClaudeFormat {
                     state.usage.cache_read_input_tokens,
                     usage.output_tokens,
                 );
+                out.cache_write(state.usage.cache_write_extra());
                 if delta.is_cut()? {
                     state.is_cut = true;
                     out.cut();
@@ -442,12 +444,27 @@ pub struct Usage {
     cache_creation_input_tokens: u64,
     #[serde(deserialize_with = "nullable")]
     cache_read_input_tokens: u64,
+    /// What was written, by how long it is kept.
+    #[serde(deserialize_with = "nullable")]
+    cache_creation: CacheCreation,
     output_tokens: u64,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CacheCreation {
+    ephemeral_1h_input_tokens: u64,
 }
 
 impl Usage {
     fn all_input_tokens(&self) -> u64 {
         self.input_tokens + self.cache_creation_input_tokens + self.cache_read_input_tokens
+    }
+
+    /// Writing for an hour costs twice the price of the input, and 1.25 times for five minutes.
+    fn cache_write_extra(&self) -> u64 {
+        let long = self.cache_creation.ephemeral_1h_input_tokens;
+        long + self.cache_creation_input_tokens.saturating_sub(long) / 4
     }
 }
 
@@ -808,6 +825,26 @@ mod tests {
         assert_eq!(marks(json!({})), [short.clone(), short]);
         let long = json!({"type": "ephemeral", "ttl": "1h"});
         assert_eq!(marks(json!({"cache_control": long})), [long.clone(), long]);
+    }
+
+    #[test]
+    fn writing_to_the_cache_has_its_price() {
+        let mut usage = json!({
+            "input_tokens": 10, "cache_creation_input_tokens": 500,
+            "cache_read_input_tokens": 1000, "output_tokens": 3,
+        });
+        let mut extra = || {
+            let reply = json!({"content": [{"type": "text", "text": "Hi"}], "usage": usage});
+            let start = json!({"type": "message_start", "message": {"usage": usage}});
+            let streamed = stream(vec![start, end("end_turn")]).unwrap();
+            let output = ClaudeFormat.parse_reply(&reply).unwrap();
+            assert_eq!(output.input_tokens, Some(1510));
+            assert_eq!(output.cache_write_extra, streamed.cache_write_extra);
+            usage["cache_creation"] =
+                json!({"ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 400});
+            output.cache_write_extra
+        };
+        assert_eq!([extra(), extra()], [125, 425]);
     }
 
     #[test]
