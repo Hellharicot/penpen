@@ -1,0 +1,75 @@
+name: web_search
+description: >-
+  Searches the web. Returns the title, URL and relevant passages of each result. Start simple:
+  most searches only need `query`. Refine when the results are off: by domain, date, language,
+  or with a greater `depth`.
+parameters:
+  type: object
+  properties:
+    query:
+      type: string
+      description: A few precise words, or a short question. One subject per search.
+    max_results:
+      type: integer
+      description: From 1 to 20. 5 by default.
+    depth:
+      type: string
+      enum: [ultra-fast, fast, basic, advanced]
+      description: >-
+        `basic` by default. `advanced` finds more relevant passages for precise questions, and
+        costs twice as much. `ultra-fast` only gives one summary per page.
+    topic:
+      type: string
+      enum: [general, news, finance]
+      description: "`news` for current events, with their dates."
+    time_range:
+      type: string
+      enum: [day, week, month, year]
+      description: Only what was published since then. For pages that change all the time, such as prices or weather, use `max_age_hours` instead.
+    start_date:
+      type: string
+      description: Only what was published after this day, YYYY-MM-DD.
+    end_date:
+      type: string
+      description: Only what was published before this day, YYYY-MM-DD.
+    only_dated:
+      type: boolean
+      description: With a period, also leaves out the pages whose date is unknown.
+    max_age_hours:
+      type: integer
+      description: How old the copy of a page can be, from 1 to 720. 0 reads each page now, which is slower.
+    include_domains:
+      type: array
+      items: { type: string }
+      description: Only search these sites, such as `docs.rs`.
+    prefer_domains:
+      type: boolean
+      description: Searches `include_domains` first, but other sites too.
+    exclude_domains:
+      type: array
+      items: { type: string }
+      description: Leave these sites out.
+    country:
+      type: string
+      description: Favors a country, by its English name in lowercase, such as `france`. Only for the `general` topic.
+    language:
+      type: string
+      description: Favors a language, such as `fr`. Write `query` in it too.
+    only_language:
+      type: boolean
+      description: Only gives results in `language`.
+    exact_match:
+      type: boolean
+      description: Only gives pages with the phrases between quotes in `query`, such as an error message.
+    passages:
+      type: integer
+      description: How many passages of each page, from 1 to 3. 3 by default.
+    full_content:
+      type: boolean
+      description: Gives the whole pages instead of passages. Long, so ask for few results.
+    answer:
+      type: string
+      enum: [basic, advanced]
+      description: Also gives an answer written from the results, short or detailed.
+  required:
+    - query

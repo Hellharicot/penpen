@@ -1,0 +1,46 @@
+name: web_search
+description: >-
+  Searches the web. Returns the title, URL and an excerpt of each result. Start simple: most
+  searches only need `query`. Refine when the results are off: by domain, date, or with another
+  `depth`.
+parameters:
+  type: object
+  properties:
+    query:
+      type: string
+      description: >-
+        With `flash` and `fast`, a few keywords: they are searched as they are. With `standard`
+        and `deep`, instructions: what to find, where, what to extract. `standard` can also read
+        one URL that you give, and run several searches if you ask for it.
+    max_results:
+      type: integer
+      description: From 1 to 20. 5 by default.
+    depth:
+      type: string
+      enum: [flash, fast, standard, deep]
+      description: >-
+        `flash` is the quickest. `fast` suits one keyword search. `standard` understands
+        instructions, for questions that take a few searches. `deep` follows leads from page to
+        page, takes up to a minute and costs ten times more: only when the others failed.
+    start_date:
+      type: string
+      description: Only what was published from this day, YYYY-MM-DD.
+    end_date:
+      type: string
+      description: Only what was published until this day, YYYY-MM-DD.
+    include_domains:
+      type: array
+      items: { type: string }
+      description: Only search these sites, such as `docs.rs`.
+    exclude_domains:
+      type: array
+      items: { type: string }
+      description: Leave these sites out.
+    max_tokens_per_result:
+      type: integer
+      description: About how long each excerpt can be. Lower it to look at many results.
+    answer:
+      type: boolean
+      description: Gives an answer written from the pages, with its sources, instead of the excerpts.
+  required:
+    - query

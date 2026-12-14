@@ -83,6 +83,7 @@ search:
   tavily:                         # TAVILY_API_KEY
     endpoint: global              # Or eu
   linkup:                         # LINKUP_API_KEY
-    depth: fast                   # flash, fast, standard, or deep, which costs ten times more
+    depth: fast                   # flash, fast or standard, when the model does not choose
+    allow_deep: false             # Lets it choose `deep`, which costs ten times more
   staan:                          # STAAN_API_KEY
-    market: en-us                 # The language of the results: fr-fr, de-de...
+    market: en-us                 # When the model does not choose: fr-fr, de-de...

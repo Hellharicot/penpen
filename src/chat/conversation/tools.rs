@@ -1,5 +1,6 @@
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::FunctionDeclaration;
+use crate::function::describe_web_search;
 
 use std::collections::HashSet;
 
@@ -65,6 +66,7 @@ impl Conversation {
                 }
             }
         };
+        describe_web_search(&mut functions, &self.settings.search.read());
         if functions.is_empty() {
             None
         } else {

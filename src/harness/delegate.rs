@@ -8,6 +8,7 @@ use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     ModelType, SseHandler, init_client,
 };
+use crate::function::describe_web_search;
 use crate::harness::assets::{
     agent_card, agent_messages, filter_tools_for_role, harness_role_tool_cap, harness_tool_schema,
 };
@@ -436,6 +437,7 @@ pub(crate) async fn run_subagent_session_inner(
     };
     describe_listed_commands(&mut functions, &config.settings.harness.read());
     describe_code_tools(&mut functions, &config.settings.harness.read());
+    describe_web_search(&mut functions, &config.settings.search.read());
 
     let mut new_messages: Vec<Message> = Vec::new();
     let mut total_in = 0u64;

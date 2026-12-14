@@ -1,26 +1,32 @@
-//! `web_search`: the same tool and the same results, whichever provider is used.
+//! `web_search`: the same results whichever provider is used, but the options of each. What
+//! they share has the same name for all.
 //!
-//! Adding a provider: a file with its `Api`, and a name in `SearchProvider`.
+//! Adding a provider: what the model is told in `assets/search/`, a file here with its `Api`,
+//! and a name in `SearchProvider`.
+mod arguments;
 mod linkup;
 mod staan;
 mod tavily;
 
+use self::arguments::{check_dates, read_arguments};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{SearchClient, SearchProvider, SearchSettings, Shared, ToolSettings};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use std::env;
 use std::time::Duration;
 
+const TOOL: &str = "web_search";
+/// Until a provider is known.
 const DECLARATION: &str = include_str!("../../../assets/harness/tools/web_search.yaml");
-const DEFAULT_RESULTS: usize = 5;
-const MAX_RESULTS: usize = 20;
+const DEFAULT_RESULTS: i64 = 5;
+const MAX_RESULTS: i64 = 20;
 #[cfg(test)]
 const TEST_KEY: &str = "test-key";
-const TIMEOUT: Duration = Duration::from_secs(30);
+const TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What is specific to a provider. All take a JSON body and a bearer key.
 struct Api {
@@ -29,20 +35,78 @@ struct Api {
     /// The default one first.
     endpoints: &'static [(&'static str, &'static str)],
     path: &'static str,
-    body: fn(&SearchSettings, &Query) -> Result<Value>,
-    read: fn(&Value) -> Vec<SearchResult>,
+    /// What the model is told of the tool, as YAML.
+    declaration: &'static str,
+    /// Adapts it to the settings.
+    describe: fn(&SearchSettings, &mut FunctionDeclaration),
+    /// The parameters of the tool, and their names in the API. `complete` does the others.
+    fields: &'static [(&'static str, &'static str)],
+    complete: fn(&SearchSettings, &mut Request) -> Result<()>,
+    read: fn(&Value) -> Found,
 }
 
-struct Query {
-    text: String,
-    max_results: usize,
+/// What is sent, as it is put together.
+struct Request {
+    arguments: Map<String, Value>,
+    fields: &'static [(&'static str, &'static str)],
+    body: Map<String, Value>,
+    /// For the model to know what was not done as it asked.
+    notes: Vec<String>,
+}
+
+impl Request {
+    fn new(api: &Api, arguments: Map<String, Value>) -> Self {
+        let fields = api.fields.iter();
+        let body = fields
+            .filter_map(|(name, field)| Some((field.to_string(), arguments.get(*name)?.clone())));
+        Self {
+            body: body.collect(),
+            arguments,
+            fields: api.fields,
+            notes: vec![],
+        }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.arguments.contains_key(name)
+    }
+
+    fn is_on(&self, name: &str) -> bool {
+        self.arguments.get(name) == Some(&Value::Bool(true))
+    }
+
+    fn text(&self, name: &str) -> Option<&str> {
+        self.arguments.get(name)?.as_str()
+    }
+
+    /// `field` is a name of the API.
+    fn set(&mut self, field: &str, value: Value) {
+        self.body.insert(field.to_string(), value);
+    }
+
+    /// `name` is a name of the tool.
+    fn ignore(&mut self, name: &str, why: &str) {
+        if self.arguments.remove(name).is_none() {
+            return;
+        }
+        if let Some((_, field)) = self.fields.iter().find(|v| v.0 == name) {
+            self.body.remove(*field);
+        }
+        self.notes.push(format!("`{name}` was ignored: {why}"));
+    }
+}
+
+struct Found {
+    /// Written by the provider, when it was asked.
+    answer: Option<String>,
+    results: Vec<SearchResult>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 struct SearchResult {
     title: String,
     url: String,
-    excerpt: String,
+    content: String,
     /// When the page was published, if the provider tells.
     #[serde(skip_serializing_if = "Option::is_none")]
     date: Option<String>,
@@ -63,6 +127,12 @@ impl Api {
         #[cfg(test)]
         let key = key.filter(|v| v == TEST_KEY);
         key.filter(|v| !v.trim().is_empty())
+    }
+
+    fn declaration(&self, settings: &SearchSettings) -> FunctionDeclaration {
+        let mut declaration = parse_declaration(self.declaration);
+        (self.describe)(settings, &mut declaration);
+        declaration
     }
 
     fn api_base(&self, client: &SearchClient) -> Result<String> {
@@ -95,7 +165,21 @@ pub fn search_providers_with_key() -> Vec<SearchProvider> {
 
 /// For the models to know the tool. It has no file in the tools of the user.
 pub fn web_search_declaration() -> FunctionDeclaration {
-    serde_yaml_ng::from_str(DECLARATION).expect("a valid declaration")
+    parse_declaration(DECLARATION)
+}
+
+fn parse_declaration(declaration: &str) -> FunctionDeclaration {
+    serde_yaml_ng::from_str(declaration).expect("a valid declaration")
+}
+
+/// Gives the model the options of the provider used now, which can change at any time.
+pub fn describe_web_search(functions: &mut [FunctionDeclaration], settings: &SearchSettings) {
+    let Some(provider) = search_provider(settings) else {
+        return;
+    };
+    for function in functions.iter_mut().filter(|v| v.name == TOOL) {
+        *function = api(provider).declaration(settings);
+    }
 }
 
 pub async fn eval_web_search(
@@ -103,7 +187,6 @@ pub async fn eval_web_search(
     search: &Shared<SearchSettings>,
     arguments: &Value,
 ) -> Result<Value> {
-    let query = read_query(arguments)?;
     let settings = search.read().clone();
     let Some(provider) = search_provider(&settings) else {
         let variables = SearchProvider::ALL.map(|v| api(v).key_variable).join(", ");
@@ -118,32 +201,51 @@ pub async fn eval_web_search(
         )
     })?;
     let url = format!("{}{}", api.api_base(settings.client(provider))?, api.path);
-    let body = (api.body)(&settings, &query)?;
-    let reply = send(api.name, &url, &key, &body).await?;
-    let mut results = (api.read)(&reply);
-    results.truncate(query.max_results);
-    shorten(&mut results, tools.read().max_tool_output_chars);
-    let mut output = json!({"provider": api.name, "results": results});
-    if results.is_empty() {
-        output["note"] = "Nothing was found: try other words".into();
+    let (request, max_results) = read_request(api, &settings, arguments)?;
+    let reply = send(api.name, &url, &key, &request.body).await?;
+    let Found {
+        answer,
+        mut results,
+    } = (api.read)(&reply);
+    results.truncate(max_results);
+    let answer_chars = answer.as_ref().map_or(0, |v| v.chars().count());
+    let max_chars = tools.read().max_tool_output_chars;
+    shorten(&mut results, max_chars.saturating_sub(answer_chars));
+
+    let mut notes = request.notes;
+    if results.is_empty() && answer.is_none() {
+        notes.push("Nothing was found: try other words, or fewer filters".into());
+    }
+    let mut output = json!({"provider": api.name});
+    if let Some(answer) = answer {
+        output["answer"] = answer.into();
+    }
+    output["results"] = json!(results);
+    if !notes.is_empty() {
+        output["note"] = notes.join(". ").into();
     }
     Ok(output)
 }
 
-fn read_query(arguments: &Value) -> Result<Query> {
-    let text = arguments["query"].as_str().unwrap_or_default().trim();
-    if text.is_empty() {
+fn read_request(
+    api: &Api,
+    settings: &SearchSettings,
+    arguments: &Value,
+) -> Result<(Request, usize)> {
+    let mut arguments = read_arguments(&api.declaration(settings), arguments)?;
+    if !arguments.contains_key("query") {
         bail!("Missing required parameter `query` for web_search");
     }
-    let max_results = arguments["max_results"].as_u64();
-    let max_results = max_results.map_or(DEFAULT_RESULTS, |v| v as usize);
-    Ok(Query {
-        text: text.to_string(),
-        max_results: max_results.clamp(1, MAX_RESULTS),
-    })
+    check_dates(&arguments)?;
+    let max_results = arguments.get("max_results").and_then(|v| v.as_i64());
+    let max_results = max_results.unwrap_or(DEFAULT_RESULTS).clamp(1, MAX_RESULTS);
+    arguments.insert("max_results".into(), max_results.into());
+    let mut request = Request::new(api, arguments);
+    (api.complete)(settings, &mut request)?;
+    Ok((request, max_results as usize))
 }
 
-async fn send(name: &str, url: &str, key: &str, body: &Value) -> Result<Value> {
+async fn send(name: &str, url: &str, key: &str, body: &Map<String, Value>) -> Result<Value> {
     let client = reqwest::Client::builder().timeout(TIMEOUT).build()?;
     let request = client.post(url).bearer_auth(key).json(body);
     let response = request.send().await;
@@ -163,49 +265,59 @@ async fn send(name: &str, url: &str, key: &str, body: &Value) -> Result<Value> {
     reply.ok_or_else(|| anyhow!("The reply of {name} is not JSON"))
 }
 
-/// Each provider has its own shape.
+/// Each provider has its own shape. The details say which option is wrong.
 fn error_message(reply: &Value) -> Option<String> {
+    let details = [&reply["error"]["details"], &reply["detail"]];
+    let details = details.iter().filter_map(|v| v.as_array()).flatten();
+    let details = details.filter_map(|v| v["message"].as_str().or(v["msg"].as_str()));
+    let details: Vec<_> = details.collect();
+    if !details.is_empty() {
+        return Some(details.join(". "));
+    }
     let paths = ["/error/message", "/detail/error", "/detail", "/message"];
     let mut messages = paths.iter().filter_map(|v| reply.pointer(v)?.as_str());
     messages.next().map(|v| v.to_string())
 }
 
-/// Shares the size a tool output can have, so that no result is lost.
+/// Makes them fit together. Short ones leave their place to the others.
 fn shorten(results: &mut [SearchResult], max_chars: usize) {
-    let Some(share) = max_chars.checked_div(results.len()) else {
-        return;
-    };
-    for result in results {
-        if let Some((end, _)) = result.excerpt.char_indices().nth(share) {
-            result.excerpt.truncate(end);
-            result.excerpt.push('…');
+    let mut by_length: Vec<_> = results.iter_mut().map(|v| &mut v.content).collect();
+    by_length.sort_by_key(|v| v.len());
+    let mut left = max_chars;
+    let count = by_length.len();
+    for (i, content) in by_length.into_iter().enumerate() {
+        let share = left / (count - i);
+        if let Some((end, _)) = content.char_indices().nth(share) {
+            content.truncate(end);
+            content.push('…');
         }
+        left = left.saturating_sub(content.chars().count());
     }
 }
 
-fn text(value: &Value) -> String {
-    value.as_str().unwrap_or_default().to_string()
-}
-
-/// The results in `list`, with the names the provider gives to the fields.
-fn read_results(list: &Value, title: &str, excerpt: &str, date: &str) -> Vec<SearchResult> {
+fn read_results(
+    list: &Value,
+    title: &str,
+    date: &str,
+    content: impl Fn(&Value) -> Option<String>,
+) -> Vec<SearchResult> {
     let items = list.as_array().into_iter().flatten();
-    let results = items
-        .filter(|v| v["url"].is_string())
-        .map(|v| SearchResult {
-            title: text(&v[title]),
-            url: text(&v["url"]),
-            excerpt: text(&v[excerpt]),
+    let results = items.filter_map(|v| {
+        Some(SearchResult {
+            title: v[title].as_str().unwrap_or_default().to_string(),
+            url: v["url"].as_str()?.to_string(),
+            content: content(v).unwrap_or_default(),
             date: v[date].as_str().map(|v| v.to_string()),
-        });
+        })
+    });
     results.collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        SearchResult, TEST_KEY, api, error_message, eval_web_search, search_provider, shorten,
-        web_search_declaration,
+        Api, SearchResult, TEST_KEY, api, describe_web_search, error_message, eval_web_search,
+        read_request, search_provider, shorten, web_search_declaration,
     };
     use crate::config::settings::{SearchClient, SearchProvider, SearchSettings, Shared};
 
@@ -216,6 +328,13 @@ mod tests {
     use std::thread;
 
     const VARIABLES: [&str; 3] = ["TAVILY_API_KEY", "LINKUP_API_KEY", "STAAN_API_KEY"];
+
+    /// What would be sent, and the notes for the model.
+    pub fn body_of(api: &Api, arguments: Value) -> (Value, Vec<String>) {
+        let request = read_request(api, &SearchSettings::default(), &arguments);
+        let (request, _) = request.unwrap();
+        (Value::Object(request.body), request.notes)
+    }
 
     /// Runs with these keys only, then puts back those of the user.
     async fn with_keys<T>(names: &[&str], run: impl Future<Output = T>) -> T {
@@ -279,8 +398,8 @@ mod tests {
     #[tokio::test]
     async fn every_provider_gives_the_same_results() {
         let expected = json!([
-            {"title": "A", "url": "https://a.test", "excerpt": "About A", "date": "2026-01-02"},
-            {"title": "B", "url": "https://b.test", "excerpt": "About B"},
+            {"title": "A", "url": "https://a.test", "content": "About A", "date": "2026-01-02"},
+            {"title": "B", "url": "https://b.test", "content": "About B"},
         ]);
         let cases = [
             (
@@ -291,7 +410,7 @@ mod tests {
                     {"title": "B", "url": "https://b.test", "content": "About B"},
                 ]}),
                 "POST /search ",
-                json!({"query": "rust", "max_results": 2, "search_depth": "basic"}),
+                json!({"query": "rust", "max_results": 2}),
             ),
             (
                 SearchProvider::Linkup,
@@ -358,6 +477,19 @@ mod tests {
             Some("a")
         );
         assert_eq!(message(json!({"message": "b"})).as_deref(), Some("b"));
+        assert_eq!(
+            message(
+                json!({"error": {"message": "Validation failed", "details": [
+                    {"field": "depth", "message": "depth is wrong"},
+                ]}})
+            )
+            .as_deref(),
+            Some("depth is wrong")
+        );
+        assert_eq!(
+            message(json!({"detail": [{"msg": "c"}]})).as_deref(),
+            Some("c")
+        );
         assert_eq!(message(json!({})), None);
     }
 
@@ -410,21 +542,68 @@ mod tests {
     }
 
     #[test]
-    fn long_results_share_the_size_of_the_output() {
-        let result = |excerpt: &str| SearchResult {
-            title: String::new(),
-            url: String::new(),
-            excerpt: excerpt.into(),
-            date: None,
+    fn long_results_share_what_the_short_ones_leave() {
+        let shortened = |contents: &[&str], max| {
+            let results = contents.iter().map(|v| SearchResult {
+                title: String::new(),
+                url: String::new(),
+                content: v.to_string(),
+                date: None,
+            });
+            let mut results: Vec<_> = results.collect();
+            shorten(&mut results, max);
+            results.into_iter().map(|v| v.content).collect::<Vec<_>>()
         };
-        let mut results = [result("ééééééé"), result("ok")];
-        shorten(&mut results, 10);
-        assert_eq!(results, [result("ééééé…"), result("ok")]);
-        shorten(&mut [], 10);
+        assert_eq!(shortened(&["éééééééééé", "ok"], 10), ["éééééééé…", "ok"]);
+        assert_eq!(shortened(&["aaaa", "bb"], 10), ["aaaa", "bb"]);
+        assert_eq!(
+            shortened(&["aaaaaa", "bbbbbb"], 6),
+            ["aaa…", "bb…"].map(|v| v.to_string())
+        );
+        assert!(shortened(&[], 10).is_empty());
     }
 
     #[test]
-    fn the_tool_is_declared() {
-        assert_eq!(web_search_declaration().name, "web_search");
+    fn every_option_the_model_is_told_about_is_used() {
+        for provider in SearchProvider::ALL {
+            let api = api(provider);
+            let declaration = api.declaration(&SearchSettings::default());
+            assert_eq!(declaration.name, "web_search");
+            let source = match provider {
+                SearchProvider::Tavily => include_str!("tavily.rs"),
+                SearchProvider::Linkup => include_str!("linkup.rs"),
+                SearchProvider::Staan => include_str!("staan.rs"),
+            };
+            for name in declaration.parameters.properties.unwrap().keys() {
+                let is_used = source.contains(&format!("(\"{name}\""));
+                // Cut here for the providers that cannot.
+                assert!(is_used || name == "max_results", "{}: {name}", api.name);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_model_is_told_the_options_of_the_provider_used() {
+        let described = |settings: &SearchSettings| {
+            let mut functions = [web_search_declaration()];
+            describe_web_search(&mut functions, settings);
+            let [function] = functions;
+            let names = function.parameters.properties.unwrap();
+            names.keys().cloned().collect::<Vec<_>>()
+        };
+        with_keys(&["LINKUP_API_KEY"], async {
+            let mut settings = SearchSettings::default();
+            assert!(described(&settings).contains(&"max_tokens_per_result".to_string()));
+            settings.provider = Some(SearchProvider::Tavily);
+            assert!(described(&settings).contains(&"topic".to_string()));
+        })
+        .await;
+        with_keys(&[], async {
+            assert_eq!(
+                described(&SearchSettings::default()),
+                ["query", "max_results"]
+            );
+        })
+        .await;
     }
 }
