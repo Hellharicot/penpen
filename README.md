@@ -26,6 +26,19 @@ Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases]
 
 Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, VoyageAI, any OpenAI-Compatible API provider.
 
+### Shell Completion
+
+Add one line to the startup file of your shell, after `compinit` or Oh My Zsh for zsh. Tab then completes the options, and your models, roles, sessions, agents, RAGs and files.
+
+| Shell      | File                                     | Line |
+| ---------- | ---------------------------------------- | ---- |
+| zsh        | `~/.zshrc`                               | `source <(COMPLETE=zsh penpen)` |
+| bash       | `~/.bashrc`                              | `COMP_WORDBREAKS=${COMP_WORDBREAKS//:}; source <(COMPLETE=bash penpen)` |
+| fish       | `~/.config/fish/completions/penpen.fish` | `COMPLETE=fish penpen \| source` |
+| PowerShell | `$PROFILE`                               | `$env:COMPLETE = "powershell"; penpen \| Out-String \| Invoke-Expression; Remove-Item Env:\COMPLETE` |
+
+In bash, the first part is needed to complete names with a `:`, such as models.
+
 ### Up-to-Date Models
 
 `penpen --sync-models` asks the API of each client in your `config.yaml` which models you can use, with their limits and abilities, and saves them in `synced-models.yaml`. Run it again whenever you want the new ones.

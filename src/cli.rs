@@ -1,5 +1,8 @@
+use crate::completion;
+
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{Parser, ValueHint};
+use clap_complete::engine::ArgValueCompleter;
 use std::io::IsTerminal;
 use std::io::{Read, stdin};
 
@@ -9,25 +12,30 @@ use std::io::{Read, stdin};
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
     /// Select a LLM model
-    #[clap(short, long)]
+    #[clap(short, long, add = ArgValueCompleter::new(completion::models))]
     pub model: Option<String>,
     /// Use a system prompt, as a temporary role
-    #[clap(long, conflicts_with = "role")]
+    #[clap(long, conflicts_with = "role", value_hint = ValueHint::Other)]
     pub prompt: Option<String>,
     /// Select a role
-    #[clap(short, long)]
+    #[clap(short, long, add = ArgValueCompleter::new(completion::roles))]
     pub role: Option<String>,
     /// Start or join a session; a temporary one without a name
-    #[clap(short = 's', long)]
+    #[clap(short = 's', long, add = ArgValueCompleter::new(completion::sessions))]
     pub session: Option<Option<String>>,
     /// Use an agent
-    #[clap(short = 'a', long, conflicts_with_all = ["prompt", "role", "rag"])]
+    #[clap(
+        short = 'a',
+        long,
+        conflicts_with_all = ["prompt", "role", "rag"],
+        add = ArgValueCompleter::new(completion::agents)
+    )]
     pub agent: Option<String>,
     /// Set a variable of the agent
     #[clap(long, value_names = ["NAME", "VALUE"], num_args = 2, requires = "agent")]
     pub agent_variable: Vec<String>,
     /// Use a RAG
-    #[clap(long)]
+    #[clap(long, add = ArgValueCompleter::new(completion::rags))]
     pub rag: Option<String>,
     /// Update the RAG with the changes of its documents
     #[clap(long)]
@@ -40,7 +48,7 @@ pub struct Cli {
     )]
     pub code: bool,
     /// Attach files, directories, URLs or `commands` to the first message
-    #[clap(short = 'f', long, value_name = "FILE")]
+    #[clap(short = 'f', long, value_name = "FILE", value_hint = ValueHint::AnyPath)]
     pub file: Vec<String>,
     /// Turn off stream mode
     #[clap(short = 'S', long)]
@@ -70,7 +78,7 @@ pub struct Cli {
     #[clap(long)]
     pub list_rags: bool,
     /// First message to send, with what is piped to PenPen
-    #[clap(trailing_var_arg = true)]
+    #[clap(trailing_var_arg = true, value_hint = ValueHint::Other)]
     text: Vec<String>,
 }
 
