@@ -136,7 +136,7 @@ impl Default for StaanClient {
 }
 
 impl SearchProvider {
-    pub const ALL: [Self; 3] = [Self::Tavily, Self::Linkup, Self::Staan];
+    pub const ALL: [Self; 3] = [Self::Linkup, Self::Tavily, Self::Staan];
 }
 
 impl SearchSettings {
