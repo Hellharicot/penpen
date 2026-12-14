@@ -197,7 +197,7 @@ clients:
   #       max_input_tokens: 100000
   #       supports_vision: true
   #       supports_function_calling: true
-  #       reasoning: high                             # Mistral: an effort. Claude and Bedrock: `{ budget_tokens: 16000 }`
+  #       reasoning: high                             # Mistral: an effort. Claude: `{ budget_tokens: 16000 }`
   #       use_max_completion_tokens: true             # For OpenAI models that reject `max_tokens`
   #     - name: xxxx                                  # Embedding model
   #       type: embedding
@@ -278,11 +278,6 @@ clients:
     api_base: https://api.ai21.com/studio/v1
     api_key: xxx
 
-  # See https://docs.cohere.com/docs/the-cohere-platform
-  - type: cohere
-    api_base: https://api.cohere.ai/v2                # Optional
-    api_key: xxx
-
   # See https://docs.perplexity.ai/docs/getting-started
   - type: openai-compatible
     name: perplexity
@@ -304,37 +299,6 @@ clients:
         max_input_tokens: 128000
         supports_vision: true
         supports_function_calling: true
-
-  # See https://cloud.google.com/vertex-ai
-  - type: vertexai
-    project_id: xxx
-    location: xxx
-    # Specifies a application-default-credentials (adc) file
-    # Run `gcloud auth application-default login` to init the adc file
-    # see https://cloud.google.com/docs/authentication/external/set-up-adc
-    adc_file: <gcloud-config-dir>/application_default_credentials.json>  # Optional field
-    models:
-      - name: gemini-2.5-pro
-        max_input_tokens: 1048576
-        supports_vision: true
-        supports_function_calling: true
-        extensions:                                   # Only for this model: Vertex AI also serves Claude and Mistral
-          safetySettings:
-            - category: HARM_CATEGORY_HARASSMENT
-              threshold: BLOCK_ONLY_HIGH
-            - category: HARM_CATEGORY_HATE_SPEECH
-              threshold: BLOCK_ONLY_HIGH
-            - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
-              threshold: BLOCK_ONLY_HIGH
-            - category: HARM_CATEGORY_DANGEROUS_CONTENT
-              threshold: BLOCK_ONLY_HIGH
-
-  # See https://docs.aws.amazon.com/bedrock/latest/userguide/
-  - type: bedrock
-    access_key_id: xxx
-    secret_access_key: xxx
-    region: xxx
-    session_token: xxx  # Optional, only needed for temporary credentials
 
   # See https://developers.cloudflare.com/workers-ai/
   - type: openai-compatible

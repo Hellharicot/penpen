@@ -4,7 +4,7 @@
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
-use super::providers::{cache_token, kinds};
+use super::providers::kinds;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
@@ -61,47 +61,6 @@ impl Reply {
             body: body.into_bytes(),
         }
     }
-
-    fn aws_events(events: &[(&str, Value)]) -> Self {
-        Self {
-            status: 200,
-            content_type: "application/vnd.amazon.eventstream",
-            body: events.iter().flat_map(|(t, v)| aws_frame(t, v)).collect(),
-        }
-    }
-}
-
-fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(!0u32, |crc, byte| {
-        (0..8).fold(crc ^ *byte as u32, |crc, _| {
-            (crc >> 1) ^ (0xEDB8_8320 * (crc & 1))
-        })
-    })
-}
-
-/// One frame of the AWS event stream encoding.
-fn aws_frame(event_type: &str, payload: &Value) -> Vec<u8> {
-    let mut headers = vec![];
-    for (name, value) in [
-        (":event-type", event_type),
-        (":content-type", "application/json"),
-        (":message-type", "event"),
-    ] {
-        headers.push(name.len() as u8);
-        headers.extend(name.as_bytes());
-        headers.push(7);
-        headers.extend((value.len() as u16).to_be_bytes());
-        headers.extend(value.as_bytes());
-    }
-    let payload = payload.to_string().into_bytes();
-    let mut frame = vec![];
-    frame.extend((16 + headers.len() as u32 + payload.len() as u32).to_be_bytes());
-    frame.extend((headers.len() as u32).to_be_bytes());
-    frame.extend(crc32(&frame).to_be_bytes());
-    frame.extend(headers);
-    frame.extend(payload);
-    frame.extend(crc32(&frame).to_be_bytes());
-    frame
 }
 
 /// Serves one request and returns it, with volatile headers removed.
@@ -126,11 +85,7 @@ fn serve_once(reply: Reply) -> JoinHandle<Value> {
             match name.as_str() {
                 "content-length" => length = value.parse().unwrap(),
                 "host" if value.starts_with("127.0.0.1") => {}
-                "accept" | "x-amz-date" => {}
-                "authorization" if value.starts_with("AWS4") => {
-                    let signed = value.split(", ").nth(1).unwrap();
-                    headers.insert(name, format!("AWS4 {signed}").into());
-                }
+                "accept" => {}
                 _ => {
                     headers.insert(name, value.into());
                 }
@@ -158,7 +113,6 @@ fn make_client(entry: &Value, model: ModelData) -> Box<dyn Client> {
     let name = entry["name"].as_str().unwrap();
     let settings = Shared::<ProviderSettings>::default();
     settings.write().clients = vec![serde_json::from_value(entry.clone()).unwrap()];
-    cache_token(name, "google-token".into(), i64::MAX);
     let model = Model::from_config(name, &[model]).remove(0);
     init_client(&settings, model).unwrap()
 }
@@ -660,176 +614,12 @@ async fn gemini() {
     check("gemini", cases);
 }
 
-#[tokio::test]
-async fn cohere() {
-    let entry = json!({"type": "cohere", "name": "snap-cohere", "api_key": "key"});
-    let client = make_client(&entry, chat_model());
-    let client = client.as_ref();
-    let reply = Reply::json(json!({
-        "id": "r1",
-        "message": {
-            "tool_plan": "Let me look.",
-            "tool_calls": [
-                {"id": "c1", "function": {"name": "weather", "arguments": "{\"city\":\"Nice\"}"}},
-            ],
-        },
-        "usage": {"billed_units": {"input_tokens": 100, "output_tokens": 20}},
-    }));
-    let delta = |typ: &str, v: Value| json!({"type": typ, "delta": {"message": v}});
-    let events = Reply::sse(
-        &[
-            delta("tool-plan-delta", json!({"tool_plan": "Let me look."})),
-            delta(
-                "tool-call-start",
-                json!({"tool_calls": {"id": "c1", "function": {"name": "weather", "arguments": ""}}}),
-            ),
-            delta(
-                "tool-call-delta",
-                json!({"tool_calls": {"function": {"arguments": "{\"city\":"}}}),
-            ),
-            delta(
-                "tool-call-delta",
-                json!({"tool_calls": {"function": {"arguments": "\"Nice\"}"}}}),
-            ),
-            json!({"type": "tool-call-end"}),
-            delta("content-delta", json!({"content": {"text": "Sunny."}})),
-            json!({"type": "message-end", "delta": {
-                "usage": {"billed_units": {"input_tokens": 100, "output_tokens": 20}},
-            }}),
-        ],
-        false,
-    );
-    let vectors = Reply::json(json!({"embeddings": {"float": [[0.5], [1.0]]}}));
-    let scores = Reply::json(json!({"results": [{"index": 1, "relevance_score": 0.5}]}));
-    let cases = vec![
-        ("chat", chat_case(client, rich_chat(false), reply).await),
-        ("chat_stream", stream_case(client, events).await),
-        (
-            "chat_error",
-            chat_case(client, simple_chat(), api_error()).await,
-        ),
-        ("embeddings", embeddings_case(client, vectors).await),
-        ("rerank", rerank_case(client, scores).await),
-    ];
-    let mut cases = cases;
-    let params = json!({"k": 40, "seed": 7});
-    cases.push(("chat_params", params_case(&entry, params).await));
-    check("cohere", cases);
-}
-
-#[tokio::test]
-async fn vertexai() {
-    let entry = |location: &str| json!({"type": "vertexai", "name": "snap-vertex", "project_id": "proj", "location": location});
-    let model = |name: &str| {
-        let mut model = chat_model();
-        model.name = name.into();
-        model
-    };
-    let mut cases = vec![];
-    let client = make_client(&entry("global"), model("gemini-test"));
-    let client = client.as_ref();
-    cases.push((
-        "gemini_chat",
-        chat_case(client, rich_chat(false), gemini_reply()).await,
-    ));
-    cases.push((
-        "gemini_chat_stream",
-        stream_case(client, gemini_events()).await,
-    ));
-    let client = make_client(&entry("us-east5"), model("claude-test@2025"));
-    let client = client.as_ref();
-    cases.push((
-        "claude_chat",
-        chat_case(client, rich_chat(false), claude_reply()).await,
-    ));
-    cases.push((
-        "claude_chat_stream",
-        stream_case(client, claude_events()).await,
-    ));
-    let client = make_client(&entry("us-east5"), model("mistral-test@2025"));
-    let client = client.as_ref();
-    cases.push((
-        "mistral_chat",
-        chat_case(client, rich_chat(false), openai_reply()).await,
-    ));
-    cases.push((
-        "mistral_chat_stream",
-        stream_case(client, openai_events()).await,
-    ));
-    let vectors = Reply::json(json!({"predictions": [{"embeddings": {"values": [0.5]}}]}));
-    let client = make_client(&entry("us-east5"), model("text-embedding"));
-    cases.push((
-        "embeddings",
-        embeddings_case(client.as_ref(), vectors).await,
-    ));
-    check("vertexai", cases);
-}
-
-#[tokio::test]
-async fn bedrock() {
-    let entry = json!({"type": "bedrock", "name": "snap-bedrock", "access_key_id": "id", "secret_access_key": "secret", "region": "us-east-1", "session_token": "session"});
-    let client = make_client(&entry, chat_model());
-    let client = client.as_ref();
-    let reply = Reply::json(json!({
-        "output": {"message": {"content": [
-            {"reasoningContent": {"reasoningText": {"text": "thinking"}}},
-            {"text": "Sunny."},
-            {"toolUse": {"toolUseId": "c1", "name": "weather", "input": {"city": "Nice"}}},
-        ]}},
-        "usage": {"inputTokens": 100, "outputTokens": 20},
-    }));
-    let events = Reply::aws_events(&[
-        (
-            "contentBlockDelta",
-            json!({"delta": {"reasoningContent": {"text": "thinking"}}}),
-        ),
-        ("contentBlockStop", json!({})),
-        ("contentBlockDelta", json!({"delta": {"text": "Sunny."}})),
-        ("contentBlockStop", json!({})),
-        (
-            "contentBlockStart",
-            json!({"start": {"toolUse": {"toolUseId": "c1", "name": "weather"}}}),
-        ),
-        (
-            "contentBlockDelta",
-            json!({"delta": {"toolUse": {"input": "{\"city\":\"Nice\"}"}}}),
-        ),
-        ("contentBlockStop", json!({})),
-        (
-            "contentBlockStart",
-            json!({"start": {"toolUse": {"toolUseId": "c2", "name": "now"}}}),
-        ),
-        ("contentBlockStop", json!({})),
-        ("messageStop", json!({"stopReason": "tool_use"})),
-        (
-            "metadata",
-            json!({"usage": {"inputTokens": 100, "outputTokens": 20}}),
-        ),
-    ]);
-    let vectors = Reply::json(json!({"embeddings": [[0.5], [1.0]]}));
-    let cases = vec![
-        ("chat", chat_case(client, rich_chat(false), reply).await),
-        ("chat_stream", stream_case(client, events).await),
-        (
-            "chat_error",
-            chat_case(client, simple_chat(), api_error()).await,
-        ),
-        ("embeddings", embeddings_case(client, vectors).await),
-    ];
-    let mut cases = cases;
-    let params = json!({"stopSequences": ["END"]});
-    cases.push(("chat_params", params_case(&entry, params).await));
-    check("bedrock", cases);
-}
-
 /// Bundled models that change the request body, e.g. to turn thinking on.
 #[tokio::test]
 async fn bundled_models_with_special_bodies() {
     let mut cases = vec![];
     for (kind, model) in [
         ("claude", "claude-opus-4-6:thinking"),
-        ("vertexai", "claude-opus-4-6:thinking"),
-        ("bedrock", "us.anthropic.claude-opus-4-6-v1:thinking"),
         ("qianwen", "qwen3.5-plus"),
         ("qianwen", "qwen3-max:thinking"),
         ("zhipuai", "glm-5:instruct"),
@@ -839,12 +629,11 @@ async fn bundled_models_with_special_bodies() {
         let models = &provider.unwrap().models;
         let data = models.iter().find(|v| v.name == model).unwrap().clone();
         let entry_type = match kind {
-            "claude" | "vertexai" | "bedrock" => kind,
+            "claude" => kind,
             _ => "openai-compatible",
         };
         let entry = json!({
             "type": entry_type, "name": format!("snap-{kind}"), "api_key": "key", "api_base": "https://host.test",
-            "project_id": "proj", "location": "global", "access_key_id": "id", "secret_access_key": "secret", "region": "r",
         });
         let client = make_client(&entry, data);
         let case = chat_case(client.as_ref(), simple_chat(), api_error()).await;

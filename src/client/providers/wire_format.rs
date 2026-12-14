@@ -109,18 +109,9 @@ struct WireStream<F: WireFormat> {
 }
 
 impl<F: WireFormat> StreamParser for WireStream<F> {
-    /// The AWS framing sends the event type beside the data: it becomes the data's
-    /// `type` field, so every format reads it the same way.
-    fn on_event(&mut self, event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()> {
-        let event = match data {
-            Value::Object(fields) if !event_type.is_empty() => {
-                let mut fields = fields.clone();
-                fields.insert("type".into(), event_type.into());
-                F::Event::deserialize(Value::Object(fields))
-            }
-            _ => F::Event::deserialize(data),
-        };
-        let event = event.with_context(|| format!("Invalid stream event: {event_type} {data}"))?;
+    fn on_event(&mut self, data: &Value, out: &mut StreamWriter) -> Result<()> {
+        let event =
+            F::Event::deserialize(data).with_context(|| format!("Invalid stream event: {data}"))?;
         self.format.on_event(&mut self.state, event, out)
     }
 
@@ -161,12 +152,10 @@ pub enum Framing {
     Sse,
     /// One JSON array, sent piece by piece.
     JsonArray,
-    /// The binary AWS event stream. The only framing where events have a type.
-    Aws,
 }
 
 pub trait StreamParser: Send {
-    fn on_event(&mut self, event_type: &str, data: &Value, out: &mut StreamWriter) -> Result<()>;
+    fn on_event(&mut self, data: &Value, out: &mut StreamWriter) -> Result<()>;
 
     fn on_end(&mut self, _out: &mut StreamWriter) -> Result<()> {
         Ok(())

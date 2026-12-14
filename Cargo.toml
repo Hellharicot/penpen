@@ -46,8 +46,6 @@ hyper = { version = "1.0", features = ["full"] }
 hyper-util = { version = "0.1", features = ["server-auto", "client-legacy"] }
 time = { version = "0.3.36", features = ["macros"] }
 indexmap = { version = "2.2.6", features = ["serde"] }
-hmac = "0.12.1"
-aws-smithy-eventstream = "0.60.4"
 unicode-segmentation = "1.11.0"
 hnsw_rs = "0.3.0"
 scraper = { version = "0.23.1", default-features = false, features = ["deterministic"] }

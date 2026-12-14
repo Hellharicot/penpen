@@ -1,5 +1,5 @@
 //! Helpers to build request bodies and read replies, shared by the formats.
-use crate::client::{EmbeddingsData, Message, Model};
+use crate::client::{Message, Model};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
@@ -14,14 +14,6 @@ where
     T: Default + Deserialize<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
-}
-
-/// Cohere's `input_type`, also used by its models on Bedrock.
-pub fn input_type(data: &EmbeddingsData) -> &'static str {
-    match data.query {
-        true => "search_query",
-        false => "search_document",
-    }
 }
 
 pub fn parse_embeddings<T: DeserializeOwned>(reply: Value) -> Result<T> {
@@ -46,7 +38,7 @@ pub fn split_data_url(url: &str) -> Option<(&str, &str)> {
     url.strip_prefix("data:")?.split_once(";base64,")
 }
 
-/// Extended thinking of the Claude models, wherever they are hosted.
+/// Extended thinking of the Claude models.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Thinking {

@@ -792,7 +792,7 @@ mod tests {
                 "candidatesTokenCount": 3
             }
         });
-        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_event(&event, &mut writer).unwrap();
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();
         rx.close();
@@ -881,7 +881,7 @@ mod tests {
                 "candidatesTokenCount": 3
             }
         });
-        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_event(&event, &mut writer).unwrap();
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();
         rx.close();
