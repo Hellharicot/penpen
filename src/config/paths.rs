@@ -176,7 +176,7 @@ pub fn available_models_file() -> PathBuf {
     cache_dir().join("models.yaml")
 }
 
-/// What commands write, until the user accepts it.
+/// Copies of settings of the home folder, without their secrets, for the sandbox.
 pub fn sandbox_dir() -> PathBuf {
     cache_dir().join("sandbox")
 }

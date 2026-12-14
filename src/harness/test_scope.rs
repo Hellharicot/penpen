@@ -1,12 +1,11 @@
 //! Keeps `%tester%` to the tests. What it finds wrong goes to the reviewer: fixed on the
 //! spot, it would skip the outline, the developer and the review.
 use crate::harness::outline::is_always_in_scope;
-use crate::utils::{run_command_with_output, temp_file};
+use crate::harness::snapshot::Snapshot;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const TEST_FOLDERS: [&str; 11] = [
     "__fixtures__",
@@ -25,93 +24,38 @@ const TEST_FOLDERS: [&str; 11] = [
 /// The files of the project before a command, to undo what it must not change.
 pub struct TestsGuard {
     repo: PathBuf,
-    before: String,
+    before: Snapshot,
 }
 
 impl TestsGuard {
     pub fn new(repo: PathBuf) -> Result<Self> {
-        let before = snapshot(&repo)?;
+        let before = Snapshot::take(&repo)?;
         Ok(Self { repo, before })
     }
 
     /// Puts back all but the tests. Returns the files it put back.
     pub fn restore(&self) -> Result<Vec<String>> {
-        let after = snapshot(&self.repo)?;
-        let args = ["diff-tree", "-r", "-z", "--name-only", "--no-renames"];
-        let changed = self.git(&[&args[..], &[&self.before, &after]].concat())?;
+        let after = Snapshot::take(&self.repo)?;
         let mut undone = vec![];
-        for file in changed.split('\0').filter(|v| !v.is_empty()) {
-            if self.only_changes_tests(file, &after)? {
-                continue;
+        for file in self.before.changed(&after)? {
+            if !self.only_changes_tests(&file, &after)? {
+                undone.push(file);
             }
-            if self.exists(&self.before, file)? {
-                let source = format!("--source={}", self.before);
-                let args = [
-                    "--literal-pathspecs",
-                    "restore",
-                    "--worktree",
-                    &source,
-                    "--",
-                ];
-                self.git(&[&args[..], &[file]].concat())?;
-            } else {
-                std::fs::remove_file(self.repo.join(file))?;
-            }
-            undone.push(file.to_string());
         }
+        self.before.restore(&after, &undone)?;
         Ok(undone)
     }
 
-    fn only_changes_tests(&self, file: &str, after: &str) -> Result<bool> {
+    fn only_changes_tests(&self, file: &str, after: &Snapshot) -> Result<bool> {
         if is_test_file(file) || is_always_in_scope(file) {
             return Ok(true);
         }
         if !file.ends_with(".rs") {
             return Ok(false);
         }
-        let read = |tree: &str| match self.exists(tree, file)? {
-            true => self.git(&["cat-file", "blob", &format!("{tree}:{file}")]),
-            false => Ok(String::new()),
-        };
-        let (before, after) = (read(&self.before)?, read(after)?);
+        let (before, after) = (self.before.read(file)?, after.read(file)?);
         Ok(without_test_modules(&before) == without_test_modules(&after))
     }
-
-    fn exists(&self, tree: &str, file: &str) -> Result<bool> {
-        let args = ["--literal-pathspecs", "ls-tree", "--name-only", tree, "--"];
-        Ok(!self.git(&[&args[..], &[file]].concat())?.is_empty())
-    }
-
-    fn git(&self, args: &[&str]) -> Result<String> {
-        git_in(&self.repo, args, None)
-    }
-}
-
-/// The tree of all the files that Git does not ignore, committed or not. It goes through an
-/// index of its own: that of the user stays as it is.
-fn snapshot(repo: &Path) -> Result<String> {
-    let index = temp_file("-index-", "");
-    let current = git_in(repo, &["rev-parse", "--git-path", "index"], None)?;
-    // Only to be faster, as it knows which files are unchanged.
-    let _ = std::fs::copy(repo.join(current.trim()), &index);
-    let tree = git_in(repo, &["add", "-A"], Some(&index))
-        .and_then(|_| git_in(repo, &["write-tree"], Some(&index)));
-    let _ = std::fs::remove_file(&index);
-    Ok(tree?.trim().to_string())
-}
-
-fn git_in(repo: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
-    let repo = repo.to_string_lossy();
-    let envs = index.map(|v| {
-        let index = v.to_string_lossy().into_owned();
-        HashMap::from([("GIT_INDEX_FILE".to_string(), index)])
-    });
-    let args = [&["-C", &*repo], args].concat();
-    let (ok, stdout, stderr) = run_command_with_output("git", &args, envs)?;
-    if !ok {
-        bail!("`git {}` failed: {}", args[2..].join(" "), stderr.trim());
-    }
-    Ok(stdout)
 }
 
 /// By the names that test runners look for.
@@ -176,7 +120,8 @@ fn test_module_len(lines: &[&str]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TestsGuard, git_in, is_test_file, without_test_modules};
+    use super::{TestsGuard, is_test_file, without_test_modules};
+    use crate::harness::snapshot::git_in;
 
     use std::fs;
     use std::path::PathBuf;

@@ -181,7 +181,7 @@ Roles and agents can use the tools of CODE mode. Name them, or their toolkit, in
 | Toolkit | Tools | Use |
 | --- | --- | --- |
 | `read` | `run_read` | Reads the files of the current folder and its git history, without asking. |
-| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands` and other checks, and shows you what a command changes before writing it. See [Commands Agents Can Run](#commands-agents-can-run). |
+| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands` and other checks, and shows you what a command changed, to keep it or not. See [Commands Agents Can Run](#commands-agents-can-run). |
 | `code` | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
 | `web` | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
 
@@ -238,23 +238,16 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 ### The Sandbox
 
-On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.11 or later, all but what only reads runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
+On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.5 or later, all but what only reads runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. In the project, `.git` and `.env` files are read-only. The rest can be written, depending on the tool:
 
-- With `run_write`, you see the diff, and nothing is written before you accept it. Files that Git ignores, such as `.env` or what is in `target`, are listed apart, and only written if you pick it.
-- With `run_oracle`, for checks, it is thrown away. You are not asked anything, even for those that are not listed.
+- With `run_write`, you see the diff once the command is done. If you deny it, PenPen puts the files back with Git, and tells you how to see what was undone. Work you did while the command ran is in that diff too.
+- With `run_oracle`, your `test_commands` run without asking, and what they write stays, such as `Cargo.lock` or snapshots. Other checks, such as `cargo clippy`, can only write to folders that Git ignores, such as `target`.
 
-An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked for every command that is not listed when there is no `bwrap`, or an older one, and when you start PenPen in your home folder.
+Git does not see the files that it ignores: their changes are not in the diff, and are not undone. Outside of a Git repository, nothing can be undone, so you are asked before commands that are not listed.
 
-#### Your `test_commands`
+An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked before every command that is not listed when there is no `bwrap`, and when you start PenPen in your home folder.
 
-They run in the sandbox too, without asking, as they run code that agents wrote. What they write is thrown away, except:
-
-- Lock files, such as `Cargo.lock`, which are written to the project.
-- What they generate in folders that Git ignores, such as `target`. It is kept for the next tests, apart from your own, in `~/.cache/penpen/sandbox`. You can delete it. PenPen does when a project was not tested for 30 days, and when a test changes your sources, as with `cargo clippy --fix`.
-
-To keep the rest, such as snapshots, an agent runs the same command with `run_write`, and you see the diff.
-
-Tests that need the network, Docker, a variable of your shell or files of your home folder fail there. List them in `outside_sandbox` too, to run them as they are:
+Tests that need the network, Docker, a variable of your shell or files of your home folder fail in the sandbox. List them in `outside_sandbox` too, to run them as they are:
 
 ```yaml
 code:
@@ -265,11 +258,11 @@ code:
     - npm run e2e
 ```
 
-These, your language servers, and all your `test_commands` where there is no sandbox, run the code of agents on your machine. List only what you would run yourself. They do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
+These, your language servers, your Git hooks, and all your `test_commands` where there is no sandbox, can run the code of agents on your machine. List only what you would run yourself. Commands and language servers do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
 
 ### Agents That Do Not Ask
 
-With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. Files that Git ignores are never written this way. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox, nor to changes of an approved backlog, to the next phase or to questions.
+With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox or of a Git repository, nor to changes of an approved backlog, to the next phase or to questions.
 
 ## The Scope of Each Task
 

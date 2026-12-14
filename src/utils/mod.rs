@@ -23,7 +23,7 @@ pub use self::command::{
 pub use self::complete_path::{common_start, complete_path};
 pub use self::crypto::{base64_encode, sha256};
 
-pub use self::git::{current_branch, git, git_command};
+pub use self::git::{SAFE_GIT, current_branch, git, git_command};
 pub use self::loader::{
     DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,
     load_protocol_path, load_recursive_url, load_url,

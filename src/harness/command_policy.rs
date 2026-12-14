@@ -193,16 +193,17 @@ pub struct Step {
     pub stderr: Stream,
     /// From the user's `test_commands`: its exit code is the result of the line.
     pub is_oracle: bool,
-    /// The user wants it to run as it is: it needs the network, for example.
+    /// The user wants it to run as it is, as with all the `read_commands`.
     pub is_outside: bool,
     /// What runs it, such as a sandbox, before its own arguments.
     pub wrapper: Vec<String>,
 }
 
 impl Step {
-    /// The other programs are known to do no harm.
+    /// The other programs are known to do no harm. Git runs what the settings of a repository
+    /// say, and an agent can make one.
     pub fn needs_sandbox(&self) -> bool {
-        self.is_oracle && !self.is_outside
+        !self.is_outside && (self.is_oracle || self.argv[0] == "git")
     }
 }
 
@@ -280,7 +281,8 @@ impl CommandPolicy {
                     argv.extend(word.expand(&cwd)?);
                 }
                 let is_oracle = self.check_program(&argv, &cwd)?;
-                let is_outside = self.outside.iter().any(|v| argv.starts_with(v));
+                let mut as_they_are = self.outside.iter().chain(&self.read);
+                let is_outside = as_they_are.any(|v| argv.starts_with(v));
                 if argv[0].contains('/') {
                     argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
                 }
