@@ -82,7 +82,6 @@ impl WireFormat for GeminiFormat {
         Ok(ChatCompletionsOutput {
             text,
             tool_calls,
-            id: None,
             input_tokens: usage.prompt_token_count,
             output_tokens: usage.candidates_token_count,
             cached_tokens: usage.cached_content_token_count,

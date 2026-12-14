@@ -741,19 +741,3 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
         "unexpected error: {err}"
     );
 }
-
-/// A server request mutates its copy; the process-wide settings must not change.
-#[test]
-fn fork_isolates_settings_and_conversation() {
-    let original = AppContext::default();
-    let fork = original.fork();
-
-    fork.settings.run.write().dry_run = true;
-    fork.conversation.write().chat_model = "changed".to_string();
-    fork.conversation.read().settings.display.write().highlight = false;
-
-    assert!(!original.settings.run.read().dry_run);
-    assert!(original.conversation.read().chat_model.is_empty());
-    assert!(original.settings.display.read().highlight);
-    assert!(!fork.settings.display.read().highlight);
-}

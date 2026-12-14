@@ -84,7 +84,6 @@ impl WireFormat for ClaudeFormat {
         Ok(ChatCompletionsOutput {
             text: with_thinking(thinking.as_deref(), &texts.join("\n\n")),
             tool_calls,
-            id: response.id,
             input_tokens: response.usage.input_tokens,
             output_tokens: response.usage.output_tokens,
             cached_tokens: None,
@@ -291,7 +290,6 @@ fn build_part(part: MessageContentPart) -> RequestBlock {
 
 #[derive(Deserialize)]
 pub struct Response {
-    id: Option<String>,
     #[serde(default)]
     content: Vec<ReplyBlock>,
     #[serde(default)]

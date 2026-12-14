@@ -7,7 +7,7 @@ use crate::utils::html_to_md::html_to_md;
 use anyhow::{Context, Result, anyhow, bail};
 use fancy_regex::Regex;
 use futures_util::{StreamExt, stream};
-use http::header::CONTENT_TYPE;
+use reqwest::header::CONTENT_TYPE;
 use reqwest::Url;
 use scraper::{Html, Selector};
 use serde::Deserialize;

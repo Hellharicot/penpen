@@ -76,7 +76,6 @@ theme: light
 tool_color: Cyan
 left_prompt: left
 right_prompt: right
-serve_addr: 0.0.0.0:1
 user_agent: agent/1
 sync_models_url: https://example.test/models.yaml
 read_commands: [jq]
@@ -184,7 +183,6 @@ clients:
             Some("https://example.test/models.yaml")
         );
     }
-    assert_eq!(settings.serve.read().serve_addr(), "0.0.0.0:1");
 }
 
 fn provider_entry(yaml: &str) -> ProviderEntry {

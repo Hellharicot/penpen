@@ -180,8 +180,6 @@ activity_log: true
 activity_log_max_lines: 50000
 
 # ---- misc ----
-# Server listening address
-serve_addr: 127.0.0.1:8000
 # Set User-Agent HTTP header, use `auto` for penpen/<current-version>
 user_agent: null
 # URL to sync model changes from, e.g., https://cdn.jsdelivr.net/gh/hellharicot/penpen@main/models.yaml

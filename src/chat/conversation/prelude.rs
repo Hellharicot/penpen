@@ -11,7 +11,6 @@ impl Conversation {
         let prelude = match self.working_mode {
             WorkingMode::Repl | WorkingMode::Dev => self.settings.repl.read().repl_prelude.clone(),
             WorkingMode::Cmd => self.settings.repl.read().cmd_prelude.clone(),
-            WorkingMode::Serve => return Ok(()),
         };
         let prelude = match prelude {
             Some(v) => {

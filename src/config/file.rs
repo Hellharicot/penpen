@@ -9,7 +9,7 @@ use crate::config::settings::{
     DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
     DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
     DisplaySettings, HarnessSettings, LanguageServerConfig, ModelDefaults, ProviderSettings,
-    RagSettings, ReplSettings, RunFlags, ServeSettings, SessionSettings, Settings, ToolSettings,
+    RagSettings, ReplSettings, RunFlags, SessionSettings, Settings, ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
@@ -71,7 +71,6 @@ pub(crate) struct ConfigFile {
     tool_color: Option<String>,
     left_prompt: Option<String>,
     right_prompt: Option<String>,
-    serve_addr: Option<String>,
     user_agent: Option<String>,
     sync_models_url: Option<String>,
     clients: Vec<ProviderEntry>,
@@ -127,7 +126,6 @@ impl Default for ConfigFile {
             tool_color: None,
             left_prompt: None,
             right_prompt: None,
-            serve_addr: None,
             user_agent: None,
             sync_models_url: None,
             clients: vec![],
@@ -334,9 +332,6 @@ impl ConfigFile {
             self.right_prompt = v;
         }
 
-        if let Some(v) = read_env_value::<String>(&get_env_name("serve_addr")) {
-            self.serve_addr = v;
-        }
         if let Some(v) = read_env_value::<String>(&get_env_name("user_agent")) {
             self.user_agent = v;
         }
@@ -450,9 +445,6 @@ impl ConfigFile {
                 dry_run: self.dry_run,
                 stream: self.stream,
                 system_prompt_date: self.system_prompt_date,
-            }),
-            serve: shared(ServeSettings {
-                serve_addr: self.serve_addr,
             }),
         };
         let defaults = ModelDefaults {

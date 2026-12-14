@@ -102,29 +102,6 @@ AI Agent = Instructions (Prompt) + Tools (Function Callings) + Documents (RAG).
 
 ![penpen-agent](https://github.com/user-attachments/assets/0b7e687d-e642-4e8a-b1c1-d2d9b2da2b6b)
 
-### Local Server Capabilities
-
-PenPen includes a lightweight built-in HTTP server for easy deployment.
-
-```
-$ penpen --serve
-Chat Completions API: http://127.0.0.1:8000/v1/chat/completions
-Embeddings API:       http://127.0.0.1:8000/v1/embeddings
-Rerank API:           http://127.0.0.1:8000/v1/rerank
-```
-
-#### Proxy LLM APIs
-
-Test with curl:
-
-```sh
-curl -X POST -H "Content-Type: application/json" -d '{
-  "model":"claude:claude-3-5-sonnet-20240620",
-  "messages":[{"role":"user","content":"hello"}], 
-  "stream":true
-}' http://127.0.0.1:8000/v1/chat/completions
-```
-
 ## Custom Themes
 
 PenPen supports custom dark and light themes, which highlight response text and code blocks.

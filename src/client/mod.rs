@@ -18,7 +18,7 @@ mod transport;
 pub use self::client_io::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, RerankData,
 };
-pub use self::known_models::{known_chat_models, list_all_models, list_models, sync_models};
+pub use self::known_models::{known_chat_models, list_models, sync_models};
 pub use self::message::{
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
 };

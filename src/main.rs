@@ -10,7 +10,6 @@ mod harness;
 mod rag;
 mod render;
 mod repl;
-mod serve;
 mod utils;
 
 use crate::chat::AppContext;
@@ -37,7 +36,7 @@ use crate::utils::{
 use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
 use clap::Parser;
-use simplelog::{ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger, format_description};
+use simplelog::{ConfigBuilder, LevelFilter, WriteLogger, format_description};
 use std::env;
 use std::sync::Arc;
 
@@ -53,14 +52,12 @@ async fn main() -> Result<()> {
         || cli.list_agents
         || cli.list_rags
         || cli.list_sessions;
-    if cli.code && (cli.serve.is_some() || text.is_some() || !cli.file.is_empty() || info_flag) {
+    if cli.code && (text.is_some() || !cli.file.is_empty() || info_flag) {
         bail!(
-            "--code is only available when starting the REPL (no one-shot text, files, --serve or info flags)"
+            "--code is only available when starting the REPL (no one-shot text, files or info flags)"
         );
     }
-    let working_mode = if cli.serve.is_some() {
-        WorkingMode::Serve
-    } else if text.is_none() && cli.file.is_empty() {
+    let working_mode = if text.is_none() && cli.file.is_empty() {
         if cli.code {
             WorkingMode::Dev
         } else {
@@ -69,7 +66,7 @@ async fn main() -> Result<()> {
     } else {
         WorkingMode::Cmd
     };
-    setup_logger(working_mode.is_serve())?;
+    setup_logger()?;
     first_run::ensure_config_file().await?;
     let config = AppContext::new(Conversation::init(working_mode, info_flag)?)
         .with_native_tools(Arc::new(HarnessTools));
@@ -173,9 +170,6 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
         println!("{info}");
         return Ok(());
     }
-    if let Some(addr) = cli.serve {
-        return serve::run(config, addr).await;
-    }
     let mode = config.conversation.read().working_mode;
     let is_repl = mode.is_repl() || mode.is_dev();
     if cli.rebuild_rag {
@@ -263,19 +257,12 @@ async fn create_input(
     Ok(input)
 }
 
-fn setup_logger(is_serve: bool) -> Result<()> {
-    let (log_level, log_path) = log_config(is_serve)?;
-    if log_level == LevelFilter::Off {
+fn setup_logger() -> Result<()> {
+    let Some((log_level, log_path)) = log_config() else {
         return Ok(());
-    }
-    let crate_name = env!("CARGO_CRATE_NAME");
-    let log_filter = match std::env::var(get_env_name("log_filter")) {
-        Ok(v) => v,
-        Err(_) => match is_serve {
-            true => format!("{crate_name}::serve"),
-            false => crate_name.into(),
-        },
     };
+    let crate_name = env!("CARGO_CRATE_NAME");
+    let log_filter = env::var(get_env_name("log_filter")).unwrap_or_else(|_| crate_name.into());
     let config = ConfigBuilder::new()
         .add_filter_allow(log_filter)
         .set_time_format_custom(format_description!(
@@ -283,15 +270,8 @@ fn setup_logger(is_serve: bool) -> Result<()> {
         ))
         .set_thread_level(LevelFilter::Off)
         .build();
-    match log_path {
-        None => {
-            SimpleLogger::init(log_level, config)?;
-        }
-        Some(log_path) => {
-            ensure_parent_exists(&log_path)?;
-            let log_file = std::fs::File::create(log_path)?;
-            WriteLogger::init(log_level, config, log_file)?;
-        }
-    }
+    ensure_parent_exists(&log_path)?;
+    let log_file = std::fs::File::create(log_path)?;
+    WriteLogger::init(log_level, config, log_file)?;
     Ok(())
 }
