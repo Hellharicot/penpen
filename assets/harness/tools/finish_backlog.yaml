@@ -2,7 +2,8 @@ name: finish_backlog
 description: >-
   Locks the backlog: sets `backlog: APPROVED` in state.yaml (requires specs
   LOCKED, gate APPROVED, architecture APPROVED, and a non-empty backlog covering
-  all the OBJ-x of specs.yaml), which allows `:next` to move to Phase 4 (Exec).
+  all the OBJ-x of specs.yaml). The user is asked to move to Phase 4 (Exec) once you end
+  your turn.
 parameters:
   type: object
   properties:

@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
 
-pub const CONTROL_TOOLS: [&str; 9] = [
+pub const CONTROL_TOOLS: [&str; 10] = [
+    "finish_specs",
     "finish_audit",
     "finish_execution",
     "finish_review",
@@ -83,6 +84,14 @@ pub fn eval_control_tool_in(
             Ok(
                 json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
             )
+        }
+        "finish_specs" => {
+            finish_specs(dir)?;
+            log_phase_transition(tool, "specs finished");
+            Ok(json!({
+                "tool": tool,
+                "next": "End your turn with a short summary: the user is then asked to go on.",
+            }))
         }
         "finish_execution" => {
             let transitions = finish_execution(dir)?;
@@ -252,6 +261,16 @@ fn validate_verdict(verdict: &str, allowed: &[&str], tool: &str) -> Result<()> {
     }
 }
 
+/// Locks nothing: the user does.
+pub fn finish_specs(dir: &Path) -> Result<()> {
+    if specs_yaml_objectives(dir)?.is_empty() {
+        bail!("`finish_specs` rejected: `specs.yaml` has no objective yet");
+    }
+    crate::harness::routing::set_specs_finished(true);
+    crate::harness::routing::set_next_prompted(false);
+    Ok(())
+}
+
 pub fn finish_audit(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     validate_verdict(verdict, &AUDIT_VERDICTS, "finish_audit")?;
     update_state_typed(dir, "audit.md", &[("verdict", verdict)])?;
@@ -374,6 +393,7 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         }
     }
     update_state_typed(dir, "backlog.yaml", &[("status", "APPROVED")])?;
+    crate::harness::routing::set_next_prompted(false);
     Ok(Vec::new())
 }
 

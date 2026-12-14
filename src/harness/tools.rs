@@ -1132,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn all_50_harness_tools_are_dispatched_internally() {
+    fn all_51_harness_tools_are_dispatched_internally() {
         // Otherwise it would fall through to the external executor.
         for name in crate::harness::assets::HARNESS_TOOLS {
             let internal = crate::harness::control::is_control_tool(name)
