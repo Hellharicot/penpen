@@ -1,7 +1,7 @@
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::{Model, list_models};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 /// A model to switch to.
 #[derive(Debug, Clone)]
@@ -164,21 +164,8 @@ impl Conversation {
         };
     }
 
-    /// `value` is `null`, JSON, or an effort such as `high`, which not all providers take.
-    pub fn set_reasoning(&mut self, value: &str) -> Result<()> {
-        let model = self.current_model().clone();
-        let takes_effort = {
-            let providers = self.settings.providers.read();
-            let mut clients = providers.clients.iter();
-            let client = clients.find(|v| v.name() == model.client_name());
-            client.is_some_and(|v| ["mistral", "gemini", "claude"].contains(&v.kind.as_str()))
-        };
-        if !takes_effort {
-            bail!(
-                "reasoning can only be set on Mistral, Gemini and Claude models (current: '{}')",
-                model.id()
-            );
-        }
+    /// `value` is `null`, JSON, or an effort such as `high`.
+    pub fn set_reasoning(&mut self, value: &str) {
         let parsed = if value == "null" {
             None
         } else {
@@ -206,7 +193,6 @@ impl Conversation {
                 }
             }
         }
-        Ok(())
     }
 
     pub fn set_model(&mut self, model_id: &str) -> Result<()> {

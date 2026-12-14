@@ -1,4 +1,4 @@
-//! The messages and tool calls of OpenAI's chat API, and how streamed calls are put back
+//! The messages and tool calls of the chat API, and how streamed calls are put back
 //! together.
 use crate::client::providers::helpers::nullable;
 use crate::client::providers::stream_writer::{StreamWriter, parse_arguments};
@@ -22,6 +22,8 @@ pub enum RequestMessage {
     },
     ToolCalls {
         role: MessageRole,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        content: Option<String>,
         tool_calls: Vec<RequestToolCall>,
     },
     ToolResult {
@@ -31,7 +33,6 @@ pub enum RequestMessage {
     },
 }
 
-/// The messages of OpenAI's chat API.
 pub fn build_messages(messages: Vec<Message>) -> Vec<RequestMessage> {
     let last = messages.len().saturating_sub(1);
     let mut built = vec![];
@@ -50,9 +51,11 @@ pub fn build_messages(messages: Vec<Message>) -> Vec<RequestMessage> {
 }
 
 fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<RequestMessage> {
+    let text = strip_think_tag(&calls.text).into_owned();
     let calls = calls.tool_results;
     let mut built = vec![RequestMessage::ToolCalls {
         role: MessageRole::Assistant,
+        content: Some(text).filter(|v| !v.trim().is_empty()),
         tool_calls: calls
             .iter()
             .map(|v| RequestToolCall::new(&v.call))

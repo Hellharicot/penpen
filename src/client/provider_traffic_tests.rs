@@ -11,7 +11,7 @@ use crate::client::{
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
     SseHandler, ToolCall, ToolResult, init_client,
 };
-use crate::config::providers::ModelData;
+use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::{ProviderSettings, Shared};
 use crate::utils::create_abort_signal;
 
@@ -495,8 +495,63 @@ fn mistral_events() -> Reply {
     )
 }
 
-async fn openai_like(entry: Value) -> Vec<(&'static str, Value)> {
-    chat_cases(&entry, openai_reply(), openai_events()).await
+fn responses_output() -> Value {
+    json!([
+        {
+            "type": "reasoning", "id": "rs1", "encrypted_content": "secret",
+            "summary": [{"type": "summary_text", "text": "thinking"}],
+        },
+        {
+            "type": "message", "id": "m1", "role": "assistant", "status": "completed",
+            "phase": "commentary", "content": [{"type": "output_text", "text": "Sunny."}],
+        },
+        {
+            "type": "function_call", "id": "f1", "call_id": "c1", "name": "weather",
+            "arguments": "{\"city\":\"Nice\"}", "status": "completed",
+        },
+        {
+            "type": "function_call", "id": "f2", "call_id": "c2", "name": "now",
+            "arguments": "{}", "status": "completed",
+        },
+    ])
+}
+
+fn responses_end() -> Value {
+    json!({
+        "id": "r1", "object": "response", "status": "completed", "error": null,
+        "incomplete_details": null, "output": responses_output(),
+        "usage": {
+            "input_tokens": 100, "output_tokens": 20, "total_tokens": 120,
+            "input_tokens_details": {"cached_tokens": 40, "cache_write_tokens": 50},
+            "output_tokens_details": {"reasoning_tokens": 5},
+        },
+    })
+}
+
+fn responses_events() -> Reply {
+    let output = responses_output();
+    let delta = |kind: &str, delta: &str, index: u64| json!({"type": format!("response.{kind}.delta"), "delta": delta, "output_index": index});
+    let done = |index: usize| {
+        let item = &output[index];
+        json!({"type": "response.output_item.done", "output_index": index, "item": item})
+    };
+    Reply::sse(
+        &[
+            json!({"type": "response.created", "response": {"status": "in_progress"}}),
+            json!({"type": "response.reasoning_summary_part.added", "summary_index": 0}),
+            delta("reasoning_summary_text", "thin", 0),
+            delta("reasoning_summary_text", "king", 0),
+            done(0),
+            delta("output_text", "Sun", 1),
+            delta("output_text", "ny.", 1),
+            done(1),
+            delta("function_call_arguments", "{}", 2),
+            done(2),
+            done(3),
+            json!({"type": "response.completed", "response": responses_end()}),
+        ],
+        false,
+    )
 }
 
 async fn chat_cases(entry: &Value, reply: Reply, events: Reply) -> Vec<(&'static str, Value)> {
@@ -516,23 +571,34 @@ async fn chat_cases(entry: &Value, reply: Reply, events: Reply) -> Vec<(&'static
 #[tokio::test]
 async fn openai() {
     let entry = json!({"type": "openai", "name": "snap-openai", "api_key": "key", "organization_id": "org"});
-    let mut cases = openai_like(entry.clone()).await;
-    let params = json!({"seed": 7, "stop": ["END"], "reasoning_effort": "low"});
+    let mut cases = chat_cases(&entry, Reply::json(responses_end()), responses_events()).await;
+    let params = json!({"service_tier": "flex", "text": {"verbosity": "low"}});
     cases.push(("chat_params", params_case(&entry, params).await));
     let reply = json!({"data": [{"id": "gpt-b"}, {"id": "gpt-a"}, {"id": "whisper-1"}]});
     cases.push(("models", models_case(&entry, reply).await));
+    check("openai", cases);
+}
+
+/// With the chat API, and without a key.
+#[tokio::test]
+async fn other_servers() {
     let entry =
         json!({"type": "openai", "name": "snap-local", "api_base": "http://local.test/v1/"});
-    let client = make_client(&entry, chat_model());
-    let case = chat_case(client.as_ref(), simple_chat(), openai_reply()).await;
-    cases.push(("other_server_without_key", case));
-    check("openai", cases);
+    let mut cases = chat_cases(&entry, openai_reply(), openai_events()).await;
+    let params = json!({"seed": 7, "stop": ["END"]});
+    cases.push(("chat_params", params_case(&entry, params).await));
+    check("other-servers", cases);
+    // The address of OpenAI is not another server.
+    let entry = json!({"type": "openai", "name": "o", "api_key": "key",
+        "api_base": "https://eu.api.openai.com/v1/", "params": {"safety_identifier": "me"}});
+    assert_eq!(init_error(entry, json!({"name": "m"})), "accepted");
 }
 
 #[tokio::test]
 async fn azure_openai() {
     let entry = json!({"type": "azure-openai", "name": "snap-azure", "api_key": "key", "api_base": "https://res.openai.azure.test"});
-    check("azure-openai", openai_like(entry).await);
+    let cases = chat_cases(&entry, Reply::json(responses_end()), responses_events()).await;
+    check("azure-openai", cases);
 }
 
 #[tokio::test]
@@ -623,7 +689,7 @@ fn init_error(entry: Value, model: Value) -> String {
 fn params_are_checked_when_the_client_is_created() {
     let claude = json!({"type": "claude", "name": "c", "api_key": "key"});
     let gemini = json!({"type": "gemini", "name": "g", "api_key": "key"});
-    let openai = json!({"type": "openai", "name": "o", "api_key": "key", "params": {"seed": 1}});
+    let openai = json!({"type": "openai", "name": "o", "api_key": "key", "params": {"service_tier": "auto"}});
     for (entry, model, expected) in [
         (
             claude.clone(),
@@ -690,8 +756,15 @@ async fn gemini() {
 /// must never change, nor move, when the conversation goes on.
 #[test]
 fn a_request_starts_with_all_of_the_previous_one() {
-    for kind in list_client_types() {
-        let format = find_provider(kind).unwrap().chat_format();
+    let mut entries: Vec<_> = list_client_types()
+        .into_iter()
+        .map(ProviderEntry::named)
+        .collect();
+    let local = json!({"type": "openai", "name": "local", "api_base": "http://local.test"});
+    entries.push(serde_json::from_value(local).unwrap());
+    for entry in &entries {
+        let kind = entry.kind.as_str();
+        let format = find_provider(kind).unwrap().chat_format(entry);
         let mut model = chat_model();
         if kind == "mistral" {
             model.reasoning = Some(json!("high"));
@@ -699,11 +772,8 @@ fn a_request_starts_with_all_of_the_previous_one() {
         let model = Model::from_config(kind, &[model]).remove(0);
         let build = |data| format.build_body(data, &Map::new(), &model).unwrap();
         let split = |mut body: Value| {
-            let name = if kind == "gemini" {
-                "contents"
-            } else {
-                "messages"
-            };
+            let mut names = ["messages", "contents", "input"].into_iter();
+            let name = names.find(|v| body.get(v).is_some()).unwrap();
             let messages = body[name].take().as_array().unwrap().clone();
             (messages, body)
         };

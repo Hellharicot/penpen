@@ -18,6 +18,7 @@ mod openai;
 pub mod helpers;
 pub mod models_api;
 pub mod provider;
+pub mod received;
 pub mod stream_writer;
 pub mod wire_format;
 

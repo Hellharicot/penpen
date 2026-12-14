@@ -1,6 +1,6 @@
 //! Claude's Messages API: https://platform.claude.com/docs/en/api/messages
-use super::received;
 use crate::client::providers::helpers::{nullable, split_data_url};
+use crate::client::providers::received::Received;
 use crate::client::providers::stream_writer::{
     StreamWriter, parse_arguments, split_thinking, with_thinking,
 };
@@ -17,6 +17,8 @@ use serde_json::{Map, Value, json};
 
 /// The API requires a limit. All the models still served can write this much.
 const DEFAULT_MAX_TOKENS: isize = 64_000;
+
+static RECEIVED: Received = Received::new();
 
 #[derive(Clone)]
 pub struct ClaudeFormat;
@@ -323,7 +325,7 @@ fn build_messages(message: Message, generated_ids: &mut usize) -> Vec<RequestMes
                 // It would be refused.
                 return vec![];
             }
-            let content = match received::find(&[], answer) {
+            let content = match RECEIVED.find(&[], answer) {
                 Some(content) => Content::Received(content),
                 None => Content::Text(answer.to_string()),
             };
@@ -352,7 +354,7 @@ fn build_tool_exchange(
     });
     let ids: Vec<String> = ids.collect();
     let borrowed: Vec<&str> = ids.iter().map(|v| v.as_str()).collect();
-    let received = received::find(&borrowed, "");
+    let received = RECEIVED.find(&borrowed, "");
 
     let (_, text) = split_thinking(&text);
     let mut uses = vec![];
@@ -484,7 +486,7 @@ fn finish(content: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let ids: Vec<&str> = calls.iter().filter_map(|v| v.id.as_deref()).collect();
     let texts = content.iter().filter(|v| v["type"] == "text");
     let answer: String = texts.map(|v| text(v, "text")).collect();
-    received::keep(&ids, &answer, content);
+    RECEIVED.keep(&ids, &answer, content);
     Ok(calls)
 }
 

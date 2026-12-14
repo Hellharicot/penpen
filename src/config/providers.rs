@@ -108,9 +108,6 @@ pub struct ModelData {
     pub max_output_tokens: Option<isize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub require_max_tokens: bool,
-    /// Sends the limit as `max_completion_tokens`, as newer OpenAI models require.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub use_max_completion_tokens: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_vision: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -166,7 +163,6 @@ impl ModelData {
             params: std::mem::take(&mut self.params),
             temperature: self.temperature,
             top_p: self.top_p,
-            use_max_completion_tokens: self.use_max_completion_tokens,
             no_stream: self.no_stream,
             no_system_message: self.no_system_message,
             system_prompt_prefix: self.system_prompt_prefix.take(),

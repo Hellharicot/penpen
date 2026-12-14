@@ -2,7 +2,6 @@
 
 mod chat;
 mod models;
-mod received;
 
 pub use self::chat::ClaudeFormat;
 

@@ -1,63 +1,100 @@
 # Links:
-#  - https://platform.openai.com/docs/models
-#  - https://platform.openai.com/docs/api-reference/chat
+#  - https://developers.openai.com/api/docs/models
+#  - https://developers.openai.com/api/docs/pricing
+# Above 272,000 input tokens, the input costs twice as much and the output 1.5 times.
 - provider: openai
   models:
-    - name: gpt-5.2
-      max_input_tokens: 400000
+    - name: gpt-6.3-astra
+      max_input_tokens: 922000
       max_output_tokens: 128000
-      input_price: 1.75
-      output_price: 14
+      input_price: 8
+      output_price: 40
+      cache_read_price: 0.4
       supports_vision: true
       supports_function_calling: true
-    - name: gpt-5
-      max_input_tokens: 400000
+      supports_reasoning: true
+    - name: gpt-6.2-sol
+      max_input_tokens: 922000
       max_output_tokens: 128000
-      input_price: 1.25
-      output_price: 10
-      supports_vision: true
-      supports_function_calling: true
-    - name: gpt-5-mini
-      max_input_tokens: 400000
-      max_output_tokens: 128000
-      input_price: 0.25
-      output_price: 2
-      supports_vision: true
-      supports_function_calling: true
-    - name: gpt-5-nano
-      max_input_tokens: 400000
-      max_output_tokens: 128000
-      input_price: 0.05
-      output_price: 0.4
-      supports_vision: true
-      supports_function_calling: true
-    - name: gpt-4.1
-      max_input_tokens: 1047576
-      max_output_tokens: 32768
       input_price: 2
-      output_price: 8
-      supports_vision: true
-      supports_function_calling: true
-    - name: gpt-4o
-      max_input_tokens: 128000
-      max_output_tokens: 16384
-      input_price: 2.5
       output_price: 10
+      cache_read_price: 0.1
       supports_vision: true
       supports_function_calling: true
-    - name: gpt-4-turbo
-      max_input_tokens: 128000
-      max_output_tokens: 4096
-      input_price: 10
+      supports_reasoning: true
+    - name: gpt-6.1-terra
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 1
+      output_price: 5
+      cache_read_price: 0.05
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-6-luna
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 0.1
+      output_price: 0.5
+      cache_read_price: 0.01
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-6.1-sol
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 2
+      output_price: 10
+      cache_read_price: 0.1
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-6-sol
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 2
+      output_price: 10
+      cache_read_price: 0.2
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-5.6-sol
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 5
       output_price: 30
+      cache_read_price: 0.5
       supports_vision: true
       supports_function_calling: true
-    - name: gpt-3.5-turbo
-      max_input_tokens: 16385
-      max_output_tokens: 4096
-      input_price: 0.5
-      output_price: 1.5
+      supports_reasoning: true
+    - name: gpt-5.6-terra
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 2
+      output_price: 12
+      cache_read_price: 0.2
+      supports_vision: true
       supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-5.6-luna
+      max_input_tokens: 922000
+      max_output_tokens: 128000
+      input_price: 0.2
+      output_price: 1.2
+      cache_read_price: 0.02
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
+    - name: gpt-5.5
+      max_input_tokens: 1050000
+      shares_context: true
+      max_output_tokens: 128000
+      input_price: 5
+      output_price: 30
+      cache_read_price: 0.5
+      supports_vision: true
+      supports_function_calling: true
+      supports_reasoning: true
 
 # Links:
 #  - https://ai.google.dev/models/gemini
