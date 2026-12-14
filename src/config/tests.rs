@@ -191,3 +191,18 @@ fn environment_wins_over_the_provider_entry() {
     unsafe { std::env::remove_var("ENV_TEST_API_KEY") };
     assert_eq!(value.as_deref(), Some("env"));
 }
+
+#[test]
+fn model_default_resolves_to_mistral_models_without_user_config() {
+    let defaults = ModelDefaults::default();
+    assert_eq!(defaults.chat, "mistral:mistral-small-latest");
+    assert_eq!(
+        defaults.code.as_deref(),
+        Some("mistral:mistral-large-latest")
+    );
+
+    // Loading an empty config (first run, no `models:` key) yields the same pinned defaults.
+    let (_, models) = load("");
+    assert_eq!(models.chat, "mistral:mistral-small-latest");
+    assert_eq!(models.code.as_deref(), Some("mistral:mistral-large-latest"));
+}
