@@ -619,7 +619,7 @@ mod tests {
                 "prompt_tokens_details": {"cached_tokens": 40},
             },
         });
-        parser.on_event("", &event, &mut writer).unwrap();
+        parser.on_event(&event, &mut writer).unwrap();
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();
         rx.close();
@@ -641,7 +641,7 @@ mod tests {
             json!({"choices": [{"delta": {"content": "Done."}}]}),
         ];
         for event in events {
-            parser.on_event("", &event, &mut writer).unwrap();
+            parser.on_event(&event, &mut writer).unwrap();
         }
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();

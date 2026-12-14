@@ -1,4 +1,4 @@
-//! What the OpenAI-style formats (OpenAI, Cohere, Mistral) share: messages, tool
+//! What the OpenAI-style formats (OpenAI, Mistral) share: messages, tool
 //! calls, usage, and how streamed tool calls are put back together.
 use crate::client::providers::helpers::nullable;
 use crate::client::providers::stream_writer::{StreamWriter, parse_arguments};

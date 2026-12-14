@@ -1,4 +1,4 @@
-//! Google's Gemini API. Vertex AI, which also serves Gemini, is an aggregator.
+//! Google's Gemini API.
 
 mod gemini;
 

@@ -5,7 +5,7 @@ use super::providers::provider::{Api, Provider};
 use super::providers::stream_writer::StreamWriter;
 use super::providers::wire_format::{Framing, StreamParser};
 use super::transport::extensions::{apply_extensions, merge};
-use super::transport::framing::{json_stream, read_aws_events, sse_stream};
+use super::transport::framing::{json_stream, sse_stream};
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
 use super::{
@@ -80,7 +80,7 @@ fn chat_params(
     }
     let params = merge(&entry.params, own);
     if !params.is_empty() {
-        provider.chat_format(model)?.check_params(&params)?;
+        provider.chat_format().check_params(&params)?;
     }
     Ok(params)
 }
@@ -110,7 +110,7 @@ impl ApiClient {
             .context("Failed to build client")
     }
 
-    async fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
+    fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
         let no_extensions = Map::new();
         let provider_extensions = match api {
             Api::Chat { .. } => &self.entry.extensions,
@@ -119,15 +119,12 @@ impl ApiClient {
         let model_extensions = &self.model.data().extensions;
         apply_extensions(&mut body, provider_extensions, model_extensions)?;
         let http = self.http_client()?;
-        let request = self
-            .provider
-            .request(&http, &self.entry, &self.model, api, body)
-            .await?;
+        let request = self.provider.request(&self.entry, &self.model, api, body)?;
         Ok(into_builder(request, &http))
     }
 
     async fn send(&self, api: Api, body: Value) -> Result<Value> {
-        let response = self.request(api, body).await?.send().await?;
+        let response = self.request(api, body)?.send().await?;
         let status = response.status();
         let reply: Value = response.json().await?;
         catch_error(&reply, status.as_u16())?;
@@ -147,7 +144,7 @@ impl Client for ApiClient {
     }
 
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {
-        let format = self.provider.chat_format(&self.model)?;
+        let format = self.provider.chat_format();
         let body = format.build_body(data, &self.params, &self.model)?;
         let reply = self.send(Api::Chat { stream: false }, body).await?;
         format.parse_reply(&reply)
@@ -158,9 +155,9 @@ impl Client for ApiClient {
         handler: &mut SseHandler,
         data: ChatCompletionsData,
     ) -> Result<()> {
-        let format = self.provider.chat_format(&self.model)?;
+        let format = self.provider.chat_format();
         let body = format.build_body(data, &self.params, &self.model)?;
-        let request = self.request(Api::Chat { stream: true }, body).await?;
+        let request = self.request(Api::Chat { stream: true }, body)?;
         let mut parser = format.stream_parser();
         let mut writer = StreamWriter::new(handler);
         read_stream(request, format.framing(), parser.as_mut(), &mut writer).await?;
@@ -197,15 +194,15 @@ async fn read_stream(
     parser: &mut dyn StreamParser,
     writer: &mut StreamWriter<'_>,
 ) -> Result<()> {
-    let mut on_event = |event_type: &str, data: &str| -> Result<()> {
+    let mut on_event = |data: &str| -> Result<()> {
         let data: Value = serde_json::from_str(data)?;
-        debug!("stream-data: {event_type} {data}");
-        parser.on_event(event_type, &data, writer)
+        debug!("stream-data: {data}");
+        parser.on_event(&data, writer)
     };
     if framing == Framing::Sse {
         let handle = |data: &str| match data {
             "[DONE]" => Ok(true),
-            data => on_event("", data).map(|_| false),
+            data => on_event(data).map(|_| false),
         };
         return sse_stream(request, handle).await;
     }
@@ -215,8 +212,5 @@ async fn read_stream(
         let reply: Value = response.json().await?;
         return catch_error(&reply, status.as_u16());
     }
-    match framing {
-        Framing::Aws => read_aws_events(response, on_event).await,
-        _ => json_stream(response.bytes_stream(), |data| on_event("", data)).await,
-    }
+    json_stream(response.bytes_stream(), on_event).await
 }

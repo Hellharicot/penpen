@@ -13,41 +13,6 @@
       "budget_tokens": 16000
     }
   },
-  "vertexai:claude-opus-4-6:thinking": {
-    "thinking": {
-      "type": "enabled",
-      "budget_tokens": 16000
-    },
-    "messages": [
-      {
-        "role": "user",
-        "content": "Hello"
-      }
-    ],
-    "max_tokens": 24000,
-    "anthropic_version": "vertex-2023-10-16"
-  },
-  "bedrock:us.anthropic.claude-opus-4-6-v1:thinking": {
-    "inferenceConfig": {
-      "maxTokens": 24000
-    },
-    "messages": [
-      {
-        "role": "user",
-        "content": [
-          {
-            "text": "Hello"
-          }
-        ]
-      }
-    ],
-    "additionalModelRequestFields": {
-      "thinking": {
-        "type": "enabled",
-        "budget_tokens": 16000
-      }
-    }
-  },
   "qianwen:qwen3.5-plus": {
     "model": "qwen3.5-plus",
     "messages": [

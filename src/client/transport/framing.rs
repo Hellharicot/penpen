@@ -1,14 +1,10 @@
-//! Cuts a streamed reply into JSON events: server-sent events, a JSON array sent
-//! piece by piece, or the binary AWS event stream.
+//! Cuts a streamed reply into JSON events: server-sent events, or a JSON array sent
+//! piece by piece.
 use super::response::catch_error;
-use crate::utils::base64_decode;
 
 use anyhow::{Result, anyhow, bail};
-use aws_smithy_eventstream::frame::{DecodedFrame, MessageFrameDecoder};
-use aws_smithy_eventstream::smithy::parse_response_headers;
-use bytes::BytesMut;
 use futures_util::{Stream, StreamExt};
-use reqwest::{RequestBuilder, Response};
+use reqwest::RequestBuilder;
 use reqwest_eventsource::{Error as EventSourceError, Event, RequestBuilderExt};
 use serde_json::Value;
 
@@ -78,40 +74,6 @@ where
     }
 
     Ok(())
-}
-
-/// Reads the binary AWS event stream. `on_event` gets the type and data of each event.
-pub async fn read_aws_events(
-    response: Response,
-    mut on_event: impl FnMut(&str, &str) -> Result<()>,
-) -> Result<()> {
-    let mut stream = response.bytes_stream();
-    let mut buffer = BytesMut::new();
-    let mut decoder = MessageFrameDecoder::new();
-    while let Some(chunk) = stream.next().await {
-        buffer.extend_from_slice(&chunk?);
-        while let DecodedFrame::Complete(message) = decoder.decode_frame(&mut buffer)? {
-            let headers = parse_response_headers(&message)?;
-            let event_type = headers.smithy_type.as_str();
-            check_message_type(headers.message_type.as_str(), event_type, message.payload())?;
-            on_event(event_type, std::str::from_utf8(message.payload())?)?;
-        }
-    }
-    Ok(())
-}
-
-fn check_message_type(message_type: &str, smithy_type: &str, payload: &[u8]) -> Result<()> {
-    match message_type {
-        "event" => Ok(()),
-        "exception" => {
-            let payload = base64_decode(payload)?;
-            let data = String::from_utf8_lossy(&payload);
-            bail!("Invalid response data: {data} (smithy_type: {smithy_type})")
-        }
-        _ => {
-            bail!("Unrecognized message, message_type: {message_type}, smithy_type: {smithy_type}",)
-        }
-    }
 }
 
 #[derive(Debug, Default)]

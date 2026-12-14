@@ -252,9 +252,7 @@ fn config_only_depends_on_utils() {
 }
 
 /// Folders of `providers/` that are one provider each.
-const PROVIDERS: [&str; 5] = ["anthropic", "cohere", "google", "mistral", "openai"];
-/// Folders of `providers/aggregators/`: services hosting several vendors' models.
-const AGGREGATORS: [&str; 2] = ["bedrock", "vertexai"];
+const PROVIDERS: [&str; 4] = ["anthropic", "google", "mistral", "openai"];
 /// Folders of `providers/` that several providers share.
 const SHARED_FOLDERS: [&str; 1] = ["openai_dialect"];
 
@@ -279,8 +277,7 @@ fn every_provider_folder_is_classified() {
     for entry in fs::read_dir(providers_dir()).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
-        let known =
-            PROVIDERS.contains(&name) || SHARED_FOLDERS.contains(&name) || name == "aggregators";
+        let known = PROVIDERS.contains(&name) || SHARED_FOLDERS.contains(&name);
         assert!(
             !path.is_dir() || known,
             "classify providers/{name} in tests/architecture.rs"
@@ -289,7 +286,7 @@ fn every_provider_folder_is_classified() {
 }
 
 /// Shared code (the files at the root of `providers/` and the shared folders) names
-/// no provider and no aggregator. Only `mod.rs`, the list of providers, does.
+/// no provider. Only `mod.rs`, the list of providers, does.
 #[test]
 fn shared_provider_code_names_no_provider() {
     let mut shared = Vec::new();
@@ -305,7 +302,6 @@ fn shared_provider_code_names_no_provider() {
         shared.extend(code_of(&providers_dir().join(folder)));
     }
     for (file, code) in shared {
-        assert!(!code.contains("aggregators"), "{file:?} uses an aggregator");
         for provider in PROVIDERS {
             for path in [
                 format!("providers::{provider}::"),
@@ -322,37 +318,9 @@ fn shared_provider_code_names_no_provider() {
 fn providers_use_no_other_provider() {
     for provider in PROVIDERS {
         for (file, code) in code_of(&providers_dir().join(provider)) {
-            assert!(!code.contains("aggregators"), "{file:?} uses an aggregator");
             for other in PROVIDERS.iter().filter(|v| **v != provider) {
                 let path = format!("providers::{other}::");
                 assert!(!code.contains(&path), "{file:?} uses {path}");
-            }
-        }
-    }
-}
-
-/// An aggregator may use what a provider exports, as Vertex AI uses Claude's format,
-/// but never the files inside its folder, nor another aggregator.
-#[test]
-fn aggregators_only_use_what_providers_export() {
-    for aggregator in AGGREGATORS {
-        let folder = providers_dir().join("aggregators").join(aggregator);
-        for (file, code) in code_of(&folder) {
-            for other in AGGREGATORS.iter().filter(|v| **v != aggregator) {
-                assert!(
-                    !code.contains(&format!("{other}::")),
-                    "{file:?} uses {other}"
-                );
-            }
-            for provider in PROVIDERS {
-                let prefix = format!("providers::{provider}::");
-                for (position, _) in code.match_indices(&prefix) {
-                    let rest = &code[position + prefix.len()..];
-                    let item = word_at(rest);
-                    let is_module = rest[item.len()..].starts_with("::")
-                        && item.starts_with(|c: char| c.is_lowercase());
-                    assert!(!is_module, "{file:?} reaches into {provider}::{item}");
-                }
             }
         }
     }

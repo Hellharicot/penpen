@@ -5,7 +5,6 @@ use crate::config::providers::ProviderEntry;
 
 use anyhow::{Result, anyhow};
 use indexmap::IndexMap;
-use reqwest::Client as ReqwestClient;
 use serde_json::Value;
 
 /// The API a request is for.
@@ -24,7 +23,6 @@ pub struct SetupPrompt {
 }
 
 /// Where requests go and how they are authorized, plus the formats spoken there.
-#[async_trait::async_trait]
 pub trait Provider: Send + Sync {
     /// The `type` in `config.yaml`.
     fn kind(&self) -> &'static str;
@@ -36,7 +34,7 @@ pub trait Provider: Send + Sync {
         vec![]
     }
 
-    fn chat_format(&self, model: &Model) -> Result<&'static dyn ChatFormat>;
+    fn chat_format(&self) -> &'static dyn ChatFormat;
 
     fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
         None
@@ -46,9 +44,8 @@ pub trait Provider: Send + Sync {
         None
     }
 
-    async fn request(
+    fn request(
         &self,
-        http: &ReqwestClient,
         entry: &ProviderEntry,
         model: &Model,
         api: Api,
@@ -195,7 +192,6 @@ impl ApiKeyProvider {
     }
 }
 
-#[async_trait::async_trait]
 impl Provider for ApiKeyProvider {
     fn kind(&self) -> &'static str {
         self.kind
@@ -209,8 +205,8 @@ impl Provider for ApiKeyProvider {
         self.known_hosts.iter().map(|v| v.name).collect()
     }
 
-    fn chat_format(&self, _model: &Model) -> Result<&'static dyn ChatFormat> {
-        Ok(self.chat)
+    fn chat_format(&self) -> &'static dyn ChatFormat {
+        self.chat
     }
 
     fn embeddings_format(&self) -> Option<&'static dyn EmbeddingsFormat> {
@@ -221,9 +217,8 @@ impl Provider for ApiKeyProvider {
         self.rerank.map(|(format, _)| format)
     }
 
-    async fn request(
+    fn request(
         &self,
-        _http: &ReqwestClient,
         entry: &ProviderEntry,
         model: &Model,
         api: Api,
