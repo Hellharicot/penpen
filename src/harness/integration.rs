@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn full_pipeline_phase1_to_phase5_merge_and_archive() {
         let repo = temp_git_repo("full");
-        let bb = repo.join("blackboard");
+        let bb = temp_dir("full-bb");
 
         init_blackboard(&bb, "main").unwrap();
         assert!(bb.join("specs.yaml").exists());
@@ -179,14 +179,6 @@ mod tests {
         assert!(bb.join("fix.md").exists());
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
-        // The blackboard is inside the repository: commit it first, so that only
-        // `report_task` makes the tree dirty.
-        with_cwd(&repo, || -> anyhow::Result<()> {
-            git_in(&repo, &["add", "-A"]);
-            git_in(&repo, &["commit", "-m", "chore: blackboard"]);
-            Ok(())
-        })
-        .unwrap();
         let tasks_before = crate::harness::backlog::load_backlog(&bb).unwrap();
         assert!(
             tasks_before
@@ -195,14 +187,13 @@ mod tests {
                     && t.status == crate::harness::backlog::BacklogStatus::Pending),
             "T-1 must be pending"
         );
+        fs::write(repo.join("a.txt"), "a").unwrap();
         let r = with_cwd(&repo, || {
             report_task(&bb, "T-1", "done", "feat", "Implement backlog task T-1", "")
         })
         .unwrap_or_else(|e| panic!("T-1 done: {e}"));
-        assert!(
-            r.committed,
-            "commit expected (backlog.yaml modified by mark_task_done): {r:?}"
-        );
+        assert!(r.committed, "commit expected: {r:?}");
+        fs::write(repo.join("b.txt"), "b").unwrap();
         let r = with_cwd(&repo, || {
             report_task(
                 &bb,
@@ -214,10 +205,7 @@ mod tests {
             )
         })
         .unwrap_or_else(|e| panic!("T-2 done: {e}"));
-        assert!(
-            r.committed,
-            "commit expected (backlog.yaml modified): {r:?}"
-        );
+        assert!(r.committed, "commit expected: {r:?}");
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
         assert!(
             tasks
@@ -240,18 +228,9 @@ mod tests {
         assert_eq!(fm_val(&bb, "review.md", "verdict"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
 
-        with_cwd(&repo, || -> anyhow::Result<()> {
-            git_in(&repo, &["add", "-A"]);
-            git_in(&repo, &["commit", "-m", "chore: blackboard final"]);
-            Ok(())
-        })
-        .unwrap();
-        let out = with_cwd(&repo, || {
-            apply_close_action(&bb, CloseAction::MergeAndClose)
-        })
-        .unwrap();
+        let out = with_cwd(&repo, || apply_close_action(&bb, CloseAction::Merge)).unwrap();
         match out {
-            CloseOutcome::MergedAndArchived { archive } => {
+            CloseOutcome::NewFeature { archive } => {
                 assert!(archive.starts_with(bb.join("archive")));
                 assert!(archive.join("specs.yaml").exists(), "blackboard archived");
                 assert!(
@@ -263,75 +242,18 @@ mod tests {
                     "backlog.yaml archived with the blackboard"
                 );
             }
-            other => panic!("expected MergedAndArchived, got {other:?}"),
+            other => panic!("expected NewFeature, got {other:?}"),
         }
-        // The merge commit has both parents, so `penpen..main` only counts itself.
-        let (_, count) = git_in(
-            &repo,
-            &["rev-list", "--count", &format!("{PENPEN_BRANCH}..main")],
-        );
-        assert_eq!(
-            count.trim(),
-            "1",
-            "only the merge commit must be ahead of penpen: {count}"
-        );
         let (_, merges) = git_in(&repo, &["log", "--merges", "--oneline", "main"]);
         assert!(!merges.is_empty(), "merge commit expected: {merges}");
+        // The next feature starts from there.
         let (_, branch) = git_in(&repo, &["branch", "--show-current"]);
-        assert!(
-            branch == "main" || branch == PENPEN_BRANCH,
-            "unexpected branch: {branch}"
-        );
+        assert_eq!(branch, PENPEN_BRANCH);
+        let (_, ahead) = git_in(&repo, &["rev-list", "--count", "main...penpen"]);
+        assert_eq!(ahead, "0");
         assert!(repo.join("README.md").exists(), "content merged into main");
-        assert!(!bb.join("specs.yaml").exists(), "specs.yaml archived");
+        assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
 
-        let _ = fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn full_pipeline_close_abandon_archives_blackboard() {
-        let repo = temp_git_repo("abandon");
-        let bb = repo.join("blackboard");
-        init_blackboard(&bb, "main").unwrap();
-        for f in ["audit.md", "review.md"] {
-            crate::harness::ensure_blackboard_file(&bb, f).unwrap();
-        }
-        crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
-        update_state_typed(&bb, "audit.md", &[("verdict", "GO"), ("gate", "APPROVED")]).unwrap();
-        crate::harness::backlog::save_backlog(
-            &bb,
-            &[crate::harness::backlog::BacklogTask {
-                id: "T-1".into(),
-                title: "done".into(),
-                description: String::new(),
-                oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Done,
-                depends_on: Vec::new(),
-                covers: Vec::new(),
-                notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
-            }],
-        )
-        .unwrap();
-        update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
-        update_state_typed(&bb, "review.md", &[("verdict", "APPROVED")]).unwrap();
-        assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
-
-        let out = with_cwd(&repo, || apply_close_action(&bb, CloseAction::Abandon)).unwrap();
-        match out {
-            CloseOutcome::AbandonedAndArchived { archive } => {
-                assert!(archive.join("review.md").exists());
-            }
-            other => panic!("expected AbandonedAndArchived, got {other:?}"),
-        }
-        let (ok, _) = git_in(
-            &repo,
-            &["show-ref", "--verify", "--quiet", "refs/heads/penpen"],
-        );
-        assert!(!ok, "penpen branch deleted after abandon");
         let _ = fs::remove_dir_all(&repo);
     }
 

@@ -16,6 +16,7 @@ pub mod control;
 pub mod delegate;
 pub mod dev_state;
 pub mod edit;
+pub mod gate;
 pub mod integration;
 pub mod lsp;
 pub mod oracle;
@@ -53,6 +54,7 @@ use std::fs::{create_dir_all, write};
 use std::path::{Path, PathBuf};
 
 pub const PENPEN_BRANCH: &str = "penpen";
+const PARENT_SETTING: &str = "branch.penpen.parent";
 
 /// Shared by every test that changes the cwd, which belongs to the whole process.
 #[cfg(test)]
@@ -305,25 +307,51 @@ fn commit_of(repo: &str, branch: &str) -> Option<String> {
     ok.then(|| commit.trim().to_string())
 }
 
-/// The current branch, or `main`/`master` when already on `penpen`.
+/// The branch that `penpen` comes from, or will: the current one, unless it is `penpen`.
 pub fn determine_base_branch() -> Result<String> {
     let current = current_branch()?;
     if !current.is_empty() && current != PENPEN_BRANCH {
         return Ok(current);
     }
-    for candidate in ["main", "master"] {
-        if git_ok(&[
-            "show-ref",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{candidate}"),
-        ])
-        .unwrap_or(false)
-        {
-            return Ok(candidate.to_string());
-        }
+    if let Some(parent) = recorded_parent()? {
+        return Ok(parent);
     }
-    bail!("Unable to determine base branch (neither current branch nor main/master)")
+    let (_, names, _) = git(&["branch", "--format=%(refname:short)"])?;
+    // A detached HEAD is listed too, in parentheses.
+    let is_other = |v: &&str| *v != PENPEN_BRANCH && !v.starts_with('(');
+    let mut names: Vec<String> = names.lines().filter(is_other).map(str::to_string).collect();
+    let picked = match names.len() {
+        0 => None,
+        1 => Some(0),
+        _ if !*crate::utils::IS_STDIN_TERMINAL => None,
+        _ => select_menu(
+            "Which branch does the work start from, and go back to?",
+            names.clone(),
+        ),
+    };
+    match picked {
+        Some(index) => Ok(names.swap_remove(index)),
+        None => bail!("Open the branch to work from, then start CODE mode again"),
+    }
+}
+
+/// As `create_penpen` wrote it. Git forgets it with the branch.
+fn recorded_parent() -> Result<Option<String>> {
+    let (_, parent, _) = git(&["config", "--local", "--get", PARENT_SETTING])?;
+    let parent = parent.trim().to_string();
+    let name = format!("refs/heads/{parent}");
+    let exists = !parent.is_empty() && git_ok(&["show-ref", "--verify", "--quiet", &name])?;
+    Ok(exists.then_some(parent))
+}
+
+/// From the current branch.
+pub fn create_penpen(parent: &str) -> Result<()> {
+    let (is_ok, _, error) = git(&["checkout", "-b", PENPEN_BRANCH])?;
+    if !is_ok {
+        bail!("Unable to create `{PENPEN_BRANCH}`: {}", error.trim());
+    }
+    git(&["config", "--local", PARENT_SETTING, parent])?;
+    Ok(())
 }
 
 /// `.git` must exist, and a resumed session must be on the `penpen` branch.
@@ -376,6 +404,11 @@ pub fn record_repo_state() {
     {
         let _ = crate::harness::state::set_repo_fingerprint(&dir, &fingerprint);
     }
+}
+
+fn remember_repo(dir: &Path) -> Result<()> {
+    let fingerprint = current_repo_fingerprint(dir)?;
+    crate::harness::state::set_repo_fingerprint(dir, &fingerprint)
 }
 
 /// The user knows that the changes are fine.
@@ -541,7 +574,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     // Only now: a new project had no `.git` before the steps above.
     ensure_git_integrity(&harness_dir)?;
 
-    let base_branch = determine_base_branch()?;
+    let mut base_branch = determine_base_branch()?;
     if penpen_branch_exists()? {
         let options = vec![
             "Resume on the existing penpen branch".to_string(),
@@ -550,7 +583,9 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
         ];
         match select_menu("A `penpen` branch already exists:", options) {
             Some(0) => {
-                git(&["checkout", PENPEN_BRANCH])?;
+                checkout_penpen()?;
+                // Not the branch that happens to be open now.
+                base_branch = recorded_parent()?.unwrap_or(base_branch);
             }
             Some(1) => {
                 match confirm(
@@ -560,7 +595,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                     Some(true) => {
                         git(&["checkout", &base_branch])?;
                         git(&["branch", "-D", PENPEN_BRANCH])?;
-                        git(&["checkout", "-b", PENPEN_BRANCH])?;
+                        create_penpen(&base_branch)?;
                     }
                     _ => {
                         println!("Back to CHAT mode.");
@@ -574,7 +609,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             }
         }
     } else {
-        git(&["checkout", "-b", PENPEN_BRANCH])?;
+        create_penpen(&base_branch)?;
     }
 
     if ensure_gitignore(&repo_root()?)? {
@@ -903,6 +938,15 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     Ok(())
 }
 
+/// The branch may have been made again since, for another feature.
+fn has_work_of(archive: &Path) -> Result<bool> {
+    let saved = crate::harness::state::repo_fingerprint(archive);
+    let Some(commit) = saved.as_deref().and_then(|v| v.split('|').nth(1)) else {
+        return Ok(true);
+    };
+    git_ok(&["merge-base", "--is-ancestor", commit, PENPEN_BRANCH])
+}
+
 pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<()> {
     let dir = project_harness_dir()?;
     let mut archives = list_archives()?;
@@ -933,6 +977,11 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     if !penpen_branch_exists()? {
         bail!(
             "The `{PENPEN_BRANCH}` branch no longer exists: the work of this archive is gone, so it cannot be resumed."
+        );
+    }
+    if !has_work_of(&archive.path)? {
+        bail!(
+            "The work of this archive is not in `{PENPEN_BRANCH}` anymore, so it cannot be resumed."
         );
     }
     if dir.join("specs.yaml").exists() {

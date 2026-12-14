@@ -1,131 +1,129 @@
-//! Closing the pipeline after the review: merge, go back to the specs or abandon, then
-//! archive the blackboard.
+//! The end of a feature: its branch is merged, sent back to the specs or abandoned. The next
+//! feature then starts from the branch of the user.
 
 use crate::harness::archive::archive_session;
-use crate::harness::state::{
-    BLACKBOARD_FILES, Verdict, read_state_file, simple_state, update_state_typed,
+use crate::harness::snapshot::Snapshot;
+use crate::harness::state::{Verdict, simple_state, spec_state, update_state_typed};
+use crate::harness::{
+    PENPEN_BRANCH, checkout_penpen, create_penpen, init_blackboard, is_git_dirty, remember_repo,
+    repo_root, timestamp,
 };
-use crate::harness::{PENPEN_BRANCH, timestamp};
+use crate::utils::git;
 
 use anyhow::{Context, Result, bail};
+
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseAction {
-    MergeAndClose,
+    Merge,
+    /// Keeps the branch, the specs and the review.
     BackToSpecs,
     Abandon,
 }
 
-/// In the order the menu shows them.
-pub fn verdict_options(verdict: Verdict) -> Vec<CloseAction> {
-    match verdict {
-        Verdict::Approved => vec![
-            CloseAction::MergeAndClose,
-            CloseAction::BackToSpecs,
-            CloseAction::Abandon,
-        ],
-        Verdict::ChangesRequested => vec![
-            CloseAction::BackToSpecs,
-            CloseAction::MergeAndClose,
-            CloseAction::Abandon,
-        ],
-        _ => vec![],
-    }
-}
-
-pub fn close_action_label(action: CloseAction) -> &'static str {
-    match action {
-        CloseAction::MergeAndClose => "Merge `penpen` into the base branch and close",
-        CloseAction::BackToSpecs => "Go back to Phase 1 (`:phase specs`) with review.md",
-        CloseAction::Abandon => "Abandon and exit to :chat",
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloseOutcome {
-    MergedAndArchived {
-        archive: PathBuf,
-    },
+    /// On a new branch, with an empty blackboard.
+    NewFeature { archive: PathBuf },
     /// `specs.yaml` is a draft again and the later gates are reset; `review.md` is kept.
     BackToPhase1,
-    AbandonedAndArchived {
-        archive: PathBuf,
-    },
+}
+
+/// What the branch adds to the one it comes from.
+pub struct Feature {
+    pub parent: String,
+    /// Oldest first.
+    pub commits: Vec<String>,
+    pub before: Snapshot,
+    pub after: Snapshot,
+}
+
+impl Feature {
+    pub fn read(dir: &Path) -> Result<Self> {
+        let parent = parent_branch(dir)?;
+        let repo = repo_root()?;
+        let range = format!("{parent}..{PENPEN_BRANCH}");
+        let commits = run(&["log", "--reverse", "--no-merges", "--format=%s", &range])?;
+        // The parent may have gone on since.
+        let start = run(&["merge-base", &parent, PENPEN_BRANCH])?;
+        Ok(Self {
+            commits: commits.lines().map(|v| v.to_string()).collect(),
+            before: Snapshot::of_commit(&repo, start.trim())?,
+            after: Snapshot::of_commit(&repo, PENPEN_BRANCH)?,
+            parent,
+        })
+    }
+}
+
+/// The branch that was open when CODE mode started.
+pub fn parent_branch(dir: &Path) -> Result<String> {
+    let parent = spec_state(dir)?.base_branch.filter(|v| !v.is_empty());
+    parent.with_context(|| {
+        format!("`state.yaml` does not say which branch `{PENPEN_BRANCH}` comes from")
+    })
 }
 
 pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcome> {
-    let fm = read_state_file(dir, "specs.yaml")?;
-    let base_branch = fm
-        .iter()
-        .find(|(k, _)| k == "base_branch")
-        .map(|(_, v)| v.clone())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "main".to_string());
-
+    if action == CloseAction::BackToSpecs {
+        update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
+        update_state_typed(
+            dir,
+            "audit.md",
+            &[("verdict", "PENDING"), ("gate", "PENDING")],
+        )?;
+        update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+        // An approved review would still mean the end of the pipeline.
+        update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+        return Ok(CloseOutcome::BackToPhase1);
+    }
+    let parent = parent_branch(dir)?;
+    if is_git_dirty()? {
+        bail!("There are changes that are not committed: commit, stash or remove them first");
+    }
+    remember_repo(dir)?;
     match action {
-        CloseAction::BackToSpecs => {
-            update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
-            update_state_typed(
-                dir,
-                "audit.md",
-                &[("verdict", "PENDING"), ("gate", "PENDING")],
-            )?;
-            update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
-            // An approved review would still mean the end of the pipeline.
-            update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
-            Ok(CloseOutcome::BackToPhase1)
-        }
-        CloseAction::MergeAndClose => {
-            merge_penpen_into_base(&base_branch)?;
-            let archive = archive_session(dir, &timestamp())?;
-            Ok(CloseOutcome::MergedAndArchived { archive })
-        }
-        CloseAction::Abandon => {
-            delete_penpen_branch(&base_branch)?;
-            let archive = archive_session(dir, &timestamp())?;
-            Ok(CloseOutcome::AbandonedAndArchived { archive })
+        CloseAction::Merge => merge_penpen(&parent)?,
+        _ => {
+            run(&["checkout", &parent])?;
         }
     }
+    let archive = archive_session(dir, &timestamp())?;
+    // Merged, or given up.
+    run(&["branch", "-D", PENPEN_BRANCH])?;
+    create_penpen(&parent)?;
+    init_blackboard(dir, &parent)?;
+    remember_repo(dir)?;
+    Ok(CloseOutcome::NewFeature { archive })
 }
 
-/// A conflict aborts the merge: it is never resolved automatically.
-pub fn merge_penpen_into_base(base_branch: &str) -> Result<()> {
-    git(&["checkout", base_branch])?;
-    let (ok, _, stderr) = git(&[
-        "merge",
-        "--no-ff",
-        PENPEN_BRANCH,
-        "-m",
-        &format!("Merge branch '{PENPEN_BRANCH}' into {base_branch}"),
-    ])
-    .map_err(|e| e.context("merge"))?;
-    if !ok {
-        let _ = git(&["merge", "--abort"]);
-        bail!(
-            "Conflict while merging `{PENPEN_BRANCH}` into `{base_branch}`: merge cancelled (`git merge --abort`), no automatic resolution. Resolve the conflict manually. Details: {}",
-            stderr.trim()
-        );
+/// A conflict is never resolved automatically: all is then as before.
+fn merge_penpen(parent: &str) -> Result<()> {
+    run(&["checkout", parent])?;
+    let message = format!("Merge branch '{PENPEN_BRANCH}' into {parent}");
+    let Err(err) = run(&["merge", "--no-ff", PENPEN_BRANCH, "-m", &message]) else {
+        return Ok(());
+    };
+    let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let _ = git(&["merge", "--abort"]);
+    checkout_penpen()?;
+    if files.is_empty() {
+        return Err(err);
     }
-    Ok(())
+    let files: Vec<_> = files.lines().map(|v| format!("  {v}")).collect();
+    bail!(
+        "`{PENPEN_BRANCH}` and `{parent}` change the same lines: nothing was merged. Merge \
+         `{parent}` into `{PENPEN_BRANCH}` yourself, then try again. In conflict:\n{}",
+        files.join("\n")
+    )
 }
 
-pub fn delete_penpen_branch(base_branch: &str) -> Result<()> {
-    git(&["checkout", base_branch])?;
-    let (ok, _, stderr) = git(&["branch", "-D", PENPEN_BRANCH])?;
-    if !ok {
-        bail!(
-            "Failed to delete branch `{PENPEN_BRANCH}`: {}",
-            stderr.trim()
-        );
+fn run(args: &[&str]) -> Result<String> {
+    let (is_ok, output, error) = git(args)?;
+    if !is_ok {
+        bail!("`git {}` failed: {}", args.join(" "), error.trim());
     }
-    Ok(())
-}
-
-pub fn blackboard_root_is_empty(dir: &Path) -> bool {
-    BLACKBOARD_FILES.iter().all(|n| !dir.join(n).exists())
-        && !dir.join(crate::harness::backlog::BACKLOG_FILE).exists()
-        && !dir.join(crate::harness::activity::ACTIVITY_FILE).exists()
+    Ok(output)
 }
 
 pub fn current_review_verdict(dir: &Path) -> Result<Verdict> {
@@ -134,18 +132,13 @@ pub fn current_review_verdict(dir: &Path) -> Result<Verdict> {
         .unwrap_or(Verdict::Pending))
 }
 
-fn git(args: &[&str]) -> Result<(bool, String, String)> {
-    crate::utils::run_command_with_output("git", args, None)
-        .with_context(|| format!("Unable to run `git {}`", args.join(" ")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        CloseAction, CloseOutcome, PENPEN_BRANCH, Path, apply_close_action, merge_penpen_into_base,
-        read_state_file, update_state_typed,
+        CloseAction, CloseOutcome, Feature, PENPEN_BRANCH, Path, apply_close_action,
+        update_state_typed,
     };
-    use crate::harness::state::{Phase, current_phase, write_blackboard_file};
+    use crate::harness::state::{Phase, current_phase, read_state_file, write_blackboard_file};
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -224,34 +217,118 @@ mod tests {
         }
     }
 
-    #[test]
-    fn merge_conflict_aborts_cleanly_without_auto_resolution() {
-        let repo = temp_dir("merge-conflict");
-        git_in(&repo, &["init", "-b", "main"]);
-        git_in(&repo, &["config", "user.email", "test@example.com"]);
-        git_in(&repo, &["config", "user.name", "Test"]);
-        fs::write(repo.join("f.txt"), "main\n").unwrap();
-        git_in(&repo, &["add", "-A"]);
-        git_in(&repo, &["commit", "-m", "base"]);
-        git_in(&repo, &["checkout", "-b", PENPEN_BRANCH]);
-        fs::write(repo.join("f.txt"), "penpen\n").unwrap();
-        git_in(&repo, &["add", "-A"]);
-        git_in(&repo, &["commit", "-m", "penpen"]);
-        git_in(&repo, &["checkout", "main"]);
-        fs::write(repo.join("f.txt"), "main2\n").unwrap();
-        git_in(&repo, &["add", "-A"]);
-        git_in(&repo, &["commit", "-m", "main2"]);
+    /// A feature made from `parent`, with one commit.
+    fn feature(tag: &str, parent: &str) -> (PathBuf, PathBuf) {
+        let repo = temp_dir(tag);
+        let dir = temp_dir(&format!("{tag}-bb"));
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"],
+            &["config", "user.name", "Test"],
+            &["commit", "-q", "--allow-empty", "-m", "init"],
+        ] {
+            assert!(git_in(&repo, args).0);
+        }
+        if parent != "main" {
+            assert!(git_in(&repo, &["checkout", "-q", "-b", parent]).0);
+        }
+        commit(&repo, "f.txt", "base\n");
+        assert!(git_in(&repo, &["checkout", "-q", "-b", PENPEN_BRANCH]).0);
+        commit(&repo, "f.txt", "penpen\n");
+        init_bb(&dir, parent);
+        update_state_typed(&dir, "review.md", &[("verdict", "APPROVED")]).unwrap();
+        (repo, dir)
+    }
 
-        let err = with_cwd(&repo, || merge_penpen_into_base("main"))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            err.contains("Conflict"),
-            "expected an explicit message: {err}"
+    fn commit(repo: &Path, file: &str, text: &str) {
+        fs::write(repo.join(file), text).unwrap();
+        assert!(git_in(repo, &["add", "-A"]).0);
+        assert!(git_in(repo, &["commit", "-q", "-m", text.trim()]).0);
+    }
+
+    fn close(repo: &Path, dir: &Path, action: CloseAction) -> anyhow::Result<CloseOutcome> {
+        with_cwd(repo, || apply_close_action(dir, action))
+    }
+
+    #[test]
+    fn a_new_feature_starts_from_the_branch_of_the_user() {
+        for (action, text) in [
+            (CloseAction::Merge, "penpen"),
+            (CloseAction::Abandon, "base"),
+        ] {
+            let (repo, dir) = feature(&format!("new-{text}"), "work/login");
+            let out = close(&repo, &dir, action).unwrap();
+            let CloseOutcome::NewFeature { archive } = out else {
+                panic!("{out:?}");
+            };
+            assert!(archive.join("review.md").exists());
+            let show = |branch: &str| git_in(&repo, &["show", &format!("{branch}:f.txt")]).1;
+            assert_eq!(show("work/login"), text);
+            assert_eq!(show(PENPEN_BRANCH), text);
+            // Never another branch, such as the usual one.
+            assert!(!git_in(&repo, &["show", "main:f.txt"]).0);
+            assert_eq!(
+                git_in(&repo, &["branch", "--show-current"]).1,
+                PENPEN_BRANCH
+            );
+            assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec);
+            let state = read_state_file(&dir, "specs.yaml").unwrap();
+            assert!(state.contains(&("base_branch".into(), "work/login".into())));
+            assert!(!dir.join("review.md").exists());
+            let _ = fs::remove_dir_all(&repo);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_conflict_leaves_all_as_it_was() {
+        let (repo, dir) = feature("conflict", "main");
+        assert!(git_in(&repo, &["checkout", "-q", "main"]).0);
+        commit(&repo, "f.txt", "user\n");
+        assert!(git_in(&repo, &["checkout", "-q", PENPEN_BRANCH]).0);
+        let error = close(&repo, &dir, CloseAction::Merge).unwrap_err();
+        assert!(error.to_string().contains("\n  f.txt"), "{error}");
+        assert_eq!(
+            git_in(&repo, &["branch", "--show-current"]).1,
+            PENPEN_BRANCH
         );
-        let (ok, status) = git_in(&repo, &["status", "--porcelain"]);
-        assert!(ok);
-        assert!(!status.contains("UU"), "merge not cancelled: {status}");
+        assert_eq!(git_in(&repo, &["status", "--porcelain"]).1, "");
+        assert_eq!(git_in(&repo, &["show", "main:f.txt"]).1, "user");
+        assert_eq!(current_phase(&dir).unwrap(), Phase::EndOfPipeline);
         let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_is_closed_with_changes_that_are_not_committed() {
+        let (repo, dir) = feature("dirty", "main");
+        fs::write(repo.join("f.txt"), "not committed\n").unwrap();
+        for action in [CloseAction::Merge, CloseAction::Abandon] {
+            let error = close(&repo, &dir, action).unwrap_err().to_string();
+            assert!(error.contains("not committed"), "{error}");
+        }
+        let text = fs::read_to_string(repo.join("f.txt")).unwrap();
+        assert_eq!(text, "not committed\n");
+        assert_eq!(git_in(&repo, &["show", "main:f.txt"]).1, "base");
+        assert_eq!(current_phase(&dir).unwrap(), Phase::EndOfPipeline);
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_what_the_feature_adds_is_shown() {
+        let (repo, dir) = feature("shown", "main");
+        assert!(git_in(&repo, &["checkout", "-q", "main"]).0);
+        commit(&repo, "other.txt", "user\n");
+        assert!(git_in(&repo, &["checkout", "-q", PENPEN_BRANCH]).0);
+        with_cwd(&repo, || {
+            let feature = Feature::read(&dir).unwrap();
+            assert_eq!(feature.parent, "main");
+            assert_eq!(feature.commits, ["penpen"]);
+            let files = feature.before.changed(&feature.after).unwrap();
+            assert_eq!(files, ["f.txt"]);
+        });
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

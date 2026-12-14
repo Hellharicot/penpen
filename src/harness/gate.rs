@@ -1,0 +1,133 @@
+//! The question at the end of a phase, with what the phase wrote for the user to read.
+use crate::config::settings::Settings;
+use crate::harness::backlog::load_backlog_no_migrate;
+use crate::harness::specs::read_specs;
+use crate::harness::state::{Phase, changed_files, record_checksum};
+use crate::utils::icons::{ACCEPT, PAUSED, READ, WARNING};
+use crate::utils::{edit_file, select_menu};
+
+use anyhow::{Context, Result};
+use tokio::task::spawn_blocking;
+
+use std::path::Path;
+
+/// What a phase writes on the blackboard.
+pub fn documents(phase: Phase) -> &'static [&'static str] {
+    match phase {
+        Phase::Phase1Spec => &["specs.yaml"],
+        Phase::Phase2Audit => &["audit.md"],
+        Phase::Phase3Plan => &["architecture.md", "backlog.yaml"],
+        // Also what each task has become.
+        Phase::Phase4Exec => &["backlog.yaml"],
+        Phase::Phase5Review | Phase::EndOfPipeline => &["review.md"],
+    }
+}
+
+/// Those of the phase that are there.
+pub fn existing_documents(dir: &Path, phase: Phase) -> Vec<&'static str> {
+    let files = documents(phase).iter().copied();
+    files.filter(|v| dir.join(v).is_file()).collect()
+}
+
+/// Returns whether to go on. Reading comes first, as Enter picks it: it decides nothing.
+pub async fn ask_gate(
+    settings: &Settings,
+    dir: &Path,
+    phase: Phase,
+    question: &str,
+) -> Result<bool> {
+    let files = existing_documents(dir, phase);
+    loop {
+        let mut options: Vec<_> = files.iter().map(|v| read_label(v)).collect();
+        options.push(format!("{ACCEPT} Yes"));
+        options.push(format!("{PAUSED} Not yet"));
+        let title = question.to_string();
+        let picked = spawn_blocking(move || select_menu(&title, options)).await?;
+        match picked {
+            Some(index) if index < files.len() => open_document(settings, dir, files[index]).await,
+            Some(index) if index == files.len() => {
+                match files.iter().find_map(|v| check_document(dir, v).err()) {
+                    Some(err) => println!("{WARNING} {err:#}"),
+                    None => return Ok(true),
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+}
+
+pub fn read_label(file: &str) -> String {
+    format!("{READ} Open {file}")
+}
+
+/// In the editor of the user, who can also change it. Its errors are shown: the menu goes on.
+pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
+    let editor = settings.repl.read().editor();
+    let path = dir.join(file);
+    let open = async || -> Result<()> {
+        // What was changed before is not the doing of the user now.
+        let was_changed = changed_files(dir)?.iter().any(|v| v == file);
+        let editor = editor?;
+        spawn_blocking(move || edit_file(&editor, &path)).await??;
+        check_document(dir, file)?;
+        if !was_changed && changed_files(dir)?.iter().any(|v| v == file) {
+            record_checksum(dir, file)?;
+        }
+        Ok(())
+    };
+    if let Err(err) = open().await {
+        println!("{WARNING} {err:#}");
+    }
+}
+
+/// Whether PenPen can still read it.
+fn check_document(dir: &Path, file: &str) -> Result<()> {
+    match file {
+        "specs.yaml" => read_specs(dir).map(|_| ()),
+        "backlog.yaml" => load_backlog_no_migrate(dir).map(|_| ()),
+        _ => Ok(()),
+    }
+    .with_context(|| format!("`{file}` has a mistake: open it again to fix it"))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{Phase, check_document, existing_documents, open_document};
+    use crate::config::settings::Settings;
+    use crate::harness::init_blackboard;
+    use crate::harness::state::changed_files;
+
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn what_the_user_changes_in_a_document_is_theirs() {
+        let dir = std::env::temp_dir().join(format!("penpen-gate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        init_blackboard(&dir, "main").unwrap();
+        assert_eq!(existing_documents(&dir, Phase::Phase1Spec), ["specs.yaml"]);
+        assert!(existing_documents(&dir, Phase::Phase2Audit).is_empty());
+
+        // The editor is only looked for once.
+        let editor = dir.join("editor.sh");
+        fs::write(
+            &editor,
+            "#!/bin/sh\ncat \"$(dirname \"$0\")/next\" > \"$1\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+        let settings = Settings::default();
+        settings.repl.write().editor = Some(editor.display().to_string());
+        fs::write(dir.join("next"), "objectives: []\n# mine\n").unwrap();
+        open_document(&settings, &dir, "specs.yaml").await;
+        let text = fs::read_to_string(dir.join("specs.yaml")).unwrap();
+        assert!(text.contains("# mine"), "{text}");
+        assert!(changed_files(&dir).unwrap().is_empty());
+
+        fs::write(dir.join("next"), "objectives: [\n").unwrap();
+        open_document(&settings, &dir, "specs.yaml").await;
+        let error = check_document(&dir, "specs.yaml").unwrap_err().to_string();
+        assert!(error.contains("mistake"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
