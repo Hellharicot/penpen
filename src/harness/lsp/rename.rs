@@ -31,7 +31,7 @@ impl Rename {
         if let Some(documents) = response["documentChanges"].as_array() {
             for document in documents {
                 let Some(uri) = document["textDocument"]["uri"].as_str() else {
-                    bail!("This rename also moves files, which is not supported: use `run_write`");
+                    bail!("This rename also moves files, which is not supported: use `move_file`");
                 };
                 let new = document["edits"].as_array().into_iter().flatten();
                 edits.entry(uri).or_default().extend(new);

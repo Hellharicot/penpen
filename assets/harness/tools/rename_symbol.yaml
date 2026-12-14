@@ -1,8 +1,7 @@
 name: rename_symbol
 description: >-
   Renames a symbol where it is defined and everywhere the code of the project uses it, in one
-  step. Use it rather than editing each place. The user is shown the files and asked to allow
-  it. Comments, strings, documentation and other languages keep the old name.
+  step. Use it rather than editing each place. Comments, strings, documentation and other languages keep the old name.
 parameters:
   type: object
   properties:

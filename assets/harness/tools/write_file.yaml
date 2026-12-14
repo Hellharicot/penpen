@@ -1,0 +1,16 @@
+name: write_file
+description: >-
+  Creates a file in the project, with its folders, or replaces all of its content. To change a
+  part of a file, use edit_file.
+parameters:
+  type: object
+  properties:
+    path:
+      type: string
+      description: The file, from the project root.
+    content:
+      type: string
+      description: The whole content of the file.
+  required:
+    - path
+    - content

@@ -6,6 +6,7 @@
 //! graph has no cycle.
 use crate::config::providers::ProviderEntry;
 
+use anyhow::{Result, bail};
 use indexmap::IndexMap;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -307,10 +308,52 @@ pub struct LanguageServerConfig {
     pub initialization_options: serde_json::Value,
 }
 
+/// When the user checks the work of the agents of CODE mode. Each one includes the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Approval {
+    /// Each change of a file, before it is made.
+    Edit,
+    /// Each task, before it is committed.
+    #[default]
+    Commit,
+    /// The whole branch, at the end.
+    Merge,
+}
+
+impl Approval {
+    pub const NAMES: [(&str, Self); 3] = [
+        ("edit", Self::Edit),
+        ("commit", Self::Commit),
+        ("merge", Self::Merge),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let found = Self::NAMES.iter().find(|(_, v)| *v == self);
+        found.map_or("", |(name, _)| name)
+    }
+}
+
+impl Settings {
+    /// For the code that knows nothing else of CODE mode.
+    pub fn approval(&self) -> Approval {
+        self.harness.read().approval
+    }
+
+    pub fn set_approval(&self, name: &str) -> Result<()> {
+        let Some((_, approval)) = Approval::NAMES.iter().find(|(v, _)| *v == name) else {
+            bail!("`approval` is `edit`, `commit` or `merge`");
+        };
+        self.harness.write().approval = *approval;
+        Ok(())
+    }
+}
+
 /// Limits of the DEV orchestration harness.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
+    pub approval: Approval,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
     pub read_commands: Vec<String>,
@@ -330,6 +373,7 @@ pub struct HarnessSettings {
 impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
+            approval: Approval::default(),
             read_commands: vec![],
             test_commands: vec![],
             outside_sandbox: vec![],

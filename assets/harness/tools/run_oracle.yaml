@@ -17,6 +17,6 @@ parameters:
       description: Timeout in seconds, capped by the user's configuration.
     outside_sandbox:
       type: boolean
-      description: Only for a check that the sandbox stops, as it needs the network for example. The user is always asked.
+      description: Only for a listed command that the sandbox stops, as it needs the network for example. The user is always asked.
   required:
     - command

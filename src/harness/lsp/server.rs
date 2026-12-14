@@ -4,6 +4,7 @@ use super::client::{Client, Limit};
 use super::symbols::{Symbol, parse_symbols};
 use crate::config::settings::LanguageServerConfig;
 use crate::harness::command_policy::parse_entries;
+use crate::utils::icons::WORKING;
 use crate::utils::{dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -67,7 +68,10 @@ impl LanguageServer {
             .remove(0);
         // Before the server reads them.
         let stamps = read_stamps(root)?;
-        println!("{}", dimmed_text(&format!(">> starting `{}`", argv[0])));
+        println!(
+            "{}",
+            dimmed_text(&format!("  {WORKING} starting `{}`", argv[0]))
+        );
         let mut client = Client::start(&argv, root)?;
         let uri = to_uri(root)?;
         let params = json!({
@@ -259,7 +263,7 @@ impl LanguageServer {
         self.open(path)?;
         let command = &self.config.command;
         self.client.wait_until_ready(limit, || {
-            let message = format!(">> waiting for `{command}` to read the project");
+            let message = format!("  {WORKING} waiting for `{command}` to read the project");
             println!("{}", dimmed_text(&message));
         })?;
         Ok(json!({

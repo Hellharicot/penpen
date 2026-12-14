@@ -1,8 +1,8 @@
-//! Starting a phase, and committing its tasks.
+//! Starting a phase.
 
 use crate::harness::phase_kickoff;
+use crate::harness::project_harness_dir;
 use crate::harness::state::Phase;
-use crate::harness::{CommitType, git_commit_task, project_harness_dir};
 
 use anyhow::{Result, bail};
 
@@ -48,21 +48,4 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
         pilot: p.pilot(),
         kickoff,
     })
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlanTask {
-    pub id: String,
-    pub title: String,
-    pub done: bool,
-}
-
-/// Returns whether there was anything to commit.
-pub fn commit_task_if_dirty(
-    task: &PlanTask,
-    commit_type: CommitType,
-    title: &str,
-    body: &str,
-) -> Result<bool> {
-    git_commit_task(&task.id, commit_type, title, body)
 }

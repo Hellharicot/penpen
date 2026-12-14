@@ -8,13 +8,14 @@ use super::sandbox::{self, Sandbox};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
-use crate::utils::icons::{FAILED, OK, WARNING};
+use crate::utils::icons::{FAILED, OK, WARNING, WORKING};
 use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use std::path::Path;
+use std::sync::Once;
 use std::time::Duration;
 
 pub const ORACLE_TOOLS: [&str; 4] = ["run_read", "run_write", "run_oracle", "get_git_diff"];
@@ -80,27 +81,27 @@ pub async fn run_plan(
         false => None,
     };
     let Some(sandbox) = sandbox else {
+        if let Some(problem) = sandbox::problem().filter(|_| is_test && plan.needs_sandbox()) {
+            static IS_TOLD: Once = Once::new();
+            IS_TOLD.call_once(|| println!("{WARNING} Tests run without a sandbox: {problem}."));
+        }
         return run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await;
     };
-    sandbox.wrap(&mut plan)?;
+    sandbox.wrap(&mut plan);
     let result = run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await;
     if is_test {
-        disable_new_repositories(&sandbox)?;
+        for name in sandbox.finish()? {
+            println!(
+                "{WARNING} The tests made a repository, whose settings Git would run: `{name}` was \
+                 renamed."
+            );
+        }
     }
     let mut output = result?;
     if is_test && output["exit_code"] != 0 {
         output["sandbox"] = SANDBOX_LIMITS.into();
     }
     Ok(output)
-}
-
-pub fn disable_new_repositories(sandbox: &Sandbox) -> Result<()> {
-    for name in sandbox.finish()? {
-        println!(
-            "{WARNING} The command made a repository, whose settings Git would run: `{name}` was renamed."
-        );
-    }
-    Ok(())
 }
 
 pub async fn run_command(
@@ -141,7 +142,10 @@ async fn run_check(
     plan: Plan,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
-    println!("{}", dimmed_text(&format!(">> checking {what}: {line}")));
+    println!(
+        "{}",
+        dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
+    );
     let result = run_plan(settings, project, plan, None, abort_signal).await?;
     match result["exit_code"] == 0 {
         true => println!("{OK} `{line}` passes."),
@@ -231,16 +235,10 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
 
 fn describe_sandbox(function: &mut FunctionDeclaration, is_available: bool) {
     let note = match (function.name.as_str(), is_available) {
-        ("run_write", true) => {
-            "It runs in a sandbox: no network, no Git writes, and nothing outside of the project. \
-             The user then sees the diff, and it is undone if they refuse, so do one thing at a \
-             time."
-        }
         ("run_oracle", true) => {
-            "It runs in a sandbox, without the network. Listed commands can write to the project. \
-             Others only to the folders that Git ignores, such as `target`."
+            "Listed commands run in a sandbox, without the network. The user is asked to allow the \
+             others."
         }
-        ("run_write", false) => "The user is asked to allow it every time.",
         ("run_oracle", false) => "The user is asked to allow those that are not listed.",
         _ => return,
     };

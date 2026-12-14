@@ -2,6 +2,7 @@ use super::set_command::SETTABLE;
 use crate::chat::{Conversation, complete_agent_variables, list_agents};
 use crate::client::{ModelType, is_debug, list_models};
 use crate::config::paths;
+use crate::config::settings::Approval;
 use crate::function::search_providers_with_key;
 use crate::utils::{fuzzy_filter, list_file_names};
 
@@ -114,6 +115,7 @@ impl Conversation {
                 }
                 "highlight" => complete_bool(self.settings.display.read().highlight),
                 "show_thinking" => complete_bool(self.settings.display.read().show_thinking),
+                "approval" => Approval::NAMES.iter().map(|v| v.0.to_string()).collect(),
                 // Any value is accepted: the Mistral API validates it.
                 "reasoning" => vec![],
                 _ => vec![],

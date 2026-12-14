@@ -97,7 +97,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 46] = [
+pub const HARNESS_TOOLS: [&str; 50] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -133,6 +133,10 @@ pub const HARNESS_TOOLS: [&str; 46] = [
     "run_read",
     "run_write",
     "run_oracle",
+    "edit_file",
+    "write_file",
+    "move_file",
+    "delete_file",
     "outline_file",
     "find_symbol",
     "find_references",
@@ -181,6 +185,10 @@ harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
+harness_asset!(TOOL_EDIT_FILE, "tools/edit_file.yaml");
+harness_asset!(TOOL_WRITE_FILE, "tools/write_file.yaml");
+harness_asset!(TOOL_MOVE_FILE, "tools/move_file.yaml");
+harness_asset!(TOOL_DELETE_FILE, "tools/delete_file.yaml");
 harness_asset!(TOOL_OUTLINE_FILE, "tools/outline_file.yaml");
 harness_asset!(TOOL_FIND_SYMBOL, "tools/find_symbol.yaml");
 harness_asset!(TOOL_FIND_REFERENCES, "tools/find_references.yaml");
@@ -230,6 +238,10 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "run_read" => Some(TOOL_RUN_READ),
         "run_write" => Some(TOOL_RUN_WRITE),
         "run_oracle" => Some(TOOL_RUN_ORACLE),
+        "edit_file" => Some(TOOL_EDIT_FILE),
+        "write_file" => Some(TOOL_WRITE_FILE),
+        "move_file" => Some(TOOL_MOVE_FILE),
+        "delete_file" => Some(TOOL_DELETE_FILE),
         "outline_file" => Some(TOOL_OUTLINE_FILE),
         "find_symbol" => Some(TOOL_FIND_SYMBOL),
         "find_references" => Some(TOOL_FIND_REFERENCES),
@@ -343,6 +355,10 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_architecture",
             "run_read",
             "run_write",
+            "edit_file",
+            "write_file",
+            "move_file",
+            "delete_file",
             "rename_symbol",
             "run_oracle",
             "report_task",
@@ -374,6 +390,10 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_architecture",
             "run_read",
             "run_write",
+            "edit_file",
+            "write_file",
+            "move_file",
+            "delete_file",
             "run_oracle",
             "escalate_user",
         ],
@@ -412,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exhaustive_11_roles_x_46_tools() {
+    fn isp_matrix_exhaustive_11_roles_x_50_tools() {
         let expected: &[(&str, &[&str])] = &[
             (
                 "read_spec",
@@ -496,6 +516,10 @@ mod tests {
                 ],
             ),
             ("run_write", &["dev", "tester"]),
+            ("edit_file", &["dev", "tester"]),
+            ("write_file", &["dev", "tester"]),
+            ("move_file", &["dev", "tester"]),
+            ("delete_file", &["dev", "tester"]),
             (
                 "run_oracle",
                 &["dev", "auditor", "tester", "fixer", "reviewer"],
