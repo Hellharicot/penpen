@@ -1,0 +1,19 @@
+name: delegate
+description: >-
+  Gives a task to another agent, which works on it with its own tools and gives back its final
+  answer. It starts afresh each time: it knows nothing of this conversation, nor of what it did
+  before, and cannot ask you anything.
+parameters:
+  type: object
+  properties:
+    agent:
+      type: string
+      description: "Who does it:"
+    task:
+      type: string
+      description: >-
+        All it needs to know: the goal, the exact files, what is already known or decided, the
+        constraints, and what to answer.
+  required:
+    - agent
+    - task

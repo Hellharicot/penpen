@@ -100,6 +100,10 @@ impl Agent {
         self.config.agent_prelude.as_deref()
     }
 
+    pub fn delegates(&self) -> &[String] {
+        &self.definition.delegates
+    }
+
     pub fn stream(&self) -> Option<bool> {
         self.config.stream
     }

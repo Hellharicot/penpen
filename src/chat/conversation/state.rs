@@ -34,6 +34,8 @@ pub struct Conversation {
     pub session: Option<Session>,
     pub rag: Option<Arc<Rag>>,
     pub agent: Option<Agent>,
+    /// Whether another agent called this one.
+    pub is_delegate: bool,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
     /// What the last LLM call added (tokens and cost), for the `:stats` delta.
@@ -65,6 +67,7 @@ impl Default for Conversation {
             session: None,
             rag: None,
             agent: None,
+            is_delegate: false,
             dev: Default::default(),
             last_turn_usage: None,
             default_session: None,
@@ -94,6 +97,7 @@ impl Clone for Conversation {
             session: self.session.clone(),
             rag: self.rag.clone(),
             agent: self.agent.clone(),
+            is_delegate: self.is_delegate,
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             last_turn_usage: self.last_turn_usage.clone(),
             default_session: self.default_session.clone(),

@@ -1,76 +1,18 @@
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::FunctionDeclaration;
-use crate::function::describe_web_search;
-
-use std::collections::HashSet;
+use crate::function::{WEB_SEARCH, describe_web_search};
 
 impl Conversation {
-    pub fn select_functions(&self, role: &Role) -> Option<Vec<FunctionDeclaration>> {
-        let function_calling = self.settings.tools.read().function_calling;
-        let tools = self.tool_registry.read();
-        let mut functions = vec![];
-        if function_calling {
-            if let Some(use_tools) = role.use_tools() {
-                let mut tool_names: HashSet<String> = Default::default();
-                let declaration_names: HashSet<String> = tools
-                    .functions
-                    .declarations()
-                    .iter()
-                    .map(|v| v.name.to_string())
-                    .collect();
-                if use_tools == "all" {
-                    tool_names.extend(declaration_names);
-                } else {
-                    for item in use_tools.split(',') {
-                        let item = item.trim();
-                        if let Some(tk) = tools.toolkits.get(item) {
-                            tool_names.extend(
-                                tk.tools
-                                    .iter()
-                                    .filter(|v| declaration_names.contains(*v))
-                                    .cloned(),
-                            );
-                        } else if declaration_names.contains(item) {
-                            tool_names.insert(item.to_string());
-                        }
-                    }
-                }
-                functions = tools
-                    .functions
-                    .declarations()
-                    .iter()
-                    .filter_map(|v| {
-                        if tool_names.contains(&v.name) {
-                            Some(v.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect();
-            }
-
-            if !tools.toolkits.is_empty() && !functions.is_empty() {
-                let allowed_tools: HashSet<String> =
-                    functions.iter().map(|f| f.name.clone()).collect();
-                functions.retain(|f| {
-                    !tools.toolkits.contains_tool(&f.name)
-                        || tools
-                            .toolkits
-                            .is_tool_active(&f.name, &tools.active_toolkits)
-                });
-                if let Some(loader) = tools
-                    .toolkits
-                    .loader_declaration(&tools.active_toolkits, &allowed_tools)
-                {
-                    functions.push(loader);
-                }
-            }
+    /// What the role asks for, among what is installed and built in.
+    pub fn select_functions(&self, role: &Role) -> Vec<FunctionDeclaration> {
+        let Some(use_tools) = role.use_tools() else {
+            return vec![];
         };
-        describe_web_search(&mut functions, &self.settings.search.read());
-        if functions.is_empty() {
-            None
-        } else {
-            Some(functions)
+        let tools = self.tool_registry.read();
+        let mut functions = tools.select(&use_tools);
+        if !tools.functions.is_own(WEB_SEARCH) {
+            describe_web_search(&mut functions, &self.settings.search.read());
         }
+        functions
     }
 }

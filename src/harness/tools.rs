@@ -1,18 +1,23 @@
 //! The harness side of the `NativeTools` socket: pilot logging, role caps and the
 //! dispatch of every harness tool.
-use crate::chat::{AppContext, NativeTools};
-use crate::client::{Message, MessageContent, ToolCall, ToolResult};
+use crate::chat::{AppContext, NativeToolkit, NativeTools};
+use crate::client::{FunctionDeclaration, Message, MessageContent, ToolCall, ToolResult};
+use crate::config::settings::Settings;
+use crate::function::Toolkit;
 use crate::harness::activity::log_event;
-use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap};
+use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::backlog::{BacklogStatus, read_task};
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
-use crate::harness::lsp::{eval_code_tool, is_code_tool, prepare_rename};
+use crate::harness::lsp::{
+    CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
+};
 use crate::harness::oracle::{
-    Decision, decide, eval_git_diff, is_oracle_tool, run_command, verify_branch, verify_task,
+    Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, run_command,
+    verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
@@ -34,11 +39,55 @@ use std::path::Path;
 const REFUSED: &str = "denied by the user. Do not try to get the same result with another \
                        command or tool: go on without it, or say that you are blocked";
 
+/// What roles and agents can use outside of CODE mode. `run_read` is in `shell` too, as the
+/// others refuse what it can run.
+const SHARED_TOOLKITS: [(&str, &str, &[&str]); 3] = [
+    (
+        "read",
+        "Read the files of the project and its git history.",
+        &["run_read"],
+    ),
+    (
+        "shell",
+        "Run commands: tests, and any other that the user allows.",
+        &["run_read", "run_oracle", "run_write"],
+    ),
+    (
+        "code",
+        "Find code by symbol: definitions, uses and calls. Rename it.",
+        &CODE_TOOLS,
+    ),
+];
+
 #[derive(Debug, Clone, Copy)]
 pub struct HarnessTools;
 
 #[async_trait::async_trait]
 impl NativeTools for HarnessTools {
+    fn toolkits(&self, settings: &Settings) -> Vec<NativeToolkit> {
+        let has_servers = !settings.harness.read().language_servers.is_empty();
+        let shared = SHARED_TOOLKITS.iter();
+        let shared = shared.filter(|(name, ..)| *name != "code" || has_servers);
+        shared
+            .map(|(name, description, tools)| {
+                let toolkit = Toolkit {
+                    description: description.to_string(),
+                    tools: tools.iter().map(|v| v.to_string()).collect(),
+                };
+                let schemas = tools.iter().filter_map(|v| harness_tool_schema(v));
+                let declarations = schemas
+                    .map(|v| serde_yaml_ng::from_str(v).expect("a valid declaration"))
+                    .collect();
+                (*name, toolkit, declarations)
+            })
+            .collect()
+    }
+
+    fn describe(&self, functions: &mut Vec<FunctionDeclaration>, settings: &Settings) {
+        describe_listed_commands(functions, &settings.harness.read());
+        describe_code_tools(functions, &settings.harness.read());
+    }
+
     async fn try_eval(
         &self,
         context: &AppContext,
@@ -113,6 +162,21 @@ fn current_pilot(context: &AppContext) -> Option<String> {
     dev_state(&context.conversation.read()).pilot.clone()
 }
 
+/// In a chat, nothing is recorded, and the branch of the user is theirs to change.
+fn is_code_mode(context: &AppContext) -> bool {
+    context.conversation.read().working_mode.is_dev() || current_pilot(context).is_some()
+}
+
+/// Who is asking something of the user.
+fn speaker(context: &AppContext) -> String {
+    if is_code_mode(context) {
+        return current_pilot(context).unwrap_or_else(|| "%lead%".to_string());
+    }
+    let conversation = context.conversation.read();
+    let agent = conversation.agent.as_ref().map(|v| v.name().to_string());
+    agent.unwrap_or_else(|| "The model".to_string())
+}
+
 fn preview(value: &Value, max_chars: usize) -> String {
     let raw = value.to_string();
     match raw.char_indices().nth(max_chars) {
@@ -122,6 +186,9 @@ fn preview(value: &Value, max_chars: usize) -> String {
 }
 
 fn log_tool_event(context: &AppContext, event: &str, call: &ToolCall, detail: &str) {
+    if !is_code_mode(context) {
+        return;
+    }
     let pilot = current_pilot(context).unwrap_or_default();
     log_event(
         &context.settings.harness,
@@ -156,9 +223,9 @@ fn is_question(call: &ToolCall) -> bool {
 }
 
 fn print_intervention_banner(context: &AppContext, message: &str) {
-    let pilot = current_pilot(context).unwrap_or_else(|| "%lead%".to_string());
+    let speaker = speaker(context);
     println!("\n───── INTERVENTION REQUIRED ─────");
-    println!("{pilot} {message}");
+    println!("{speaker} {message}");
     println!("────────────────────────────────");
 }
 
@@ -386,7 +453,7 @@ async fn eval_shell_command(
     let timeout_secs = call.arguments.get("timeout_secs").and_then(|v| v.as_u64());
     let guard = match call.name.as_str() {
         "run_read" => None,
-        _ => base_branch().and_then(|base| BranchGuard::new(&cwd, &base)),
+        _ => base_branch(context).and_then(|base| BranchGuard::new(&cwd, &base)),
     };
     let is_tester = current_pilot(context).as_deref() == Some("%tester%");
     let tests_guard = match repo_root() {
@@ -422,7 +489,10 @@ async fn eval_shell_command(
 }
 
 /// The branch of the user, which gets the work at the end.
-fn base_branch() -> Option<String> {
+fn base_branch(context: &AppContext) -> Option<String> {
+    if !is_code_mode(context) {
+        return None;
+    }
     spec_state(&project_harness_dir().ok()?).ok()?.base_branch
 }
 
@@ -456,7 +526,7 @@ async fn ask_authorization(
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
     let tool = call.name.clone();
-    let warning = base_branch()
+    let warning = base_branch(context)
         .filter(|v| names_branch(line, v))
         .map(|v| format!("\n⚠ It names `{v}`, your branch."))
         .unwrap_or_default();
@@ -499,10 +569,11 @@ async fn ask_authorization(
 #[cfg(test)]
 mod tests {
     use super::{Caller, HarnessTools, describe_backlog_change, has_run_tests, names_branch};
-    use crate::chat::{AppContext, eval_tool_calls};
+    use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::client::{
         Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
     };
+    use crate::config::settings::Settings;
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
@@ -623,6 +694,41 @@ mod tests {
             let results = eval_tool_calls(&config, calls, None).await.unwrap();
             let error = results[0].output["error"].as_str().unwrap();
             assert!(error.contains(expected), "{pilot}: {error}");
+        }
+    }
+
+    #[test]
+    fn roles_and_agents_can_use_the_shared_toolkits() {
+        let names = |settings: &Settings| {
+            let toolkits = HarnessTools.toolkits(settings).into_iter();
+            let names = toolkits.map(|(name, toolkit, declarations)| {
+                let declared: Vec<_> = declarations.into_iter().map(|v| v.name).collect();
+                assert_eq!(declared, toolkit.tools, "{name}");
+                name
+            });
+            names.collect::<Vec<_>>()
+        };
+        let settings = Settings::default();
+        assert_eq!(names(&settings), ["read", "shell"]);
+        let server = serde_json::from_value(json!({"command": "x", "languages": {"rs": "rust"}}));
+        settings.harness.write().language_servers = vec![server.unwrap()];
+        assert_eq!(names(&settings), ["read", "shell", "code"]);
+    }
+
+    #[tokio::test]
+    async fn a_chat_only_has_the_tools_of_its_role() {
+        let config = test_config();
+        config.conversation.write().use_tools = Some("read".into());
+        let input = Input::from_str(&config, "hello", None);
+        let run = async |name: &str, line: &str| {
+            let calls = vec![call(name, json!({"command": line}))];
+            let results = eval_input_calls(&input, calls, create_abort_signal()).await;
+            results.unwrap().remove(0).output
+        };
+        assert_eq!(run("run_read", "echo ok").await["output"], "ok\n");
+        for name in ["run_write", "read_specs", "finish_review"] {
+            let error = run(name, "touch x").await["error"].to_string();
+            assert!(error.contains("you have no tool"), "{name}: {error}");
         }
     }
 

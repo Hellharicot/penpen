@@ -1,10 +1,11 @@
 use crate::chat::attachments::Attachments;
+use crate::chat::delegate::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::{Session, mask_old_tool_outputs};
 use crate::chat::{AppContext, Conversation, chat_completions, patch_messages};
 use crate::client::{
-    ChatCompletionsData, Client, ImageUrl, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
+    ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
+    MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
 };
 use crate::utils::{AbortSignal, strip_think_tag};
 
@@ -196,11 +197,8 @@ impl Input {
             }
         }
         let (temperature, top_p) = (self.role().temperature(), self.role().top_p());
-        let functions = self
-            .config
-            .conversation
-            .read()
-            .select_functions(self.role());
+        drop(conversation);
+        let functions = Some(self.functions()).filter(|v| !v.is_empty());
         Ok(ChatCompletionsData {
             messages,
             temperature,
@@ -208,6 +206,23 @@ impl Input {
             functions,
             stream,
         })
+    }
+
+    /// What the model may call, as things are now: it can load toolkits between two calls.
+    pub fn functions(&self) -> Vec<FunctionDeclaration> {
+        let settings = &self.config.settings;
+        if !settings.tools.read().function_calling {
+            return vec![];
+        }
+        let conversation = self.config.conversation.read();
+        let mut functions = conversation.select_functions(self.role());
+        if let Some(native_tools) = &self.config.native_tools {
+            native_tools.describe(&mut functions, settings);
+        }
+        if self.with_agent {
+            functions.extend(delegate_declaration(&conversation));
+        }
+        functions
     }
 
     pub fn build_messages(&self) -> Result<Vec<Message>> {

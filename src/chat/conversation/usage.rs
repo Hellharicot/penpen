@@ -74,29 +74,19 @@ impl Conversation {
         if self.working_mode.is_dev() {
             self.record_dev_usage(input_tokens, cached_tokens, output_tokens, cost);
         }
-        Self::append_usage_ipc(input_tokens, cached_tokens, output_tokens, cost);
     }
 
-    pub fn record_subagent_usage(
-        &mut self,
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost: f64,
-    ) {
+    /// What an agent that was called spent, at the price of its own model.
+    pub fn record_subagent_usage(&mut self, usage: TokenUsage) {
         if let Some(session) = self.session.as_mut() {
-            session.add_subagent_usage(input_tokens, cached_tokens, output_tokens, cost);
+            session.add_subagent_usage(
+                usage.input_tokens,
+                usage.cached_tokens,
+                usage.output_tokens,
+                usage.cost_usd,
+            );
         }
-        self.last_turn_usage = Some(TokenUsage {
-            input_tokens,
-            cached_tokens,
-            output_tokens,
-            cost_usd: cost,
-        });
-        if self.working_mode.is_dev() {
-            self.record_dev_usage(input_tokens, cached_tokens, output_tokens, cost);
-        }
-        Self::append_usage_ipc(input_tokens, cached_tokens, output_tokens, cost);
+        self.last_turn_usage = Some(usage);
     }
 
     /// What DEV mode spent: counted by whatever runs it. Cached tokens included, so
@@ -110,30 +100,6 @@ impl Conversation {
     ) {
         if let Some(dev) = self.dev.as_mut() {
             dev.record_usage(input_tokens, cached_tokens, output_tokens, cost_usd);
-        }
-    }
-
-    pub(in crate::chat) fn append_usage_ipc(
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost: f64,
-    ) {
-        if let Ok(path) = std::env::var("PENPEN_USAGE_FILE")
-            && !path.is_empty()
-            && let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-        {
-            let line = serde_json::json!({
-                "input": input_tokens,
-                "cached": cached_tokens,
-                "output": output_tokens,
-                "cost": cost,
-                "cache_hit_rate": cache_hit_rate(input_tokens, cached_tokens),
-            });
-            let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
         }
     }
 }
@@ -162,36 +128,5 @@ mod tests {
         assert_eq!(cost_delta(0.048), "+0.048");
         assert_eq!(cost_delta(0.05), "+0.05");
         assert_eq!(cost_delta(2.0), "+2");
-    }
-
-    #[test]
-    fn usage_file_line_carries_cache_hit_rate() {
-        let dir = std::env::temp_dir().join(format!("penpen-usage-ipc-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("usage.jsonl");
-        let _ = std::fs::remove_file(&file);
-        // Tests share the process env: save and restore around the calls.
-        let saved = std::env::var("PENPEN_USAGE_FILE").ok();
-        // SAFETY: single-threaded test, the var is restored right after.
-        unsafe { std::env::set_var("PENPEN_USAGE_FILE", &file) };
-        super::Conversation::append_usage_ipc(100, 80, 10, 0.5);
-        super::Conversation::append_usage_ipc(0, 0, 5, 0.1);
-        // SAFETY: same as above.
-        unsafe {
-            match saved {
-                Some(v) => std::env::set_var("PENPEN_USAGE_FILE", v),
-                None => std::env::remove_var("PENPEN_USAGE_FILE"),
-            }
-        }
-
-        let contents = std::fs::read_to_string(&file).unwrap();
-        let lines: Vec<serde_json::Value> = contents
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0]["cache_hit_rate"].as_f64().unwrap(), 0.8);
-        assert_eq!(lines[1]["cache_hit_rate"].as_f64().unwrap(), 0.0);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
