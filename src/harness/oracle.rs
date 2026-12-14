@@ -4,7 +4,7 @@
 use super::backlog::BacklogTask;
 use super::command_policy::{CommandPolicy, Plan};
 use super::command_runner::{self, Job};
-use super::sandbox;
+use super::sandbox::{self, checks::Checks};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
@@ -12,6 +12,7 @@ use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
+use tokio::task::spawn_blocking;
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,6 +23,10 @@ pub fn is_oracle_tool(name: &str) -> bool {
     ORACLE_TOOLS.contains(&name)
 }
 
+pub const SANDBOX_LIMITS: &str = "It ran without the network, with Git read-only and nothing \
+                                  outside of the project.";
+const MAX_LISTED_FILES: usize = 20;
+
 #[derive(Debug)]
 pub enum Decision {
     Run(Plan),
@@ -31,7 +36,13 @@ pub enum Decision {
 }
 
 /// `run_read` never asks, so the roles that only read cannot get anything else approved.
-pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str) -> Decision {
+pub fn decide(
+    settings: &HarnessSettings,
+    project: &Path,
+    tool: &str,
+    line: &str,
+    has_sandbox: bool,
+) -> Decision {
     let checked = match CommandPolicy::new(settings, project) {
         Ok(policy) => policy.check(line),
         Err(reason) => return Decision::Refuse(reason),
@@ -39,6 +50,10 @@ pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str
     match (tool, checked) {
         ("run_read", Ok(plan)) if !plan.has_oracle() => Decision::Run(plan),
         ("run_oracle", Ok(plan)) if plan.has_oracle() => Decision::Run(plan),
+        // Such as tests that update their snapshots: `run_oracle` would throw them away.
+        ("run_write", Ok(plan)) if has_sandbox && plan.needs_sandbox() => {
+            Decision::Ask("it keeps what a listed command writes".into())
+        }
         (_, Ok(plan)) => {
             let right_tool = if plan.has_oracle() {
                 "run_oracle"
@@ -59,6 +74,49 @@ pub fn is_listed_check(settings: &HarnessSettings, project: &Path, line: &str) -
         || CommandPolicy::new(settings, project)
             .and_then(|v| v.check(line))
             .is_ok_and(|v| v.has_oracle())
+}
+
+/// Runs listed commands, in the sandbox where there is one. `sandbox` is then in the result
+/// when they fail.
+pub async fn run_listed(
+    settings: &Settings,
+    project: &Path,
+    mut plan: Plan,
+    timeout_secs: Option<u64>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    if !plan.needs_sandbox() {
+        return run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await;
+    }
+    let project = project.to_path_buf();
+    let (plan, checks) = spawn_blocking(move || {
+        let mut checks = Checks::new(&project)?;
+        if let Some(checks) = &mut checks {
+            checks.wrap(&mut plan)?;
+        }
+        anyhow::Ok((plan, checks))
+    })
+    .await??;
+    let mut output = run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await?;
+    let Some(checks) = checks else {
+        return Ok(output);
+    };
+    let is_complete = output["timed_out"] == false;
+    let outcome = spawn_blocking(move || checks.finish(is_complete)).await??;
+    if output["exit_code"] != 0 {
+        output["sandbox"] = SANDBOX_LIMITS.into();
+    }
+    if !outcome.written.is_empty() {
+        output["changes"] = json!(outcome.written);
+    }
+    if !outcome.thrown_away.is_empty() {
+        let files = outcome.thrown_away.iter().take(MAX_LISTED_FILES);
+        output["thrown_away"] = json!({
+            "files": files.collect::<Vec<_>>(),
+            "hint": "Run the same command with `run_write` if the project needs them.",
+        });
+    }
+    Ok(output)
 }
 
 pub async fn run_command(
@@ -86,23 +144,29 @@ pub async fn run_success_command(
     let Ok(plan) = plan else {
         return Ok(None);
     };
-    run_check(settings, &task.id, line, plan, abort_signal)
+    run_check(settings, project, &task.id, line, plan, abort_signal)
         .await
         .map(Some)
 }
 
 async fn run_check(
     settings: &Settings,
+    project: &Path,
     what: &str,
     line: &str,
     plan: Plan,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
     println!("{}", dimmed_text(&format!(">> checking {what}: {line}")));
-    let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
+    let result = run_listed(settings, project, plan, None, abort_signal).await?;
     match result["exit_code"] == 0 {
         true => println!("✓ `{line}` passes."),
         false => println!("✗ `{line}` fails."),
+    }
+    if result["sandbox"].is_string() {
+        let hint = "   It ran in the sandbox. If it needs the network, or more of this machine, \
+                    list it in `outside_sandbox` (config.yaml).";
+        println!("{}", dimmed_text(hint));
     }
     Ok(result)
 }
@@ -120,7 +184,7 @@ pub async fn verify_branch(
             .and_then(|v| v.check(&line))
             .map_err(|reason| anyhow!("Unable to check the branch with `{line}`: {reason}"))?;
         let signal = abort_signal.clone();
-        let result = run_check(settings, "the branch", &line, plan, signal).await?;
+        let result = run_check(settings, project, "the branch", &line, plan, signal).await?;
         if result["exit_code"] != 0 {
             return Ok(Some(json!({
                 "error": format!(
@@ -165,7 +229,16 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
             "run_read" if settings.read_commands.is_empty() => continue,
             "run_read" => format!("Also allowed: {}.", settings.read_commands.join(", ")),
             "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
-            "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
+            "run_oracle" => {
+                let listed = format!("Listed: {}.", settings.test_commands.join(", "));
+                match settings.outside_sandbox.is_empty() || !sandbox::is_available() {
+                    true => listed,
+                    false => format!(
+                        "{listed} These already run outside of the sandbox: {}.",
+                        settings.outside_sandbox.join(", ")
+                    ),
+                }
+            }
             _ => continue,
         };
         function.description = format!("{} {listed}", function.description.trim_end());
@@ -180,8 +253,8 @@ fn describe_sandbox(function: &mut FunctionDeclaration, is_available: bool) {
              that Git ignores may be left out."
         }
         ("run_oracle", true) => {
-            "Listed commands run as they are. Others run in a sandbox, without the network, and \
-             what they write is thrown away."
+            "It runs in a sandbox, without the network. What it writes is thrown away, but for lock \
+             files: to keep it, such as snapshots of tests, use `run_write`."
         }
         ("run_write", false) => "The user is asked to allow it every time.",
         ("run_oracle", false) => "The user is asked to allow those that are not listed.",
@@ -290,14 +363,22 @@ mod tests {
     #[test]
     fn each_tool_decides_for_listed_and_unlisted_commands() {
         let settings = HarnessSettings {
-            test_commands: vec!["cargo test".into()],
+            test_commands: vec!["cargo test".into(), "cargo run".into()],
+            outside_sandbox: vec!["cargo run".into()],
             ..Default::default()
         };
-        let decision = |tool, line| match decide(&settings, &std::env::temp_dir(), tool, line) {
-            Decision::Run(_) => "run",
-            Decision::Ask(_) => "ask",
-            Decision::Refuse(_) => "refuse",
-        };
+        let project = std::env::temp_dir();
+        let decision_with =
+            |tool, line, has_sandbox| match decide(&settings, &project, tool, line, has_sandbox) {
+                Decision::Run(_) => "run",
+                Decision::Ask(_) => "ask",
+                Decision::Refuse(_) => "refuse",
+            };
+        let decision = |tool, line| decision_with(tool, line, false);
+        // It can then keep what the command writes.
+        assert_eq!(decision_with("run_write", "cargo test", true), "ask");
+        assert_eq!(decision_with("run_write", "cargo run", true), "refuse");
+        assert_eq!(decision_with("run_write", "ls", true), "refuse");
         for (line, read, oracle, write) in [
             ("ls", "run", "refuse", "refuse"),
             ("cargo test", "refuse", "run", "refuse"),

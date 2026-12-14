@@ -238,14 +238,34 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 ### The Sandbox
 
-On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.11 or later, what is not listed runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
+On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.11 or later, all but what only reads runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
 
 - With `run_write`, you see the diff, and nothing is written before you accept it. Files that Git ignores, such as `.env` or what is in `target`, are listed apart, and only written if you pick it.
-- With `run_oracle`, for checks such as `cargo clippy`, it is thrown away. You are not asked anything.
+- With `run_oracle`, for checks, it is thrown away. You are not asked anything, even for those that are not listed.
 
 An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked for every command that is not listed when there is no `bwrap`, or an older one, and when you start PenPen in your home folder.
 
-Your `test_commands` and your language servers run **outside** of the sandbox, and they run code that agents wrote. List only what you would run yourself. They do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
+#### Your `test_commands`
+
+They run in the sandbox too, without asking, as they run code that agents wrote. What they write is thrown away, except:
+
+- Lock files, such as `Cargo.lock`, which are written to the project.
+- What they generate in folders that Git ignores, such as `target`. It is kept for the next tests, apart from your own, in `~/.cache/penpen/sandbox`. You can delete it. PenPen does when a project was not tested for 30 days, and when a test changes your sources, as with `cargo clippy --fix`.
+
+To keep the rest, such as snapshots, an agent runs the same command with `run_write`, and you see the diff.
+
+Tests that need the network, Docker, a variable of your shell or files of your home folder fail there. List them in `outside_sandbox` too, to run them as they are:
+
+```yaml
+code:
+  test_commands:
+    - cargo test
+    - npm run e2e
+  outside_sandbox:
+    - npm run e2e
+```
+
+These, your language servers, and all your `test_commands` where there is no sandbox, run the code of agents on your machine. List only what you would run yourself. They do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
 
 ### Agents That Do Not Ask
 

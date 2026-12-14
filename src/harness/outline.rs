@@ -141,6 +141,11 @@ pub fn is_always_in_scope(file: &str) -> bool {
     ALWAYS_IN_SCOPE.contains(&name)
 }
 
+/// Written by tools, not by agents.
+pub fn is_lock_file(file: &str) -> bool {
+    is_always_in_scope(file) && !file.ends_with(".gitignore")
+}
+
 fn head_commit() -> String {
     match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
         Ok((true, commit, _)) => commit.trim().to_string(),

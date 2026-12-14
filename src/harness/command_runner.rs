@@ -82,7 +82,7 @@ fn run_blocking(
     let (output, output_done) = collect_output(reader, max_chars);
     let (plan, is_approved) = match job {
         Job::Plan(plan) => (plan, false),
-        Job::Approved { line, cwd } => (shell_plan(line, cwd), true),
+        Job::Approved { line, cwd } => (shell_plan(line, cwd, vec![]), true),
     };
     let mut runner = Runner {
         plan: &plan,
@@ -117,12 +117,15 @@ fn run_blocking(
     Ok(result)
 }
 
-fn shell_plan(line: String, cwd: PathBuf) -> Plan {
+/// A line that only a shell can read, run by `wrapper` if there is one.
+pub fn shell_plan(line: String, cwd: PathBuf, wrapper: Vec<String>) -> Plan {
     let step = Step {
         argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
         stdout: Stream::Out,
         stderr: Stream::Err,
         is_oracle: false,
+        is_outside: false,
+        wrapper,
     };
     Plan {
         cwd,
@@ -230,7 +233,8 @@ impl Runner<'_> {
                     Stream::Null => Stdio::null(),
                 })
             };
-            let mut command = match step.argv[0].as_str() {
+            let argv = [&step.wrapper[..], &step.argv[..]].concat();
+            let mut command = match argv[0].as_str() {
                 "git" => git_command(),
                 program => Command::new(program),
             };
@@ -240,7 +244,7 @@ impl Runner<'_> {
                 }
             }
             command
-                .args(&step.argv[1..])
+                .args(&argv[1..])
                 .current_dir(&self.plan.cwd)
                 .stdin(std::mem::replace(&mut input, next_input))
                 .stdout(stdio(step.stdout)?)
