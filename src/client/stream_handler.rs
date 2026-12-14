@@ -62,10 +62,6 @@ impl SseHandler {
         self.abort_signal.clone()
     }
 
-    pub fn tool_calls(&self) -> &[ToolCall] {
-        &self.tool_calls
-    }
-
     pub fn usage(&mut self, input_tokens: u64, cached_tokens: u64, output_tokens: u64) {
         self.usage = Some((input_tokens, cached_tokens, output_tokens));
     }

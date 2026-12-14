@@ -137,7 +137,7 @@ impl Conversation {
             ("agents_dir", display_path(&paths::agents_dir())),
             ("messages_file", display_path(&self.messages_file())),
         ];
-        if let Ok((_, Some(log_path))) = log_config(self.working_mode.is_serve()) {
+        if let Some((_, log_path)) = log_config() {
             items.push(("log_path", display_path(&log_path)));
         }
         let output = items

@@ -60,7 +60,6 @@ impl WireFormat for OpenAiFormat {
         Ok(ChatCompletionsOutput {
             text: with_thinking(thinking, text(&message.content).unwrap_or_default()),
             tool_calls: read_tool_calls(message.tool_calls)?,
-            id: response.id,
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.cached_tokens(),
@@ -144,7 +143,6 @@ pub struct Request {
 
 #[derive(Deserialize)]
 pub struct Response {
-    id: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     choices: Vec<Choice>,
     #[serde(default, deserialize_with = "nullable")]

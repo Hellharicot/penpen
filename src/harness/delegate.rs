@@ -314,7 +314,6 @@ async fn subagent_stream_once(
     Ok(crate::client::ChatCompletionsOutput {
         text,
         tool_calls,
-        id: None,
         input_tokens: usage.map(|(i, _, _)| i),
         output_tokens: usage.map(|(_, _, o)| o),
         cached_tokens: usage.map(|(_, c, _)| c),
@@ -823,11 +822,7 @@ mod tests {
     impl crate::client::Client for FlakyThenOkClient {
         fn model(&self) -> &Model {
             &self.model
-        }
-        fn model_mut(&mut self) -> &mut Model {
-            &mut self.model
-        }
-        async fn chat_completions(
+        }        async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -892,11 +887,7 @@ mod tests {
         impl crate::client::Client for Always400 {
             fn model(&self) -> &Model {
                 &self.model
-            }
-            fn model_mut(&mut self) -> &mut Model {
-                &mut self.model
-            }
-            async fn chat_completions(
+            }            async fn chat_completions(
                 &self,
                 _data: ChatCompletionsData,
             ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -978,11 +969,7 @@ mod tests {
     impl crate::client::Client for AlwaysToolCallClient {
         fn model(&self) -> &Model {
             &self.model
-        }
-        fn model_mut(&mut self) -> &mut Model {
-            &mut self.model
-        }
-        async fn chat_completions(
+        }        async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -999,7 +986,6 @@ mod tests {
                             .as_nanos()
                     )),
                 )],
-                id: None,
                 input_tokens: Some(1),
                 output_tokens: Some(1),
                 cached_tokens: Some(0),

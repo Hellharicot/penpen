@@ -16,7 +16,6 @@ pub struct ChatCompletionsData {
 pub struct ChatCompletionsOutput {
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
-    pub id: Option<String>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
@@ -67,5 +66,4 @@ pub type RerankOutput = Vec<RerankResult>;
 #[derive(Debug, Deserialize)]
 pub struct RerankResult {
     pub index: usize,
-    pub relevance_score: f64,
 }

@@ -179,16 +179,6 @@ impl Conversation {
         Ok(())
     }
 
-    pub fn all_roles() -> Vec<Role> {
-        let names = Self::list_roles().into_iter();
-        names
-            .filter_map(|name| {
-                let content = read_to_string(paths::role_file(&name)).ok()?;
-                Some(Role::new(&name, &content))
-            })
-            .collect()
-    }
-
     /// Sorted by name.
     pub fn list_roles() -> Vec<String> {
         let mut names = HashSet::new();

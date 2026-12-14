@@ -309,7 +309,8 @@ mod tests {
         }
         deltas.finish(&mut writer).unwrap();
         writer.finish().unwrap();
-        let calls = handler.tool_calls().iter();
+        let (_, calls, _) = handler.take_with_usage();
+        let calls = calls.iter();
         calls.map(|v| json!([v.id, v.name, v.arguments])).collect()
     }
 

@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 pub type Shared<T> = Arc<RwLock<T>>;
 
-const SERVE_ADDR: &str = "127.0.0.1:8000";
 const SYNC_MODELS_URL: &str =
     "https://raw.githubusercontent.com/hellharicot/penpen/refs/heads/main/models.yaml";
 
@@ -249,18 +248,6 @@ impl Default for RunFlags {
     }
 }
 
-/// The built-in HTTP server.
-#[derive(Debug, Clone, Default)]
-pub struct ServeSettings {
-    pub serve_addr: Option<String>,
-}
-
-impl ServeSettings {
-    pub fn serve_addr(&self) -> String {
-        self.serve_addr.clone().unwrap_or_else(|| SERVE_ADDR.into())
-    }
-}
-
 /// One independently shared handle per settings part.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
@@ -272,26 +259,4 @@ pub struct Settings {
     pub tools: Shared<ToolSettings>,
     pub harness: Shared<HarnessSettings>,
     pub run: Shared<RunFlags>,
-    pub serve: Shared<ServeSettings>,
-}
-
-fn copy<T: Clone>(part: &Shared<T>) -> Shared<T> {
-    Arc::new(RwLock::new(part.read().clone()))
-}
-
-impl Settings {
-    /// Independent copy, so an isolated run (a server request) cannot affect the original.
-    pub fn fork(&self) -> Self {
-        Self {
-            providers: copy(&self.providers),
-            display: copy(&self.display),
-            repl: copy(&self.repl),
-            sessions: copy(&self.sessions),
-            rag: copy(&self.rag),
-            tools: copy(&self.tools),
-            harness: copy(&self.harness),
-            run: copy(&self.run),
-            serve: copy(&self.serve),
-        }
-    }
 }

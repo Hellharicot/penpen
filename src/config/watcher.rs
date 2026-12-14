@@ -82,7 +82,6 @@ pub fn reload_config(path: &Path, settings: &Settings) {
             *settings.tools.write() = new_settings.tools.read().clone();
             *settings.harness.write() = new_settings.harness.read().clone();
             *settings.run.write() = new_settings.run.read().clone();
-            *settings.serve.write() = new_settings.serve.read().clone();
             log::info!("Reloaded config from '{}'", path.display());
         }
         Err(err) => {

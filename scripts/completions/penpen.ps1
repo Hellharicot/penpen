@@ -34,7 +34,6 @@ Register-ArgumentCompleter -Native -CommandName 'penpen' -ScriptBlock {
             [CompletionResult]::new('--agent-variable', '--agent-variable', [CompletionResultType]::ParameterName, 'Set agent variables')
             [CompletionResult]::new('--rag', '--rag', [CompletionResultType]::ParameterName, 'Start a RAG')
             [CompletionResult]::new('--rebuild-rag', '--rebuild-rag', [CompletionResultType]::ParameterName, 'Rebuild the RAG to sync document changes')
-            [CompletionResult]::new('--serve', '--serve', [CompletionResultType]::ParameterName, 'Serve the LLM API')
             [CompletionResult]::new('-c', '-c', [CompletionResultType]::ParameterName, 'Start the REPL in CODE mode')
             [CompletionResult]::new('--code', '--code', [CompletionResultType]::ParameterName, 'Start the REPL in CODE mode')
             [CompletionResult]::new('-f', '-f', [CompletionResultType]::ParameterName, 'Include files, directories, or URLs')

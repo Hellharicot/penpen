@@ -30,17 +30,6 @@ impl AppContext {
         self.native_tools = Some(native_tools);
         self
     }
-
-    /// Independent copy of the settings, the registry and the conversation.
-    pub fn fork(&self) -> Self {
-        let mut conversation = self.conversation.read().clone();
-        conversation.settings = self.settings.fork();
-        conversation.tool_registry = Arc::new(RwLock::new(self.tool_registry.read().clone()));
-        Self {
-            native_tools: self.native_tools.clone(),
-            ..Self::new(conversation)
-        }
-    }
 }
 
 impl Default for AppContext {

@@ -29,7 +29,6 @@ _penpen() {
 '--agent-variable[Set agent variables]' \
 '--rag[Start a RAG]:RAG:->rags' \
 '--rebuild-rag[Rebuild the RAG to sync document changes]' \
-'--serve[Serve the LLM API]' \
 '-c[Start the REPL in CODE mode]' \
 '--code[Start the REPL in CODE mode]' \
 '*-f[Include files, directories, or URLs]:FILE:_files' \

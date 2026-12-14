@@ -45,7 +45,6 @@ module completions {
     --agent-variable                                    # Set agent variables
     --rag: string@"nu-complete penpen rag"              # Start a RAG
     --rebuild-rag                                       # Rebuild the RAG to sync document changes
-    --serve                                             # Serve the LLM API
     --code(-c)                                          # Start the REPL in CODE mode
     --file(-f): string                                  # Include files, directories, or URLs
     --no-stream(-S)                                     # Turn off stream mode

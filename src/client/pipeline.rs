@@ -27,8 +27,6 @@ use std::time::Duration;
 pub trait Client: Sync + Send {
     fn model(&self) -> &Model;
 
-    fn model_mut(&mut self) -> &mut Model;
-
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput>;
 
     async fn chat_completions_streaming(
@@ -137,10 +135,6 @@ impl ApiClient {
 impl Client for ApiClient {
     fn model(&self) -> &Model {
         &self.model
-    }
-
-    fn model_mut(&mut self) -> &mut Model {
-        &mut self.model
     }
 
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {

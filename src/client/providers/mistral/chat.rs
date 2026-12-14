@@ -80,7 +80,6 @@ impl WireFormat for MistralFormat {
         Ok(ChatCompletionsOutput {
             text,
             tool_calls: read_tool_calls(message.tool_calls)?,
-            id: response.id,
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.cached_tokens(),
@@ -275,7 +274,6 @@ fn build_tool_exchange(
 
 #[derive(Deserialize)]
 pub struct Response {
-    id: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     choices: Vec<Choice>,
     #[serde(default, deserialize_with = "nullable")]

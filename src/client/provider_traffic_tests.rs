@@ -229,7 +229,6 @@ async fn chat_case(client: &dyn Client, data: ChatCompletionsData, reply: Reply)
         json!({
             "text": v.text,
             "tool_calls": v.tool_calls,
-            "id": v.id,
             "usage": [v.input_tokens, v.cached_tokens, v.output_tokens],
         })
     });
@@ -269,7 +268,7 @@ async fn rerank_case(client: &dyn Client, reply: Reply) -> Value {
     let data = RerankData::new("q".into(), vec!["a".into(), "b".into()], 1);
     let result = client.rerank(&data).await.map(|v| {
         v.iter()
-            .map(|v| json!([v.index, v.relevance_score]))
+            .map(|v| json!(v.index))
             .collect()
     });
     json!({"request": server.join().unwrap(), "result": outcome(result)})
