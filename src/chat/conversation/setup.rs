@@ -4,7 +4,8 @@ use crate::config::file::load_settings;
 use crate::config::settings::{ModelDefaults, Settings};
 use crate::config::{WorkingMode, paths};
 use crate::function::{
-    Functions, Toolkit, Toolkits, WEB_SEARCH, search_provider, web_search_declaration,
+    Functions, Toolkit, Toolkits, WEB_FETCH, WEB_SEARCH, search_provider, web_fetch_declaration,
+    web_search_declaration,
 };
 
 use anyhow::{Result, bail};
@@ -46,15 +47,18 @@ impl Conversation {
     pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
         let mut functions = Functions::init(&paths::tools_dir())?;
         let mut toolkits = Toolkits::init(&paths::toolkits_file())?;
+        functions.add_built_in(web_fetch_declaration());
+        let mut web = vec![WEB_FETCH.to_string()];
         // Without a key, it would only give errors to the model.
         if search_provider(&self.settings.search.read()).is_some() {
             functions.add_built_in(web_search_declaration());
-            let web = Toolkit {
-                description: "Search the web.".into(),
-                tools: vec![WEB_SEARCH.into()],
-            };
-            toolkits.add_built_in("web", web);
+            web.push(WEB_SEARCH.to_string());
         }
+        let web = Toolkit {
+            description: "Search the web and read its pages.".into(),
+            tools: web,
+        };
+        toolkits.add_built_in("web", web);
         let mut tools = self.tool_registry.write();
         tools.functions = functions;
         tools.toolkits = toolkits;

@@ -74,7 +74,17 @@ pub async fn fetch_with_loaders(
         Ok(ref client) => client,
         Err(ref err) => bail!("{err}"),
     };
-    let mut res = client.get(path).send().await?;
+    let res = client.get(path).send().await?;
+    read_response(res, loaders, path, allow_media).await
+}
+
+/// Its text and its extension, with the loader of its type if there is one.
+pub async fn read_response(
+    mut res: reqwest::Response,
+    loaders: &HashMap<String, String>,
+    path: &str,
+    allow_media: bool,
+) -> Result<(String, String)> {
     if !res.status().is_success() {
         bail!("Invalid status: {}", res.status());
     }

@@ -97,7 +97,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 45] = [
+pub const HARNESS_TOOLS: [&str; 46] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -141,6 +141,7 @@ pub const HARNESS_TOOLS: [&str; 45] = [
     "write_outline",
     "get_git_diff",
     "web_search",
+    "web_fetch",
     "read_activity",
     "finish_backlog",
 ];
@@ -188,6 +189,7 @@ harness_asset!(TOOL_RENAME_SYMBOL, "tools/rename_symbol.yaml");
 harness_asset!(TOOL_WRITE_OUTLINE, "tools/write_outline.yaml");
 harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.yaml");
 harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
+harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.yaml");
 harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
 harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
 
@@ -236,6 +238,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "write_outline" => Some(TOOL_WRITE_OUTLINE),
         "get_git_diff" => Some(TOOL_GET_GIT_DIFF),
         "web_search" => Some(TOOL_WEB_SEARCH),
+        "web_fetch" => Some(TOOL_WEB_FETCH),
         "read_activity" => Some(TOOL_READ_ACTIVITY),
         "finish_backlog" => Some(TOOL_FINISH_BACKLOG),
         _ => None,
@@ -283,6 +286,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "find_symbol",
             "find_references",
             "web_search",
+            "web_fetch",
             "write_exploration",
         ],
         "outliner" => &[
@@ -408,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exhaustive_11_roles_x_45_tools() {
+    fn isp_matrix_exhaustive_11_roles_x_46_tools() {
         let expected: &[(&str, &[&str])] = &[
             (
                 "read_spec",
@@ -498,6 +502,7 @@ mod tests {
             ),
             ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
+            ("web_fetch", &["explorer"]),
             ("read_activity", &["lead", "reviewer"]),
             ("outline_file", &["explorer", "outliner"]),
             ("find_symbol", &["explorer", "outliner"]),

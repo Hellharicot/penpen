@@ -183,7 +183,7 @@ Roles and agents can use the tools of CODE mode. Name them, or their toolkit, in
 | `read` | `run_read` | Reads the files of the current folder and its git history, without asking. |
 | `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands`, and asks you for anything else. See [Commands Agents Can Run](#commands-agents-can-run). |
 | `code` | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
-| `web` | `web_search` | Only with the key of a search provider. |
+| `web` | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
 
 The model gets the tools that you name at once. Those of a toolkit only take room once it has loaded it with `load_toolkit`, unless there is only one. Your own toolkits are in `tools/toolkits.yaml`: one with the same name as a built-in one replaces it.
 
