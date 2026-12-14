@@ -28,6 +28,7 @@ use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
 use crate::harness::sandbox::is_available;
+use crate::harness::seen::Seen;
 use crate::harness::state::{Status, simple_state, spec_state};
 use crate::harness::test_scope::TestsGuard;
 use crate::harness::{
@@ -112,63 +113,14 @@ impl NativeTools for HarnessTools {
         call: &ToolCall,
         abort_signal: Option<AbortSignal>,
     ) -> Option<Value> {
-        if abort_signal.as_ref().is_some_and(|v| v.aborted()) {
-            return Some(json!({"error": "not run: the user interrupted"}));
-        }
-        log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
-        if let Some(output) = refuse_outside_role_cap(context, call) {
-            return Some(output);
-        }
-        if let Some(change) = backlog_change(call)
-            && !ask_backlog_change(context, &change).await
+        let output = eval_tool(context, call, abort_signal).await?;
+        // Now, as the user may change the documents while the next tools run.
+        if output.get("error").is_none()
+            && let Err(err) = record_seen(context, call)
         {
-            return Some(json!({"error": "refused by the user: the backlog is approved"}));
+            println!("{WARNING} {err:#}");
         }
-        if call.name == "request_info" && ask_caller(str_argument(call, "question")) {
-            return Some(json!({"status": "asked: the answer will be your next message"}));
-        }
-        if is_question(call) {
-            print_intervention_banner(context, "has a question for you.");
-        }
-        match check_review(context, call, abort_signal.clone()).await {
-            Ok(None) => {}
-            Ok(Some(refusal)) => return Some(refusal),
-            Err(err) => return Some(json!({"error": err.to_string()})),
-        }
-        if is_control_tool(&call.name) {
-            return Some(match check_report(context, call, abort_signal).await {
-                Ok(None) => eval_control(call),
-                Ok(Some(refusal)) => refusal,
-                Err(err) => json!({"error": err.to_string()}),
-            });
-        }
-        if is_blackboard_tool(&call.name) {
-            return Some(to_output(eval_blackboard_tool(&call.name, &call.arguments)));
-        }
-        if is_oracle_tool(&call.name) {
-            let result = match call.name.as_str() {
-                "get_git_diff" => eval_git_diff(&context.settings, &call.arguments),
-                _ => eval_shell_command(context, call, abort_signal).await,
-            };
-            return Some(to_output(result.map(Some)));
-        }
-        if is_edit_tool(&call.name) {
-            return Some(to_output(edit(context, call).await.map(Some)));
-        }
-        if call.name == "rename_symbol" {
-            return Some(to_output(
-                rename(context, call, abort_signal).await.map(Some),
-            ));
-        }
-        if is_code_tool(&call.name) {
-            let settings = &context.settings;
-            let result = eval_code_tool(settings, &call.name, &call.arguments, abort_signal).await;
-            return Some(to_output(result.map(Some)));
-        }
-        if is_delegate_tool(&call.name) {
-            return Some(delegate(context, call, abort_signal).await);
-        }
-        None
+        Some(output)
     }
 
     fn after_calls(&self, context: &AppContext, results: &[ToolResult]) {
@@ -177,6 +129,95 @@ impl NativeTools for HarnessTools {
             log_tool_event(context, "tool_result", &result.call, &detail);
         }
     }
+}
+
+/// `None` if it is not a tool of the harness.
+async fn eval_tool(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Option<Value> {
+    if abort_signal.as_ref().is_some_and(|v| v.aborted()) {
+        return Some(json!({"error": "not run: the user interrupted"}));
+    }
+    log_tool_event(context, "tool_call", call, &preview(&call.arguments, 120));
+    if let Some(output) = refuse_outside_role_cap(context, call) {
+        return Some(output);
+    }
+    match refuse_erasing(context, call) {
+        Ok(None) => {}
+        Ok(Some(refusal)) => return Some(refusal),
+        Err(err) => return Some(json!({"error": err.to_string()})),
+    }
+    if let Some(change) = backlog_change(call)
+        && !ask_backlog_change(context, &change).await
+    {
+        return Some(json!({"error": "refused by the user: the backlog is approved"}));
+    }
+    if call.name == "request_info" && ask_caller(str_argument(call, "question")) {
+        return Some(json!({"status": "asked: the answer will be your next message"}));
+    }
+    if is_question(call) {
+        print_intervention_banner(context, "has a question for you.");
+    }
+    match check_review(context, call, abort_signal.clone()).await {
+        Ok(None) => {}
+        Ok(Some(refusal)) => return Some(refusal),
+        Err(err) => return Some(json!({"error": err.to_string()})),
+    }
+    if is_control_tool(&call.name) {
+        return Some(match check_report(context, call, abort_signal).await {
+            Ok(None) => eval_control(call),
+            Ok(Some(refusal)) => refusal,
+            Err(err) => json!({"error": err.to_string()}),
+        });
+    }
+    if is_blackboard_tool(&call.name) {
+        return Some(to_output(eval_blackboard_tool(&call.name, &call.arguments)));
+    }
+    if is_oracle_tool(&call.name) {
+        let result = match call.name.as_str() {
+            "get_git_diff" => eval_git_diff(&context.settings, &call.arguments),
+            _ => eval_shell_command(context, call, abort_signal).await,
+        };
+        return Some(to_output(result.map(Some)));
+    }
+    if is_edit_tool(&call.name) {
+        return Some(to_output(edit(context, call).await.map(Some)));
+    }
+    if call.name == "rename_symbol" {
+        return Some(to_output(
+            rename(context, call, abort_signal).await.map(Some),
+        ));
+    }
+    if is_code_tool(&call.name) {
+        let settings = &context.settings;
+        let result = eval_code_tool(settings, &call.name, &call.arguments, abort_signal).await;
+        return Some(to_output(result.map(Some)));
+    }
+    if is_delegate_tool(&call.name) {
+        return Some(delegate(context, call, abort_signal).await);
+    }
+    None
+}
+
+/// What the user changed in a document is told to the agent before it writes over it.
+fn refuse_erasing(context: &AppContext, call: &ToolCall) -> Result<Option<Value>> {
+    let Some(pilot) = current_pilot(context) else {
+        return Ok(None);
+    };
+    let dir = project_harness_dir()?;
+    let seen = Seen::by(&dir, &pilot);
+    seen.map_or(Ok(None), |v| v.refuse(&call.name))
+}
+
+fn record_seen(context: &AppContext, call: &ToolCall) -> Result<()> {
+    let Some(pilot) = current_pilot(context) else {
+        return Ok(());
+    };
+    let dir = project_harness_dir()?;
+    let seen = Seen::by(&dir, &pilot);
+    seen.map_or(Ok(()), |v| v.record(&call.name))
 }
 
 fn current_pilot(context: &AppContext) -> Option<String> {
@@ -758,6 +799,39 @@ mod tests {
         assert!(err.contains("ask_explorer"), "err: {err}");
         assert!(err.contains("%dev%"), "err: {err}");
         assert!(err.contains("fail-closed"), "err: {err}");
+    }
+
+    #[test]
+    fn an_agent_is_refused_over_what_the_user_changed() {
+        in_repository("seen", |_| {
+            let dir = crate::harness::project_harness_dir().unwrap();
+            crate::harness::init_blackboard(&dir, "main").unwrap();
+            let config = test_config();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let run = |pilot: &str, tool: &str, arguments: Value| {
+                dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+                let calls = vec![call(tool, arguments)];
+                let results = runtime.block_on(eval_tool_calls(&config, calls, None));
+                results.unwrap().remove(0).output
+            };
+            let spec =
+                |title: &str| json!({"title": title, "given": "g", "when": "w", "then": "t"});
+            let added = run("%specifier%", "add_spec", spec("mine"));
+            assert!(added["error"].is_null(), "{added}");
+            let path = dir.join("specs.yaml");
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text.replace("mine", "yours")).unwrap();
+            let refused = run("%specifier%", "add_spec", spec("more"));
+            assert!(
+                refused["changes"].as_str().unwrap().contains("yours"),
+                "{refused}"
+            );
+            let added = run("%specifier%", "add_spec", spec("more"));
+            assert!(added["error"].is_null(), "{added}");
+            let specs = std::fs::read_to_string(&path).unwrap();
+            assert!(specs.contains("yours") && specs.contains("more"), "{specs}");
+            let _ = std::fs::remove_dir_all(dir);
+        });
     }
 
     #[tokio::test]

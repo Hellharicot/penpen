@@ -1,11 +1,12 @@
 //! `specs.yaml`: the objectives `OBJ-x`. Every write also records the file's checksum in
 //! `state.yaml`.
 
+use crate::harness::seen::write_document;
 use crate::harness::state::record_checksum;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
 pub const SPECS_FILE: &str = "specs.yaml";
@@ -69,8 +70,7 @@ pub fn specs_path(dir: &Path) -> std::path::PathBuf {
 pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let text = serde_yaml_ng::to_string(specs).context("Unable to serialize `specs.yaml`")?;
-    let path = specs_path(dir);
-    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    write_document(dir, SPECS_FILE, &text)?;
     record_checksum(dir, SPECS_FILE)?;
     Ok(())
 }

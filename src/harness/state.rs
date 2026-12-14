@@ -570,11 +570,8 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
 }
 
 pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
-    let path = dir.join(file);
-    write(&path, body.trim_start_matches('\n'))
-        .with_context(|| format!("Unable to write `{}`", path.display()))?;
-    record_checksum(dir, file)?;
-    Ok(())
+    crate::harness::seen::write_document(dir, file, body.trim_start_matches('\n'))?;
+    record_checksum(dir, file)
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ use crate::harness::gate::{ask_gate, open_document, read_label};
 use crate::harness::oracle::run_success_command;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
+use crate::harness::seen::Seen;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{
@@ -200,7 +201,19 @@ async fn run_pilot_turn(
             dev_state_mut(&mut conversation).last_turn_usage = Default::default();
             conversation.last_turn_usage = None;
         }
-        let user_msg = Message::new(MessageRole::User, MessageContent::Text(message.to_string()));
+        let mut message = message.to_string();
+        if let Some(seen) = harness_dir.as_ref().and_then(|v| Seen::by(v, pilot)) {
+            match is_resumed {
+                true => {
+                    if let Some(changes) = seen.take_changes()? {
+                        message = format!("{message}\n\n{changes}");
+                        println!("{}", dimmed_text("  with your changes to the documents"));
+                    }
+                }
+                false => seen.forget(),
+            }
+        }
+        let user_msg = Message::new(MessageRole::User, MessageContent::Text(message));
         let mut session = dev_state_mut(&mut config.conversation.write())
             .pilot_session
             .take()

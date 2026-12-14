@@ -282,7 +282,7 @@ In a chat, you accept each change.
 
 ### Between the Phases
 
-When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there.
+When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
 ### The End of a Feature
 

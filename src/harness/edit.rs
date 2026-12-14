@@ -258,8 +258,8 @@ pub fn is_ignored(root: &Path, path: &Path) -> bool {
     status.map_or(true, |v| v.code() != Some(1))
 }
 
-/// Not through a file, as the text may be a secret.
-fn diff(before: &Path, after: &str) -> Result<Vec<String>> {
+/// The second text does not go through a file, as it may be a secret.
+pub fn diff(before: &Path, after: &str) -> Result<Vec<String>> {
     let mut child = git_command()
         .args(["diff", "--no-index", "--no-color", "--no-ext-diff"])
         .args(["--no-textconv", "--text", "--"])
