@@ -79,7 +79,7 @@ pub async fn eval_web_fetch(
 }
 
 fn page(url: &str, text: &str, offset: usize, max_chars: usize) -> Value {
-    let text = text.trim();
+    let text = tidy(text);
     let total = text.chars().count();
     let part: String = text.chars().skip(offset).take(max_chars).collect();
     let end = offset.saturating_add(part.chars().count());
@@ -93,6 +93,24 @@ fn page(url: &str, text: &str, offset: usize, max_chars: usize) -> Value {
             format!("Cut at {end} of {total} characters. To go on: `offset` {end}").into();
     }
     output
+}
+
+/// Pages come with a lot of space around lists and menus.
+fn tidy(text: &str) -> String {
+    let mut lines: Vec<String> = vec![];
+    for line in text.trim().lines() {
+        let line = match line.split_once("- ") {
+            Some((indent, item)) if indent.trim().is_empty() => {
+                format!("{indent}- {}", item.trim_start())
+            }
+            _ => line.to_string(),
+        };
+        let line = line.trim_end();
+        if !line.is_empty() || lines.last().is_some_and(|v| !v.is_empty()) {
+            lines.push(line.to_string());
+        }
+    }
+    lines.join("\n")
 }
 
 fn check_url(text: &str) -> Result<Url> {
@@ -163,7 +181,7 @@ impl Resolve for PublicResolver {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_url, eval_web_fetch, is_public, page};
+    use super::{check_url, eval_web_fetch, is_public, page, tidy};
 
     use serde_json::json;
 
@@ -210,6 +228,12 @@ mod tests {
             format!("{error:#}").contains("on this machine"),
             "{error:#}"
         );
+    }
+
+    #[test]
+    fn the_empty_space_of_a_page_is_left_out() {
+        let text = " \nTitle   \n  \n \n\n-      item\n    code - x\n";
+        assert_eq!(tidy(text), "Title\n\n- item\n    code - x");
     }
 
     #[test]

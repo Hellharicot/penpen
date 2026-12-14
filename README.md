@@ -181,7 +181,7 @@ Roles and agents can use the tools of CODE mode. Name them, or their toolkit, in
 | Toolkit | Tools | Use |
 | --- | --- | --- |
 | `read` | `run_read` | Reads the files of the current folder and its git history, without asking. |
-| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands`, and asks you for anything else. See [Commands Agents Can Run](#commands-agents-can-run). |
+| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands` and other checks, and shows you what a command changes before writing it. See [Commands Agents Can Run](#commands-agents-can-run). |
 | `code` | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
 | `web` | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
 
@@ -234,7 +234,22 @@ Each entry is the start of a command: `cargo test` allows `cargo test --lib`, bu
 
 PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 
-Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. For everything else, PenPen asks you, or tells the agent why it was refused.
+Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. Everything else goes through the sandbox.
+
+### The Sandbox
+
+On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), what is not listed runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
+
+- With `run_write`, you see the diff, and nothing is written before you accept it.
+- With `run_oracle`, for checks such as `cargo clippy`, it is thrown away. You are not asked anything.
+
+An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked for every command that is not listed when there is no `bwrap`, or when you start PenPen in your home folder.
+
+Your `test_commands` and your language servers run **outside** of the sandbox, and they run code that agents wrote. List only what you would run yourself.
+
+### Agents That Do Not Ask
+
+With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox, nor to changes of an approved backlog, to the next phase or to questions.
 
 ## The Scope of Each Task
 
@@ -288,7 +303,7 @@ For example, to make `%specifier%` use Mistral Small instead of the default mode
 model: mistral:mistral-small-latest
 ```
 
-The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` and `variables`.
+The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions`, `variables` and `yes_man`.
 
 In custom REPL prompts (`left_prompt` / `right_prompt`), two placeholders are available: `{reasoning}` = the model's configured reasoning level (e.g. `high`, from `reasoning` in `clients.yaml`; empty if none) and `{thinking}` = the last `<think>...</think>` block of the last assistant message (empty if none).
 

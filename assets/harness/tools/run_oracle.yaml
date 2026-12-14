@@ -1,8 +1,7 @@
 name: run_oracle
 description: >-
   Runs a command that checks the work, such as tests, a compiler or a linter, at the project
-  root. The commands listed by the user run without asking; for any other, the user is
-  asked. Write listed commands simply, without variables, $(...) or redirections to a file;
+  root. Write listed commands simply, without variables, $(...) or redirections to a file;
   they can be joined with run_read commands by |, &&, || and ;. `exit_code` is then not 0 if
   a listed command failed or did not run, even before a pipe, or if what follows it after &&
   failed. `! grep -rn old src` succeeds when nothing is found. Long output keeps its start
@@ -16,5 +15,8 @@ parameters:
     timeout_secs:
       type: integer
       description: Timeout in seconds, capped by the user's configuration.
+    outside_sandbox:
+      type: boolean
+      description: Only for a check that is not listed and that the sandbox stops, as it needs the network for example. The user is always asked.
   required:
     - command
