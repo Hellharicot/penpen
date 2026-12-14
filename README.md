@@ -113,7 +113,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - **CODE mode:** `:code`, `:chat`, `:next`, `:reload`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 
-`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once.
+`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once. Tab completes the paths, as it does for the documents of a RAG.
 
 #### Runtime settings (`:set`)
 

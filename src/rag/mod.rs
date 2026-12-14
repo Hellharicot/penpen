@@ -9,6 +9,8 @@ mod setup;
 mod splitter;
 mod storage;
 
+pub use self::setup::ask_documents;
+
 use self::data::{DocumentId, FileId, RagData, RagDocument, RagFile};
 use crate::client::Model;
 use crate::config::RagContext;

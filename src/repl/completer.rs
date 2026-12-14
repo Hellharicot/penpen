@@ -1,8 +1,9 @@
 use super::completion_menu::with_header;
+use super::parse::{last_word, quote_word};
 use super::{REPL_COMMANDS, ReplCommand};
 use crate::chat::{Conversation, ModelChoice, ModelStatus, StateFlags};
 use crate::config::settings::Shared;
-use crate::utils::fuzzy_filter;
+use crate::utils::{complete_path, fuzzy_filter};
 
 use reedline::{Color, Completer, CompletionResult, Span, Suggestion};
 
@@ -43,6 +44,11 @@ impl Completer for ReplCompleter {
                     .map(|(value, description)| create_suggestion(&value, description, span)),
             );
             return CompletionResult::fresh(suggestions);
+        }
+
+        if cmd == ":file" && parts_len > 1 {
+            let start = parts[1].1;
+            return CompletionResult::fresh(complete_files(&line[start..], start, pos));
         }
 
         let state = self.conversation.read().state();
@@ -106,6 +112,25 @@ impl Completer for ReplCompleter {
         }
         CompletionResult::fresh(suggestions)
     }
+}
+
+/// The files for the word at the end of `args`, which start at `offset` in the line.
+fn complete_files(args: &str, offset: usize, pos: usize) -> Vec<Suggestion> {
+    let Some((start, typed)) = last_word(args) else {
+        return vec![];
+    };
+    let span = Span::new(offset + start, pos);
+    let suggestions = complete_path(&typed).into_iter().filter_map(|found| {
+        let is_dir = found.is_dir();
+        Some(Suggestion {
+            display_override: Some(found.name),
+            style: is_dir.then(|| Color::Blue.bold()),
+            // A directory goes on with what is in it.
+            append_whitespace: !is_dir,
+            ..create_suggestion(&quote_word(&found.path)?, "", span)
+        })
+    });
+    suggestions.collect()
 }
 
 /// In color: the current one, then the active ones, then the others.
@@ -234,7 +259,7 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{complete_models, split_line};
+    use super::{complete_files, complete_models, split_line};
     use crate::chat::{ModelChoice, ModelStatus};
 
     use reedline::Span;
@@ -275,5 +300,21 @@ mod tests {
             split_line(":set highlight t"),
             vec![(":set", 0), ("highlight", 5), ("t", 15)],
         );
+    }
+
+    #[test]
+    fn files_are_completed_where_they_are_typed() {
+        // Tests run at the root of the crate.
+        let found = |args: &str| {
+            let found = complete_files(args, 6, 6 + args.len());
+            let found = found
+                .into_iter()
+                .map(|v| (v.value, v.span.start, v.append_whitespace));
+            found.collect::<Vec<_>>()
+        };
+        assert_eq!(found("Cargo.to"), [("Cargo.toml".to_string(), 6, true)]);
+        assert_eq!(found("Cargo.toml sr"), [("src/".to_string(), 17, false)]);
+        assert_eq!(found("src/mai"), [("src/main.rs".to_string(), 6, true)]);
+        assert!(found("Cargo.toml -- sr").is_empty());
     }
 }

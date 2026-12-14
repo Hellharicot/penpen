@@ -1,6 +1,7 @@
 mod abort_signal;
 mod clipboard;
 mod command;
+mod complete_path;
 mod crypto;
 mod git;
 mod html_to_md;
@@ -19,6 +20,7 @@ pub use self::clipboard::set_text;
 pub use self::command::{
     SHELL, edit_file, run_command, run_command_with_output, run_loader_command,
 };
+pub use self::complete_path::{common_start, complete_path};
 pub use self::crypto::{base64_encode, sha256};
 
 pub use self::git::{current_branch, git};

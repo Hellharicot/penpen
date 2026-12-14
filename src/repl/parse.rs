@@ -90,6 +90,10 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
     }
 
     if !word.is_empty() && word != "--" {
+        // A quote that completion opened may still be.
+        if let Some(quote) = unbalance.filter(|v| *v != '`') {
+            word.push(quote);
+        }
         words.push(unquote_word(&word));
     }
     let text = match text_starts_at {
@@ -100,9 +104,51 @@ pub fn split_args_text(line: &str, is_win: bool) -> (Vec<String>, &str) {
     (words, text)
 }
 
+/// The word being typed at the end of the files of `:file`: where it starts, and what it
+/// means without its quotes. `None` in the text that follows `--`.
+pub fn last_word(args: &str) -> Option<(usize, String)> {
+    let mut start = 0;
+    let mut word = String::new();
+    let mut quote = None;
+    let mut is_escaped = false;
+    for (i, c) in args.char_indices() {
+        match quote {
+            Some(open) if open == c => quote = None,
+            Some(_) => word.push(c),
+            None if c.is_whitespace() && !is_escaped => {
+                if word == "--" {
+                    return None;
+                }
+                word.clear();
+                start = i + c.len_utf8();
+            }
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if c == '\\' && !cfg!(windows) && !is_escaped => {
+                is_escaped = true;
+                continue;
+            }
+            None => word.push(c),
+        }
+        is_escaped = false;
+    }
+    Some((start, word))
+}
+
+/// As `split_args_text` reads it back. `None` for a name that has both quotes.
+pub fn quote_word(word: &str) -> Option<String> {
+    let is_plain = !word.contains(|c: char| c.is_whitespace() || "\"'`".contains(c))
+        && (cfg!(windows) || !word.contains('\\'));
+    if is_plain {
+        return Some(word.to_string());
+    }
+    let mut quotes = ['"', '\''].into_iter();
+    let quote = quotes.find(|v| !word.contains(*v))?;
+    Some(format!("{quote}{word}{quote}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_command, split_args_text};
+    use super::{last_word, parse_command, quote_word, split_args_text};
 
     use fancy_regex::Regex;
 
@@ -191,5 +237,32 @@ mod tests {
             split_args_text(r#".\file.txt C:\dir\file.txt"#, true),
             (vec![".\\file.txt".into(), "C:\\dir\\file.txt".into()], "")
         );
+    }
+
+    #[test]
+    fn the_word_being_typed_is_found() {
+        let word = last_word;
+        let found = |start, text: &str| Some((start, text.to_string()));
+        assert_eq!(word(""), found(0, ""));
+        assert_eq!(word("src/ma"), found(0, "src/ma"));
+        assert_eq!(word("a.txt src/"), found(6, "src/"));
+        assert_eq!(word("a.txt "), found(6, ""));
+        assert_eq!(word("a \"my dir/b"), found(2, "my dir/b"));
+        assert_eq!(word("\"my dir/\"b"), found(0, "my dir/b"));
+        assert_eq!(word("a -- some te"), None);
+        assert_eq!(word("--"), found(0, "--"));
+        #[cfg(not(windows))]
+        assert_eq!(word("my\\ dir/b"), found(0, "my dir/b"));
+    }
+
+    #[test]
+    fn quoted_words_are_read_back() {
+        for name in ["plain.txt", "my dir/a b.txt", "it's", "say \"hi\"", "a`b"] {
+            let quoted = quote_word(name).unwrap();
+            let (words, _) = split_args_text(&format!("{quoted} other"), false);
+            assert_eq!(words, [name, "other"], "{quoted}");
+        }
+        assert_eq!(quote_word("both ' and \""), None);
+        assert_eq!(split_args_text("\"my dir/", false).0, ["my dir/"]);
     }
 }
