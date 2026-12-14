@@ -32,7 +32,7 @@ impl WireFormat for MistralFormat {
         mut params: Params,
         model: &Model,
     ) -> Result<Request> {
-        let messages = build_messages(data.messages, can_reason(model));
+        let messages = build_messages(data.messages, model.can_reason());
         let tools = data.functions.filter(|v| !v.is_empty());
         if tools.is_none() {
             // About the tools of the request: refused without any.
@@ -218,10 +218,6 @@ fn read_reasoning(model: &Model) -> Result<Reasoning> {
             )
         }),
     }
-}
-
-fn can_reason(model: &Model) -> bool {
-    model.data().supports_reasoning || model.reasoning().is_some()
 }
 
 #[derive(Serialize)]

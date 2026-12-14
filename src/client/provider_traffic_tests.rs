@@ -740,6 +740,7 @@ async fn gemini() {
     let reply = json!({"models": [
         {
             "name": "models/gemini-a", "inputTokenLimit": 1048576, "outputTokenLimit": 65536,
+            "thinking": true,
             "supportedGenerationMethods": ["generateContent", "countTokens"],
         },
         {
