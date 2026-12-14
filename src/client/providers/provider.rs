@@ -1,18 +1,24 @@
 //! What PenPen needs to know about a provider.
+use super::models_api::ModelsApi;
 use super::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
 use crate::client::Model;
 use crate::config::providers::ProviderEntry;
 
 use anyhow::{Result, anyhow};
 use indexmap::IndexMap;
+use reqwest::Method;
 use serde_json::Value;
 
 /// The API a request is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Api {
-    Chat { stream: bool },
+    Chat {
+        stream: bool,
+    },
     Embeddings,
     Rerank,
+    /// The only one without a body nor a model.
+    Models,
 }
 
 /// A setting the first-run setup asks for.
@@ -44,6 +50,11 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// `None` when it does not list what the user can use.
+    fn models_api(&self) -> Option<&'static ModelsApi> {
+        None
+    }
+
     fn request(
         &self,
         entry: &ProviderEntry,
@@ -57,6 +68,7 @@ pub trait Provider: Send + Sync {
 pub struct RequestData {
     pub url: String,
     pub headers: IndexMap<String, String>,
+    /// `null` to read something instead of sending it.
     pub body: Value,
 }
 
@@ -67,8 +79,17 @@ impl RequestData {
             headers: Default::default(),
             body,
         };
-        request.header("content-type", "application/json");
+        if request.method() == Method::POST {
+            request.header("content-type", "application/json");
+        }
         request
+    }
+
+    pub fn method(&self) -> Method {
+        match self.body {
+            Value::Null => Method::GET,
+            _ => Method::POST,
+        }
     }
 
     pub fn bearer_auth(&mut self, token: String) {
@@ -105,6 +126,7 @@ pub struct ApiKeyProvider {
     pub stream_path: Option<&'static str>,
     pub embeddings: Option<(&'static dyn EmbeddingsFormat, &'static str)>,
     pub rerank: Option<(&'static dyn RerankFormat, &'static str)>,
+    pub models: Option<&'static ModelsApi>,
     pub setup_prompts: &'static [SetupPrompt],
     /// Servers known by name: their names also work as a `type`, and give the
     /// `api_base` when an entry has none.
@@ -152,6 +174,7 @@ impl ApiKeyProvider {
             stream_path: None,
             embeddings: None,
             rerank: None,
+            models: None,
             setup_prompts: &[API_KEY_PROMPT],
             known_hosts: &[],
         }
@@ -187,6 +210,7 @@ impl ApiKeyProvider {
                 let host_path = self.host_of(entry).and_then(|v| v.rerank_path);
                 host_path.or(self.rerank.map(|(_, path)| path))
             }
+            Api::Models => self.models.map(|v| v.path),
         };
         path.ok_or_else(|| anyhow!("Unsupported api"))
     }
@@ -215,6 +239,10 @@ impl Provider for ApiKeyProvider {
 
     fn rerank_format(&self) -> Option<&'static dyn RerankFormat> {
         self.rerank.map(|(format, _)| format)
+    }
+
+    fn models_api(&self) -> Option<&'static ModelsApi> {
+        self.models
     }
 
     fn request(

@@ -14,9 +14,6 @@ use std::sync::Arc;
 
 pub type Shared<T> = Arc<RwLock<T>>;
 
-const SYNC_MODELS_URL: &str =
-    "https://raw.githubusercontent.com/hellharicot/penpen/refs/heads/main/models.yaml";
-
 pub const DEFAULT_ORACLE_TIMEOUT_SECS: u64 = 600;
 pub const DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS: u64 = 120;
 pub const DEFAULT_MAX_TOOL_OUTPUT_CHARS: usize = 12_000;
@@ -45,15 +42,6 @@ pub struct ModelDefaults {
 pub struct ProviderSettings {
     pub clients: Vec<ProviderEntry>,
     pub user_agent: Option<String>,
-    pub sync_models_url: Option<String>,
-}
-
-impl ProviderSettings {
-    pub fn sync_models_url(&self) -> String {
-        self.sync_models_url
-            .clone()
-            .unwrap_or_else(|| SYNC_MODELS_URL.into())
-    }
 }
 
 /// How output is rendered in the terminal.

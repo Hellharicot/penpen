@@ -178,8 +178,6 @@ activity_log_max_lines: 50000
 # ---- misc ----
 # Set User-Agent HTTP header, use `auto` for penpen/<current-version>
 user_agent: null
-# URL to sync model changes from, e.g., https://cdn.jsdelivr.net/gh/hellharicot/penpen@main/models.yaml
-sync_models_url: https://raw.githubusercontent.com/hellharicot/penpen/refs/heads/main/models.yaml
 
 # ---- clients ----
 clients:

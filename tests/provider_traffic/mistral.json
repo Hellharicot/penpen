@@ -618,5 +618,36 @@
     "random_seed": 7,
     "stop": "END",
     "safe_prompt": true
+  },
+  "models": {
+    "request": {
+      "url": "https://api.mistral.ai/v1/models",
+      "headers": {
+        "authorization": "Bearer key"
+      },
+      "body": null
+    },
+    "result": [
+      {
+        "name": "embed",
+        "type": "embedding",
+        "max_input_tokens": 8192,
+        "max_tokens_per_chunk": 8192
+      },
+      {
+        "name": "large-2611",
+        "type": "chat",
+        "max_input_tokens": 262144,
+        "supports_vision": true,
+        "supports_function_calling": true
+      },
+      {
+        "name": "large-latest",
+        "type": "chat",
+        "max_input_tokens": 262144,
+        "supports_vision": true,
+        "supports_function_calling": true
+      }
+    ]
   }
 }

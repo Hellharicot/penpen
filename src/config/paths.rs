@@ -165,6 +165,6 @@ pub fn agent_rag_file(agent_name: &str, rag_name: &str) -> PathBuf {
     agent_dir(agent_name).join(format!("{rag_name}.yaml"))
 }
 
-pub fn models_override_file() -> PathBuf {
-    local_path("models-override.yaml")
+pub fn synced_models_file() -> PathBuf {
+    local_path("synced-models.yaml")
 }

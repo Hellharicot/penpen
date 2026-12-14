@@ -563,5 +563,25 @@
       "END"
     ],
     "reasoning_effort": "low"
+  },
+  "models": {
+    "request": {
+      "url": "https://api.openai.com/v1/models",
+      "headers": {
+        "openai-organization": "org",
+        "authorization": "Bearer key"
+      },
+      "body": null
+    },
+    "result": [
+      {
+        "name": "gpt-a",
+        "type": "chat"
+      },
+      {
+        "name": "gpt-b",
+        "type": "chat"
+      }
+    ]
   }
 }

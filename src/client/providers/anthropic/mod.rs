@@ -1,6 +1,7 @@
 //! Anthropic: the Claude models.
 
 mod chat;
+mod models;
 
 pub use self::chat::ClaudeFormat;
 
@@ -10,6 +11,7 @@ pub const CLAUDE: ApiKeyProvider = ApiKeyProvider {
     default_api_base: Some("https://api.anthropic.com/v1"),
     auth: Auth::Header("x-api-key"),
     headers: &[("anthropic-version", "2023-06-01")],
+    models: Some(&models::MODELS),
     chat_path: "/messages",
     ..ApiKeyProvider::new("claude", &ClaudeFormat)
 };

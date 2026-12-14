@@ -8,7 +8,7 @@ use super::providers::kinds;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
-    Model, RerankData, SseEvent, SseHandler, ToolCall, ToolResult, init_client,
+    Model, RerankData, SseEvent, SseHandler, ToolCall, ToolResult, fetch_models, init_client,
 };
 use crate::config::providers::ModelData;
 use crate::config::settings::{ProviderSettings, Shared};
@@ -104,7 +104,7 @@ fn serve_once(reply: Reply) -> JoinHandle<Value> {
         json!({
             "url": url,
             "headers": headers,
-            "body": serde_json::from_slice::<Value>(&body).unwrap(),
+            "body": serde_json::from_slice::<Value>(&body).unwrap_or_default(),
         })
     })
 }
@@ -270,6 +270,13 @@ async fn rerank_case(client: &dyn Client, reply: Reply) -> Value {
         .rerank(&data)
         .await
         .map(|v| v.iter().map(|v| json!(v.index)).collect());
+    json!({"request": server.join().unwrap(), "result": outcome(result)})
+}
+
+async fn models_case(entry: &Value, reply: Value) -> Value {
+    let server = serve_once(Reply::json(reply));
+    let entry = serde_json::from_value(entry.clone()).unwrap();
+    let result = fetch_models(&entry, None).await.map(|v| json!(v));
     json!({"request": server.join().unwrap(), "result": outcome(result)})
 }
 
@@ -443,6 +450,8 @@ async fn openai() {
     let mut cases = openai_like(entry.clone()).await;
     let params = json!({"seed": 7, "stop": ["END"], "reasoning_effort": "low"});
     cases.push(("chat_params", params_case(&entry, params).await));
+    let reply = json!({"data": [{"id": "gpt-b"}, {"id": "gpt-a"}, {"id": "whisper-1"}]});
+    cases.push(("models", models_case(&entry, reply).await));
     check("openai", cases);
 }
 
@@ -482,6 +491,19 @@ async fn mistral() {
     cases.push(("chat_reasoning", case));
     let params = json!({"random_seed": 7, "stop": "END", "safe_prompt": true});
     cases.push(("chat_params", params_case(&entry, params).await));
+    let reply = json!({"object": "list", "data": [
+        {
+            "id": "large-2611", "aliases": ["large-latest"], "max_context_length": 262144,
+            "capabilities": {"completion_chat": true, "function_calling": true, "vision": true},
+        },
+        {
+            "id": "large-latest", "aliases": ["large-2611"], "max_context_length": 262144,
+            "capabilities": {"completion_chat": true, "function_calling": true, "vision": true},
+        },
+        {"id": "embed", "max_context_length": 8192, "capabilities": {"embedding": true}},
+        {"id": "ocr", "max_context_length": 8192, "capabilities": {"ocr": true}},
+    ]});
+    cases.push(("models", models_case(&entry, reply).await));
     check("mistral", cases);
 }
 
@@ -516,6 +538,14 @@ async fn claude() {
     let result = send_chat(client.as_ref(), simple_chat()).await;
     let case = outcome(result.map(|_| json!("sent")));
     cases.push(("chat_params_with_thinking", case));
+    let reply = json!({"has_more": false, "data": [
+        {
+            "id": "claude-a", "max_input_tokens": 1000000, "max_tokens": 128000,
+            "capabilities": {"image_input": {"supported": false}},
+        },
+        {"id": "claude-b", "max_input_tokens": null, "max_tokens": null, "capabilities": null},
+    ]});
+    cases.push(("models", models_case(&entry, reply).await));
     check("claude", cases);
 }
 
@@ -609,6 +639,18 @@ async fn gemini() {
     let mut cases = cases;
     let params = json!({"topK": 40, "stopSequences": ["END"]});
     cases.push(("chat_params", params_case(&entry, params).await));
+    let reply = json!({"models": [
+        {
+            "name": "models/gemini-a", "inputTokenLimit": 1048576, "outputTokenLimit": 65536,
+            "supportedGenerationMethods": ["generateContent", "countTokens"],
+        },
+        {
+            "name": "models/gemini-embedding", "inputTokenLimit": 2048,
+            "supportedGenerationMethods": ["embedContent"],
+        },
+        {"name": "models/veo", "supportedGenerationMethods": ["predictLongRunning"]},
+    ]});
+    cases.push(("models", models_case(&entry, reply).await));
     check("gemini", cases);
 }
 

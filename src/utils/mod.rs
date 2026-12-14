@@ -34,7 +34,7 @@ pub use self::path::{
 pub use self::render_prompt::render_prompt;
 pub use self::request::{
     CrawlOptions, DEFAULT_EXTENSION, MEDIA_URL_EXTENSION, Page, RECURSIVE_URL_LOADER,
-    crawl_website, fetch, fetch_models, fetch_with_loaders,
+    crawl_website, fetch_with_loaders,
 };
 pub use self::spinner::{
     Spinner, abortable_run_with_spinner, abortable_run_with_spinner_rx, spawn_spinner,

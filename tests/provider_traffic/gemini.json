@@ -530,5 +530,30 @@
         "END"
       ]
     }
+  },
+  "models": {
+    "request": {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+      "headers": {
+        "x-goog-api-key": "key"
+      },
+      "body": null
+    },
+    "result": [
+      {
+        "name": "gemini-a",
+        "type": "chat",
+        "max_input_tokens": 1048576,
+        "max_output_tokens": 65536,
+        "supports_vision": true,
+        "supports_function_calling": true
+      },
+      {
+        "name": "gemini-embedding",
+        "type": "embedding",
+        "max_input_tokens": 2048,
+        "max_tokens_per_chunk": 2048
+      }
+    ]
   }
 }

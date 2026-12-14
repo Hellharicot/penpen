@@ -26,6 +26,14 @@ Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases]
 
 Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, VoyageAI, any OpenAI-Compatible API provider.
 
+### Up-to-Date Models
+
+`penpen --sync-models` asks the API of each client in your `config.yaml` which models you can use, with their limits and abilities, and saves them in `synced-models.yaml`. Run it again whenever you want the new ones.
+
+- The models you list in `config.yaml` stay first, and what you set for them wins. What you leave out is completed.
+- Few APIs give their prices: PenPen completes them with its own list, when it knows the model.
+- Azure OpenAI does not list your deployments: add them to `config.yaml`.
+
 ### Starting PenPen
 
 PenPen always answers in its REPL. What you give it on the command line sets it up:

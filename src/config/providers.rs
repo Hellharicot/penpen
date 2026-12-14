@@ -145,6 +145,40 @@ impl ModelData {
         }
     }
 
+    /// Takes from `other` what is not set here about the model itself: its limits, prices
+    /// and abilities. Not how to talk to it.
+    pub fn fill_facts(&mut self, other: &Self) {
+        self.max_input_tokens = self.max_input_tokens.or(other.max_input_tokens);
+        self.max_output_tokens = self.max_output_tokens.or(other.max_output_tokens);
+        self.require_max_tokens |= other.require_max_tokens;
+        self.input_price = self.input_price.or(other.input_price);
+        self.output_price = self.output_price.or(other.output_price);
+        self.cache_read_price = self.cache_read_price.or(other.cache_read_price);
+        self.supports_vision |= other.supports_vision;
+        self.supports_function_calling |= other.supports_function_calling;
+        self.max_tokens_per_chunk = self.max_tokens_per_chunk.or(other.max_tokens_per_chunk);
+        self.default_chunk_size = self.default_chunk_size.or(other.default_chunk_size);
+        self.max_batch_size = self.max_batch_size.or(other.max_batch_size);
+    }
+
+    /// The same, over what is set here.
+    pub fn copy_facts(&mut self, other: &Self) {
+        let mut facts = other.clone();
+        facts.fill_facts(self);
+        *self = Self {
+            name: std::mem::take(&mut self.name),
+            real_name: self.real_name.take(),
+            reasoning: self.reasoning.take(),
+            extensions: std::mem::take(&mut self.extensions),
+            params: std::mem::take(&mut self.params),
+            use_max_completion_tokens: self.use_max_completion_tokens,
+            no_stream: self.no_stream,
+            no_system_message: self.no_system_message,
+            system_prompt_prefix: self.system_prompt_prefix.take(),
+            ..facts
+        };
+    }
+
     pub fn has_patch(&self) -> bool {
         self.legacy_patch.is_some()
     }
