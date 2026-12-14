@@ -265,6 +265,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 ///
 /// Choices that are not obvious from the lists:
 /// - only pilots delegate, so a sub-agent can never start another one;
+/// - the specifier knows the project through the explorer only: it says what is wanted, not how;
 /// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`;
 /// - the explorer answers questions and the outliner traces the scope of a task: the others
 ///   get what these two found, not their tools;
@@ -283,6 +284,8 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_review",
             "read_architecture",
             "read_tasks",
+            "read_exploration",
+            "ask_explorer",
         ],
         "auditor" => &[
             "read_spec",
@@ -466,7 +469,10 @@ mod tests {
             ("finish_specs", &["specifier"]),
             ("read_audit", &["specifier", "auditor", "reviewer"]),
             ("read_review", &["specifier", "reviewer"]),
-            ("read_exploration", &["auditor", "planner", "lead", "fixer"]),
+            (
+                "read_exploration",
+                &["specifier", "auditor", "planner", "lead", "fixer"],
+            ),
             ("read_fix", &["lead"]),
             (
                 "read_architecture",
@@ -493,7 +499,7 @@ mod tests {
             ("write_exploration", &["explorer"]),
             ("write_fix", &["fixer"]),
             ("write_architecture", &["planner"]),
-            ("ask_explorer", &["auditor", "planner", "lead"]),
+            ("ask_explorer", &["specifier", "auditor", "planner", "lead"]),
             ("dispatch_backlogger", &["planner", "lead"]),
             ("ask_tester", &["reviewer"]),
             ("ask_fixer", &["lead"]),
@@ -571,10 +577,23 @@ mod tests {
             assert_eq!(has, role == "planner", "write_architecture for {role}");
         }
         assert!(!harness_role_tool_cap("backlogger").contains(&"read_exploration"));
-        for tool in ["read_exploration", "read_fix", "write_fix"] {
+        // It only learns about the code from the explorer.
+        for tool in [
+            "run_read",
+            "outline_file",
+            "find_symbol",
+            "find_references",
+            "get_git_diff",
+            "read_fix",
+            "write_fix",
+            "dispatch_backlogger",
+            "ask_tester",
+            "ask_fixer",
+            "dispatch_dev",
+        ] {
             assert!(
                 !harness_role_tool_cap("specifier").contains(&tool),
-                "blind specifier violated: {tool}"
+                "the specifier sees the code, or runs another agent: {tool}"
             );
         }
         for role in ["planner", "lead"] {
@@ -583,14 +602,7 @@ mod tests {
                 "read_audit for {role}"
             );
         }
-        for role in [
-            "explorer",
-            "outliner",
-            "dev",
-            "tester",
-            "specifier",
-            "backlogger",
-        ] {
+        for role in ["explorer", "outliner", "dev", "tester", "backlogger"] {
             for t in [
                 "ask_explorer",
                 "dispatch_backlogger",
