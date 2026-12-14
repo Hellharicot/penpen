@@ -17,7 +17,7 @@ pub use self::abort_signal::{
 };
 pub use self::clipboard::set_text;
 pub use self::command::{
-    SHELL, edit_file, edit_files, run_command, run_command_with_output, run_loader_command,
+    SHELL, edit_file, run_command, run_command_with_output, run_loader_command,
 };
 pub use self::crypto::{base64_encode, sha256};
 

@@ -51,15 +51,16 @@ fn read_model(Item { id, fields }: Item) -> Option<ModelData> {
         let mut values = paths.iter().filter_map(|v| fields.pointer(v)?.as_u64());
         values.find(|v| *v > 0)
     };
-    let max_input_tokens = number(&[
+    let context_tokens = number(&[
         "/context_length",
         "/context_window",
         "/max_context_length",
         "/max_model_len",
-        "/max_input_tokens",
         "/metadata/context_length",
-    ])
-    .map(|v| v as usize);
+    ]);
+    let max_input_tokens = number(&["/max_input_tokens"]);
+    let shares_context = max_input_tokens.is_none() && context_tokens.is_some();
+    let max_input_tokens = max_input_tokens.or(context_tokens).map(|v| v as usize);
     // Tags that name no use PenPen has are those of a generator of images or speech.
     let tags = fields.pointer("/metadata/tags").and_then(|v| v.as_array());
     let is_other = tags.is_some_and(|tags| {
@@ -79,6 +80,7 @@ fn read_model(Item { id, fields }: Item) -> Option<ModelData> {
     }
     model.max_input_tokens = max_input_tokens;
     if model.model_type == "chat" {
+        model.shares_context = shares_context;
         let max_output_tokens = number(&[
             "/max_completion_tokens",
             "/top_provider/max_completion_tokens",
@@ -159,7 +161,7 @@ mod tests {
         assert_eq!(
             read(open_router),
             json!([{
-                "name": "a/chat", "type": "chat", "max_input_tokens": 1000, "max_output_tokens": 100,
+                "name": "a/chat", "type": "chat", "max_input_tokens": 1000, "shares_context": true, "max_output_tokens": 100,
                 "input_price": 0.15, "output_price": 0.6,
                 "supports_vision": true, "supports_function_calling": true,
             }])
@@ -176,7 +178,7 @@ mod tests {
             read(deep_infra),
             json!([
                 {
-                    "name": "b/vlm", "type": "chat", "max_input_tokens": 2000,
+                    "name": "b/vlm", "type": "chat", "max_input_tokens": 2000, "shares_context": true,
                     "max_output_tokens": 200, "input_price": 0.08, "output_price": 0.16,
                     "supports_vision": true,
                 },

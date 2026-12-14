@@ -70,7 +70,7 @@ pub fn choose_model(choices: Vec<ModelChoice>) -> Result<Option<String>> {
         description: v.description,
         status: v.status,
     });
-    let help = "● current  ○ active  others: available | tokens, $ per million | 👁 images  ⚒ tools | type to filter";
+    let help = "● current  ○ active | tokens, shared: input and output together | $ per million | 👁 images  ⚒ tools | type to filter";
     show(
         "Model:",
         Some(ModelChoice::header()),

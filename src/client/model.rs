@@ -92,7 +92,7 @@ impl Model {
 
     /// The names of the columns of `description`, for a chat model.
     pub fn description_header() -> String {
-        chat_columns("context", "output", "$ in", "$ out", "can")
+        chat_columns("input", "output", "$ in", "$ out", "tool")
     }
 
     pub fn description(&self) -> String {
@@ -108,7 +108,10 @@ impl Model {
                     ..
                 } = &self.data;
                 let max_input_tokens = stringify_option_value(max_input_tokens);
-                let max_output_tokens = stringify_option_value(max_output_tokens);
+                let max_output_tokens = match max_output_tokens {
+                    None if self.data.shares_context => "shared".to_string(),
+                    value => stringify_option_value(value),
+                };
                 let input_price = stringify_option_value(input_price);
                 let output_price = stringify_option_value(output_price);
                 let mut capabilities = vec![];
@@ -251,13 +254,27 @@ impl Model {
     }
 
     pub fn guard_max_input_tokens(&self, messages: &[Message]) -> Result<()> {
+        let Some(limit) = self.data.max_input_tokens else {
+            return Ok(());
+        };
         let total_tokens = self.total_tokens(messages) + BASIS_TOKENS;
-        if let Some(max_input_tokens) = self.data.max_input_tokens
-            && total_tokens >= max_input_tokens
-        {
-            bail!("Exceed max_input_tokens limit")
+        // What is asked for the answer is taken from a shared context.
+        let answer_tokens = match self.data.shares_context {
+            true => self.max_tokens_param().unwrap_or_default().max(0) as usize,
+            false => 0,
+        };
+        if total_tokens + answer_tokens < limit {
+            return Ok(());
         }
-        Ok(())
+        match answer_tokens {
+            0 => {
+                bail!("Too long for the model: about {total_tokens} tokens, for a limit of {limit}")
+            }
+            _ => bail!(
+                "Too long for the model: about {total_tokens} tokens, and {answer_tokens} for the \
+                 answer, for a context of {limit}"
+            ),
+        }
     }
 }
 
@@ -328,7 +345,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::Model;
-    use crate::client::{Message, ToolCall, ToolResult};
+    use crate::client::{Message, MessageContent, MessageRole, ToolCall, ToolResult};
     use crate::utils::estimate_token_length;
 
     use serde_json::json;
@@ -359,5 +376,26 @@ mod tests {
         let model = Model::new("c", "m");
         assert_eq!(model.messages_tokens(&messages), expected);
         assert_eq!(model.messages_tokens(&[]), 0);
+    }
+
+    #[test]
+    fn the_answer_counts_in_a_shared_context() {
+        let text = "word ".repeat(80);
+        let messages = [Message::new(MessageRole::User, MessageContent::Text(text))];
+        let mut model = Model::new("c", "m");
+        let tokens = model.total_tokens(&messages);
+        model.data_mut().max_input_tokens = Some(tokens + 50);
+        model.set_max_tokens(Some(100), true);
+        model.guard_max_input_tokens(&messages).unwrap();
+        assert!(model.description().contains("/      100"));
+
+        model.data_mut().shares_context = true;
+        let error = model.guard_max_input_tokens(&messages).unwrap_err();
+        assert!(error.to_string().contains("100 for the answer"), "{error}");
+        model.set_max_tokens(None, false);
+        model.guard_max_input_tokens(&messages).unwrap();
+        assert!(model.description().contains("/   shared"));
+        model.data_mut().max_input_tokens = Some(tokens);
+        assert!(model.guard_max_input_tokens(&messages).is_err());
     }
 }

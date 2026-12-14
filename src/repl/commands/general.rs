@@ -2,6 +2,7 @@
 use super::menu::choose_model;
 use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::Conversation;
+use crate::utils::dimmed_text;
 
 use anyhow::{Result, bail};
 
@@ -10,18 +11,21 @@ pub fn unknown_command() -> Result<Flow> {
 }
 
 pub fn help(_call: &Invocation) -> Result<Flow> {
+    println!("{}", dimmed_text("command         shortcut  what it does"));
     for command in REPL_COMMANDS.iter() {
-        // The actions are under their thing: `:role`, then `edit`.
         let name = match command.name.split_once(' ') {
+            // The actions are under their thing: `:role`, then `edit`.
             Some((_, action)) => format!("    {action}"),
+            // Nothing but a shortcut.
+            None if command.name == command.shortcut => String::new(),
             None => command.name.to_string(),
         };
-        println!("{name:<14} {}", command.description);
+        let shortcut = command.shortcut;
+        println!("{name:<15} {shortcut:<9} {}", command.description);
     }
     println!(
         r###"
 :role, :session, :agent, :rag, :model and :phase alone show a list to choose from.
-:@<agent>      Use an agent, like :agent <agent>
 
 Type ::: to start multi-line editing, type ::: to finish it.
 Press Ctrl+O to open an editor for editing the input buffer.
@@ -39,6 +43,11 @@ pub fn info(call: &Invocation) -> Result<Flow> {
 
 pub fn config(call: &Invocation) -> Result<Flow> {
     call.config.settings.repl.read().edit_config()?;
+    Ok(Flow::Continue)
+}
+
+pub fn clients(call: &Invocation) -> Result<Flow> {
+    call.config.settings.repl.read().edit_clients()?;
     Ok(Flow::Continue)
 }
 

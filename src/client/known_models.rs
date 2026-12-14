@@ -279,4 +279,29 @@ mod tests {
         let error = check_clients(&settings).unwrap_err().to_string();
         assert!(error.contains("my-server"), "{error}");
     }
+
+    #[test]
+    fn an_output_limit_is_not_added_to_a_shared_context() {
+        let models =
+            |list: serde_json::Value| -> Vec<ModelData> { serde_json::from_value(list).unwrap() };
+        let available = models(json!([
+            {"name": "shared", "max_input_tokens": 100, "shares_context": true},
+            {"name": "both", "max_input_tokens": 100, "shares_context": true, "max_output_tokens": 9},
+            {"name": "apart", "max_input_tokens": 100},
+        ]));
+        let known = models(json!([
+            {"name": "shared", "max_output_tokens": 5},
+            {"name": "both", "max_output_tokens": 5},
+            {"name": "apart", "max_output_tokens": 5},
+        ]));
+        let configured = models(json!([{"name": "shared"}, {"name": "both"}, {"name": "apart"}]));
+        for configured in [&configured[..], &[]] {
+            let combined = combine(configured, Some(&available), &known);
+            let limits = combined
+                .iter()
+                .map(|v| (v.shares_context, v.max_output_tokens));
+            let expected = [(true, None), (true, Some(9)), (false, Some(5))];
+            assert!(limits.eq(expected), "{combined:?}");
+        }
+    }
 }

@@ -2114,6 +2114,7 @@ dependencies = [
  "jiff 0.2.46",
  "libc",
  "log",
+ "nu-ansi-term",
  "parking_lot",
  "postcard",
  "pretty_assertions",

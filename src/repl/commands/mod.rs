@@ -56,6 +56,8 @@ pub enum Handler {
 #[derive(Debug, Clone)]
 pub struct ReplCommand {
     pub name: &'static str,
+    /// Another way to type it. Empty when there is none.
+    pub shortcut: &'static str,
     pub description: &'static str,
     pub state: AssertState,
     pub handler: Handler,
@@ -70,10 +72,15 @@ impl ReplCommand {
     ) -> Self {
         Self {
             name,
+            shortcut: "",
             description,
             state,
             handler,
         }
+    }
+
+    fn shortcut(self, shortcut: &'static str) -> Self {
+        Self { shortcut, ..self }
     }
 
     pub fn is_valid(&self, flags: StateFlags) -> bool {
@@ -96,7 +103,8 @@ fn commands() -> Vec<ReplCommand> {
     vec![
         c(":help", "Show this help", always, Plain(general::help)),
         c(":info", "Show the settings and where things are", always, Plain(general::info)),
-        c(":config", "Edit config.yaml and clients.yaml", always, Plain(general::config)),
+        c(":config", "Edit config.yaml: how PenPen behaves", always, Plain(general::config)),
+        c(":clients", "Edit clients.yaml: your providers and models", always, Plain(general::clients)),
         c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
         c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
@@ -115,15 +123,13 @@ fn commands() -> Vec<ReplCommand> {
         c(":session", "Choose a session, open one or create it", False(S::DEV), Plain(session::session)),
         c(":session show", "Show the messages", True(session), Plain(session::show)),
         c(":session edit", "Edit the file of the session", True(session), Plain(session::edit)),
-        c(":session save", "Save it, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)),
+        c(":session save", "Save it, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)).shortcut(":w"),
         c(":session clear", "Remove its messages", True(S::SESSION), Plain(session::clear)),
         c(":session compress", "Summarize its older messages", True(S::SESSION), Async(session::compress)),
         c(":session leave", "Go on without it", True(session), Plain(session::leave)),
         c(":session delete", "Delete sessions", False(S::DEV), Plain(session::delete)),
-        c(":w", "Like :session save", TrueFalse(session, S::DEV), Plain(session::save)),
-        c(":wq", "Like :session save, then :exit", TrueFalse(session, S::DEV), Plain(session::save_and_exit)),
         // Agents
-        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Async(agent::agent)),
+        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Async(agent::agent)).shortcut(":@name"),
         c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
         c(":agent edit", "Edit its config", True(S::AGENT), Plain(agent::edit)),
         c(":agent leave", "Go on without it", True(S::AGENT), Plain(agent::leave)),
@@ -147,8 +153,8 @@ fn commands() -> Vec<ReplCommand> {
         c(":phase exec", "4. Do the tasks, or go on with them", True(S::DEV), Async(dev::phase)),
         c(":phase review", "5. Review the work", True(S::DEV), Async(dev::phase)),
         c(":reload", "Go back to an archived run", always, Async(dev::reload)),
-        c(":exit", "Leave PenPen", always, Plain(general::exit)),
-        c(":q", "Like :exit", always, Plain(general::exit)),
+        c(":exit", "Leave PenPen", always, Plain(general::exit)).shortcut(":q"),
+        c(":wq", "Save the session, then leave PenPen", TrueFalse(session, S::DEV), Plain(session::save_and_exit)).shortcut(":wq"),
     ]
 }
 
@@ -246,7 +252,8 @@ fn find_command<'a>(
             return Some((command, rest));
         }
     }
-    let command = REPL_COMMANDS.iter().find(|v| v.name == cmd)?;
+    let mut commands = REPL_COMMANDS.iter();
+    let command = commands.find(|v| v.name == cmd || v.shortcut == cmd)?;
     Some((command, args))
 }
 
@@ -271,14 +278,14 @@ fn why_not(command: &ReplCommand, state: S) -> String {
         Some((_, place)) => format!("`{name}` is not possible {place}"),
         None if needed == S::DEV => format!("`{name}` is for CODE mode: `:code` first"),
         None if needed == S::SESSION && is_on(S::SESSION_EMPTY) => "The session is empty".into(),
-        None if matches!(name, ":w" | ":wq") => "There is no session to save".into(),
+        None if matches!(name, ":session save" | ":wq") => "There is no session to save".into(),
         None => format!("Nothing to act on: `{thing}` chooses one"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Flow, Handler, REPL_COMMANDS, find_command, why_not};
+    use super::{REPL_COMMANDS, find_command, why_not};
     use crate::chat::StateFlags;
 
     use std::collections::HashSet;
@@ -333,18 +340,21 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 22, "few enough to know them all");
+        assert_eq!(count, 21, "few enough to know them all");
     }
 
     #[test]
     fn shortcuts_run_like_their_command() {
-        let same_run = |a: &str, b: &str| match (find(a).handler, find(b).handler) {
-            (Handler::Plain(x), Handler::Plain(y)) => std::ptr::fn_addr_eq(x, y),
-            _ => false,
-        };
-        assert!(same_run(":w", ":session save"));
-        assert!(same_run(":q", ":exit"));
-        assert_ne!(Flow::Continue, Flow::Exit);
+        let found = |cmd| find_command(cmd, Some("x")).map(|(command, args)| (command.name, args));
+        assert_eq!(found(":w"), Some((":session save", Some("x"))));
+        assert_eq!(found(":q"), Some((":exit", Some("x"))));
+        assert_eq!(found(":wq"), Some((":wq", Some("x"))));
+        let shortcuts = REPL_COMMANDS.iter().map(|v| v.shortcut);
+        let mut shortcuts: Vec<_> = shortcuts.filter(|v| !v.is_empty()).collect();
+        let count = shortcuts.len();
+        shortcuts.sort_unstable();
+        shortcuts.dedup();
+        assert_eq!(shortcuts.len(), count);
     }
 
     #[test]
@@ -369,7 +379,7 @@ mod tests {
         ] {
             assert!(is_valid(name, code) && is_valid(name, chat), "{name}");
         }
-        for name in [":w", ":wq", ":session save"] {
+        for name in [":wq", ":session save"] {
             for session in [StateFlags::SESSION, StateFlags::SESSION_EMPTY] {
                 assert!(is_valid(name, session), "{name}");
                 assert!(!is_valid(name, session | code), "{name}");
