@@ -133,13 +133,14 @@ impl Model {
         input_tokens: u64,
         cached_tokens: u64,
         output_tokens: u64,
+        cache_write_extra: u64,
     ) -> Option<f64> {
         let in_price = self.data.input_price?;
         let out_price = self.data.output_price?;
         let cache_price = self.cache_read_price().unwrap_or(in_price * 0.1);
         let uncached_input = input_tokens.saturating_sub(cached_tokens);
         Some(
-            (uncached_input as f64 * in_price
+            ((uncached_input + cache_write_extra) as f64 * in_price
                 + cached_tokens as f64 * cache_price
                 + output_tokens as f64 * out_price)
                 / 1_000_000.0,

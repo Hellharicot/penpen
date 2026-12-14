@@ -112,6 +112,7 @@ impl Session {
         self.total_input_tokens = 0;
         self.total_cached_tokens = 0;
         self.total_output_tokens = 0;
+        self.cache_write_extra = 0;
         self.subagent_input_tokens = 0;
         self.subagent_cached_tokens = 0;
         self.subagent_output_tokens = 0;

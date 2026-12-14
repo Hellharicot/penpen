@@ -17,6 +17,9 @@ pub struct ChatCompletionsOutput {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
+    /// What writing to the cache adds to the price of the input, in input tokens: 25 for 100
+    /// tokens written at 1.25 times the price.
+    pub cache_write_extra: u64,
     /// The answer stopped at a limit, of its length or of the context.
     pub is_cut: bool,
 }

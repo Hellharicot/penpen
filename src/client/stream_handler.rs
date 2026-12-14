@@ -12,6 +12,7 @@ pub struct SseHandler {
     buffer: String,
     tool_calls: Vec<ToolCall>,
     usage: Option<(u64, u64, u64)>,
+    cache_write_extra: u64,
     is_cut: bool,
 }
 
@@ -23,6 +24,7 @@ impl SseHandler {
             buffer: String::new(),
             tool_calls: Vec::new(),
             usage: None,
+            cache_write_extra: 0,
             is_cut: false,
         }
     }
@@ -68,6 +70,10 @@ impl SseHandler {
         self.usage = Some((input_tokens, cached_tokens, output_tokens));
     }
 
+    pub fn cache_write(&mut self, extra: u64) {
+        self.cache_write_extra = extra;
+    }
+
     pub fn cut(&mut self) {
         self.is_cut = true;
     }
@@ -79,6 +85,7 @@ impl SseHandler {
             input_tokens: self.usage.map(|(input, _, _)| input),
             output_tokens: self.usage.map(|(_, _, output)| output),
             cached_tokens: self.usage.map(|(_, cached, _)| cached),
+            cache_write_extra: self.cache_write_extra,
             is_cut: self.is_cut,
         }
     }

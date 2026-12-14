@@ -74,6 +74,7 @@ fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
             input_tokens,
             output.cached_tokens.unwrap_or(0),
             output_tokens,
+            output.cache_write_extra,
         );
     }
 }

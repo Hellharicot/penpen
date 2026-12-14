@@ -73,6 +73,7 @@ impl WireFormat for MistralFormat {
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.prompt_tokens_details.cached_tokens,
+            cache_write_extra: 0,
             is_cut,
         })
     }

@@ -78,6 +78,8 @@ impl WireFormat for GeminiFormat {
             input_tokens: usage.prompt_token_count,
             output_tokens: usage.output_tokens(),
             cached_tokens: usage.cached_content_token_count,
+            // The API does not tell what it wrote.
+            cache_write_extra: 0,
             is_cut,
         })
     }

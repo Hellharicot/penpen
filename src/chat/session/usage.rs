@@ -9,6 +9,10 @@ impl Session {
         self.dirty = true;
     }
 
+    pub fn add_cache_write(&mut self, extra: u64) {
+        self.cache_write_extra += extra;
+    }
+
     pub fn add_subagent_usage(
         &mut self,
         input_tokens: u64,
@@ -36,6 +40,7 @@ impl Session {
             self.total_input_tokens,
             self.total_cached_tokens,
             self.total_output_tokens,
+            self.cache_write_extra,
         );
         match (own, self.subagent_cost_usd > 0.0) {
             (Some(c), _) => Some(c + self.subagent_cost_usd),

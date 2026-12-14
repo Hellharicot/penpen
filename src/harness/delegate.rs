@@ -474,7 +474,9 @@ pub(crate) async fn run_subagent_session_inner(
             total_cached += output.cached_tokens.unwrap_or(0);
             let cached = output.cached_tokens.unwrap_or(0);
             // Here, as each agent may have its own model.
-            let cost = model.calculate_cost(in_tok, cached, out_tok).unwrap_or(0.0);
+            let cost = model
+                .calculate_cost(in_tok, cached, out_tok, output.cache_write_extra)
+                .unwrap_or(0.0);
             {
                 let mut conversation = config.conversation.write();
                 let state = dev_state_mut(&mut conversation);
@@ -999,6 +1001,7 @@ mod tests {
                 input_tokens: Some(1),
                 output_tokens: Some(1),
                 cached_tokens: Some(0),
+                cache_write_extra: 0,
                 is_cut: false,
             })
         }
