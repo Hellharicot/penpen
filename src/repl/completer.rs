@@ -149,11 +149,18 @@ fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Su
             ModelStatus::Active => Color::Default.bold(),
             ModelStatus::Available => Color::Default.dimmed(),
         };
+        let icons = format!("{}  ", choice.icons);
+        let indent = icons.chars().count();
+        // Where the menu shows what was typed: it would not count the icons well.
+        let found = choice.id.to_lowercase().find(&typed.to_lowercase());
+        let matches = found.map_or(0..0, |v| v..v + typed.len());
         let suggestion = Suggestion {
             style: Some(style),
+            display_override: Some(format!("{icons}{}", choice.id)),
+            match_indices: Some(matches.map(|v| v + indent).collect()),
             ..create_suggestion(&choice.id, &choice.description, span)
         };
-        with_header(suggestion, "model", &header)
+        with_header(suggestion, &format!("{:indent$}model", ""), &header)
     });
     suggestions.collect()
 }
@@ -268,6 +275,7 @@ mod tests {
     fn models_are_sorted_by_status_then_match() {
         let choice = |id: &str, status| ModelChoice {
             id: id.into(),
+            icons: "\u{f06e}    ".into(),
             description: String::new(),
             status,
         };
@@ -283,6 +291,12 @@ mod tests {
         };
         assert_eq!(names("a:"), ["a:now", "a:active", "a:other"]);
         assert_eq!(names("b"), ["b:active"]);
+        let found = complete_models(choices.clone(), "now", Span::new(0, 0));
+        let shown = found[0].display_value();
+        assert_eq!(shown, "\u{f06e}      a:now");
+        let matches = found[0].match_indices.as_ref().unwrap().iter();
+        let matches: String = matches.filter_map(|v| shown.chars().nth(*v)).collect();
+        assert_eq!(matches, "now");
     }
 
     #[test]

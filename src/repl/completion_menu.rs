@@ -33,7 +33,7 @@ impl CompletionMenu {
         let [name, columns] = values.first()?.extra.as_ref()?.as_slice() else {
             return None;
         };
-        let width = values.iter().map(|v| v.value.width()).max()? + PADDING;
+        let width = values.iter().map(|v| v.display_value().width()).max()? + PADDING;
         Some(format!("{name:<width$}{columns}"))
     }
 
