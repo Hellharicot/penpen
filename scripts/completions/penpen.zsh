@@ -31,8 +31,6 @@ _penpen() {
 '--rebuild-rag[Rebuild the RAG to sync document changes]' \
 '--macro[Execute a macro]:MACRO:->macros' \
 '--serve[Serve the LLM API]' \
-'-e[Execute commands in natural language]' \
-'--execute[Execute commands in natural language]' \
 '-c[Start the REPL in CODE mode]' \
 '--code[Start the REPL in CODE mode]' \
 '*-f[Include files, directories, or URLs]:FILE:_files' \

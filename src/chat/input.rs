@@ -168,10 +168,6 @@ impl Input {
         self.patched_text = None;
     }
 
-    pub fn set_text(&mut self, text: String) {
-        self.text = text;
-    }
-
     pub fn stream(&self) -> bool {
         let config = self.config.conversation.read();
         let stream = match &config.agent {

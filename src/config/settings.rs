@@ -99,7 +99,6 @@ pub struct ReplSettings {
     pub repl_prelude: Option<String>,
     pub cmd_prelude: Option<String>,
     pub agent_prelude: Option<String>,
-    pub save_shell_history: bool,
 }
 
 impl Default for ReplSettings {
@@ -112,7 +111,6 @@ impl Default for ReplSettings {
             repl_prelude: None,
             cmd_prelude: None,
             agent_prelude: None,
-            save_shell_history: true,
         }
     }
 }

@@ -4,7 +4,6 @@ mod command;
 mod crypto;
 mod git;
 mod html_to_md;
-mod input;
 mod loader;
 mod menu;
 mod path;
@@ -18,13 +17,11 @@ pub use self::abort_signal::{
 };
 pub use self::clipboard::set_text;
 pub use self::command::{
-    SHELL, Shell, append_to_shell_history, edit_file, run_command, run_command_with_output,
-    run_loader_command,
+    SHELL, edit_file, run_command, run_command_with_output, run_loader_command,
 };
 pub use self::crypto::{base64_decode, base64_encode, encode_uri, hex_encode, hmac_sha256, sha256};
 
 pub use self::git::{current_branch, git};
-pub use self::input::read_single_key;
 pub use self::loader::{
     DocumentMetadata, EXTENSION_METADATA, LoadedDocument, is_loader_protocol, load_file,
     load_protocol_path, load_recursive_url, load_url,
@@ -53,8 +50,6 @@ use std::sync::LazyLock;
 use std::{env, path::PathBuf, process};
 use unicode_segmentation::UnicodeSegmentation;
 
-pub static CODE_BLOCK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?ms)```\w*(.*)```").unwrap());
 pub static THINK_TAG_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)^\s*<think>.*?</think>(\s*|$)").unwrap());
 pub static IS_STDOUT_TERMINAL: LazyLock<bool> = LazyLock::new(|| std::io::stdout().is_terminal());
@@ -69,10 +64,6 @@ pub static NO_COLOR: LazyLock<bool> = LazyLock::new(|| {
 
 pub fn now() -> String {
     jiff::Timestamp::now().to_string()
-}
-
-pub fn now_timestamp() -> i64 {
-    jiff::Timestamp::now().as_second()
 }
 
 pub fn current_date_line() -> String {
@@ -137,14 +128,6 @@ pub fn reasoning_level(value: Option<&serde_json::Value>) -> String {
         },
         Some(v) => v.to_string(),
     }
-}
-
-pub fn extract_code_block(text: &str) -> &str {
-    CODE_BLOCK_RE
-        .captures(text)
-        .ok()
-        .and_then(|v| v?.get(1).map(|v| v.as_str().trim()))
-        .unwrap_or(text)
 }
 
 pub fn convert_option_string(value: &str) -> Option<String> {

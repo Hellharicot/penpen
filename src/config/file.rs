@@ -73,7 +73,6 @@ pub(crate) struct ConfigFile {
     right_prompt: Option<String>,
     serve_addr: Option<String>,
     user_agent: Option<String>,
-    save_shell_history: bool,
     sync_models_url: Option<String>,
     clients: Vec<ProviderEntry>,
     read_commands: Vec<String>,
@@ -130,7 +129,6 @@ impl Default for ConfigFile {
             right_prompt: None,
             serve_addr: None,
             user_agent: None,
-            save_shell_history: true,
             sync_models_url: None,
             clients: vec![],
             read_commands: vec![],
@@ -342,9 +340,6 @@ impl ConfigFile {
         if let Some(v) = read_env_value::<String>(&get_env_name("user_agent")) {
             self.user_agent = v;
         }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("save_shell_history")) {
-            self.save_shell_history = v;
-        }
         if let Some(v) = read_env_value::<String>(&get_env_name("sync_models_url")) {
             self.sync_models_url = v;
         }
@@ -416,7 +411,6 @@ impl ConfigFile {
                 repl_prelude: self.repl_prelude,
                 cmd_prelude: self.cmd_prelude,
                 agent_prelude: self.agent_prelude,
-                save_shell_history: self.save_shell_history,
             }),
             sessions: shared(SessionSettings {
                 save: self.save,

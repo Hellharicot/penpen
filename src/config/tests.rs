@@ -78,7 +78,6 @@ left_prompt: left
 right_prompt: right
 serve_addr: 0.0.0.0:1
 user_agent: agent/1
-save_shell_history: false
 sync_models_url: https://example.test/models.yaml
 read_commands: [jq]
 test_commands: [cargo test]
@@ -121,7 +120,6 @@ clients:
         assert_eq!(repl.agent_prelude.as_deref(), Some("agent"));
         assert_eq!(repl.left_prompt.as_deref(), Some("left"));
         assert_eq!(repl.right_prompt.as_deref(), Some("right"));
-        assert!(!repl.save_shell_history);
     }
     {
         let display = settings.display.read();

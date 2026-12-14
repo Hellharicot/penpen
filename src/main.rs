@@ -28,23 +28,18 @@ use crate::config::WorkingMode;
 use crate::config::ensure_parent_exists;
 use crate::config::load_env_file;
 use crate::config::log_config;
-use crate::render::print_markdown;
 use crate::render::render_error;
 use crate::repl::Repl;
 use crate::utils::{
-    AbortSignal, IS_STDOUT_TERMINAL, SHELL, Shell, abortable_run_with_spinner,
-    append_to_shell_history, color_text, create_abort_signal, dimmed_text, get_env_name,
-    read_single_key, run_command, set_text,
+    AbortSignal, IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, get_env_name,
 };
-use log::debug;
 
 use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
 use clap::Parser;
-use inquire::Text;
 use simplelog::{ConfigBuilder, LevelFilter, SimpleLogger, WriteLogger, format_description};
+use std::env;
 use std::sync::Arc;
-use std::{env, process};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -145,8 +140,6 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
             config.conversation.write().use_prompt(prompt)?;
         } else if let Some(name) = &cli.role {
             config.conversation.write().use_role(name)?;
-        } else if cli.execute {
-            bail!("--execute requires a role: builtin roles have been removed");
         }
         if let Some(session) = &cli.session {
             config
@@ -191,11 +184,6 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
             return Ok(());
         }
     }
-    if cli.execute && !is_repl {
-        let input = create_input(&config, text, &cli.file, abort_signal.clone()).await?;
-        shell_execute(&config, &SHELL, input, abort_signal.clone()).await?;
-        return Ok(());
-    }
     config.conversation.write().apply_prelude()?;
     match is_repl {
         false => {
@@ -221,7 +209,7 @@ async fn start_directive(
     let client = input.create_client()?;
     config.conversation.write().before_chat_completion(&input)?;
     let (output, tool_results) = if !input.stream() {
-        call_chat_completions(&input, true, false, client.as_ref(), abort_signal.clone()).await?
+        call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await?
     } else {
         call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
     };
@@ -249,79 +237,6 @@ async fn start_interactive(config: &AppContext) -> Result<()> {
     }
     let mut repl: Repl = Repl::init(config)?;
     repl.run().await
-}
-
-#[async_recursion::async_recursion]
-async fn shell_execute(
-    config: &AppContext,
-    shell: &Shell,
-    mut input: Input,
-    abort_signal: AbortSignal,
-) -> Result<()> {
-    let client = input.create_client()?;
-    config.conversation.write().before_chat_completion(&input)?;
-    let (eval_str, _) =
-        call_chat_completions(&input, false, true, client.as_ref(), abort_signal.clone()).await?;
-
-    config
-        .conversation
-        .write()
-        .after_chat_completion(&input, &eval_str, &[])?;
-    if eval_str.is_empty() {
-        bail!("No command generated");
-    }
-    if config.settings.run.read().dry_run {
-        print_markdown(&config.settings.display.read(), &eval_str)?;
-        return Ok(());
-    }
-    if *IS_STDOUT_TERMINAL {
-        let options = ["execute", "revise", "describe", "copy", "quit"];
-        let command = color_text(
-            eval_str.trim(),
-            anstyle::Color::Rgb(anstyle::RgbColor(255, 165, 0)),
-        );
-        let first_letter_color = anstyle::Color::Ansi(anstyle::AnsiColor::Cyan);
-        let prompt_text = options
-            .iter()
-            .map(|v| format!("{}{}", color_text(&v[0..1], first_letter_color), &v[1..]))
-            .collect::<Vec<String>>()
-            .join(&dimmed_text(" | "));
-        #[allow(clippy::never_loop)]
-        loop {
-            println!("{command}");
-            let answer_char =
-                read_single_key(&['e', 'r', 'd', 'c', 'q'], 'e', &format!("{prompt_text}: "))?;
-
-            match answer_char {
-                'e' => {
-                    debug!("{} {:?}", shell.cmd, [&shell.arg, &eval_str]);
-                    let code = run_command(&shell.cmd, &[&shell.arg, &eval_str], None)?;
-                    if code == 0 && config.settings.repl.read().save_shell_history {
-                        let _ = append_to_shell_history(&shell.name, &eval_str, code);
-                    }
-                    process::exit(code);
-                }
-                'r' => {
-                    let revision = Text::new("Enter your revision:").prompt()?;
-                    let text = format!("{}\n{revision}", input.text());
-                    input.set_text(text);
-                    return shell_execute(config, shell, input, abort_signal.clone()).await;
-                }
-                'd' => {
-                    bail!("Explain mode requires a role: builtin roles have been removed");
-                }
-                'c' => {
-                    set_text(&eval_str)?;
-                    println!("{}", dimmed_text("✓ Copied the command."));
-                }
-                _ => {}
-            }
-            break;
-        }
-    } else {
-        println!("{eval_str}");
-    }
-    Ok(())
 }
 
 async fn create_input(
