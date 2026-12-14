@@ -39,7 +39,7 @@ impl AgentConfig {
     pub fn new(config: &Conversation) -> Self {
         Self {
             use_tools: config.use_tools.clone(),
-            agent_prelude: config.settings.repl.read().agent_prelude.clone(),
+            agent_prelude: config.settings.start.read().agent_session.clone(),
             ..Default::default()
         }
     }

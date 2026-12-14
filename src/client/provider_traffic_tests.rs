@@ -4,11 +4,12 @@
 //! After an intended change, run the tests with `UPDATE_SNAPSHOTS=1` and review the
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
+use super::pipeline::fetch_models;
 use super::providers::kinds;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, EmbeddingsData, FunctionDeclaration,
     ImageUrl, Message, MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole,
-    Model, RerankData, SseEvent, SseHandler, ToolCall, ToolResult, fetch_models, init_client,
+    Model, RerankData, SseEvent, SseHandler, ToolCall, ToolResult, init_client,
 };
 use crate::config::providers::ModelData;
 use crate::config::settings::{ProviderSettings, Shared};

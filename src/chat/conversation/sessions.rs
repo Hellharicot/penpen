@@ -78,8 +78,15 @@ pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
     format!("{SESSION_STATE_OPEN_TAG}\n{trimmed}\n{SESSION_STATE_CLOSE_TAG}")
 }
 
+fn prompt_of(role: Option<&str>, default: &str) -> Result<String> {
+    match role {
+        Some(role) => Conversation::role_prompt(role),
+        None => Ok(default.to_string()),
+    }
+}
+
 /// Calls the compression model on `input`: with the dedicated `compress_model`
-/// when set, otherwise the default chat model (dry-run aware).
+/// when set, otherwise the default chat model.
 async fn call_compress_model(
     config: &AppContext,
     compress_model: &Option<String>,
@@ -384,13 +391,8 @@ impl Conversation {
             None => bail!("No session"),
         }
 
-        let prompt = config
-            .settings
-            .sessions
-            .read()
-            .summarize_prompt
-            .clone()
-            .unwrap_or_else(|| SUMMARIZE_PROMPT.into());
+        let role = config.settings.sessions.read().summarize_role.clone();
+        let prompt = prompt_of(role.as_deref(), SUMMARIZE_PROMPT)?;
         let transcript = {
             let conversation = config.conversation.read();
             let session = conversation
@@ -425,13 +427,8 @@ impl Conversation {
         let new_block = wrap_session_state(&summary);
         let merged_block = match previous_block {
             Some(block_a) => {
-                let merge_prompt = config
-                    .settings
-                    .sessions
-                    .read()
-                    .merge_prompt
-                    .clone()
-                    .unwrap_or_else(|| MERGE_PROMPT.into());
+                let role = config.settings.sessions.read().merge_role.clone();
+                let merge_prompt = prompt_of(role.as_deref(), MERGE_PROMPT)?;
                 let merge_input = Input::from_str(
                     config,
                     &format!(

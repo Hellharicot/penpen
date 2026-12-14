@@ -61,8 +61,14 @@ impl Conversation {
         let role = self.extract_role();
         let mut items = vec![
             ("model", role.model().id()),
-            ("temperature", format_option_value(&role.temperature())),
-            ("top_p", format_option_value(&role.top_p())),
+            (
+                "temperature",
+                format_option_value(&role.temperature().or(role.model().data().temperature)),
+            ),
+            (
+                "top_p",
+                format_option_value(&role.top_p().or(role.model().data().top_p)),
+            ),
             ("use_tools", format_option_value(&role.use_tools())),
             (
                 "max_output_tokens",
@@ -96,10 +102,6 @@ impl Conversation {
                 self.settings.sessions.read().compress_merge.to_string(),
             ),
             (
-                "merge_prompt",
-                format_option_value(&self.settings.sessions.read().merge_prompt),
-            ),
-            (
                 "rag_reranker_model",
                 format_option_value(&rag_reranker_model),
             ),
@@ -130,6 +132,11 @@ impl Conversation {
                 format_option_value(&self.settings.display.read().theme),
             ),
             ("config_file", display_path(&paths::config_file())),
+            ("clients_file", display_path(&paths::clients_file())),
+            (
+                "available_models",
+                display_path(&paths::available_models_file()),
+            ),
             ("env_file", display_path(&paths::env_file())),
             ("roles_dir", display_path(&paths::roles_dir())),
             ("sessions_dir", display_path(&self.sessions_dir())),

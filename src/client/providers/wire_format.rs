@@ -7,7 +7,7 @@
 //!
 //! A new chat format implements [`WireFormat`]: the provider's structs,
 //! `build_request`, `read_response` and `on_event`. Its `Params` are the settings
-//! users can give it in `config.yaml`, named as in the provider's API.
+//! users can give it in `clients.yaml`, named as in the provider's API.
 use super::stream_writer::StreamWriter;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model,
@@ -28,7 +28,7 @@ pub trait WireFormat: Clone + Send + Sync + 'static {
     type Event: DeserializeOwned;
     /// What a stream must remember between events.
     type StreamState: Default + Send;
-    /// The `params` users can set in `config.yaml`, on a client or a model, named as
+    /// The `params` users can set in `clients.yaml`, on a client or a model, named as
     /// in the vendor's API. Mark it `#[serde(deny_unknown_fields)]` so a typo or an
     /// unsupported field is an error, and `#[serde(flatten)]` it into the request.
     type Params: DeserializeOwned + Default;

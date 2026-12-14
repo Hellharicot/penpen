@@ -31,7 +31,7 @@ impl Agent {
             AgentConfig::new(&config.conversation.read())
         };
         if agent_config.agent_prelude.is_none() {
-            agent_config.agent_prelude = config.settings.repl.read().agent_prelude.clone();
+            agent_config.agent_prelude = config.settings.start.read().agent_session.clone();
         }
         let definition = AgentDefinition::load(&definition_file_path)?;
         if (agent_config.use_tools.is_none()

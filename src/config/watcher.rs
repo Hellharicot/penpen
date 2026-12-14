@@ -1,10 +1,11 @@
-//! Hot reload of `config.yaml`: a background thread polls the file's metadata and,
-//! on change, parses it and swaps every `Arc<RwLock<…>>` part of `Settings` in place,
+//! Hot reload of `config.yaml` and `clients.yaml`: a background thread polls their metadata
+//! and, on change, parses them and swaps every `Arc<RwLock<…>>` part of `Settings` in place,
 //! so existing readers see the new values. A file that fails to parse is skipped:
 //! the previous configuration stays active.
 //!
 //! Polling (mtime + size) instead of a filesystem-event crate keeps the dependency
 //! tree unchanged and works the same on every platform.
+use crate::config::clients::ClientsFile;
 use crate::config::file::ConfigFile;
 use crate::config::settings::Settings;
 
@@ -20,6 +21,18 @@ const POLL_INTERVAL: Duration = Duration::from_millis(500);
 /// written in several steps (as editors often do) is read only once it settles.
 const DEBOUNCE: Duration = Duration::from_millis(200);
 
+#[derive(Debug, Clone)]
+pub struct ConfigFiles {
+    pub config: PathBuf,
+    pub clients: PathBuf,
+}
+
+impl ConfigFiles {
+    fn stamps(&self) -> [Option<(SystemTime, u64)>; 2] {
+        [file_stamp(&self.config), file_stamp(&self.clients)]
+    }
+}
+
 /// A running watcher. Dropping it stops the thread.
 pub struct ConfigWatcher {
     stop: Arc<AtomicBool>,
@@ -27,21 +40,17 @@ pub struct ConfigWatcher {
 }
 
 impl ConfigWatcher {
-    /// Watches `path` and reloads it into `settings` whenever it changes.
-    /// Does nothing if the file does not exist yet.
-    pub fn start(path: PathBuf, settings: Settings) -> Option<Self> {
-        if !path.is_file() {
-            return None;
-        }
+    /// Reloads the files into `settings` whenever one changes.
+    pub fn start(files: ConfigFiles, settings: Settings) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let handle = {
             let stop = stop.clone();
-            spawn(move || poll_loop(path, settings, stop))
+            spawn(move || poll_loop(files, settings, stop))
         };
-        Some(Self {
+        Self {
             stop,
             handle: Some(handle),
-        })
+        }
     }
 
     /// Stops the background thread and waits for it to finish.
@@ -62,18 +71,14 @@ impl Drop for ConfigWatcher {
     }
 }
 
-/// Reloads `path` into `settings`, keeping the old values when parsing fails.
-pub fn reload_config(path: &Path, settings: &Settings) {
-    match ConfigFile::load_from_file(path) {
-        Ok(mut file) => {
-            // Do not call `detect_terminal_theme()` here: this runs in a
-            // background thread while `reedline` reads stdin, and OSC color
-            // queries would leak their response into the prompt input.
-            // `load_envs()` reuses the theme detected at startup instead.
-            file.load_envs();
-            file.setup_document_loaders();
-            file.setup_user_agent();
-            let (new_settings, _) = file.into_parts();
+/// Reloads the files into `settings`, keeping the old values when one is invalid.
+pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
+    // Never asks the terminal for its theme: this runs in a background thread while
+    // `reedline` reads stdin, and would get the answer. The one found at startup is kept.
+    let loaded = ConfigFile::load(&files.config)
+        .and_then(|config| Ok(config.into_parts(ClientsFile::load(&files.clients)?)));
+    match loaded {
+        Ok((new_settings, _)) => {
             *settings.providers.write() = new_settings.providers.read().clone();
             *settings.display.write() = new_settings.display.read().clone();
             *settings.repl.write() = new_settings.repl.read().clone();
@@ -82,13 +87,12 @@ pub fn reload_config(path: &Path, settings: &Settings) {
             *settings.tools.write() = new_settings.tools.read().clone();
             *settings.harness.write() = new_settings.harness.read().clone();
             *settings.run.write() = new_settings.run.read().clone();
-            log::info!("Reloaded config from '{}'", path.display());
+            *settings.start.write() = new_settings.start.read().clone();
+            *settings.search.write() = new_settings.search.read().clone();
+            log::info!("Reloaded the config");
         }
         Err(err) => {
-            log::warn!(
-                "Ignoring invalid config in '{}': {err:#}. Keeping the previous configuration.",
-                path.display()
-            );
+            log::warn!("Ignoring an invalid config: {err:#}. Keeping the previous one.");
         }
     }
 }
@@ -98,15 +102,15 @@ fn file_stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((meta.modified().ok()?, meta.len()))
 }
 
-fn poll_loop(path: PathBuf, settings: Settings, stop: Arc<AtomicBool>) {
-    let mut last_stamp = file_stamp(&path);
+fn poll_loop(files: ConfigFiles, settings: Settings, stop: Arc<AtomicBool>) {
+    let mut last_stamp = files.stamps();
     let mut changed_at: Option<std::time::Instant> = None;
     loop {
         if stop.load(Ordering::Relaxed) {
             return;
         }
         std::thread::sleep(POLL_INTERVAL);
-        let stamp = file_stamp(&path);
+        let stamp = files.stamps();
         if stamp != last_stamp {
             last_stamp = stamp;
             changed_at = Some(std::time::Instant::now());
@@ -114,19 +118,19 @@ fn poll_loop(path: PathBuf, settings: Settings, stop: Arc<AtomicBool>) {
             && at.elapsed() >= DEBOUNCE
         {
             changed_at = None;
-            reload_config(&path, &settings);
+            reload_config(&files, &settings);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigWatcher, DEBOUNCE, POLL_INTERVAL, reload_config};
+    use super::{ConfigFiles, ConfigWatcher, DEBOUNCE, POLL_INTERVAL, reload_config};
     use crate::config::settings::Settings;
 
     use std::io::Write;
 
-    fn temp_config(contents: &str) -> (std::path::PathBuf, TempfileGuard) {
+    fn temp_config(contents: &str) -> (ConfigFiles, TempfileGuard) {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
@@ -136,7 +140,11 @@ mod tests {
         ));
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(contents.as_bytes()).unwrap();
-        (path.clone(), TempfileGuard(path))
+        let files = ConfigFiles {
+            config: path.clone(),
+            clients: path.with_extension("clients"),
+        };
+        (files, TempfileGuard(path))
     }
 
     struct TempfileGuard(std::path::PathBuf);
@@ -148,23 +156,23 @@ mod tests {
 
     #[test]
     fn reload_swaps_settings_in_place() {
-        let (path, _guard) = temp_config("rag_top_k: 7\n");
+        let (files, _guard) = temp_config("rag: { top_k: 7 }\n");
         let settings = Settings::default();
         assert_eq!(settings.rag.read().top_k, 5);
 
-        reload_config(&path, &settings);
+        reload_config(&files, &settings);
         assert_eq!(settings.rag.read().top_k, 7, "reload must swap the part");
     }
 
     #[test]
     fn reload_keeps_old_config_on_parse_error() {
-        let (path, _guard) = temp_config("rag_top_k: 7\n");
+        let (files, _guard) = temp_config("rag: { top_k: 7 }\n");
         let settings = Settings::default();
-        reload_config(&path, &settings);
+        reload_config(&files, &settings);
         assert_eq!(settings.rag.read().top_k, 7);
 
-        std::fs::write(&path, "rag_top_k: [not, a, number]\n").unwrap();
-        reload_config(&path, &settings);
+        std::fs::write(&files.config, "rag: { top_k: [not, a, number] }\n").unwrap();
+        reload_config(&files, &settings);
         assert_eq!(
             settings.rag.read().top_k,
             7,
@@ -174,14 +182,14 @@ mod tests {
 
     #[test]
     fn watcher_picks_up_external_changes_and_stops() {
-        let (path, _guard) = temp_config("rag_top_k: 3\n");
+        let (files, _guard) = temp_config("rag: { top_k: 3 }\n");
         let settings = Settings::default();
-        let watcher = ConfigWatcher::start(path.clone(), settings.clone()).unwrap();
+        let watcher = ConfigWatcher::start(files.clone(), settings.clone());
 
         // Wait for the first stamp to settle, then change the file: the watcher
         // must apply the new value without a restart.
         std::thread::sleep(POLL_INTERVAL * 2 + DEBOUNCE);
-        std::fs::write(&path, "rag_top_k: 42\n").unwrap();
+        std::fs::write(&files.config, "rag: { top_k: 42 }\n").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while settings.rag.read().top_k != 42 {
             assert!(

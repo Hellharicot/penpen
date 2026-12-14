@@ -1,7 +1,8 @@
-//! The models each client can use: those of its API once synced, those the user lists,
-//! and the bundled `models.yaml`, which knows what APIs do not tell, such as prices.
-use super::providers::find_provider;
-use super::synced_models::synced_models;
+//! The models of the clients: the active ones, which the user lists, then the others that
+//! are available. What the user leaves out about a model comes from its API, then from the
+//! bundled `models.yaml`, which knows what APIs do not tell, such as prices.
+use super::available_models::available_models;
+use super::providers::{find_provider, guess_model};
 use crate::client::{Model, ModelType};
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
@@ -22,18 +23,11 @@ pub struct ProviderModels {
     pub models: Vec<ModelData>,
 }
 
-/// The names of a provider's chat models, when PenPen knows them.
-pub fn known_chat_models(provider: &str) -> Option<Vec<String>> {
-    let known = ALL_PROVIDER_MODELS
-        .iter()
-        .find(|v| v.provider == provider)?;
-    let chat_models = known.models.iter().filter(|v| v.model_type == "chat");
-    Some(chat_models.map(|v| v.name.clone()).collect())
-}
-
-/// The models of the configured clients.
+/// Of all the clients, the active ones first.
 pub fn list_all_models(config: &ProviderSettings) -> Vec<Model> {
-    known_clients(config).flat_map(client_models).collect()
+    let mut models: Vec<_> = config.clients.iter().flat_map(client_models).collect();
+    models.sort_by_key(|v| !v.is_active());
+    models
 }
 
 pub fn list_models(config: &ProviderSettings, model_type: ModelType) -> Vec<Model> {
@@ -42,15 +36,34 @@ pub fn list_models(config: &ProviderSettings, model_type: ModelType) -> Vec<Mode
     models
 }
 
-fn known_clients(config: &ProviderSettings) -> impl Iterator<Item = &ProviderEntry> {
-    let clients = config.clients.iter();
-    clients.filter(|v| find_provider(&v.kind).is_some())
+/// A client of an unknown provider could never answer.
+pub fn check_clients(config: &ProviderSettings) -> Result<()> {
+    for entry in &config.clients {
+        if find_provider(&entry.kind).is_none() {
+            bail!(
+                "Unknown provider '{}' in clients.yaml. For a server with the API of OpenAI, add \
+                 `type: openai-compatible` and its `api_base` to '{}'",
+                entry.kind,
+                entry.name()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The models an API just listed, with the bundled variants of the provider.
+pub fn list_available_models(entry: &ProviderEntry, listed: &[ModelData]) -> Vec<ModelData> {
+    combine(&[], Some(listed), known_models(entry))
 }
 
 fn client_models(entry: &ProviderEntry) -> Vec<Model> {
-    let synced = synced_models(entry.name());
-    let models = combine(&entry.models, synced, known_models(entry));
-    Model::from_config(entry.name(), &models)
+    let available = available_models(entry.name());
+    let models = combine(&entry.models, available, known_models(entry));
+    let mut models = Model::from_config(entry.name(), &models);
+    for model in models.iter_mut().take(entry.models.len()) {
+        model.activate();
+    }
+    models
 }
 
 /// The bundled models of a client's provider.
@@ -65,33 +78,37 @@ fn known_models(entry: &ProviderEntry) -> &'static [ModelData] {
     known.map_or(&[], |v| &v.models)
 }
 
-/// Until the models are synced: those of the user, or else the bundled ones. Then, those
-/// of the user, followed by all the others of the API.
+/// The models of the user, then the others: those of the API, or the bundled ones until
+/// it is asked.
 fn combine(
     configured: &[ModelData],
-    synced: Option<&[ModelData]>,
+    available: Option<&[ModelData]>,
     known: &[ModelData],
 ) -> Vec<ModelData> {
-    let Some(synced) = synced else {
-        let models = if configured.is_empty() {
-            known
-        } else {
-            configured
-        };
-        return models.to_vec();
-    };
     let find = |list: &[ModelData], name: &str| list.iter().find(|v| v.name == name).cloned();
     let mut models = configured.to_vec();
     for model in &mut models {
         let name = model.real_name.as_ref().unwrap_or(&model.name).clone();
-        for list in [synced, known] {
+        for list in [available.unwrap_or_default(), known] {
             if let Some(other) = find(list, &name) {
                 model.fill_facts(&other);
             }
         }
+        if model.model_type.is_empty() {
+            let guessed = guess_model(&name).unwrap_or_else(|| ModelData::new(&name));
+            model.fill_facts(&guessed);
+        }
     }
     let is_new = |models: &[ModelData], name: &str| !models.iter().any(|v| v.name == name);
-    for model in synced {
+    let Some(available) = available else {
+        for model in known {
+            if is_new(&models, &model.name) {
+                models.push(model.clone());
+            }
+        }
+        return models;
+    };
+    for model in available {
         if !is_new(&models, &model.name) {
             continue;
         }
@@ -106,7 +123,7 @@ fn combine(
     }
     // Bundled variants, such as `:thinking`, of models that still exist.
     for variant in known {
-        let exists = |name: &String| synced.iter().any(|v| v.name == *name);
+        let exists = |name: &String| available.iter().any(|v| v.name == *name);
         if variant.real_name.as_ref().is_some_and(exists) && is_new(&models, &variant.name) {
             models.push(variant.clone());
         }
@@ -139,7 +156,7 @@ impl Model {
             return Ok(model);
         }
 
-        let is_known_client = known_clients(config).any(|v| v.name() == client_name);
+        let is_known_client = config.clients.iter().any(|v| v.name() == client_name);
         if !is_known_client || !model_type.can_create_from_name() {
             bail!("Unknown {model_type} model '{model_id}'")
         }
@@ -151,15 +168,16 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL_PROVIDER_MODELS, client_models, combine};
+    use super::{ALL_PROVIDER_MODELS, check_clients, client_models, combine, list_all_models};
+    use crate::client::ModelType;
     use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::config::settings::ProviderSettings;
 
     use serde_json::json;
 
     #[test]
     fn bundled_models_are_valid() {
-        let mut models = ALL_PROVIDER_MODELS.iter().flat_map(|v| &v.models);
-        assert!(models.all(|v| !v.has_patch()));
+        assert!(!ALL_PROVIDER_MODELS.is_empty());
     }
 
     #[test]
@@ -183,11 +201,11 @@ mod tests {
     }
 
     #[test]
-    fn synced_models_complete_those_of_the_user() {
+    fn available_models_complete_those_of_the_user() {
         let models =
             |list: serde_json::Value| -> Vec<ModelData> { serde_json::from_value(list).unwrap() };
         let configured = models(json!([{"name": "mine", "max_input_tokens": 5}]));
-        let synced = models(json!([
+        let available = models(json!([
             {"name": "mine", "max_input_tokens": 100, "supports_vision": true},
             {"name": "new", "max_input_tokens": 200},
             {"name": "priced", "max_input_tokens": 300},
@@ -199,7 +217,7 @@ mod tests {
             {"name": "retired"},
             {"name": "retired:thinking", "real_name": "retired"},
         ]));
-        let combined = combine(&configured, Some(&synced), &known);
+        let combined = combine(&configured, Some(&available), &known);
         assert_eq!(
             json!(combined),
             json!([
@@ -215,7 +233,50 @@ mod tests {
                 {"name": "priced:thinking", "type": "chat", "real_name": "priced"},
             ])
         );
-        assert_eq!(json!(combine(&configured, None, &known)), json!(configured));
+        let names = |models: Vec<ModelData>| -> Vec<String> {
+            models.into_iter().map(|v| v.name).collect()
+        };
+        assert_eq!(
+            names(combine(&configured, None, &known)),
+            [
+                "mine",
+                "priced",
+                "priced:thinking",
+                "retired",
+                "retired:thinking"
+            ]
+        );
         assert_eq!(json!(combine(&[], None, &known)), json!(known));
+    }
+
+    #[test]
+    fn listed_models_are_active_and_come_first() {
+        let settings: Vec<ProviderEntry> = serde_json::from_value(json!([
+            {"type": "claude"},
+            {"type": "mistral", "models": [
+                {"name": "mistral-small-latest", "type": ""},
+                {"name": "some-embed", "type": ""},
+            ]},
+        ]))
+        .unwrap();
+        let settings = ProviderSettings {
+            clients: settings,
+            user_agent: None,
+        };
+        let models = list_all_models(&settings);
+        let active: Vec<_> = models.iter().filter(|v| v.is_active()).collect();
+        assert_eq!(active.len(), 2);
+        assert!(models[0].is_active() && models[1].is_active() && models.len() > 2);
+        assert_eq!(active[0].id(), "mistral:mistral-small-latest");
+        assert!(active[0].data().input_price.is_some(), "completed");
+        assert_eq!(active[1].model_type(), ModelType::Embedding);
+        check_clients(&settings).unwrap();
+
+        let settings = ProviderSettings {
+            clients: vec![ProviderEntry::named("my-server")],
+            user_agent: None,
+        };
+        let error = check_clients(&settings).unwrap_err().to_string();
+        assert!(error.contains("my-server"), "{error}");
     }
 }

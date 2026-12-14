@@ -1,7 +1,6 @@
 use crate::chat::Conversation;
-use crate::client::{ModelType, list_models};
-use crate::config::env::dynamic_model_from_env;
-use crate::config::file::ConfigFile;
+use crate::client::{ModelType, check_clients, list_models};
+use crate::config::file::load_settings;
 use crate::config::settings::{ModelDefaults, Settings};
 use crate::config::{WorkingMode, paths};
 use crate::function::{Functions, Toolkits};
@@ -10,33 +9,19 @@ use anyhow::{Result, bail};
 
 impl Conversation {
     pub(in crate::chat) fn from_parts((settings, defaults): (Settings, ModelDefaults)) -> Self {
+        let use_tools = settings.tools.read().use_tools.clone();
         Self {
+            use_tools,
+            chat_model: defaults.chat,
+            code_model: defaults.code,
             settings,
-            chat_model: defaults.chat_model,
-            code_model: defaults.code_model,
-            temperature: defaults.temperature,
-            top_p: defaults.top_p,
-            use_tools: defaults.use_tools,
             ..Default::default()
         }
     }
 
     pub fn init(working_mode: WorkingMode, info_flag: bool) -> Result<Self> {
-        let config_path = paths::config_file();
-        let dynamic_model = match config_path.exists() {
-            true => None,
-            false => dynamic_model_from_env(),
-        };
-        let mut file = match dynamic_model {
-            Some(model_id) => ConfigFile::load_dynamic(&model_id)?,
-            None => ConfigFile::load_from_file(&config_path)?,
-        };
-        file.load_envs();
-        file.detect_terminal_theme();
-        file.setup_document_loaders();
-        file.setup_user_agent();
-
-        let mut config = Self::from_parts(file.into_parts());
+        let mut config = Self::from_parts(load_settings(true)?);
+        check_clients(&config.settings.providers.read())?;
         config.working_mode = working_mode;
         config.info_flag = info_flag;
 

@@ -14,6 +14,8 @@ const BASIS_TOKENS: usize = 2;
 pub struct Model {
     client_name: String,
     data: ModelData,
+    /// Listed by the user, not just available.
+    is_active: bool,
 }
 
 impl Default for Model {
@@ -27,6 +29,7 @@ impl Model {
         Self {
             client_name: client_name.into(),
             data: ModelData::new(name),
+            is_active: false,
         }
     }
 
@@ -36,6 +39,7 @@ impl Model {
             .map(|v| Model {
                 client_name: client_name.to_string(),
                 data: v.clone(),
+                is_active: false,
             })
             .collect()
     }
@@ -46,6 +50,14 @@ impl Model {
         } else {
             format!("{}:{}", self.client_name, self.data.name)
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.is_active
+    }
+
+    pub fn activate(&mut self) {
+        self.is_active = true;
     }
 
     pub fn client_name(&self) -> &str {

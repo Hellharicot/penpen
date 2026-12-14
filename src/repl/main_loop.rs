@@ -4,7 +4,7 @@ use super::editor::create_editor;
 use super::prompt::ReplPrompt;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::config::paths;
-use crate::config::watcher::ConfigWatcher;
+use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::render::render_error;
 use crate::utils::{AbortSignal, create_abort_signal, dimmed_text};
 
@@ -16,8 +16,7 @@ pub struct Repl {
     editor: Reedline,
     prompt: ReplPrompt,
     abort_signal: AbortSignal,
-    /// Reloads the config file in the background while the REPL runs; `None` when
-    /// there is no config file to watch.
+    /// Reloads the config in the background. Taken when the REPL ends.
     config_watcher: Option<ConfigWatcher>,
 }
 
@@ -27,7 +26,11 @@ impl Repl {
 
         let prompt = ReplPrompt::new(&config.conversation);
         let abort_signal = create_abort_signal();
-        let config_watcher = ConfigWatcher::start(paths::config_file(), config.settings.clone());
+        let files = ConfigFiles {
+            config: paths::config_file(),
+            clients: paths::clients_file(),
+        };
+        let config_watcher = Some(ConfigWatcher::start(files, config.settings.clone()));
 
         Ok(Self {
             config: config.clone(),

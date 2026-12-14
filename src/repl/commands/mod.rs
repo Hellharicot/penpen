@@ -9,6 +9,7 @@
 mod agent;
 mod dev;
 mod general;
+mod models;
 mod rag;
 mod reply;
 mod role;
@@ -96,7 +97,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":help", "Show this help guide", always, Plain(general::help)),
         c(":info", "Show system info", always, Plain(general::info)),
         c(":edit config", "Modify configuration file", always, Plain(general::edit_config)),
-        c(":model", "Switch LLM model", always, Plain(general::model)),
+        c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
         c(":prompt", "Set a temporary role using a prompt", False(S::SESSION | S::AGENT), Plain(general::prompt)),
         // Roles
         c(":role", "Create or switch to a role", False(S::SESSION | S::AGENT | S::DEV), Async(role::role)),

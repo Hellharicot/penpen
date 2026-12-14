@@ -126,7 +126,7 @@ impl WireFormat for ClaudeFormat {
     }
 }
 
-/// What users can set under `params:` in `config.yaml`.
+/// What users can set under `params:` in `clients.yaml`.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Params {

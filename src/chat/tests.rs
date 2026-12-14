@@ -423,11 +423,12 @@ fn test_dev_to_chat_exits_session_as_repl() {
 }
 
 #[test]
-fn test_chat_command_applies_repl_prelude_after_dev() {
+fn test_chat_command_applies_the_start_after_dev() {
     std::fs::create_dir_all(paths::roles_dir()).unwrap();
     std::fs::write(paths::role_file("default"), "test role").unwrap();
     let mut config = Conversation::default();
-    config.settings.repl.write().repl_prelude = Some("temp:default".to_string());
+    config.settings.start.write().session = Some("temp".to_string());
+    config.settings.start.write().role = Some("default".to_string());
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
@@ -440,7 +441,7 @@ fn test_chat_command_applies_repl_prelude_after_dev() {
     assert!(config.session.is_none(), "the CODE session must be left");
     assert!(config.state().is_empty());
 
-    config.apply_prelude().unwrap();
+    config.apply_start().unwrap();
     assert_eq!(
         config.session.as_ref().map(|s| s.name()),
         Some(TEMP_SESSION_NAME)

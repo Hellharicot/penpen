@@ -2,8 +2,7 @@
 //! asks PenPen itself, with the `COMPLETE` environment variable, so nothing can be outdated.
 use crate::chat::{Conversation, list_agents};
 use crate::client::{ModelType, list_models};
-use crate::config::file::ConfigFile;
-use crate::config::paths;
+use crate::config::file::load_settings;
 
 use clap_complete::engine::CompletionCandidate;
 
@@ -20,13 +19,17 @@ fn matching(names: Vec<String>, typed: &OsStr) -> Vec<CompletionCandidate> {
 }
 
 pub fn models(typed: &OsStr) -> Vec<CompletionCandidate> {
-    // Not the whole startup: it asks the terminal for its colors.
-    let Ok(file) = ConfigFile::load_from_file(&paths::config_file()) else {
+    // Without asking the terminal for its colors.
+    let Ok((settings, _)) = load_settings(false) else {
         return vec![];
     };
-    let (settings, _) = file.into_parts();
     let models = list_models(&settings.providers.read(), ModelType::Chat);
-    matching(models.iter().map(|v| v.id()).collect(), typed)
+    let active = models.iter().filter(|v| v.is_active());
+    let found = matching(active.map(|v| v.id()).collect(), typed);
+    match found.is_empty() {
+        true => matching(models.iter().map(|v| v.id()).collect(), typed),
+        false => found,
+    }
 }
 
 pub fn roles(typed: &OsStr) -> Vec<CompletionCandidate> {

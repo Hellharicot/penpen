@@ -35,10 +35,6 @@ impl Conversation {
         if args.len() == 1 {
             values = match cmd {
                 ":role" => map_completion_values(Self::list_roles()),
-                ":model" => list_models(&self.settings.providers.read(), ModelType::Chat)
-                    .into_iter()
-                    .map(|v| (v.id(), Some(v.description())))
-                    .collect(),
                 ":session" => {
                     if args[0].starts_with("_/") {
                         map_completion_values(
@@ -73,7 +69,6 @@ impl Conversation {
                         "compress_keep_last",
                         "compress_model",
                         "compress_merge",
-                        "merge_prompt",
                         "rag_reranker_model",
                         "rag_top_k",
                         "max_output_tokens",
@@ -91,7 +86,7 @@ impl Conversation {
                         .map(|v| (format!("{v} "), None))
                         .collect()
                 }
-                ":delete" => map_completion_values(vec!["role", "session", "rag", "agent-data"]),
+                ":delete" => map_completion_values(vec!["role", "session", "rag", "agent"]),
                 _ => vec![],
             };
         } else if cmd == ":set" && args.len() == 2 {

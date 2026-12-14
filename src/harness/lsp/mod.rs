@@ -124,7 +124,9 @@ async fn with_reader<T: Send + 'static>(
         (harness.language_servers.clone(), timeout)
     };
     if configs.is_empty() {
-        bail!("No language server is listed in `language_servers` (config.yaml): use `run_read`");
+        bail!(
+            "No language server is listed in `code.language_servers` (config.yaml): use `run_read`"
+        );
     }
     let root = std::env::current_dir().context("Unable to read current directory")?;
     run_cancellable(abort_signal, move |cancelled| {

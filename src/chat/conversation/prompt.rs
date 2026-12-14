@@ -91,12 +91,12 @@ impl Conversation {
                 .unwrap_or_default()
                 .to_string(),
         );
-        if let Some(temperature) = role.temperature()
+        if let Some(temperature) = role.temperature().or(role.model().data().temperature)
             && temperature != 0.0
         {
             output.insert("temperature", temperature.to_string());
         }
-        if let Some(top_p) = role.top_p()
+        if let Some(top_p) = role.top_p().or(role.model().data().top_p)
             && top_p != 0.0
         {
             output.insert("top_p", top_p.to_string());

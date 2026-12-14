@@ -1,7 +1,7 @@
+use crate::chat::role::INPUT_PLACEHOLDER;
 use crate::chat::{AppContext, Conversation};
 use crate::client::{Model, ModelType};
 use crate::config::paths;
-use crate::config::settings::RagSettings;
 use crate::rag::{Rag, TEMP_RAG_NAME};
 use crate::utils::{AbortSignal, edit_file, temp_file};
 
@@ -11,7 +11,9 @@ use std::fs::{read_dir, remove_file};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const RAG_TEMPLATE: &str = r#"Answer the query based on the context while respecting the rules. (user query, some textual context and rules, all inside xml tags)
+const CONTEXT_PLACEHOLDER: &str = "__CONTEXT__";
+
+const RAG_PROMPT: &str = r#"Answer the query based on the context while respecting the rules. (user query, some textual context and rules, all inside xml tags)
 
 <context>
 __CONTEXT__
@@ -214,7 +216,8 @@ impl Conversation {
         let (embeddings, ids) = rag
             .search(text, top_k, reranker_model.as_deref(), abort_signal)
             .await?;
-        let text = config.settings.rag.read().rag_template(&embeddings, text);
+        let role = config.settings.rag.read().role.clone();
+        let text = rag_message(role.as_deref(), &embeddings, text)?;
         rag.set_last_sources(&ids);
         Ok(text)
     }
@@ -237,15 +240,63 @@ impl Conversation {
     }
 }
 
-impl RagSettings {
-    pub fn rag_template(&self, embeddings: &str, text: &str) -> String {
-        if embeddings.is_empty() {
-            return text.to_string();
+/// The message to send: the prompt of a role, or the default one, with what was found and
+/// what the user said. They are added to a prompt that does not say where they go.
+fn rag_message(role: Option<&str>, context: &str, text: &str) -> Result<String> {
+    if context.is_empty() {
+        return Ok(text.to_string());
+    }
+    let mut prompt = match role {
+        Some(role) => Conversation::role_prompt(role).context("Invalid `rag.role`")?,
+        None => RAG_PROMPT.to_string(),
+    };
+    for (placeholder, tag) in [
+        (CONTEXT_PLACEHOLDER, "context"),
+        (INPUT_PLACEHOLDER, "user_query"),
+    ] {
+        if !prompt.contains(placeholder) {
+            prompt.push_str(&format!("\n\n<{tag}>\n{placeholder}\n</{tag}>"));
         }
-        self.template
-            .as_deref()
-            .unwrap_or(RAG_TEMPLATE)
-            .replace("__CONTEXT__", embeddings)
-            .replace("__INPUT__", text)
+    }
+    // At once, as what was found may contain the other placeholder.
+    let (before, after) = match prompt.find(CONTEXT_PLACEHOLDER) {
+        Some(start) => (
+            &prompt[..start],
+            &prompt[start + CONTEXT_PLACEHOLDER.len()..],
+        ),
+        None => (prompt.as_str(), ""),
+    };
+    let with_text = |part: &str| part.replace(INPUT_PLACEHOLDER, text);
+    Ok(format!(
+        "{}{context}{}",
+        with_text(before),
+        with_text(after)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rag_message;
+    use crate::config::paths;
+
+    #[test]
+    fn a_role_presents_what_was_found() {
+        std::fs::create_dir_all(paths::roles_dir()).unwrap();
+        let write = |name: &str, prompt: &str| std::fs::write(paths::role_file(name), prompt);
+        write("rag-full", "Q: __INPUT__\nC: __CONTEXT__\n").unwrap();
+        write("rag-plain", "Be brief.").unwrap();
+        let message = |role, context| rag_message(role, context, "why?").unwrap();
+
+        assert_eq!(message(Some("rag-full"), ""), "why?");
+        assert_eq!(
+            message(Some("rag-full"), "about __INPUT__"),
+            "Q: why?\nC: about __INPUT__"
+        );
+        assert_eq!(
+            message(Some("rag-plain"), "facts"),
+            "Be brief.\n\n<context>\nfacts\n</context>\n\n<user_query>\nwhy?\n</user_query>"
+        );
+        assert!(message(None, "facts").contains("<context>\nfacts\n</context>"));
+        assert!(rag_message(Some("rag-missing"), "facts", "why?").is_err());
     }
 }

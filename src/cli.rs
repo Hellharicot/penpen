@@ -56,10 +56,10 @@ pub struct Cli {
     /// Display information
     #[clap(long)]
     pub info: bool,
-    /// Update the list of models from the APIs of your providers
+    /// Ask your providers for their models, and choose the active ones
     #[clap(long)]
     pub sync_models: bool,
-    /// List all available chat models
+    /// List the active chat models
     #[clap(long)]
     pub list_models: bool,
     /// List all roles

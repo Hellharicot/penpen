@@ -23,10 +23,11 @@ pub mod stream_writer;
 pub mod wire_format;
 
 use self::provider::Provider;
+use crate::config::providers::ProviderEntry;
 
 pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE, known_host as compatible_api_base};
 pub use self::openai_dialect::guess_model;
-pub use self::provider::SetupPrompt;
+pub use self::provider::{API_KEY, SetupPrompt};
 
 /// Every provider, in the order the first-run setup offers them.
 static PROVIDERS: &[&dyn Provider] = &[
@@ -54,6 +55,29 @@ pub fn kinds() -> impl Iterator<Item = &'static str> {
 pub fn setup_prompts(kind: &str) -> Option<&'static [SetupPrompt]> {
     let provider = PROVIDERS.iter().find(|v| v.kind() == kind);
     provider.map(|v| v.setup_prompts())
+}
+
+/// The providers the environment has a key for, as the names their clients would have.
+pub fn providers_with_key() -> Vec<String> {
+    let names = list_client_types().into_iter();
+    let entries = names
+        .filter(|v| *v != OPENAI_COMPATIBLE)
+        .map(ProviderEntry::named);
+    let found = entries.filter(|entry| {
+        let provider = find_provider(&entry.kind);
+        provider.is_some_and(|v| {
+            // Without an address, or with one to complete, the key is not enough.
+            let is_reachable = |v: &(&str, &str)| !v.1.contains('{');
+            v.has_key(entry) && v.endpoints(entry).first().is_some_and(is_reachable)
+        })
+    });
+    found.map(|v| v.name().to_string()).collect()
+}
+
+/// The names of the endpoints to choose from, the default one first.
+pub fn endpoint_names(entry: &ProviderEntry) -> Vec<&'static str> {
+    let endpoints = find_provider(&entry.kind).map_or_else(Vec::new, |v| v.endpoints(entry));
+    endpoints.into_iter().map(|v| v.0).collect()
 }
 
 /// What the first-run setup can offer: every `type`, then every alias.

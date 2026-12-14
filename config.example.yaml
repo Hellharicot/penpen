@@ -1,374 +1,108 @@
-# ---- llm ----
-# Specify the LLM to use in CHAT mode (default: empty, must be set)
-chat_model: openai:gpt-4o
-# Optional LLM for CODE mode (harness). If null, falls back to chat_model
-code_model: null
-# Set default temperature parameter (0, 1)
-temperature: null
-# Set default top-p parameter, with a range of (0, 1) or (0, 2) depending on the model
-top_p: null
+# How PenPen behaves. Goes in `~/.config/penpen/config.yaml`.
+# Every setting here has its default value: yours only needs what you change.
+# The services PenPen uses are in `clients.yaml`, see `clients.example.yaml`.
+#
+# Each setting can also be given by an environment variable: PENPEN_REPL_KEYBINDINGS=vi
+# An unknown setting is an error. Changes are reloaded while PenPen runs.
 
-# ---- behavior ----
-# Controls whether to use the stream-style API
-stream: true
-# Indicates whether to persist the message
-save: false
-# Injects the current date into the system prompt of every request
-system_prompt_date: true
-# Choose keybinding style (emacs, vi)
-keybindings: emacs
-# Specifies the command used to edit input buffer or session. (e.g. vim, emacs, nano)
-editor: null
-# Controls text wrapping (no, auto, <max-width>)
-wrap: null
-# Enables or disables wrapping of code blocks
-wrap_code: false
+# ---- Which model does what, as `client:model` ----
+models:
+  chat: ''                        # Empty: the first active one
+  code: null                      # For CODE mode. Unset: the one to chat
+  compress: null                  # To compress sessions. Unset: the one to chat
+  embedding: null                 # To index and search a RAG. Unset: asks
+  reranker: null                  # To sort what a RAG finds
 
-# ---- function-calling ----
-# Visit https://github.com/sigoden/llm-functions for setup instructions
-# Enables or disables function calling (Globally)
-function_calling: true
-# Which tools to use by default. (e.g. 'fs,web_search')
-use_tools: null
-# Max characters kept per tool output (truncation limit)
-max_tool_output_chars: 12000
-# Number of most recent user turns whose ToolResult outputs are sent as-is to
-# the model; ToolResult outputs of older turns are replaced by a
-# `[MASKED: ...]` placeholder
-tool_output_mask_keep_last: 6
+# ---- What PenPen starts with ----
+start:
+  session: null                   # A session, or `temp` for one that has no name yet
+  role: null
+  agent_session: null             # The session each agent starts with
 
-# ---- prelude ----
-# Set a default role or session for REPL mode (e.g. role:<name>, session:<name>, <session>:<role>)
-repl_prelude: null
-# Set a session to use when starting a agent (e.g. temp, default)
-agent_prelude: null
+# ---- The terminal ----
+repl:
+  keybindings: emacs              # Or vi
+  editor: null                    # Unset: $VISUAL or $EDITOR
+  wrap: null                      # Wraps the text: no, auto, or a width
+  wrap_code: false
+  highlight: true                 # Colors in the answers
+  show_thinking: true             # What the model thinks before it answers
+  theme: null                     # dark or light. Unset: the one of the terminal
+  tool_color: null                # Of the `>> tool ...` lines. Unset: dimmed
+  # Your own prompts. These are the default ones:
+  # {?name ...} shows the rest when `name` is set, {!name ...} when it is not.
+  # In both modes: mode.code, mode.chat, model, role, session, agent, rag, reasoning, thinking,
+  # consume_tokens, consume_cost, cached_tokens, cache_hit_rate, round. In CODE mode: code_pilot,
+  # code_branch.
+  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+  right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
 
-# ---- session ----
-# Controls the persistence of the session. if true, auto save; if false, not save; if null, asking the user
-save_session: null
-# Compress session when token count reaches or exceeds this threshold
-compress_threshold: 32000
-# Number of most recent messages kept uncompressed when the session is compressed
-compress_keep_last: 6
-# Optional LLM used to compress/merge the session. If null, falls back to chat_model
-compress_model: null
-# Text prompt used for creating a concise summary of session message.
-# Default (English): compresses the transcript (sent as `turn N USER:` / `turn N ASSISTANT:` lines)
-# into tagged bullets in canonical order — INTENT, GOAL, FACTS, CONSTRAINTS, DONE, NEXT — wrapped
-# in <session_state>…</session_state>. Override it to customize the compression format.
-summarize_prompt: |
-  You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
-  Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
-  Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
-  Output ONLY bullet lines, one concise clause per bullet, tags in this order, omit empty tags:
-  - INTENT: why the user wants this (stable across pivots)
-  - GOAL: immediate target of the current step
-  - FACTS: confirmed constants (paths, signatures, versions, observed behavior)
-  - CONSTRAINTS: active rules and strict negations
-  - DONE: changes confirmed by an executed tool call, diff, or test output
-  - NEXT: remaining tasks, unverified edits, active errors
-  No prose, no headers, no other text. Wrap the bullets in <session_state>…</session_state>.
-# Merge the previous compressed <session_state> block with each new one when the session compresses again
-compress_merge: true
-# Text prompt used to merge two compressed <session_state> blocks into one (block A = older, block B = newer).
-# Default (English): per-tag merge rules, output only tagged bullet lines in the compression format.
-merge_prompt: |
-  You merge two state blocks into one. Block A (older) and block B (newer) follow inside <block_a>…</block_a> and <block_b>…</block_b>.
-  Rules per tag: INTENT keep A unless B explicitly shifts it; GOAL keep only B's; FACTS dedupe, on conflict for the same symbol/file/value keep B; CONSTRAINTS keep both unless B revokes one; DONE keep A+B unless B reverted an item; NEXT drop A items present in B's DONE or dropped by B, keep the rest, add B's.
-  Output ONLY bullet lines with the same tags and order as the compression format (- INTENT:, - GOAL:, - FACTS:, - CONSTRAINTS:, - DONE:, - NEXT:), omit empty tags. No prose.
+# ---- Tools the model can use ----
+tools:
+  enabled: true
+  use: null                       # Outside of agents, e.g. fs,web_search
+  max_output_chars: 12000         # What a tool gives beyond this is cut
+  keep_last_turns: 6              # Tool outputs of older turns are no longer sent
+
+# ---- What is kept of your conversations ----
+history:
+  save: false                     # Writes what is said outside of sessions in messages.md
+  save_session: null              # true, false, or null to ask when leaving one
+  compress_threshold: 32000       # Compresses a session that has this many tokens
+  compress_keep_last: 6           # Messages kept as they are
+  compress_merge: true            # Merges each summary with the previous one
+  summarize_role: null            # A role whose prompt replaces the one that summarizes
+  merge_role: null                # A role whose prompt replaces the one that merges
 
 # ---- RAG ----
-# See [RAG-Guide](https://github.com/hellharicot/penpen/wiki/RAG-Guide) for more details.
-# Specifies the embedding model used for context retrieval
-rag_embedding_model: null
-# Specifies the reranker model used for sorting retrieved documents
-rag_reranker_model: null
-# Specifies the number of documents to retrieve for answering queries
-rag_top_k: 5
-# Defines the size of chunks for document processing in characters
-rag_chunk_size: null
-# Defines the overlap between chunks
-rag_chunk_overlap: null
-# Defines the query structure using variables like __CONTEXT__ and __INPUT__ to tailor searches to specific needs
-rag_template: |
-  Answer the query based on the context while respecting the rules. (user query, some textual context and rules, all inside xml tags)
+rag:
+  top_k: 5                        # How many pieces of documents to give to the model
+  chunk_size: null                # Of these pieces, in characters. Unset: asks
+  chunk_overlap: null
+  # A role that presents what was found. Its prompt can say where things go, with
+  # __CONTEXT__ for what was found and __INPUT__ for what you said. Only its prompt is used.
+  role: null
 
-  <context>
-  __CONTEXT__
-  </context>
+# ---- Reading files, for --file, :file and RAG ----
+files:
+  loaders:                        # $1 is the file to read. $2, if any, is the one to write
+    pdf: pdftotext $1 -           # See https://poppler.freedesktop.org
+    docx: pandoc --to plain $1    # See https://pandoc.org
 
-  <rules>
-  - If you don't know, just say so.
-  - If you are not sure, ask for clarification.
-  - Answer in the same language as the user query.
-  - If the context appears unreadable or of poor quality, tell the user then answer as best as you can.
-  - If the answer is not in the context but you think you know the answer, explain that to the user then answer with your own knowledge.
-  - Answer directly and without using xml tags.
-  </rules>
+# ---- CODE mode ----
+code:
+  # Agents can read your project without asking (ls, cat, rg, git log...). Anything else
+  # needs your approval, unless you list it here. Each entry is the start of a command:
+  # `cargo test` allows `cargo test --lib`, but not `cargo publish`.
+  read_commands: []
+  # Commands that check the work. They run the code agents wrote.
+  # All must pass, as listed here, before a review can approve the branch.
+  test_commands: []
+  oracle_timeout_secs: 600        # The longest a command can run
+  # Language servers, with which agents trace the code instead of reading whole files, and
+  # rename. They stop with the agent that uses them.
+  # They may run code of the project, such as `build.rs`: list only those you trust.
+  # `languages` gives the LSP language id of each file extension.
+  language_servers: []
+  #  - command: rust-analyzer                         # A name in the PATH, or an absolute path
+  #    languages: { rs: rust }
+  #    initialization_options:                        # Settings of the server. Optional
+  #      checkOnSave: false                           # Or its `cargo check` can hold up the agents' own
+  #  - command: typescript-language-server --stdio
+  #    languages: { ts: typescript, tsx: typescriptreact, js: javascript, jsx: javascriptreact }
+  #  - command: pylsp
+  #    languages: { py: python }
+  #    initialization_options:                        # Or each import counts as a definition
+  #      pylsp: { plugins: { jedi_symbols: { include_import_symbols: false } } }
+  #  - command: clangd --background-index             # Writes in `.cache/`: add it to .gitignore
+  #    languages: { c: c, h: c, cpp: cpp, hpp: cpp }
+  language_server_timeout_secs: 120                   # A server first has to index the project
+  max_rounds: -1                  # Of each agent. -1: no limit, Ctrl+C stops it
+  activity_log: true
+  activity_log_max_lines: 50000
 
-  <user_query>
-  __INPUT__
-  </user_query>
-
-# Define document loaders to control how RAG and `:file`/`--file` load files of specific formats.
-# Defaults: pdf via pdftotext, docx via pandoc. You can add custom loaders:
-#   <file-extension>: <command-to-load-the-file>
-# Note: Use `$1` for input file and `$2` for output file. If `$2` is omitted, use stdout as output.
-document_loaders:
-  pdf: 'pdftotext $1 -'                         # Load .pdf file, see https://poppler.freedesktop.org to set up pdftotext
-  docx: 'pandoc --to plain $1'                  # Load .docx file, see https://pandoc.org to set up pandoc
-
-# ---- appearance ----
-# Controls syntax highlighting
-highlight: true
-# Shows <think>...</think> blocks; false hides the model's reasoning
-show_thinking: true
-# Color theme (dark, light); null = auto-detected from the terminal
-theme: null
-# Color name for `>> tool ...` lines in the REPL (dimmed when unset)
-tool_color: null
-# Custom REPL left/right prompts, see https://github.com/hellharicot/penpen/wiki/Custom-REPL-Prompt for more details
-left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
-# Mode variables: {?mode.code ...} renders only in CODE mode, {?mode.chat ...} only in CHAT mode
-# Other placeholders: {reasoning} = configured reasoning level of the model (e.g. high, from reasoning_effort in models.yaml; empty if none) ; {thinking} = last <think>...</think> block of the last assistant message (empty if none)
-# Usage placeholders, available in both modes: {cached_tokens} = raw cached token count ; {cache_hit_rate} = cached/input as a percentage, e.g. 80% ; {round} = chat turns of the session in CHAT mode, LLM rounds of the pilot in CODE mode
-right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
-# Example with cache: '{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round} ${consume_cost}'
-# In CHAT mode with a session, {consume_tokens} = billed input + output tokens and {consume_percent} = billed input / max_input_tokens * 100 (may exceed 100%), same totals as :stats
-
-# ---- harness (CODE mode) ----
-# Agents can read your project without asking (ls, cat, rg, git log...). Anything else
-# needs your approval, unless you list it here. Each entry is the start of a command:
-# `cargo test` allows `cargo test --lib`, but not `cargo publish`.
-# Default: empty list
-read_commands: []
-# Commands that check the work. They run the code agents wrote.
-# All must pass, as listed here, before a review can approve the branch.
-# Default: empty list
-test_commands: []
-# Max timeout (seconds) for the run_oracle harness tool
-oracle_timeout_secs: 600
-# Language servers, with which agents trace the code instead of reading whole files, and rename.
-# They stop with the agent that uses them.
-# They may run code of the project, such as `build.rs`: list only those you trust.
-# `languages` gives the LSP language id of each file extension.
-# Default: empty list
-language_servers: []
-#  - command: rust-analyzer                           # A name in the PATH, or an absolute path
-#    languages: { rs: rust }
-#    initialization_options:                          # Settings of the server. Optional
-#      checkOnSave: false                             # Or its `cargo check` can hold up the agents' own
-#  - command: typescript-language-server --stdio
-#    languages: { ts: typescript, tsx: typescriptreact, js: javascript, jsx: javascriptreact }
-#  - command: pylsp
-#    languages: { py: python }
-#    initialization_options:                          # Or each import counts as a definition
-#      pylsp: { plugins: { jedi_symbols: { include_import_symbols: false } } }
-#  - command: clangd --background-index               # Writes in `.cache/`: add it to .gitignore
-#    languages: { c: c, h: c, cpp: cpp, hpp: cpp }
-# Max time (seconds) an agent waits for a language server, which first has to index the project
-language_server_timeout_secs: 120
-# Max rounds per sub-agent session; -1 = unlimited (CTRL+C to stop)
-max_rounds: -1
-# Write an activity log of the CODE harness runs
-activity_log: true
-# Max lines kept in the activity log file
-activity_log_max_lines: 50000
-
-# ---- misc ----
-# Set User-Agent HTTP header, use `auto` for penpen/<current-version>
-user_agent: null
-
-# ---- clients ----
-clients:
-  # All clients have the following configuration:
-  # - type: xxxx
-  #   name: xxxx                                      # Only use it to distinguish clients with the same client type. Optional
-  #   models:
-  #     - name: xxxx                                  # Chat model
-  #       max_input_tokens: 100000
-  #       supports_vision: true
-  #       supports_function_calling: true
-  #       reasoning: high                             # Mistral: an effort. Claude: `{ budget_tokens: 16000 }`
-  #       use_max_completion_tokens: true             # For OpenAI models that reject `max_tokens`
-  #     - name: xxxx                                  # Embedding model
-  #       type: embedding
-  #       default_chunk_size: 1500
-  #       max_batch_size: 100
-  #     - name: xxxx                                  # Reranker model
-  #       type: reranker
-  #   extensions:                                     # Fields added to the body of chat requests. Objects merge and lists append;
-  #     <json>                                        # they cannot replace what PenPen sends. A model can have its own `extensions`
-  #   params:                                         # Settings of the provider's chat format, named as in its API and checked at startup: unknown ones
-  #     <name>: <value>                               # are errors. A model can have its own `params`, over these. Prefer them to `extensions`
-  #   extra:
-  #     proxy: socks5://127.0.0.1:1080                # Set proxy
-  #     connect_timeout: 10                           # Set timeout in seconds for connect to api
-
-  # See https://platform.openai.com/docs/quickstart
-  - type: openai
-    api_base: https://api.openai.com/v1               # Optional
-    api_key: xxx
-    organization_id: org-xxx                          # Optional
-
-  # For any platform compatible with OpenAI's API
-  - type: openai-compatible
-    name: ollama
-    api_base: http://localhost:11434/v1
-    api_key: xxx                                      # Optional
-    models:
-      - name: deepseek-r1
-        max_input_tokens: 131072
-      - name: llama3.1
-        max_input_tokens: 128000
-        supports_function_calling: true
-      - name: llama3.2-vision
-        max_input_tokens: 131072
-        supports_vision: true
-      - name: nomic-embed-text
-        type: embedding
-        default_chunk_size: 1000
-        max_batch_size: 50
-
-  # See https://ai.google.dev/docs
-  - type: gemini
-    api_base: https://generativelanguage.googleapis.com/v1beta
-    api_key: xxx
-    extensions:
-      safetySettings:
-        - category: HARM_CATEGORY_HARASSMENT
-          threshold: BLOCK_NONE
-        - category: HARM_CATEGORY_HATE_SPEECH
-          threshold: BLOCK_NONE
-        - category: HARM_CATEGORY_SEXUALLY_EXPLICIT
-          threshold: BLOCK_NONE
-        - category: HARM_CATEGORY_DANGEROUS_CONTENT
-          threshold: BLOCK_NONE
-
-  # See https://docs.anthropic.com/claude/reference/getting-started-with-the-api
-  - type: claude
-    api_base: https://api.anthropic.com/v1            # Optional
-    api_key: xxx
-    params:                                           # Optional: top_k, stop_sequences
-      top_k: 40
-
-  # See https://docs.mistral.ai/api/endpoint/beta/conversations
-  - type: mistral
-    name: mistral
-    api_base: https://api.mistral.ai/v1               # Optional
-    api_key: xxx
-
-  # See https://docs.x.ai/docs
-  - type: openai-compatible
-    name: xai
-    api_base: https://api.x.ai/v1
-    api_key: xxx
-
-  # See https://docs.ai21.com/docs/quickstart
-  - type: openai-compatible
-    name: ai12
-    api_base: https://api.ai21.com/studio/v1
-    api_key: xxx
-
-  # See https://docs.perplexity.ai/docs/getting-started
-  - type: openai-compatible
-    name: perplexity
-    api_base: https://api.perplexity.ai
-    api_key: xxx
-
-  # See https://console.groq.com/docs/quickstart
-  - type: openai-compatible
-    name: groq
-    api_base: https://api.groq.com/openai/v1
-    api_key: xxx
-
-  # See https://learn.microsoft.com/en-us/azure/ai-services/openai/chatgpt-quickstart
-  - type: azure-openai
-    api_base: https://{RESOURCE}.openai.azure.com
-    api_key: xxx
-    models:
-      - name: gpt-4o                                  # Model deployment name
-        max_input_tokens: 128000
-        supports_vision: true
-        supports_function_calling: true
-
-  # See https://developers.cloudflare.com/workers-ai/
-  - type: openai-compatible
-    name: cloudflare
-    api_base: https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/v1
-    api_key: xxx
-
-  # See https://cloud.baidu.com/doc/WENXINWORKSHOP/index.html
-  - type: openai-compatible
-    name: ernie
-    api_base: https://qianfan.baidubce.com/v2
-    api_key: xxx
-
-  # See https://dashscope.aliyun.com/
-  - type: openai-compatible
-    name: qianwen
-    api_base: https://dashscope.aliyuncs.com/compatible-mode/v1
-    api_key: xxx
-
-  # See https://cloud.tencent.com/product/hunyuan
-  - type: openai-compatible
-    name: hunyuan
-    api_base: https://api.hunyuan.cloud.tencent.com/v1
-    api_key: xxx
-
-  # See https://platform.moonshot.cn/docs/intro
-  - type: openai-compatible
-    name: moonshot
-    api_base: https://api.moonshot.cn/v1
-    api_key: xxx
-
-  # See https://platform.deepseek.com/api-docs/
-  - type: openai-compatible
-    name: deepseek
-    api_base: https://api.deepseek.com
-    api_key: xxx
-
-  # See https://open.bigmodel.cn/dev/howuse/introduction
-  - type: openai-compatible
-    name: zhipuai
-    api_base: https://open.bigmodel.cn/api/paas/v4
-    api_key: xxx
-
-  # See https://platform.minimaxi.com/document/Fast%20access
-  - type: openai-compatible
-    name: minimax
-    api_base: https://api.minimaxi.chat/v1
-    api_key: xxx
-
-  # See https://openrouter.ai/docs#quick-start
-  - type: openai-compatible
-    name: openrouter
-    api_base: https://openrouter.ai/api/v1
-    api_key: xxx
-
-  # See https://github.com/marketplace/models
-  - type: openai-compatible
-    name: github
-    api_base: https://models.inference.ai.azure.com
-    api_key: xxx
-
-  # See https://deepinfra.com/docs
-  - type: openai-compatible
-    name: deepinfra
-    api_base: https://api.deepinfra.com/v1/openai
-    api_key: xxx
-
-
-  # ----- RAG dedicated -----
-
-  # See https://jina.ai
-  - type: openai-compatible
-    name: jina
-    api_base: https://api.jina.ai/v1
-    api_key: xxx
-
-  # See https://docs.voyageai.com/docs/introduction
-  - type: openai-compatible
-    name: voyage
-    api_base: https://api.voyageai.com/v1
-    api_key: xxx
+# ---- Requests to the models ----
+requests:
+  stream: true                    # Shows the answer as it is written
+  date: true                      # Gives the current date to the model
+  user_agent: null                # `auto` for penpen/<version>

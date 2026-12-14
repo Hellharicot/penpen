@@ -1,4 +1,5 @@
-//! The parts of `config.yaml`, one struct per responsibility.
+//! The parts of `config.yaml` and `clients.yaml`, one struct per responsibility. Most are
+//! read as they are: each field is a setting of the group.
 //!
 //! Locking rule: holders of a settings guard must not take another lock. Only
 //! `Conversation` may read settings while its own lock is held, so the lock
@@ -27,14 +28,52 @@ pub const DEFAULT_ACTIVITY_LOG: bool = true;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_SYSTEM_PROMPT_DATE: bool = true;
 
-/// Model choice and sampling a conversation starts from.
-#[derive(Debug, Clone, Default)]
+/// The models to use, as `client:model`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ModelDefaults {
-    pub chat_model: String,
-    pub code_model: Option<String>,
-    pub temperature: Option<f64>,
-    pub top_p: Option<f64>,
-    pub use_tools: Option<String>,
+    /// The first one available, when empty.
+    pub chat: String,
+    /// For CODE mode. The one to chat, when unset.
+    pub code: Option<String>,
+    /// To compress sessions. The one to chat, when unset.
+    pub compress: Option<String>,
+    pub embedding: Option<String>,
+    pub reranker: Option<String>,
+}
+
+/// What the REPL starts with.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StartSettings {
+    pub session: Option<String>,
+    pub role: Option<String>,
+    /// The session each agent starts with.
+    pub agent_session: Option<String>,
+}
+
+/// Where `web_search` searches.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchSettings {
+    #[serde(rename = "use")]
+    pub provider: SearchProvider,
+    pub tavily: SearchClient,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SearchProvider {
+    #[default]
+    Tavily,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchClient {
+    /// The name of a known endpoint, such as `eu`.
+    pub endpoint: Option<String>,
+    pub api_base: Option<String>,
 }
 
 /// LLM providers and how to reach them.
@@ -76,15 +115,13 @@ impl DisplaySettings {
     }
 }
 
-/// Interactive editor behaviour and startup preludes.
+/// The line editor and its prompts.
 #[derive(Debug, Clone)]
 pub struct ReplSettings {
     pub keybindings: String,
     pub editor: Option<String>,
     pub left_prompt: Option<String>,
     pub right_prompt: Option<String>,
-    pub repl_prelude: Option<String>,
-    pub agent_prelude: Option<String>,
 }
 
 impl Default for ReplSettings {
@@ -94,23 +131,27 @@ impl Default for ReplSettings {
             editor: None,
             left_prompt: None,
             right_prompt: None,
-            repl_prelude: None,
-            agent_prelude: None,
         }
     }
 }
 
 /// Persistence and compression of chat history.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SessionSettings {
+    /// Writes what is said outside of sessions to `messages.md`.
     pub save: bool,
+    /// Asks when unset.
     pub save_session: Option<bool>,
     pub compress_threshold: usize,
     pub compress_keep_last: usize,
-    pub compress_model: Option<String>,
-    pub summarize_prompt: Option<String>,
     pub compress_merge: bool,
-    pub merge_prompt: Option<String>,
+    /// Roles whose prompts replace the built-in ones.
+    pub summarize_role: Option<String>,
+    pub merge_role: Option<String>,
+    /// From `models`.
+    #[serde(skip)]
+    pub compress_model: Option<String>,
 }
 
 impl Default for SessionSettings {
@@ -120,45 +161,60 @@ impl Default for SessionSettings {
             save_session: None,
             compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
             compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
-            compress_model: None,
-            summarize_prompt: None,
             compress_merge: DEFAULT_COMPRESS_MERGE,
-            merge_prompt: None,
+            summarize_role: None,
+            merge_role: None,
+            compress_model: None,
         }
     }
 }
 
 /// RAG tuning and how documents are loaded.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct RagSettings {
-    pub embedding_model: Option<String>,
-    pub reranker_model: Option<String>,
     pub top_k: usize,
     pub chunk_size: Option<usize>,
     pub chunk_overlap: Option<usize>,
-    pub template: Option<String>,
+    /// The role whose prompt presents what was found to the model.
+    pub role: Option<String>,
+    /// From `models`.
+    #[serde(skip)]
+    pub embedding_model: Option<String>,
+    #[serde(skip)]
+    pub reranker_model: Option<String>,
+    /// From `files`.
+    #[serde(skip)]
     pub document_loaders: HashMap<String, String>,
 }
 
 impl Default for RagSettings {
     fn default() -> Self {
         Self {
-            embedding_model: None,
-            reranker_model: None,
             top_k: 5,
             chunk_size: None,
             chunk_overlap: None,
-            template: None,
+            role: None,
+            embedding_model: None,
+            reranker_model: None,
             document_loaders: Default::default(),
         }
     }
 }
 
 /// Whether tools may run, and the limits applied to them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToolSettings {
+    #[serde(rename = "enabled")]
     pub function_calling: bool,
+    /// Those to use outside of agents.
+    #[serde(rename = "use")]
+    pub use_tools: Option<String>,
+    #[serde(rename = "max_output_chars")]
     pub max_tool_output_chars: usize,
+    /// Outputs older than this many turns are no longer sent.
+    #[serde(rename = "keep_last_turns")]
     pub tool_output_mask_keep_last: usize,
 }
 
@@ -166,6 +222,7 @@ impl Default for ToolSettings {
     fn default() -> Self {
         Self {
             function_calling: true,
+            use_tools: None,
             max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
             tool_output_mask_keep_last: DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
         }
@@ -184,7 +241,8 @@ pub struct LanguageServerConfig {
 }
 
 /// Limits of the DEV orchestration harness.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -248,4 +306,6 @@ pub struct Settings {
     pub tools: Shared<ToolSettings>,
     pub harness: Shared<HarnessSettings>,
     pub run: Shared<RunFlags>,
+    pub start: Shared<StartSettings>,
+    pub search: Shared<SearchSettings>,
 }

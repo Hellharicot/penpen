@@ -1,4 +1,5 @@
 //! Help, information, model and settings, and leaving the REPL.
+use super::models::select_model;
 use super::{Flow, Invocation, REPL_COMMANDS, agent, rag, role, session};
 use crate::chat::Conversation;
 
@@ -39,10 +40,17 @@ pub fn edit_config(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
+/// `:model <name>`, or `:model` alone to choose from the list.
 pub fn model(call: &Invocation) -> Result<Flow> {
-    match call.args() {
-        Some(name) => call.config.conversation.write().set_model(name)?,
-        None => println!("Usage: :model <name>"),
+    let name = match call.args() {
+        Some(name) => Some(name.to_string()),
+        None => {
+            let choices = call.config.conversation.read().model_choices();
+            select_model(choices)?
+        }
+    };
+    if let Some(name) = name {
+        call.config.conversation.write().set_model(&name)?;
     }
     Ok(Flow::Continue)
 }
@@ -66,7 +74,7 @@ pub fn set(call: &Invocation) -> Result<Flow> {
 pub fn delete(call: &Invocation) -> Result<Flow> {
     match call.args() {
         Some(args) => Conversation::delete(&call.config, args)?,
-        None => println!("Usage: :delete <role|session|rag|agent-data>"),
+        None => println!("Usage: :delete <role|session|rag|agent>"),
     }
     Ok(Flow::Continue)
 }

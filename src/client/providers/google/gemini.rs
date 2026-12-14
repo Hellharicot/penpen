@@ -126,7 +126,7 @@ impl WireFormat for GeminiFormat {
     }
 }
 
-/// What users can set under `params:` in `config.yaml`. They go in `generationConfig`.
+/// What users can set under `params:` in `clients.yaml`. They go in `generationConfig`.
 #[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Params {

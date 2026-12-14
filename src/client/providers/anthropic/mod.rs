@@ -9,6 +9,7 @@ use crate::client::providers::provider::{ApiKeyProvider, Auth};
 
 pub const CLAUDE: ApiKeyProvider = ApiKeyProvider {
     default_api_base: Some("https://api.anthropic.com/v1"),
+    other_key_variable: Some("ANTHROPIC_API_KEY"),
     auth: Auth::Header("x-api-key"),
     headers: &[("anthropic-version", "2023-06-01")],
     models: Some(&models::MODELS),
