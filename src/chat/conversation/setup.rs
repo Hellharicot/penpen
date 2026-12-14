@@ -88,6 +88,8 @@ impl Conversation {
         self.set_model(&model_id)?;
         if self.working_mode.is_dev() {
             self.code_model = Some(model_id.clone());
+            // The CODE/harness model always reasons at the high level.
+            self.set_reasoning("high");
         } else {
             self.chat_model = model_id.clone();
         }

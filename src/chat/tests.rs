@@ -781,3 +781,35 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(config.model.id(), "mistral:mistral-small-latest");
 }
+
+#[test]
+fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+    use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
+
+    // The pinned CODE/harness default.
+    assert_eq!(DEFAULT_CODE_MODEL, "mistral:mistral-large-latest");
+    assert_eq!(
+        ModelDefaults::default().code.as_deref(),
+        Some("mistral:mistral-large-latest")
+    );
+
+    // In CODE/dev mode, setup_model uses the pinned code model and applies reasoning=high.
+    let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
+    config.settings.providers.write().clients = vec![ProviderEntry::new(
+        "mistral",
+        vec![
+            ModelData::new("mistral-small-latest"),
+            ModelData::new("mistral-large-latest"),
+        ],
+    )];
+    config.working_mode = WorkingMode::Dev;
+    config.setup_model().unwrap();
+    assert_eq!(config.code_model_id(), "mistral:mistral-large-latest");
+    assert_eq!(config.model.id(), "mistral:mistral-large-latest");
+    assert_eq!(
+        config.current_model().reasoning(),
+        Some(&json!("high")),
+        "the CODE/harness model must reason at the high level"
+    );
+}
