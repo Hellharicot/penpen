@@ -1,0 +1,35 @@
+name: web_search
+description: >-
+  Searches the web, in French, English or German. Returns the title, URL and an excerpt of each
+  result. It has no filter by date: put the year or the version in `query`.
+parameters:
+  type: object
+  properties:
+    query:
+      type: string
+      description: A few precise words, in the language of `market`. At most 400 characters.
+    max_results:
+      type: integer
+      description: From 1 to 10. 5 by default.
+    offset:
+      type: integer
+      description: Skips the first results, to see the next ones. 10, 20 or 30.
+    market:
+      type: string
+      description: The language and country of the results, such as `fr-fr`, `en-us`, `en-gb` or `de-de`.
+    include_domains:
+      type: array
+      items: { type: string }
+      description: Only search these sites, such as `docs.rs` or `linkedin.com/in`. At most 20, and not with `exclude_domains`.
+    exclude_domains:
+      type: array
+      items: { type: string }
+      description: Leave these sites out. At most 20.
+    passages:
+      type: integer
+      description: Reads the pages and gives their most relevant passages, from 1 to 10 for each, instead of excerpts. Better for precise questions, slower, and twice the price.
+    full_content:
+      type: boolean
+      description: Gives the whole pages instead of excerpts. Long, so ask for few results.
+  required:
+    - query

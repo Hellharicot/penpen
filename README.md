@@ -176,7 +176,7 @@ Integrate external tools to automate tasks, retrieve information, and perform ac
 
 #### Web Search
 
-`web_search` is built in: give it to the model with `tools.use: web_search` in `config.yaml`, in a toolkit, or in `use_tools` of an agent. It searches with Tavily, Linkup or Staan, whose keys are `TAVILY_API_KEY`, `LINKUP_API_KEY` and `STAAN_API_KEY`. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now. See [clients.example.yaml](clients.example.yaml) for their options, and for where they process your searches.
+`web_search` is built in: give it to the model with `tools.use: web_search` in `config.yaml`, in a toolkit, or in `use_tools` of an agent. It searches with Tavily, Linkup or Staan, whose keys are `TAVILY_API_KEY`, `LINKUP_API_KEY` and `STAAN_API_KEY`. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now. The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. See [clients.example.yaml](clients.example.yaml) for the defaults, and for where they process your searches.
 
 #### AI Agents (CLI version of OpenAI GPTs)
 

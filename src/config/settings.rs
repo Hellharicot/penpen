@@ -85,7 +85,10 @@ pub struct SearchClient {
 pub struct LinkupClient {
     #[serde(skip)]
     pub client: SearchClient,
+    /// When the model does not choose.
     pub depth: LinkupDepth,
+    /// Lets the model choose `deep`.
+    pub allow_deep: bool,
 }
 
 /// From the quickest to the most thorough. `deep` costs ten times the others.
