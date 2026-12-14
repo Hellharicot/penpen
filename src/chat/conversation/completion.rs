@@ -42,7 +42,7 @@ impl Conversation {
                 ":session" => {
                     if args[0].starts_with("_/") {
                         map_completion_values(
-                            self.list_autoname_sessions()
+                            self.list_saved_temp_sessions()
                                 .iter()
                                 .rev()
                                 .map(|v| format!("_/{v}"))

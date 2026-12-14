@@ -48,7 +48,6 @@ pub async fn ask(
         )
         .await
     } else {
-        Conversation::maybe_autoname_session(config.clone());
         Conversation::maybe_compress_session(config.clone());
         Ok(())
     }

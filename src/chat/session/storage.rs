@@ -1,5 +1,5 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
-use super::{AutoName, RE_AUTONAME_PREFIX, Session};
+use super::Session;
 use crate::chat::role::RoleLike;
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
 use crate::client::{Model, ModelType};
@@ -26,12 +26,10 @@ impl Session {
             ModelType::Chat,
         )?;
 
-        if let Some(autoname) = name.strip_prefix("_/") {
+        // Temporary sessions are saved in `_/`, named by date.
+        if name.starts_with("_/") {
             session.name = TEMP_SESSION_NAME.to_string();
             session.path = None;
-            if let Ok(true) = RE_AUTONAME_PREFIX.is_match(autoname) {
-                session.autoname = Some(AutoName::new(autoname[16..].to_string()));
-            }
         } else {
             session.name = name.to_string();
             session.path = Some(path.display().to_string());
@@ -145,9 +143,6 @@ impl Session {
                 })?;
 
                 session_name = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
-                if let Some(autoname) = self.autoname() {
-                    session_name = format!("{session_name}-{autoname}")
-                }
             }
             let session_path = session_dir.join(format!("{session_name}.yaml"));
             self.save(&session_name, &session_path, is_repl)?;
