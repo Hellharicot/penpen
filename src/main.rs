@@ -106,18 +106,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
             Some(v) => v.as_str(),
             None => TEMP_SESSION_NAME,
         });
-        if !cli.agent_variable.is_empty() {
-            config.conversation.write().agent_variables = Some(
-                cli.agent_variable
-                    .chunks(2)
-                    .map(|v| (v[0].to_string(), v[1].to_string()))
-                    .collect(),
-            );
-        }
-
-        let ret = Conversation::use_agent(&config, agent, session, abort_signal.clone()).await;
-        config.conversation.write().agent_variables = None;
-        ret?;
+        Conversation::use_agent(&config, agent, session, abort_signal.clone()).await?;
     } else {
         if let Some(prompt) = &cli.prompt {
             config.conversation.write().use_prompt(prompt)?;
