@@ -30,7 +30,7 @@ _penpen() {
 '--rag[Start a RAG]:RAG:->rags' \
 '--rebuild-rag[Rebuild the RAG to sync document changes]' \
 '--macro[Execute a macro]:MACRO:->macros' \
-'--serve[Serve the LLM API and WebAPP]' \
+'--serve[Serve the LLM API]' \
 '-e[Execute commands in natural language]' \
 '--execute[Execute commands in natural language]' \
 '-c[Start the REPL in CODE mode]' \

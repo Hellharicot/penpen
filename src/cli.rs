@@ -36,7 +36,7 @@ pub struct Cli {
     /// Rebuild the RAG to sync document changes
     #[clap(long)]
     pub rebuild_rag: bool,
-    /// Serve the LLM API and WebAPP
+    /// Serve the LLM API
     #[clap(long, value_name = "ADDRESS")]
     pub serve: Option<Option<String>>,
     /// Execute commands in natural language

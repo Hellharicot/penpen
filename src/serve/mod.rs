@@ -1,12 +1,10 @@
-//! The HTTP server: an OpenAI-compatible API (chat, embeddings, rerank) and a
-//! playground. `Server` and its routes are here; each file handles a group of
-//! endpoints.
+//! The HTTP server: an OpenAI-compatible API (chat, embeddings, rerank). `Server` and
+//! its routes are here; each file handles a group of endpoints.
 
 mod catalog;
 mod chat;
 mod embeddings;
 mod openai_format;
-mod pages;
 
 use self::openai_format::{
     create_done_frame, create_text_frame, create_tool_calls_frame, parse_messages, parse_tools,
@@ -57,8 +55,6 @@ pub async fn run(config: AppContext, addr: Option<String>) -> Result<()> {
     println!("Chat Completions API: http://{addr}/v1/chat/completions");
     println!("Embeddings API:       http://{addr}/v1/embeddings");
     println!("Rerank API:           http://{addr}/v1/rerank");
-    println!("LLM Playground:       http://{addr}/playground");
-    println!("LLM Arena:            http://{addr}/arena?num=2");
     shutdown_signal().await;
     let _ = stop_server.send(());
     Ok(())
@@ -203,10 +199,6 @@ impl Server {
             self.list_rags()
         } else if path == "/v1/rags/search" {
             self.search_rag(req).await
-        } else if path == "/playground" || path == "/playground.html" {
-            self.playground_page()
-        } else if path == "/arena" || path == "/arena.html" {
-            self.arena_page()
         } else {
             status = StatusCode::NOT_FOUND;
             Err(anyhow!("Not Found"))

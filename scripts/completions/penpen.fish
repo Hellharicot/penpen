@@ -9,7 +9,7 @@ complete -c penpen -l agent-variable -d 'Set agent variables'
 complete -c penpen -l rag -x  -a"(penpen --list-rags)" -d 'Start a RAG' -r
 complete -c penpen -l rebuild-rag -d 'Rebuild the RAG to sync document changes'
 complete -c penpen -l macro -x  -a"(penpen --list-macros)" -d 'Execute a macro' -r
-complete -c penpen -l serve -d 'Serve the LLM API and WebAPP'
+complete -c penpen -l serve -d 'Serve the LLM API'
 complete -c penpen -s e -l execute -d 'Execute commands in natural language'
 complete -c penpen -s c -l code -d 'Start the REPL in CODE mode'
 complete -c penpen -s f -l file -d 'Include files, directories, or URLs' -r -F
