@@ -334,4 +334,18 @@ mod tests {
         let error = provider.api_base(&entry(&[])).unwrap_err();
         assert!(error.to_string().contains("Miss 'api_base'"), "{error}");
     }
+
+    #[test]
+    fn api_base_wins_over_endpoint() {
+        let base = MISTRAL.api_base(&entry(&[("endpoint", "eu"), ("api_base", "http://override:1234/v1")])).unwrap();
+        assert_eq!(base, "http://override:1234/v1");
+    }
+
+    #[test]
+    fn endpoint_not_declared_errors() {
+        let provider = ApiKeyProvider::new("custom", &crate::client::providers::mistral::MistralFormat);
+        let error = provider.api_base(&entry(&[("endpoint", "nonexistent")])).unwrap_err();
+        let msg = error.to_string();
+        assert!(msg.contains("nonexistent"), "error message should mention the unknown endpoint: {msg}");
+    }
 }
