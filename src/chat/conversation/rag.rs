@@ -2,10 +2,11 @@ use crate::chat::role::INPUT_PLACEHOLDER;
 use crate::chat::{AppContext, Conversation};
 use crate::client::{Model, ModelType};
 use crate::config::paths;
-use crate::rag::{Rag, TEMP_RAG_NAME};
-use crate::utils::{AbortSignal, edit_file, temp_file};
+use crate::rag::{Rag, TEMP_RAG_NAME, ask_documents};
+use crate::utils::AbortSignal;
 
 use anyhow::{Context, Result, bail};
+use inquire::MultiSelect;
 
 use std::fs::{read_dir, remove_file};
 use std::path::PathBuf;
@@ -131,29 +132,25 @@ impl Conversation {
             None => bail!("No RAG"),
         };
 
-        let document_paths = rag.document_paths();
-        let temp_file = temp_file(&format!("-rag-{}", rag.name()), ".txt");
-        tokio::fs::write(&temp_file, &document_paths.join("\n"))
-            .await
-            .with_context(|| format!("Failed to write to '{}'", temp_file.display()))?;
-        let editor = config.settings.repl.read().editor()?;
-        edit_file(&editor, &temp_file)?;
-        let new_document_paths = tokio::fs::read_to_string(&temp_file)
-            .await
-            .with_context(|| format!("Failed to read '{}'", temp_file.display()))?;
-        let new_document_paths = new_document_paths
-            .split('\n')
-            .filter_map(|v| {
-                let v = v.trim();
-                if v.is_empty() {
-                    None
-                } else {
-                    Some(v.to_string())
-                }
-            })
-            .collect::<Vec<_>>();
-        if new_document_paths.is_empty() || new_document_paths == document_paths {
-            bail!("No changes")
+        let current = rag.document_paths().to_vec();
+        let all: Vec<_> = (0..current.len()).collect();
+        let kept = MultiSelect::new("Documents to keep:", current.clone())
+            .with_default(&all)
+            .with_formatter(&|v| format!("{} of them", v.len()))
+            .prompt_skippable()?;
+        let Some(mut new_document_paths) = kept else {
+            return Ok(());
+        };
+        let Some(added) = ask_documents("Documents to add, if any:", false)? else {
+            return Ok(());
+        };
+        new_document_paths.extend(added);
+        if new_document_paths.is_empty() {
+            bail!("A RAG needs documents. To delete it: `:rag leave`, then `:rag delete`");
+        }
+        if new_document_paths == current {
+            println!("Nothing has changed.");
+            return Ok(());
         }
         rag.refresh_document_paths(
             &new_document_paths,

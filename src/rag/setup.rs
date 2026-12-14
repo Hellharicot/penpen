@@ -3,9 +3,11 @@ use super::{Rag, RagData};
 use crate::client::{Model, ModelType, list_models};
 use crate::config::RagContext;
 use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, Spinner, abortable_run_with_spinner_rx};
+use crate::utils::{common_start, complete_path};
 
 use anyhow::{Result, anyhow, bail};
-use inquire::{Select, Text, required, validator::Validation};
+use inquire::autocompletion::{Autocomplete, Replacement};
+use inquire::{CustomUserError, Select, Text, required, validator::Validation};
 
 use std::{fmt::Debug, path::Path};
 
@@ -37,7 +39,8 @@ impl Rag {
         let mut rag = Self::create(context, name, save_path, data)?;
         let mut paths = doc_paths.to_vec();
         if paths.is_empty() {
-            paths = add_documents()?;
+            let added = ask_documents("Documents:", true)?;
+            paths = added.ok_or_else(|| anyhow!("No documents: the RAG was not created"))?;
         };
         let loaders = context.settings.read().document_loaders.clone();
         let (spinner, spinner_rx) = Spinner::create("");
@@ -166,11 +169,19 @@ pub(super) fn set_chunk_overlay(default_value: usize) -> Result<usize> {
     value.parse().map_err(|_| anyhow!("Invalid chunk_overlay"))
 }
 
-pub(super) fn add_documents() -> Result<Vec<String>> {
-    let text = Text::new("Add documents:")
-        .with_validator(required!("This field is required"))
-        .with_help_message("e.g. file;dir/;dir/**/*.{md,mdx};loader:resource;url;website/**")
-        .prompt()?;
+/// Files, directories and URLs, which Tab completes. `None` when the user changes their mind.
+pub fn ask_documents(title: &str, is_required: bool) -> Result<Option<Vec<String>>> {
+    let mut text = Text::new(title)
+        .with_autocomplete(DocumentCompleter)
+        .with_help_message(
+            "tab to complete, ; between several: dir/;dir/**/*.{md,mdx};loader:resource;url;website/**",
+        );
+    if is_required {
+        text = text.with_validator(required!("This field is required"));
+    }
+    let Some(text) = text.prompt_skippable()? else {
+        return Ok(None);
+    };
     let paths = text
         .split(';')
         .filter_map(|v| {
@@ -178,5 +189,57 @@ pub(super) fn add_documents() -> Result<Vec<String>> {
             if v.is_empty() { None } else { Some(v) }
         })
         .collect();
-    Ok(paths)
+    Ok(Some(paths))
+}
+
+/// Completes the last of the paths.
+#[derive(Clone)]
+struct DocumentCompleter;
+
+impl Autocomplete for DocumentCompleter {
+    /// Whole answers: pressing enter on one takes it as it is.
+    fn get_suggestions(&mut self, input: &str) -> Result<Vec<String>, CustomUserError> {
+        let start = input.rfind(';').map_or(0, |v| v + 1);
+        let (before, typed) = input.split_at(start);
+        let typed = typed.trim_start();
+        // Not before something is typed, or the list would hide the help.
+        if typed.is_empty() {
+            return Ok(vec![]);
+        }
+        let found = complete_path(typed).into_iter();
+        Ok(found.map(|v| format!("{before}{}", v.path)).collect())
+    }
+
+    fn get_completion(
+        &mut self,
+        input: &str,
+        highlighted: Option<String>,
+    ) -> Result<Replacement, CustomUserError> {
+        if highlighted.is_some() {
+            return Ok(highlighted);
+        }
+        let common = common_start(&self.get_suggestions(input)?);
+        Ok(common.filter(|v| v.len() >= input.len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DocumentCompleter;
+
+    use inquire::Autocomplete;
+
+    #[test]
+    fn the_last_document_is_completed() {
+        // Tests run at the root of the crate.
+        let complete = |input: &str| DocumentCompleter.get_completion(input, None).unwrap();
+        assert_eq!(complete("Cargo.to").as_deref(), Some("Cargo.toml"));
+        assert_eq!(
+            complete("Cargo.toml;sr").as_deref(),
+            Some("Cargo.toml;src/")
+        );
+        assert_eq!(complete("Carg").as_deref(), Some("Cargo."));
+        assert_eq!(complete("https://host/sr"), None);
+        assert_eq!(complete("nothing-like-it"), None);
+    }
 }

@@ -336,7 +336,8 @@ pub(super) async fn resolve_paths<T: AsRef<str>>(
             let resolved_path = resolve_home_dir(path);
             let absolute_path = to_absolute_path(&resolved_path)
                 .with_context(|| format!("Invalid path '{path}'"))?;
-            absolute_paths.push(resolved_path);
+            // A relative path would be another file once PenPen starts elsewhere.
+            absolute_paths.push(absolute_path.clone());
             document_paths.insert(absolute_path);
         }
     }
@@ -348,4 +349,21 @@ pub(super) async fn resolve_paths<T: AsRef<str>>(
         protocol_paths,
         local_paths,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_paths;
+
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    #[tokio::test]
+    async fn files_are_known_by_their_full_path() {
+        // Tests run at the root of the crate.
+        let resolved = resolve_paths(&HashMap::new(), &["Cargo.toml"]).await;
+        let (documents, _, _, _, files) = resolved.unwrap();
+        assert_eq!(documents, files);
+        assert!(Path::new(&files[0]).is_absolute());
+    }
 }
