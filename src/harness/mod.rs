@@ -25,6 +25,7 @@ pub mod pilot_session;
 pub mod repl;
 pub mod routing;
 pub mod sandbox;
+pub mod snapshot;
 pub mod specs;
 pub mod state;
 pub mod test_scope;

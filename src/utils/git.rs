@@ -4,11 +4,13 @@ use anyhow::{Context, Result};
 
 use std::process::Command;
 
-/// Git, for a project where agents write. A folder laid out like a repository has its own
+/// For a project where agents write. A folder laid out like a repository has its own
 /// settings, which run programs: without this option, Git would use those of any such folder.
+pub const SAFE_GIT: [&str; 2] = ["-c", "safe.bareRepository=explicit"];
+
 pub fn git_command() -> Command {
     let mut command = Command::new("git");
-    command.args(["-c", "safe.bareRepository=explicit"]);
+    command.args(SAFE_GIT);
     command
 }
 

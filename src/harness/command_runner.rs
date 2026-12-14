@@ -1,7 +1,7 @@
 //! Runs the commands of the agents, with their output, a time limit and CTRL+C.
 use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
 use crate::config::private_variables;
-use crate::utils::{AbortSignal, SHELL, git_command};
+use crate::utils::{AbortSignal, SAFE_GIT, SHELL};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -233,11 +233,12 @@ impl Runner<'_> {
                     Stream::Null => Stdio::null(),
                 })
             };
-            let argv = [&step.wrapper[..], &step.argv[..]].concat();
-            let mut command = match argv[0].as_str() {
-                "git" => git_command(),
-                program => Command::new(program),
-            };
+            let mut argv = [&step.wrapper[..], &step.argv[..]].concat();
+            if step.argv[0] == "git" {
+                let at = step.wrapper.len() + 1;
+                argv.splice(at..at, SAFE_GIT.map(String::from));
+            }
+            let mut command = Command::new(&argv[0]);
             if !self.is_approved {
                 for name in private_variables() {
                     command.env_remove(name);
