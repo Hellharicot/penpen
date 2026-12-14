@@ -1,6 +1,6 @@
 //! Choosing in a list: what is used now, then what can be.
 use crate::chat::{ModelChoice, ModelStatus};
-use crate::utils::icons::{AVAILABLE, CURRENT, IMAGES, TOOLS};
+use crate::utils::icons::{AVAILABLE, CURRENT, IMAGES, REASONING, TOOLS};
 use crate::utils::{dimmed_text, fuzzy_filter};
 
 use anstyle::{AnsiColor, Color, Style};
@@ -73,7 +73,7 @@ pub fn choose_model(choices: Vec<ModelChoice>) -> Result<Option<String>> {
     });
     let help = format!(
         "{CURRENT} current  {AVAILABLE} active | tokens, shared: input and output together | \
-         $ per million | {IMAGES} images  {TOOLS} tools | type to filter"
+         $ per million | {IMAGES} images  {REASONING} reasoning  {TOOLS} tools | type to filter"
     );
     show(
         "Model:",

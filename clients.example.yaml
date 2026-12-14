@@ -49,6 +49,7 @@ llm:
         max_context_tokens: 131072 # For what the server does not tell. Or max_input_tokens, when
                                   # the output has its own limit: max_output_tokens
         supports_vision: true
+        supports_reasoning: false
         supports_function_calling: true
 
   # A second client of the same provider, with its own key: WORK_API_KEY

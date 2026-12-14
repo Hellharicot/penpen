@@ -1,7 +1,7 @@
 use super::message::{Message, MessageContent};
 use crate::client::ToolResult;
 use crate::config::providers::ModelData;
-use crate::utils::icons::{IMAGES, TOOLS};
+use crate::utils::icons::{IMAGES, REASONING, TOOLS};
 use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
@@ -105,6 +105,9 @@ impl Model {
         if *supports_vision {
             capabilities.push(IMAGES);
         };
+        if self.can_reason() {
+            capabilities.push(REASONING);
+        }
         if *supports_function_calling {
             capabilities.push(TOOLS);
         };
@@ -149,6 +152,11 @@ impl Model {
 
     pub fn reasoning(&self) -> Option<&serde_json::Value> {
         self.data.reasoning.as_ref()
+    }
+
+    /// As it is known to, or as the user asks it to.
+    pub fn can_reason(&self) -> bool {
+        self.data.supports_reasoning || self.data.reasoning.is_some()
     }
 
     pub fn max_input_tokens(&self) -> Option<usize> {
@@ -281,8 +289,29 @@ mod tests {
     use super::Model;
     use crate::client::{Message, MessageContent, MessageRole, ToolCall, ToolResult};
     use crate::utils::estimate_token_length;
+    use crate::utils::icons::{IMAGES, REASONING, TOOLS};
 
     use serde_json::json;
+
+    #[test]
+    fn the_description_shows_what_a_model_can_do() {
+        let icons = |data: serde_json::Value| {
+            let models = [serde_json::from_value(data).unwrap()];
+            let description = Model::from_config("c", &models)[0].description();
+            let icons = description.chars().filter(|v| !v.is_ascii());
+            icons.collect::<Vec<_>>()
+        };
+        assert!(icons(json!({"name": "m"})).is_empty());
+        assert_eq!(
+            icons(json!({"name": "m", "reasoning": "high"})),
+            [REASONING]
+        );
+        let all = json!({
+            "name": "m", "supports_vision": true, "supports_reasoning": true,
+            "supports_function_calling": true,
+        });
+        assert_eq!(icons(all), [IMAGES, REASONING, TOOLS]);
+    }
 
     #[test]
     fn tokens_are_counted_for_every_kind_of_content() {

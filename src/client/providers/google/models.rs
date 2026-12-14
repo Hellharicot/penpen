@@ -18,6 +18,8 @@ struct Item {
     output_token_limit: Option<isize>,
     #[serde(default)]
     supported_generation_methods: Vec<String>,
+    #[serde(default)]
+    thinking: bool,
 }
 
 fn read_models(reply: &Value) -> Vec<ModelData> {
@@ -41,6 +43,7 @@ fn read_model(item: Item) -> Option<ModelData> {
     // The API does not tell: the models that answer with text all can.
     let is_text = name.starts_with("gemini-") && !name.contains("-tts") && !name.contains("-image");
     model.supports_vision = is_text;
+    model.supports_reasoning = item.thinking;
     model.supports_function_calling = is_text;
     Some(model)
 }

@@ -15,6 +15,7 @@ pub const AVAILABLE: char = '\u{f10c}';
 
 /// What a model can do. `TOOLS` is also for a tool that is used.
 pub const IMAGES: char = '\u{f06e}';
+pub const REASONING: char = '\u{f0eb}';
 pub const TOOLS: char = '\u{f0ad}';
 
 /// Of the menus.
