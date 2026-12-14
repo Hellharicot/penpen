@@ -22,6 +22,7 @@ use crate::harness::gate::{ask_gate, open_document, read_label};
 use crate::harness::oracle::run_success_command;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
+use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{
     CommitType, PENPEN_BRANCH, angular_commit_message, git_commit_task, is_git_dirty,
@@ -861,62 +862,43 @@ fn audit_to_approve(dir: &Path, dev_pilot: Option<&str>) -> Result<Option<Verdic
     Ok(audit.verdict.filter(|v| is_open && *v != Verdict::Pending))
 }
 
-/// Locks the current phase if needed, then moves to the next one.
+/// Returns what is missing to leave the phase, if anything: nothing is then locked.
+fn lock_phase(dir: &Path, phase: Phase, dev_pilot: Option<&str>) -> Result<Option<String>> {
+    use crate::harness::state::update_state_typed;
+    let blocker = || phase_completion_blocker_with_pilot(dir, dev_pilot);
+    let Some(missing) = blocker()? else {
+        return Ok(None);
+    };
+    let (file, key, locked, open) = match phase {
+        Phase::Phase1Spec if read_specs(dir)?.is_empty() => {
+            return Ok(Some("`specs.yaml` has no objective yet".to_string()));
+        }
+        Phase::Phase1Spec => ("specs.yaml", "status", "LOCKED", "DRAFT"),
+        Phase::Phase2Audit => ("audit.md", "gate", "APPROVED", "PENDING"),
+        Phase::Phase3Plan => ("backlog.yaml", "status", "APPROVED", "DRAFT"),
+        _ => return Ok(Some(missing)),
+    };
+    update_state_typed(dir, file, &[(key, locked)])?;
+    if let Some(missing) = blocker()? {
+        update_state_typed(dir, file, &[(key, open)])?;
+        return Ok(Some(missing));
+    }
+    println!("{OK} {file} locked.");
+    Ok(None)
+}
+
+/// Locks the current phase if needed, then moves to the next one. Does not ask: the user just
+/// said so.
 #[async_recursion::async_recursion]
 pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    use crate::harness::state::{current_phase_with_pilot, update_state_typed};
+    use crate::harness::state::current_phase_with_pilot;
     let dir = project_harness_dir()?;
     crate::harness::check_blackboard(&dir)?;
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
     let phase = current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
-    if let Some(missing) = phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())? {
-        if phase != Phase::Phase4Exec {
-            let (file, lock, _next_name) = match phase {
-                Phase::Phase1Spec => ("specs.yaml", "", "audit"),
-                Phase::Phase2Audit => ("audit.md", "", "plan"),
-                Phase::Phase3Plan => ("backlog.yaml", "", "exec"),
-                _ => unreachable!(),
-            };
-            let next_phase_name = match phase {
-                Phase::Phase1Spec => "Phase 2 (Audit)",
-                Phase::Phase2Audit => "Phase 3 (Plan)",
-                Phase::Phase3Plan => "Phase 4 (Exec)",
-                _ => unreachable!(),
-            };
-            let lock_desc = if lock.is_empty() {
-                String::new()
-            } else {
-                format!(" ({lock})")
-            };
-            let prompt_label = match phase {
-                Phase::Phase3Plan => "Lock the backlog and move to Phase 4 (Exec)?".to_string(),
-                _ => format!("Lock {file}{lock_desc} and move to {next_phase_name}?"),
-            };
-            match ask_gate(&config.settings, &dir, phase, &prompt_label).await? {
-                true => {
-                    match phase {
-                        Phase::Phase1Spec => {
-                            update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")])?;
-                        }
-                        Phase::Phase2Audit => {
-                            update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
-                        }
-                        Phase::Phase3Plan => {
-                            update_state_typed(&dir, "backlog.yaml", &[("status", "APPROVED")])?;
-                        }
-                        _ => unreachable!(),
-                    }
-                    println!("{OK} {file} locked{lock_desc}.");
-                }
-                false => {
-                    println!("{FAILED} `:next` blocked — {missing}");
-                    return Ok(());
-                }
-            }
-        } else {
-            println!("{FAILED} `:next` blocked — {missing}");
-            return Ok(());
-        }
+    if let Some(missing) = lock_phase(&dir, phase, dev_pilot.as_deref())? {
+        println!("{FAILED} `:next` blocked — {missing}");
+        return Ok(());
     }
     let next = match phase {
         Phase::Phase1Spec => "audit",
@@ -945,7 +927,9 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
 /// Asks only once, until the phase changes.
 #[async_recursion::async_recursion]
 pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    use crate::harness::routing::{next_prompted, set_next_prompted};
+    use crate::harness::routing::{
+        next_prompted, set_next_prompted, set_specs_finished, specs_finished,
+    };
     if next_prompted() {
         return Ok(());
     }
@@ -956,13 +940,20 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     let question = match audit {
         Some(Verdict::Go) => "Audit verdict: GO. Approve it and move to Phase 3 (Plan)?",
         Some(_) => "Audit verdict: BLOCKED. Move to Phase 3 (Plan) anyway?",
+        None if phase == Phase::Phase1Spec && specs_finished() => {
+            "The specs are finished. Lock them and move to Phase 2 (Audit)?"
+        }
         None if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() => {
             return Ok(());
+        }
+        None if phase == Phase::Phase3Plan => {
+            "The plan is finished. Move to Phase 4 (Exec), and start the tasks?"
         }
         None if phase == Phase::Phase4Exec => "All the tasks are done. Start the review (Phase 5)?",
         None => "Move to the next phase?",
     };
     set_next_prompted(true);
+    set_specs_finished(false);
     if matches!(phase, Phase::Phase5Review | Phase::EndOfPipeline) {
         // The closing menu already asks.
         return next_phase(config, abort_signal).await;
@@ -976,7 +967,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
             next_phase(config, abort_signal).await?;
         }
         false => {
-            println!("(staying in the current phase — `:next` to advance manually)");
+            println!("{PAUSED} Say what should change, or `:next` to go on.");
         }
     }
     Ok(())
@@ -985,8 +976,8 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
 #[cfg(test)]
 mod tests {
     use super::{
-        Closing, Phase, Verdict, audit_to_approve, closing_choices, phase_completion_blocker,
-        phase_completion_blocker_with_pilot,
+        Closing, Phase, Verdict, audit_to_approve, closing_choices, lock_phase,
+        phase_completion_blocker, phase_completion_blocker_with_pilot,
     };
 
     fn tmp_bb(tag: &str) -> std::path::PathBuf {
@@ -1003,6 +994,37 @@ mod tests {
     /// With an explicit state.yaml, as a missing one would trigger the legacy migration.
     fn seed_state(dir: &std::path::Path, yaml: &str) {
         std::fs::write(dir.join("state.yaml"), yaml).unwrap();
+    }
+
+    #[test]
+    fn next_locks_the_phase_unless_something_is_missing() {
+        use crate::harness::state::{audit_state, simple_state, spec_state, update_state_typed};
+        let dir = tmp_bb("lock");
+        seed_state(&dir, "specs:\n  status: DRAFT\n  base_branch: main\n");
+        let lock = |phase, pilot| lock_phase(&dir, phase, Some(pilot)).unwrap();
+        let missing = lock(Phase::Phase1Spec, "%specifier%").unwrap();
+        assert!(missing.contains("no objective"), "{missing}");
+        assert!(crate::harness::control::finish_specs(&dir).is_err());
+        crate::harness::specs::add_spec(&dir, "t", "g", "w", "t", &[], &[]).unwrap();
+        assert_eq!(lock(Phase::Phase1Spec, "%specifier%"), None);
+        let specs = spec_state(&dir).unwrap().status;
+        assert_eq!(specs, Some(crate::harness::state::Status::Locked));
+
+        assert_eq!(lock(Phase::Phase2Audit, "%auditor%"), None);
+        let gate = audit_state(&dir).unwrap().gate;
+        assert_eq!(gate, Some(crate::harness::state::Gate::Approved));
+
+        // There is nothing to do yet: it stays open.
+        update_state_typed(&dir, "backlog.yaml", &[("status", "DRAFT")]).unwrap();
+        let missing = lock(Phase::Phase3Plan, "%planner%").unwrap();
+        assert!(missing.contains("non-empty backlog"), "{missing}");
+        let backlog = simple_state(&dir, "backlog.yaml").unwrap().status;
+        assert_eq!(backlog, Some(crate::harness::state::Status::Draft));
+
+        // Used to panic.
+        let missing = lock(Phase::Phase5Review, "%reviewer%");
+        assert!(missing.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

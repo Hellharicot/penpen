@@ -1,0 +1,8 @@
+name: finish_specs
+description: >-
+  Says that the specs are finished. Once you end your turn, the user can read them, lock them
+  and move to Phase 2 (Audit), or go on with you. Call it again after you change them.
+parameters:
+  type: object
+  properties: {}
+  required: []

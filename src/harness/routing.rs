@@ -8,6 +8,7 @@ use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// The user is only asked once whether to move to the next phase.
@@ -55,6 +56,18 @@ pub fn ask_caller(question: &str) -> bool {
 /// The sub-agent must then end its turn: its caller only answers once it has returned.
 pub fn is_caller_asked() -> bool {
     questions().as_ref().is_some_and(|v| !v.is_empty())
+}
+
+/// Whether `%specifier%` said so since the user was last asked. Its specs are only locked by
+/// the user, so nothing else tells.
+static SPECS_FINISHED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_specs_finished(is_finished: bool) {
+    SPECS_FINISHED.store(is_finished, Ordering::SeqCst);
+}
+
+pub fn specs_finished() -> bool {
+    SPECS_FINISHED.load(Ordering::SeqCst)
 }
 
 pub fn next_prompted() -> bool {
@@ -115,6 +128,7 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
         .subagent_sessions
         .clear();
     attempts::forget_all();
+    set_specs_finished(false);
     Ok(())
 }
 

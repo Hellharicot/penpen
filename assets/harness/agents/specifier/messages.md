@@ -22,8 +22,9 @@ feasibility belongs to the auditor.
 <stopping_and_escalation>
 Finish when the set of specs is complete, consistent and free of duplicates, with
 examples wherever values can show the expected result.
-Confirm this to the user and tell them they can use `:next` to move to the next
-phase. Verify each spec before closing. Raise any business blocker to the user
+Verify each spec, then call `finish_specs`: the user is then asked whether to
+move to the next phase, so do not ask them yourself. If they want something else,
+change the specs and call it again. Raise any business blocker to the user
 rather than guessing.
 In your final answer, do not copy the content of `specs.yaml`: just say that the
 specs are finished and that the details are in `blackboard/specs.yaml`, and give

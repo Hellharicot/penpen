@@ -97,7 +97,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 50] = [
+pub const HARNESS_TOOLS: [&str; 51] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -123,6 +123,7 @@ pub const HARNESS_TOOLS: [&str; 50] = [
     "ask_tester",
     "ask_fixer",
     "dispatch_dev",
+    "finish_specs",
     "finish_audit",
     "finish_execution",
     "finish_review",
@@ -171,6 +172,7 @@ harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_backlogger.yaml");
 harness_asset!(TOOL_ASK_TESTER, "tools/ask_tester.yaml");
 harness_asset!(TOOL_ASK_FIXER, "tools/ask_fixer.yaml");
 harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_dev.yaml");
+harness_asset!(TOOL_FINISH_SPECS, "tools/finish_specs.yaml");
 harness_asset!(TOOL_FINISH_AUDIT, "tools/finish_audit.yaml");
 harness_asset!(TOOL_FINISH_EXECUTION, "tools/finish_execution.yaml");
 harness_asset!(TOOL_FINISH_REVIEW, "tools/finish_review.yaml");
@@ -228,6 +230,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "ask_tester" => Some(TOOL_ASK_TESTER),
         "ask_fixer" => Some(TOOL_ASK_FIXER),
         "dispatch_dev" => Some(TOOL_DISPATCH_DEV),
+        "finish_specs" => Some(TOOL_FINISH_SPECS),
         "finish_audit" => Some(TOOL_FINISH_AUDIT),
         "finish_execution" => Some(TOOL_FINISH_EXECUTION),
         "finish_review" => Some(TOOL_FINISH_REVIEW),
@@ -275,6 +278,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "add_spec",
             "update_spec",
             "remove_spec",
+            "finish_specs",
             "read_audit",
             "read_review",
             "read_architecture",
@@ -432,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exhaustive_11_roles_x_50_tools() {
+    fn isp_matrix_exhaustive_11_roles_x_51_tools() {
         let expected: &[(&str, &[&str])] = &[
             (
                 "read_spec",
@@ -459,6 +463,7 @@ mod tests {
             ("add_spec", &["specifier"]),
             ("update_spec", &["specifier"]),
             ("remove_spec", &["specifier"]),
+            ("finish_specs", &["specifier"]),
             ("read_audit", &["specifier", "auditor", "reviewer"]),
             ("read_review", &["specifier", "reviewer"]),
             ("read_exploration", &["auditor", "planner", "lead", "fixer"]),
