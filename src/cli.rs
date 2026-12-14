@@ -31,9 +31,6 @@ pub struct Cli {
         add = ArgValueCompleter::new(completion::agents)
     )]
     pub agent: Option<String>,
-    /// Set a variable of the agent
-    #[clap(long, value_names = ["NAME", "VALUE"], num_args = 2, requires = "agent")]
-    pub agent_variable: Vec<String>,
     /// Use a RAG
     #[clap(long, add = ArgValueCompleter::new(completion::rags))]
     pub rag: Option<String>,
@@ -125,7 +122,7 @@ mod tests {
             "",
             "-r short hello there",
             "-s -f src explain",
-            "-a dev -s work --agent-variable lang rust",
+            "-a dev -s work",
             "-c build a parser",
             "--rag docs --rebuild-rag",
         ] {
@@ -135,7 +132,7 @@ mod tests {
             "-a dev -r short",
             "-a dev --rag docs",
             "--prompt hi -r short",
-            "--agent-variable lang rust",
+            "-a dev --agent-variable lang rust",
             "-c -a dev",
             "-c -f src",
             "--dry-run hello",
