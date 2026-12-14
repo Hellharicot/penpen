@@ -63,7 +63,7 @@ parameters:
       description: Only gives pages with the phrases between quotes in `query`, such as an error message.
     passages:
       type: integer
-      description: How many passages of each page, from 1 to 3. 3 by default.
+      description: How many passages of each page, from 1 to 5.
     full_content:
       type: boolean
       description: Gives the whole pages instead of passages. Long, so ask for few results.
