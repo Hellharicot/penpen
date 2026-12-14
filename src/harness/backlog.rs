@@ -2,11 +2,12 @@
 //! in `state.yaml`, which `changed_files` compares.
 
 use crate::harness::outline::Outline;
+use crate::harness::seen::write_document;
 use crate::harness::state::record_checksum;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
 pub const BACKLOG_FILE: &str = "backlog.yaml";
@@ -112,8 +113,7 @@ pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
         tasks: tasks.to_vec(),
     };
     let text = serde_yaml_ng::to_string(&backlog).context("Unable to serialize `backlog.yaml`")?;
-    let path = backlog_path(dir);
-    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    write_document(dir, BACKLOG_FILE, &text)?;
     record_checksum(dir, BACKLOG_FILE)?;
     Ok(())
 }
