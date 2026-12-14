@@ -4,7 +4,7 @@
 [![Crates](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
 [![Discord](https://img.shields.io/discord/1226737085453701222?label=Discord)](https://discord.gg/mr3ZZUB9hG)
 
-PenPen is an all-in-one LLM CLI tool featuring Shell Assistant, CMD & REPL Mode, RAG, AI Tools & Agents, and More. 
+PenPen is an all-in-one LLM CLI tool featuring CMD & REPL Mode, RAG, AI Tools & Agents, and More. 
 
 ## Install
 
@@ -46,12 +46,6 @@ In the REPL, `:set <key> <value>` modifies a runtime setting (`null` unsets the 
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set dry_run <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
 - `:set compress_threshold <value>`, `:set rag_top_k <value>`, `:set rag_reranker_model <value>` — session compression & RAG
 - `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
-
-### Shell Assistant
-
-Elevate your command-line efficiency. Describe your tasks in natural language, and let PenPen transform them into precise shell commands. PenPen intelligently adjusts to your OS and shell environment.
-
-![penpen-execute](https://github.com/user-attachments/assets/0c77e901-0da2-4151-aefc-a2af96bbb004)
 
 ### Multi-Form Input
 

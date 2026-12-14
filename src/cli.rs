@@ -39,9 +39,6 @@ pub struct Cli {
     /// Serve the LLM API
     #[clap(long, value_name = "ADDRESS")]
     pub serve: Option<Option<String>>,
-    /// Execute commands in natural language
-    #[clap(short = 'e', long)]
-    pub execute: bool,
     /// Start the REPL in CODE mode (harness); not available in one-shot mode
     #[clap(short = 'c', long)]
     pub code: bool,

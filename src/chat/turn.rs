@@ -3,9 +3,7 @@
 use crate::chat::{Input, RoleLike, eval_tool_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
-use crate::utils::{
-    AbortSignal, abortable_run_with_spinner, extract_code_block, strip_think_tag, wait_abort_signal,
-};
+use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::unbounded_channel;
@@ -51,7 +49,6 @@ async fn chat_completions_streaming(
 pub async fn call_chat_completions(
     input: &Input,
     print: bool,
-    extract_code: bool,
     client: &dyn Client,
     abort_signal: AbortSignal,
 ) -> Result<(String, Vec<ToolResult>)> {
@@ -65,7 +62,7 @@ pub async fn call_chat_completions(
     match ret {
         Ok(ret) => {
             let ChatCompletionsOutput {
-                mut text,
+                text,
                 tool_calls,
                 input_tokens,
                 output_tokens,
@@ -80,13 +77,8 @@ pub async fn call_chat_completions(
                     out_tok,
                 );
             }
-            if !text.is_empty() {
-                if extract_code {
-                    text = extract_code_block(&strip_think_tag(&text)).to_string();
-                }
-                if print {
-                    print_markdown(&input.context().settings.display.read(), &text)?;
-                }
+            if print && !text.is_empty() {
+                print_markdown(&input.context().settings.display.read(), &text)?;
             }
             Ok((
                 text,
@@ -220,21 +212,11 @@ mod tests {
     async fn plain_call_returns_text_without_tool_results() {
         let (_config, client, input) = fixture(Some(ChatCompletionsOutput::new("answer")));
         let (text, tool_results) =
-            call_chat_completions(&input, false, false, &client, create_abort_signal())
+            call_chat_completions(&input, false, &client, create_abort_signal())
                 .await
                 .unwrap();
         assert_eq!(text, "answer");
         assert!(tool_results.is_empty());
-    }
-
-    #[tokio::test]
-    async fn plain_call_extracts_the_code_block_on_request() {
-        let reply = ChatCompletionsOutput::new("Here:\n```sh\nls -la\n```\n");
-        let (_config, client, input) = fixture(Some(reply));
-        let (text, _) = call_chat_completions(&input, false, true, &client, create_abort_signal())
-            .await
-            .unwrap();
-        assert_eq!(text, "ls -la");
     }
 
     #[tokio::test]
@@ -248,7 +230,7 @@ mod tests {
         let (config, client, input) = fixture(Some(reply));
         config.conversation.write().working_mode = WorkingMode::Dev;
         config.conversation.write().dev = Some(Box::new(FakeDevMode::default()));
-        call_chat_completions(&input, false, false, &client, create_abort_signal())
+        call_chat_completions(&input, false, &client, create_abort_signal())
             .await
             .unwrap();
         let usage = config.conversation.read().dev.as_ref().unwrap().usage();
@@ -264,7 +246,7 @@ mod tests {
         };
         let (_config, client, input) = fixture(Some(reply));
         let (_, tool_results) =
-            call_chat_completions(&input, false, false, &client, create_abort_signal())
+            call_chat_completions(&input, false, &client, create_abort_signal())
                 .await
                 .unwrap();
         assert_eq!(tool_results.len(), 1);
@@ -297,7 +279,7 @@ mod tests {
     async fn dry_run_never_reaches_the_provider() {
         let (config, client, input) = fixture(None);
         config.settings.run.write().dry_run = true;
-        let (text, _) = call_chat_completions(&input, false, false, &client, create_abort_signal())
+        let (text, _) = call_chat_completions(&input, false, &client, create_abort_signal())
             .await
             .unwrap();
         assert!(text.contains("hello"), "text: {text}");

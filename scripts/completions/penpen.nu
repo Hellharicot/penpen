@@ -53,7 +53,6 @@ module completions {
     --rebuild-rag                                       # Rebuild the RAG to sync document changes
     --macro: string@"nu-complete penpen macro"          # Execute a macro
     --serve                                             # Serve the LLM API
-    --execute(-e)                                       # Execute commands in natural language
     --code(-c)                                          # Start the REPL in CODE mode
     --file(-f): string                                  # Include files, directories, or URLs
     --no-stream(-S)                                     # Turn off stream mode
