@@ -241,7 +241,7 @@ impl Provider for ApiKeyProvider {
     fn endpoints(&self) -> Vec<(&'static str, &'static str)> {
         let default = self.default_api_base.map(|v| (DEFAULT_ENDPOINT, v));
         let others = self.endpoints.iter().copied();
-        default.into_iter().chain(others).collect()
+        others.chain(default).collect()
     }
 
     fn has_key(&self, entry: &ProviderEntry) -> bool {
@@ -284,5 +284,68 @@ impl Provider for ApiKeyProvider {
             }
         }
         Ok(request)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::providers::mistral::MISTRAL;
+
+    fn entry(settings: &[(&str, &str)]) -> ProviderEntry {
+        let mut entry = ProviderEntry::named("mistral");
+        for (key, value) in settings {
+            entry.settings.insert(key.to_string(), (*value).into());
+        }
+        entry
+    }
+
+    #[test]
+    fn named_endpoints_come_before_the_global_default() {
+        let endpoints = MISTRAL.endpoints();
+        assert_eq!(endpoints.first().map(|v| v.0), Some("eu"));
+        assert!(endpoints.iter().any(|v| v == &("global", "https://api.mistral.ai/v1")));
+    }
+
+    #[test]
+    fn without_an_endpoint_setting_the_first_endpoint_is_used() {
+        let base = MISTRAL.api_base(&entry(&[])).unwrap();
+        assert_eq!(base, "https://api.eu.mistral.ai/v1");
+    }
+
+    #[test]
+    fn an_explicit_global_endpoint_still_resolves() {
+        let base = MISTRAL.api_base(&entry(&[("endpoint", "global")])).unwrap();
+        assert_eq!(base, "https://api.mistral.ai/v1");
+        let base = MISTRAL.api_base(&entry(&[("endpoint", "eu")])).unwrap();
+        assert_eq!(base, "https://api.eu.mistral.ai/v1");
+    }
+
+    #[test]
+    fn an_explicit_api_base_wins() {
+        let base =
+            MISTRAL.api_base(&entry(&[("api_base", "http://localhost:1234/v1")])).unwrap();
+        assert_eq!(base, "http://localhost:1234/v1");
+    }
+
+    #[test]
+    fn missing_everything_is_an_error() {
+        let provider = ApiKeyProvider::new("empty", &crate::client::providers::mistral::MistralFormat);
+        let error = provider.api_base(&entry(&[])).unwrap_err();
+        assert!(error.to_string().contains("Miss 'api_base'"), "{error}");
+    }
+
+    #[test]
+    fn api_base_wins_over_endpoint() {
+        let base = MISTRAL.api_base(&entry(&[("endpoint", "eu"), ("api_base", "http://override:1234/v1")])).unwrap();
+        assert_eq!(base, "http://override:1234/v1");
+    }
+
+    #[test]
+    fn endpoint_not_declared_errors() {
+        let provider = ApiKeyProvider::new("custom", &crate::client::providers::mistral::MistralFormat);
+        let error = provider.api_base(&entry(&[("endpoint", "nonexistent")])).unwrap_err();
+        let msg = error.to_string();
+        assert!(msg.contains("nonexistent"), "error message should mention the unknown endpoint: {msg}");
     }
 }

@@ -1,7 +1,7 @@
 {
   "chat": {
     "request": {
-      "url": "https://api.mistral.ai/v1/chat/completions",
+      "url": "https://api.eu.mistral.ai/v1/chat/completions",
       "headers": {
         "content-type": "application/json",
         "authorization": "Bearer key"
@@ -175,7 +175,7 @@
   },
   "chat_stream": {
     "request": {
-      "url": "https://api.mistral.ai/v1/chat/completions",
+      "url": "https://api.eu.mistral.ai/v1/chat/completions",
       "headers": {
         "content-type": "application/json",
         "authorization": "Bearer key"
@@ -350,7 +350,7 @@
   },
   "chat_error": {
     "request": {
-      "url": "https://api.mistral.ai/v1/chat/completions",
+      "url": "https://api.eu.mistral.ai/v1/chat/completions",
       "headers": {
         "content-type": "application/json",
         "authorization": "Bearer key"
@@ -375,7 +375,7 @@
   },
   "stream_error": {
     "request": {
-      "url": "https://api.mistral.ai/v1/chat/completions",
+      "url": "https://api.eu.mistral.ai/v1/chat/completions",
       "headers": {
         "content-type": "application/json",
         "authorization": "Bearer key"
@@ -751,7 +751,7 @@
   },
   "models": {
     "request": {
-      "url": "https://api.mistral.ai/v1/models",
+      "url": "https://api.eu.mistral.ai/v1/models",
       "headers": {
         "authorization": "Bearer key"
       },

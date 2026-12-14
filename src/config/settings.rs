@@ -29,16 +29,32 @@ pub const DEFAULT_ACTIVITY_LOG: bool = true;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_SYSTEM_PROMPT_DATE: bool = true;
 
+/// The chat model pinned on first run, when no user config sets one.
+pub const DEFAULT_CHAT_MODEL: &str = "mistral:mistral-small-latest";
+/// The CODE-mode model pinned on first run, when no user config sets one.
+pub const DEFAULT_CODE_MODEL: &str = "mistral:mistral-large-latest";
+
 /// The models to use, as `client:model`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ModelDefaults {
-    /// The first one available, when empty.
+    /// `mistral:mistral-small-latest` when unset; the first available model only as a last
+    /// resort, when even that is empty.
     pub chat: String,
-    /// For CODE mode. The one to chat, when unset.
+    /// For CODE mode. `mistral:mistral-large-latest` when unset, then the one to chat.
     pub code: Option<String>,
     /// To compress sessions. The one to chat, when unset.
     pub compress: Option<String>,
+}
+
+impl Default for ModelDefaults {
+    fn default() -> Self {
+        Self {
+            chat: DEFAULT_CHAT_MODEL.into(),
+            code: Some(DEFAULT_CODE_MODEL.into()),
+            compress: None,
+        }
+    }
 }
 
 /// What the REPL starts with.
@@ -120,7 +136,7 @@ impl Default for StaanClient {
 }
 
 impl SearchProvider {
-    pub const ALL: [Self; 3] = [Self::Tavily, Self::Linkup, Self::Staan];
+    pub const ALL: [Self; 3] = [Self::Linkup, Self::Tavily, Self::Staan];
 }
 
 impl SearchSettings {
