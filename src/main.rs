@@ -99,7 +99,7 @@ async fn run(config: AppContext, cli: Cli, text: Option<String>) -> Result<()> {
         return Ok(());
     }
     if cli.list_roles {
-        let roles = Conversation::list_roles(true).join("\n");
+        let roles = Conversation::list_roles().join("\n");
         println!("{roles}");
         return Ok(());
     }

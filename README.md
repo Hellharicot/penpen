@@ -78,12 +78,6 @@ Maintain context-aware conversations through sessions, ensuring continuity in in
 
 > The left side uses a session, while the right side does not use a session.
 
-### Macro
-
-Streamline repetitive tasks by combining a series of REPL commands into a custom macro.
-
-![penpen-macro](https://github.com/user-attachments/assets/23c2a08f-5bd7-4bf3-817c-c484aa74a651)
-
 ### RAG
 
 Integrate external documents into your LLM conversations for more accurate and contextually relevant responses.
@@ -221,7 +215,6 @@ Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL
 - [Chat-REPL Guide](https://github.com/hellharicot/penpen/wiki/Chat-REPL-Guide)
 - [Command-Line Guide](https://github.com/hellharicot/penpen/wiki/Command-Line-Guide)
 - [Role Guide](https://github.com/hellharicot/penpen/wiki/Role-Guide)
-- [Macro Guide](https://github.com/hellharicot/penpen/wiki/Macro-Guide)
 - [RAG Guide](https://github.com/hellharicot/penpen/wiki/RAG-Guide)
 - [Environment Variables](https://github.com/hellharicot/penpen/wiki/Environment-Variables)
 - [Configuration Guide](https://github.com/hellharicot/penpen/wiki/Configuration-Guide)

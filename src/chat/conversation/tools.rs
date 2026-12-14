@@ -48,26 +48,6 @@ impl Conversation {
                     .collect();
             }
 
-            if let Some(agent) = &self.agent {
-                let mut agent_functions = agent.functions().declarations().to_vec();
-                let tool_names: HashSet<String> = agent_functions
-                    .iter()
-                    .filter_map(|v| {
-                        if v.agent {
-                            None
-                        } else {
-                            Some(v.name.to_string())
-                        }
-                    })
-                    .collect();
-                agent_functions.extend(
-                    functions
-                        .into_iter()
-                        .filter(|v| !tool_names.contains(&v.name)),
-                );
-                functions = agent_functions;
-            }
-
             if !tools.toolkits.is_empty() && !functions.is_empty() {
                 let allowed_tools: HashSet<String> =
                     functions.iter().map(|f| f.name.clone()).collect();

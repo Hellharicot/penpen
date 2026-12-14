@@ -9,11 +9,7 @@ use crate::render::MarkdownRender;
 use anyhow::Result;
 
 impl Session {
-    pub fn render(
-        &self,
-        render: &mut MarkdownRender,
-        agent_info: &Option<(String, Vec<String>)>,
-    ) -> Result<String> {
+    pub fn render(&self, render: &mut MarkdownRender) -> Result<String> {
         let mut items = vec![];
 
         if let Some(path) = &self.path {
@@ -99,11 +95,7 @@ impl Session {
             for message in &self.messages {
                 match message.role {
                     MessageRole::System => {
-                        lines.push(render.render(&render_input(
-                            &message.content,
-                            resolve_url_fn,
-                            agent_info,
-                        )));
+                        lines.push(render.render(&render_input(&message.content, resolve_url_fn)));
                     }
                     MessageRole::Assistant => {
                         if let MessageContent::Text(text) = &message.content {
@@ -114,11 +106,11 @@ impl Session {
                     MessageRole::User => {
                         lines.push(format!(
                             ">> {}",
-                            render_input(&message.content, resolve_url_fn, agent_info)
+                            render_input(&message.content, resolve_url_fn)
                         ));
                     }
                     MessageRole::Tool => {
-                        lines.push(render_input(&message.content, resolve_url_fn, agent_info));
+                        lines.push(render_input(&message.content, resolve_url_fn));
                     }
                 }
             }
@@ -149,7 +141,7 @@ mod tests {
     fn render_session(session: &Session) -> String {
         let mut render = MarkdownRender::init(RenderOptions::new(None, None, false, false))
             .expect("failed to init MarkdownRender");
-        session.render(&mut render, &None).expect("render failed")
+        session.render(&mut render).expect("render failed")
     }
 
     #[test]

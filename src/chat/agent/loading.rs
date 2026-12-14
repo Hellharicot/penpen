@@ -6,7 +6,6 @@ use super::{
 use crate::chat::AppContext;
 use crate::client::{Model, ModelType};
 use crate::config::paths;
-use crate::function::Functions;
 use crate::rag::Rag;
 use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, is_url, safe_join_path};
 
@@ -112,7 +111,6 @@ impl Agent {
             session_variables: None,
             shared_dynamic_instructions: None,
             session_dynamic_instructions: None,
-            functions: Functions::default(),
             rag,
             model,
         })

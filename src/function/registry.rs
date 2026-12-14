@@ -69,10 +69,6 @@ impl Functions {
         Ok(Self { declarations })
     }
 
-    pub fn find(&self, name: &str) -> Option<&FunctionDeclaration> {
-        self.declarations.iter().find(|v| v.name == name)
-    }
-
     pub fn contains(&self, name: &str) -> bool {
         self.declarations.iter().any(|v| v.name == name)
     }
@@ -188,7 +184,6 @@ impl Toolkits {
                 default: None,
                 required: Some(vec!["name".to_string()]),
             },
-            agent: false,
         })
     }
 }

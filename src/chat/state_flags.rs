@@ -48,18 +48,11 @@ pub enum AssertState {
     True(StateFlags),
     False(StateFlags),
     TrueFalse(StateFlags, StateFlags),
-    #[allow(dead_code)]
-    Equal(StateFlags),
 }
 
 impl AssertState {
     pub fn pass() -> Self {
         AssertState::False(StateFlags::empty())
-    }
-
-    #[allow(dead_code)]
-    pub fn bare() -> Self {
-        AssertState::Equal(StateFlags::empty())
     }
 
     pub fn assert(self, flags: StateFlags) -> bool {
@@ -70,7 +63,6 @@ impl AssertState {
                 (true_flags & flags != StateFlags::empty())
                     && (false_flags & flags == StateFlags::empty())
             }
-            AssertState::Equal(check_flags) => check_flags == flags,
         }
     }
 }

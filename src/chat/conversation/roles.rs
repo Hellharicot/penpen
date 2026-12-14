@@ -7,7 +7,7 @@ use anyhow::{Result, anyhow, bail};
 use inquire::validator::Validation;
 use inquire::{Confirm, Text};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fs::{read_dir, read_to_string};
 
 pub const TEMP_ROLE_NAME: &str = "%%";
@@ -69,14 +69,11 @@ impl Conversation {
     }
 
     pub fn retrieve_role(&self, name: &str) -> Result<Role> {
-        let names = Self::list_roles(false);
-        let mut role = if names.contains(&name.to_string()) {
-            let path = paths::role_file(name);
-            let content = read_to_string(&path)?;
-            Role::new(name, &content)
-        } else {
-            Role::builtin(name)?
-        };
+        if !Self::has_role(name) {
+            bail!("Unknown role `{name}`");
+        }
+        let content = read_to_string(paths::role_file(name))?;
+        let mut role = Role::new(name, &content);
         let current_model = self.current_model().clone();
         match role.model_id() {
             Some(model_id) => {
@@ -183,23 +180,17 @@ impl Conversation {
     }
 
     pub fn all_roles() -> Vec<Role> {
-        let mut roles: HashMap<String, Role> = Role::list_builtin_roles()
-            .iter()
-            .map(|v| (v.name().to_string(), v.clone()))
-            .collect();
-        let names = Self::list_roles(false);
-        for name in names {
-            if let Ok(content) = read_to_string(paths::role_file(&name)) {
-                let role = Role::new(&name, &content);
-                roles.insert(name, role);
-            }
-        }
-        let mut roles: Vec<_> = roles.into_values().collect();
-        roles.sort_unstable_by(|a, b| a.name().cmp(b.name()));
-        roles
+        let names = Self::list_roles().into_iter();
+        names
+            .filter_map(|name| {
+                let content = read_to_string(paths::role_file(&name)).ok()?;
+                Some(Role::new(&name, &content))
+            })
+            .collect()
     }
 
-    pub fn list_roles(with_builtin: bool) -> Vec<String> {
+    /// Sorted by name.
+    pub fn list_roles() -> Vec<String> {
         let mut names = HashSet::new();
         if let Ok(rd) = read_dir(paths::roles_dir()) {
             for entry in rd.flatten() {
@@ -212,16 +203,12 @@ impl Conversation {
                 }
             }
         }
-        if with_builtin {
-            names.extend(Role::list_builtin_role_names());
-        }
         let mut names: Vec<_> = names.into_iter().collect();
         names.sort_unstable();
         names
     }
 
     pub fn has_role(name: &str) -> bool {
-        let names = Self::list_roles(true);
-        names.contains(&name.to_string())
+        Self::list_roles().iter().any(|v| v == name)
     }
 }

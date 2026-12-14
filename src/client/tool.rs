@@ -10,8 +10,6 @@ pub struct FunctionDeclaration {
     pub name: String,
     pub description: String,
     pub parameters: JsonSchema,
-    #[serde(skip_serializing, default)]
-    pub agent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

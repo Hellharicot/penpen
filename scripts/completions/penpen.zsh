@@ -29,7 +29,6 @@ _penpen() {
 '--agent-variable[Set agent variables]' \
 '--rag[Start a RAG]:RAG:->rags' \
 '--rebuild-rag[Rebuild the RAG to sync document changes]' \
-'--macro[Execute a macro]:MACRO:->macros' \
 '--serve[Serve the LLM API]' \
 '-c[Start the REPL in CODE mode]' \
 '--code[Start the REPL in CODE mode]' \
@@ -45,7 +44,6 @@ _penpen() {
 '--list-sessions[List all sessions]' \
 '--list-agents[List all agents]' \
 '--list-rags[List all RAGs]' \
-'--list-macros[List all macros]' \
 '-h[Print help]' \
 '--help[Print help]' \
 '-V[Print version]' \
@@ -57,7 +55,7 @@ _penpen() {
     _arguments "${_arguments_options[@]}" $common \
         && ret=0 
     case $state in
-        models|roles|sessions|agents|rags|macros)
+        models|roles|sessions|agents|rags)
             local -a values expl
             values=( ${(f)"$(_call_program values penpen --list-$state)"} )
             _wanted values expl $state compadd -a values && ret=0
