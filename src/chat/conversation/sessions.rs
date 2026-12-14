@@ -489,7 +489,7 @@ mod tests {
         }
         let mut session = Session::new(&config, "temp");
         session.set_model(model);
-        session.add_usage(14_714_332, 80_408, 92_106);
+        session.add_usage(14_714_332, 80_408, 92_106, Some(19.0));
         session.messages_mut().push(Message::new(
             MessageRole::User,
             MessageContent::Text("hello".to_string()),

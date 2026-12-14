@@ -40,6 +40,7 @@ impl Session {
         }
 
         session.update_tokens();
+        session.guess_missing_cost();
 
         Ok(session)
     }

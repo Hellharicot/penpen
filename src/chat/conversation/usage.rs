@@ -60,25 +60,23 @@ impl Conversation {
         output_tokens: u64,
         cache_write_extra: u64,
     ) {
-        let cost = model
-            .calculate_cost(
-                input_tokens,
-                cached_tokens,
-                output_tokens,
-                cache_write_extra,
-            )
-            .unwrap_or(0.0);
+        let cost = model.calculate_cost(
+            input_tokens,
+            cached_tokens,
+            output_tokens,
+            cache_write_extra,
+        );
         if let Some(session) = self.session.as_mut() {
-            session.add_usage(input_tokens, cached_tokens, output_tokens);
-            session.add_cache_write(cache_write_extra);
+            session.add_usage(input_tokens, cached_tokens, output_tokens, cost);
         }
         self.last_turn_usage = Some(TokenUsage {
             input_tokens,
             cached_tokens,
             output_tokens,
-            cost_usd: cost,
+            cost_usd: cost.unwrap_or(0.0),
         });
         if self.working_mode.is_dev() {
+            let cost = cost.unwrap_or(0.0);
             self.record_dev_usage(input_tokens, cached_tokens, output_tokens, cost);
         }
     }
