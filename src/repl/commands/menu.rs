@@ -1,5 +1,6 @@
 //! Choosing in a list: what is used now, then what can be.
 use crate::chat::{ModelChoice, ModelStatus};
+use crate::utils::icons::{AVAILABLE, CURRENT, IMAGES, TOOLS};
 use crate::utils::{dimmed_text, fuzzy_filter};
 
 use anstyle::{AnsiColor, Color, Style};
@@ -11,7 +12,6 @@ use std::fmt::{Display, Formatter};
 const PAGE_SIZE: usize = 15;
 /// A few names are very long: they go over the next column.
 const MAX_NAME_WIDTH: usize = 50;
-const HELP: &str = "● current | type to filter, esc to cancel";
 
 pub struct Choice {
     pub name: String,
@@ -44,10 +44,10 @@ impl Display for MenuItem {
         let (mark, style) = match choice.status {
             ModelStatus::Current => {
                 let green = Color::Ansi(AnsiColor::Green);
-                ("●", Style::new().bold().fg_color(Some(green)))
+                (CURRENT, Style::new().bold().fg_color(Some(green)))
             }
-            ModelStatus::Active => ("○", Style::new()),
-            ModelStatus::Available => (" ", Style::new().dimmed()),
+            ModelStatus::Active => (AVAILABLE, Style::new()),
+            ModelStatus::Available => (' ', Style::new().dimmed()),
         };
         let Choice {
             name, description, ..
@@ -58,7 +58,8 @@ impl Display for MenuItem {
 
 /// `None` when the user changes their mind.
 pub fn choose(title: &str, choices: Vec<Choice>) -> Result<Option<String>> {
-    show(title, None, HELP, choices)
+    let help = format!("{CURRENT} current | type to filter, esc to cancel");
+    show(title, None, &help, choices)
 }
 
 pub fn choose_model(choices: Vec<ModelChoice>) -> Result<Option<String>> {
@@ -70,11 +71,14 @@ pub fn choose_model(choices: Vec<ModelChoice>) -> Result<Option<String>> {
         description: v.description,
         status: v.status,
     });
-    let help = "● current  ○ active | tokens, shared: input and output together | $ per million | 👁 images  ⚒ tools | type to filter";
+    let help = format!(
+        "{CURRENT} current  {AVAILABLE} active | tokens, shared: input and output together | \
+         $ per million | {IMAGES} images  {TOOLS} tools | type to filter"
+    );
     show(
         "Model:",
         Some(ModelChoice::header()),
-        help,
+        &help,
         choices.collect(),
     )
 }

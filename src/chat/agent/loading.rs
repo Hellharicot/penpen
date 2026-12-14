@@ -7,6 +7,7 @@ use crate::chat::AppContext;
 use crate::client::{Model, ModelType};
 use crate::config::paths;
 use crate::rag::Rag;
+use crate::utils::icons::WORKING;
 use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, is_url, safe_join_path};
 
 use anyhow::{Result, anyhow, bail};
@@ -143,7 +144,7 @@ impl Agent {
                     }
                     if *IS_STDOUT_TERMINAL {
                         if !printed {
-                            println!("⚙ Init agent variables...");
+                            println!("{WORKING} Init agent variables...");
                             printed = true;
                         }
                         let value = Text::new(&format!(

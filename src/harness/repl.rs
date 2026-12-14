@@ -23,6 +23,7 @@ use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{CommitType, project_harness_dir};
+use crate::utils::icons::{FAILED, NEXT, OK, PAUSED, WARNING};
 use crate::utils::{AbortSignal, dimmed_text, edit_text, ensure_newline_if_needed, select_menu};
 
 use anyhow::{Result, bail};
@@ -67,7 +68,7 @@ pub async fn start_pilot_session(
                 let same = current.iter().all(|(k, v)| last.get(k) == Some(v))
                     && last.keys().all(|k| current.contains_key(k));
                 if same && !current.is_empty() {
-                    println!("→ phase resumed, files unchanged — staying on pilot {pilot}.");
+                    println!("{NEXT} phase resumed, files unchanged — staying on pilot {pilot}.");
                     return Ok(());
                 }
             }
@@ -104,7 +105,7 @@ async fn run_pilot_message(
     crate::harness::record_repo_state();
     let reply = reply?;
     if reply.is_none() {
-        println!("⏸ {pilot} interrupted — type a message to go on.");
+        println!("{PAUSED} {pilot} interrupted — type a message to go on.");
         return Ok(());
     }
     maybe_prompt_next_phase(config, abort_signal).await
@@ -170,7 +171,7 @@ async fn run_pilot_turn(
         .is_some_and(|v| v.messages_mut().len() > 1);
     if is_kickoff && is_resumed {
         // Some APIs refuse a conversation that ends with a reply, so wait for the user.
-        println!("→ {pilot} is back with its conversation: type a message to go on.");
+        println!("{NEXT} {pilot} is back with its conversation: type a message to go on.");
         return Ok(Some(String::new()));
     }
     crate::harness::activity::log_event(
@@ -307,7 +308,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
         }
         Err(_) if is_aborted(&abort_signal) => {
             print!("{}", ensure_newline_if_needed());
-            println!("⏸ Phase 4 interrupted — `:phase exec` to go on.");
+            println!("{PAUSED} Phase 4 interrupted — `:phase exec` to go on.");
             Ok(())
         }
         Err(err) => Err(err),
@@ -323,7 +324,7 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
         }
-        println!("→ task {}: {}", task.id, task.title);
+        println!("{NEXT} task {}: {}", task.id, task.title);
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
@@ -337,30 +338,30 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
             // What was changed after the report.
             commit_task(&task, CommitType::Chore)?;
             attempts::forget_task(&task.id);
-            println!("✓ task {} done.", task.id);
+            println!("{OK} task {} done.", task.id);
             continue;
         }
         let is_new_failure = attempts::failure_count(&task.id) > failures_before;
         if !is_new_failure && attempts::scope_gap(&task.id).is_some() {
-            println!("→ the outline of {} misses something.", task.id);
+            println!("{NEXT} the outline of {} misses something.", task.id);
             continue;
         }
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
-        println!("✗ task {} failed (attempt {failures}).", task.id);
+        println!("{FAILED} task {} failed (attempt {failures}).", task.id);
         match find_help(config, &dir, &task, failures, &abort_signal).await? {
             Next::Retry => {}
             Next::Accept => {
                 mark_task_done(&dir, &task.id)?;
                 commit_task(&task, CommitType::Feat)?;
                 attempts::forget_task(&task.id);
-                println!("✓ task {} accepted.", task.id);
+                println!("{OK} task {} accepted.", task.id);
             }
             Next::Stop => {
                 // `:phase exec` starts again from the first attempt.
                 attempts::forget_task(&task.id);
                 println!(
-                    "⏸ Phase 4 stopped on {} — `:phase exec` to try again.",
+                    "{PAUSED} Phase 4 stopped on {} — `:phase exec` to try again.",
                     task.id
                 );
                 return Ok(false);
@@ -370,7 +371,7 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
     if all_tasks_done(&dir)? {
         return Ok(true);
     }
-    println!("⚠ No task can start:");
+    println!("{WARNING} No task can start:");
     for task in load_backlog(&dir)? {
         match task.status {
             BacklogStatus::Done => {}
@@ -421,7 +422,7 @@ async fn find_help(
 ) -> Result<Next> {
     let (from, advice) = match Help::after(failures) {
         Help::Explorer => {
-            println!("→ %explorer% looks for the cause");
+            println!("{NEXT} %explorer% looks for the cause");
             let question = format!(
                 "The task below failed. Find in the repository the facts that explain why, and \
                  what the next attempt needs to know.\n\n{}{}",
@@ -435,7 +436,7 @@ async fn find_help(
             ("%explorer%", with_document(reply, files))
         }
         Help::Fixer => {
-            println!("→ %fixer% looks for a fix");
+            println!("{NEXT} %fixer% looks for a fix");
             let path = dir.join("fix.md");
             let before = std::fs::read_to_string(&path).unwrap_or_default();
             let reply = ask_fixer(config, &task.id, abort_signal).await?;
@@ -516,7 +517,7 @@ async fn ask_fixer(
         let Some(question) = caller.take_question() else {
             return Ok(reply);
         };
-        println!("→ %lead% answers: {question}");
+        println!("{NEXT} %lead% answers: {question}");
         let message = format!(
             "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer on the \
              blackboard, with `ask_explorer`, or from the user with `escalate_user`. Your reply is \
@@ -561,17 +562,17 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             match apply_close_action(&dir, action)? {
                 CloseOutcome::MergedAndArchived { archive } => {
                     println!(
-                        "✓ `penpen` merged into the original branch, blackboard archived in `{}`.",
+                        "{OK} `penpen` merged into the original branch, blackboard archived in `{}`.",
                         archive.display()
                     );
                 }
                 CloseOutcome::BackToPhase1 => {
-                    println!("✓ Back to Phase 1 (`:phase specs`), `review.md` kept.");
+                    println!("{OK} Back to Phase 1 (`:phase specs`), `review.md` kept.");
                     return restart_from_specs(config, &dir, abort_signal).await;
                 }
                 CloseOutcome::AbandonedAndArchived { archive } => {
                     println!(
-                        "✓ `penpen` branch deleted, blackboard archived in `{}`.",
+                        "{OK} `penpen` branch deleted, blackboard archived in `{}`.",
                         archive.display()
                     );
                 }
@@ -600,7 +601,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     .conversation
                     .write()
                     .set_working_mode(WorkingMode::Repl)?;
-                println!("✓ Back to CHAT mode.");
+                println!("{OK} Back to CHAT mode.");
             }
         }
         None => println!("(close cancelled — manual resume from the blackboard)"),
@@ -781,15 +782,15 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
                         }
                         _ => unreachable!(),
                     }
-                    println!("✓ {file} locked{lock_desc}.");
+                    println!("{OK} {file} locked{lock_desc}.");
                 }
                 _ => {
-                    println!("✗ `:next` blocked — {missing}");
+                    println!("{FAILED} `:next` blocked — {missing}");
                     return Ok(());
                 }
             }
         } else {
-            println!("✗ `:next` blocked — {missing}");
+            println!("{FAILED} `:next` blocked — {missing}");
             return Ok(());
         }
     }
@@ -803,7 +804,7 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
             return Ok(());
         }
     };
-    println!("→ `:next`: moving to phase `{next}`");
+    println!("{NEXT} `:next`: moving to phase `{next}`");
     crate::harness::apply_phase_command(next)?;
     crate::harness::routing::purge_ram(config)?;
     crate::harness::routing::set_next_prompted(false);

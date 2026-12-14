@@ -1,6 +1,7 @@
 use super::message::{Message, MessageContent};
 use crate::client::ToolResult;
 use crate::config::providers::ModelData;
+use crate::utils::icons::{IMAGES, TOOLS};
 use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
@@ -116,10 +117,10 @@ impl Model {
                 let output_price = stringify_option_value(output_price);
                 let mut capabilities = vec![];
                 if *supports_vision {
-                    capabilities.push('👁');
+                    capabilities.push(IMAGES);
                 };
                 if *supports_function_calling {
-                    capabilities.push('⚒');
+                    capabilities.push(TOOLS);
                 };
                 let capabilities: String = capabilities
                     .into_iter()

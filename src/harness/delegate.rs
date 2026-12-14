@@ -19,6 +19,7 @@ use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
 use crate::harness::outline::{close_if_already_done, describe_request, is_outlined};
 use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::render::render_stream;
+use crate::utils::icons::{NEXT, OK, WARNING};
 use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
@@ -568,7 +569,7 @@ pub(crate) async fn run_subagent_session_inner(
         let warning = format!(
             "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
         );
-        println!("⚠ {warning}");
+        println!("{WARNING} {warning}");
         crate::harness::activity::log_event(
             &config.settings.harness,
             role,
@@ -581,7 +582,7 @@ pub(crate) async fn run_subagent_session_inner(
             total_out,
             0.0,
         );
-        final_text = format!("{final_text}\n\n⚠ {warning}");
+        final_text = format!("{final_text}\n\nWarning: {warning}");
     }
 
     Ok((final_text, total_in, total_cached, total_out, new_messages))
@@ -601,7 +602,7 @@ pub async fn eval_delegate_tool(
     if tool == "dispatch_dev" {
         let task_id = required_task_id(tool, arguments)?;
         if let Some(closed) = outline_task(config, &task_id, &abort_signal).await? {
-            println!("✓ {closed}");
+            println!("{OK} {closed}");
             return Ok(Some(
                 json!({"agent": "%outliner%", "tool": tool, "response": closed}),
             ));
@@ -649,7 +650,7 @@ async fn write_outline(
     if is_outlined(&task) {
         return Ok(task);
     }
-    println!("→ %outliner% traces the scope of {task_id}");
+    println!("{NEXT} %outliner% traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let mut request = describe_request(&task);
     for _ in 0..MAX_OUTLINE_REQUESTS {
@@ -765,6 +766,7 @@ mod tests {
     };
     use crate::client::FunctionDeclaration;
     use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
+    use crate::utils::icons::WARNING;
 
     use anyhow::Context;
 
@@ -1128,7 +1130,7 @@ mod tests {
             let warning = format!(
                 "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
             );
-            println!("⚠ {warning}");
+            println!("{WARNING} {warning}");
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,
@@ -1141,7 +1143,7 @@ mod tests {
                 total_out,
                 0.0,
             );
-            final_text = format!("{final_text}\n\n⚠ {warning}");
+            final_text = format!("{final_text}\n\nWarning: {warning}");
         }
         Ok((final_text, total_in, total_cached, total_out, new_messages))
     }

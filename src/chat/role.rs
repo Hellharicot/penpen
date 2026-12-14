@@ -1,6 +1,7 @@
 use crate::chat::input::Input;
 use crate::client::{Message, MessageContent, MessageRole, Model};
 use crate::config::ensure_parent_exists;
+use crate::utils::icons::OK;
 use crate::utils::interpolate_variables;
 
 use anyhow::{Context, Result};
@@ -123,7 +124,7 @@ impl Role {
         })?;
 
         if is_repl {
-            println!("✓ Saved role to '{}'.", role_path.display());
+            println!("{OK} Saved role to '{}'.", role_path.display());
         }
 
         if role_name != self.name {

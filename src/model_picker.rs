@@ -8,6 +8,7 @@ use crate::config::clients_edit::{Change, edit_clients, model_options};
 use crate::config::file::load_settings;
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::{ensure_parent_exists, paths};
+use crate::utils::icons::{FAILED, OK, WARNING};
 use crate::utils::{
     IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, dimmed_text, warning_text,
 };
@@ -130,11 +131,11 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     for (candidate, (name, result)) in candidates.iter().zip(results) {
         let models = match result {
             Ok(models) => {
-                println!("✓ {name}: {} models", models.len());
+                println!("{OK} {name}: {} models", models.len());
                 list_available_models(&candidate.entry, &models)
             }
             Err(err) => {
-                println!("✗ {name}: {err:#}");
+                println!("{FAILED} {name}: {err:#}");
                 if candidate.is_listed {
                     continue;
                 }
@@ -251,7 +252,7 @@ fn confirm_losses(content: &str, changes: Vec<Change>) -> Result<Vec<Change>> {
     println!(
         "{}",
         warning_text(&format!(
-            "⚠ {count} of the models you turned off have your own settings. They would be deleted:"
+            "{WARNING} {count} of the models you turned off have your own settings. They would be deleted:"
         ))
     );
     println!("{}\n", dimmed_text(&lost.join("\n")));
@@ -288,7 +289,7 @@ fn save(content: &str, changes: &[Change]) -> Result<bool> {
     }
     ensure_parent_exists(&path)?;
     fs::write(&path, edited).with_context(|| format!("Failed to write '{}'", path.display()))?;
-    println!("✓ Saved.");
+    println!("{OK} Saved.");
     Ok(true)
 }
 

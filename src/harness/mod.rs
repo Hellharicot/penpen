@@ -42,6 +42,7 @@ use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::state::{read_state_file, update_state_typed};
 use crate::utils::current_branch;
 use crate::utils::git;
+use crate::utils::icons::{OK, WARNING};
 use crate::utils::{confirm, select_menu};
 
 use anyhow::{Context, Result, bail};
@@ -352,12 +353,12 @@ fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Res
     match choice {
         Some(0) => {
             let archive = archive_session(harness_dir, &timestamp())?;
-            println!("✓ Session archived in `{}`.", archive.display());
+            println!("{OK} Session archived in `{}`.", archive.display());
             Ok(Some(()))
         }
         Some(1) => {
             delete_session(harness_dir)?;
-            println!("✓ Session deleted.");
+            println!("{OK} Session deleted.");
             Ok(Some(()))
         }
         _ => Ok(None),
@@ -468,7 +469,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 );
                 if choice == Some(0) {
                     resume_changed_repo(&harness_dir)?;
-                    println!("✓ Resuming the harness for project `{project}`.");
+                    println!("{OK} Resuming the harness for project `{project}`.");
                     return Ok(BootstrapOutcome::Resumed);
                 }
                 let choice = choice.map(|v| v - 1);
@@ -479,7 +480,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             } else {
                 ensure_git_integrity(&harness_dir)?;
                 println!(
-                    "✓ Resuming the harness for project `{project}` (specs.yaml already exists)."
+                    "{OK} Resuming the harness for project `{project}` (specs.yaml already exists)."
                 );
                 return Ok(BootstrapOutcome::Resumed);
             }
@@ -577,12 +578,15 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     if ensure_gitignore(&repo_root()?)? {
         git(&["add", "-A"])?;
         git(&["commit", "-m", "chore: add .gitignore"])?;
-        println!("✓ `.gitignore` created, so that build files are not committed.");
+        println!("{OK} `.gitignore` created, so that build files are not committed.");
     }
     init_blackboard(&harness_dir, &base_branch)?;
     let fingerprint = current_repo_fingerprint(&harness_dir)?;
     crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
-    println!("✓ Blackboard initialized in `{}`.", harness_dir.display());
+    println!(
+        "{OK} Blackboard initialized in `{}`.",
+        harness_dir.display()
+    );
     Ok(BootstrapOutcome::Initialized)
 }
 
@@ -664,10 +668,10 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
             if phase == crate::harness::state::Phase::Phase1Spec {
-                println!("✓ CODE mode active. Phase 1 (Spec) started.");
+                println!("{OK} CODE mode active. Phase 1 (Spec) started.");
             } else {
                 println!(
-                    "✓ CODE mode active. Resuming phase {} — pilot {}.",
+                    "{OK} CODE mode active. Resuming phase {} — pilot {}.",
                     phase.as_str(),
                     phase.pilot()
                 );
@@ -690,7 +694,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
             println!(
-                "✓ CODE mode active. Resuming phase {} — pilot {}.",
+                "{OK} CODE mode active. Resuming phase {} — pilot {}.",
                 phase.as_str(),
                 phase.pilot()
             );
@@ -808,7 +812,7 @@ pub fn check_blackboard(dir: &Path) -> Result<bool> {
             crate::harness::state::record_checksum(dir, &file)?;
         } else {
             crate::harness::state::unlock_file(dir, &file)?;
-            println!("⚠ `{file}` is unlocked: its phase has to be validated again.");
+            println!("{WARNING} `{file}` is unlocked: its phase has to be validated again.");
             is_intact = false;
         }
     }
@@ -942,7 +946,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     checkout_penpen()?;
     if dir.join("specs.yaml").exists() {
         let archived = archive_session(&dir, &timestamp())?;
-        println!("✓ Current session archived in `{}`.", archived.display());
+        println!("{OK} Current session archived in `{}`.", archived.display());
     } else if dir.exists() {
         // Leftovers would mix with the archive.
         set_aside(&dir, &timestamp())?;
@@ -973,7 +977,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     let phase = crate::harness::state::current_phase(&dir)?;
     set_dev_pilot(config, phase.pilot());
     println!(
-        "✓ Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
+        "{OK} Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
         archive.name,
         phase.as_str(),
         phase.pilot()

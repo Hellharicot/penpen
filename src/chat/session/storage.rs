@@ -4,6 +4,7 @@ use crate::chat::role::RoleLike;
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
 use crate::client::{Model, ModelType};
 use crate::config::ensure_parent_exists;
+use crate::utils::icons::OK;
 
 use anyhow::{Context, Result, bail};
 use inquire::validator::Validation;
@@ -159,7 +160,7 @@ impl Session {
         })?;
 
         if is_repl {
-            println!("✓ Saved the session to '{}'.", session_path.display());
+            println!("{OK} Saved the session to '{}'.", session_path.display());
         }
 
         if self.name() != session_name {
