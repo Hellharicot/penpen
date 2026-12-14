@@ -1,4 +1,4 @@
-use super::{get_env_name, temp_file};
+use super::{get_env_name, git_command, temp_file};
 use log::debug;
 
 use std::{collections::HashMap, env, ffi::OsStr, path::Path, process::Command};
@@ -87,7 +87,11 @@ pub fn run_command_with_output<T: AsRef<OsStr>>(
     args: &[T],
     envs: Option<HashMap<String, String>>,
 ) -> Result<(bool, String, String)> {
-    let output = Command::new(cmd)
+    let mut command = match cmd {
+        "git" => git_command(),
+        _ => Command::new(cmd),
+    };
+    let output = command
         .args(args.iter())
         .envs(envs.unwrap_or_default())
         .output()?;

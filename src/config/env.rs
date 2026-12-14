@@ -3,10 +3,25 @@ use crate::utils::parse_bool;
 
 use anyhow::{Result, bail};
 use log::debug;
+use parking_lot::Mutex;
 
+use std::collections::BTreeSet;
 use std::env;
 use std::fs::{OpenOptions, read_to_string};
 use std::io::Write;
+
+/// The variables that come from the `.env` file of the user.
+static FROM_ENV_FILE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// What the programs that run the code of agents must not get: the keys of the providers, and
+/// all that only PenPen was given.
+pub fn private_variables() -> Vec<String> {
+    let from_file = FROM_ENV_FILE.lock();
+    let names = env::vars_os().filter_map(|(name, _)| name.into_string().ok());
+    names
+        .filter(|v| from_file.contains(v) || v.ends_with("_API_KEY"))
+        .collect()
+}
 
 /// Loads the user's `.env` file at startup. Outside tests, this is the only place
 /// that changes the environment of the whole process: external tools get their
@@ -27,6 +42,7 @@ pub fn load_env_file() -> Result<()> {
             // SAFETY: called once at startup, before any threads are spawned,
             // and only mutates the process environment from the main thread.
             unsafe { env::set_var(key.trim(), value.trim()) };
+            FROM_ENV_FILE.lock().insert(key.trim().to_string());
         }
     }
     Ok(())
@@ -52,6 +68,7 @@ pub fn save_env_variable(name: &str, value: &str) -> Result<()> {
     // SAFETY: like `load_env_file`, at startup, before anything reads the environment from
     // another thread.
     unsafe { env::set_var(name, value) };
+    FROM_ENV_FILE.lock().insert(name.to_string());
     Ok(())
 }
 

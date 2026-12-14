@@ -4,7 +4,7 @@ use super::client::{Client, Limit};
 use super::symbols::{Symbol, parse_symbols};
 use crate::config::settings::LanguageServerConfig;
 use crate::harness::command_policy::parse_entries;
-use crate::utils::dimmed_text;
+use crate::utils::{dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::Url;
@@ -13,7 +13,6 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -385,7 +384,7 @@ fn read_stamps(root: &Path) -> Result<Stamps> {
 
 /// Runs a Git command that lists files with `-z`.
 pub fn git_files(root: &Path, args: &[&str]) -> Result<Vec<PathBuf>> {
-    let output = Command::new("git")
+    let output = git_command()
         .args(args)
         .current_dir(root)
         .output()

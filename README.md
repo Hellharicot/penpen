@@ -238,18 +238,18 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 ### The Sandbox
 
-On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), what is not listed runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
+On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.11 or later, what is not listed runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Git is read-only. What it writes in the project is kept apart:
 
-- With `run_write`, you see the diff, and nothing is written before you accept it.
+- With `run_write`, you see the diff, and nothing is written before you accept it. Files that Git ignores, such as `.env` or what is in `target`, are listed apart, and only written if you pick it.
 - With `run_oracle`, for checks such as `cargo clippy`, it is thrown away. You are not asked anything.
 
-An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked for every command that is not listed when there is no `bwrap`, or when you start PenPen in your home folder.
+An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked for every command that is not listed when there is no `bwrap`, or an older one, and when you start PenPen in your home folder.
 
-Your `test_commands` and your language servers run **outside** of the sandbox, and they run code that agents wrote. List only what you would run yourself.
+Your `test_commands` and your language servers run **outside** of the sandbox, and they run code that agents wrote. List only what you would run yourself. They do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
 
 ### Agents That Do Not Ask
 
-With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox, nor to changes of an approved backlog, to the next phase or to questions.
+With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. Files that Git ignores are never written this way. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox, nor to changes of an approved backlog, to the next phase or to questions.
 
 ## The Scope of Each Task
 
@@ -259,7 +259,7 @@ When `%dev%` finds that the outline misses something, it stops and says what. Th
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
-In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once all the `test_commands` pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### Language Servers
 

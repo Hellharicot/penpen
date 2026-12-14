@@ -203,7 +203,10 @@ async fn check_approval(config: &AppContext, dir: &Path) {
     let (is_approved, error) = approve(&[passing]).await;
     assert!(!is_approved && error.contains("the tester"), "{error}");
 
-    let ran = ToolResult::new(call("run_oracle", json!({})), json!({"exit_code": 0}));
+    let ran = ToolResult::new(
+        call("run_oracle", json!({"command": passing})),
+        json!({"exit_code": 0}),
+    );
     let ran = MessageContentToolCalls::new(vec![ran], String::new());
     let mut tester = Session::default();
     tester.push_message(Message::new(

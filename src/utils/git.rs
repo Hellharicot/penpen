@@ -2,6 +2,16 @@ use super::run_command_with_output;
 
 use anyhow::{Context, Result};
 
+use std::process::Command;
+
+/// Git, for a project where agents write. A folder laid out like a repository has its own
+/// settings, which run programs: without this option, Git would use those of any such folder.
+pub fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.args(["-c", "safe.bareRepository=explicit"]);
+    command
+}
+
 pub fn git(args: &[&str]) -> Result<(bool, String, String)> {
     run_command_with_output("git", args, None)
         .with_context(|| format!("Unable to run `git {}`", args.join(" ")))

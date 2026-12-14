@@ -1,6 +1,7 @@
 //! Runs the commands of the agents, with their output, a time limit and CTRL+C.
 use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
-use crate::utils::{AbortSignal, SHELL};
+use crate::config::private_variables;
+use crate::utils::{AbortSignal, SHELL, git_command};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -79,15 +80,14 @@ fn run_blocking(
 ) -> Result<Value> {
     let (reader, sink) = pipe().context("Unable to create a pipe")?;
     let (output, output_done) = collect_output(reader, max_chars);
-    // An approved command may ask for a password, which takes the terminal.
-    let (plan, is_detached) = match job {
-        Job::Plan(plan) => (plan, true),
-        Job::Approved { line, cwd } => (shell_plan(line, cwd), false),
+    let (plan, is_approved) = match job {
+        Job::Plan(plan) => (plan, false),
+        Job::Approved { line, cwd } => (shell_plan(line, cwd), true),
     };
     let mut runner = Runner {
         plan: &plan,
         sink,
-        is_detached,
+        is_approved,
         deadline: Instant::now() + timeout,
         cancelled,
         stopped: false,
@@ -183,9 +183,9 @@ fn oracle_failure(pipeline: &Pipeline<Step>, codes: &[Option<i32>]) -> Option<i3
 struct Runner<'a> {
     plan: &'a Plan,
     sink: PipeWriter,
-    /// See `detach`. Also, stopping a command then stops what it started.
-    #[cfg_attr(not(unix), allow(dead_code))]
-    is_detached: bool,
+    /// By the user, who may have to give it a password: it keeps the terminal. See `detach`,
+    /// for the others. Stopping these also stops what they started.
+    is_approved: bool,
     deadline: Instant,
     cancelled: &'a AtomicBool,
     stopped: bool,
@@ -230,7 +230,15 @@ impl Runner<'_> {
                     Stream::Null => Stdio::null(),
                 })
             };
-            let mut command = Command::new(&step.argv[0]);
+            let mut command = match step.argv[0].as_str() {
+                "git" => git_command(),
+                program => Command::new(program),
+            };
+            if !self.is_approved {
+                for name in private_variables() {
+                    command.env_remove(name);
+                }
+            }
             command
                 .args(&step.argv[1..])
                 .current_dir(&self.plan.cwd)
@@ -238,7 +246,7 @@ impl Runner<'_> {
                 .stdout(stdio(step.stdout)?)
                 .stderr(stdio(step.stderr)?);
             #[cfg(unix)]
-            if self.is_detached {
+            if !self.is_approved {
                 detach(&mut command);
             }
             children.push(match command.spawn() {
@@ -279,7 +287,7 @@ impl Runner<'_> {
 
     fn kill(&self, children: &mut [Option<Child>]) {
         #[cfg(unix)]
-        if self.is_detached {
+        if !self.is_approved {
             for child in children.iter().flatten() {
                 // SAFETY: only sends a signal. The child has not been waited for, so its id
                 // still names the group that `detach` created.
@@ -475,6 +483,23 @@ mod tests {
         ] {
             assert_eq!(run_line(line, 5).await["output"], expected, "{line}");
         }
+    }
+
+    #[tokio::test]
+    async fn only_approved_commands_get_the_keys() {
+        // SAFETY: no other test reads this variable.
+        unsafe { std::env::set_var("PENPEN_RUNNER_API_KEY", "secret") };
+        let line = "echo \"[$PENPEN_RUNNER_API_KEY]\"";
+        let listed = run_line(&format!("sh -c '{line}'"), 5).await;
+        let job = Job::Approved {
+            line: line.into(),
+            cwd: std::env::temp_dir(),
+        };
+        let approved = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
+        // SAFETY: as above.
+        unsafe { std::env::remove_var("PENPEN_RUNNER_API_KEY") };
+        assert_eq!(listed["output"], "[]\n");
+        assert_eq!(approved["output"], "[secret]\n");
     }
 
     #[tokio::test]

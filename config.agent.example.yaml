@@ -8,7 +8,7 @@ reasoning: null                  # ex. {reasoning_effort: medium}
 use_tools: null                  # Which additional tools to use by agent. (e.g. 'read,web_search')
 stream: null                     # Override the global `stream` setting for this agent (true|false)
 agent_prelude: null              # Set a session to use when starting the agent. (e.g. temp, default)
-yes_man: false                   # Writes its changes to the project without asking. Needs bwrap
+yes_man: false                   # Writes its changes to the project without asking. Needs bwrap 0.11
 instructions: null               # Override the instructions for the agent, have no effect for dynamic instructions
 variables:                       # Custom default values for the agent variables
   <key>: <value>

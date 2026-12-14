@@ -8,7 +8,7 @@ use super::sandbox;
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
-use crate::utils::{AbortSignal, dimmed_text};
+use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -51,6 +51,14 @@ pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str
         (_, Err(_)) if line.trim().is_empty() => Decision::Refuse("the command is empty".into()),
         (_, Err(reason)) => Decision::Ask(reason),
     }
+}
+
+/// Whether this is one of the `test_commands` of the user. Any check is when they list none.
+pub fn is_listed_check(settings: &HarnessSettings, project: &Path, line: &str) -> bool {
+    settings.test_commands.is_empty()
+        || CommandPolicy::new(settings, project)
+            .and_then(|v| v.check(line))
+            .is_ok_and(|v| v.has_oracle())
 }
 
 pub async fn run_command(
@@ -168,7 +176,8 @@ fn describe_sandbox(function: &mut FunctionDeclaration, is_available: bool) {
     let note = match (function.name.as_str(), is_available) {
         ("run_write", true) => {
             "It runs in a sandbox: no network, no Git writes, and nothing outside of the project. \
-             The user then sees the diff and accepts it or not, so do one thing at a time."
+             The user then sees the diff and accepts it or not, so do one thing at a time. Files \
+             that Git ignores may be left out."
         }
         ("run_oracle", true) => {
             "Listed commands run as they are. Others run in a sandbox, without the network, and \
@@ -220,7 +229,7 @@ pub fn get_git_diff_in(
         args.push("--");
         args.push(file);
     }
-    let (ok, stdout, stderr) = run_command_with_output_in(cwd, "git", &args)?;
+    let (ok, stdout, stderr) = git_in(cwd, &args)?;
     if !ok {
         bail!("`git diff {base}` failed: {}", stderr.trim());
     }
@@ -230,16 +239,12 @@ pub fn get_git_diff_in(
     }))
 }
 
-fn run_command_with_output_in(
-    cwd: &Path,
-    cmd: &str,
-    args: &[&str],
-) -> Result<(bool, String, String)> {
-    let output = std::process::Command::new(cmd)
+fn git_in(cwd: &Path, args: &[&str]) -> Result<(bool, String, String)> {
+    let output = git_command()
         .args(args)
         .current_dir(cwd)
         .output()
-        .with_context(|| format!("Unable to run `{cmd}`"))?;
+        .context("Unable to run `git`")?;
     let status = output.status;
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -265,8 +270,8 @@ fn diff_base_for_current_phase() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        Decision, HarnessSettings, Settings, decide, get_git_diff_in, json,
-        run_command_with_output_in, verify_branch, verify_task,
+        Decision, HarnessSettings, Settings, decide, get_git_diff_in, git_in, json, verify_branch,
+        verify_task,
     };
     use std::fs;
     use std::path::PathBuf;
@@ -356,7 +361,7 @@ mod tests {
     #[test]
     fn get_git_diff_on_temp_repo() {
         let dir = temp_dir("git");
-        let git = |args: &[&str]| run_command_with_output_in(&dir, "git", args).unwrap();
+        let git = |args: &[&str]| git_in(&dir, args).unwrap();
         assert!(git(&["init"]).0);
         assert!(git(&["config", "user.email", "test@example.com"]).0);
         assert!(git(&["config", "user.name", "Test"]).0);

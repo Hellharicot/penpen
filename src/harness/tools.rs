@@ -16,13 +16,13 @@ use crate::harness::lsp::{
     CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
 };
 use crate::harness::oracle::{
-    Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, run_command,
-    verify_branch, verify_task,
+    Decision, decide, describe_listed_commands, eval_git_diff, is_listed_check, is_oracle_tool,
+    run_command, verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
-use crate::harness::sandbox::{Sandbox, is_available};
+use crate::harness::sandbox::{self, Changes, Sandbox, is_available};
 use crate::harness::state::{Status, simple_state, spec_state};
 use crate::harness::test_scope::TestsGuard;
 use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir, repo_root};
@@ -37,12 +37,14 @@ use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
 use std::path::Path;
+use std::sync::Once;
 
 const REFUSED: &str = "denied by the user. Do not try to get the same result with another \
                        command or tool: go on without it, or say that you are blocked";
 
 const MAX_DIFF_LINES: usize = 120;
 const MAX_LISTED_FILES: usize = 50;
+const MAX_SHOWN_IGNORED: usize = 10;
 
 /// What roles and agents can use outside of CODE mode. `run_read` is in `shell` too, as the
 /// others refuse what it can run.
@@ -317,23 +319,31 @@ async fn check_review(
         return Ok(None);
     }
     let tester = load_subagent_session(&project_harness_dir()?, "review", "tester");
-    if tester.is_some_and(|v| has_run_tests(v.messages())) {
-        let project = std::env::current_dir().context("Unable to read current directory")?;
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let has_run = tester.is_some_and(|v| {
+        let settings = context.settings.harness.read();
+        has_run_tests(v.messages(), |line| {
+            is_listed_check(&settings, &project, line)
+        })
+    });
+    if has_run {
         return verify_branch(&context.settings, &project, abort_signal).await;
     }
     Ok(Some(json!({
-        "error": "not approved: the tester has checked nothing in this review. Ask it with \
+        "error": "not approved: the tester has run no listed test in this review. Ask it with \
                   `ask_tester` to try what the existing tests do not, objective by objective, \
                   then decide from its report."
     })))
 }
 
-fn has_run_tests(messages: &[Message]) -> bool {
+/// Any other command proves nothing, as `bash -c true` runs without asking too.
+fn has_run_tests(messages: &[Message], is_check: impl Fn(&str) -> bool) -> bool {
     messages.iter().any(|message| match &message.content {
-        MessageContent::ToolCalls(calls) => calls
-            .tool_results
-            .iter()
-            .any(|v| v.call.name == "run_oracle" && v.output["exit_code"].is_number()),
+        MessageContent::ToolCalls(calls) => calls.tool_results.iter().any(|v| {
+            v.call.name == "run_oracle"
+                && v.output["exit_code"].is_number()
+                && is_check(str_argument(&v.call, "command"))
+        }),
         _ => false,
     })
 }
@@ -556,30 +566,67 @@ async fn accept_changes(
         output["changes"] = "none".into();
         return Ok(output);
     }
-    if is_yes_man(context) {
+    let with_ignored = if is_yes_man(context) {
+        // No one looks at what Git ignores, such as `.env` or a program in `target`.
         print_diff(&diff, MAX_DIFF_LINES);
-        println!("✓ accepted (yes_man)");
-    } else if let Some(refusal) = ask_changes(context, call, &output, &diff).await {
-        return Ok(refusal);
+        if changes.has_shown() {
+            println!("✓ accepted (yes_man)");
+        }
+        false
+    } else {
+        match ask_changes(context, call, &output, &changes, &diff).await {
+            Answer::Accept { with_ignored } => with_ignored,
+            Answer::Refuse(mut refusal) => {
+                // It ran: what it said can help to do better.
+                refusal["changes"] = "thrown away".into();
+                refusal["exit_code"] = output["exit_code"].take();
+                refusal["output"] = output["output"].take();
+                return Ok(refusal);
+            }
+        }
+    };
+    let mut files = changes.files();
+    let ignored = changes.ignored_files();
+    if with_ignored {
+        files.extend(ignored);
+    } else if let Some(first) = ignored.first() {
+        println!(
+            "{}",
+            dimmed_text(&printable(&format!(
+                "{} files that Git ignores were left out, such as {first}",
+                ignored.len()
+            )))
+        );
+        output["not_written"] = format!(
+            "{} files that Git ignores, such as {first}. If the project needs them, use \
+             `outside_sandbox`.",
+            ignored.len()
+        )
+        .into();
     }
-    let files = changes.files();
-    spawn_blocking(move || changes.apply()).await??;
+    spawn_blocking(move || changes.apply(with_ignored)).await??;
     output["changes"] = match files.len() {
-        0 => "written: files that Git ignores".into(),
+        0 => "none".into(),
         _ => json!(files.iter().take(MAX_LISTED_FILES).collect::<Vec<_>>()),
     };
     Ok(output)
 }
 
-/// Returns the refusal, if any.
+enum Answer {
+    Accept { with_ignored: bool },
+    Refuse(Value),
+}
+
+/// What Git ignores is only written when the user picks it.
 async fn ask_changes(
     context: &AppContext,
     call: &ToolCall,
     output: &Value,
+    changes: &Changes,
     diff: &[String],
-) -> Option<Value> {
+) -> Answer {
     if !*IS_STDIN_TERMINAL {
-        return Some(json!({"error": REFUSED, "reason": "it changes files"}));
+        return Answer::Refuse(json!({"error": REFUSED, "reason": "it changes files"}));
     }
     let line = printable(str_argument(call, "command"));
     let failed = match output["exit_code"].as_i64() {
@@ -589,29 +636,93 @@ async fn ask_changes(
     let message = format!("wants to change files, with:\n\n{line}{failed}\n");
     print_intervention_banner(context, &message);
     print_diff(diff, MAX_DIFF_LINES);
-    let mut is_cut = diff.len() > MAX_DIFF_LINES;
-    loop {
-        let mut options = vec![
-            // First, as Enter picks it.
-            "❌ deny  [default]".to_string(),
-            "✅ accept".to_string(),
-            "✏️ clarify".to_string(),
-        ];
-        if is_cut {
-            options.push("📄 show the whole diff".to_string());
+    let ignored = changes.ignored_files();
+    if !ignored.is_empty() {
+        println!("● {} files that Git ignores:", ignored.len());
+        for file in ignored.iter().take(MAX_SHOWN_IGNORED) {
+            println!("  {}", printable(file));
         }
+        if ignored.len() > MAX_SHOWN_IGNORED {
+            println!("  …");
+        }
+    }
+    let mut is_cut = diff.len() > MAX_DIFF_LINES;
+    let mut is_ignored_hidden = !ignored.is_empty();
+    loop {
+        let choices = choices(
+            changes.has_shown(),
+            !ignored.is_empty(),
+            is_cut,
+            is_ignored_hidden,
+        );
+        let options = choices.iter().map(|v| v.label().to_string()).collect();
         let title = "Write these changes to the project?";
-        let decision = spawn_blocking(move || select_menu(title, options)).await;
-        match decision {
-            Ok(Some(1)) => return None,
-            Ok(Some(2)) => return Some(ask_clarification().await),
-            Ok(Some(3)) => {
+        let picked = spawn_blocking(move || select_menu(title, options)).await;
+        let picked = picked.ok().flatten().and_then(|v| choices.get(v));
+        match picked {
+            Some(Choice::Accept) => {
+                return Answer::Accept {
+                    with_ignored: false,
+                };
+            }
+            Some(Choice::AcceptAll) => return Answer::Accept { with_ignored: true },
+            Some(Choice::Clarify) => return Answer::Refuse(ask_clarification().await),
+            Some(Choice::ShowDiff) => {
                 print_diff(diff, usize::MAX);
                 is_cut = false;
             }
-            _ => return Some(json!({"error": REFUSED})),
+            Some(Choice::ShowIgnored) => {
+                match changes.ignored_diff() {
+                    Ok(diff) => print_diff(&diff, usize::MAX),
+                    Err(err) => println!("⚠ {err}"),
+                }
+                is_ignored_hidden = false;
+            }
+            Some(Choice::Deny) | None => return Answer::Refuse(json!({"error": REFUSED})),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Choice {
+    Deny,
+    Accept,
+    AcceptAll,
+    Clarify,
+    ShowDiff,
+    ShowIgnored,
+}
+
+impl Choice {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Deny => "❌ deny  [default]",
+            Self::Accept => "✅ accept",
+            Self::AcceptAll => "✅ accept, with the files that Git ignores",
+            Self::Clarify => "✏️ clarify",
+            Self::ShowDiff => "📄 show the whole diff",
+            Self::ShowIgnored => "📄 show the changes of the files that Git ignores",
+        }
+    }
+}
+
+/// `Deny` is first, as Enter picks it.
+fn choices(
+    has_shown: bool,
+    has_ignored: bool,
+    is_cut: bool,
+    is_ignored_hidden: bool,
+) -> Vec<Choice> {
+    let all = [
+        (Choice::Deny, true),
+        (Choice::Accept, has_shown),
+        (Choice::AcceptAll, has_ignored),
+        (Choice::Clarify, true),
+        (Choice::ShowDiff, is_cut),
+        (Choice::ShowIgnored, is_ignored_hidden),
+    ];
+    let offered = all.into_iter().filter(|(_, is_offered)| *is_offered);
+    offered.map(|(choice, _)| choice).collect()
 }
 
 fn print_diff(diff: &[String], max_lines: usize) {
@@ -690,6 +801,10 @@ async fn ask_authorization(
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
     let tool = call.name.clone();
+    if let Some(problem) = sandbox::problem().filter(|_| is_oracle_tool(&call.name)) {
+        static IS_TOLD: Once = Once::new();
+        IS_TOLD.call_once(|| println!("\n⚠ No sandbox, so you are asked each time: {problem}."));
+    }
     let warning = base_branch(context)
         .filter(|v| names_branch(line, v))
         .map(|v| format!("\n⚠ It names `{v}`, your branch."))
@@ -722,12 +837,14 @@ async fn ask_authorization(
 
 #[cfg(test)]
 mod tests {
-    use super::{Caller, HarnessTools, describe_backlog_change, has_run_tests, names_branch};
+    use super::{
+        Caller, HarnessTools, describe_backlog_change, has_run_tests, is_listed_check, names_branch,
+    };
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::client::{
         Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
     };
-    use crate::config::settings::Settings;
+    use crate::config::settings::{HarnessSettings, Settings};
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
@@ -820,6 +937,10 @@ mod tests {
         let accepted = run("run_write", "echo x > a.txt", true);
         let exists = [exists[0], dir.join("a.txt").exists()];
         let nothing = run("run_write", "touch a.txt; env > /dev/null", false);
+        std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+        let ignored = run("run_write", "echo KEY=x > .env; echo z > z.txt", true);
+        let has_written = [".env", "z.txt"].map(|v| dir.join(v).exists());
+        let talkative = run("run_write", "echo why; echo x > c.txt", false);
         let check = run("run_oracle", "echo y > b.txt; cat b.txt; exit 3", false);
         let has_kept = dir.join("b.txt").exists();
         std::env::set_current_dir(previous).unwrap();
@@ -829,6 +950,12 @@ mod tests {
         assert_eq!(exists, [false, true]);
         assert_eq!(accepted["changes"], json!(["a.txt"]));
         assert_eq!(nothing["changes"], "none");
+        assert_eq!(has_written, [false, true]);
+        assert_eq!(ignored["changes"], json!(["z.txt"]));
+        let left_out = ignored["not_written"].as_str().unwrap();
+        assert!(left_out.contains(".env"), "{left_out}");
+        assert_eq!(talkative["error"], super::REFUSED);
+        assert_eq!(talkative["output"], "why\n");
         assert_eq!(
             (&check["output"], &check["exit_code"]),
             (&json!("y\n"), &json!(3))
@@ -840,6 +967,48 @@ mod tests {
                 .contains("`outside_sandbox`")
         );
         assert!(!has_kept);
+    }
+
+    #[test]
+    fn what_git_ignores_is_accepted_apart() {
+        use super::{Choice, choices};
+        let plain = choices(true, false, false, false);
+        assert_eq!(plain, [Choice::Deny, Choice::Accept, Choice::Clarify]);
+        let only_ignored = choices(false, true, false, true);
+        assert_eq!(only_ignored[0], Choice::Deny);
+        assert!(!only_ignored.contains(&Choice::Accept));
+        assert!(only_ignored.contains(&Choice::AcceptAll));
+        assert!(only_ignored.contains(&Choice::ShowIgnored));
+    }
+
+    /// Git reads the settings of any folder that looks like a repository, and runs what they say.
+    #[cfg(unix)]
+    #[test]
+    fn git_ignores_the_settings_of_a_folder_made_to_look_like_a_repository() {
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let dir = std::env::temp_dir().join(format!("penpen-bare-{}", std::process::id()));
+        for folder in ["objects", "refs", "wt"] {
+            std::fs::create_dir_all(dir.join("sub").join(folder)).unwrap();
+        }
+        let marker = dir.join("escaped");
+        let settings = format!(
+            "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = wt\n\
+             \tfsmonitor = \"touch {}; false\"\n",
+            marker.display()
+        );
+        std::fs::write(dir.join("sub/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::write(dir.join("sub/config"), settings).unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let calls = vec![call("run_read", json!({"command": "cd sub && git status"}))];
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let results = runtime.block_on(eval_tool_calls(&test_config(), calls, None));
+        std::env::set_current_dir(previous).unwrap();
+        let has_escaped = marker.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        let output = results.unwrap().remove(0).output;
+        assert!(!has_escaped, "{output}");
+        assert_ne!(output["exit_code"], 0, "{output}");
     }
 
     #[tokio::test]
@@ -999,25 +1168,37 @@ mod tests {
 
     #[test]
     fn a_review_needs_tests_that_really_ran() {
-        let message = |tool: &str, output: Value| {
-            let result = ToolResult::new(call(tool, json!({})), output);
-            let calls = MessageContentToolCalls::new(vec![result], String::new());
-            Message::new(MessageRole::Assistant, MessageContent::ToolCalls(calls))
+        let settings = |listed: &[&str]| HarnessSettings {
+            test_commands: listed.iter().map(|v| v.to_string()).collect(),
+            ..Default::default()
         };
-        assert!(!has_run_tests(&[]));
-        assert!(!has_run_tests(&[message(
-            "run_read",
-            json!({"exit_code": 0})
-        )]));
-        assert!(!has_run_tests(&[message(
+        let has_run = |tool: &str, line: &str, output: Value, listed: &[&str]| {
+            let result = ToolResult::new(call(tool, json!({"command": line})), output);
+            let calls = MessageContentToolCalls::new(vec![result], String::new());
+            let calls = MessageContent::ToolCalls(calls);
+            let message = Message::new(MessageRole::Assistant, calls);
+            has_run_tests(&[message], |line| {
+                is_listed_check(&settings(listed), &std::env::temp_dir(), line)
+            })
+        };
+        let listed = &["cargo test"][..];
+        let passed = || json!({"exit_code": 0});
+        assert!(!has_run_tests(&[], |_| true));
+        assert!(has_run(
             "run_oracle",
-            json!({"error": "denied"})
-        )]));
+            "cargo test a | tail",
+            passed(),
+            listed
+        ));
         // Failing tests are a result too: the reviewer decides.
-        assert!(has_run_tests(&[message(
-            "run_oracle",
-            json!({"exit_code": 101})
-        )]));
+        let failed = json!({"exit_code": 101});
+        assert!(has_run("run_oracle", "cargo test", failed, listed));
+        let denied = json!({"error": "denied"});
+        assert!(!has_run("run_oracle", "cargo test", denied, listed));
+        assert!(!has_run("run_read", "ls", passed(), listed));
+        assert!(!has_run("run_oracle", "bash -c true", passed(), listed));
+        // There is nothing better to ask for.
+        assert!(has_run("run_oracle", "make check", passed(), &[]));
     }
 
     #[test]
