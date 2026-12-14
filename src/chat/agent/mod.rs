@@ -14,7 +14,6 @@ use self::config::{apply_agent_reasoning, resolve_default_agent_model};
 use self::definition::{AgentDefinition, AgentVariable};
 use crate::client::Model;
 use crate::config::paths;
-use crate::function::Functions;
 use crate::rag::Rag;
 
 use anyhow::Result;
@@ -39,7 +38,6 @@ pub struct Agent {
     session_variables: Option<AgentVariables>,
     shared_dynamic_instructions: Option<String>,
     session_dynamic_instructions: Option<String>,
-    functions: Functions,
     rag: Option<Arc<Rag>>,
     model: Model,
 }
@@ -60,7 +58,6 @@ impl Agent {
             session_variables: None,
             shared_dynamic_instructions: None,
             session_dynamic_instructions: None,
-            functions: Functions::default(),
             rag: None,
             model: Model::default(),
         }
@@ -96,10 +93,6 @@ impl Agent {
 
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    pub fn functions(&self) -> &Functions {
-        &self.functions
     }
 
     pub fn rag(&self) -> Option<Arc<Rag>> {

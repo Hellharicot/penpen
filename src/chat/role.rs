@@ -3,7 +3,7 @@ use crate::client::{Message, MessageContent, MessageRole, Model};
 use crate::config::ensure_parent_exists;
 use crate::utils::interpolate_variables;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use fancy_regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,18 +81,6 @@ impl Role {
             }
         }
         role
-    }
-
-    pub fn builtin(name: &str) -> Result<Self> {
-        bail!("Unknown role `{name}`")
-    }
-
-    pub fn list_builtin_role_names() -> Vec<String> {
-        vec![]
-    }
-
-    pub fn list_builtin_roles() -> Vec<Self> {
-        vec![]
     }
 
     pub fn has_args(&self) -> bool {

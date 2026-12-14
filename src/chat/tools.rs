@@ -1,6 +1,6 @@
 //! Evaluates the tool calls a model asks for, and the socket that other modules
 //! plug their built-in tools into.
-use crate::chat::{Agent, AppContext};
+use crate::chat::AppContext;
 use crate::client::{ToolCall, ToolResult};
 use crate::function::{
     ToolCommand, eval_web_search, print_tool_call, run_tool_command, truncate_tool_output,
@@ -89,10 +89,10 @@ fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
 }
 
 fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
-    let (call_name, mut command) = match &context.conversation.read().agent {
-        Some(agent) => agent_tool_command(context, agent, call)?,
-        None => shared_tool_command(context, call)?,
-    };
+    let call_name = &call.name;
+    if !context.tool_registry.read().functions.contains(call_name) {
+        bail!("Unexpected call: {call_name} {}", call.arguments);
+    }
 
     let arguments = if call.arguments.is_object() {
         call.arguments.clone()
@@ -105,6 +105,7 @@ fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
             call.arguments
         );
     };
+    let mut command = ToolCommand::new(call_name);
     command.args.push(arguments.to_string());
 
     let run = run_tool_command(command)?;
@@ -128,33 +129,6 @@ fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
             json!({"error": format!("Tool call exit with {exit_code}"), "output": output})
         }
     })
-}
-
-/// The name to report in errors, and the command to run.
-fn agent_tool_command(
-    context: &AppContext,
-    agent: &Agent,
-    call: &ToolCall,
-) -> Result<(String, ToolCommand)> {
-    match agent.functions().find(&call.name) {
-        Some(function) if function.agent => {
-            let command = ToolCommand {
-                name: agent.name().to_string(),
-                args: vec![call.name.clone()],
-                envs: agent.variable_envs(),
-            };
-            Ok((format!("{}-{}", agent.name(), call.name), command))
-        }
-        Some(_) => Ok((call.name.clone(), ToolCommand::new(&call.name))),
-        None => shared_tool_command(context, call),
-    }
-}
-
-fn shared_tool_command(context: &AppContext, call: &ToolCall) -> Result<(String, ToolCommand)> {
-    if !context.tool_registry.read().functions.contains(&call.name) {
-        bail!("Unexpected call: {} {}", call.name, call.arguments);
-    }
-    Ok((call.name.clone(), ToolCommand::new(&call.name)))
 }
 
 #[cfg(test)]

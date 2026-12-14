@@ -253,16 +253,7 @@ impl Conversation {
         if let Some(session) = &self.session {
             let render_options = render_options(&self.settings.display.read())?;
             let mut markdown_render = MarkdownRender::init(render_options)?;
-            let agent_info: Option<(String, Vec<String>)> = self.agent.as_ref().map(|agent| {
-                let functions = agent
-                    .functions()
-                    .declarations()
-                    .iter()
-                    .filter_map(|v| if v.agent { Some(v.name.clone()) } else { None })
-                    .collect();
-                (agent.name().to_string(), functions)
-            });
-            session.render(&mut markdown_render, &agent_info)
+            session.render(&mut markdown_render)
         } else {
             bail!("No session")
         }

@@ -34,7 +34,6 @@ Register-ArgumentCompleter -Native -CommandName 'penpen' -ScriptBlock {
             [CompletionResult]::new('--agent-variable', '--agent-variable', [CompletionResultType]::ParameterName, 'Set agent variables')
             [CompletionResult]::new('--rag', '--rag', [CompletionResultType]::ParameterName, 'Start a RAG')
             [CompletionResult]::new('--rebuild-rag', '--rebuild-rag', [CompletionResultType]::ParameterName, 'Rebuild the RAG to sync document changes')
-            [CompletionResult]::new('--macro', '--macro', [CompletionResultType]::ParameterName, 'Execute a macro')
             [CompletionResult]::new('--serve', '--serve', [CompletionResultType]::ParameterName, 'Serve the LLM API')
             [CompletionResult]::new('-c', '-c', [CompletionResultType]::ParameterName, 'Start the REPL in CODE mode')
             [CompletionResult]::new('--code', '--code', [CompletionResultType]::ParameterName, 'Start the REPL in CODE mode')
@@ -50,7 +49,6 @@ Register-ArgumentCompleter -Native -CommandName 'penpen' -ScriptBlock {
             [CompletionResult]::new('--list-sessions', '--list-sessions', [CompletionResultType]::ParameterName, 'List all sessions')
             [CompletionResult]::new('--list-agents', '--list-agents', [CompletionResultType]::ParameterName, 'List all agents')
             [CompletionResult]::new('--list-rags', '--list-rags', [CompletionResultType]::ParameterName, 'List all RAGs')
-            [CompletionResult]::new('--list-macros', '--list-macros', [CompletionResultType]::ParameterName, 'List all macros')
             [CompletionResult]::new('-h', '-h', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('--help', '--help', [CompletionResultType]::ParameterName, 'Print help')
             [CompletionResult]::new('-V', '-V', [CompletionResultType]::ParameterName, 'Print version')
@@ -69,7 +67,6 @@ Register-ArgumentCompleter -Native -CommandName 'penpen' -ScriptBlock {
             $offset=1
         }
         $flag = $commandElements[$commandElements.Count-$offset].ToString()
-        dump-args $flag ($flag -eq "-R") > /tmp/file1
         if ($flag -ceq "-m" -or $flag -eq "--model") {
             $completions = Get-penpenValues "--list-models"
         } elseif ($flag -ceq "-r" -or $flag -eq "--role") {
@@ -80,8 +77,6 @@ Register-ArgumentCompleter -Native -CommandName 'penpen' -ScriptBlock {
             $completions = Get-penpenValues "--list-agents"
         } elseif ($flag -eq "--rag") {
             $completions = Get-penpenValues "--list-rags"
-        } elseif ($flag -eq "--macro") {
-            $completions = Get-penpenValues "--list-macros"
         } elseif ($flag -ceq "-f" -or $flag -eq "--file") {
             $completions = @()
         }

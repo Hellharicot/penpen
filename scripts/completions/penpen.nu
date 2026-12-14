@@ -34,12 +34,6 @@ module completions {
     | parse "{value}" 
   }
 
-  def "nu-complete penpen macro" [] {
-    ^penpen --list-macros |
-    | lines 
-    | parse "{value}" 
-  }
-
   export extern penpen [
     --model(-m): string@"nu-complete penpen model"      # Select a LLM model
     --prompt                                            # Use the system prompt
@@ -51,7 +45,6 @@ module completions {
     --agent-variable                                    # Set agent variables
     --rag: string@"nu-complete penpen rag"              # Start a RAG
     --rebuild-rag                                       # Rebuild the RAG to sync document changes
-    --macro: string@"nu-complete penpen macro"          # Execute a macro
     --serve                                             # Serve the LLM API
     --code(-c)                                          # Start the REPL in CODE mode
     --file(-f): string                                  # Include files, directories, or URLs
@@ -64,7 +57,6 @@ module completions {
     --list-sessions                                     # List all sessions
     --list-agents                                       # List all agents
     --list-rags                                         # List all RAGs
-    --list-macros                                       # List all macros
     ...text: string                                     # Input text
     --help(-h)                                          # Print help
     --version(-V)                                       # Print version

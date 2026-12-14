@@ -8,10 +8,10 @@ impl Conversation {
         // The value may be JSON with spaces.
         let (key, value) = match data.split_once(' ') {
             Some((key, value)) => (key, value.trim()),
-            None => bail!("Usage: /set <key> <value>. If value is null, unset key."),
+            None => bail!("Usage: :set <key> <value>. If value is null, unset key."),
         };
         if value.is_empty() {
-            bail!("Usage: /set <key> <value>. If value is null, unset key.");
+            bail!("Usage: :set <key> <value>. If value is null, unset key.");
         }
         let token = value.split_whitespace().next().unwrap_or(value);
         match key {

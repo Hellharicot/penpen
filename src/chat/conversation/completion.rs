@@ -34,7 +34,7 @@ impl Conversation {
         let filter = args.last().unwrap_or(&"");
         if args.len() == 1 {
             values = match cmd {
-                ":role" => map_completion_values(Self::list_roles(true)),
+                ":role" => map_completion_values(Self::list_roles()),
                 ":model" => list_models(&self.settings.providers.read(), ModelType::Chat)
                     .into_iter()
                     .map(|v| (v.id(), Some(v.description())))

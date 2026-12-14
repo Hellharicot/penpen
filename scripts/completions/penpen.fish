@@ -8,7 +8,6 @@ complete -c penpen -s a -l agent -x  -a "(penpen --list-agents)" -d 'Start a age
 complete -c penpen -l agent-variable -d 'Set agent variables'
 complete -c penpen -l rag -x  -a"(penpen --list-rags)" -d 'Start a RAG' -r
 complete -c penpen -l rebuild-rag -d 'Rebuild the RAG to sync document changes'
-complete -c penpen -l macro -x  -a"(penpen --list-macros)" -d 'Execute a macro' -r
 complete -c penpen -l serve -d 'Serve the LLM API'
 complete -c penpen -s c -l code -d 'Start the REPL in CODE mode'
 complete -c penpen -s f -l file -d 'Include files, directories, or URLs' -r -F
@@ -21,6 +20,5 @@ complete -c penpen -l list-roles -d 'List all roles'
 complete -c penpen -l list-sessions -d 'List all sessions'
 complete -c penpen -l list-agents -d 'List all agents'
 complete -c penpen -l list-rags -d 'List all RAGs'
-complete -c penpen -l list-macros -d 'List all macros'
 complete -c penpen -s h -l help -d 'Print help'
 complete -c penpen -s V -l version -d 'Print version'

@@ -40,7 +40,6 @@ pub enum MessageRole {
     Tool,
 }
 
-#[allow(dead_code)]
 impl MessageRole {
     pub fn is_system(&self) -> bool {
         matches!(self, MessageRole::System)
