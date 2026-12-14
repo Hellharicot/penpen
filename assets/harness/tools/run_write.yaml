@@ -1,18 +1,16 @@
 name: run_write
 description: >-
-  Runs any shell command that changes the project, such as one that writes files. For what only
-  reads or checks, use run_read and run_oracle. Edit files with small, exact changes.
+  Runs any other shell command, such as one that installs a dependency or generates files. The
+  user is asked every time. To change files, use edit_file, write_file, move_file and
+  delete_file. For what only reads or checks, use run_read and run_oracle.
 parameters:
   type: object
   properties:
     command:
       type: string
-      description: Command to run (e.g. mv, sed -i, > redirection).
+      description: Command to run once the user allows it (e.g. cargo add serde).
     timeout_secs:
       type: integer
       description: Timeout in seconds, capped by the user's configuration.
-    outside_sandbox:
-      type: boolean
-      description: Only for what the sandbox cannot do, such as using the network, writing to Git or outside the project. The user is always asked.
   required:
     - command

@@ -82,7 +82,7 @@ fn run_blocking(
     let (output, output_done) = collect_output(reader, max_chars);
     let (plan, is_approved) = match job {
         Job::Plan(plan) => (plan, false),
-        Job::Approved { line, cwd } => (shell_plan(line, cwd, vec![]), true),
+        Job::Approved { line, cwd } => (shell_plan(line, cwd), true),
     };
     let mut runner = Runner {
         plan: &plan,
@@ -117,15 +117,14 @@ fn run_blocking(
     Ok(result)
 }
 
-/// A line that only a shell can read, run by `wrapper` if there is one.
-pub fn shell_plan(line: String, cwd: PathBuf, wrapper: Vec<String>) -> Plan {
+fn shell_plan(line: String, cwd: PathBuf) -> Plan {
     let step = Step {
         argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
         stdout: Stream::Out,
         stderr: Stream::Err,
         is_oracle: false,
-        is_outside: false,
-        wrapper,
+        is_outside: true,
+        wrapper: vec![],
     };
     Plan {
         cwd,

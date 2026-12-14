@@ -4,6 +4,7 @@ use crate::chat::{AppContext, eval_tool_calls};
 use crate::client::{
     Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
 };
+use crate::config::settings::Approval;
 use crate::harness::backlog::{all_tasks_done, save_backlog};
 use crate::harness::close::current_review_verdict;
 use crate::harness::dev_state::dev_state_mut;
@@ -165,6 +166,8 @@ async fn in_its_own_process() {
     let url = serve(steps_left.clone(), problems.clone());
     let config = AppContext::default().with_native_tools(Arc::new(HarnessTools));
     config.settings.harness.write().test_commands = vec!["git grep".into()];
+    // There is no one to ask.
+    config.settings.harness.write().approval = Approval::Merge;
     config.settings.providers.write().clients = serde_json::from_value(json!([{
         "type": "openai-compatible", "name": "fake", "api_base": url, "api_key": "x",
         "models": [{"name": "model", "supports_function_calling": true}],

@@ -13,7 +13,7 @@ pub const WORKING: char = '\u{f013}';
 pub const CURRENT: char = '\u{f111}';
 pub const AVAILABLE: char = '\u{f10c}';
 
-/// What a model can do.
+/// What a model can do. `TOOLS` is also for a tool that is used.
 pub const IMAGES: char = '\u{f06e}';
 pub const TOOLS: char = '\u{f0ad}';
 
@@ -22,3 +22,4 @@ pub const ACCEPT: char = OK;
 pub const REFUSE: char = FAILED;
 pub const COMMENT: char = '\u{f075}';
 pub const DIFF: char = '\u{f440}';
+pub const COMMIT: char = '\u{f417}';

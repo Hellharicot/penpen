@@ -27,9 +27,6 @@ pub struct AgentConfig {
     pub use_tools: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream: Option<bool>,
-    /// Accepts its changes to the project without asking.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub yes_man: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_prelude: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

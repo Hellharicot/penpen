@@ -47,19 +47,25 @@ impl TestsGuard {
     }
 
     fn only_changes_tests(&self, file: &str, after: &Snapshot) -> Result<bool> {
-        if is_test_file(file) || is_always_in_scope(file) {
-            return Ok(true);
+        if is_test_file(file) || is_always_in_scope(file) || !file.ends_with(".rs") {
+            return Ok(is_test_change(file, "", ""));
         }
-        if !file.ends_with(".rs") {
-            return Ok(false);
-        }
-        let (before, after) = (self.before.read(file)?, after.read(file)?);
-        Ok(without_test_modules(&before) == without_test_modules(&after))
+        Ok(is_test_change(
+            file,
+            &self.before.read(file)?,
+            &after.read(file)?,
+        ))
     }
 }
 
+pub fn is_test_change(file: &str, before: &str, after: &str) -> bool {
+    is_test_file(file)
+        || is_always_in_scope(file)
+        || file.ends_with(".rs") && without_test_modules(before) == without_test_modules(after)
+}
+
 /// By the names that test runners look for.
-fn is_test_file(file: &str) -> bool {
+pub fn is_test_file(file: &str) -> bool {
     let (folders, name) = file.rsplit_once('/').unwrap_or(("", file));
     if folders.split('/').any(|v| TEST_FOLDERS.contains(&v)) {
         return true;

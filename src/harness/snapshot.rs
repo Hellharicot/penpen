@@ -1,5 +1,4 @@
-//! The files of the project at some point, kept by Git, to show what a command changed and to
-//! undo it. Without those that Git ignores.
+//! The files of the project at some point, kept by Git, to show what changed and to undo it. Without those that Git ignores.
 use crate::utils::{git_command, run_command_with_output, temp_file};
 
 use anyhow::{Context, Result, bail};
@@ -11,6 +10,13 @@ pub struct Snapshot {
     repo: PathBuf,
     /// As Git names it.
     pub tree: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct FileCount {
+    pub name: String,
+    /// Added, then removed. `None` when it is not text.
+    pub lines: Option<(usize, usize)>,
 }
 
 impl Snapshot {
@@ -29,6 +35,15 @@ impl Snapshot {
         })
     }
 
+    pub fn of_commit(repo: &Path, commit: &str) -> Result<Self> {
+        let name = format!("{commit}^{{tree}}");
+        let tree = git_in(repo, &["rev-parse", "--verify", &name], None)?;
+        Ok(Self {
+            repo: repo.to_path_buf(),
+            tree: tree.trim().to_string(),
+        })
+    }
+
     pub fn changed(&self, after: &Self) -> Result<Vec<String>> {
         let files = self.compare(after)?.into_iter().map(|(_, file)| file);
         Ok(files.collect())
@@ -44,6 +59,19 @@ impl Snapshot {
             .iter()
             .map(|[status, file]| (*status == "A", file.to_string()));
         Ok(files.collect())
+    }
+
+    pub fn count_lines(&self, after: &Self) -> Result<Vec<FileCount>> {
+        let args = ["diff-tree", "-r", "-z", "--numstat", "--no-renames"];
+        let output = self.git(&[&args[..], &[&self.tree, &after.tree]].concat())?;
+        let entries = output.split('\0').filter_map(|v| {
+            let mut fields = v.splitn(3, '\t');
+            let (added, removed, name) = (fields.next()?, fields.next()?, fields.next()?);
+            let lines = added.parse().ok().zip(removed.parse().ok());
+            let name = name.to_string();
+            Some(FileCount { name, lines })
+        });
+        Ok(entries.collect())
     }
 
     pub fn diff(&self, after: &Self) -> Result<Vec<String>> {
@@ -131,7 +159,7 @@ pub fn git_in(repo: &Path, args: &[&str], index: Option<&Path>) -> Result<String
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::{Snapshot, git_in};
+    use super::{FileCount, Snapshot, git_in};
 
     use std::fs;
 
@@ -158,6 +186,13 @@ mod tests {
         let files = before.changed(&after).unwrap();
         let expected = ["a.txt", "b.txt", "b.txt/d.txt", "folder", "folder/c.txt"];
         assert_eq!(files, expected);
+        let counts = before.count_lines(&after).unwrap();
+        let added = FileCount {
+            name: "b.txt/d.txt".into(),
+            lines: Some((1, 0)),
+        };
+        assert_eq!(counts.len(), 5);
+        assert!(counts.contains(&added), "{counts:?}");
         let diff = before.diff(&after).unwrap();
         for line in ["-before", "+new", "+after \u{fffd}"] {
             assert!(diff.iter().any(|v| v == line), "{line}: {diff:#?}");

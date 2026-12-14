@@ -17,8 +17,6 @@ pub struct DevState {
     pub pilot_model: Option<String>,
     pub pilot_temperature: Option<f64>,
     pub pilot_top_p: Option<f64>,
-    /// Whether its changes are accepted without asking.
-    pub is_yes_man: bool,
     /// Tokens and cost across all pilots, reset when entering `:dev`.
     pub usage: TokenUsage,
     /// What the last pilot turn (all its LLM rounds) added, for the `:stats` delta.

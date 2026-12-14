@@ -152,6 +152,7 @@ impl Conversation {
                 "theme",
                 format_option_value(&self.settings.display.read().theme),
             ),
+            ("approval", self.settings.approval().name().to_string()),
             ("config_file", display_path(&paths::config_file())),
             ("clients_file", display_path(&paths::clients_file())),
             (

@@ -125,6 +125,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 
 - `:set temperature <value>`, `:set top_p <value>`, `:set max_output_tokens <value>` — sampling parameters
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
+- `:set approval <edit|commit|merge>` — when you check the work of CODE mode
 - `:set compress_threshold <value>`, `:set rag_top_k <value>`, `:set rag_reranker_model <value>` — session compression & RAG
 - `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
 
@@ -185,7 +186,8 @@ Roles and agents can use the tools of CODE mode. Name them, or their toolkit, in
 | Toolkit | Tools | Use |
 | --- | --- | --- |
 | `read` | `run_read` | Reads the files of the current folder and its git history, without asking. |
-| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands` and other checks, and shows you what a command changed, to keep it or not. See [Commands Agents Can Run](#commands-agents-can-run). |
+| `edit` | `run_read`, `edit_file`, `write_file`, `move_file`, `delete_file` | Changes the files of the project. You accept each change. |
+| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands`, and asks you for anything else. See [Commands Agents Can Run](#commands-agents-can-run). |
 | `code` | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
 | `web` | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
 
@@ -238,20 +240,13 @@ Each entry is the start of a command: `cargo test` allows `cargo test --lib`, bu
 
 PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 
-Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. Everything else goes through the sandbox.
+Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. You are asked before any other command runs, and it then runs as you would run it.
 
 ### The Sandbox
 
-On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.5 or later, all but what only reads runs in a sandbox. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. In the project, `.git` and `.env` files are read-only. The rest can be written, depending on the tool:
+Tests run code that agents wrote, and that you may not have read yet. On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.5 or later, your `test_commands` run in a sandbox, and so does the Git that agents read with. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Tests can write to the project, but not to `.git` nor to `.env` files.
 
-- With `run_write`, you see the diff once the command is done. If you deny it, PenPen puts the files back with Git, and tells you how to see what was undone. Work you did while the command ran is in that diff too.
-- With `run_oracle`, your `test_commands` run without asking, and what they write stays, such as `Cargo.lock` or snapshots. Other checks, such as `cargo clippy`, can only write to folders that Git ignores, such as `target`.
-
-Git does not see the files that it ignores: their changes are not in the diff, and are not undone. Outside of a Git repository, nothing can be undone, so you are asked before commands that are not listed.
-
-An agent can ask to run a command outside of the sandbox, to download a dependency for example. You are then always asked. You are asked before every command that is not listed when there is no `bwrap`, and when you start PenPen in your home folder.
-
-Tests that need the network, Docker, a variable of your shell or files of your home folder fail in the sandbox. List them in `outside_sandbox` too, to run them as they are:
+Tests that need the network, Docker, a variable of your shell or files of your home folder fail there. List them in `outside_sandbox` too, to run them as they are:
 
 ```yaml
 code:
@@ -262,11 +257,28 @@ code:
     - npm run e2e
 ```
 
-These, your language servers, your Git hooks, and all your `test_commands` where there is no sandbox, can run the code of agents on your machine. List only what you would run yourself. Commands and language servers do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
+These, your language servers, your Git hooks, and all your `test_commands` where there is no sandbox, can run the code of agents on your machine. List only what you would run yourself. Commands that you are not asked about, and language servers, do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
 
-### Agents That Do Not Ask
+## When You Check the Work
 
-With `yes_man: true` in its `config.yaml`, an agent writes its changes to the project, and its renames, without asking. You still see the diffs. It works for your own agents and for those of CODE mode, such as `agents/%dev%/config.yaml`. It never applies outside of the sandbox or of a Git repository, nor to changes of an approved backlog, to the next phase or to questions.
+In CODE mode, agents work on the `penpen` branch, and each task is a commit. You choose when you check, with `approval` in `config.yaml`, or with `:set approval merge` until you leave:
+
+| `approval` | You check |
+| --- | --- |
+| `edit` | Each change, before it is written. Then as with `commit`. |
+| `commit` | Each task, once its success command passes and before it is committed. This is the default. |
+| `merge` | The whole branch, at the end of the review. |
+
+Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself. The tests that `%tester%` adds in the review are asked about in the same way.
+
+Whatever the level, you are always asked before:
+
+- A change to a file that Git ignores, such as `.env`, as Git could not undo it. Also before Git starts to track such a file.
+- A command that you did not list.
+- A change to an approved backlog.
+- The merge.
+
+In a chat, you accept each change.
 
 ## The Scope of Each Task
 
@@ -276,7 +288,7 @@ When `%dev%` finds that the outline misses something, it stops and says what. Th
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
-In the review, `%tester%` may only change tests: PenPen undoes its other changes after each command. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+In the review, `%tester%` may only change tests: PenPen refuses its other changes, and undoes those of its commands. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### Language Servers
 
@@ -299,7 +311,7 @@ In CODE mode, only the agents that need them get these tools:
 | `find_symbol` | `%explorer%`, `%outliner%` | Where is this defined? With its code, if asked. |
 | `find_references` | `%explorer%`, `%outliner%` | What uses it, function by function? |
 | `trace_calls` | `%outliner%` | What does this function call, and what calls it? |
-| `rename_symbol` | `%dev%` | Renames it everywhere, once you have accepted. |
+| `rename_symbol` | `%dev%` | Renames it everywhere. |
 
 A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
 
@@ -320,7 +332,7 @@ For example, to make `%specifier%` use Mistral Small instead of the default mode
 model: mistral:mistral-small-latest
 ```
 
-The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions`, `variables` and `yes_man`.
+The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` and `variables`.
 
 In custom REPL prompts (`left_prompt` / `right_prompt`), two placeholders are available: `{reasoning}` = the model's configured reasoning level (e.g. `high`, from `reasoning` in `clients.yaml`; empty if none) and `{thinking}` = the last `<think>...</think>` block of the last assistant message (empty if none).
 

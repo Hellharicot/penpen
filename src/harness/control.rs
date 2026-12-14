@@ -2,7 +2,7 @@
 //! None of them moves to the next phase: that is done with `:next`.
 use crate::harness::CommitType;
 use crate::harness::attempts::{forget_task, record_failure, report_scope_gap};
-use crate::harness::phases::commit_task_if_dirty;
+use crate::harness::git_commit_task;
 use crate::harness::state::{Phase, Status, update_state_typed};
 
 use anyhow::{Context, Result, bail};
@@ -452,18 +452,13 @@ pub fn report_task(
                 .into_iter()
                 .find(|t| t.id == task_id)
                 .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.yaml`"))?;
-            let plan_task = crate::harness::phases::PlanTask {
-                id: task.id.clone(),
-                title: task.title.clone(),
-                done: true,
-            };
             let title = match title.trim() {
                 "" => &task.title,
                 title => title,
             };
             let commit_message =
                 crate::harness::angular_commit_message(commit_type, task_id, title);
-            let committed = commit_task_if_dirty(&plan_task, commit_type, title, summary)?;
+            let committed = git_commit_task(task_id, commit_type, title, summary)?;
             forget_task(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),

@@ -1,0 +1,14 @@
+name: move_file
+description: Moves or renames a file of the project. The folders that it needs are created.
+parameters:
+  type: object
+  properties:
+    from:
+      type: string
+      description: The file, from the project root.
+    to:
+      type: string
+      description: Where it goes, from the project root. There must be no file there.
+  required:
+    - from
+    - to

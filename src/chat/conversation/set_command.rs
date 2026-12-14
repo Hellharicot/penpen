@@ -5,7 +5,7 @@ use crate::config::env::parse_value;
 use anyhow::{Context, Result, anyhow, bail};
 
 /// The keys of `:set`.
-pub(super) const SETTABLE: [&str; 19] = [
+pub(super) const SETTABLE: [&str; 20] = [
     "temperature",
     "top_p",
     "use_tools",
@@ -25,6 +25,7 @@ pub(super) const SETTABLE: [&str; 19] = [
     "save",
     "highlight",
     "show_thinking",
+    "approval",
 ];
 
 impl Conversation {
@@ -116,6 +117,7 @@ impl Conversation {
                 let value = token.parse().with_context(|| "Invalid value")?;
                 config.settings.display.write().show_thinking = value;
             }
+            "approval" => config.settings.set_approval(token)?,
             "reasoning" => {
                 config.conversation.write().set_reasoning(value)?;
             }
@@ -170,6 +172,16 @@ mod tests {
 
         Conversation::update(&global, "compress_model null").unwrap();
         assert_eq!(global.settings.sessions.read().compress_model, None);
+    }
+
+    #[test]
+    fn set_approval_takes_one_of_the_levels() {
+        let global = AppContext::default();
+        assert_eq!(global.settings.approval().name(), "commit");
+        Conversation::update(&global, "approval merge").unwrap();
+        assert_eq!(global.settings.approval().name(), "merge");
+        assert!(Conversation::update(&global, "approval never").is_err());
+        assert_eq!(global.settings.approval().name(), "merge");
     }
 
     #[test]

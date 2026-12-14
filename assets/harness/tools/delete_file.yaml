@@ -1,0 +1,10 @@
+name: delete_file
+description: Deletes a file of the project.
+parameters:
+  type: object
+  properties:
+    path:
+      type: string
+      description: The file, from the project root.
+  required:
+    - path

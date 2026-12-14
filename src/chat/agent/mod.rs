@@ -100,10 +100,6 @@ impl Agent {
         self.config.agent_prelude.as_deref()
     }
 
-    pub fn is_yes_man(&self) -> bool {
-        self.config.yes_man
-    }
-
     pub fn delegates(&self) -> &[String] {
         &self.definition.delegates
     }

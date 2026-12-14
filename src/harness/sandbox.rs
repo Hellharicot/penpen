@@ -1,10 +1,10 @@
-//! Runs a command where it can only harm the project, which Git can put back: see `snapshot`.
+//! Runs tests where they can only harm the project, which Git can put back. They run code that
+//! nobody may have read yet.
 //!
 //! Made with Bubblewrap (Linux only). The command sees the system, the toolchains of the user
 //! and the project. It has no network, no keys, and nothing else of the home folder. `.git` is
 //! read-only: its hooks and its settings run programs.
 use super::command_policy::Plan;
-use super::command_runner::shell_plan;
 use crate::config::paths::sandbox_dir;
 use crate::utils::{git_command, new_uuid_v4};
 
@@ -91,7 +91,7 @@ static PROBLEM: LazyLock<Option<String>> = LazyLock::new(|| {
             is_repo: false,
             nested: vec![],
         };
-        let wrapper = sandbox.wrapper(&sandbox.cwd, Access::Read)?;
+        let wrapper = sandbox.wrapper(&sandbox.cwd, false);
         let mut command = Command::new(&wrapper[0]);
         command.args(&wrapper[1..]).arg("true");
         let output = command.stdin(Stdio::null()).output()?;
@@ -161,23 +161,10 @@ fn without_secrets(toml: &str) -> String {
     secret.replace_all(toml, "$1\"\"").into_owned()
 }
 
-/// What a command may write in the project.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Access {
-    Read,
-    /// Only folders that Git ignores, such as `target`: no one is asked, and nothing is undone.
-    Generated,
-    /// All that Git can put back, and what it ignores.
-    Write,
-    /// Also what other repositories in the project have, as submodules.
-    Test,
-}
-
 pub struct Sandbox {
-    pub root: PathBuf,
+    root: PathBuf,
     cwd: PathBuf,
-    /// Otherwise, nothing can be undone.
-    pub is_repo: bool,
+    is_repo: bool,
     /// The `.git` of other repositories in the project.
     nested: Vec<PathBuf>,
 }
@@ -206,24 +193,14 @@ impl Sandbox {
         Ok(Some(sandbox))
     }
 
-    /// A line that only a shell can read.
-    pub fn plan(&self, line: &str, access: Access) -> Result<Plan> {
-        let wrapper = self.wrapper(&self.cwd, access)?;
-        Ok(shell_plan(line.to_string(), self.cwd.clone(), wrapper))
-    }
-
     /// Only what needs it. The others see what it wrote.
-    pub fn wrap(&self, plan: &mut Plan) -> Result<()> {
-        let access = match plan.has_oracle() {
-            true => Access::Test,
-            false => Access::Read,
-        };
-        let wrapper = self.wrapper(&plan.cwd, access)?;
+    pub fn wrap(&self, plan: &mut Plan) {
+        // Tests write what they build, and their snapshots. Git only reads.
+        let wrapper = self.wrapper(&plan.cwd, plan.has_oracle());
         let steps = plan.pipelines.iter_mut().flat_map(|v| &mut v.commands);
         for step in steps.filter(|v| v.needs_sandbox()) {
             step.wrapper = wrapper.clone();
         }
-        Ok(())
     }
 
     /// To call once the command is done. Git on this machine would run what the settings of a new
@@ -259,7 +236,7 @@ impl Sandbox {
     }
 
     /// What to put before a program and its arguments.
-    fn wrapper(&self, cwd: &Path, access: Access) -> Result<Vec<String>> {
+    fn wrapper(&self, cwd: &Path, is_writable: bool) -> Vec<String> {
         let mut argv = vec![BWRAP.to_string()];
         let mut add = |args: &[&str]| argv.extend(args.iter().map(|v| v.to_string()));
         add(&["--unshare-all", "--die-with-parent", "--new-session"]);
@@ -300,44 +277,23 @@ impl Sandbox {
                 ]);
             }
         }
-        let is_writable = matches!(access, Access::Write | Access::Test);
         let root = self.root.to_string_lossy();
         add(&[
             if is_writable { "--bind" } else { "--ro-bind" },
             &root,
             &root,
         ]);
-        if access == Access::Generated {
-            for path in self.generated()? {
-                let path = path.to_string_lossy();
-                add(&["--bind", &path, &path]);
-            }
-        }
-        for path in self.protected(access) {
+        for path in self.protected() {
             let path = path.to_string_lossy();
             add(&["--ro-bind", &path, &path]);
         }
         add(&["--chdir", &cwd.to_string_lossy(), "--"]);
-        Ok(argv)
-    }
-
-    /// The folders that Git ignores.
-    fn generated(&self) -> Result<Vec<PathBuf>> {
-        let output = git_command()
-            .args(["ls-files", "-z", "--others", "--ignored"])
-            .args(["--exclude-standard", "--directory"])
-            .current_dir(&self.root)
-            .output()
-            .context("Unable to run `git ls-files`")?;
-        let names = String::from_utf8_lossy(&output.stdout);
-        let folders = names.split('\0').filter(|v| v.ends_with('/'));
-        let paths = folders.map(|v| self.root.join(v.trim_end_matches('/')));
-        Ok(paths.filter(|v| v.is_dir() && !v.is_symlink()).collect())
+        argv
     }
 
     /// What is read-only in the project: what this machine runs on its own, and what Git could
     /// not put back.
-    fn protected(&self, access: Access) -> Vec<PathBuf> {
+    fn protected(&self) -> Vec<PathBuf> {
         let mut paths = vec![];
         if self.is_repo {
             paths.push(self.root.join(".git"));
@@ -349,10 +305,7 @@ impl Sandbox {
             ];
             paths.extend(others.iter().filter_map(|v| git_path(&self.root, v)));
         }
-        paths.extend(self.nested.iter().map(|git| match access {
-            Access::Write => git.parent().unwrap_or(git).to_path_buf(),
-            _ => git.clone(),
-        }));
+        paths.extend(self.nested.iter().cloned());
         paths.extend(programs().filter(|v| v.starts_with(&self.root) && *v != self.root));
         for folder in [&self.root, &self.cwd] {
             let entries = fs::read_dir(folder).into_iter().flatten().flatten();
@@ -387,7 +340,7 @@ fn git_path(folder: &Path, args: &[&str]) -> Option<PathBuf> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{Access, Sandbox, is_available};
+    use super::{Sandbox, is_available};
     use crate::utils::git_command;
 
     use std::fs;
@@ -418,12 +371,11 @@ mod tests {
         Some(dir.canonicalize().unwrap())
     }
 
-    fn run(dir: &Path, line: &str, access: Access) -> (String, Vec<String>) {
+    fn run(dir: &Path, line: &str, is_writable: bool) -> (String, Vec<String>) {
         let sandbox = Sandbox::new(dir).unwrap().unwrap();
-        let plan = sandbox.plan(line, access).unwrap();
-        let step = &plan.pipelines[0].commands[0];
-        let mut command = Command::new(&step.wrapper[0]);
-        command.args(&step.wrapper[1..]).args(&step.argv);
+        let wrapper = sandbox.wrapper(&sandbox.cwd, is_writable);
+        let mut command = Command::new(&wrapper[0]);
+        command.args(&wrapper[1..]).args(["sh", "-c", line]);
         let output = command.output().unwrap();
         let output = [output.stdout, output.stderr].concat();
         let output = String::from_utf8_lossy(&output).into_owned();
@@ -431,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn each_access_writes_what_it_should() {
+    fn tests_write_to_the_project_but_for_what_is_protected() {
         let Some(dir) = project("access") else { return };
         fs::create_dir_all(dir.join("module/.git")).unwrap();
         let files = [
@@ -442,18 +394,15 @@ mod tests {
             ".git/b",
             "module/.git/b",
         ];
-        for (access, expected) in [
-            (Access::Read, &[][..]),
-            (Access::Generated, &["target/b"]),
-            (Access::Write, &["b.txt", "target/b"]),
-            (Access::Test, &["b.txt", "target/b", "module/b"]),
-        ] {
+        for (is_writable, expected) in
+            [(false, &[][..]), (true, &["b.txt", "target/b", "module/b"])]
+        {
             let line = format!(
                 "for v in {}; do (echo x >> $v) 2>/dev/null && echo $v; done",
                 files.join(" ")
             );
-            let (output, planted) = run(&dir, &line, access);
-            assert_eq!(output.lines().collect::<Vec<_>>(), expected, "{access:?}");
+            let (output, planted) = run(&dir, &line, is_writable);
+            assert_eq!(output.lines().collect::<Vec<_>>(), expected);
             assert!(planted.is_empty(), "{planted:?}");
         }
         assert_eq!(fs::read_to_string(dir.join(".env")).unwrap(), "KEY=x\n");
@@ -469,7 +418,7 @@ mod tests {
                     touch /usr/x ~/x /tmp/x 2>&1 | grep -c 'usr/x'; \
                     cat /proc/net/dev | grep -c -e eth -e wl -e enp; \
                     git status --short | grep -c a.txt";
-        let (output, _) = run(&dir, line, Access::Write);
+        let (output, _) = run(&dir, line, true);
         // SAFETY: as above.
         unsafe { std::env::remove_var("PENPEN_TEST_API_KEY") };
         let lines: Vec<_> = output.lines().filter(|v| v.len() < 4).collect();
@@ -486,12 +435,12 @@ mod tests {
             return;
         };
         let line = "git init -q sub 2>/dev/null; mkdir -p x/y; echo 'gitdir: /x' > x/y/.git";
-        let (_, planted) = run(&dir, line, Access::Test);
+        let (_, planted) = run(&dir, line, true);
         assert_eq!(planted, ["sub/.git", "x/y/.git"]);
         assert!(!dir.join("sub/.git").exists() && !dir.join("x/y/.git").exists());
         assert!(dir.join(".git").exists());
         fs::remove_dir_all(dir.join(".git")).unwrap();
-        let (_, planted) = run(&dir, "git init -q .", Access::Write);
+        let (_, planted) = run(&dir, "git init -q .", true);
         assert_eq!(planted, [".git"]);
         fs::remove_dir_all(dir).unwrap();
     }

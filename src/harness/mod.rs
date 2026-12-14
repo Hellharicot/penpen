@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod approval;
 pub mod archive;
 pub mod assets;
 pub mod attempts;
@@ -14,6 +15,7 @@ pub mod command_runner;
 pub mod control;
 pub mod delegate;
 pub mod dev_state;
+pub mod edit;
 pub mod integration;
 pub mod lsp;
 pub mod oracle;
@@ -618,7 +620,6 @@ pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut cfg).pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
     dev_state_mut(&mut cfg).pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
     dev_state_mut(&mut cfg).pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
-    dev_state_mut(&mut cfg).is_yes_man = agent_config.is_some_and(|c| c.yes_man);
 }
 
 /// So that agents are shown live, even with `stream: false` in the config.

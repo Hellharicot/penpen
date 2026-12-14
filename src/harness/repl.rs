@@ -3,8 +3,10 @@
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
 use crate::config::WorkingMode;
+use crate::config::settings::Approval;
 use crate::function::truncate_tool_output_with;
 use crate::harness::agents::resolve_harness_agent;
+use crate::harness::approval::{Decision, ask_commit};
 use crate::harness::attempts::{self, Help};
 use crate::harness::backlog::{
     BacklogStatus, BacklogTask, all_tasks_done, build_task_context, change_success_command,
@@ -18,11 +20,12 @@ use crate::harness::close::{
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::oracle::run_success_command;
-use crate::harness::phases::commit_task_if_dirty;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
-use crate::harness::{CommitType, project_harness_dir};
+use crate::harness::{
+    CommitType, angular_commit_message, git_commit_task, project_harness_dir, repo_root,
+};
 use crate::utils::icons::{FAILED, NEXT, OK, PAUSED, WARNING};
 use crate::utils::{AbortSignal, dimmed_text, edit_text, ensure_newline_if_needed, select_menu};
 
@@ -88,7 +91,7 @@ pub async fn route_and_run_free_message(
     let (pilot, message) = route_free_message(config, message)?;
     println!(
         "{}",
-        dimmed_text(&format!(">> [CODE] message routed to {pilot}"))
+        dimmed_text(&format!("{NEXT} message routed to {pilot}"))
     );
     run_pilot_message(config, abort_signal, &pilot, &message, false).await
 }
@@ -130,7 +133,7 @@ async fn run_pilot_turn(
     println!(
         "{}",
         dimmed_text(&format!(
-            ">> pilot {pilot} resolved ({source:?}) — 100% RAM session"
+            "{NEXT} pilot {pilot} resolved ({source:?}) — 100% RAM session"
         ))
     );
     // Even if the cursor is not reported at column 0, the next block must not stick
@@ -336,7 +339,9 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
         let task = read_task(&dir, &task.id)?;
         if task.status == BacklogStatus::Done {
             // What was changed after the report.
-            commit_task(&task, CommitType::Chore)?;
+            if !commit_task(config, &task, CommitType::Chore).await? {
+                return Ok(false);
+            }
             attempts::forget_task(&task.id);
             println!("{OK} task {} done.", task.id);
             continue;
@@ -352,8 +357,11 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
         match find_help(config, &dir, &task, failures, &abort_signal).await? {
             Next::Retry => {}
             Next::Accept => {
+                if !commit_task(config, &task, CommitType::Feat).await? {
+                    attempts::forget_task(&task.id);
+                    return Ok(false);
+                }
                 mark_task_done(&dir, &task.id)?;
-                commit_task(&task, CommitType::Feat)?;
                 attempts::forget_task(&task.id);
                 println!("{OK} task {} accepted.", task.id);
             }
@@ -391,13 +399,25 @@ enum Next {
     Stop,
 }
 
-fn commit_task(task: &BacklogTask, commit_type: CommitType) -> Result<bool> {
-    let plan_task = crate::harness::phases::PlanTask {
-        id: task.id.clone(),
-        title: task.title.clone(),
-        done: true,
-    };
-    commit_task_if_dirty(&plan_task, commit_type, &task.title, "")
+/// Returns whether to go on: the user may want to check first.
+async fn commit_task(
+    config: &AppContext,
+    task: &BacklogTask,
+    commit_type: CommitType,
+) -> Result<bool> {
+    if config.settings.harness.read().approval != Approval::Merge {
+        let message = angular_commit_message(commit_type, &task.id, &task.title);
+        let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
+        if !matches!(decision, Decision::Commit { .. }) {
+            println!(
+                "{PAUSED} {} is not committed — `:phase exec` to go on.",
+                task.id
+            );
+            return Ok(false);
+        }
+    }
+    git_commit_task(&task.id, commit_type, &task.title, "")?;
+    Ok(true)
 }
 
 async fn ask_agent(

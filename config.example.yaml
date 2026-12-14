@@ -71,10 +71,13 @@ files:
 
 # ---- CODE mode ----
 code:
+  # When you check the work: `edit` for each change, `commit` for each task before it is
+  # committed, `merge` for the whole branch at the end. See also `:set approval`.
+  approval: commit
   # The commands also apply to the `read` and `shell` toolkits, outside of CODE mode.
   # Agents can read your project without asking (ls, cat, rg, git log...). Anything else
-  # runs in a sandbox, or needs your approval: see the README. Each entry is the start of a
-  # command: `cargo test` allows `cargo test --lib`, but not `cargo publish`.
+  # needs your approval, unless you list it here. Each entry is the start of a command:
+  # `cargo test` allows `cargo test --lib`, but not `cargo publish`.
   read_commands: []
   # Commands that check the work. They run the code agents wrote, in the sandbox if there is one.
   # All must pass, as listed here, before a review can approve the branch.
