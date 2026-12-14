@@ -102,15 +102,8 @@ impl Session {
         }
     }
 
-    pub fn set_save_session_this_time(&mut self) {
-        self.save_session_this_time = true;
-    }
-
     pub fn exit(&mut self, session_dir: &Path, is_repl: bool) -> Result<()> {
-        let mut save_session = self.save_session();
-        if self.save_session_this_time {
-            save_session = Some(true);
-        }
+        let save_session = self.save_session();
         if self.dirty && !self.is_empty() && save_session != Some(false) {
             let mut session_dir = session_dir.to_path_buf();
             let mut session_name = self.name().to_string();

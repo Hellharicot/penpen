@@ -1,15 +1,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkingMode {
-    Cmd,
     Repl,
     /// DEV harness mode, only reachable from the REPL (never persisted on disk)
     Dev,
 }
 
 impl WorkingMode {
-    pub fn is_cmd(&self) -> bool {
-        *self == WorkingMode::Cmd
-    }
     pub fn is_repl(&self) -> bool {
         *self == WorkingMode::Repl
     }

@@ -1,5 +1,4 @@
 use crate::chat::Conversation;
-use crate::config::WorkingMode;
 
 use anyhow::{Context, Result, bail};
 
@@ -8,10 +7,7 @@ impl Conversation {
         if !self.state().is_empty() {
             return Ok(());
         }
-        let prelude = match self.working_mode {
-            WorkingMode::Repl | WorkingMode::Dev => self.settings.repl.read().repl_prelude.clone(),
-            WorkingMode::Cmd => self.settings.repl.read().cmd_prelude.clone(),
-        };
+        let prelude = self.settings.repl.read().repl_prelude.clone();
         let prelude = match prelude {
             Some(v) => {
                 if v.is_empty() {

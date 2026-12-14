@@ -1,5 +1,5 @@
 use crate::chat::{Conversation, complete_agent_variables, list_agents};
-use crate::client::{ModelType, list_models};
+use crate::client::{ModelType, is_debug, list_models};
 use crate::config::paths;
 use crate::utils::{fuzzy_filter, list_file_names};
 
@@ -77,7 +77,7 @@ impl Conversation {
                         "rag_reranker_model",
                         "rag_top_k",
                         "max_output_tokens",
-                        "dry_run",
+                        "debug",
                         "function_calling",
                         "stream",
                         "save",
@@ -100,7 +100,7 @@ impl Conversation {
                     Some(v) => vec![v.to_string()],
                     None => vec![],
                 },
-                "dry_run" => complete_bool(self.settings.run.read().dry_run),
+                "debug" => complete_bool(is_debug()),
                 "stream" => complete_bool(self.settings.run.read().stream),
                 "save" => complete_bool(self.settings.sessions.read().save),
                 "compress_merge" => complete_bool(self.settings.sessions.read().compress_merge),

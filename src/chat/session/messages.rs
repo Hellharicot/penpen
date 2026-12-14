@@ -128,11 +128,6 @@ impl Session {
         self.update_tokens();
     }
 
-    pub fn echo_messages(&self, input: &Input) -> String {
-        let messages = self.build_messages(input);
-        serde_yaml_ng::to_string(&messages).unwrap_or_else(|_| "Unable to echo message".into())
-    }
-
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {
         let mut messages = self.messages.clone();
         if input.continue_output().is_some() {

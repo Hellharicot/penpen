@@ -3,55 +3,55 @@ use clap::Parser;
 use std::io::IsTerminal;
 use std::io::{Read, stdin};
 
+/// Opens the REPL, set up by the options. Only the options that show or update
+/// something, such as `--info`, print it and exit instead.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
     /// Select a LLM model
     #[clap(short, long)]
     pub model: Option<String>,
-    /// Use the system prompt
-    #[clap(long)]
+    /// Use a system prompt, as a temporary role
+    #[clap(long, conflicts_with = "role")]
     pub prompt: Option<String>,
     /// Select a role
     #[clap(short, long)]
     pub role: Option<String>,
-    /// Start or join a session
+    /// Start or join a session; a temporary one without a name
     #[clap(short = 's', long)]
     pub session: Option<Option<String>>,
-    /// Ensure the session is empty
-    #[clap(long)]
-    pub empty_session: bool,
-    /// Ensure the new conversation is saved to the session
-    #[clap(long)]
-    pub save_session: bool,
-    /// Start a agent
-    #[clap(short = 'a', long)]
+    /// Use an agent
+    #[clap(short = 'a', long, conflicts_with_all = ["prompt", "role", "rag"])]
     pub agent: Option<String>,
-    /// Set agent variables
-    #[clap(long, value_names = ["NAME", "VALUE"], num_args = 2)]
+    /// Set a variable of the agent
+    #[clap(long, value_names = ["NAME", "VALUE"], num_args = 2, requires = "agent")]
     pub agent_variable: Vec<String>,
-    /// Start a RAG
+    /// Use a RAG
     #[clap(long)]
     pub rag: Option<String>,
-    /// Rebuild the RAG to sync document changes
+    /// Update the RAG with the changes of its documents
     #[clap(long)]
     pub rebuild_rag: bool,
-    /// Start the REPL in CODE mode (harness); not available in one-shot mode
-    #[clap(short = 'c', long)]
+    /// Start in CODE mode
+    #[clap(
+        short = 'c',
+        long,
+        conflicts_with_all = ["prompt", "role", "session", "agent", "rag", "rebuild_rag", "file"]
+    )]
     pub code: bool,
-    /// Include files, directories, or URLs
+    /// Attach files, directories, URLs or `commands` to the first message
     #[clap(short = 'f', long, value_name = "FILE")]
     pub file: Vec<String>,
     /// Turn off stream mode
     #[clap(short = 'S', long)]
     pub no_stream: bool,
-    /// Display the message without sending it
+    /// Show each request as it is sent to the provider
     #[clap(long)]
-    pub dry_run: bool,
+    pub debug: bool,
     /// Display information
     #[clap(long)]
     pub info: bool,
-    /// Sync models updates
+    /// Update the list of models from the APIs of your providers
     #[clap(long)]
     pub sync_models: bool,
     /// List all available chat models
@@ -69,35 +69,72 @@ pub struct Cli {
     /// List all RAGs
     #[clap(long)]
     pub list_rags: bool,
-    /// Input text
+    /// First message to send, with what is piped to PenPen
     #[clap(trailing_var_arg = true)]
     text: Vec<String>,
 }
 
 impl Cli {
-    pub fn text(&self) -> Result<Option<String>> {
-        let mut stdin_text = String::new();
+    /// Whether to print something and exit, without opening the REPL.
+    pub fn is_query(&self) -> bool {
+        self.info
+            || self.sync_models
+            || self.list_models
+            || self.list_roles
+            || self.list_sessions
+            || self.list_agents
+            || self.list_rags
+    }
+
+    /// The first message: the text, then what is piped.
+    pub fn first_message(&self) -> Result<Option<String>> {
+        let mut piped = String::new();
         if !stdin().is_terminal() {
-            let _ = stdin()
-                .read_to_string(&mut stdin_text)
+            stdin()
+                .read_to_string(&mut piped)
                 .context("Invalid stdin pipe")?;
+        }
+        let parts = [self.text.join(" "), piped];
+        let parts: Vec<_> = parts.into_iter().filter(|v| !v.trim().is_empty()).collect();
+        Ok((!parts.is_empty()).then(|| parts.join("\n")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+
+    use clap::{CommandFactory, Parser};
+
+    #[test]
+    fn options_that_cannot_work_together_are_refused() {
+        Cli::command().debug_assert();
+        let is_valid = |args: &str| {
+            let args = args.split_whitespace();
+            Cli::try_parse_from(std::iter::once("penpen").chain(args)).is_ok()
         };
-        match self.text.is_empty() {
-            true => {
-                if stdin_text.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(stdin_text))
-                }
-            }
-            false => {
-                let text = self.text.join(" ");
-                if stdin_text.is_empty() {
-                    Ok(Some(text))
-                } else {
-                    Ok(Some(format!("{text}\n{stdin_text}")))
-                }
-            }
+        for args in [
+            "",
+            "-r short hello there",
+            "-s -f src explain",
+            "-a dev -s work --agent-variable lang rust",
+            "-c build a parser",
+            "--rag docs --rebuild-rag",
+        ] {
+            assert!(is_valid(args), "{args}");
+        }
+        for args in [
+            "-a dev -r short",
+            "-a dev --rag docs",
+            "--prompt hi -r short",
+            "--agent-variable lang rust",
+            "-c -a dev",
+            "-c -f src",
+            "--dry-run hello",
+            "--empty-session",
+            "--save-session",
+        ] {
+            assert!(!is_valid(args), "{args}");
         }
     }
 }

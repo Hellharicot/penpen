@@ -1,7 +1,7 @@
 //! Asking the model, and what to do with its last reply.
 use super::{Flow, Invocation};
 use crate::chat::{
-    AppContext, Conversation, Input, LastMessage, call_chat_completions,
+    AppContext, Attachments, Conversation, Input, LastMessage, call_chat_completions,
     call_chat_completions_streaming,
 };
 use crate::repl::parse::split_args_text;
@@ -72,8 +72,8 @@ pub fn file(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         };
         let (files, text) = split_args_text(args, cfg!(windows));
         let abort_signal = call.abort_signal.clone();
-        let input =
-            Input::from_files_with_spinner(config, text, files, None, abort_signal.clone()).await?;
+        let attachments = Attachments::load_with_spinner(config, files, abort_signal.clone());
+        let input = Input::with_attachments(config, text, attachments.await?);
         ask(config, abort_signal, input, true).await?;
         Ok(Flow::Continue)
     })

@@ -1,4 +1,5 @@
 mod agent;
+mod attachments;
 mod context;
 mod conversation;
 mod dev_mode;
@@ -18,6 +19,7 @@ pub use self::agent::{
     Agent, AgentConfig, AgentVariables, complete_agent_variables, internal_agent_role,
     is_internal_agent_name, list_agents,
 };
+pub use self::attachments::Attachments;
 pub use self::context::AppContext;
 pub use self::conversation::{Conversation, LastMessage, TEMP_SESSION_NAME, TokenUsage};
 pub use self::dev_mode::DevMode;

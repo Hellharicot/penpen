@@ -43,7 +43,6 @@ chat_model: openai:chat
 code_model: openai:dev
 temperature: 0.5
 top_p: 0.25
-dry_run: true
 stream: false
 save: true
 keybindings: vi
@@ -53,7 +52,6 @@ wrap_code: true
 function_calling: false
 use_tools: fs
 repl_prelude: role:repl
-cmd_prelude: role:cmd
 agent_prelude: agent
 save_session: true
 compress_threshold: 123
@@ -106,7 +104,6 @@ clients:
 
     {
         let run = settings.run.read();
-        assert!(run.dry_run);
         assert!(!run.stream);
         assert!(!run.system_prompt_date);
     }
@@ -115,7 +112,6 @@ clients:
         assert_eq!(repl.keybindings, "vi");
         assert_eq!(repl.editor.as_deref(), Some("vim"));
         assert_eq!(repl.repl_prelude.as_deref(), Some("role:repl"));
-        assert_eq!(repl.cmd_prelude.as_deref(), Some("role:cmd"));
         assert_eq!(repl.agent_prelude.as_deref(), Some("agent"));
         assert_eq!(repl.left_prompt.as_deref(), Some("left"));
         assert_eq!(repl.right_prompt.as_deref(), Some("right"));

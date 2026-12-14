@@ -74,8 +74,6 @@ pub struct Session {
     #[serde(skip)]
     dirty: bool,
     #[serde(skip)]
-    save_session_this_time: bool,
-    #[serde(skip)]
     compressing: bool,
     #[serde(skip)]
     tokens: usize,

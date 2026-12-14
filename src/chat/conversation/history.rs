@@ -55,10 +55,7 @@ impl Conversation {
             return Ok(());
         }
         self.last_message = Some(LastMessage::new(input.clone(), output.to_string()));
-        if !self.settings.run.read().dry_run {
-            self.save_message(input, output)?;
-        }
-        Ok(())
+        self.save_message(input, output)
     }
 
     pub(in crate::chat) fn discontinuous_last_message(&mut self) {

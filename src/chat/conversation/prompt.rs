@@ -101,9 +101,6 @@ impl Conversation {
         {
             output.insert("top_p", top_p.to_string());
         }
-        if self.settings.run.read().dry_run {
-            output.insert("dry_run", "true".to_string());
-        }
         if self.settings.run.read().stream {
             output.insert("stream", "true".to_string());
         }

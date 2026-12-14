@@ -205,13 +205,12 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 /// A message that is no command, in CODE mode, goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
-pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) -> Flow {
+pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) {
     if line.trim().is_empty() {
-        return Flow::Continue;
+        return;
     }
     let routed = harness::repl::route_and_run_free_message(config, abort_signal, line);
     if let Err(err) = routed.await {
         render_error(err);
     }
-    Flow::Continue
 }

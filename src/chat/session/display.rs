@@ -1,6 +1,6 @@
 //! Showing a session's history in the terminal, and how full its context is.
 use super::Session;
-use crate::chat::input::resolve_data_url;
+use crate::chat::attachments::resolve_data_url;
 use crate::chat::message_display::render_input;
 use crate::chat::role::RoleLike;
 use crate::client::{MessageContent, MessageRole};
