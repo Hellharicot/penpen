@@ -123,13 +123,9 @@ $ penpen --serve
 Chat Completions API: http://127.0.0.1:8000/v1/chat/completions
 Embeddings API:       http://127.0.0.1:8000/v1/embeddings
 Rerank API:           http://127.0.0.1:8000/v1/rerank
-LLM Playground:       http://127.0.0.1:8000/playground
-LLM Arena:            http://127.0.0.1:8000/arena?num=2
 ```
 
 #### Proxy LLM APIs
-
-The LLM Arena is a web-based platform where you can compare different LLMs side-by-side. 
 
 Test with curl:
 
@@ -140,18 +136,6 @@ curl -X POST -H "Content-Type: application/json" -d '{
   "stream":true
 }' http://127.0.0.1:8000/v1/chat/completions
 ```
-
-#### LLM Playground
-
-A web application to interact with supported LLMs directly from your browser.
-
-![penpen-llm-playground](https://github.com/user-attachments/assets/aab1e124-1274-4452-b703-ef15cda55439)
-
-#### LLM Arena
-
-A web platform to compare different LLMs side-by-side.
-
-![penpen-llm-arena](https://github.com/user-attachments/assets/edabba53-a1ef-4817-9153-38542ffbfec6)
 
 ## Custom Themes
 
