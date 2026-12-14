@@ -18,8 +18,6 @@ pub(crate) const MESSAGES_FILE_NAME: &str = "messages.md";
 
 pub(crate) const SESSIONS_DIR_NAME: &str = "sessions";
 
-pub(crate) const RAGS_DIR_NAME: &str = "rags";
-
 pub(crate) const TOOLS_DIR_NAME: &str = "tools";
 
 pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
@@ -106,13 +104,6 @@ pub fn env_file() -> PathBuf {
     }
 }
 
-pub fn rags_dir() -> PathBuf {
-    match env::var(get_env_name("rags_dir")) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => local_path(RAGS_DIR_NAME),
-    }
-}
-
 pub fn tools_dir() -> PathBuf {
     match env::var(get_env_name("tools_dir")) {
         Ok(value) => PathBuf::from(value),
@@ -165,10 +156,6 @@ pub fn agent_config_file(name: &str) -> PathBuf {
 
 pub fn agent_tools_dir(name: &str) -> PathBuf {
     agent_dir(name).join(TOOLS_DIR_NAME)
-}
-
-pub fn agent_rag_file(agent_name: &str, rag_name: &str) -> PathBuf {
-    agent_dir(agent_name).join(format!("{rag_name}.yaml"))
 }
 
 /// The models that can be used, as the APIs last listed them. Can be deleted.

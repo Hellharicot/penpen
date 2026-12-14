@@ -3,7 +3,7 @@
 mod gemini;
 mod models;
 
-pub use self::gemini::{GeminiEmbeddings, GeminiFormat};
+pub use self::gemini::GeminiFormat;
 
 use crate::client::providers::provider::{ApiKeyProvider, Auth};
 
@@ -13,6 +13,5 @@ pub const GEMINI: ApiKeyProvider = ApiKeyProvider {
     chat_path: "/models/{model}:generateContent",
     stream_path: Some("/models/{model}:streamGenerateContent"),
     models: Some(&models::MODELS),
-    embeddings: Some((&GeminiEmbeddings, "/models/{model}:batchEmbedContents")),
     ..ApiKeyProvider::new("gemini", &GeminiFormat)
 };

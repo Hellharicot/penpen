@@ -24,8 +24,6 @@ pub struct AgentDefinition {
     pub dynamic_instructions: bool,
     #[serde(default)]
     pub variables: Vec<AgentVariable>,
-    #[serde(default)]
-    pub documents: Vec<String>,
 }
 
 impl AgentDefinition {

@@ -18,7 +18,6 @@ pub mod helpers;
 pub mod models_api;
 pub mod openai_dialect;
 pub mod provider;
-pub mod rerank;
 pub mod stream_writer;
 pub mod wire_format;
 
@@ -26,7 +25,7 @@ use self::provider::Provider;
 use crate::config::providers::ProviderEntry;
 
 pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE, known_host as compatible_api_base};
-pub use self::openai_dialect::guess_model;
+pub use self::openai_dialect::{can_chat, guess_model};
 pub use self::provider::{API_KEY, SetupPrompt};
 
 /// Every provider, in the order the first-run setup offers them.

@@ -1,7 +1,7 @@
 //! An agent's `config.yaml`, with environment overrides, and the model it runs.
 use super::{AgentVariables, internal_agent_role};
 use crate::chat::Conversation;
-use crate::client::{Model, ModelType};
+use crate::client::Model;
 use crate::config::env::{read_env_bool, read_env_value};
 use crate::utils::normalize_env_name;
 
@@ -101,11 +101,7 @@ pub(super) fn apply_agent_reasoning(model: &mut Model, agent_config: &AgentConfi
 pub(super) fn resolve_default_agent_model(config: &Conversation, name: &str) -> Result<Model> {
     if internal_agent_role(name).is_some() {
         let code_model_id = config.code_model_id().to_string();
-        Model::retrieve_model(
-            &config.settings.providers.read(),
-            &code_model_id,
-            ModelType::Chat,
-        )
+        Model::retrieve_model(&config.settings.providers.read(), &code_model_id)
     } else {
         Ok(config.current_model().clone())
     }

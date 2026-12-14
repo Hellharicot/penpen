@@ -67,21 +67,9 @@ pub fn complete_path(typed: &str) -> Vec<PathCompletion> {
     found.collect()
 }
 
-/// What all of them start with.
-pub fn common_start(texts: &[String]) -> Option<String> {
-    let (first, others) = texts.split_first()?;
-    let mut common = first.as_str();
-    for text in others {
-        let same = common.char_indices().zip(text.chars());
-        let end = same.take_while(|((_, a), b)| a == b).last();
-        common = &common[..end.map_or(0, |((i, c), _)| i + c.len_utf8())];
-    }
-    Some(common.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{common_start, complete_path};
+    use super::complete_path;
 
     use std::fs;
 
@@ -116,17 +104,5 @@ mod tests {
         assert!(complete_path("https://exa").is_empty());
         assert!(complete_path("`git").is_empty());
         fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn what_is_common_is_found() {
-        let common = |texts: &[&str]| {
-            let texts: Vec<_> = texts.iter().map(|v| v.to_string()).collect();
-            common_start(&texts)
-        };
-        assert_eq!(common(&["main.rs", "mainly"]).as_deref(), Some("main"));
-        assert_eq!(common(&["été", "étai"]).as_deref(), Some("ét"));
-        assert_eq!(common(&["a", "b"]).as_deref(), Some(""));
-        assert_eq!(common(&[]), None);
     }
 }

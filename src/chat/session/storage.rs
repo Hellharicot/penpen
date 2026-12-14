@@ -2,7 +2,7 @@
 use super::Session;
 use crate::chat::role::RoleLike;
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
-use crate::client::{Model, ModelType};
+use crate::client::Model;
 use crate::config::ensure_parent_exists;
 use crate::utils::icons::OK;
 
@@ -21,11 +21,8 @@ impl Session {
         let mut session: Self =
             serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
-        session.model = Model::retrieve_model(
-            &config.settings.providers.read(),
-            &session.model_id,
-            ModelType::Chat,
-        )?;
+        session.model =
+            Model::retrieve_model(&config.settings.providers.read(), &session.model_id)?;
 
         // Temporary sessions are saved in `_/`, named by date.
         if name.starts_with("_/") {

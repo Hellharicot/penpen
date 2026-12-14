@@ -297,7 +297,7 @@ llm:
 
       large:
       # About the next one
-      'embed': { type: embedding }
+      'large:x': { no_stream: true }
 
   # Only for tests
   gemini:
@@ -339,7 +339,7 @@ llm:
 
       large:
       # About the next one
-      'embed': { type: embedding }
+      'large:x': { no_stream: true }
       new:
       '@odd/name:free':
 
@@ -384,8 +384,8 @@ llm:
         let small = "small:\n  price: { input: 0.1 } # checked\n  reasoning: none";
         assert_eq!(options("small").as_deref(), Some(small));
         assert_eq!(
-            options("embed").as_deref(),
-            Some("'embed': { type: embedding }")
+            options("large:x").as_deref(),
+            Some("'large:x': { no_stream: true }")
         );
         assert_eq!(options("large"), None);
         assert_eq!(options("unknown"), None);

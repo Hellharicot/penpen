@@ -6,8 +6,6 @@ use crate::utils::{estimate_token_length, strip_think_tag};
 
 use anyhow::{Result, bail};
 
-use std::fmt::Display;
-
 const PER_MESSAGES_TOKENS: usize = 5;
 const BASIS_TOKENS: usize = 2;
 
@@ -73,16 +71,6 @@ impl Model {
         self.data.real_name.as_deref().unwrap_or(&self.data.name)
     }
 
-    pub fn model_type(&self) -> ModelType {
-        if self.data.model_type.starts_with("embed") {
-            ModelType::Embedding
-        } else if self.data.model_type.starts_with("rerank") {
-            ModelType::Reranker
-        } else {
-            ModelType::Chat
-        }
-    }
-
     pub fn data(&self) -> &ModelData {
         &self.data
     }
@@ -97,58 +85,41 @@ impl Model {
     }
 
     pub fn description(&self) -> String {
-        match self.model_type() {
-            ModelType::Chat => {
-                let ModelData {
-                    max_input_tokens,
-                    max_output_tokens,
-                    input_price,
-                    output_price,
-                    supports_vision,
-                    supports_function_calling,
-                    ..
-                } = &self.data;
-                let max_input_tokens = stringify_option_value(max_input_tokens);
-                let max_output_tokens = match max_output_tokens {
-                    None if self.data.shares_context => "shared".to_string(),
-                    value => stringify_option_value(value),
-                };
-                let input_price = stringify_option_value(input_price);
-                let output_price = stringify_option_value(output_price);
-                let mut capabilities = vec![];
-                if *supports_vision {
-                    capabilities.push(IMAGES);
-                };
-                if *supports_function_calling {
-                    capabilities.push(TOOLS);
-                };
-                let capabilities: String = capabilities
-                    .into_iter()
-                    .map(|v| format!("{v} "))
-                    .collect::<Vec<String>>()
-                    .join("");
-                chat_columns(
-                    &max_input_tokens,
-                    &max_output_tokens,
-                    &input_price,
-                    &output_price,
-                    &capabilities,
-                )
-            }
-            ModelType::Embedding => {
-                let ModelData {
-                    input_price,
-                    max_tokens_per_chunk,
-                    max_batch_size,
-                    ..
-                } = &self.data;
-                let max_tokens = stringify_option_value(max_tokens_per_chunk);
-                let max_batch = stringify_option_value(max_batch_size);
-                let price = stringify_option_value(input_price);
-                format!("max-tokens:{max_tokens};max-batch:{max_batch};price:{price}")
-            }
-            ModelType::Reranker => String::new(),
-        }
+        let ModelData {
+            max_input_tokens,
+            max_output_tokens,
+            input_price,
+            output_price,
+            supports_vision,
+            supports_function_calling,
+            ..
+        } = &self.data;
+        let max_input_tokens = stringify_option_value(max_input_tokens);
+        let max_output_tokens = match max_output_tokens {
+            None if self.data.shares_context => "shared".to_string(),
+            value => stringify_option_value(value),
+        };
+        let input_price = stringify_option_value(input_price);
+        let output_price = stringify_option_value(output_price);
+        let mut capabilities = vec![];
+        if *supports_vision {
+            capabilities.push(IMAGES);
+        };
+        if *supports_function_calling {
+            capabilities.push(TOOLS);
+        };
+        let capabilities: String = capabilities
+            .into_iter()
+            .map(|v| format!("{v} "))
+            .collect::<Vec<String>>()
+            .join("");
+        chat_columns(
+            &max_input_tokens,
+            &max_output_tokens,
+            &input_price,
+            &output_price,
+            &capabilities,
+        )
     }
 
     pub fn cache_read_price(&self) -> Option<f64> {
@@ -197,18 +168,6 @@ impl Model {
 
     pub fn system_prompt_prefix(&self) -> Option<&str> {
         self.data.system_prompt_prefix.as_deref()
-    }
-
-    pub fn max_tokens_per_chunk(&self) -> Option<usize> {
-        self.data.max_tokens_per_chunk
-    }
-
-    pub fn default_chunk_size(&self) -> usize {
-        self.data.default_chunk_size.unwrap_or(1000)
-    }
-
-    pub fn max_batch_size(&self) -> Option<usize> {
-        self.data.max_batch_size
     }
 
     pub fn max_tokens_param(&self) -> Option<isize> {
@@ -300,33 +259,6 @@ fn message_tokens(message: &Message, is_last: bool) -> usize {
 
 fn tool_result_tokens(result: &ToolResult) -> usize {
     serde_json::to_string(result).map_or(0, |v| estimate_token_length(&v))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ModelType {
-    Chat,
-    Embedding,
-    Reranker,
-}
-
-impl Display for ModelType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ModelType::Chat => write!(f, "chat"),
-            ModelType::Embedding => write!(f, "embedding"),
-            ModelType::Reranker => write!(f, "reranker"),
-        }
-    }
-}
-
-impl ModelType {
-    pub fn can_create_from_name(self) -> bool {
-        match self {
-            ModelType::Chat => true,
-            ModelType::Embedding => false,
-            ModelType::Reranker => true,
-        }
-    }
 }
 
 fn chat_columns(context: &str, output: &str, price_in: &str, price_out: &str, can: &str) -> String {

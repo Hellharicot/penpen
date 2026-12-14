@@ -76,8 +76,6 @@ pub struct NetworkOptions {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ModelData {
     pub name: String,
-    #[serde(default = "default_model_type", rename = "type")]
-    pub model_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub real_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,8 +105,6 @@ pub struct ModelData {
     pub temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
-
-    // chat-only properties
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<isize>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -126,21 +122,12 @@ pub struct ModelData {
     pub no_system_message: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub system_prompt_prefix: Option<String>,
-
-    // embedding-only properties
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_tokens_per_chunk: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_chunk_size: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_batch_size: Option<usize>,
 }
 
 impl ModelData {
     pub fn new(name: &str) -> Self {
         Self {
             name: name.to_string(),
-            model_type: default_model_type(),
             ..Default::default()
         }
     }
@@ -148,9 +135,6 @@ impl ModelData {
     /// Takes from `other` what is not set here about the model itself: its limits, prices
     /// and abilities. Not how to talk to it.
     pub fn fill_facts(&mut self, other: &Self) {
-        if self.model_type.is_empty() {
-            self.model_type = other.model_type.clone();
-        }
         // Both limits from the same place: an output limit found elsewhere would be wrong
         // for a context that is shared.
         if self.max_input_tokens.is_none() {
@@ -166,9 +150,6 @@ impl ModelData {
         self.cache_read_price = self.cache_read_price.or(other.cache_read_price);
         self.supports_vision |= other.supports_vision;
         self.supports_function_calling |= other.supports_function_calling;
-        self.max_tokens_per_chunk = self.max_tokens_per_chunk.or(other.max_tokens_per_chunk);
-        self.default_chunk_size = self.default_chunk_size.or(other.default_chunk_size);
-        self.max_batch_size = self.max_batch_size.or(other.max_batch_size);
     }
 
     /// The same, over what is set here.
@@ -190,8 +171,4 @@ impl ModelData {
             ..facts
         };
     }
-}
-
-fn default_model_type() -> String {
-    "chat".into()
 }

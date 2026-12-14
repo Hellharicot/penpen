@@ -9,7 +9,6 @@ mod first_run;
 mod function;
 mod harness;
 mod model_picker;
-mod rag;
 mod render;
 mod repl;
 mod utils;
@@ -20,7 +19,6 @@ use crate::chat::Conversation;
 use crate::chat::TEMP_SESSION_NAME;
 use crate::chat::list_agents;
 use crate::cli::Cli;
-use crate::client::ModelType;
 use crate::client::list_models;
 use crate::client::set_debug;
 use crate::config::WorkingMode;
@@ -75,7 +73,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     let abort_signal = create_abort_signal();
 
     if cli.list_models {
-        let models = list_models(&config.settings.providers.read(), ModelType::Chat);
+        let models = list_models(&config.settings.providers.read());
         for model in models.iter().filter(|v| v.is_active()) {
             println!("{}", model.id());
         }
@@ -91,11 +89,6 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         println!("{agents}");
         return Ok(());
     }
-    if cli.list_rags {
-        let rags = Conversation::list_rags().join("\n");
-        println!("{rags}");
-        return Ok(());
-    }
 
     set_debug(cli.debug);
 
@@ -104,7 +97,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
             Some(v) => v.as_str(),
             None => TEMP_SESSION_NAME,
         });
-        Conversation::use_agent(&config, agent, session, abort_signal.clone()).await?;
+        Conversation::use_agent(&config, agent, session)?;
     } else {
         if let Some(prompt) = &cli.prompt {
             config.conversation.write().use_prompt(prompt)?;
@@ -116,9 +109,6 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
                 .conversation
                 .write()
                 .use_session(session.as_ref().map(|v| v.as_str()))?;
-        }
-        if let Some(rag) = &cli.rag {
-            Conversation::use_rag(&config, Some(rag), abort_signal.clone()).await?;
         }
     }
     if cli.list_sessions {
@@ -136,9 +126,6 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         let info = config.conversation.read().info()?;
         println!("{info}");
         return Ok(());
-    }
-    if cli.rebuild_rag {
-        Conversation::rebuild_rag(&config, abort_signal.clone()).await?;
     }
     if !cli.file.is_empty() {
         Attachments::attach(&config, cli.file, abort_signal).await?;

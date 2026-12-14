@@ -12,17 +12,9 @@ use futures_util::future::LocalBoxFuture;
 
 /// Sends the input, then the results of the tools it called until there are none.
 #[async_recursion::async_recursion]
-pub async fn ask(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    mut input: Input,
-    with_embeddings: bool,
-) -> Result<()> {
+pub async fn ask(config: &AppContext, abort_signal: AbortSignal, input: Input) -> Result<()> {
     if input.is_empty() {
         return Ok(());
-    }
-    if with_embeddings {
-        input.use_embeddings(abort_signal.clone()).await?;
     }
     while config.conversation.read().is_compressing_session() {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -44,7 +36,6 @@ pub async fn ask(
             config,
             abort_signal,
             input.merge_tool_results(output, tool_results),
-            false,
         )
         .await
     } else {
@@ -101,7 +92,7 @@ pub fn retry(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             bail!("No reply to try again");
         };
         input.set_regenerate();
-        ask(&call.config, call.abort_signal.clone(), input, true).await?;
+        ask(&call.config, call.abort_signal.clone(), input).await?;
         Ok(Flow::Continue)
     })
 }

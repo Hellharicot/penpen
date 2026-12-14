@@ -1,4 +1,4 @@
-//! Agents: a role with its own tools and documents.
+//! Agents: a role with its own tools.
 use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
 use crate::chat::{
@@ -7,24 +7,20 @@ use crate::chat::{
 };
 use crate::config::paths;
 use crate::repl::parse::{split_args_text, split_first_arg};
-use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
-use futures_util::future::LocalBoxFuture;
 
 /// `:agent <name>` uses it. `:agent` alone shows them.
-pub fn agent(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
-    Box::pin(async move {
-        let chosen = match call.args() {
-            Some(_) => None,
-            None => choose_agent(&call)?,
-        };
-        let args = call.args().or(chosen.as_deref());
-        if let Some((name, args)) = split_first_arg(args) {
-            use_agent(&call.config, call.abort_signal.clone(), name, args).await?;
-        }
-        Ok(Flow::Continue)
-    })
+pub fn agent(call: &Invocation) -> Result<Flow> {
+    let chosen = match call.args() {
+        Some(_) => None,
+        None => choose_agent(call)?,
+    };
+    let args = call.args().or(chosen.as_deref());
+    if let Some((name, args)) = split_first_arg(args) {
+        use_agent(&call.config, name, args)?;
+    }
+    Ok(Flow::Continue)
 }
 
 fn choose_agent(call: &Invocation) -> Result<Option<String>> {
@@ -63,12 +59,7 @@ pub fn delete(call: &Invocation) -> Result<Flow> {
 
 /// For `:agent <name> ...` and `:@<name> ...`: an optional session name, then
 /// `key=value` variables.
-pub async fn use_agent(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    agent_name: &str,
-    args: Option<&str>,
-) -> Result<()> {
+pub fn use_agent(config: &AppContext, agent_name: &str, args: Option<&str>) -> Result<()> {
     if is_internal_agent_name(agent_name) {
         bail!(
             "`{agent_name}` is a name reserved for the harness (`%...%` namespace): only internal routing is allowed."
@@ -91,7 +82,7 @@ pub async fn use_agent(
     if !variables.is_empty() {
         config.conversation.write().agent_variables = Some(variables);
     }
-    let ret = Conversation::use_agent(config, agent_name, session_name, abort_signal).await;
+    let ret = Conversation::use_agent(config, agent_name, session_name);
     config.conversation.write().agent_variables = None;
     ret
 }

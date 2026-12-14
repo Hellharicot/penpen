@@ -37,8 +37,6 @@ impl Conversation {
             session.export()
         } else if let Some(role) = &self.role {
             Ok(role.export())
-        } else if let Some(rag) = &self.rag {
-            rag.export()
         } else {
             self.sysinfo()
         }
@@ -67,13 +65,6 @@ impl Conversation {
             .wrap
             .clone()
             .map_or_else(|| String::from("no"), |v| v.to_string());
-        let (rag_reranker_model, rag_top_k) = match &self.rag {
-            Some(rag) => rag.get_config(),
-            None => (
-                self.settings.rag.read().reranker_model.clone(),
-                self.settings.rag.read().top_k,
-            ),
-        };
         let role = self.extract_role();
         let mut items = vec![
             ("model", role.model().id()),
@@ -122,11 +113,6 @@ impl Conversation {
                 "compress_merge",
                 self.settings.sessions.read().compress_merge.to_string(),
             ),
-            (
-                "rag_reranker_model",
-                format_option_value(&rag_reranker_model),
-            ),
-            ("rag_top_k", rag_top_k.to_string()),
             ("debug", is_debug().to_string()),
             (
                 "function_calling",
@@ -162,7 +148,6 @@ impl Conversation {
             ("env_file", display_path(&paths::env_file())),
             ("roles_dir", display_path(&paths::roles_dir())),
             ("sessions_dir", display_path(&self.sessions_dir())),
-            ("rags_dir", display_path(&paths::rags_dir())),
             ("tools_dir", display_path(&paths::tools_dir())),
             ("agents_dir", display_path(&paths::agents_dir())),
             ("messages_file", display_path(&self.messages_file())),

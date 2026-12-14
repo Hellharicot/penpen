@@ -1,15 +1,14 @@
 use crate::chat::{Agent, AppContext, Conversation};
 use crate::config::{ensure_parent_exists, paths};
-use crate::utils::{AbortSignal, edit_file};
+use crate::utils::edit_file;
 
 use anyhow::{Context, Result, bail};
 
 impl Conversation {
-    pub async fn use_agent(
+    pub fn use_agent(
         config: &AppContext,
         agent_name: &str,
         session_name: Option<&str>,
-        abort_signal: AbortSignal,
     ) -> Result<()> {
         if !config.settings.tools.read().function_calling {
             bail!("Please enable function calling before using the agent.");
@@ -23,11 +22,10 @@ impl Conversation {
         if config.conversation.read().role.is_some() {
             config.conversation.write().exit_role()?;
         }
-        let agent = Agent::init(config, agent_name, abort_signal).await?;
+        let agent = Agent::init(config, agent_name)?;
         let session = session_name
             .map(|v| v.to_string())
             .or_else(|| agent.agent_prelude().map(|v| v.to_string()));
-        config.conversation.write().rag = agent.rag();
         config.conversation.write().agent = Some(agent);
         if let Some(session) = session {
             config.conversation.write().use_session(Some(&session))?;
@@ -72,7 +70,6 @@ impl Conversation {
     pub fn exit_agent(&mut self) -> Result<()> {
         self.exit_session()?;
         if self.agent.take().is_some() {
-            self.rag.take();
             self.discontinuous_last_message();
             self.tool_registry.write().active_toolkits.clear();
         }

@@ -1,49 +1,7 @@
-use std::path::{Component, Path, PathBuf};
-
 use anyhow::{Result, bail};
 use ignore::WalkBuilder;
-use indexmap::IndexSet;
 
-pub fn safe_join_path<T1: AsRef<Path>, T2: AsRef<Path>>(
-    base_path: T1,
-    sub_path: T2,
-) -> Option<PathBuf> {
-    let base_path = base_path.as_ref();
-    let sub_path = sub_path.as_ref();
-    if sub_path.is_absolute() {
-        return None;
-    }
-
-    let mut joined_path = PathBuf::from(base_path);
-
-    for component in sub_path.components() {
-        if Component::ParentDir == component {
-            return None;
-        }
-        joined_path.push(component);
-    }
-
-    if joined_path.starts_with(base_path) {
-        Some(joined_path)
-    } else {
-        None
-    }
-}
-
-pub async fn expand_glob_paths<T: AsRef<str>>(paths: &[T]) -> Result<IndexSet<String>> {
-    let mut new_paths = IndexSet::new();
-    for path in paths {
-        let (path_str, suffixes, current_only) = parse_glob(path.as_ref())?;
-        list_files(
-            &mut new_paths,
-            Path::new(&path_str),
-            suffixes.as_ref(),
-            current_only,
-        )
-        .await?;
-    }
-    Ok(new_paths)
-}
+use std::path::Path;
 
 /// A file to send to the model.
 pub struct InputFile {
@@ -106,16 +64,6 @@ pub fn get_patch_extension(path: &str) -> Option<String> {
     Path::new(&path)
         .extension()
         .map(|v| v.to_string_lossy().to_lowercase())
-}
-
-pub fn to_absolute_path(path: &str) -> Result<String> {
-    let p = Path::new(&path);
-    let abs = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(p)
-    };
-    Ok(abs.display().to_string())
 }
 
 pub fn resolve_home_dir(path: &str) -> String {
@@ -190,43 +138,6 @@ fn parse_glob(path_str: &str) -> Result<(String, Option<Vec<String>>, bool)> {
         Ok((path_str[0..path_str.len() - 3].to_string(), None, false))
     } else {
         Ok((path_str.to_string(), None, false))
-    }
-}
-
-#[async_recursion::async_recursion]
-async fn list_files(
-    files: &mut IndexSet<String>,
-    entry_path: &Path,
-    suffixes: Option<&Vec<String>>,
-    current_only: bool,
-) -> Result<()> {
-    if !entry_path.exists() {
-        return Ok(());
-    }
-    if entry_path.is_dir() {
-        let mut reader = tokio::fs::read_dir(entry_path).await?;
-        while let Some(entry) = reader.next_entry().await? {
-            let path = entry.path();
-            if path.is_dir() {
-                if !current_only {
-                    list_files(files, &path, suffixes, current_only).await?;
-                }
-            } else {
-                add_file(files, suffixes, &path);
-            }
-        }
-    } else {
-        add_file(files, suffixes, entry_path);
-    }
-    Ok(())
-}
-
-fn add_file(files: &mut IndexSet<String>, suffixes: Option<&Vec<String>>, path: &Path) {
-    if is_valid_extension(suffixes, path) {
-        let path = path.display().to_string();
-        if !files.contains(&path) {
-            files.insert(path);
-        }
     }
 }
 

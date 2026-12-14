@@ -7,7 +7,7 @@ use crate::client::{
     ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
     MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
 };
-use crate::utils::{AbortSignal, strip_think_tag};
+use crate::utils::strip_think_tag;
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -21,14 +21,12 @@ pub struct Input {
     config: AppContext,
     text: String,
     raw: (String, Vec<String>),
-    patched_text: Option<String>,
     last_reply: Option<String>,
     regenerate: bool,
     medias: Vec<String>,
     data_urls: HashMap<String, String>,
     tool_calls: Option<MessageContentToolCalls>,
     role: Role,
-    rag_name: Option<String>,
     with_session: bool,
     with_agent: bool,
 }
@@ -40,14 +38,12 @@ impl Input {
             config: config.clone(),
             text: text.to_string(),
             raw: (text.to_string(), vec![]),
-            patched_text: None,
             last_reply: None,
             regenerate: false,
             medias: Default::default(),
             data_urls: Default::default(),
             tool_calls: None,
             role,
-            rag_name: None,
             with_session,
             with_agent,
         }
@@ -85,14 +81,7 @@ impl Input {
     }
 
     pub fn text(&self) -> String {
-        match self.patched_text.clone() {
-            Some(text) => text,
-            None => self.text.clone(),
-        }
-    }
-
-    pub fn clear_patch(&mut self) {
-        self.patched_text = None;
+        self.text.clone()
     }
 
     pub fn stream(&self) -> bool {
@@ -119,24 +108,6 @@ impl Input {
         }
         self.regenerate = true;
         self.tool_calls = None;
-    }
-
-    pub async fn use_embeddings(&mut self, abort_signal: AbortSignal) -> Result<()> {
-        if self.text.is_empty() {
-            return Ok(());
-        }
-        let rag = self.config.conversation.read().rag.clone();
-        if let Some(rag) = rag {
-            let result =
-                Conversation::search_rag(&self.config, &rag, &self.text, abort_signal).await?;
-            self.patched_text = Some(result);
-            self.rag_name = Some(rag.name().to_string());
-        }
-        Ok(())
-    }
-
-    pub fn rag_name(&self) -> Option<&str> {
-        self.rag_name.as_deref()
     }
 
     pub fn merge_tool_results(mut self, output: String, tool_results: Vec<ToolResult>) -> Self {

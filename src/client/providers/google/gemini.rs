@@ -1,14 +1,12 @@
 //! Google's Gemini API.
-use crate::client::providers::helpers::{
-    nullable, parse_embeddings, reject_network_images, split_data_url,
-};
+use crate::client::providers::helpers::{nullable, reject_network_images, split_data_url};
 use crate::client::providers::stream_writer::StreamWriter;
+use crate::client::providers::wire_format::Framing;
 use crate::client::providers::wire_format::WireFormat;
-use crate::client::providers::wire_format::{EmbeddingsFormat, Framing};
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput,
-    FunctionDeclaration, JsonSchema, Message, MessageContent, MessageContentPart,
-    MessageContentToolCalls, MessageRole, Model, ToolCall, extract_system_message,
+    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, JsonSchema, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall,
+    extract_system_message,
 };
 
 use anyhow::{Result, bail};
@@ -907,35 +905,5 @@ mod tests {
             after_close.contains("réponse"),
             "text after </think> should contain the answer: {text:?}"
         );
-    }
-}
-
-// ---- Embeddings ----------------------------------------------------------------
-
-#[derive(Deserialize)]
-struct Vector {
-    values: Vec<f32>,
-}
-
-pub struct GeminiEmbeddings;
-
-impl EmbeddingsFormat for GeminiEmbeddings {
-    fn build_body(&self, data: &EmbeddingsData, model: &Model) -> Value {
-        let model = format!("models/{}", model.real_name());
-        let requests: Vec<Value> = data
-            .texts
-            .iter()
-            .map(|text| json!({ "model": model, "content": { "parts": [{ "text": text }] } }))
-            .collect();
-        json!({ "requests": requests })
-    }
-
-    fn parse_reply(&self, reply: Value) -> Result<EmbeddingsOutput> {
-        #[derive(Deserialize)]
-        struct Reply {
-            embeddings: Vec<Vector>,
-        }
-        let reply: Reply = parse_embeddings(reply)?;
-        Ok(reply.embeddings.into_iter().map(|v| v.values).collect())
     }
 }

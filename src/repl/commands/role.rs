@@ -23,7 +23,7 @@ pub fn role(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             Some((name, text)) => {
                 let role = config.conversation.read().retrieve_role(name.trim())?;
                 let input = Input::from_str(config, text, Some(role));
-                ask(config, call.abort_signal.clone(), input, false).await?;
+                ask(config, call.abort_signal.clone(), input).await?;
             }
             None => {
                 let name = args;

@@ -39,8 +39,6 @@ pub struct ModelDefaults {
     pub code: Option<String>,
     /// To compress sessions. The one to chat, when unset.
     pub compress: Option<String>,
-    pub embedding: Option<String>,
-    pub reranker: Option<String>,
 }
 
 /// What the REPL starts with.
@@ -237,37 +235,12 @@ impl Default for SessionSettings {
     }
 }
 
-/// RAG tuning and how documents are loaded.
-#[derive(Debug, Clone, Deserialize)]
+/// How files are read, for `--file`, `:file` and `web_fetch`.
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct RagSettings {
-    pub top_k: usize,
-    pub chunk_size: Option<usize>,
-    pub chunk_overlap: Option<usize>,
-    /// The role whose prompt presents what was found to the model.
-    pub role: Option<String>,
-    /// From `models`.
-    #[serde(skip)]
-    pub embedding_model: Option<String>,
-    #[serde(skip)]
-    pub reranker_model: Option<String>,
-    /// From `files`.
-    #[serde(skip)]
-    pub document_loaders: HashMap<String, String>,
-}
-
-impl Default for RagSettings {
-    fn default() -> Self {
-        Self {
-            top_k: 5,
-            chunk_size: None,
-            chunk_overlap: None,
-            role: None,
-            embedding_model: None,
-            reranker_model: None,
-            document_loaders: Default::default(),
-        }
-    }
+pub struct FileSettings {
+    /// The command that reads the files of an extension.
+    pub loaders: HashMap<String, String>,
 }
 
 /// Whether tools may run, and the limits applied to them.
@@ -416,7 +389,7 @@ pub struct Settings {
     pub display: Shared<DisplaySettings>,
     pub repl: Shared<ReplSettings>,
     pub sessions: Shared<SessionSettings>,
-    pub rag: Shared<RagSettings>,
+    pub files: Shared<FileSettings>,
     pub tools: Shared<ToolSettings>,
     pub harness: Shared<HarnessSettings>,
     pub run: Shared<RunFlags>,

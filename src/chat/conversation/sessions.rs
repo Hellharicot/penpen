@@ -1,6 +1,6 @@
 use crate::chat::session::Session;
 use crate::chat::{AppContext, Conversation, Input, LastMessage, chat_completions};
-use crate::client::{Model, ModelType, init_client};
+use crate::client::{Model, init_client};
 use crate::config::paths;
 use crate::render::{MarkdownRender, render_options};
 use crate::utils::icons::WORKING;
@@ -95,9 +95,8 @@ async fn call_compress_model(
 ) -> Result<String> {
     match compress_model.as_deref() {
         Some(model_id) => {
-            let model =
-                Model::retrieve_model(&config.settings.providers.read(), model_id, ModelType::Chat)
-                    .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
+            let model = Model::retrieve_model(&config.settings.providers.read(), model_id)
+                .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
             let client = init_client(&config.settings.providers, model)?;
             let text = chat_completions(&*client, input).await?.text;
             Ok(strip_think_tag(&text).to_string())

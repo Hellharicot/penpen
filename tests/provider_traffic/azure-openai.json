@@ -515,31 +515,5 @@
     "result": {
       "error": "bad key (type: auth)"
     }
-  },
-  "embeddings": {
-    "request": {
-      "url": "https://res.openai.azure.test/openai/deployments/test-model/embeddings?api-version=2024-10-21",
-      "headers": {
-        "content-type": "application/json",
-        "api-key": "key"
-      },
-      "body": {
-        "input": [
-          "one",
-          "two"
-        ],
-        "model": "test-model"
-      }
-    },
-    "result": [
-      [
-        0.5,
-        1.0
-      ],
-      [
-        2.0,
-        4.0
-      ]
-    ]
   }
 }

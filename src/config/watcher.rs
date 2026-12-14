@@ -83,7 +83,7 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.display.write() = new_settings.display.read().clone();
             *settings.repl.write() = new_settings.repl.read().clone();
             *settings.sessions.write() = new_settings.sessions.read().clone();
-            *settings.rag.write() = new_settings.rag.read().clone();
+            *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
             *settings.harness.write() = new_settings.harness.read().clone();
             *settings.run.write() = new_settings.run.read().clone();
@@ -156,25 +156,33 @@ mod tests {
 
     #[test]
     fn reload_swaps_settings_in_place() {
-        let (files, _guard) = temp_config("rag: { top_k: 7 }\n");
+        let (files, _guard) = temp_config("history: { compress_keep_last: 7 }\n");
         let settings = Settings::default();
-        assert_eq!(settings.rag.read().top_k, 5);
+        assert_eq!(settings.sessions.read().compress_keep_last, 6);
 
         reload_config(&files, &settings);
-        assert_eq!(settings.rag.read().top_k, 7, "reload must swap the part");
+        assert_eq!(
+            settings.sessions.read().compress_keep_last,
+            7,
+            "reload must swap the part"
+        );
     }
 
     #[test]
     fn reload_keeps_old_config_on_parse_error() {
-        let (files, _guard) = temp_config("rag: { top_k: 7 }\n");
+        let (files, _guard) = temp_config("history: { compress_keep_last: 7 }\n");
         let settings = Settings::default();
         reload_config(&files, &settings);
-        assert_eq!(settings.rag.read().top_k, 7);
+        assert_eq!(settings.sessions.read().compress_keep_last, 7);
 
-        std::fs::write(&files.config, "rag: { top_k: [not, a, number] }\n").unwrap();
+        std::fs::write(
+            &files.config,
+            "history: { compress_keep_last: [not, a, number] }\n",
+        )
+        .unwrap();
         reload_config(&files, &settings);
         assert_eq!(
-            settings.rag.read().top_k,
+            settings.sessions.read().compress_keep_last,
             7,
             "an invalid file must not clobber the live settings"
         );
@@ -182,20 +190,20 @@ mod tests {
 
     #[test]
     fn watcher_picks_up_external_changes_and_stops() {
-        let (files, _guard) = temp_config("rag: { top_k: 3 }\n");
+        let (files, _guard) = temp_config("history: { compress_keep_last: 3 }\n");
         let settings = Settings::default();
         let watcher = ConfigWatcher::start(files.clone(), settings.clone());
 
         // Wait for the first stamp to settle, then change the file: the watcher
         // must apply the new value without a restart.
         std::thread::sleep(POLL_INTERVAL * 2 + DEBOUNCE);
-        std::fs::write(&files.config, "rag: { top_k: 42 }\n").unwrap();
+        std::fs::write(&files.config, "history: { compress_keep_last: 42 }\n").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while settings.rag.read().top_k != 42 {
+        while settings.sessions.read().compress_keep_last != 42 {
             assert!(
                 std::time::Instant::now() < deadline,
-                "watcher did not reload the config in time (top_k={})",
-                settings.rag.read().top_k
+                "watcher did not reload the config in time (compress_keep_last={})",
+                settings.sessions.read().compress_keep_last
             );
             std::thread::sleep(std::time::Duration::from_millis(50));
         }

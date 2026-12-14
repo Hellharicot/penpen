@@ -1,5 +1,5 @@
 use crate::chat::Conversation;
-use crate::client::{ModelType, check_clients, list_models};
+use crate::client::{check_clients, list_models};
 use crate::config::file::load_settings;
 use crate::config::settings::{ModelDefaults, Settings};
 use crate::config::{WorkingMode, paths};
@@ -74,7 +74,7 @@ impl Conversation {
             self.chat_model.clone()
         };
         if model_id.is_empty() {
-            let models = list_models(&self.settings.providers.read(), ModelType::Chat);
+            let models = list_models(&self.settings.providers.read());
             if models.is_empty() {
                 bail!("No available model");
             }

@@ -5,7 +5,7 @@ use crate::config::env::parse_value;
 use anyhow::{Context, Result, anyhow, bail};
 
 /// The keys of `:set`.
-pub(super) const SETTABLE: [&str; 20] = [
+pub(super) const SETTABLE: [&str; 18] = [
     "temperature",
     "top_p",
     "use_tools",
@@ -17,8 +17,6 @@ pub(super) const SETTABLE: [&str; 20] = [
     "compress_keep_last",
     "compress_model",
     "compress_merge",
-    "rag_reranker_model",
-    "rag_top_k",
     "debug",
     "function_calling",
     "stream",
@@ -82,14 +80,6 @@ impl Conversation {
             "compress_merge" => {
                 let value = token.parse::<bool>().with_context(|| "Invalid value")?;
                 config.settings.sessions.write().compress_merge = value;
-            }
-            "rag_reranker_model" => {
-                let value = parse_value(token)?;
-                Self::set_rag_reranker_model(config, value)?;
-            }
-            "rag_top_k" => {
-                let value = token.parse().with_context(|| "Invalid value")?;
-                Self::set_rag_top_k(config, value)?;
             }
             "debug" => {
                 set_debug(token.parse().with_context(|| "Invalid value")?);

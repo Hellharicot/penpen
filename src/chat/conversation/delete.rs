@@ -1,4 +1,4 @@
-//! Deleting the roles, sessions, agents and RAGs of the user.
+//! Deleting the roles, sessions and agents of the user.
 use crate::chat::{AppContext, Conversation, list_agents};
 use crate::config::paths;
 use crate::utils::icons::OK;
@@ -14,7 +14,6 @@ pub enum Kind {
     Role,
     Session,
     Agent,
-    Rag,
 }
 
 impl Kind {
@@ -23,7 +22,6 @@ impl Kind {
             Kind::Role => "role",
             Kind::Session => "session",
             Kind::Agent => "agent",
-            Kind::Rag => "RAG",
         }
     }
 }
@@ -89,7 +87,6 @@ impl Conversation {
             Kind::Role => Self::list_roles(),
             Kind::Session => self.list_sessions(),
             Kind::Agent => list_agents(),
-            Kind::Rag => Self::list_rags(),
         }
     }
 
@@ -101,7 +98,6 @@ impl Conversation {
             },
             Kind::Session => self.session.as_ref().map(|v| v.name().to_string()),
             Kind::Agent => self.agent.as_ref().map(|v| v.name().to_string()),
-            Kind::Rag => self.rag.as_ref().map(|v| v.name().to_string()),
         }
     }
 
@@ -110,7 +106,6 @@ impl Conversation {
             Kind::Role => paths::role_file(name),
             Kind::Session => self.session_file(name),
             Kind::Agent => paths::agent_dir(name),
-            Kind::Rag => paths::rags_dir().join(format!("{name}.yaml")),
         }
     }
 }

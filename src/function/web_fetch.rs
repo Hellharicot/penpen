@@ -1,7 +1,7 @@
 //! `web_fetch`: reads one page. Never from this machine or its network, whose services trust
 //! whoever can reach them.
 use crate::client::FunctionDeclaration;
-use crate::config::settings::{RagSettings, Shared, ToolSettings};
+use crate::config::settings::{FileSettings, Shared, ToolSettings};
 use crate::utils::{dimmed_text, read_response};
 
 use anyhow::{Context, Result, bail};
@@ -33,7 +33,7 @@ pub fn web_fetch_declaration() -> FunctionDeclaration {
 
 pub async fn eval_web_fetch(
     tools: &Shared<ToolSettings>,
-    rag: &Shared<RagSettings>,
+    files: &Shared<FileSettings>,
     arguments: &Value,
 ) -> Result<Value> {
     let url = arguments["url"].as_str().unwrap_or_default().trim();
@@ -61,7 +61,7 @@ pub async fn eval_web_fetch(
             }
         }))
         .build()?;
-    let loaders = rag.read().document_loaders.clone();
+    let loaders = files.read().loaders.clone();
     let response = client.get(url.clone()).send().await;
     let response = response.with_context(|| format!("Unable to read {url}"))?;
     let final_url = response.url().to_string();
@@ -222,8 +222,10 @@ mod tests {
     #[tokio::test]
     async fn a_name_of_this_machine_is_refused() {
         let arguments = json!({"url": "http://localhost:1/"});
-        let (tools, rag) = (Default::default(), Default::default());
-        let error = eval_web_fetch(&tools, &rag, &arguments).await.unwrap_err();
+        let (tools, files) = (Default::default(), Default::default());
+        let error = eval_web_fetch(&tools, &files, &arguments)
+            .await
+            .unwrap_err();
         assert!(
             format!("{error:#}").contains("on this machine"),
             "{error:#}"

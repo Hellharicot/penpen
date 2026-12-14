@@ -1,6 +1,6 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, complete_agent_variables, list_agents};
-use crate::client::{ModelType, is_debug, list_models};
+use crate::client::is_debug;
 use crate::config::paths;
 use crate::config::settings::Approval;
 use crate::function::search_providers_with_key;
@@ -51,7 +51,6 @@ impl Conversation {
                         map_completion_values(self.list_sessions())
                     }
                 }
-                ":rag" => map_completion_values(Self::list_rags()),
                 ":agent" => map_completion_values(list_agents()),
                 ":set" => {
                     let mut values = SETTABLE.to_vec();
@@ -107,12 +106,6 @@ impl Conversation {
                     };
                     complete_option_bool(save_session)
                 }
-                "rag_reranker_model" => {
-                    list_models(&self.settings.providers.read(), ModelType::Reranker)
-                        .iter()
-                        .map(|v| v.id())
-                        .collect()
-                }
                 "highlight" => complete_bool(self.settings.display.read().highlight),
                 "show_thinking" => complete_bool(self.settings.display.read().show_thinking),
                 "approval" => Approval::NAMES.iter().map(|v| v.0.to_string()).collect(),
@@ -127,7 +120,6 @@ impl Conversation {
                 ":role" => map_completion_values(Self::list_roles()),
                 ":session" => map_completion_values(self.list_sessions()),
                 ":agent" => map_completion_values(list_agents()),
-                ":rag" => map_completion_values(Self::list_rags()),
                 _ => vec![],
             };
         } else if cmd == ":agent" {

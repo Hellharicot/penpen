@@ -2,8 +2,8 @@
 //! are available. What the user leaves out about a model comes from its API, then from the
 //! bundled `models.yaml`, which knows what APIs do not tell, such as prices.
 use super::available_models::available_models;
-use super::providers::{find_provider, guess_model};
-use crate::client::{Model, ModelType};
+use super::providers::{can_chat, find_provider, guess_model};
+use crate::client::Model;
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::ProviderSettings;
 
@@ -24,15 +24,9 @@ pub struct ProviderModels {
 }
 
 /// Of all the clients, the active ones first.
-pub fn list_all_models(config: &ProviderSettings) -> Vec<Model> {
+pub fn list_models(config: &ProviderSettings) -> Vec<Model> {
     let mut models: Vec<_> = config.clients.iter().flat_map(client_models).collect();
     models.sort_by_key(|v| !v.is_active());
-    models
-}
-
-pub fn list_models(config: &ProviderSettings, model_type: ModelType) -> Vec<Model> {
-    let mut models = list_all_models(config);
-    models.retain(|v| v.model_type() == model_type);
     models
 }
 
@@ -63,6 +57,8 @@ fn client_models(entry: &ProviderEntry) -> Vec<Model> {
     for model in models.iter_mut().take(entry.models.len()) {
         model.activate();
     }
+    // Others may be listed, as they were once of use: those that embed or rerank.
+    models.retain(|v| can_chat(v.real_name()));
     models
 }
 
@@ -89,13 +85,14 @@ fn combine(
     let mut models = configured.to_vec();
     for model in &mut models {
         let name = model.real_name.as_ref().unwrap_or(&model.name).clone();
+        let mut is_known = false;
         for list in [available.unwrap_or_default(), known] {
             if let Some(other) = find(list, &name) {
                 model.fill_facts(&other);
+                is_known = true;
             }
         }
-        if model.model_type.is_empty() {
-            let guessed = guess_model(&name).unwrap_or_else(|| ModelData::new(&name));
+        if !is_known && let Some(guessed) = guess_model(&name) {
             model.fill_facts(&guessed);
         }
     }
@@ -132,44 +129,35 @@ fn combine(
 }
 
 impl Model {
-    /// The model with this id, `client:name`, or the first of its type for `client`.
-    /// A configured client accepts unknown names for the types that allow it.
-    pub fn retrieve_model(
-        config: &ProviderSettings,
-        model_id: &str,
-        model_type: ModelType,
-    ) -> Result<Self> {
-        let models = list_all_models(config);
+    /// The model with this id, `client:name`, or the first one of `client`. A configured client
+    /// accepts unknown names.
+    pub fn retrieve_model(config: &ProviderSettings, model_id: &str) -> Result<Self> {
+        let models = list_models(config);
         let (client_name, model_name) = model_id.split_once(':').unwrap_or((model_id, ""));
 
         if model_name.is_empty() {
-            let first = models
-                .into_iter()
-                .find(|v| v.client_name() == client_name && v.model_type() == model_type);
-            return first.ok_or_else(|| anyhow!("Unknown {model_type} model '{model_id}'"));
+            let first = models.into_iter().find(|v| v.client_name() == client_name);
+            return first.ok_or_else(|| anyhow!("Unknown model '{model_id}'"));
         }
 
         if let Some(model) = models.into_iter().find(|v| v.id() == model_id) {
-            if model.model_type() != model_type {
-                bail!("Model '{model_id}' is not a {model_type} model")
-            }
             return Ok(model);
         }
 
         let is_known_client = config.clients.iter().any(|v| v.name() == client_name);
-        if !is_known_client || !model_type.can_create_from_name() {
-            bail!("Unknown {model_type} model '{model_id}'")
+        if !is_known_client {
+            bail!("Unknown model '{model_id}'")
         }
-        let mut model = Self::new(client_name, model_name);
-        model.data_mut().model_type = model_type.to_string();
-        Ok(model)
+        if !can_chat(model_name) {
+            bail!("The model '{model_id}' cannot chat")
+        }
+        Ok(Self::new(client_name, model_name))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ALL_PROVIDER_MODELS, check_clients, client_models, combine, list_all_models};
-    use crate::client::ModelType;
+    use super::{ALL_PROVIDER_MODELS, check_clients, client_models, combine, list_models};
     use crate::config::providers::{ModelData, ProviderEntry};
     use crate::config::settings::ProviderSettings;
 
@@ -222,15 +210,15 @@ mod tests {
             json!(combined),
             json!([
                 {
-                    "name": "mine", "type": "chat", "max_input_tokens": 5, "input_price": 1.0,
+                    "name": "mine", "max_input_tokens": 5, "input_price": 1.0,
                     "supports_vision": true,
                 },
-                {"name": "new", "type": "chat", "max_input_tokens": 200},
+                {"name": "new", "max_input_tokens": 200},
                 {
-                    "name": "priced", "type": "chat", "max_input_tokens": 300, "input_price": 2.0,
+                    "name": "priced", "max_input_tokens": 300, "input_price": 2.0,
                     "no_stream": true,
                 },
-                {"name": "priced:thinking", "type": "chat", "real_name": "priced"},
+                {"name": "priced:thinking", "real_name": "priced"},
             ])
         );
         let names = |models: Vec<ModelData>| -> Vec<String> {
@@ -254,8 +242,8 @@ mod tests {
         let settings: Vec<ProviderEntry> = serde_json::from_value(json!([
             {"type": "claude"},
             {"type": "mistral", "models": [
-                {"name": "mistral-small-latest", "type": ""},
-                {"name": "some-embed", "type": ""},
+                {"name": "mistral-small-latest"},
+                {"name": "some-embed"},
             ]},
         ]))
         .unwrap();
@@ -263,13 +251,12 @@ mod tests {
             clients: settings,
             user_agent: None,
         };
-        let models = list_all_models(&settings);
+        let models = list_models(&settings);
         let active: Vec<_> = models.iter().filter(|v| v.is_active()).collect();
-        assert_eq!(active.len(), 2);
-        assert!(models[0].is_active() && models[1].is_active() && models.len() > 2);
+        assert_eq!(active.len(), 1, "the other one cannot chat");
+        assert!(models[0].is_active() && models.len() > 1);
         assert_eq!(active[0].id(), "mistral:mistral-small-latest");
         assert!(active[0].data().input_price.is_some(), "completed");
-        assert_eq!(active[1].model_type(), ModelType::Embedding);
         check_clients(&settings).unwrap();
 
         let settings = ProviderSettings {

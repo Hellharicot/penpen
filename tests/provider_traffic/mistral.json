@@ -534,32 +534,6 @@
       "error": "bad key (type: auth)"
     }
   },
-  "embeddings": {
-    "request": {
-      "url": "https://api.mistral.ai/v1/embeddings",
-      "headers": {
-        "content-type": "application/json",
-        "authorization": "Bearer key"
-      },
-      "body": {
-        "input": [
-          "one",
-          "two"
-        ],
-        "model": "test-model"
-      }
-    },
-    "result": [
-      [
-        0.5,
-        1.0
-      ],
-      [
-        2.0,
-        4.0
-      ]
-    ]
-  },
   "chat_reasoning": {
     "request": {
       "url": "https://api.mistral.ai/v1/chat/completions",
@@ -629,14 +603,7 @@
     },
     "result": [
       {
-        "name": "embed",
-        "type": "embedding",
-        "max_input_tokens": 8192,
-        "max_tokens_per_chunk": 8192
-      },
-      {
         "name": "large-2611",
-        "type": "chat",
         "max_input_tokens": 262144,
         "shares_context": true,
         "supports_vision": true,
@@ -644,7 +611,6 @@
       },
       {
         "name": "large-latest",
-        "type": "chat",
         "max_input_tokens": 262144,
         "shares_context": true,
         "supports_vision": true,

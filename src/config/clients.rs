@@ -39,8 +39,6 @@ struct LlmClient {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ModelOptions {
-    #[serde(rename = "type")]
-    model_type: Option<String>,
     real_name: Option<String>,
     temperature: Option<f64>,
     top_p: Option<f64>,
@@ -59,9 +57,6 @@ struct ModelOptions {
     no_stream: bool,
     no_system_message: bool,
     system_prompt_prefix: Option<String>,
-    max_tokens_per_chunk: Option<usize>,
-    default_chunk_size: Option<usize>,
-    max_batch_size: Option<usize>,
 }
 
 /// In dollars per million tokens.
@@ -163,7 +158,6 @@ impl ModelOptions {
         ModelData {
             name,
             // Completed from what is known of the model, when unset.
-            model_type: self.model_type.unwrap_or_default(),
             real_name: self.real_name,
             max_input_tokens: self.max_input_tokens.or(self.max_context_tokens),
             shares_context: self.max_input_tokens.is_none() && self.max_context_tokens.is_some(),
@@ -183,9 +177,6 @@ impl ModelOptions {
             no_stream: self.no_stream,
             no_system_message: self.no_system_message,
             system_prompt_prefix: self.system_prompt_prefix,
-            max_tokens_per_chunk: self.max_tokens_per_chunk,
-            default_chunk_size: self.default_chunk_size,
-            max_batch_size: self.max_batch_size,
         }
     }
 }
@@ -208,7 +199,7 @@ llm:
         reasoning: low
         temperature: 1.0
         price: { input: 0.77, cached: 0.077, output: 2.31 }
-      embed:
+      small:
   ollama:
     type: openai-compatible
     api_base: http://localhost:11434/v1
@@ -235,10 +226,10 @@ llm:
             json!(entries[0].models),
             json!([
                 {
-                    "name": "large", "type": "", "input_price": 0.77, "output_price": 2.31,
+                    "name": "large", "input_price": 0.77, "output_price": 2.31,
                     "cache_read_price": 0.077, "reasoning": "low", "temperature": 1.0,
                 },
-                {"name": "embed", "type": ""},
+                {"name": "small"},
             ])
         );
         assert_eq!(entries[1].extra.proxy.as_deref(), Some("socks5://host"));

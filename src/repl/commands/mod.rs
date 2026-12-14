@@ -10,7 +10,6 @@ mod agent;
 mod dev;
 mod general;
 mod menu;
-mod rag;
 mod reply;
 mod role;
 mod session;
@@ -129,19 +128,11 @@ fn commands() -> Vec<ReplCommand> {
         c(":session leave", "Go on without it", True(session), Plain(session::leave)),
         c(":session delete", "Delete sessions", False(S::DEV), Plain(session::delete)),
         // Agents
-        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Async(agent::agent)).shortcut(":@name"),
+        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Plain(agent::agent)).shortcut(":@name"),
         c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
         c(":agent edit", "Edit its config", True(S::AGENT), Plain(agent::edit)),
         c(":agent leave", "Go on without it", True(S::AGENT), Plain(agent::leave)),
         c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
-        // RAG
-        c(":rag", "Choose a RAG, open one or create it", False(S::AGENT), Async(rag::rag)),
-        c(":rag show", "Show the current RAG", True(S::RAG), Plain(rag::show)),
-        c(":rag docs", "Add or remove its documents", TrueFalse(S::RAG, S::AGENT), Async(rag::docs)),
-        c(":rag rebuild", "Read its documents again", True(S::RAG), Async(rag::rebuild)),
-        c(":rag sources", "Show what the last answer used", True(S::RAG), Plain(rag::sources)),
-        c(":rag leave", "Go on without it", TrueFalse(S::RAG, S::AGENT), Plain(rag::leave)),
-        c(":rag delete", "Delete RAGs", False(S::DEV), Plain(rag::delete)),
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
@@ -207,7 +198,7 @@ pub async fn send_message(
         Some(attachments) => Input::with_attachments(config, text, attachments),
         None => Input::from_str(config, text, None),
     };
-    reply::ask(config, abort_signal, input, true).await
+    reply::ask(config, abort_signal, input).await
 }
 
 async fn run_command(
@@ -218,7 +209,7 @@ async fn run_command(
 ) -> Result<Flow> {
     // `:@name` uses the agent `name`: a shortcut, not a command of the table.
     if let Some(agent_name) = cmd.strip_prefix(":@") {
-        agent::use_agent(config, abort_signal, agent_name, args).await?;
+        agent::use_agent(config, agent_name, args)?;
         return Ok(Flow::Continue);
     }
     let Some((command, args)) = find_command(cmd, args) else {
@@ -331,7 +322,7 @@ mod tests {
 
     #[test]
     fn things_have_the_same_actions() {
-        for thing in [":role", ":session", ":agent", ":rag"] {
+        for thing in [":role", ":session", ":agent"] {
             for action in ["show", "leave", "delete"] {
                 find(&format!("{thing} {action}"));
             }
@@ -340,7 +331,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 21, "few enough to know them all");
+        assert_eq!(count, 20, "few enough to know them all");
     }
 
     #[test]

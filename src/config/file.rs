@@ -3,8 +3,9 @@
 use crate::config::clients::{ClientsFile, nullable, parse_yaml};
 use crate::config::paths;
 use crate::config::settings::{
-    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings,
-    RagSettings, ReplSettings, RunFlags, SessionSettings, Settings, StartSettings, ToolSettings,
+    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings, ModelDefaults,
+    ProviderSettings, ReplSettings, RunFlags, SessionSettings, Settings, StartSettings,
+    ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
@@ -14,7 +15,6 @@ use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
 use terminal_colorsaurus::{ColorScheme, QueryOptions, color_scheme};
 
-use std::collections::HashMap;
 use std::env;
 use std::fs::read_to_string;
 use std::path::Path;
@@ -39,9 +39,7 @@ pub(crate) struct ConfigFile {
     #[serde(deserialize_with = "nullable")]
     history: SessionSettings,
     #[serde(deserialize_with = "nullable")]
-    rag: RagSettings,
-    #[serde(deserialize_with = "nullable")]
-    files: FilesGroup,
+    files: FileSettings,
     #[serde(deserialize_with = "nullable")]
     code: HarnessSettings,
     #[serde(deserialize_with = "nullable")]
@@ -49,8 +47,8 @@ pub(crate) struct ConfigFile {
 }
 
 /// The groups of the file: their settings can be set by `PENPEN_{GROUP}_{SETTING}`.
-const GROUPS: [&str; 9] = [
-    "models", "start", "repl", "tools", "history", "rag", "files", "code", "requests",
+const GROUPS: [&str; 8] = [
+    "models", "start", "repl", "tools", "history", "files", "code", "requests",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -85,13 +83,6 @@ impl Default for ReplGroup {
             wrap_code: display.wrap_code,
         }
     }
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct FilesGroup {
-    /// The command that reads the files of an extension.
-    loaders: HashMap<String, String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,12 +216,7 @@ impl ConfigFile {
                 compress_model: models.compress.clone(),
                 ..self.history
             }),
-            rag: shared(RagSettings {
-                embedding_model: models.embedding.clone(),
-                reranker_model: models.reranker.clone(),
-                document_loaders: self.files.loaders,
-                ..self.rag
-            }),
+            files: shared(self.files),
             tools: shared(self.tools),
             harness: shared(self.code),
             run: shared(RunFlags {

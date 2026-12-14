@@ -10,8 +10,6 @@ models:
   chat: ''                        # Empty: the first active one
   code: null                      # For CODE mode. Unset: the one to chat
   compress: null                  # To compress sessions. Unset: the one to chat
-  embedding: null                 # To index and search a RAG. Unset: asks
-  reranker: null                  # To sort what a RAG finds
 
 # ---- What PenPen starts with ----
 start:
@@ -31,10 +29,10 @@ repl:
   tool_color: null                # Of the `>> tool ...` lines. Unset: dimmed
   # Your own prompts. These are the default ones:
   # {?name ...} shows the rest when `name` is set, {!name ...} when it is not.
-  # In both modes: mode.code, mode.chat, model, role, session, agent, rag, reasoning, thinking,
+  # In both modes: mode.code, mode.chat, model, role, session, agent, reasoning, thinking,
   # consume_tokens, consume_cost, cached_tokens, cache_hit_rate, round. In CODE mode: code_pilot,
   # code_branch.
-  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{?rag @{rag}}{color.cyan}{?session )}{!session >}{color.reset} '
+  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{color.cyan}{?session )}{!session >}{color.reset} '
   right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
 
 # ---- Tools the model can use ----
@@ -54,16 +52,7 @@ history:
   summarize_role: null            # A role whose prompt replaces the one that summarizes
   merge_role: null                # A role whose prompt replaces the one that merges
 
-# ---- RAG ----
-rag:
-  top_k: 5                        # How many pieces of documents to give to the model
-  chunk_size: null                # Of these pieces, in characters. Unset: asks
-  chunk_overlap: null
-  # A role that presents what was found. Its prompt can say where things go, with
-  # __CONTEXT__ for what was found and __INPUT__ for what you said. Only its prompt is used.
-  role: null
-
-# ---- Reading files, for --file, :file and RAG ----
+# ---- Reading files, for --file, :file and web_fetch ----
 files:
   loaders:                        # $1 is the file to read. $2, if any, is the one to write
     pdf: pdftotext $1 -           # See https://poppler.freedesktop.org

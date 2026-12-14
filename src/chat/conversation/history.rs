@@ -65,10 +65,8 @@ impl Conversation {
     }
 
     pub(in crate::chat) fn save_message(&mut self, input: &Input, output: &str) -> Result<()> {
-        let mut input = input.clone();
-        input.clear_patch();
         if let Some(session) = input.session_mut(&mut self.session) {
-            session.add_message(&input, output)?;
+            session.add_message(input, output)?;
             return Ok(());
         }
 
@@ -88,12 +86,7 @@ impl Conversation {
             } else {
                 Some(input.role().name())
             };
-            match (role_name, input.rag_name()) {
-                (Some(role), Some(rag_name)) => format!(" ({role}#{rag_name})"),
-                (Some(role), _) => format!(" ({role})"),
-                (None, Some(rag_name)) => format!(" (#{rag_name})"),
-                _ => String::new(),
-            }
+            role_name.map_or_else(String::new, |role| format!(" ({role})"))
         } else {
             String::new()
         };

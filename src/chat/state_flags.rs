@@ -5,9 +5,8 @@ impl StateFlags {
     pub const ROLE: Self = Self(1 << 0);
     pub const SESSION_EMPTY: Self = Self(1 << 1);
     pub const SESSION: Self = Self(1 << 2);
-    pub const RAG: Self = Self(1 << 3);
-    pub const AGENT: Self = Self(1 << 4);
-    pub const DEV: Self = Self(1 << 5);
+    pub const AGENT: Self = Self(1 << 3);
+    pub const DEV: Self = Self(1 << 4);
 
     pub const fn empty() -> Self {
         Self(0)

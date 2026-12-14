@@ -137,7 +137,7 @@ where
     abortable_run_with_spinner_rx(task, spinner_rx, abort_signal).await
 }
 
-pub async fn abortable_run_with_spinner_rx<F, T>(
+async fn abortable_run_with_spinner_rx<F, T>(
     task: F,
     spinner_rx: UnboundedReceiver<SpinnerEvent>,
     abort_signal: AbortSignal,

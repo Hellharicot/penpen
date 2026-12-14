@@ -1,5 +1,5 @@
 //! Gemini's list of models.
-use crate::client::providers::models_api::{ModelsApi, embedding_model, read_items};
+use crate::client::providers::models_api::{ModelsApi, read_items};
 use crate::config::providers::ModelData;
 
 use serde::Deserialize;
@@ -32,9 +32,6 @@ fn read_model(item: Item) -> Option<ModelData> {
             .iter()
             .any(|v| v == method)
     };
-    if can("embedContent") {
-        return Some(embedding_model(name, item.input_token_limit));
-    }
     if !can("generateContent") {
         return None;
     }

@@ -16,7 +16,6 @@ llm:
         temperature: 1.0          # Unless a role, a session or an agent sets its own
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
-      mistral-embed:
 
   gemini:
     models:
@@ -39,7 +38,7 @@ llm:
       gpt-4o:
 
   # These servers are known by their name: ai21, cloudflare, deepinfra, deepseek, ernie, github,
-  # groq, hunyuan, jina, minimax, moonshot, openrouter, perplexity, qianwen, voyageai, xai, zhipuai
+  # groq, hunyuan, minimax, moonshot, openrouter, perplexity, qianwen, xai, zhipuai
   groq:
     models:
       llama-3.3-70b-versatile:
@@ -54,10 +53,6 @@ llm:
                                   # the output has its own limit: max_output_tokens
         supports_vision: true
         supports_function_calling: true
-      nomic-embed-text:
-        type: embedding           # Or reranker, when the name does not say it
-        default_chunk_size: 1000
-        max_batch_size: 50
 
   # A second client of the same provider, with its own key: WORK_API_KEY
   work:
