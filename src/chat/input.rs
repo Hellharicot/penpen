@@ -301,3 +301,30 @@ fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool)
         ),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Input;
+    use crate::chat::AppContext;
+    use crate::client::{ToolCall, ToolResult};
+
+    use serde_json::{Value, json};
+
+    #[test]
+    fn a_tool_round_goes_after_the_others() {
+        let messages = |input: &Input| -> Vec<Value> {
+            let messages = input.build_messages().unwrap();
+            messages.iter().map(|v| json!(v)).collect()
+        };
+        let mut input = Input::from_str(&AppContext::default(), "go", None);
+        for name in ["one", "two", "three"] {
+            let before = messages(&input);
+            let call = ToolCall::new(name.into(), json!({}), None);
+            let results = vec![ToolResult::new(call, json!("done"))];
+            input = input.with_tool_round(String::new(), results);
+            let after = messages(&input);
+            assert_eq!(after.len(), before.len() + 1);
+            assert_eq!(after[..before.len()], before[..]);
+        }
+    }
+}
