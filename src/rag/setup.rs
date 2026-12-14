@@ -2,6 +2,7 @@
 use super::{Rag, RagData};
 use crate::client::{Model, ModelType, list_models};
 use crate::config::RagContext;
+use crate::utils::icons::{OK, WORKING};
 use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, Spinner, abortable_run_with_spinner_rx};
 use crate::utils::{common_start, complete_path};
 
@@ -22,7 +23,7 @@ impl Rag {
         if !*IS_STDOUT_TERMINAL {
             bail!("Failed to init rag in non-interactive mode");
         }
-        println!("⚙ Initializing RAG...");
+        println!("{WORKING} Initializing RAG...");
         let (embedding_model, chunk_size, chunk_overlap) = Self::create_config(context)?;
         let (reranker_model, top_k) = {
             let settings = context.settings.read();
@@ -51,7 +52,7 @@ impl Rag {
         )
         .await?;
         if rag.save()? {
-            println!("✓ Saved RAG to '{}'.", save_path.display());
+            println!("{OK} Saved RAG to '{}'.", save_path.display());
         }
         Ok(rag)
     }

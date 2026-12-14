@@ -1,6 +1,7 @@
 //! Deleting the roles, sessions, agents and RAGs of the user.
 use crate::chat::{AppContext, Conversation, list_agents};
 use crate::config::paths;
+use crate::utils::icons::OK;
 
 use anyhow::{Context, Result, bail};
 use inquire::{Confirm, MultiSelect};
@@ -78,7 +79,7 @@ impl Conversation {
             };
             deleted.with_context(|| format!("Failed to delete '{}'", path.display()))?;
         }
-        println!("✓ Deleted {}.", chosen.join(", "));
+        println!("{OK} Deleted {}.", chosen.join(", "));
         Ok(())
     }
 

@@ -8,6 +8,7 @@ use crate::harness::dev_state::dev_state;
 use crate::harness::state::{Phase, Status};
 use crate::render::render_error;
 use crate::utils::AbortSignal;
+use crate::utils::icons::{NEXT, OK, WARNING};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -24,13 +25,16 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
         let pilot = phase.pilot();
         if pilot.is_empty() {
-            println!("✓ CODE mode active. {} — no active pilot.", phase.as_str());
+            println!(
+                "{OK} CODE mode active. {} — no active pilot.",
+                phase.as_str()
+            );
             return Ok(Flow::Continue);
         }
         let kickoff_phase = kickoff_name(phase);
         if phase != Phase::Phase1Spec {
             println!(
-                "✓ CODE mode active. Resuming {} — pilot {}.",
+                "{OK} CODE mode active. Resuming {} — pilot {}.",
                 phase.as_str(),
                 pilot
             );
@@ -42,7 +46,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             if harness::backlog::all_tasks_done(&dir)? {
                 harness::repl::maybe_prompt_next_phase(config, abort_signal).await?;
             } else {
-                println!("→ `:phase exec` to run the remaining tasks, or talk to {pilot}.");
+                println!("{NEXT} `:phase exec` to run the remaining tasks, or talk to {pilot}.");
             }
             return Ok(Flow::Continue);
         }
@@ -62,7 +66,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.conversation.write().apply_start()?;
     println!(
-        "✓ Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
+        "{OK} Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
         usage.input_tokens as f64 / 1000.0,
         usage.output_tokens as f64 / 1000.0,
         usage.cost_usd
@@ -166,7 +170,7 @@ fn check_plan() -> Result<()> {
     }
     // The verdict is only indicative: the gate is the lock.
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
-    println!("✓ Audit skipped — `audit.md` gate APPROVED (indicative verdict kept).");
+    println!("{OK} Audit skipped — `audit.md` gate APPROVED (indicative verdict kept).");
     Ok(())
 }
 
@@ -174,16 +178,16 @@ fn check_exec() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("specs.yaml").exists() {
         bail!(
-            "⚠ Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:phase specs`)."
+            "{WARNING} Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:phase specs`)."
         );
     }
     if !dir.join("backlog.yaml").exists() {
-        bail!("⚠ `backlog.yaml` missing — run `%planner%` first (`:phase plan`).");
+        bail!("{WARNING} `backlog.yaml` missing — run `%planner%` first (`:phase plan`).");
     }
     let backlog_status = backlog_status(&dir)?;
     if backlog_status != Status::Approved {
         bail!(
-            "⚠ `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:phase plan`.",
+            "{WARNING} `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:phase plan`.",
             backlog_status.as_str()
         );
     }
@@ -194,19 +198,19 @@ fn check_review() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("backlog.yaml").exists() {
         bail!(
-            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:phase plan`)."
+            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:phase plan`)."
         );
     }
     let backlog_status = backlog_status(&dir)?;
     if backlog_status != Status::Approved {
         bail!(
-            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` status: {}.",
+            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` status: {}.",
             backlog_status.as_str()
         );
     }
     if !harness::backlog::all_tasks_done(&dir)? {
         bail!(
-            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:phase exec` first."
+            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:phase exec` first."
         );
     }
     Ok(())

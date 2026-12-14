@@ -5,6 +5,7 @@ mod complete_path;
 mod crypto;
 mod git;
 mod html_to_md;
+pub mod icons;
 mod loader;
 mod menu;
 mod path;

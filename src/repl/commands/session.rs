@@ -3,6 +3,7 @@ use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
 use crate::chat::{Conversation, Kind, TEMP_SESSION_NAME};
 use crate::utils::abortable_run_with_spinner;
+use crate::utils::icons::OK;
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
@@ -44,7 +45,7 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let compress = Conversation::compress_session(&call.config);
         abortable_run_with_spinner(compress, "Compressing", call.abort_signal.clone()).await?;
-        println!("✓ Successfully compressed the session.");
+        println!("{OK} Successfully compressed the session.");
         Ok(Flow::Continue)
     })
 }

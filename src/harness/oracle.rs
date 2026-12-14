@@ -8,6 +8,7 @@ use super::sandbox::{self, Sandbox};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
+use crate::utils::icons::{FAILED, OK, WARNING};
 use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -96,7 +97,7 @@ pub async fn run_plan(
 pub fn disable_new_repositories(sandbox: &Sandbox) -> Result<()> {
     for name in sandbox.finish()? {
         println!(
-            "⚠ The command made a repository, whose settings Git would run: `{name}` was renamed."
+            "{WARNING} The command made a repository, whose settings Git would run: `{name}` was renamed."
         );
     }
     Ok(())
@@ -143,8 +144,8 @@ async fn run_check(
     println!("{}", dimmed_text(&format!(">> checking {what}: {line}")));
     let result = run_plan(settings, project, plan, None, abort_signal).await?;
     match result["exit_code"] == 0 {
-        true => println!("✓ `{line}` passes."),
-        false => println!("✗ `{line}` fails."),
+        true => println!("{OK} `{line}` passes."),
+        false => println!("{FAILED} `{line}` fails."),
     }
     if result["sandbox"].is_string() {
         let hint = "   It ran in the sandbox. If it needs the network, or more of this machine, \

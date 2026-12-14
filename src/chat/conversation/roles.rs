@@ -2,6 +2,7 @@ use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::{Model, ModelType};
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::edit_file;
+use crate::utils::icons::OK;
 
 use anyhow::{Result, anyhow, bail};
 use inquire::validator::Validation;
@@ -139,7 +140,7 @@ impl Conversation {
         let editor = self.settings.repl.read().editor()?;
         edit_file(&editor, &role_path)?;
         if self.working_mode.is_repl() {
-            println!("✓ Saved the role to '{}'.", role_path.display());
+            println!("{OK} Saved the role to '{}'.", role_path.display());
         }
         Ok(())
     }

@@ -3,6 +3,7 @@ use super::splitter::{RecursiveCharacterTextSplitter, SplitterChunkHeaderOptions
 use super::{DocumentId, FileId, Rag, RagDocument, RagFile};
 use crate::client::{EmbeddingsData, EmbeddingsOutput, init_client};
 use crate::config::RagContext;
+use crate::utils::icons::{OK, WARNING};
 use crate::utils::{
     AbortSignal, DEFAULT_EXTENSION, EXTENSION_METADATA, IS_STDOUT_TERMINAL, LoadedDocument,
     Spinner, abortable_run_with_spinner_rx, expand_glob_paths, get_env_name, is_loader_protocol,
@@ -39,7 +40,7 @@ impl Rag {
         )
         .await?;
         if self.save()? {
-            println!("✓ Saved rag to '{}'.", self.path);
+            println!("{OK} Saved rag to '{}'.", self.path);
         }
         Ok(())
     }
@@ -111,7 +112,7 @@ impl Rag {
         let mut index = 0;
         let total = recursive_urls.len() + urls.len() + protocol_paths.len() + local_paths.len();
         let handle_error = |error: anyhow::Error, has_error: &mut bool| {
-            println!("{}", warning_text(&format!("⚠️ {error}")));
+            println!("{}", warning_text(&format!("{WARNING} {error}")));
             *has_error = true;
         };
         for start_url in recursive_urls {

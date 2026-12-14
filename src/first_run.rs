@@ -10,6 +10,7 @@ use crate::config::providers::ProviderEntry;
 use crate::config::{ensure_parent_exists, paths};
 use crate::model_picker::{Candidate, activate_models, choose_models};
 use crate::utils::IS_STDOUT_TERMINAL;
+use crate::utils::icons::OK;
 
 use anyhow::{Context, Result, bail};
 use inquire::{Password, PasswordDisplayMode, Select, Text, required};
@@ -106,6 +107,6 @@ fn choose_chat_model() -> Result<()> {
     );
     std::fs::write(&path, config)
         .with_context(|| format!("Failed to write '{}'", path.display()))?;
-    println!("✓ Saved '{}'.\n", path.display());
+    println!("{OK} Saved '{}'.\n", path.display());
     Ok(())
 }

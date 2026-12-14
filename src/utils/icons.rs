@@ -1,0 +1,24 @@
+//! The symbols of the interface, so that they mean the same everywhere. From Nerd Fonts, which
+//! the terminal must use: https://www.nerdfonts.com
+
+pub const OK: char = '\u{f00c}';
+pub const FAILED: char = '\u{f00d}';
+pub const WARNING: char = '\u{f071}';
+pub const PAUSED: char = '\u{f04c}';
+/// What is going to happen.
+pub const NEXT: char = '\u{f061}';
+/// What takes some time.
+pub const WORKING: char = '\u{f013}';
+
+pub const CURRENT: char = '\u{f111}';
+pub const AVAILABLE: char = '\u{f10c}';
+
+/// What a model can do.
+pub const IMAGES: char = '\u{f06e}';
+pub const TOOLS: char = '\u{f0ad}';
+
+/// Of the menus.
+pub const ACCEPT: char = OK;
+pub const REFUSE: char = FAILED;
+pub const COMMENT: char = '\u{f075}';
+pub const DIFF: char = '\u{f440}';

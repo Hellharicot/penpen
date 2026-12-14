@@ -20,6 +20,10 @@ PenPen is an all-in-one LLM CLI tool featuring a REPL, RAG, AI Tools & Agents, a
 
 Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases](https://github.com/hellharicot/penpen/releases), extract them, and add the `penpen` binary to your `$PATH`.
 
+### Font
+
+PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of these fonts in your terminal, or the icons show as empty boxes.
+
 ## Features
 
 ### Multi-Providers

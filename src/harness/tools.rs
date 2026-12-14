@@ -28,6 +28,8 @@ use crate::harness::snapshot::Snapshot;
 use crate::harness::state::{Status, simple_state, spec_state};
 use crate::harness::test_scope::TestsGuard;
 use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir, repo_root};
+use crate::utils::icons::{ACCEPT, COMMENT, DIFF, REFUSE};
+use crate::utils::icons::{FAILED, OK, PAUSED, WARNING};
 use crate::utils::{
     AbortSignal, IS_STDIN_TERMINAL, color_text, confirm, create_abort_signal, dimmed_text,
     ensure_newline_if_needed, select_menu,
@@ -363,7 +365,10 @@ async fn check_report(
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     if let Some(refusal) = check_scope(&task)? {
         let files = refusal["outside_outline"].to_string();
-        println!("✗ {} changed files outside its outline: {files}", task.id);
+        println!(
+            "{FAILED} {} changed files outside its outline: {files}",
+            task.id
+        );
         log_tool_event(context, "outside_outline", call, &files);
         return Ok(Some(refusal));
     }
@@ -380,7 +385,7 @@ async fn rename(
     let reason = "it writes files";
     if is_yes_man(context) {
         println!("{}", rename.describe());
-        println!("✓ accepted (yes_man)");
+        println!("{OK} accepted (yes_man)");
     } else if let Some(refusal) = ask_authorization(context, call, &rename.describe(), reason).await
     {
         return Ok(refusal);
@@ -424,7 +429,7 @@ async fn delegate(
             // So that they are in the diff, and stay with the code.
             let title = "add the checks of the review";
             if let Err(err) = git_commit_task("review", CommitType::Test, title, "") {
-                println!("⚠ The tests of the review are not committed: {err}");
+                println!("{WARNING} The tests of the review are not committed: {err}");
             }
         }
         return to_output(result);
@@ -432,7 +437,7 @@ async fn delegate(
     let pilot = current_pilot(context).unwrap_or_default();
     print!("{}", ensure_newline_if_needed());
     println!(
-        "⏸ sub-agent interrupted ({}), its session is kept.",
+        "{PAUSED} sub-agent interrupted ({}), its session is kept.",
         call.name
     );
     let question = format!("Message for {pilot} (Enter to stop it too):");
@@ -546,12 +551,12 @@ async fn eval_shell_command(
     }
     let problem = guard.map(|v| v.restore()).transpose()?.flatten();
     if let Some(problem) = &problem {
-        println!("⚠ {problem}.");
+        println!("{WARNING} {problem}.");
     }
     let undone = tests_guard.map(|v| v.restore()).transpose()?;
     let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
     if let Some(files) = &undone {
-        println!("⚠ %tester% may only change tests. Put back as before: {files}");
+        println!("{WARNING} %tester% may only change tests. Put back as before: {files}");
         log_tool_event(context, "outside_tests", call, files);
     }
     if let (Some(before), Some(sandbox)) = (before, &sandbox) {
@@ -584,7 +589,7 @@ async fn review_changes(
     result: Result<Value>,
 ) -> Result<Value> {
     let after = Snapshot::take(repo).inspect_err(|err| {
-        println!("⚠ Unable to tell what the command changed: {err}");
+        println!("{WARNING} Unable to tell what the command changed: {err}");
     })?;
     let files = before.changed(&after)?;
     if files.is_empty() {
@@ -608,7 +613,7 @@ async fn review_changes(
     let diff = before.diff(&after)?;
     if is_yes_man(context) {
         print_diff(&diff, MAX_DIFF_LINES);
-        println!("✓ accepted (yes_man)");
+        println!("{OK} accepted (yes_man)");
     } else if let Some(mut refusal) = ask_changes(call, context, &output, &diff).await {
         refusal["changes"] = undo(repo, before, &after, files)?.into();
         // It ran: what it said can help to do better.
@@ -650,7 +655,7 @@ async fn ask_changes(
     let line = printable(str_argument(call, "command"));
     let failed = match output["exit_code"].as_i64() {
         Some(0) | None => String::new(),
-        Some(code) => format!("\n\n⚠ It failed (exit code {code})."),
+        Some(code) => format!("\n\n{WARNING} It failed (exit code {code})."),
     };
     let message = format!("changed files, with:\n\n{line}{failed}\n");
     print_intervention_banner(context, &message);
@@ -659,12 +664,12 @@ async fn ask_changes(
     loop {
         let mut options = vec![
             // First, as Enter picks it.
-            "❌ deny, and undo them  [default]".to_string(),
-            "✅ accept".to_string(),
-            "✏️ clarify, and undo them".to_string(),
+            format!("{REFUSE} deny, and undo them  [default]"),
+            format!("{ACCEPT} accept"),
+            format!("{COMMENT} clarify, and undo them"),
         ];
         if is_cut {
-            options.push("📄 show the whole diff".to_string());
+            options.push(format!("{DIFF} show the whole diff"));
         }
         let decision = spawn_blocking(|| select_menu("Keep these changes?", options)).await;
         match decision {
@@ -757,11 +762,13 @@ async fn ask_authorization(
     let tool = call.name.clone();
     if let Some(problem) = sandbox::problem().filter(|_| is_oracle_tool(&call.name)) {
         static IS_TOLD: Once = Once::new();
-        IS_TOLD.call_once(|| println!("\n⚠ No sandbox, so you are asked each time: {problem}."));
+        IS_TOLD.call_once(|| {
+            println!("\n{WARNING} No sandbox, so you are asked each time: {problem}.")
+        });
     }
     let warning = base_branch(context)
         .filter(|v| names_branch(line, v))
-        .map(|v| format!("\n⚠ It names `{v}`, your branch."))
+        .map(|v| format!("\n{WARNING} It names `{v}`, your branch."))
         .unwrap_or_default();
     print_intervention_banner(
         context,
@@ -775,9 +782,9 @@ async fn ask_authorization(
             &format!("{tool}: allow this command to run?"),
             vec![
                 // First, as Enter picks it.
-                "❌ deny  [default]".to_string(),
-                "✅ allow".to_string(),
-                "✏️ clarify".to_string(),
+                format!("{REFUSE} deny  [default]"),
+                format!("{ACCEPT} allow"),
+                format!("{COMMENT} clarify"),
             ],
         )
     })

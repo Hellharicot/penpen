@@ -3,6 +3,7 @@ use crate::chat::{AppContext, Conversation, Input, LastMessage, chat_completions
 use crate::client::{Model, ModelType, init_client};
 use crate::config::paths;
 use crate::render::{MarkdownRender, render_options};
+use crate::utils::icons::WORKING;
 use crate::utils::{edit_file, get_env_name, list_file_names, strip_think_tag};
 
 use anyhow::{Context, Result, bail};
@@ -364,7 +365,7 @@ impl Conversation {
             anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
         };
         print!(
-            "\n📢 {}Compressing the session.{}\n",
+            "\n{WORKING} {}Compressing the session.{}\n",
             anstyle::Style::new()
                 .fg_color(Some(color))
                 .effects(anstyle::Effects::ITALIC)
