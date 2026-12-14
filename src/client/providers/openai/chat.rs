@@ -1,5 +1,6 @@
-//! OpenAI's chat completions API, also spoken by many other servers.
-use super::shared::{
+//! OpenAI's chat completions API. Other servers speak it too, more or less: what they do
+//! differently is accepted in replies.
+use super::messages::{
     DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestMessage, Stop, StreamOptions, Tool,
     ToolCallDeltas, Usage, build_messages, read_tool_calls, text, tools,
 };
@@ -14,11 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 #[derive(Clone)]
-pub struct OpenAiFormat {
-    /// Asks for token usage at the end of a stream. Not every server that speaks this
-    /// format accepts the option.
-    pub stream_usage: bool,
-}
+pub struct OpenAiFormat;
 
 impl WireFormat for OpenAiFormat {
     type Request = Request;
@@ -44,7 +41,7 @@ impl WireFormat for OpenAiFormat {
             top_p: data.top_p,
             params,
             stream: data.stream.then_some(true),
-            stream_options: (data.stream && self.stream_usage).then_some(INCLUDE_USAGE),
+            stream_options: data.stream.then_some(INCLUDE_USAGE),
             tools: data.functions.map(tools),
         })
     }
@@ -63,6 +60,7 @@ impl WireFormat for OpenAiFormat {
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.cached_tokens(),
+            ..Default::default()
         })
     }
 
@@ -171,7 +169,7 @@ struct ReplyMessage {
 pub struct Event {
     #[serde(default, deserialize_with = "nullable")]
     choices: Vec<StreamChoice>,
-    /// In the last event only, when asked for.
+    /// In the last event only.
     usage: Option<Usage>,
 }
 

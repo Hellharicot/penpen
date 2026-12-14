@@ -3,7 +3,7 @@
 //! those that work on one, kept in `pilot_sessions/<phase>/`.
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
-use crate::chat::{AppContext, eval_tool_calls, patch_messages};
+use crate::chat::{ANSWER_CUT, AppContext, eval_tool_calls, patch_messages};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     SseHandler, init_client,
@@ -312,14 +312,7 @@ async fn subagent_stream_once(
     }
     render_ret?;
     send_ret.context("Sub-agent chat-completions streaming call failed")?;
-    let (text, tool_calls, usage) = handler.take_with_usage();
-    Ok(crate::client::ChatCompletionsOutput {
-        text,
-        tool_calls,
-        input_tokens: usage.map(|(i, _, _)| i),
-        output_tokens: usage.map(|(_, _, o)| o),
-        cached_tokens: usage.map(|(_, c, _)| c),
-    })
+    Ok(handler.into_output())
 }
 
 /// Streams when the global `stream` flag is on. Transient errors are retried.
@@ -513,8 +506,15 @@ pub(crate) async fn run_subagent_session_inner(
                 cost,
             );
         }
+        if output.is_cut {
+            println!("{WARNING} {ANSWER_CUT}");
+        }
         if output.tool_calls.is_empty() {
             final_text = output.text;
+            if output.is_cut {
+                // Its caller would take it for the whole answer.
+                final_text.push_str(&format!("\n\nWarning: {ANSWER_CUT}"));
+            }
             completed = true;
             break;
         }
@@ -999,6 +999,7 @@ mod tests {
                 input_tokens: Some(1),
                 output_tokens: Some(1),
                 cached_tokens: Some(0),
+                is_cut: false,
             })
         }
         async fn chat_completions_streaming(

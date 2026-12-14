@@ -137,7 +137,7 @@ async fn run(
         if results.is_empty() {
             return Ok(strip_think_tag(&text).trim().to_string());
         }
-        input = input.merge_tool_results(text, results);
+        input = input.with_tool_round(text, results);
     }
 }
 

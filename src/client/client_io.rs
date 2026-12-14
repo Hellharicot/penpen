@@ -17,6 +17,8 @@ pub struct ChatCompletionsOutput {
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
     pub cached_tokens: Option<u64>,
+    /// The answer stopped at a limit, of its length or of the context.
+    pub is_cut: bool,
 }
 
 #[cfg(test)]

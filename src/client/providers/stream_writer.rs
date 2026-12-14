@@ -30,11 +30,6 @@ impl<'a> StreamWriter<'a> {
         self.thinking.text(text, &mut |v| self.handler.text(v))
     }
 
-    /// Text whose reasoning block the caller renders itself.
-    pub fn raw_text(&mut self, text: &str) -> Result<()> {
-        self.handler.text(text)
-    }
-
     pub fn thinking(&mut self, text: &str) -> Result<()> {
         self.thinking.thinking(text, &mut |v| self.handler.text(v))
     }
@@ -71,6 +66,11 @@ impl<'a> StreamWriter<'a> {
             .usage(input_tokens, cached_tokens, output_tokens);
     }
 
+    /// The answer stopped at a limit.
+    pub fn cut(&mut self) {
+        self.handler.cut();
+    }
+
     pub fn finish(mut self) -> Result<()> {
         self.close_thinking()?;
         for call in self.calls {
@@ -98,16 +98,16 @@ pub fn parse_arguments(name: &str, arguments: &str) -> Result<Value> {
 const OPEN: &str = "<think>\n";
 const CLOSE: &str = "\n</think>\n\n";
 
-pub type Sink<'a> = &'a mut dyn FnMut(&str) -> Result<()>;
+type Sink<'a> = &'a mut dyn FnMut(&str) -> Result<()>;
 
 /// Opens and closes the block as reasoning and answer text arrive in pieces.
 #[derive(Debug, Default)]
-pub struct ThinkingBlock {
+struct ThinkingBlock {
     is_open: bool,
 }
 
 impl ThinkingBlock {
-    pub fn thinking(&mut self, text: &str, out: Sink) -> Result<()> {
+    fn thinking(&mut self, text: &str, out: Sink) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         }
@@ -118,7 +118,7 @@ impl ThinkingBlock {
         out(text)
     }
 
-    pub fn text(&mut self, text: &str, out: Sink) -> Result<()> {
+    fn text(&mut self, text: &str, out: Sink) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         }
@@ -126,7 +126,7 @@ impl ThinkingBlock {
         out(text)
     }
 
-    pub fn close(&mut self, out: Sink) -> Result<()> {
+    fn close(&mut self, out: Sink) -> Result<()> {
         if self.is_open {
             out(CLOSE)?;
             self.is_open = false;
@@ -139,5 +139,37 @@ pub fn with_thinking(thinking: Option<&str>, text: &str) -> String {
     match thinking {
         Some(thinking) => format!("{OPEN}{thinking}{CLOSE}{text}"),
         None => text.to_string(),
+    }
+}
+
+/// The reasoning a text starts with, and the rest.
+pub fn split_thinking(text: &str) -> (Option<&str>, &str) {
+    let block = text.trim_start().strip_prefix(OPEN.trim_end());
+    match block.and_then(|v| v.split_once(CLOSE.trim())) {
+        Some((thinking, rest)) => {
+            let thinking = Some(thinking.trim()).filter(|v| !v.is_empty());
+            (thinking, rest.trim_start())
+        }
+        None => (None, text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{split_thinking, with_thinking};
+
+    #[test]
+    fn reasoning_is_told_from_the_answer() {
+        let text = with_thinking(Some("hm"), "Use <think> tags.");
+        assert_eq!(split_thinking(&text), (Some("hm"), "Use <think> tags."));
+        assert_eq!(
+            split_thinking("No <think>a</think>"),
+            (None, "No <think>a</think>")
+        );
+        assert_eq!(split_thinking("<think>\n</think>\n\nHi"), (None, "Hi"));
+        assert_eq!(
+            split_thinking("<think>\nnever closed"),
+            (None, "<think>\nnever closed")
+        );
     }
 }

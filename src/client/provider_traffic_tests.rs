@@ -5,7 +5,7 @@
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
 use super::pipeline::fetch_models;
-use super::providers::kinds;
+use super::providers::list_client_types;
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, FunctionDeclaration, ImageUrl, Message,
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
@@ -157,9 +157,9 @@ fn rich_chat(stream: bool) -> ChatCompletionsData {
             .with_thought_signature(Some(format!("sig-{id}")));
         ToolResult::new(call, json!({"sky": "clear"}))
     };
-    let calls = |results, sequence| {
-        let mut calls = MessageContentToolCalls::new(results, "Let me check.".into());
-        calls.sequence = sequence;
+    let calls = |results| {
+        let text = "<think>\nso\n</think>\n\nLet me check.";
+        let calls = MessageContentToolCalls::new(results, text.into());
         Message::new(MessageRole::Assistant, MessageContent::ToolCalls(calls))
     };
     let functions: Vec<FunctionDeclaration> = serde_json::from_value(json!([
@@ -203,9 +203,10 @@ fn rich_chat(stream: bool) -> ChatCompletionsData {
                     },
                 ]),
             ),
-            calls(vec![call("call-1", "Paris"), call("call-2", "Oslo")], false),
+            calls(vec![call("call-1", "Paris"), call("call-2", "Oslo")]),
             user("And twice in a row?"),
-            calls(vec![call("call-3", "Rome"), call("call-4", "Bern")], true),
+            calls(vec![call("call-3", "Rome")]),
+            calls(vec![call("call-4", "Bern")]),
         ],
         temperature: Some(0.5),
         top_p: Some(0.25),
@@ -224,13 +225,21 @@ fn simple_chat() -> ChatCompletionsData {
     }
 }
 
+fn usage(output: &ChatCompletionsOutput) -> [Option<u64>; 3] {
+    [
+        output.input_tokens,
+        output.cached_tokens,
+        output.output_tokens,
+    ]
+}
+
 async fn chat_case(client: &dyn Client, data: ChatCompletionsData, reply: Reply) -> Value {
     let server = serve_once(reply);
     let result = send_chat(client, data).await.map(|v| {
         json!({
             "text": v.text,
             "tool_calls": v.tool_calls,
-            "usage": [v.input_tokens, v.cached_tokens, v.output_tokens],
+            "usage": usage(&v),
         })
     });
     json!({"request": server.join().unwrap(), "result": outcome(result)})
@@ -241,17 +250,18 @@ async fn stream_case(client: &dyn Client, reply: Reply) -> Value {
     let (tx, mut rx) = unbounded_channel();
     let mut handler = SseHandler::new(tx, create_abort_signal());
     let sent = send_chat_streaming(client, &mut handler, rich_chat(true)).await;
-    let (text, tool_calls, usage) = handler.take_with_usage();
+    let output = handler.into_output();
     let mut shown = String::new();
     while let Ok(SseEvent::Text(v)) = rx.try_recv() {
         shown.push_str(&v);
     }
-    assert_eq!(shown, text);
+    assert_eq!(shown, output.text);
+    let usage = output.input_tokens.map(|_| usage(&output));
     let result = sent.map(|_| {
         json!({
-            "text": text,
-            "tool_calls": ToolCall::dedup(tool_calls),
-            "usage": usage.map(|(input, cached, output)| [input, cached, output]),
+            "text": output.text,
+            "tool_calls": ToolCall::dedup(output.tool_calls),
+            "usage": usage,
         })
     });
     json!({"request": server.join().unwrap(), "result": outcome(result)})
@@ -403,15 +413,77 @@ fn gemini_events() -> Reply {
     ]))
 }
 
+fn mistral_usage() -> Value {
+    json!({
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "total_tokens": 120,
+        "prompt_tokens_details": {"cached_tokens": 40},
+    })
+}
+
+fn mistral_reply() -> Reply {
+    let text = |v: &str| json!({"type": "text", "text": v});
+    Reply::json(json!({
+        "id": "r1", "object": "chat.completion", "model": "m",
+        "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": [text("thin"), text("king")], "closed": true},
+                text("Sunny"),
+                {"type": "reference", "reference_ids": [1, "b"]},
+                text("."),
+            ],
+            "tool_calls": [
+                {"id": "c1", "index": 0, "type": "function",
+                    "function": {"name": "weather", "arguments": "{\"city\":\"Nice\"}"}},
+                {"id": "c2", "index": 1, "type": "function",
+                    "function": {"name": "now", "arguments": "{}"}},
+            ],
+        }}],
+        "usage": mistral_usage(),
+    }))
+}
+
+fn mistral_events() -> Reply {
+    let event = |delta: Value, finish_reason: Value| {
+        json!({
+            "id": "r1", "object": "chat.completion.chunk", "model": "m",
+            "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}],
+        })
+    };
+    let delta = |content: Value| event(json!({"content": content}), json!(null));
+    let text = |v: &str| json!({"type": "text", "text": v});
+    let thinking = |v: &[Value]| json!({"type": "thinking", "thinking": v});
+    let calls = json!({"content": "", "tool_calls": [
+        {"id": "c1", "index": 0, "function": {"name": "weather", "arguments": "{\"city\":\"Nice\"}"}},
+        {"id": "c2", "index": 1, "function": {"name": "now", "arguments": "{}"}},
+    ]});
+    let mut last = event(calls, json!("tool_calls"));
+    last["usage"] = mistral_usage();
+    Reply::sse(
+        &[
+            event(json!({"role": "assistant", "content": ""}), json!(null)),
+            delta(json!([thinking(&[text("thin")])])),
+            delta(json!([thinking(&[text("king")])])),
+            delta(json!([thinking(&[]), text("Sun")])),
+            delta(json!("ny.")),
+            last,
+        ],
+        true,
+    )
+}
+
 async fn openai_like(entry: Value) -> Vec<(&'static str, Value)> {
-    let client = make_client(&entry, chat_model());
+    chat_cases(&entry, openai_reply(), openai_events()).await
+}
+
+async fn chat_cases(entry: &Value, reply: Reply, events: Reply) -> Vec<(&'static str, Value)> {
+    let client = make_client(entry, chat_model());
     let client = client.as_ref();
     vec![
-        (
-            "chat",
-            chat_case(client, rich_chat(false), openai_reply()).await,
-        ),
-        ("chat_stream", stream_case(client, openai_events()).await),
+        ("chat", chat_case(client, rich_chat(false), reply).await),
+        ("chat_stream", stream_case(client, events).await),
         (
             "chat_error",
             chat_case(client, simple_chat(), api_error()).await,
@@ -428,18 +500,12 @@ async fn openai() {
     cases.push(("chat_params", params_case(&entry, params).await));
     let reply = json!({"data": [{"id": "gpt-b"}, {"id": "gpt-a"}, {"id": "whisper-1"}]});
     cases.push(("models", models_case(&entry, reply).await));
-    check("openai", cases);
-}
-
-#[tokio::test]
-async fn openai_compatible() {
-    let entry = |name: &str| json!({"type": "openai-compatible", "name": name, "api_key": "key", "api_base": "https://compat.test/v1/"});
-    let mut cases = openai_like(entry("snap-compat")).await;
-    let entry = json!({"type": "openai-compatible", "name": "deepseek"});
+    let entry =
+        json!({"type": "openai", "name": "snap-local", "api_base": "http://local.test/v1/"});
     let client = make_client(&entry, chat_model());
     let case = chat_case(client.as_ref(), simple_chat(), openai_reply()).await;
-    cases.push(("known_name_without_key_or_base", case));
-    check("openai-compatible", cases);
+    cases.push(("other_server_without_key", case));
+    check("openai", cases);
 }
 
 #[tokio::test]
@@ -451,18 +517,21 @@ async fn azure_openai() {
 #[tokio::test]
 async fn mistral() {
     let entry = json!({"type": "mistral", "name": "snap-mistral", "api_key": "key"});
-    let mut cases = openai_like(entry.clone()).await;
+    let mut cases = chat_cases(&entry, mistral_reply(), mistral_events()).await;
     let mut model = chat_model();
     model.reasoning = Some(json!("high"));
     let client = make_client(&entry, model);
-    let case = chat_case(client.as_ref(), simple_chat(), openai_reply()).await;
-    cases.push(("chat_reasoning", case));
-    let params = json!({"random_seed": 7, "stop": "END", "safe_prompt": true});
+    let case = chat_case(client.as_ref(), rich_chat(false), mistral_reply()).await;
+    cases.push(("chat_reasoning", case["request"]["body"].clone()));
+    let params = json!({
+        "random_seed": 7, "stop": "END", "safe_prompt": true, "service_tier": "auto",
+        "response_format": {"type": "json_object"},
+    });
     cases.push(("chat_params", params_case(&entry, params).await));
     let reply = json!({"object": "list", "data": [
         {
             "id": "large-2611", "aliases": ["large-latest"], "max_context_length": 262144,
-            "capabilities": {"completion_chat": true, "function_calling": true, "vision": true},
+            "capabilities": {"completion_chat": true, "function_calling": true, "vision": true, "reasoning": true},
         },
         {
             "id": "large-latest", "aliases": ["large-2611"], "max_context_length": 262144,
@@ -492,6 +561,15 @@ async fn claude() {
         ),
     ];
     let mut cases = cases;
+    let providers = &mut ALL_PROVIDER_MODELS.iter();
+    let bundled = providers.find(|v| v.provider == "claude").unwrap();
+    let thinking = bundled
+        .models
+        .iter()
+        .find(|v| v.name.ends_with(":thinking"));
+    let client = make_client(&entry, thinking.unwrap().clone());
+    let case = chat_case(client.as_ref(), simple_chat(), api_error()).await;
+    cases.push(("chat_bundled_thinking", case["request"]["body"].clone()));
     // The model's `params` go over the client's.
     let entry = json!({"type": "claude", "name": "snap-claude", "api_key": "key",
         "params": {"top_k": 5, "stop_sequences": ["STOP"]}});
@@ -609,40 +687,12 @@ async fn gemini() {
     check("gemini", cases);
 }
 
-/// Bundled models that change the request body, e.g. to turn thinking on.
-#[tokio::test]
-async fn bundled_models_with_special_bodies() {
-    let mut cases = vec![];
-    for (kind, model) in [
-        ("claude", "claude-opus-4-6:thinking"),
-        ("qianwen", "qwen3.5-plus"),
-        ("qianwen", "qwen3-max:thinking"),
-        ("zhipuai", "glm-5:instruct"),
-        ("openrouter", "perplexity/sonar-deep-research"),
-    ] {
-        let provider = ALL_PROVIDER_MODELS.iter().find(|v| v.provider == kind);
-        let models = &provider.unwrap().models;
-        let data = models.iter().find(|v| v.name == model).unwrap().clone();
-        let entry_type = match kind {
-            "claude" => kind,
-            _ => "openai-compatible",
-        };
-        let entry = json!({
-            "type": entry_type, "name": format!("snap-{kind}"), "api_key": "key", "api_base": "https://host.test",
-        });
-        let client = make_client(&entry, data);
-        let case = chat_case(client.as_ref(), simple_chat(), api_error()).await;
-        cases.push((format!("{kind}:{model}"), case["request"]["body"].clone()));
-    }
-    let cases = cases.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-    check("bundled-models", cases);
-}
-
 /// A provider without snapshots could change what it sends without anyone noticing.
 #[test]
 fn every_provider_has_traffic_snapshots() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/provider_traffic");
-    let missing: Vec<_> = kinds()
+    let missing: Vec<_> = list_client_types()
+        .into_iter()
         .filter(|kind| !dir.join(format!("{kind}.json")).exists())
         .collect();
     assert!(

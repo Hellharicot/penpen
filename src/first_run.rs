@@ -1,9 +1,6 @@
 //! The first start, without any client: finds or asks for a provider, then its models.
 use crate::client::API_KEY;
-use crate::client::{
-    OPENAI_COMPATIBLE, compatible_api_base, list_client_types, list_models, providers_with_key,
-    setup_prompts,
-};
+use crate::client::{list_client_types, list_models, providers_with_key, setup_prompts};
 use crate::config::env::save_env_variable;
 use crate::config::file::load_settings;
 use crate::config::providers::ProviderEntry;
@@ -38,21 +35,13 @@ pub async fn ensure_clients() -> Result<()> {
 }
 
 fn ask_client() -> Result<ProviderEntry> {
-    let kind = Select::new("API provider:", list_client_types()).prompt()?;
+    let kind = Select::new("API provider:", list_client_types())
+        .with_help_message("For another server with OpenAI's API, see clients.example.yaml")
+        .prompt()?;
     let mut entry = ProviderEntry::named(kind);
-    if kind == OPENAI_COMPATIBLE {
-        let name = ask("Name of the server", true, None)?;
-        entry.name = Some(name.trim().replace(' ', "-"));
-    }
-    let api_base = compatible_api_base(kind);
-    if kind == OPENAI_COMPATIBLE || api_base.is_some_and(|v| v.contains('{')) {
-        let example = api_base.unwrap_or("http://localhost:11434/v1");
-        let api_base = ask("API base", true, Some(&format!("e.g. {example}")))?;
-        entry.settings.insert("api_base".into(), api_base.into());
-    }
-    let prompts = setup_prompts(kind).unwrap_or_default();
-    for prompt in prompts.iter().filter(|v| v.key != API_KEY) {
-        let value = ask(prompt.label, true, prompt.help)?;
+    let prompts = setup_prompts(kind).iter();
+    for prompt in prompts.filter(|v| v.key != API_KEY) {
+        let value = ask(prompt.label, prompt.help)?;
         entry.settings.insert(prompt.key.into(), value.into());
     }
     let variable = entry.env_name(API_KEY);
@@ -70,12 +59,9 @@ fn ask_client() -> Result<ProviderEntry> {
     Ok(entry)
 }
 
-fn ask(label: &str, is_required: bool, help: Option<&str>) -> Result<String> {
+fn ask(label: &str, help: Option<&str>) -> Result<String> {
     let label = format!("{label}:");
-    let mut text = Text::new(&label);
-    if is_required {
-        text = text.with_validator(required!("This field is required"));
-    }
+    let mut text = Text::new(&label).with_validator(required!("This field is required"));
     if let Some(help) = help {
         text = text.with_help_message(help);
     }

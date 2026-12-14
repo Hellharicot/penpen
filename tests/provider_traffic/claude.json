@@ -93,6 +93,25 @@
                 "input": {
                   "city": "Rome"
                 }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
               },
               {
                 "type": "tool_use",
@@ -107,11 +126,6 @@
           {
             "role": "user",
             "content": [
-              {
-                "type": "tool_result",
-                "tool_use_id": "call-3",
-                "content": "{\"sky\":\"clear\"}"
-              },
               {
                 "type": "tool_result",
                 "tool_use_id": "call-4",
@@ -268,6 +282,25 @@
                 "input": {
                   "city": "Rome"
                 }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
               },
               {
                 "type": "tool_use",
@@ -282,11 +315,6 @@
           {
             "role": "user",
             "content": [
-              {
-                "type": "tool_result",
-                "tool_use_id": "call-3",
-                "content": "{\"sky\":\"clear\"}"
-              },
               {
                 "type": "tool_result",
                 "tool_use_id": "call-4",
@@ -373,6 +401,20 @@
     },
     "result": {
       "error": "bad key (type: auth)"
+    }
+  },
+  "chat_bundled_thinking": {
+    "model": "claude-opus-4-6",
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      }
+    ],
+    "max_tokens": 24000,
+    "thinking": {
+      "type": "enabled",
+      "budget_tokens": 16000
     }
   },
   "chat_params": {

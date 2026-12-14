@@ -1,21 +1,17 @@
-//! Mistral's chat API: close to OpenAI's, with structured content, references and
-//! reasoning.
+//! Mistral's chat completions API: https://docs.mistral.ai/api/endpoint/chat
 use crate::client::providers::helpers::nullable;
-use crate::client::providers::openai_dialect::{
-    DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestToolCall, Stop, StreamOptions, Tool,
-    ToolCallDeltas, Usage, batch_size, read_tool_calls, text, tools,
+use crate::client::providers::stream_writer::{
+    StreamWriter, parse_arguments, split_thinking, with_thinking,
 };
-use crate::client::providers::stream_writer::StreamWriter;
-use crate::client::providers::stream_writer::{Sink, ThinkingBlock};
 use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
-    ChatCompletionsData, ChatCompletionsOutput, Message, MessageContent, MessageContentToolCalls,
-    MessageRole, Model, ToolResult,
+    ChatCompletionsData, ChatCompletionsOutput, FunctionDeclaration, JsonSchema, Message,
+    MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolCall,
+    ToolResult,
 };
-use crate::utils::strip_think_tag;
+use crate::utils::sha256;
 
-use anyhow::{Result, bail};
-use serde::de::IgnoredAny;
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -25,104 +21,103 @@ pub struct MistralFormat;
 impl WireFormat for MistralFormat {
     type Request = Request;
     type Response = Response;
-    type Event = Event;
+    /// Every event of the stream is a partial reply.
+    type Event = Response;
     type StreamState = StreamState;
     type Params = Params;
 
     fn build_request(
         &self,
         data: ChatCompletionsData,
-        params: Params,
+        mut params: Params,
         model: &Model,
     ) -> Result<Request> {
-        let mut call_ids = CallIds::default();
-        let messages = data.messages.into_iter();
-        let messages = messages
-            .flat_map(|v| build_messages(v, &mut call_ids))
-            .collect();
-        let mut request = Request {
+        let messages = build_messages(data.messages, can_reason(model));
+        let tools = data.functions.filter(|v| !v.is_empty());
+        if tools.is_none() {
+            // About the tools of the request: refused without any.
+            params.tool_choice = None;
+            params.parallel_tool_calls = None;
+        }
+        Ok(Request {
             model: model.real_name().to_string(),
+            prompt_cache_key: cache_key(&messages)?,
             messages,
             max_tokens: model.max_tokens_param(),
             temperature: data.temperature,
             top_p: data.top_p,
-            reasoning_effort: None,
-            reasoning: None,
-            reasoning_fields: Map::new(),
+            reasoning: read_reasoning(model)?,
             params,
-            tools: data.functions.filter(|v| !v.is_empty()).map(tools),
+            tools: tools.map(|v| v.into_iter().map(Tool::new).collect()),
             stream: data.stream.then_some(true),
-            stream_options: data.stream.then_some(INCLUDE_USAGE),
-        };
-        // `reasoning` is an effort, or an object whose fields go straight into the body.
-        match model.reasoning() {
-            Some(Value::String(effort)) => request.reasoning_effort = Some(effort.clone()),
-            Some(Value::Object(fields)) => request.reasoning_fields = fields.clone(),
-            other => request.reasoning = other.cloned(),
-        }
-        Ok(request)
+        })
     }
 
     fn read_response(&self, response: Response) -> Result<ChatCompletionsOutput> {
-        let choice = response.choices.into_iter().next();
-        let message = choice.map(|v| v.message).unwrap_or_default();
-        let mut text = String::new();
-        let mut out = |v: &str| -> Result<()> {
-            text.push_str(v);
-            Ok(())
+        let Some(choice) = response.choices.into_iter().next() else {
+            bail!("No answer in the reply");
         };
-        let mut renderer = OutputRenderer::default();
-        let reasoning = reasoning_text(&message.reasoning_content, &message.reasoning);
-        renderer.thinking.thinking(reasoning, &mut out)?;
-        renderer.content(&message.content, &mut out)?;
-        renderer.finish(&mut out)?;
-        let usage = response.usage;
+        let is_cut = is_cut(choice.finish_reason)?;
+        let (mut thinking, mut text) = (String::new(), String::new());
+        for piece in read_content(choice.message.content) {
+            match piece {
+                Piece::Thinking(v) => thinking.push_str(&v),
+                Piece::Text(v) => text.push_str(&v),
+            }
+        }
+        let calls = choice.message.tool_calls.into_iter().map(PartialCall::new);
+        let usage = response.usage.unwrap_or_default();
         Ok(ChatCompletionsOutput {
-            text,
-            tool_calls: read_tool_calls(message.tool_calls)?,
+            text: with_thinking(Some(thinking.trim()).filter(|v| !v.is_empty()), &text),
+            tool_calls: calls.map(|v| v.finish(is_cut)).collect::<Result<_>>()?,
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
-            cached_tokens: usage.cached_tokens(),
+            cached_tokens: usage.prompt_tokens_details.cached_tokens,
+            is_cut,
         })
     }
 
     fn on_event(
         &self,
         state: &mut StreamState,
-        event: Event,
+        event: Response,
         out: &mut StreamWriter,
     ) -> Result<()> {
-        if let Some(message) = event.error.as_ref().and_then(|v| v["message"].as_str()) {
-            bail!("{message}");
-        }
         if let Some(usage) = event.usage {
-            usage.write(out);
+            out.usage(
+                usage.prompt_tokens.unwrap_or_default(),
+                usage
+                    .prompt_tokens_details
+                    .cached_tokens
+                    .unwrap_or_default(),
+                usage.completion_tokens.unwrap_or_default(),
+            );
         }
-        let delta = event.choices.into_iter().next().map(|v| v.delta);
-        let delta = delta.unwrap_or_default();
-        // The renderer handles the reasoning block itself.
-        let renderer = &mut state.renderer;
-        renderer.content(&delta.content, &mut |v| out.raw_text(v))?;
-        let reasoning = reasoning_text(&delta.reasoning_content, &delta.reasoning);
-        renderer
-            .thinking
-            .thinking(reasoning, &mut |v| out.raw_text(v))?;
-        for piece in delta.tool_calls {
-            state.calls.push(piece);
+        let Some(choice) = event.choices.into_iter().next() else {
+            return Ok(());
+        };
+        for piece in read_content(choice.message.content) {
+            match piece {
+                Piece::Thinking(v) => out.thinking(&v)?,
+                Piece::Text(v) => out.text(&v)?,
+            }
+        }
+        for piece in choice.message.tool_calls {
+            state.push(piece);
+        }
+        if is_cut(choice.finish_reason)? {
+            state.is_cut = true;
+            out.cut();
         }
         Ok(())
     }
 
     fn on_end(&self, state: &mut StreamState, out: &mut StreamWriter) -> Result<()> {
-        state.renderer.finish(&mut |v| out.raw_text(v))?;
-        state.calls.finish(out)
+        for call in std::mem::take(&mut state.calls) {
+            out.tool_call(call.finish(state.is_cut)?)?;
+        }
+        Ok(())
     }
-}
-
-#[derive(Default)]
-pub struct StreamState {
-    renderer: OutputRenderer,
-    calls: ToolCallDeltas,
 }
 
 /// What users can set under `params:` in `clients.yaml`.
@@ -130,16 +125,48 @@ pub struct StreamState {
 #[serde(deny_unknown_fields)]
 pub struct Params {
     #[serde(skip_serializing_if = "Option::is_none")]
-    random_seed: Option<i64>,
+    random_seed: Option<u64>,
+    /// One sequence or several.
     #[serde(skip_serializing_if = "Option::is_none")]
     stop: Option<Stop>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    top_k: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     frequency_penalty: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     presence_penalty: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repetition_penalty: Option<f64>,
+    /// `auto`, `none`, `any`, `required` or one function.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel_tool_calls: Option<bool>,
+    /// `{type: json_object}`, or `json_schema` with its schema.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<Map<String, Value>>,
     /// Prepends Mistral's safety prompt.
     #[serde(skip_serializing_if = "Option::is_none")]
     safe_prompt: Option<bool>,
+    /// Moderation of what is sent and received.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guardrails: Option<Vec<Map<String, Value>>>,
+    /// `auto`, `priority`, `fast` or `standard_only`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    watermarking: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum Stop {
+    One(String),
+    Many(Vec<String>),
 }
 
 // ---- Request -------------------------------------------------------------------
@@ -148,505 +175,657 @@ pub struct Params {
 pub struct Request {
     model: String,
     messages: Vec<RequestMessage>,
+    prompt_cache_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<isize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_effort: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning: Option<Value>,
     #[serde(flatten)]
-    reasoning_fields: Map<String, Value>,
+    reasoning: Reasoning,
     #[serde(flatten)]
     params: Params,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<Tool>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stream: Option<bool>,
+}
+
+/// The `reasoning` of a model: an effort alone, or these fields.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Reasoning {
     #[serde(skip_serializing_if = "Option::is_none")]
-    stream_options: Option<StreamOptions>,
+    reasoning_effort: Option<String>,
+    /// `reasoning`, for Mistral's system prompt for reasoning models.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_mode: Option<String>,
+}
+
+fn read_reasoning(model: &Model) -> Result<Reasoning> {
+    match model.reasoning() {
+        None | Some(Value::Null) => Ok(Reasoning::default()),
+        Some(Value::String(effort)) => Ok(Reasoning {
+            reasoning_effort: Some(effort.clone()),
+            prompt_mode: None,
+        }),
+        Some(fields) => Reasoning::deserialize(fields).with_context(|| {
+            format!(
+                "Invalid `reasoning` for '{}': give an effort, such as `high`",
+                model.id()
+            )
+        }),
+    }
+}
+
+fn can_reason(model: &Model) -> bool {
+    model.data().supports_reasoning || model.reasoning().is_some()
 }
 
 #[derive(Serialize)]
-#[serde(untagged)]
+#[serde(tag = "role", rename_all = "snake_case")]
 enum RequestMessage {
-    Content {
-        role: MessageRole,
-        content: MessageContent,
+    System {
+        content: String,
     },
-    ToolCalls {
-        role: MessageRole,
-        tool_calls: Vec<RequestToolCall>,
-        /// Mistral rejects an empty content beside tool calls.
+    User {
+        content: RequestContent,
+    },
+    /// Without content nor calls, it is refused.
+    Assistant {
         #[serde(skip_serializing_if = "Option::is_none")]
-        content: Option<String>,
+        content: Option<RequestContent>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        tool_calls: Vec<RequestToolCall>,
     },
-    ToolResult {
-        role: MessageRole,
+    Tool {
         tool_call_id: String,
         name: String,
         content: String,
     },
 }
 
-/// Mistral requires an id for every call, even those that came without one.
-#[derive(Default)]
-struct CallIds {
-    generated: usize,
+#[derive(Serialize)]
+#[serde(untagged)]
+enum RequestContent {
+    Text(String),
+    Chunks(Vec<RequestChunk>),
 }
 
-impl CallIds {
-    fn get_or_generate(&mut self, id: &Option<String>) -> String {
-        id.clone().unwrap_or_else(|| {
-            self.generated += 1;
-            format!("call{:05}", self.generated)
-        })
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RequestChunk {
+    Text { text: String },
+    ImageUrl { image_url: String },
+    Thinking { thinking: Vec<RequestChunk> },
+}
+
+#[derive(Serialize)]
+struct RequestToolCall {
+    id: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    function: RequestFunction,
+}
+
+#[derive(Serialize)]
+struct RequestFunction {
+    name: String,
+    /// JSON, as a string.
+    arguments: String,
+}
+
+#[derive(Serialize)]
+struct Tool {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    function: Function,
+}
+
+#[derive(Serialize)]
+struct Function {
+    name: String,
+    description: String,
+    parameters: JsonSchema,
+}
+
+impl Tool {
+    fn new(declaration: FunctionDeclaration) -> Self {
+        Self {
+            kind: "function",
+            function: Function {
+                name: declaration.name,
+                description: declaration.description,
+                parameters: declaration.parameters,
+            },
+        }
     }
 }
 
-fn build_messages(message: Message, call_ids: &mut CallIds) -> Vec<RequestMessage> {
-    let Message { role, content } = message;
-    let text = |text: String| MessageContent::Text(text);
-    let content = match (role, content) {
-        (_, MessageContent::ToolCalls(calls)) => return build_tool_exchanges(calls, call_ids),
-        (MessageRole::System, content) => match content.to_text() {
-            system if system.is_empty() => return vec![],
-            system => text(system),
+/// The same for all the requests of a conversation, which start with the same messages:
+/// Mistral then finds what it has in its cache more often.
+fn cache_key(messages: &[RequestMessage]) -> Result<String> {
+    let first_user = messages
+        .iter()
+        .position(|v| matches!(v, RequestMessage::User { .. }));
+    let start = &messages[..first_user.map_or(messages.len(), |v| v + 1)];
+    let mut key = sha256(&serde_json::to_string(start)?);
+    key.truncate(32);
+    Ok(key)
+}
+
+fn build_messages(messages: Vec<Message>, with_thinking: bool) -> Vec<RequestMessage> {
+    let mut built = vec![];
+    let mut generated_ids = 0;
+    for Message { role, content } in messages {
+        match (role, content) {
+            (_, MessageContent::ToolCalls(calls)) => {
+                built.extend(build_tool_exchange(
+                    calls,
+                    with_thinking,
+                    &mut generated_ids,
+                ));
+            }
+            (MessageRole::System, content) => {
+                let content = content.to_text();
+                if !content.is_empty() {
+                    built.push(RequestMessage::System { content });
+                }
+            }
+            (MessageRole::Assistant, content) => {
+                let content = assistant_content(&content.to_text(), with_thinking);
+                if content.is_some() {
+                    built.push(RequestMessage::Assistant {
+                        content,
+                        tool_calls: vec![],
+                    });
+                }
+            }
+            (_, MessageContent::Text(text)) => built.push(RequestMessage::User {
+                content: RequestContent::Text(text),
+            }),
+            (_, MessageContent::Array(parts)) => built.push(RequestMessage::User {
+                content: RequestContent::Chunks(parts.into_iter().map(build_part).collect()),
+            }),
+        }
+    }
+    built
+}
+
+fn build_part(part: MessageContentPart) -> RequestChunk {
+    match part {
+        MessageContentPart::Text { text } => RequestChunk::Text { text },
+        MessageContentPart::ImageUrl { image_url } => RequestChunk::ImageUrl {
+            image_url: image_url.url,
         },
-        // Past reasoning is not sent back.
-        (MessageRole::Assistant, content) => text(strip_think_tag(&content.to_text()).into_owned()),
-        (_, content) => content,
-    };
-    let role = match role {
-        MessageRole::System | MessageRole::Assistant => role,
-        _ => MessageRole::User,
-    };
-    vec![RequestMessage::Content { role, content }]
+    }
 }
 
-/// Calls made one after the other become one exchange each, and calls made together
-/// share one. The text goes with the first.
-fn build_tool_exchanges(
-    calls: MessageContentToolCalls,
-    call_ids: &mut CallIds,
-) -> Vec<RequestMessage> {
-    let text = strip_think_tag(&calls.text);
-    let text = Some(text.trim()).filter(|v| !v.is_empty());
-    let batch_size = batch_size(calls.sequence, calls.tool_results.len());
-    let mut messages = vec![];
-    for (i, results) in calls.tool_results.chunks(batch_size).enumerate() {
-        let text = text.filter(|_| i == 0).map(|v| v.to_string());
-        messages.extend(build_tool_exchange(results, text, call_ids));
-    }
-    messages
+/// Mistral wants the reasoning of its models back: they go on from it, above all between
+/// tool calls. The other models could refuse it.
+fn assistant_content(text: &str, with_thinking: bool) -> Option<RequestContent> {
+    let (thinking, answer) = split_thinking(text);
+    let answer = Some(answer).filter(|v| !v.trim().is_empty());
+    let text = |v: &str| RequestChunk::Text {
+        text: v.to_string(),
+    };
+    let Some(thinking) = thinking.filter(|_| with_thinking) else {
+        return answer.map(|v| RequestContent::Text(v.to_string()));
+    };
+    let mut chunks = vec![RequestChunk::Thinking {
+        thinking: vec![text(thinking)],
+    }];
+    chunks.extend(answer.map(text));
+    Some(RequestContent::Chunks(chunks))
 }
 
 fn build_tool_exchange(
-    results: &[ToolResult],
-    text: Option<String>,
-    call_ids: &mut CallIds,
+    calls: MessageContentToolCalls,
+    with_thinking: bool,
+    generated_ids: &mut usize,
 ) -> Vec<RequestMessage> {
     let mut tool_calls = vec![];
-    let mut tool_messages = vec![];
-    for ToolResult { call, output } in results {
-        let id = call_ids.get_or_generate(&call.id);
-        tool_calls.push(RequestToolCall::new(call, Some(id.clone())));
-        tool_messages.push(RequestMessage::ToolResult {
-            role: MessageRole::Tool,
-            tool_call_id: id,
+    let mut results = vec![];
+    for ToolResult { call, output } in calls.tool_results {
+        // Required, even for the calls of another provider that came without one.
+        let id = call.id.unwrap_or_else(|| {
+            *generated_ids += 1;
+            format!("call{generated_ids:05}")
+        });
+        results.push(RequestMessage::Tool {
+            tool_call_id: id.clone(),
             name: call.name.clone(),
             content: output.to_string(),
         });
+        tool_calls.push(RequestToolCall {
+            id,
+            kind: "function",
+            function: RequestFunction {
+                name: call.name,
+                arguments: call.arguments.to_string(),
+            },
+        });
     }
-    let assistant = RequestMessage::ToolCalls {
-        role: MessageRole::Assistant,
+    let mut messages = vec![RequestMessage::Assistant {
+        content: assistant_content(&calls.text, with_thinking),
         tool_calls,
-        content: text,
-    };
-    tool_messages.insert(0, assistant);
-    tool_messages
+    }];
+    messages.extend(results);
+    messages
 }
 
 // ---- Response ------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub struct Response {
-    #[serde(default, deserialize_with = "nullable")]
     choices: Vec<Choice>,
-    #[serde(default, deserialize_with = "nullable")]
-    usage: Usage,
+    /// In the last event only of a stream.
+    usage: Option<Usage>,
 }
 
 #[derive(Deserialize)]
 struct Choice {
-    #[serde(default, deserialize_with = "nullable")]
+    #[serde(alias = "delta")]
     message: ReplyMessage,
+    finish_reason: Option<FinishReason>,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum FinishReason {
+    /// The limit of the answer.
+    Length,
+    /// The limit of the context.
+    ModelLength,
+    Error,
+    /// It said all it had to.
+    #[serde(other)]
+    Done,
+}
+
+#[derive(Deserialize)]
 struct ReplyMessage {
     #[serde(default, deserialize_with = "nullable")]
     content: Content,
-    reasoning_content: Option<Value>,
-    reasoning: Option<Value>,
     #[serde(default, deserialize_with = "nullable")]
     tool_calls: Vec<ReplyToolCall>,
 }
 
-/// Plain text, or chunks of several kinds.
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(untagged)]
 enum Content {
     Text(String),
     Chunks(Vec<Chunk>),
-    Chunk(Chunk),
-    #[default]
-    None,
-    /// Ignored.
-    Other(IgnoredAny),
+}
+
+impl Default for Content {
+    fn default() -> Self {
+        Self::Chunks(vec![])
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Chunk {
     Text {
-        #[serde(default, deserialize_with = "nullable")]
         text: String,
     },
     Thinking {
-        #[serde(default, deserialize_with = "nullable")]
-        thinking: Thinking,
+        thinking: Vec<Chunk>,
     },
-    ToolReference {
-        #[serde(default, deserialize_with = "nullable")]
-        title: String,
-        #[serde(default, deserialize_with = "nullable")]
-        url: String,
-    },
-    ToolFile {
-        #[serde(default, deserialize_with = "nullable")]
-        file_id: String,
-        file_name: Option<String>,
+    /// The sources of what comes before, as the ids the tool results gave them.
+    Reference {
+        reference_ids: Vec<Value>,
     },
     #[serde(other)]
     Other,
 }
 
 #[derive(Default, Deserialize)]
-#[serde(untagged)]
-enum Thinking {
-    Text(String),
-    Parts(Vec<TextPart>),
-    #[default]
-    None,
-    /// Ignored.
-    Other(IgnoredAny),
-}
-
-#[derive(Deserialize)]
-struct TextPart {
-    text: Option<String>,
-}
-
-/// Reasoning sent beside the content, whose field name varies. Empty when absent.
-fn reasoning_text<'a>(
-    reasoning_content: &'a Option<Value>,
-    reasoning: &'a Option<Value>,
-) -> &'a str {
-    [text(reasoning_content), text(reasoning)]
-        .into_iter()
-        .flatten()
-        .find(|v| !v.is_empty())
-        .unwrap_or_default()
-}
-
-// ---- Stream --------------------------------------------------------------------
-
-#[derive(Deserialize)]
-pub struct Event {
-    error: Option<Value>,
-    usage: Option<Usage>,
+struct Usage {
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
     #[serde(default, deserialize_with = "nullable")]
-    choices: Vec<StreamChoice>,
-}
-
-#[derive(Deserialize)]
-struct StreamChoice {
-    #[serde(default, deserialize_with = "nullable")]
-    delta: Delta,
+    prompt_tokens_details: TokenDetails,
 }
 
 #[derive(Default, Deserialize)]
-struct Delta {
-    #[serde(default, deserialize_with = "nullable")]
-    content: Content,
-    reasoning_content: Option<Value>,
-    reasoning: Option<Value>,
-    #[serde(default, deserialize_with = "nullable")]
-    tool_calls: Vec<DeltaToolCall>,
+struct TokenDetails {
+    cached_tokens: Option<u64>,
 }
 
-// ---- Rendering -----------------------------------------------------------------
-
-/// Renders the content as text: references become `[n]` with a list of sources at
-/// the end, and reasoning goes in a `<think>` block.
-#[derive(Debug, Default)]
-struct OutputRenderer {
-    thinking: ThinkingBlock,
-    references: Vec<(String, String)>,
+enum Piece {
+    Thinking(String),
+    Text(String),
 }
 
-impl OutputRenderer {
-    fn content(&mut self, content: &Content, out: Sink) -> Result<()> {
-        match content {
-            Content::Text(text) => self.thinking.text(text, out),
-            Content::Chunks(chunks) => chunks.iter().try_for_each(|v| self.chunk(v, out)),
-            Content::Chunk(chunk) => self.chunk(chunk, out),
-            Content::None | Content::Other(_) => Ok(()),
-        }
+fn read_content(content: Content) -> Vec<Piece> {
+    match content {
+        Content::Text(text) => vec![Piece::Text(text)],
+        Content::Chunks(chunks) => chunks.into_iter().map(read_chunk).collect(),
     }
+}
 
-    fn chunk(&mut self, chunk: &Chunk, out: Sink) -> Result<()> {
-        match chunk {
-            Chunk::Text { text } => self.thinking.text(text, out),
-            Chunk::Thinking { thinking } => self.thinking_chunk(thinking, out),
-            Chunk::ToolReference { title, url } => {
-                let index = self.add_reference(title, url);
-                self.thinking.text(&format!("[{index}]"), out)
-            }
-            Chunk::ToolFile { file_id, file_name } => {
-                let file_name = file_name.as_deref().unwrap_or(file_id);
-                let text = format!("[file: {file_name} ({file_id})]");
-                self.thinking.text(&text, out)
-            }
-            Chunk::Other => Ok(()),
+fn read_chunk(chunk: Chunk) -> Piece {
+    match chunk {
+        Chunk::Thinking { thinking } => {
+            let texts = thinking.into_iter().filter_map(|v| match v {
+                Chunk::Text { text } => Some(text),
+                _ => None,
+            });
+            Piece::Thinking(texts.collect())
         }
+        Chunk::Text { text } => Piece::Text(text),
+        Chunk::Reference { reference_ids } => {
+            let ids = reference_ids.iter().map(|v| match v {
+                Value::String(id) => id.clone(),
+                id => id.to_string(),
+            });
+            Piece::Text(format!("[{}]", ids.collect::<Vec<_>>().join(", ")))
+        }
+        Chunk::Other => Piece::Text(String::new()),
     }
+}
 
-    fn thinking_chunk(&mut self, thinking: &Thinking, out: Sink) -> Result<()> {
-        match thinking {
-            Thinking::Text(text) => self.thinking.thinking(text, out),
-            Thinking::Parts(parts) => parts
-                .iter()
-                .filter_map(|v| v.text.as_deref())
-                .try_for_each(|v| self.thinking.thinking(v, out)),
-            Thinking::None | Thinking::Other(_) => Ok(()),
-        }
+/// Whether the answer stopped at a limit.
+fn is_cut(reason: Option<FinishReason>) -> Result<bool> {
+    match reason {
+        Some(FinishReason::Error) => bail!("Mistral failed in the middle of the answer"),
+        Some(FinishReason::Length | FinishReason::ModelLength) => Ok(true),
+        Some(FinishReason::Done) | None => Ok(false),
     }
+}
 
-    fn add_reference(&mut self, title: &str, url: &str) -> usize {
-        let key = if url.is_empty() { title } else { url };
-        if let Some(index) = self.references.iter().position(|(k, _)| k == key) {
-            return index + 1;
-        }
-        let display = match (title.is_empty(), url.is_empty()) {
-            (false, false) => format!("[{title}]({url})"),
-            (true, false) => url.to_string(),
-            _ => title.to_string(),
+// ---- Tool calls ----------------------------------------------------------------
+
+/// A tool call, or a piece of one in a stream.
+#[derive(Deserialize)]
+struct ReplyToolCall {
+    #[serde(default)]
+    index: u64,
+    id: Option<String>,
+    function: ReplyFunction,
+}
+
+#[derive(Deserialize)]
+struct ReplyFunction {
+    #[serde(default, deserialize_with = "nullable")]
+    name: String,
+    /// JSON as a string, which can be cut in pieces, or an object.
+    #[serde(default)]
+    arguments: Value,
+}
+
+struct PartialCall {
+    index: u64,
+    id: Option<String>,
+    name: String,
+    arguments: String,
+}
+
+impl PartialCall {
+    fn new(piece: ReplyToolCall) -> Self {
+        let mut call = Self {
+            index: piece.index,
+            id: piece.id.clone().filter(|v| !v.is_empty()),
+            name: String::new(),
+            arguments: String::new(),
         };
-        self.references.push((key.to_string(), display));
-        self.references.len()
+        call.push(piece.function);
+        call
     }
 
-    fn finish(&mut self, out: Sink) -> Result<()> {
-        self.thinking.close(out)?;
-        if self.references.is_empty() {
-            return Ok(());
+    fn push(&mut self, function: ReplyFunction) {
+        if self.name.is_empty() {
+            self.name = function.name;
         }
-        let references = std::mem::take(&mut self.references);
-        let lines: Vec<String> = references
-            .iter()
-            .enumerate()
-            .map(|(i, (_, display))| format!("- [{}] {display}", i + 1))
-            .collect();
-        out(&format!("\n\nSources:\n{}\n", lines.join("\n")))
+        match function.arguments {
+            Value::Null => {}
+            Value::String(arguments) => self.arguments.push_str(&arguments),
+            arguments => self.arguments.push_str(&arguments.to_string()),
+        }
+    }
+
+    fn finish(self, is_cut: bool) -> Result<ToolCall> {
+        let mut arguments = parse_arguments(&self.name, &self.arguments);
+        if is_cut {
+            arguments = arguments.context("The model reached its limit while calling a tool");
+        }
+        Ok(ToolCall::new(self.name, arguments?, self.id))
+    }
+}
+
+#[derive(Default)]
+pub struct StreamState {
+    calls: Vec<PartialCall>,
+    is_cut: bool,
+}
+
+impl StreamState {
+    /// A piece goes on with the last call, unless it is of another one. The index is
+    /// optional, so calls can also differ by their id alone.
+    fn push(&mut self, piece: ReplyToolCall) {
+        let id = piece.id.as_ref().filter(|v| !v.is_empty());
+        let same = self
+            .calls
+            .iter_mut()
+            .rfind(|call| call.index == piece.index && (id.is_none() || call.id.as_ref() == id));
+        match same {
+            Some(call) => call.push(piece.function),
+            None => self.calls.push(PartialCall::new(piece)),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::MistralFormat;
-
-    use crate::client::ToolResult;
     use crate::client::providers::stream_writer::StreamWriter;
     use crate::client::providers::wire_format::ChatFormat;
     use crate::client::{
-        ChatCompletionsData, Message, MessageContent, MessageContentToolCalls, MessageRole, Model,
-        SseHandler, ToolCall,
+        ChatCompletionsData, ChatCompletionsOutput, Message, MessageContent,
+        MessageContentToolCalls, MessageRole, Model, SseHandler, ToolCall, ToolResult,
     };
     use crate::utils::create_abort_signal;
+
+    use anyhow::Result;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Map, Value, json};
     use tokio::sync::mpsc::unbounded_channel;
 
-    fn model() -> Model {
-        Model::new("mistral", "mistral-large-latest")
+    fn text(role: MessageRole, text: &str) -> Message {
+        Message::new(role, MessageContent::Text(text.into()))
     }
 
-    fn build_body(data: ChatCompletionsData, model: &Model) -> serde_json::Value {
-        MistralFormat
-            .build_body(data, &serde_json::Map::new(), model)
-            .unwrap()
+    fn round(text: &str, id: Option<&str>) -> Message {
+        let call = ToolCall::new("read".into(), json!({"path": "a"}), id.map(|v| v.into()));
+        let results = vec![ToolResult::new(call, json!("content"))];
+        let calls = MessageContentToolCalls::new(results, text.into());
+        Message::new(MessageRole::Assistant, MessageContent::ToolCalls(calls))
     }
 
-    fn data(messages: Vec<Message>, stream: bool) -> ChatCompletionsData {
-        ChatCompletionsData {
+    fn body(messages: Vec<Message>, model: &Model, params: Value) -> Result<Value> {
+        let data = ChatCompletionsData {
             messages,
-            temperature: Some(0.3),
+            temperature: None,
             top_p: None,
             functions: None,
-            stream,
-        }
-    }
-
-    #[test]
-    fn assistant_toolcalls_without_text_is_valid() {
-        // The API requires either content or tool calls: an empty text must be left out.
-        let call = ToolCall {
-            id: Some("call00001".into()),
-            name: "read_spec".into(),
-            arguments: json!({"path": "BACKLOG.md"}),
-            thought_signature: None,
+            stream: false,
         };
-        let messages = vec![
-            Message::new(MessageRole::System, MessageContent::Text("sys".into())),
-            Message::new(MessageRole::User, MessageContent::Text("go".into())),
-            Message::new(
-                MessageRole::Assistant,
-                MessageContent::ToolCalls(MessageContentToolCalls::new(
-                    vec![ToolResult::new(call, json!({"content": "..."}))],
-                    String::new(),
-                )),
-            ),
-        ];
-        let body = build_body(data(messages, true), &model());
-        let assistant = &body["messages"][2];
-        assert_eq!(assistant["role"], "assistant");
-        assert!(
-            assistant.get("content").is_none(),
-            "no content when the text is empty"
-        );
-        let calls = assistant["tool_calls"].as_array().unwrap();
-        assert_eq!(calls.len(), 1, "tool_calls must never be empty here");
-        assert_eq!(calls[0]["function"]["name"], "read_spec");
+        let params: Map<String, Value> = serde_json::from_value(params)?;
+        MistralFormat.build_body(data, &params, model)
     }
 
-    #[test]
-    fn test_extract_chat_completion_with_reasoning_content() {
-        let data = json!({
-            "id": "chatcmpl_2",
-            "choices": [{
-                "index": 0,
-                "message": {
-                    "role": "assistant",
-                    "reasoning_content": "I think step by step",
-                    "content": "Answer."
-                }
-            }],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
-        });
-        let output = MistralFormat.parse_reply(&data).unwrap();
-        assert_eq!(
-            output.text,
-            "<think>\nI think step by step\n</think>\n\nAnswer."
-        );
-        assert!(output.tool_calls.is_empty());
-
-        let data = json!({
-            "choices": [{
-                "message": {
-                    "role": "assistant",
-                    "reasoning": "other think",
-                    "content": "OK."
-                }
-            }]
-        });
-        let output = MistralFormat.parse_reply(&data).unwrap();
-        assert_eq!(output.text, "<think>\nother think\n</think>\n\nOK.");
-
-        let data = json!({
-            "choices": [{
-                "message": {"role": "assistant", "content": "Hello."}
-            }]
-        });
-        let output = MistralFormat.parse_reply(&data).unwrap();
-        assert_eq!(output.text, "Hello.");
+    fn model(reasoning: Value) -> Model {
+        let mut model = Model::new("mistral", "large");
+        model.data_mut().reasoning = Some(reasoning).filter(|v| !v.is_null());
+        model
     }
 
-    #[test]
-    fn usage_parses_prompt_tokens_details_cached_tokens() {
-        // What Mistral actually returns when the prompt cache hits.
-        let reply = json!({
-            "choices": [{"message": {"role": "assistant", "content": "Hi."}}],
-            "usage": {
-                "prompt_tokens": 100,
-                "completion_tokens": 20,
-                "prompt_tokens_details": {"cached_tokens": 40},
-            },
-        });
-        let output = MistralFormat.parse_reply(&reply).unwrap();
-        assert_eq!(output.input_tokens, Some(100));
-        assert_eq!(output.cached_tokens, Some(40));
-        assert_eq!(output.output_tokens, Some(20));
-    }
-
-    #[test]
-    fn usage_without_prompt_tokens_details_has_no_cached_tokens() {
-        let reply = json!({
-            "choices": [{"message": {"role": "assistant", "content": "Hi."}}],
-            "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-        });
-        let output = MistralFormat.parse_reply(&reply).unwrap();
-        assert_eq!(output.cached_tokens, None);
-    }
-
-    #[test]
-    fn stream_event_carries_cached_tokens_to_the_handler() {
-        let (tx, mut rx) = unbounded_channel();
+    fn stream(events: Vec<Value>) -> Result<ChatCompletionsOutput> {
+        let (tx, _rx) = unbounded_channel();
         let mut handler = SseHandler::new(tx, create_abort_signal());
         let mut parser = MistralFormat.stream_parser();
         let mut writer = StreamWriter::new(&mut handler);
-        let event = json!({
-            "choices": [],
-            "usage": {
-                "prompt_tokens": 100,
-                "completion_tokens": 20,
-                "prompt_tokens_details": {"cached_tokens": 40},
-            },
-        });
-        parser.on_event(&event, &mut writer).unwrap();
-        parser.on_end(&mut writer).unwrap();
-        writer.finish().unwrap();
-        rx.close();
-        let (text, calls, usage) = handler.take_with_usage();
-        assert!(text.is_empty());
-        assert!(calls.is_empty());
-        assert_eq!(usage, Some((100, 40, 20)));
-    }
-
-    #[test]
-    fn test_stream_reasoning_content_delta() {
-        let (tx, mut rx) = unbounded_channel();
-        let mut handler = SseHandler::new(tx, create_abort_signal());
-        let mut parser = MistralFormat.stream_parser();
-        let mut writer = StreamWriter::new(&mut handler);
-        let events = [
-            json!({"choices": [{"delta": {"reasoning_content": "let me "}}]}),
-            json!({"choices": [{"delta": {"reasoning": "think"}}]}),
-            json!({"choices": [{"delta": {"content": "Done."}}]}),
-        ];
         for event in events {
-            parser.on_event(&event, &mut writer).unwrap();
+            parser.on_event(&event, &mut writer)?;
         }
-        parser.on_end(&mut writer).unwrap();
-        writer.finish().unwrap();
-        rx.close();
-        let (text, calls, usage) = handler.take_with_usage();
-        assert_eq!(text, "<think>\nlet me think\n</think>\n\nDone.");
-        assert!(calls.is_empty());
-        assert!(usage.is_none());
+        parser.on_end(&mut writer)?;
+        writer.finish()?;
+        Ok(handler.into_output())
+    }
+
+    fn delta(delta: Value) -> Value {
+        json!({"choices": [{"index": 0, "delta": delta, "finish_reason": null}]})
+    }
+
+    #[test]
+    fn reasoning_goes_back_to_the_models_that_reason() {
+        let chat = || {
+            vec![
+                text(MessageRole::User, "go"),
+                round("<think>\nhm\n</think>\n\n", Some("a")),
+                round("<think>\nso\n</think>\n\nLet me see.", Some("b")),
+                text(MessageRole::Assistant, "<think>\nwell\n</think>\n\nDone."),
+            ]
+        };
+        let contents = |model: &Model| -> Value {
+            let body = body(chat(), model, json!({})).unwrap();
+            let messages = body["messages"].as_array().unwrap().iter();
+            let assistant = messages.filter(|v| v["role"] == "assistant");
+            assistant.map(|v| v["content"].clone()).collect()
+        };
+        let text = |v: &str| json!({"type": "text", "text": v});
+        let thinking = |v: &str| json!({"type": "thinking", "thinking": [text(v)]});
+        let with_thinking = json!([
+            [thinking("hm")],
+            [thinking("so"), text("Let me see.")],
+            [thinking("well"), text("Done.")],
+        ]);
+        assert_eq!(contents(&model(json!("high"))), with_thinking);
+        let mut capable = model(json!(null));
+        capable.data_mut().supports_reasoning = true;
+        assert_eq!(contents(&capable), with_thinking);
+        // A null `content` is a missing one here.
+        let without = json!([null, "Let me see.", "Done."]);
+        assert_eq!(contents(&model(json!(null))), without);
+    }
+
+    #[test]
+    fn messages_without_anything_are_left_out() {
+        let messages = vec![
+            text(MessageRole::System, ""),
+            text(MessageRole::User, "go"),
+            round("", None),
+            text(MessageRole::Assistant, "<think>\nhm\n</think>\n\n"),
+            text(MessageRole::User, "on"),
+        ];
+        let body = body(messages, &model(json!(null)), json!({})).unwrap();
+        let messages = body["messages"].as_array().unwrap();
+        let roles: Vec<_> = messages.iter().map(|v| v["role"].clone()).collect();
+        assert_eq!(roles, ["user", "assistant", "tool", "user"]);
+        assert!(messages[1].get("content").is_none());
+        assert_eq!(messages[1]["tool_calls"][0]["id"], "call00001");
+        assert_eq!(messages[2]["tool_call_id"], "call00001");
+    }
+
+    #[test]
+    fn a_conversation_keeps_its_cache_key() {
+        let key = |messages: Vec<Message>| {
+            let body = body(messages, &model(json!(null)), json!({})).unwrap();
+            body["prompt_cache_key"].as_str().unwrap().to_string()
+        };
+        let start = |question: &str| {
+            vec![
+                text(MessageRole::System, "Be brief."),
+                text(MessageRole::User, question),
+            ]
+        };
+        let mut longer = start("one");
+        longer.push(text(MessageRole::Assistant, "1"));
+        longer.push(text(MessageRole::User, "more"));
+        assert_eq!(key(start("one")), key(longer));
+        assert_ne!(key(start("one")), key(start("two")));
+    }
+
+    #[test]
+    fn reasoning_is_an_effort_or_its_fields() {
+        let sent = |reasoning: Value| {
+            let body = body(
+                vec![text(MessageRole::User, "go")],
+                &model(reasoning),
+                json!({}),
+            );
+            body.map(|v| json!([v["reasoning_effort"], v["prompt_mode"]]))
+        };
+        assert_eq!(sent(json!("high")).unwrap(), json!(["high", null]));
+        let fields = json!({"reasoning_effort": "low", "prompt_mode": "reasoning"});
+        assert_eq!(sent(fields).unwrap(), json!(["low", "reasoning"]));
+        let error = format!("{:#}", sent(json!({"budget_tokens": 5})).unwrap_err());
+        assert!(error.contains("mistral:large") && error.contains("budget_tokens"));
+    }
+
+    #[test]
+    fn the_settings_of_tools_need_tools() {
+        let params = json!({"tool_choice": "any", "parallel_tool_calls": false, "top_k": 3});
+        let body = body(
+            vec![text(MessageRole::User, "go")],
+            &model(json!(null)),
+            params,
+        );
+        let body = body.unwrap();
+        assert!(body.get("tool_choice").is_none() && body.get("parallel_tool_calls").is_none());
+        assert_eq!(body["top_k"], 3);
+    }
+
+    #[test]
+    fn calls_are_put_back_together_by_index_or_id() {
+        let call = |index: Value, id: Value, name: &str, arguments: Value| {
+            let mut call = json!({"function": {"name": name, "arguments": arguments}});
+            for (key, value) in [("index", index), ("id", id)] {
+                if !value.is_null() {
+                    call[key] = value;
+                }
+            }
+            delta(json!({"content": "", "tool_calls": [call]}))
+        };
+        let output = stream(vec![
+            call(json!(null), json!("a"), "one", json!("{\"x\":1}")),
+            call(json!(null), json!("b"), "two", json!({"y": 2})),
+            call(json!(1), json!("c"), "three", json!("{\"z\"")),
+            call(json!(1), json!(null), "", json!(":3}")),
+        ]);
+        let calls = output.unwrap().tool_calls;
+        let calls: Value = calls.iter().map(|v| json!([v.name, v.arguments])).collect();
+        assert_eq!(
+            calls,
+            json!([["one", {"x": 1}], ["two", {"y": 2}], ["three", {"z": 3}]])
+        );
+    }
+
+    #[test]
+    fn an_answer_that_stops_too_early_is_known() {
+        let end = |reason: &str| json!({"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": reason}]});
+        let answer = || delta(json!({"content": "Once"}));
+        for (reason, is_cut) in [("stop", false), ("length", true), ("model_length", true)] {
+            let output = stream(vec![answer(), end(reason)]).unwrap();
+            assert_eq!((output.text.as_str(), output.is_cut), ("Once", is_cut));
+            let reply =
+                json!({"choices": [{"message": {"content": "Once"}, "finish_reason": reason}]});
+            assert_eq!(MistralFormat.parse_reply(&reply).unwrap().is_cut, is_cut);
+        }
+        assert!(stream(vec![answer(), end("error")]).is_err());
+
+        let call =
+            json!([{"id": "a", "function": {"name": "write", "arguments": "{\"text\": \"On"}}]);
+        let error = stream(vec![delta(json!({"tool_calls": call})), end("length")]).unwrap_err();
+        assert!(error.to_string().contains("limit"), "{error}");
+    }
+
+    #[test]
+    fn an_event_of_another_kind_is_an_error() {
+        let error = stream(vec![json!({"object": "error", "message": "overloaded"})]).unwrap_err();
+        assert!(error.to_string().contains("overloaded"), "{error}");
     }
 }

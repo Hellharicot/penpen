@@ -107,15 +107,6 @@
                   }
                 },
                 "thoughtSignature": "sig-call-3"
-              },
-              {
-                "functionCall": {
-                  "name": "weather",
-                  "args": {
-                    "city": "Bern"
-                  }
-                },
-                "thoughtSignature": "sig-call-4"
               }
             ]
           },
@@ -132,7 +123,26 @@
                     }
                   }
                 }
-              },
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                },
+                "thoughtSignature": "sig-call-4"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
               {
                 "functionResponse": {
                   "name": "weather",
@@ -313,15 +323,6 @@
                   }
                 },
                 "thoughtSignature": "sig-call-3"
-              },
-              {
-                "functionCall": {
-                  "name": "weather",
-                  "args": {
-                    "city": "Bern"
-                  }
-                },
-                "thoughtSignature": "sig-call-4"
               }
             ]
           },
@@ -338,7 +339,26 @@
                     }
                   }
                 }
-              },
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "weather",
+                  "args": {
+                    "city": "Bern"
+                  }
+                },
+                "thoughtSignature": "sig-call-4"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
               {
                 "functionResponse": {
                   "name": "weather",

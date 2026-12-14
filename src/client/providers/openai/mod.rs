@@ -1,20 +1,22 @@
-//! OpenAI, Azure OpenAI and the servers compatible with OpenAI's API. Their format
-//! is in `openai_dialect`, as other providers speak it too.
+//! OpenAI, and Azure OpenAI which serves the same API. A server that speaks it too can be
+//! used with `type: openai` and its `api_base`.
 
-mod compatible;
+mod chat;
+mod messages;
+mod models;
 
-pub use self::compatible::{KIND as COMPATIBLE_KIND, OPENAI_COMPATIBLE, known_host};
+pub use self::chat::OpenAiFormat;
 
-use crate::client::providers::openai_dialect::{MODELS, OpenAiFormat};
 use crate::client::providers::provider::{API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt};
 
 pub const OPENAI: ApiKeyProvider = ApiKeyProvider {
     default_api_base: Some("https://api.openai.com/v1"),
     // For the projects created in Europe.
     endpoints: &[("eu", "https://eu.api.openai.com/v1")],
-    models: Some(&MODELS),
+    models: Some(&models::MODELS),
     setting_headers: &[("OpenAI-Organization", "organization_id")],
-    ..ApiKeyProvider::new("openai", &OpenAiFormat { stream_usage: true })
+    chat_path: "/chat/completions",
+    ..ApiKeyProvider::new("openai", &OpenAiFormat)
 };
 
 pub const AZURE_OPENAI: ApiKeyProvider = ApiKeyProvider {
@@ -28,5 +30,5 @@ pub const AZURE_OPENAI: ApiKeyProvider = ApiKeyProvider {
         },
         API_KEY_PROMPT,
     ],
-    ..ApiKeyProvider::new("azure-openai", &OpenAiFormat { stream_usage: true })
+    ..ApiKeyProvider::new("azure-openai", &OpenAiFormat)
 };

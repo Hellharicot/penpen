@@ -43,6 +43,19 @@ fn describe_error(data: &Value) -> Option<String> {
     if let (Some(detail), Some(status)) = (data["detail"].as_str(), data["status"].as_i64()) {
         return Some(format!("{detail} (status: {status})"));
     }
+    // What is wrong with each field of the request.
+    if let Some(problems) = data["detail"].as_array() {
+        let problem = |v: &Value| {
+            let path = v["loc"].as_array()?.iter().map(|v| match v {
+                Value::String(name) => name.clone(),
+                index => index.to_string(),
+            });
+            let path = path.collect::<Vec<_>>().join(".");
+            Some(format!("{path}: {}", v["msg"].as_str()?))
+        };
+        let problems: Option<Vec<_>> = problems.iter().map(problem).collect();
+        return Some(problems?.join("; "));
+    }
     let message = data["error"].as_str().or_else(|| data["message"].as_str());
     message.map(|v| v.to_string())
 }
@@ -73,6 +86,13 @@ mod tests {
                 "m (status: S)",
             ),
             (json!({"detail": "d", "status": 9}), "d (status: 9)"),
+            (
+                json!({"detail": [
+                    {"loc": ["body", "messages", 0], "msg": "a", "type": "t"},
+                    {"loc": ["body"], "msg": "b", "type": "t"},
+                ]}),
+                "body.messages.0: a; body: b",
+            ),
             (json!({"error": "e"}), "e"),
             (json!({"message": "m"}), "m"),
             (

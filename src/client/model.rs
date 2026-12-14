@@ -295,7 +295,7 @@ mod tests {
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}},
             ]},
             {"role": "assistant", "content": {
-                "tool_results": [result], "text": "let me look", "sequence": false,
+                "tool_results": [result], "text": "let me look",
             }},
             {"role": "assistant", "content": thought},
         ]))

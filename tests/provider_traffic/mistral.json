@@ -30,14 +30,13 @@
               },
               {
                 "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "image_url": "data:image/png;base64,QUJD"
               }
             ]
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-1",
@@ -55,8 +54,7 @@
                   "arguments": "{\"city\":\"Oslo\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -76,6 +74,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-3",
@@ -85,8 +84,7 @@
                   "arguments": "{\"city\":\"Rome\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -96,6 +94,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-4",
@@ -114,6 +113,7 @@
             "content": "{\"sky\":\"clear\"}"
           }
         ],
+        "prompt_cache_key": "df7716164e8ba4d3743dd97d5c21dc6f",
         "max_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
@@ -151,7 +151,7 @@
       }
     },
     "result": {
-      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "text": "<think>\nthinking\n</think>\n\nSunny[1, b].",
       "tool_calls": [
         {
           "name": "weather",
@@ -204,14 +204,13 @@
               },
               {
                 "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "image_url": "data:image/png;base64,QUJD"
               }
             ]
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-1",
@@ -229,8 +228,7 @@
                   "arguments": "{\"city\":\"Oslo\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -250,6 +248,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-3",
@@ -259,8 +258,7 @@
                   "arguments": "{\"city\":\"Rome\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -270,6 +268,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-4",
@@ -288,6 +287,7 @@
             "content": "{\"sky\":\"clear\"}"
           }
         ],
+        "prompt_cache_key": "df7716164e8ba4d3743dd97d5c21dc6f",
         "max_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
@@ -322,10 +322,7 @@
             }
           }
         ],
-        "stream": true,
-        "stream_options": {
-          "include_usage": true
-        }
+        "stream": true
       }
     },
     "result": {
@@ -366,6 +363,7 @@
             "content": "Hello"
           }
         ],
+        "prompt_cache_key": "79b3a8c372541f14480e9a4c440862c4",
         "max_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25
@@ -406,14 +404,13 @@
               },
               {
                 "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "image_url": "data:image/png;base64,QUJD"
               }
             ]
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-1",
@@ -431,8 +428,7 @@
                   "arguments": "{\"city\":\"Oslo\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -452,6 +448,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-3",
@@ -461,8 +458,7 @@
                   "arguments": "{\"city\":\"Rome\"}"
                 }
               }
-            ],
-            "content": "Let me check."
+            ]
           },
           {
             "role": "tool",
@@ -472,6 +468,7 @@
           },
           {
             "role": "assistant",
+            "content": "Let me check.",
             "tool_calls": [
               {
                 "id": "call-4",
@@ -490,6 +487,7 @@
             "content": "{\"sky\":\"clear\"}"
           }
         ],
+        "prompt_cache_key": "df7716164e8ba4d3743dd97d5c21dc6f",
         "max_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
@@ -524,10 +522,7 @@
             }
           }
         ],
-        "stream": true,
-        "stream_options": {
-          "include_usage": true
-        }
+        "stream": true
       }
     },
     "result": {
@@ -535,48 +530,204 @@
     }
   },
   "chat_reasoning": {
-    "request": {
-      "url": "https://api.mistral.ai/v1/chat/completions",
-      "headers": {
-        "content-type": "application/json",
-        "authorization": "Bearer key"
+    "model": "test-model",
+    "messages": [
+      {
+        "role": "system",
+        "content": "Be brief."
       },
-      "body": {
-        "model": "test-model",
-        "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
+      },
+      {
+        "role": "assistant",
+        "content": [
           {
-            "role": "user",
-            "content": "Hello"
+            "type": "thinking",
+            "thinking": [
+              {
+                "type": "text",
+                "text": "hm"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "Hi!"
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Weather here?"
+          },
+          {
+            "type": "image_url",
+            "image_url": "data:image/png;base64,QUJD"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": [
+              {
+                "type": "text",
+                "text": "so"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "Let me check."
           }
         ],
-        "max_tokens": 1000,
-        "temperature": 0.5,
-        "top_p": 0.25,
-        "reasoning_effort": "high"
-      }
-    },
-    "result": {
-      "text": "<think>\nthinking\n</think>\n\nSunny.",
-      "tool_calls": [
-        {
-          "name": "weather",
-          "arguments": {
-            "city": "Nice"
+        "tool_calls": [
+          {
+            "id": "call-1",
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "arguments": "{\"city\":\"Paris\"}"
+            }
           },
-          "id": "c1"
-        },
-        {
-          "name": "now",
-          "arguments": {},
-          "id": "c2"
+          {
+            "id": "call-2",
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "arguments": "{\"city\":\"Oslo\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call-1",
+        "name": "weather",
+        "content": "{\"sky\":\"clear\"}"
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call-2",
+        "name": "weather",
+        "content": "{\"sky\":\"clear\"}"
+      },
+      {
+        "role": "user",
+        "content": "And twice in a row?"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": [
+              {
+                "type": "text",
+                "text": "so"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "Let me check."
+          }
+        ],
+        "tool_calls": [
+          {
+            "id": "call-3",
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "arguments": "{\"city\":\"Rome\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call-3",
+        "name": "weather",
+        "content": "{\"sky\":\"clear\"}"
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "thinking",
+            "thinking": [
+              {
+                "type": "text",
+                "text": "so"
+              }
+            ]
+          },
+          {
+            "type": "text",
+            "text": "Let me check."
+          }
+        ],
+        "tool_calls": [
+          {
+            "id": "call-4",
+            "type": "function",
+            "function": {
+              "name": "weather",
+              "arguments": "{\"city\":\"Bern\"}"
+            }
+          }
+        ]
+      },
+      {
+        "role": "tool",
+        "tool_call_id": "call-4",
+        "name": "weather",
+        "content": "{\"sky\":\"clear\"}"
+      }
+    ],
+    "prompt_cache_key": "df7716164e8ba4d3743dd97d5c21dc6f",
+    "max_tokens": 1000,
+    "temperature": 0.5,
+    "top_p": 0.25,
+    "reasoning_effort": "high",
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "weather",
+          "description": "Current weather",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "city": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "city"
+            ]
+          }
         }
-      ],
-      "usage": [
-        100,
-        40,
-        20
-      ]
-    }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "now",
+          "description": "Current time",
+          "parameters": {
+            "type": "object",
+            "properties": {}
+          }
+        }
+      }
+    ]
   },
   "chat_params": {
     "model": "test-model",
@@ -586,12 +737,17 @@
         "content": "Hello"
       }
     ],
+    "prompt_cache_key": "79b3a8c372541f14480e9a4c440862c4",
     "max_tokens": 1000,
     "temperature": 0.5,
     "top_p": 0.25,
     "random_seed": 7,
     "stop": "END",
-    "safe_prompt": true
+    "response_format": {
+      "type": "json_object"
+    },
+    "safe_prompt": true,
+    "service_tier": "auto"
   },
   "models": {
     "request": {
@@ -607,14 +763,16 @@
         "max_input_tokens": 262144,
         "shares_context": true,
         "supports_vision": true,
-        "supports_function_calling": true
+        "supports_function_calling": true,
+        "supports_reasoning": true
       },
       {
         "name": "large-latest",
         "max_input_tokens": 262144,
         "shares_context": true,
         "supports_vision": true,
-        "supports_function_calling": true
+        "supports_function_calling": true,
+        "supports_reasoning": true
       }
     ]
   }

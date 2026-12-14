@@ -28,6 +28,7 @@ struct Capabilities {
     completion_chat: bool,
     function_calling: bool,
     vision: bool,
+    reasoning: bool,
 }
 
 fn read_models(reply: &Value) -> Vec<ModelData> {
@@ -37,6 +38,7 @@ fn read_models(reply: &Value) -> Vec<ModelData> {
             completion_chat,
             function_calling,
             vision,
+            reasoning,
         } = item.capabilities;
         if item.archived || !completion_chat {
             continue;
@@ -48,6 +50,7 @@ fn read_models(reply: &Value) -> Vec<ModelData> {
             model.shares_context = item.max_context_length.is_some();
             model.supports_function_calling = function_calling;
             model.supports_vision = vision;
+            model.supports_reasoning = reasoning;
             models.push(model);
         }
     }

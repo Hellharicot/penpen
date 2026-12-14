@@ -25,7 +25,8 @@ pub struct Input {
     regenerate: bool,
     medias: Vec<String>,
     data_urls: HashMap<String, String>,
-    tool_calls: Option<MessageContentToolCalls>,
+    /// One after the other.
+    tool_rounds: Vec<MessageContentToolCalls>,
     role: Role,
     with_session: bool,
     with_agent: bool,
@@ -42,7 +43,7 @@ impl Input {
             regenerate: false,
             medias: Default::default(),
             data_urls: Default::default(),
-            tool_calls: None,
+            tool_rounds: vec![],
             role,
             with_session,
             with_agent,
@@ -76,8 +77,8 @@ impl Input {
         self.data_urls.clone()
     }
 
-    pub fn tool_calls(&self) -> &Option<MessageContentToolCalls> {
-        &self.tool_calls
+    pub fn tool_rounds(&self) -> &[MessageContentToolCalls] {
+        &self.tool_rounds
     }
 
     pub fn text(&self) -> String {
@@ -107,16 +108,13 @@ impl Input {
             self.role = role;
         }
         self.regenerate = true;
-        self.tool_calls = None;
+        self.tool_rounds.clear();
     }
 
-    pub fn merge_tool_results(mut self, output: String, tool_results: Vec<ToolResult>) -> Self {
-        match self.tool_calls.as_mut() {
-            Some(exist_tool_results) => {
-                exist_tool_results.merge(tool_results, output);
-            }
-            None => self.tool_calls = Some(MessageContentToolCalls::new(tool_results, output)),
-        }
+    /// The same, with what the model said and the results of the tools it called.
+    pub fn with_tool_round(mut self, text: String, tool_results: Vec<ToolResult>) -> Self {
+        let round = MessageContentToolCalls::new(tool_results, text);
+        self.tool_rounds.push(round);
         self
     }
 
@@ -203,12 +201,10 @@ impl Input {
             } else {
                 self.role().build_messages(self)
             };
-        if let Some(tool_calls) = &self.tool_calls {
-            messages.push(Message::new(
-                MessageRole::Assistant,
-                MessageContent::ToolCalls(tool_calls.clone()),
-            ))
-        }
+        messages.extend(self.tool_rounds.iter().map(|round| {
+            let content = MessageContent::ToolCalls(round.clone());
+            Message::new(MessageRole::Assistant, content)
+        }));
         Ok(messages)
     }
 

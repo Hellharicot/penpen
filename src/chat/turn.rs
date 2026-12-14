@@ -3,10 +3,14 @@
 use crate::chat::{Input, RoleLike, eval_input_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
+use crate::utils::icons::WARNING;
 use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::unbounded_channel;
+
+/// A model does not always say that it had more to tell.
+pub const ANSWER_CUT: &str = "The answer is incomplete: the model reached its limit";
 
 pub async fn chat_completions(client: &dyn Client, input: &Input) -> Result<ChatCompletionsOutput> {
     #[cfg(test)]
@@ -55,34 +59,35 @@ pub async fn call_chat_completions(
     )
     .await;
 
-    match ret {
-        Ok(ret) => {
-            let ChatCompletionsOutput {
-                text,
-                tool_calls,
-                input_tokens,
-                output_tokens,
-                cached_tokens,
-                ..
-            } = ret;
-            if let (Some(in_tok), Some(out_tok)) = (input_tokens, output_tokens) {
-                input.context().conversation.write().record_token_usage(
-                    input.role().model(),
-                    in_tok,
-                    cached_tokens.unwrap_or(0),
-                    out_tok,
-                );
-            }
-            if print && !text.is_empty() {
-                print_markdown(&input.context().settings.display.read(), &text)?;
-            }
-            Ok((
-                text,
-                eval_input_calls(input, tool_calls, abort_signal.clone()).await?,
-            ))
-        }
-        Err(err) => Err(err),
+    let output = ret?;
+    record_usage(input, &output);
+    if print && !output.text.is_empty() {
+        print_markdown(&input.context().settings.display.read(), &output.text)?;
     }
+    evaluate(input, output, abort_signal).await
+}
+
+fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
+    if let (Some(input_tokens), Some(output_tokens)) = (output.input_tokens, output.output_tokens) {
+        input.context().conversation.write().record_token_usage(
+            input.role().model(),
+            input_tokens,
+            output.cached_tokens.unwrap_or(0),
+            output_tokens,
+        );
+    }
+}
+
+async fn evaluate(
+    input: &Input,
+    output: ChatCompletionsOutput,
+    abort_signal: AbortSignal,
+) -> Result<(String, Vec<ToolResult>)> {
+    if output.is_cut {
+        eprintln!("{WARNING} {ANSWER_CUT}");
+    }
+    let results = eval_input_calls(input, output.tool_calls, abort_signal).await?;
+    Ok((output.text, results))
 }
 
 pub async fn call_chat_completions_streaming(
@@ -104,32 +109,18 @@ pub async fn call_chat_completions_streaming(
 
     render_ret?;
 
-    let (text, tool_calls, usage) = handler.take_with_usage();
-    match send_ret {
-        Ok(_) => {
-            if let Some((in_tok, cached_tok, out_tok)) = usage {
-                input.context().conversation.write().record_token_usage(
-                    input.role().model(),
-                    in_tok,
-                    cached_tok,
-                    out_tok,
-                );
-            }
-            if !text.is_empty() && !text.ends_with('\n') {
-                println!();
-            }
-            Ok((
-                text,
-                eval_input_calls(input, tool_calls, abort_signal.clone()).await?,
-            ))
+    let output = handler.into_output();
+    if let Err(err) = send_ret {
+        if !output.text.is_empty() {
+            println!();
         }
-        Err(err) => {
-            if !text.is_empty() {
-                println!();
-            }
-            Err(err)
-        }
+        return Err(err);
     }
+    record_usage(input, &output);
+    if !output.text.is_empty() && !output.text.ends_with('\n') {
+        println!();
+    }
+    evaluate(input, output, abort_signal).await
 }
 
 #[cfg(test)]

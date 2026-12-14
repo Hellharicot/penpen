@@ -38,14 +38,9 @@ pub trait Provider: Send + Sync {
 
     fn setup_prompts(&self) -> &'static [SetupPrompt];
 
-    /// Other `type`s that mean this provider, such as the name of a known server.
-    fn aliases(&self) -> Vec<&'static str> {
-        vec![]
-    }
-
     /// The names and addresses of its endpoints, the default one first. Empty when the
     /// user must give an `api_base`.
-    fn endpoints(&self, _entry: &ProviderEntry) -> Vec<(&'static str, &'static str)> {
+    fn endpoints(&self) -> Vec<(&'static str, &'static str)> {
         vec![]
     }
 
@@ -125,7 +120,6 @@ pub struct ApiKeyProvider {
     /// Where the key also is, when the variable of the client is not set.
     pub other_key_variable: Option<&'static str>,
     pub auth: Auth,
-    pub key_required: bool,
     /// Fixed headers.
     pub headers: &'static [(&'static str, &'static str)],
     /// Headers whose value is a setting, when the user gives it.
@@ -136,26 +130,6 @@ pub struct ApiKeyProvider {
     pub stream_path: Option<&'static str>,
     pub models: Option<&'static ModelsApi>,
     pub setup_prompts: &'static [SetupPrompt],
-    /// Servers known by name: their names also work as a `type`, and give the
-    /// `api_base` when an entry has none.
-    pub known_hosts: &'static [KnownHost],
-}
-
-/// A server known by name, for a provider that many servers implement.
-pub struct KnownHost {
-    pub name: &'static str,
-    pub api_base: &'static str,
-    pub endpoints: &'static [(&'static str, &'static str)],
-}
-
-impl KnownHost {
-    pub const fn new(name: &'static str, api_base: &'static str) -> Self {
-        Self {
-            name,
-            api_base,
-            endpoints: &[],
-        }
-    }
 }
 
 /// The setting whose value is only in the environment.
@@ -169,8 +143,8 @@ pub const API_KEY_PROMPT: SetupPrompt = SetupPrompt {
 
 impl ApiKeyProvider {
     /// A provider with its `type` and chat format, and what most providers do for the
-    /// rest: a bearer key, OpenAI's paths. Change any of it
-    /// with `ApiKeyProvider { field: value, ..ApiKeyProvider::new(kind, chat) }`.
+    /// rest: a bearer key. Give it its `chat_path`, and change the rest if needed, with
+    /// `ApiKeyProvider { field: value, ..ApiKeyProvider::new(kind, chat) }`.
     pub const fn new(kind: &'static str, chat: &'static dyn ChatFormat) -> Self {
         Self {
             kind,
@@ -178,15 +152,13 @@ impl ApiKeyProvider {
             endpoints: &[],
             other_key_variable: None,
             auth: Auth::Bearer,
-            key_required: true,
             headers: &[],
             setting_headers: &[],
             chat,
-            chat_path: "/chat/completions",
+            chat_path: "",
             stream_path: None,
             models: None,
             setup_prompts: &[API_KEY_PROMPT],
-            known_hosts: &[],
         }
     }
 
@@ -194,7 +166,7 @@ impl ApiKeyProvider {
         if let Some(api_base) = entry.setting("api_base") {
             return Ok(api_base.trim_end_matches('/').to_string());
         }
-        let endpoints = self.endpoints(entry);
+        let endpoints = self.endpoints();
         let Some(name) = entry.setting("endpoint") else {
             let default = endpoints
                 .first()
@@ -213,11 +185,17 @@ impl ApiKeyProvider {
         Ok(endpoint.1.to_string())
     }
 
+    /// Whether requests go to another server than the provider's, maybe a local one which
+    /// asks for no key.
+    fn is_elsewhere(&self, entry: &ProviderEntry) -> bool {
+        self.default_api_base.is_some() && entry.setting("api_base").is_some()
+    }
+
     fn api_key(&self, entry: &ProviderEntry) -> Result<Option<String>> {
         let other = || env::var(self.other_key_variable?).ok();
         let api_key = entry.setting(API_KEY).or_else(other);
         match api_key.filter(|v| !v.is_empty()) {
-            None if self.key_required => {
+            None if !self.is_elsewhere(entry) => {
                 bail!("Set its key in the variable `{}`", entry.env_name(API_KEY))
             }
             api_key => Ok(api_key),
@@ -243,19 +221,10 @@ impl Provider for ApiKeyProvider {
         self.setup_prompts
     }
 
-    fn aliases(&self) -> Vec<&'static str> {
-        self.known_hosts.iter().map(|v| v.name).collect()
-    }
-
-    fn endpoints(&self, entry: &ProviderEntry) -> Vec<(&'static str, &'static str)> {
-        let mut hosts = self.known_hosts.iter();
-        let host = hosts.find(|v| v.name == entry.name() || v.name == entry.kind);
-        let (default, others) = match host {
-            Some(host) => (Some(host.api_base), host.endpoints),
-            None => (self.default_api_base, self.endpoints),
-        };
-        let default = default.map(|v| (DEFAULT_ENDPOINT, v));
-        default.into_iter().chain(others.iter().copied()).collect()
+    fn endpoints(&self) -> Vec<(&'static str, &'static str)> {
+        let default = self.default_api_base.map(|v| (DEFAULT_ENDPOINT, v));
+        let others = self.endpoints.iter().copied();
+        default.into_iter().chain(others).collect()
     }
 
     fn has_key(&self, entry: &ProviderEntry) -> bool {

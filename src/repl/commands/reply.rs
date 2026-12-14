@@ -35,7 +35,7 @@ pub async fn ask(config: &AppContext, abort_signal: AbortSignal, input: Input) -
         ask(
             config,
             abort_signal,
-            input.merge_tool_results(output, tool_results),
+            input.with_tool_round(output, tool_results),
         )
         .await
     } else {

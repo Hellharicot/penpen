@@ -554,5 +554,47 @@
         "name": "gpt-b"
       }
     ]
+  },
+  "other_server_without_key": {
+    "request": {
+      "url": "http://local.test/v1/chat/completions",
+      "headers": {
+        "content-type": "application/json"
+      },
+      "body": {
+        "model": "test-model",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          }
+        ],
+        "max_tokens": 1000,
+        "temperature": 0.5,
+        "top_p": 0.25
+      }
+    },
+    "result": {
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
+      "tool_calls": [
+        {
+          "name": "weather",
+          "arguments": {
+            "city": "Nice"
+          },
+          "id": "c1"
+        },
+        {
+          "name": "now",
+          "arguments": {},
+          "id": "c2"
+        }
+      ],
+      "usage": [
+        100,
+        40,
+        20
+      ]
+    }
   }
 }

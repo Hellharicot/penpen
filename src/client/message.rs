@@ -140,26 +140,17 @@ pub struct ImageUrl {
     pub url: String,
 }
 
+/// The tools a model called at once, and their results.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MessageContentToolCalls {
     pub tool_results: Vec<ToolResult>,
+    /// What the model said before them, with its reasoning.
     pub text: String,
-    pub sequence: bool,
 }
 
 impl MessageContentToolCalls {
     pub fn new(tool_results: Vec<ToolResult>, text: String) -> Self {
-        Self {
-            tool_results,
-            text,
-            sequence: false,
-        }
-    }
-
-    pub fn merge(&mut self, tool_results: Vec<ToolResult>, _text: String) {
-        self.tool_results.extend(tool_results);
-        self.text.clear();
-        self.sequence = true;
+        Self { tool_results, text }
     }
 }
 

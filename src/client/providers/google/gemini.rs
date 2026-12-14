@@ -83,6 +83,7 @@ impl WireFormat for GeminiFormat {
             input_tokens: usage.prompt_token_count,
             output_tokens: usage.candidates_token_count,
             cached_tokens: usage.cached_content_token_count,
+            ..Default::default()
         })
     }
 
@@ -800,7 +801,7 @@ mod tests {
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();
         rx.close();
-        let (_text, calls, _usage) = handler.take_with_usage();
+        let calls = handler.into_output().tool_calls;
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "load_toolkit");
         assert_eq!(calls[0].thought_signature.as_deref(), Some("sig-abc123=="));
@@ -886,7 +887,7 @@ mod tests {
         parser.on_end(&mut writer).unwrap();
         writer.finish().unwrap();
         rx.close();
-        let (text, _calls, _usage) = handler.take_with_usage();
+        let text = handler.into_output().text;
         assert!(
             text.contains("<think>"),
             "streamed text should contain <think>: {text:?}"

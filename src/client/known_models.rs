@@ -36,7 +36,7 @@ pub fn check_clients(config: &ProviderSettings) -> Result<()> {
         if find_provider(&entry.kind).is_none() {
             bail!(
                 "Unknown provider '{}' in clients.yaml. For a server with the API of OpenAI, add \
-                 `type: openai-compatible` and its `api_base` to '{}'",
+                 `type: openai` and its `api_base` to '{}'",
                 entry.kind,
                 entry.name()
             );
@@ -51,7 +51,11 @@ pub fn list_available_models(entry: &ProviderEntry, listed: &[ModelData]) -> Vec
 }
 
 fn client_models(entry: &ProviderEntry) -> Vec<Model> {
-    let available = available_models(entry.name());
+    let mut available = available_models(entry.name());
+    if available.is_none() && entry.setting("api_base").is_some() {
+        // Another server may have none of the models of the provider.
+        available = Some(&[]);
+    }
     let models = combine(&entry.models, available, known_models(entry));
     let mut models = Model::from_config(entry.name(), &models);
     for model in models.iter_mut().take(entry.models.len()) {
@@ -64,13 +68,8 @@ fn client_models(entry: &ProviderEntry) -> Vec<Model> {
 
 /// The bundled models of a client's provider.
 fn known_models(entry: &ProviderEntry) -> &'static [ModelData] {
-    // A client of a provider with aliases, such as `openai-compatible`, gets the
-    // models of the alias its name starts with: `deepseek` or `groq-fast`.
-    let aliases = find_provider(&entry.kind).map_or_else(Vec::new, |v| v.aliases());
-    let known = ALL_PROVIDER_MODELS.iter().find(|v| {
-        let is_alias = aliases.contains(&v.provider.as_str());
-        v.provider == entry.kind || (is_alias && entry.name().starts_with(&v.provider))
-    });
+    let mut providers = ALL_PROVIDER_MODELS.iter();
+    let known = providers.find(|v| v.provider == entry.kind);
     known.map_or(&[], |v| &v.models)
 }
 
@@ -169,23 +168,15 @@ mod tests {
     }
 
     #[test]
-    fn clients_get_the_known_models_of_their_provider_or_alias() {
-        let names = |entry: serde_json::Value| {
+    fn clients_get_the_known_models_of_their_provider() {
+        let count = |entry: serde_json::Value| {
             let entry: ProviderEntry = serde_json::from_value(entry).unwrap();
-            let models = client_models(&entry);
-            models
-                .iter()
-                .map(|v| v.name().to_string())
-                .collect::<Vec<_>>()
+            client_models(&entry).len()
         };
-        let claude = names(json!({"type": "claude"}));
-        let deepseek = names(json!({"type": "deepseek"}));
-        assert!(!claude.is_empty() && !deepseek.is_empty());
-        let compatible = |name: &str| names(json!({"type": "openai-compatible", "name": name}));
-        assert_eq!(compatible("deepseek-mine"), deepseek);
-        assert!(compatible("my-server").is_empty());
-        // Aliases belong to `openai-compatible`: the type decides for the others.
-        assert_eq!(names(json!({"type": "claude", "name": "deepseek"})), claude);
+        assert!(count(json!({"type": "openai", "name": "mine"})) > 0);
+        // Which are not those of another server.
+        let other = json!({"type": "openai", "name": "mine", "api_base": "http://localhost:1/v1"});
+        assert_eq!(count(other), 0);
     }
 
     #[test]

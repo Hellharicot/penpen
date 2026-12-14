@@ -174,6 +174,7 @@ impl ModelOptions {
             use_max_completion_tokens: self.use_max_completion_tokens,
             supports_vision: self.supports_vision,
             supports_function_calling: self.supports_function_calling,
+            supports_reasoning: false,
             no_stream: self.no_stream,
             no_system_message: self.no_system_message,
             system_prompt_prefix: self.system_prompt_prefix,
@@ -201,7 +202,7 @@ llm:
         price: { input: 0.77, cached: 0.077, output: 2.31 }
       small:
   ollama:
-    type: openai-compatible
+    type: openai
     api_base: http://localhost:11434/v1
     proxy: socks5://host
     extensions: { keep: 1 }
@@ -217,7 +218,7 @@ llm:
             names,
             [
                 ("mistral", "mistral"),
-                ("ollama", "openai-compatible"),
+                ("ollama", "openai"),
                 ("groq", "groq"),
             ]
         );
