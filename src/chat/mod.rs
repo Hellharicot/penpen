@@ -21,7 +21,9 @@ pub use self::agent::{
 };
 pub use self::attachments::Attachments;
 pub use self::context::AppContext;
-pub use self::conversation::{Conversation, LastMessage, TEMP_SESSION_NAME, TokenUsage};
+pub use self::conversation::{
+    Conversation, LastMessage, ModelChoice, ModelStatus, TEMP_SESSION_NAME, TokenUsage,
+};
 pub use self::dev_mode::DevMode;
 #[cfg(test)]
 pub use self::dev_mode::FakeDevMode;

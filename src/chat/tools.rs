@@ -73,7 +73,10 @@ async fn eval_tool_call(
         return output;
     }
     let result = match call.name.as_str() {
-        "web_search" => eval_web_search(&context.settings.tools, &call.arguments).await,
+        "web_search" => {
+            let settings = &context.settings;
+            eval_web_search(&settings.tools, &settings.search, &call.arguments).await
+        }
         "load_toolkit" => Ok(load_toolkit(context, call)),
         _ => eval_external_tool(context, call),
     };

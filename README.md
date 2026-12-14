@@ -39,13 +39,38 @@ Add one line to the startup file of your shell, after `compinit` or Oh My Zsh fo
 
 In bash, the first part is needed to complete names with a `:`, such as models.
 
-### Up-to-Date Models
+### Configuration
 
-`penpen --sync-models` asks the API of each client in your `config.yaml` which models you can use, with their limits and abilities, and saves them in `synced-models.yaml`. Run it again whenever you want the new ones.
+PenPen has two files in `~/.config/penpen/`. `:edit config` opens both.
 
-- The models you list in `config.yaml` stay first, and what you set for them wins. What you leave out is completed.
-- Few APIs give their prices: PenPen completes them with its own list, when it knows the model.
-- Azure OpenAI does not list your deployments: add them to `config.yaml`.
+- **`clients.yaml`**: the services you use, and your active models. See [clients.example.yaml](clients.example.yaml).
+- **`config.yaml`**: how PenPen behaves. Optional: it only needs what you change. See [config.example.yaml](config.example.yaml).
+
+Keys stay in your environment: `MISTRAL_API_KEY`, `GEMINI_API_KEY`... or in `~/.config/penpen/.env`.
+
+```yaml
+# clients.yaml
+llm:
+  mistral:
+    endpoint: eu
+    models:
+      codestral-latest:
+      mistral-large-latest:
+        reasoning: low
+        price: { input: 0.5, output: 1.5 }
+```
+
+`endpoint` is the address PenPen contacts. Where a provider then works on your data is in its terms.
+
+#### Choosing Models
+
+`penpen --sync-models` finds the providers you have a key for, asks those you agree to for their models, and lets you choose the active ones. It then shows the changes to `clients.yaml`, keeps your comments, and warns you before it deletes a model you had given settings to. Run it again whenever you want the new models.
+
+In the REPL, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
+
+- What you leave out about a model comes from its API, then from the list bundled with PenPen. Few APIs give their prices: set `price` for exact costs.
+- All the models available are kept in `~/.cache/penpen/models.yaml`, which you can delete.
+- Azure OpenAI does not list your deployments: add them to `clients.yaml`.
 
 ### Starting PenPen
 
@@ -113,6 +138,8 @@ Maintain context-aware conversations through sessions, ensuring continuity in in
 
 Integrate external documents into your LLM conversations for more accurate and contextually relevant responses.
 
+To change how they are presented to the model, set `rag.role` to a role whose prompt has `__CONTEXT__`, for what was found, and `__INPUT__`, for what you said.
+
 ![penpen-rag](https://github.com/user-attachments/assets/359f0cb8-ee37-432f-a89f-96a2ebab01f6)
 
 ### Function Calling
@@ -146,11 +173,12 @@ In CODE mode, agents can read your project without asking, with `ls`, `cat`, `he
 List in `config.yaml` the other commands you trust:
 
 ```yaml
-test_commands:    # check the work
-  - cargo test
-  - cargo clippy
-read_commands:    # read more
-  - jq
+code:
+  test_commands:    # check the work
+    - cargo test
+    - cargo clippy
+  read_commands:    # read more
+    - jq
 ```
 
 Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of git. Each entry of `test_commands` must also work as it is, on the whole project, as PenPen runs it before a review can approve your branch.
@@ -174,11 +202,12 @@ In the review, `%tester%` may only change tests: PenPen undoes its other changes
 Agents can trace the code with your language servers, instead of reading whole files. List them in `config.yaml`:
 
 ```yaml
-language_servers:
-  - command: rust-analyzer
-    languages: { rs: rust }          # file extension: LSP language id
-    initialization_options:          # optional, specific to the server
-      checkOnSave: false
+code:
+  language_servers:
+    - command: rust-analyzer
+      languages: { rs: rust }          # file extension: LSP language id
+      initialization_options:          # optional, specific to the server
+        checkOnSave: false
 ```
 
 Only the agents that need them get these tools:
@@ -203,20 +232,20 @@ Each harness agent (e.g. `%specifier%`) can be customized without modifying the 
 ~/.config/penpen/agents/%<role>%/config.yaml
 ```
 
-For example, to make `%specifier%` use Mistral Small instead of the default model (`code_model`):
+For example, to make `%specifier%` use Mistral Small instead of the default model (`models.code`):
 
 ```yaml
 # ~/.config/penpen/agents/%specifier%/config.yaml
-model: mistral_think:mistral-small-latest
+model: mistral:mistral-small-latest
 ```
 
 The fields supported in this `config.yaml` are: `model`, `temperature`, `top_p`, `reasoning`, `stream`, `use_tools`, `agent_prelude`, `instructions` and `variables`.
 
-In custom REPL prompts (`left_prompt` / `right_prompt`), two placeholders are available: `{reasoning}` = the model's configured reasoning level (e.g. `high`, through `reasoning_effort` in `models.yaml`; empty if none) and `{thinking}` = the last `<think>...</think>` block of the last assistant message (empty if none).
+In custom REPL prompts (`left_prompt` / `right_prompt`), two placeholders are available: `{reasoning}` = the model's configured reasoning level (e.g. `high`, from `reasoning` in `clients.yaml`; empty if none) and `{thinking}` = the last `<think>...</think>` block of the last assistant message (empty if none).
 
 In the same `~/.config/penpen/agents/%<role>%/` folder, you can also override the agent card (`agent.yaml`) and its messages file (`messages.md`).
 
-Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL=mistral_think:mistral-small-latest`) also work to override a role's model.
+Finally, environment variables of the form `%ROLE%_MODEL` (e.g. `SPECIFIER_MODEL=mistral:mistral-small-latest`) also work to override a role's model.
 
 ## Documentation
 

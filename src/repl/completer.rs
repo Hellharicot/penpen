@@ -1,9 +1,9 @@
 use super::{REPL_COMMANDS, ReplCommand};
-use crate::chat::Conversation;
+use crate::chat::{Conversation, ModelChoice, ModelStatus};
 use crate::config::settings::Shared;
 use crate::utils::fuzzy_filter;
 
-use reedline::{Completer, CompletionResult, Span, Suggestion};
+use reedline::{Color, Completer, CompletionResult, Span, Suggestion};
 
 use std::collections::HashMap;
 
@@ -66,6 +66,10 @@ impl Completer for ReplCompleter {
             let span = Span::new(parts[parts_len - 1].1, pos);
             let args_line = &line[parts[1].1..];
             let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
+            if cmd == ":model" && args.len() == 1 {
+                let choices = self.conversation.read().model_choices();
+                suggestions.extend(complete_models(choices, args[0], span));
+            }
             let values = match cmd {
                 ":reload" => complete_archives(&args),
                 _ => self
@@ -95,6 +99,29 @@ impl Completer for ReplCompleter {
         }
         CompletionResult::fresh(suggestions)
     }
+}
+
+/// In color: the current one, then the active ones, then the others.
+fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Suggestion> {
+    let mut choices = fuzzy_filter(choices, |v| v.id.as_str(), typed);
+    // Keeps the best matches first within each kind.
+    choices.sort_by_key(|v| match v.status {
+        ModelStatus::Current => 0,
+        ModelStatus::Active => 1,
+        ModelStatus::Available => 2,
+    });
+    let suggestions = choices.into_iter().map(|choice| {
+        let style = match choice.status {
+            ModelStatus::Current => Color::Green.bold(),
+            ModelStatus::Active => Color::Default.bold(),
+            ModelStatus::Available => Color::Default.dimmed(),
+        };
+        Suggestion {
+            style: Some(style),
+            ..create_suggestion(&choice.id, &choice.description, span)
+        }
+    });
+    suggestions.collect()
 }
 
 fn complete_archives(args: &[&str]) -> Vec<(String, Option<String>)> {
@@ -178,21 +205,47 @@ fn split_line(line: &str) -> Vec<(&str, usize)> {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::{complete_models, split_line};
+    use crate::chat::{ModelChoice, ModelStatus};
 
-#[test]
-fn test_split_line() {
-    assert_eq!(split_line(":role coder"), vec![(":role", 0), ("coder", 6)],);
-    assert_eq!(
-        split_line(" :role   coder"),
-        vec![(":role", 1), ("coder", 9)],
-    );
-    assert_eq!(
-        split_line(":set highlight "),
-        vec![(":set", 0), ("highlight", 5), ("", 15)],
-    );
-    assert_eq!(
-        split_line(":set highlight t"),
-        vec![(":set", 0), ("highlight", 5), ("t", 15)],
-    );
+    use reedline::Span;
+
+    #[test]
+    fn models_are_sorted_by_status_then_match() {
+        let choice = |id: &str, status| ModelChoice {
+            id: id.into(),
+            description: String::new(),
+            status,
+        };
+        let choices = vec![
+            choice("a:other", ModelStatus::Available),
+            choice("a:active", ModelStatus::Active),
+            choice("a:now", ModelStatus::Current),
+            choice("b:active", ModelStatus::Active),
+        ];
+        let names = |typed: &str| -> Vec<String> {
+            let found = complete_models(choices.clone(), typed, Span::new(0, 0));
+            found.into_iter().map(|v| v.value).collect()
+        };
+        assert_eq!(names("a:"), ["a:now", "a:active", "a:other"]);
+        assert_eq!(names("b"), ["b:active"]);
+    }
+
+    #[test]
+    fn test_split_line() {
+        assert_eq!(split_line(":role coder"), vec![(":role", 0), ("coder", 6)],);
+        assert_eq!(
+            split_line(" :role   coder"),
+            vec![(":role", 1), ("coder", 9)],
+        );
+        assert_eq!(
+            split_line(":set highlight "),
+            vec![(":set", 0), ("highlight", 5), ("", 15)],
+        );
+        assert_eq!(
+            split_line(":set highlight t"),
+            vec![(":set", 0), ("highlight", 5), ("t", 15)],
+        );
+    }
 }

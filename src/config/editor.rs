@@ -1,6 +1,6 @@
 use crate::config::paths;
 use crate::config::settings::ReplSettings;
-use crate::utils::edit_file;
+use crate::utils::edit_files;
 
 use anyhow::{Result, anyhow};
 
@@ -11,13 +11,12 @@ static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 
 impl ReplSettings {
     pub fn edit_config(&self) -> Result<()> {
-        let config_path = paths::config_file();
-        let editor = self.editor()?;
-        edit_file(&editor, &config_path)?;
+        let files = [paths::config_file(), paths::clients_file()];
+        edit_files(&self.editor()?, &files)?;
         println!(
-            "NOTE: Changes to '{}' are reloaded automatically while {} runs.",
-            config_path.display(),
-            env!("CARGO_CRATE_NAME"),
+            "NOTE: Changes to '{}' and '{}' are reloaded automatically.",
+            files[0].display(),
+            files[1].display(),
         );
         Ok(())
     }

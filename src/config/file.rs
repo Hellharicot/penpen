@@ -1,20 +1,17 @@
-//! The on-disk schema of `config.yaml`: flat, so parse errors keep exact locations.
-use crate::config::env::{read_env_bool, read_env_value};
-use crate::config::providers::ProviderEntry;
+//! `config.yaml`: how PenPen behaves. Each group is a part of `Settings`, or goes to
+//! several.
+use crate::config::clients::{ClientsFile, nullable, parse_yaml};
+use crate::config::paths;
 use crate::config::settings::{
-    DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_COMPRESS_KEEP_LAST,
-    DEFAULT_COMPRESS_MERGE, DEFAULT_COMPRESS_THRESHOLD, DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
-    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS,
-    DEFAULT_SYSTEM_PROMPT_DATE, DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST, DisplaySettings,
-    HarnessSettings, LanguageServerConfig, ModelDefaults, ProviderSettings, RagSettings,
-    ReplSettings, RunFlags, SessionSettings, Settings, ToolSettings,
+    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, HarnessSettings, ModelDefaults, ProviderSettings,
+    RagSettings, ReplSettings, RunFlags, SessionSettings, Settings, StartSettings, ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use serde::Deserialize;
-use serde_json::json;
+use serde_yaml_ng::{Mapping, Value};
 use terminal_colorsaurus::{ColorScheme, QueryOptions, color_scheme};
 
 use std::collections::HashMap;
@@ -23,115 +20,95 @@ use std::fs::read_to_string;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-pub(crate) const CLIENTS_FIELD: &str = "clients";
-
 /// Terminal dark/light theme detected once at startup via OSC color queries.
 /// Reused by hot reloads so the background watcher never talks to the terminal
 /// while `reedline` owns stdin/stdout.
 static DETECTED_TERMINAL_THEME: OnceLock<Option<&'static str>> = OnceLock::new();
 
-#[derive(Debug, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct ConfigFile {
-    pub chat_model: String,
-    pub code_model: Option<String>,
-    pub temperature: Option<f64>,
-    pub top_p: Option<f64>,
-    stream: bool,
-    save: bool,
+    #[serde(deserialize_with = "nullable")]
+    models: ModelDefaults,
+    #[serde(deserialize_with = "nullable")]
+    start: StartSettings,
+    #[serde(deserialize_with = "nullable")]
+    repl: ReplGroup,
+    #[serde(deserialize_with = "nullable")]
+    tools: ToolSettings,
+    #[serde(deserialize_with = "nullable")]
+    history: SessionSettings,
+    #[serde(deserialize_with = "nullable")]
+    rag: RagSettings,
+    #[serde(deserialize_with = "nullable")]
+    files: FilesGroup,
+    #[serde(deserialize_with = "nullable")]
+    code: HarnessSettings,
+    #[serde(deserialize_with = "nullable")]
+    requests: RequestsGroup,
+}
+
+/// The groups of the file: their settings can be set by `PENPEN_{GROUP}_{SETTING}`.
+const GROUPS: [&str; 9] = [
+    "models", "start", "repl", "tools", "history", "rag", "files", "code", "requests",
+];
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ReplGroup {
     keybindings: String,
     editor: Option<String>,
-    pub wrap: Option<String>,
-    wrap_code: bool,
-    function_calling: bool,
-    pub use_tools: Option<String>,
-    repl_prelude: Option<String>,
-    agent_prelude: Option<String>,
-    save_session: Option<bool>,
-    compress_threshold: usize,
-    compress_keep_last: usize,
-    compress_model: Option<String>,
-    summarize_prompt: Option<String>,
-    compress_merge: bool,
-    merge_prompt: Option<String>,
-    rag_embedding_model: Option<String>,
-    rag_reranker_model: Option<String>,
-    rag_top_k: usize,
-    rag_chunk_size: Option<usize>,
-    rag_chunk_overlap: Option<usize>,
-    rag_template: Option<String>,
-    document_loaders: HashMap<String, String>,
+    left_prompt: Option<String>,
+    right_prompt: Option<String>,
     highlight: bool,
     show_thinking: bool,
     theme: Option<String>,
     tool_color: Option<String>,
-    left_prompt: Option<String>,
-    right_prompt: Option<String>,
-    user_agent: Option<String>,
-    clients: Vec<ProviderEntry>,
-    read_commands: Vec<String>,
-    test_commands: Vec<String>,
-    oracle_timeout_secs: u64,
-    language_servers: Vec<LanguageServerConfig>,
-    language_server_timeout_secs: u64,
-    max_tool_output_chars: usize,
-    tool_output_mask_keep_last: usize,
-    max_rounds: i64,
-    activity_log: bool,
-    activity_log_max_lines: usize,
-    system_prompt_date: bool,
+    wrap: Option<String>,
+    wrap_code: bool,
 }
 
-impl Default for ConfigFile {
+impl Default for ReplGroup {
+    fn default() -> Self {
+        let repl = ReplSettings::default();
+        let display = DisplaySettings::default();
+        Self {
+            keybindings: repl.keybindings,
+            editor: repl.editor,
+            left_prompt: repl.left_prompt,
+            right_prompt: repl.right_prompt,
+            highlight: display.highlight,
+            show_thinking: display.show_thinking,
+            theme: display.theme,
+            tool_color: display.tool_color,
+            wrap: display.wrap,
+            wrap_code: display.wrap_code,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FilesGroup {
+    /// The command that reads the files of an extension.
+    loaders: HashMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RequestsGroup {
+    stream: bool,
+    /// Gives the current date to the model.
+    date: bool,
+    user_agent: Option<String>,
+}
+
+impl Default for RequestsGroup {
     fn default() -> Self {
         Self {
-            chat_model: Default::default(),
-            code_model: None,
-            temperature: None,
-            top_p: None,
             stream: true,
-            save: false,
-            keybindings: "emacs".into(),
-            editor: None,
-            wrap: None,
-            wrap_code: false,
-            function_calling: true,
-            use_tools: None,
-            repl_prelude: None,
-            agent_prelude: None,
-            save_session: None,
-            compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
-            compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
-            compress_model: None,
-            summarize_prompt: None,
-            compress_merge: DEFAULT_COMPRESS_MERGE,
-            merge_prompt: None,
-            rag_embedding_model: None,
-            rag_reranker_model: None,
-            rag_top_k: 5,
-            rag_chunk_size: None,
-            rag_chunk_overlap: None,
-            rag_template: None,
-            document_loaders: Default::default(),
-            highlight: true,
-            show_thinking: true,
-            theme: None,
-            tool_color: None,
-            left_prompt: None,
-            right_prompt: None,
+            date: DEFAULT_SYSTEM_PROMPT_DATE,
             user_agent: None,
-            clients: vec![],
-            read_commands: vec![],
-            test_commands: vec![],
-            oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
-            language_servers: vec![],
-            language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
-            max_tool_output_chars: DEFAULT_MAX_TOOL_OUTPUT_CHARS,
-            tool_output_mask_keep_last: DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
-            max_rounds: DEFAULT_MAX_ROUNDS,
-            activity_log: DEFAULT_ACTIVITY_LOG,
-            activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
-            system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
         }
     }
 }
@@ -140,190 +117,65 @@ fn shared<T>(part: T) -> Arc<RwLock<T>> {
     Arc::new(RwLock::new(part))
 }
 
-/// They would be ignored without a word: another model would run, and the prompt would miss
-/// a part.
-pub(super) fn reject_old_names(content: &str) -> Result<()> {
-    let Ok(config) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(content) else {
-        return Ok(());
-    };
-    if config.get("dev_model").is_some() {
-        bail!("`dev_model` is now `code_model`: rename it");
+/// The settings of `config.yaml` and `clients.yaml`. Both can be missing.
+pub(crate) fn load_settings(asks_terminal: bool) -> Result<(Settings, ModelDefaults)> {
+    let mut file = ConfigFile::load(&paths::config_file())?;
+    if asks_terminal {
+        file.detect_terminal_theme();
     }
-    for field in ["left_prompt", "right_prompt"] {
-        let prompt = config.get(field).and_then(|v| v.as_str()).unwrap_or("");
-        for (old, new) in [
-            ("dev_pilot", "code_pilot"),
-            ("dev_branch", "code_branch"),
-            ("mode.dev", "mode.code"),
-        ] {
-            if prompt.contains(old) {
-                bail!("`{old}` is now `{new}`: rename it in `{field}`");
-            }
-        }
-    }
-    Ok(())
+    let clients = ClientsFile::load(&paths::clients_file())?;
+    Ok(file.into_parts(clients))
 }
 
 impl ConfigFile {
-    pub(crate) fn load_from_file(config_path: &Path) -> Result<Self> {
-        let err = || format!("Failed to load config at '{}'", config_path.display());
-        let content = read_to_string(config_path).with_context(err)?;
-        if let Ok(value) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&content)
-            && value.get("model").is_some()
-        {
-            bail!(
-                "Invalid config: the field `model` is no longer supported. \
-                     Please migrate your config.yaml: rename `model` to `chat_model` \
-                     (and optionally add `code_model` for CODE mode)."
-            );
-        }
-        reject_old_names(&content).with_context(err)?;
-        let config: Self = serde_yaml_ng::from_str(&content).with_context(err)?;
-        for entry in &config.clients {
-            entry.reject_patch().with_context(err)?;
-        }
-        reject_patch_envs()?;
-
-        Ok(config)
-    }
-
-    pub(crate) fn load_dynamic(model_id: &str) -> Result<Self> {
-        let provider = match model_id.split_once(':') {
-            Some((v, _)) => v,
-            _ => model_id,
+    pub(crate) fn load(path: &Path) -> Result<Self> {
+        let content = match path.exists() {
+            true => read_to_string(path)
+                .with_context(|| format!("Failed to read '{}'", path.display()))?,
+            false => String::new(),
         };
-        let config = json!({
-            "chat_model": model_id.to_string(),
-            "save": false,
-            "clients": [{ "type": provider }],
-        });
-        let config =
-            serde_json::from_value(config).with_context(|| "Failed to load config from env")?;
-        Ok(config)
+        Self::parse(&content).with_context(|| {
+            format!(
+                "Failed to load '{}'. `config.example.yaml` and `clients.example.yaml` show all \
+                 the settings, if this one was made for an older PenPen",
+                path.display()
+            )
+        })
     }
 
-    pub(crate) fn load_envs(&mut self) {
-        if let Ok(v) = env::var(get_env_name("model")) {
-            self.chat_model = v;
-        }
-        if let Some(v) = read_env_value::<f64>(&get_env_name("temperature")) {
-            self.temperature = v;
-        }
-        if let Some(v) = read_env_value::<f64>(&get_env_name("top_p")) {
-            self.top_p = v;
-        }
-
-        if let Some(Some(v)) = read_env_bool(&get_env_name("stream")) {
-            self.stream = v;
-        }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("save")) {
-            self.save = v;
-        }
-        if let Ok(v) = env::var(get_env_name("keybindings"))
-            && v == "vi"
-        {
-            self.keybindings = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("editor")) {
-            self.editor = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("wrap")) {
-            self.wrap = v;
-        }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("wrap_code")) {
-            self.wrap_code = v;
-        }
-
-        if let Some(Some(v)) = read_env_bool(&get_env_name("function_calling")) {
-            self.function_calling = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("use_tools")) {
-            self.use_tools = v;
-        }
-
-        if let Some(v) = read_env_value::<String>(&get_env_name("repl_prelude")) {
-            self.repl_prelude = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("agent_prelude")) {
-            self.agent_prelude = v;
-        }
-
-        if let Some(v) = read_env_bool(&get_env_name("save_session")) {
-            self.save_session = v;
-        }
-        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("compress_threshold")) {
-            self.compress_threshold = v;
-        }
-        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("compress_keep_last")) {
-            self.compress_keep_last = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("compress_model")) {
-            self.compress_model = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("summarize_prompt")) {
-            self.summarize_prompt = v;
-        }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("compress_merge")) {
-            self.compress_merge = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("merge_prompt")) {
-            self.merge_prompt = v;
-        }
-
-        if let Some(v) = read_env_value::<String>(&get_env_name("rag_embedding_model")) {
-            self.rag_embedding_model = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("rag_reranker_model")) {
-            self.rag_reranker_model = v;
-        }
-        if let Some(Some(v)) = read_env_value::<usize>(&get_env_name("rag_top_k")) {
-            self.rag_top_k = v;
-        }
-        if let Some(v) = read_env_value::<usize>(&get_env_name("rag_chunk_size")) {
-            self.rag_chunk_size = v;
-        }
-        if let Some(v) = read_env_value::<usize>(&get_env_name("rag_chunk_overlap")) {
-            self.rag_chunk_overlap = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("rag_template")) {
-            self.rag_template = v;
-        }
-
-        if let Ok(v) = env::var(get_env_name("document_loaders"))
-            && let Ok(v) = serde_json::from_str(&v)
-        {
-            self.document_loaders = v;
-        }
-
-        if let Some(Some(v)) = read_env_bool(&get_env_name("highlight")) {
-            self.highlight = v;
-        }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("show_thinking")) {
-            self.show_thinking = v;
+    pub(crate) fn parse(content: &str) -> Result<Self> {
+        let is_comment = |v: &str| v.trim().is_empty() || v.trim_start().starts_with('#');
+        let mut file = match content.lines().all(is_comment) {
+            true => Self::default(),
+            false => parse_yaml(content)?,
+        };
+        // Read above first, as only errors of the text itself say on which line.
+        let variables: Vec<_> = env::vars()
+            .filter_map(|(k, v)| read_variable(&k, &v))
+            .collect();
+        if !variables.is_empty() {
+            let config = serde_yaml_ng::from_str(content).unwrap_or(Value::Null);
+            let config = with_variables(config, variables);
+            file = serde_yaml_ng::from_value(config).context("Invalid environment variable")?;
         }
         if *NO_COLOR {
-            self.highlight = false;
+            file.repl.highlight = false;
         }
-        if self.highlight && self.theme.is_none() {
-            if let Some(v) = read_env_value::<String>(&get_env_name("theme")) {
-                self.theme = v;
-            } else if let Some(Some(theme)) = DETECTED_TERMINAL_THEME.get() {
-                self.theme = Some((*theme).into());
-            }
+        if file.repl.highlight
+            && file.repl.theme.is_none()
+            && let Some(Some(theme)) = DETECTED_TERMINAL_THEME.get()
+        {
+            file.repl.theme = Some((*theme).into());
         }
-        if let Some(v) = read_env_value::<String>(&get_env_name("left_prompt")) {
-            self.left_prompt = v;
+        for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
+            let loaders = file.files.loaders.entry(extension.to_string());
+            loaders.or_insert_with(|| command.to_string());
         }
-        if let Some(v) = read_env_value::<String>(&get_env_name("right_prompt")) {
-            self.right_prompt = v;
+        if file.requests.user_agent.as_deref() == Some("auto") {
+            let name = env!("CARGO_CRATE_NAME");
+            file.requests.user_agent = Some(format!("{name}/{}", env!("CARGO_PKG_VERSION")));
         }
-
-        if let Some(v) = read_env_value::<String>(&get_env_name("user_agent")) {
-            self.user_agent = v;
-        }
-        if let Some(Some(v)) = read_env_bool(&get_env_name("system_prompt_date")) {
-            self.system_prompt_date = v;
-        }
+        Ok(file)
     }
 
     /// Probes the terminal once to infer a dark/light theme when none is set.
@@ -333,7 +185,7 @@ impl ConfigFile {
     /// races with `reedline` reading the terminal and leaks the response into
     /// the input buffer.
     pub(crate) fn detect_terminal_theme(&mut self) {
-        if self.highlight && self.theme.is_none() && *IS_STDOUT_TERMINAL {
+        if self.repl.highlight && self.repl.theme.is_none() && *IS_STDOUT_TERMINAL {
             let detected = *DETECTED_TERMINAL_THEME.get_or_init(|| {
                 color_scheme(QueryOptions::default())
                     .ok()
@@ -342,111 +194,83 @@ impl ConfigFile {
                         ColorScheme::Light => "light",
                     })
             });
-            self.theme = detected.map(Into::into);
+            self.repl.theme = detected.map(Into::into);
         }
     }
 
-    pub(crate) fn setup_document_loaders(&mut self) {
-        [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")]
-            .into_iter()
-            .for_each(|(k, v)| {
-                let (k, v) = (k.to_string(), v.to_string());
-                self.document_loaders.entry(k).or_insert(v);
-            });
-    }
-
-    pub(crate) fn setup_user_agent(&mut self) {
-        if let Some("auto") = self.user_agent.as_deref() {
-            self.user_agent = Some(format!(
-                "{}/{}",
-                env!("CARGO_CRATE_NAME"),
-                env!("CARGO_PKG_VERSION")
-            ));
-        }
-    }
-
-    /// Distributes the flat schema into its parts.
-    pub(crate) fn into_parts(self) -> (Settings, ModelDefaults) {
+    /// Distributes the groups into the parts of the settings.
+    pub(crate) fn into_parts(self, clients: ClientsFile) -> (Settings, ModelDefaults) {
+        let (clients, search) = clients.entries();
+        let models = self.models;
         let settings = Settings {
             providers: shared(ProviderSettings {
-                clients: self.clients,
-                user_agent: self.user_agent,
+                clients,
+                user_agent: self.requests.user_agent,
             }),
             display: shared(DisplaySettings {
-                highlight: self.highlight,
-                show_thinking: self.show_thinking,
-                theme: self.theme,
-                tool_color: self.tool_color,
-                wrap: self.wrap,
-                wrap_code: self.wrap_code,
+                highlight: self.repl.highlight,
+                show_thinking: self.repl.show_thinking,
+                theme: self.repl.theme,
+                tool_color: self.repl.tool_color,
+                wrap: self.repl.wrap,
+                wrap_code: self.repl.wrap_code,
             }),
             repl: shared(ReplSettings {
-                keybindings: self.keybindings,
-                editor: self.editor,
-                left_prompt: self.left_prompt,
-                right_prompt: self.right_prompt,
-                repl_prelude: self.repl_prelude,
-                agent_prelude: self.agent_prelude,
+                keybindings: self.repl.keybindings,
+                editor: self.repl.editor,
+                left_prompt: self.repl.left_prompt,
+                right_prompt: self.repl.right_prompt,
             }),
             sessions: shared(SessionSettings {
-                save: self.save,
-                save_session: self.save_session,
-                compress_threshold: self.compress_threshold,
-                compress_keep_last: self.compress_keep_last,
-                compress_model: self.compress_model,
-                summarize_prompt: self.summarize_prompt,
-                compress_merge: self.compress_merge,
-                merge_prompt: self.merge_prompt,
+                compress_model: models.compress.clone(),
+                ..self.history
             }),
             rag: shared(RagSettings {
-                embedding_model: self.rag_embedding_model,
-                reranker_model: self.rag_reranker_model,
-                top_k: self.rag_top_k,
-                chunk_size: self.rag_chunk_size,
-                chunk_overlap: self.rag_chunk_overlap,
-                template: self.rag_template,
-                document_loaders: self.document_loaders,
+                embedding_model: models.embedding.clone(),
+                reranker_model: models.reranker.clone(),
+                document_loaders: self.files.loaders,
+                ..self.rag
             }),
-            tools: shared(ToolSettings {
-                function_calling: self.function_calling,
-                max_tool_output_chars: self.max_tool_output_chars,
-                tool_output_mask_keep_last: self.tool_output_mask_keep_last,
-            }),
-            harness: shared(HarnessSettings {
-                read_commands: self.read_commands,
-                test_commands: self.test_commands,
-                oracle_timeout_secs: self.oracle_timeout_secs,
-                language_servers: self.language_servers,
-                language_server_timeout_secs: self.language_server_timeout_secs,
-                max_rounds: self.max_rounds,
-                activity_log: self.activity_log,
-                activity_log_max_lines: self.activity_log_max_lines,
-            }),
+            tools: shared(self.tools),
+            harness: shared(self.code),
             run: shared(RunFlags {
                 #[cfg(test)]
                 echo: false,
-                stream: self.stream,
-                system_prompt_date: self.system_prompt_date,
+                stream: self.requests.stream,
+                system_prompt_date: self.requests.date,
             }),
+            start: shared(self.start),
+            search: shared(search),
         };
-        let defaults = ModelDefaults {
-            chat_model: self.chat_model,
-            code_model: self.code_model,
-            temperature: self.temperature,
-            top_p: self.top_p,
-            use_tools: self.use_tools,
-        };
-        (settings, defaults)
+        (settings, models)
     }
 }
 
-fn reject_patch_envs() -> Result<()> {
-    let prefix = get_env_name("patch_");
-    match env::vars().find(|(name, _)| name.starts_with(&prefix)) {
-        Some((name, _)) => bail!(
-            "The environment variable `{name}` is no longer supported. \
-             Use `extensions` in config.yaml instead."
-        ),
-        None => Ok(()),
+/// The group, the setting and the value of a `PENPEN_{GROUP}_{SETTING}`.
+fn read_variable(name: &str, value: &str) -> Option<(&'static str, String, Value)> {
+    GROUPS.iter().find_map(|group| {
+        let setting = name.strip_prefix(&get_env_name(&format!("{group}_")))?;
+        // `PENPEN_TOOLS_DIR` is where the tools are.
+        if setting == "DIR" {
+            return None;
+        }
+        let parsed = serde_yaml_ng::from_str(value);
+        let value = parsed.unwrap_or_else(|_| Value::String(value.to_string()));
+        Some((*group, setting.to_ascii_lowercase(), value))
+    })
+}
+
+fn with_variables(config: Value, variables: Vec<(&str, String, Value)>) -> Value {
+    let mut config = match config {
+        Value::Mapping(config) => config,
+        _ => Mapping::new(),
+    };
+    for (group, setting, value) in variables {
+        let group = config.entry(group.into()).or_insert(Value::Null);
+        if !group.is_mapping() {
+            *group = Mapping::new().into();
+        }
+        group[setting.as_str()] = value;
     }
+    Value::Mapping(config)
 }

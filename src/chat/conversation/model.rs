@@ -1,9 +1,43 @@
 use crate::chat::{Conversation, Role, RoleLike};
-use crate::client::{Model, ModelType};
+use crate::client::{Model, ModelType, list_models};
 
 use anyhow::{Result, bail};
 
+/// A model to switch to.
+#[derive(Debug, Clone)]
+pub struct ModelChoice {
+    pub id: String,
+    pub description: String,
+    pub status: ModelStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelStatus {
+    /// The one that answers now.
+    Current,
+    /// Listed in `clients.yaml`.
+    Active,
+    /// Its provider has it, and it can be used all the same.
+    Available,
+}
+
 impl Conversation {
+    /// The active models, then the others.
+    pub fn model_choices(&self) -> Vec<ModelChoice> {
+        let current = self.current_model().id();
+        let models = list_models(&self.settings.providers.read(), ModelType::Chat).into_iter();
+        let choices = models.map(|model| ModelChoice {
+            id: model.id(),
+            description: model.description(),
+            status: match model.is_active() {
+                _ if model.id() == current => ModelStatus::Current,
+                true => ModelStatus::Active,
+                false => ModelStatus::Available,
+            },
+        });
+        choices.collect()
+    }
+
     pub fn current_model(&self) -> Model {
         if let Some(session) = self.session.as_ref() {
             session.model().clone()

@@ -65,8 +65,8 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .conversation
         .write()
         .set_working_mode(WorkingMode::Repl)?;
-    // `set_working_mode` has left the CODE session, so the prelude starts afresh.
-    config.conversation.write().apply_prelude()?;
+    // `set_working_mode` has left the CODE session, so the start applies again.
+    config.conversation.write().apply_start()?;
     println!(
         "✓ Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
         usage.input_tokens as f64 / 1000.0,

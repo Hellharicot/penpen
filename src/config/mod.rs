@@ -1,3 +1,5 @@
+pub mod clients;
+pub mod clients_edit;
 mod context;
 mod editor;
 pub(crate) mod env;

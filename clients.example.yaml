@@ -1,0 +1,77 @@
+# The services PenPen uses. Goes in `~/.config/penpen/clients.yaml`.
+#
+# `penpen --sync-models` writes most of it: it finds the providers you have a key for, asks
+# them for their models, and lets you choose the active ones. It keeps your comments.
+#
+# Keys are never in this file. Each client has its environment variable, MISTRAL_API_KEY for
+# `mistral`, which can also be in `~/.config/penpen/.env`.
+
+llm:
+  mistral:
+    endpoint: eu                  # global (default) or eu
+    models:                       # A model listed here is active
+      codestral-latest:           # Its limits and abilities are known from the provider
+      mistral-large-latest:       # All that follows is optional
+        reasoning: low            # Claude takes { budget_tokens: 16000 }
+        temperature: 1.0          # Unless a role, a session or an agent sets its own
+        top_p: 0.95
+        price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
+      mistral-embed:
+
+  gemini:
+    models:
+      gemini-2.5-pro:
+    extensions:                   # Fields added to the requests. They cannot replace what PenPen sends
+      generationConfig:
+        thinkingConfig: { includeThoughts: true }
+
+  claude:                         # Also uses ANTHROPIC_API_KEY
+    models:
+      claude-sonnet-4-6:
+        params: { top_k: 40 }     # Settings of the provider, named as in its API. Also on a client
+
+  openai:
+    # endpoint: eu                # For the projects created in Europe
+    # organization_id: org-xxx
+    # proxy: socks5://127.0.0.1:1080
+    # connect_timeout: 10
+    models:
+      gpt-4o:
+
+  # These servers are known by their name: ai21, cloudflare, deepinfra, deepseek, ernie, github,
+  # groq, hunyuan, jina, minimax, moonshot, openrouter, perplexity, qianwen, voyageai, xai, zhipuai
+  groq:
+    models:
+      llama-3.3-70b-versatile:
+
+  # Any other server with the API of OpenAI
+  ollama:
+    type: openai-compatible
+    api_base: http://localhost:11434/v1
+    models:
+      llama3.2-vision:
+        max_input_tokens: 131072  # For what the server does not tell
+        supports_vision: true
+        supports_function_calling: true
+      nomic-embed-text:
+        type: embedding           # Or reranker, when the name does not say it
+        default_chunk_size: 1000
+        max_batch_size: 50
+
+  # A second client of the same provider, with its own key: WORK_API_KEY
+  work:
+    type: mistral
+    models:
+      mistral-small-latest:
+
+  # Azure does not list your deployments
+  azure-openai:
+    api_base: https://RESOURCE.openai.azure.com
+    models:
+      my-deployment:
+        max_input_tokens: 128000
+
+search:
+  use: tavily                     # With TAVILY_API_KEY
+  tavily:
+    endpoint: global              # Or eu

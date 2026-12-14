@@ -10,6 +10,8 @@ use crate::client::providers::provider::{API_KEY_PROMPT, ApiKeyProvider, Auth, S
 
 pub const OPENAI: ApiKeyProvider = ApiKeyProvider {
     default_api_base: Some("https://api.openai.com/v1"),
+    // For the projects created in Europe.
+    endpoints: &[("eu", "https://eu.api.openai.com/v1")],
     models: Some(&MODELS),
     setting_headers: &[("OpenAI-Organization", "organization_id")],
     embeddings: Some((&OpenAiEmbeddings, "/embeddings")),

@@ -1,11 +1,12 @@
-use crate::config::paths;
-use crate::utils::{get_env_name, parse_bool};
+use crate::config::{ensure_parent_exists, paths};
+use crate::utils::parse_bool;
 
 use anyhow::{Result, bail};
 use log::debug;
 
 use std::env;
-use std::fs::read_to_string;
+use std::fs::{OpenOptions, read_to_string};
+use std::io::Write;
 
 /// Loads the user's `.env` file at startup. Outside tests, this is the only place
 /// that changes the environment of the whole process: external tools get their
@@ -28,6 +29,29 @@ pub fn load_env_file() -> Result<()> {
             unsafe { env::set_var(key.trim(), value.trim()) };
         }
     }
+    Ok(())
+}
+
+/// Adds a variable to the `.env` file of the user, only readable by them, and to this
+/// process.
+pub fn save_env_variable(name: &str, value: &str) -> Result<()> {
+    let path = paths::env_file();
+    ensure_parent_exists(&path)?;
+    let mut options = OpenOptions::new();
+    options.create(true).append(true).read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&path)?;
+    // The last line of a file written by hand may not be ended.
+    let content = read_to_string(&path)?;
+    let start = match content.is_empty() || content.ends_with('\n') {
+        true => "",
+        false => "\n",
+    };
+    writeln!(file, "{start}{name}={value}")?;
+    // SAFETY: like `load_env_file`, at startup, before anything reads the environment from
+    // another thread.
+    unsafe { env::set_var(name, value) };
     Ok(())
 }
 
@@ -59,12 +83,4 @@ where
 pub(crate) fn read_env_bool(key: &str) -> Option<Option<bool>> {
     let value = env::var(key).ok()?;
     Some(parse_bool(&value))
-}
-
-/// Model id to run with when there is no config file, from `PENPEN_PROVIDER`
-/// or `PENPEN_PLATFORM`.
-pub fn dynamic_model_from_env() -> Option<String> {
-    env::var(get_env_name("provider"))
-        .ok()
-        .or_else(|| env::var(get_env_name("platform")).ok())
 }

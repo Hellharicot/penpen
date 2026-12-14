@@ -95,6 +95,15 @@ struct ApiClient {
 }
 
 impl ApiClient {
+    fn with_model_defaults(&self, data: ChatCompletionsData) -> ChatCompletionsData {
+        let model = self.model.data();
+        ChatCompletionsData {
+            temperature: data.temperature.or(model.temperature),
+            top_p: data.top_p.or(model.top_p),
+            ..data
+        }
+    }
+
     fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
         let no_extensions = Map::new();
         let provider_extensions = match api {
@@ -145,7 +154,9 @@ pub async fn fetch_models(
     let provider =
         find_provider(&entry.kind).ok_or_else(|| anyhow!("Unknown type '{}'", entry.kind))?;
     let api = provider.models_api().ok_or_else(|| {
-        anyhow!("Its API does not list the models you can use: add them to `models` in the config")
+        anyhow!(
+            "Its API does not list the models you can use: add them to its `models` in clients.yaml"
+        )
     })?;
     let request = provider.request(entry, &Model::default(), Api::Models, Value::Null)?;
     let request = into_builder(request, &http_client(entry, user_agent)?);
@@ -166,6 +177,7 @@ impl Client for ApiClient {
     }
 
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {
+        let data = self.with_model_defaults(data);
         let format = self.provider.chat_format();
         let body = format.build_body(data, &self.params, &self.model)?;
         let reply = self.send(Api::Chat { stream: false }, body).await?;
@@ -177,6 +189,7 @@ impl Client for ApiClient {
         handler: &mut SseHandler,
         data: ChatCompletionsData,
     ) -> Result<()> {
+        let data = self.with_model_defaults(data);
         let format = self.provider.chat_format();
         let body = format.build_body(data, &self.params, &self.model)?;
         let request = self.request(Api::Chat { stream: true }, body)?;

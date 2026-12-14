@@ -1,7 +1,7 @@
-//! The `clients:` section of `config.yaml`. Plain data: `client` knows what each
+//! A client of an LLM provider, from `clients.yaml`. Plain data: `client` knows what each
 //! provider type means.
-use anyhow::{Result, anyhow, bail};
-use serde::de::IgnoredAny;
+use crate::utils::normalize_env_name;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -12,7 +12,7 @@ pub struct ProviderEntry {
     #[serde(rename = "type")]
     pub kind: String,
     /// Distinguishes entries of the same type; defaults to the type.
-    name: Option<String>,
+    pub name: Option<String>,
     #[serde(default)]
     pub models: Vec<ModelData>,
     #[serde(default)]
@@ -23,9 +23,9 @@ pub struct ProviderEntry {
     /// Settings for the chat format. Each format accepts its own, and rejects the rest.
     #[serde(default)]
     pub params: Map<String, Value>,
-    /// Everything else: `api_key`, `api_base`, `region`...
+    /// Everything else: `api_base`, `endpoint`...
     #[serde(flatten)]
-    settings: Map<String, Value>,
+    pub settings: Map<String, Value>,
 }
 
 impl ProviderEntry {
@@ -38,38 +38,32 @@ impl ProviderEntry {
         }
     }
 
+    /// With nothing but its provider.
+    pub fn named(kind: &str) -> Self {
+        Self {
+            kind: kind.to_string(),
+            ..Default::default()
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.kind)
     }
 
-    /// A setting of this entry, or its `{NAME}_{KEY}` environment variable, which wins.
+    /// The environment variable of a setting: `AZURE_OPENAI_API_KEY` for `azure-openai`.
+    pub fn env_name(&self, key: &str) -> String {
+        normalize_env_name(&format!("{}_{key}", self.name()))
+    }
+
+    /// A setting of this entry, or its environment variable, which wins.
     pub fn setting(&self, key: &str) -> Option<String> {
-        env::var(format!("{}_{key}", self.name()).to_ascii_uppercase())
+        env::var(self.env_name(key))
             .ok()
             .or_else(|| match self.settings.get(key)? {
                 Value::String(value) => Some(value.clone()),
                 Value::Null => None,
                 value => Some(value.to_string()),
             })
-    }
-
-    pub fn required_setting(&self, key: &str) -> Result<String> {
-        self.setting(key).ok_or_else(|| anyhow!("Miss '{key}'"))
-    }
-
-    /// `patch` could redirect requests and overwrite what PenPen builds.
-    pub fn reject_patch(&self) -> Result<()> {
-        let patched_model = self.models.iter().find(|v| v.has_patch());
-        let location = match patched_model {
-            Some(model) => format!("model '{}' of client '{}'", model.name, self.name()),
-            None if self.settings.contains_key("patch") => format!("client '{}'", self.name()),
-            None => return Ok(()),
-        };
-        bail!(
-            "Invalid config: the field `patch` of {location} is no longer supported. \
-             Move the fields under `body` to `extensions`, on the client or on a model. \
-             For another URL, set `api_base`. Custom headers are no longer possible."
-        )
     }
 }
 
@@ -104,9 +98,11 @@ pub struct ModelData {
     /// Settings for the chat format, over those of the client.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub params: Map<String, Value>,
-    /// Legacy field, captured only to reject it.
-    #[serde(default, rename = "patch", skip_serializing)]
-    legacy_patch: Option<IgnoredAny>,
+    /// Used unless a role, a session or an agent sets its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f64>,
 
     // chat-only properties
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -148,6 +144,9 @@ impl ModelData {
     /// Takes from `other` what is not set here about the model itself: its limits, prices
     /// and abilities. Not how to talk to it.
     pub fn fill_facts(&mut self, other: &Self) {
+        if self.model_type.is_empty() {
+            self.model_type = other.model_type.clone();
+        }
         self.max_input_tokens = self.max_input_tokens.or(other.max_input_tokens);
         self.max_output_tokens = self.max_output_tokens.or(other.max_output_tokens);
         self.require_max_tokens |= other.require_max_tokens;
@@ -171,16 +170,14 @@ impl ModelData {
             reasoning: self.reasoning.take(),
             extensions: std::mem::take(&mut self.extensions),
             params: std::mem::take(&mut self.params),
+            temperature: self.temperature,
+            top_p: self.top_p,
             use_max_completion_tokens: self.use_max_completion_tokens,
             no_stream: self.no_stream,
             no_system_message: self.no_system_message,
             system_prompt_prefix: self.system_prompt_prefix.take(),
             ..facts
         };
-    }
-
-    pub fn has_patch(&self) -> bool {
-        self.legacy_patch.is_some()
     }
 }
 

@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const CONFIG_FILE_NAME: &str = "config.yaml";
 
+pub(crate) const CLIENTS_FILE_NAME: &str = "clients.yaml";
+
 pub(crate) const ROLES_DIR_NAME: &str = "roles";
 
 pub(crate) const ENV_FILE_NAME: &str = ".env";
@@ -80,6 +82,10 @@ pub fn config_file() -> PathBuf {
         Ok(value) => PathBuf::from(value),
         Err(_) => local_path(CONFIG_FILE_NAME),
     }
+}
+
+pub fn clients_file() -> PathBuf {
+    local_path(CLIENTS_FILE_NAME)
 }
 
 pub fn roles_dir() -> PathBuf {
@@ -165,6 +171,22 @@ pub fn agent_rag_file(agent_name: &str, rag_name: &str) -> PathBuf {
     agent_dir(agent_name).join(format!("{rag_name}.yaml"))
 }
 
-pub fn synced_models_file() -> PathBuf {
-    local_path("synced-models.yaml")
+/// The models that can be used, as the APIs last listed them. Can be deleted.
+pub fn available_models_file() -> PathBuf {
+    let dir = match env::var(get_env_name("cache_dir")) {
+        Ok(value) => PathBuf::from(value),
+        Err(_) => default_cache_dir(),
+    };
+    dir.join("models.yaml")
+}
+
+#[cfg(not(test))]
+fn default_cache_dir() -> PathBuf {
+    let dir = dirs::cache_dir().expect("No user's cache directory");
+    dir.join(env!("CARGO_CRATE_NAME"))
+}
+
+#[cfg(test)]
+fn default_cache_dir() -> PathBuf {
+    default_config_dir().join("cache")
 }

@@ -179,6 +179,15 @@ impl Conversation {
         Ok(())
     }
 
+    /// The prompt of a role, to use without the rest of it.
+    pub fn role_prompt(name: &str) -> Result<String> {
+        if !Self::has_role(name) {
+            bail!("Unknown role `{name}`");
+        }
+        let content = read_to_string(paths::role_file(name))?;
+        Ok(Role::new(name, &content).prompt().to_string())
+    }
+
     /// Sorted by name.
     pub fn list_roles() -> Vec<String> {
         let mut names = HashSet::new();

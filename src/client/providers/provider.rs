@@ -4,10 +4,15 @@ use super::wire_format::{ChatFormat, EmbeddingsFormat, RerankFormat};
 use crate::client::Model;
 use crate::config::providers::ProviderEntry;
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use indexmap::IndexMap;
 use reqwest::Method;
 use serde_json::Value;
+
+use std::env;
+
+/// The name of the endpoint used when none is chosen.
+pub const DEFAULT_ENDPOINT: &str = "global";
 
 /// The API a request is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +35,7 @@ pub struct SetupPrompt {
 
 /// Where requests go and how they are authorized, plus the formats spoken there.
 pub trait Provider: Send + Sync {
-    /// The `type` in `config.yaml`.
+    /// The `type` in `clients.yaml`.
     fn kind(&self) -> &'static str;
 
     fn setup_prompts(&self) -> &'static [SetupPrompt];
@@ -38,6 +43,17 @@ pub trait Provider: Send + Sync {
     /// Other `type`s that mean this provider, such as the name of a known server.
     fn aliases(&self) -> Vec<&'static str> {
         vec![]
+    }
+
+    /// The names and addresses of its endpoints, the default one first. Empty when the
+    /// user must give an `api_base`.
+    fn endpoints(&self, _entry: &ProviderEntry) -> Vec<(&'static str, &'static str)> {
+        vec![]
+    }
+
+    /// Whether the environment has a key for this client.
+    fn has_key(&self, _entry: &ProviderEntry) -> bool {
+        false
     }
 
     fn chat_format(&self) -> &'static dyn ChatFormat;
@@ -114,6 +130,10 @@ pub enum Auth {
 pub struct ApiKeyProvider {
     pub kind: &'static str,
     pub default_api_base: Option<&'static str>,
+    /// Other endpoints, by the name `endpoint` gives them. The default one is `global`.
+    pub endpoints: &'static [(&'static str, &'static str)],
+    /// Where the key also is, when the variable of the client is not set.
+    pub other_key_variable: Option<&'static str>,
     pub auth: Auth,
     pub key_required: bool,
     /// Fixed headers.
@@ -137,6 +157,7 @@ pub struct ApiKeyProvider {
 pub struct KnownHost {
     pub name: &'static str,
     pub api_base: &'static str,
+    pub endpoints: &'static [(&'static str, &'static str)],
     /// When its rerank API is not at the provider's usual path.
     pub rerank_path: Option<&'static str>,
 }
@@ -146,13 +167,17 @@ impl KnownHost {
         Self {
             name,
             api_base,
+            endpoints: &[],
             rerank_path: None,
         }
     }
 }
 
+/// The setting whose value is only in the environment.
+pub const API_KEY: &str = "api_key";
+
 pub const API_KEY_PROMPT: SetupPrompt = SetupPrompt {
-    key: "api_key",
+    key: API_KEY,
     label: "API Key",
     help: None,
 };
@@ -165,6 +190,8 @@ impl ApiKeyProvider {
         Self {
             kind,
             default_api_base: None,
+            endpoints: &[],
+            other_key_variable: None,
             auth: Auth::Bearer,
             key_required: true,
             headers: &[],
@@ -181,18 +208,37 @@ impl ApiKeyProvider {
     }
 
     fn api_base(&self, entry: &ProviderEntry) -> Result<String> {
-        let api_base = entry
-            .setting("api_base")
-            .or_else(|| self.default_api_base.map(|v| v.to_string()))
-            .or_else(|| self.known_host(entry.name()))
-            .or_else(|| self.known_host(&entry.kind))
-            .ok_or_else(|| anyhow!("Miss 'api_base'"))?;
-        Ok(api_base.trim_end_matches('/').to_string())
+        if let Some(api_base) = entry.setting("api_base") {
+            return Ok(api_base.trim_end_matches('/').to_string());
+        }
+        let endpoints = self.endpoints(entry);
+        let Some(name) = entry.setting("endpoint") else {
+            let default = endpoints
+                .first()
+                .ok_or_else(|| anyhow!("Miss 'api_base'"))?;
+            return Ok(default.1.to_string());
+        };
+        let endpoint = endpoints.iter().find(|v| v.0 == name);
+        let endpoint = endpoint.ok_or_else(|| {
+            let names: Vec<_> = endpoints.iter().map(|v| v.0).collect();
+            let names = names.join("`, `");
+            anyhow!(
+                "'{}' has no endpoint '{name}': use one of `{names}`, or set `api_base`",
+                entry.name()
+            )
+        })?;
+        Ok(endpoint.1.to_string())
     }
 
-    fn known_host(&self, name: &str) -> Option<String> {
-        let host = self.known_hosts.iter().find(|v| v.name == name);
-        host.map(|v| v.api_base.to_string())
+    fn api_key(&self, entry: &ProviderEntry) -> Result<Option<String>> {
+        let other = || env::var(self.other_key_variable?).ok();
+        let api_key = entry.setting(API_KEY).or_else(other);
+        match api_key.filter(|v| !v.is_empty()) {
+            None if self.key_required => {
+                bail!("Set its key in the variable `{}`", entry.env_name(API_KEY))
+            }
+            api_key => Ok(api_key),
+        }
     }
 
     /// The known server an entry is for, by the start of its name.
@@ -229,6 +275,21 @@ impl Provider for ApiKeyProvider {
         self.known_hosts.iter().map(|v| v.name).collect()
     }
 
+    fn endpoints(&self, entry: &ProviderEntry) -> Vec<(&'static str, &'static str)> {
+        let mut hosts = self.known_hosts.iter();
+        let host = hosts.find(|v| v.name == entry.name() || v.name == entry.kind);
+        let (default, others) = match host {
+            Some(host) => (Some(host.api_base), host.endpoints),
+            None => (self.default_api_base, self.endpoints),
+        };
+        let default = default.map(|v| (DEFAULT_ENDPOINT, v));
+        default.into_iter().chain(others.iter().copied()).collect()
+    }
+
+    fn has_key(&self, entry: &ProviderEntry) -> bool {
+        matches!(self.api_key(entry), Ok(Some(_)))
+    }
+
     fn chat_format(&self) -> &'static dyn ChatFormat {
         self.chat
     }
@@ -252,10 +313,7 @@ impl Provider for ApiKeyProvider {
         api: Api,
         body: Value,
     ) -> Result<RequestData> {
-        let api_key = match self.key_required {
-            true => Some(entry.required_setting("api_key")?),
-            false => entry.setting("api_key"),
-        };
+        let api_key = self.api_key(entry)?;
         let path = self.path(entry, api)?.replace("{model}", model.real_name());
         let mut request = RequestData::new(format!("{}{path}", self.api_base(entry)?), body);
         for (header, value) in self.headers {

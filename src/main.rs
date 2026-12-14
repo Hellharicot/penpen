@@ -8,6 +8,7 @@ mod config;
 mod first_run;
 mod function;
 mod harness;
+mod model_picker;
 mod rag;
 mod render;
 mod repl;
@@ -22,16 +23,13 @@ use crate::cli::Cli;
 use crate::client::ModelType;
 use crate::client::list_models;
 use crate::client::set_debug;
-use crate::client::sync_models;
 use crate::config::WorkingMode;
 use crate::config::ensure_parent_exists;
 use crate::config::load_env_file;
 use crate::config::log_config;
 use crate::render::render_error;
 use crate::repl::Repl;
-use crate::utils::{
-    AbortSignal, IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, get_env_name,
-};
+use crate::utils::{IS_STDOUT_TERMINAL, create_abort_signal, get_env_name};
 
 use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
@@ -56,7 +54,10 @@ async fn main() -> Result<()> {
         false => cli.first_message()?,
     };
     setup_logger()?;
-    first_run::ensure_config_file().await?;
+    if cli.sync_models {
+        return model_picker::choose_models().await;
+    }
+    first_run::ensure_clients().await?;
     let working_mode = match cli.code {
         true => WorkingMode::Dev,
         false => WorkingMode::Repl,
@@ -73,12 +74,9 @@ async fn main() -> Result<()> {
 async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Result<()> {
     let abort_signal = create_abort_signal();
 
-    if cli.sync_models {
-        return sync_client_models(&config, abort_signal).await;
-    }
-
     if cli.list_models {
-        for model in list_models(&config.settings.providers.read(), ModelType::Chat) {
+        let models = list_models(&config.settings.providers.read(), ModelType::Chat);
+        for model in models.iter().filter(|v| v.is_active()) {
             println!("{}", model.id());
         }
         return Ok(());
@@ -149,7 +147,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
             println!("They go with your next message.");
         }
     }
-    config.conversation.write().apply_prelude()?;
+    config.conversation.write().apply_start()?;
     if cli.code {
         harness::enter_dev_mode(&config).await?;
         if !config.conversation.read().working_mode.is_dev() && first_message.is_some() {
@@ -157,23 +155,6 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         }
     }
     Repl::init(&config)?.run(first_message).await
-}
-
-async fn sync_client_models(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    let settings = config.settings.providers.read().clone();
-    let sync = sync_models(&settings);
-    let (results, path) = abortable_run_with_spinner(sync, "Listing models", abort_signal).await?;
-    for (client, result) in &results {
-        match result {
-            Ok(count) => println!("✓ {client}: {count} models"),
-            Err(err) => println!("✗ {client}: {err:#}"),
-        }
-    }
-    if results.iter().all(|(_, result)| result.is_err()) {
-        bail!("No models were updated");
-    }
-    println!("Saved to '{}'", path.display());
-    Ok(())
 }
 
 fn setup_logger() -> Result<()> {

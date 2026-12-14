@@ -39,7 +39,11 @@ pub const HOSTS: &[KnownHost] = &[
     KnownHost::new("hunyuan", "https://api.hunyuan.cloud.tencent.com/v1"),
     KnownHost::new("minimax", "https://api.minimax.chat/v1"),
     KnownHost::new("moonshot", "https://api.moonshot.cn/v1"),
-    KnownHost::new("openrouter", "https://openrouter.ai/api/v1"),
+    KnownHost {
+        // For business plans.
+        endpoints: &[("eu", "https://eu.openrouter.ai/api/v1")],
+        ..KnownHost::new("openrouter", "https://openrouter.ai/api/v1")
+    },
     KnownHost::new("perplexity", "https://api.perplexity.ai"),
     KnownHost::new(
         "qianwen",
