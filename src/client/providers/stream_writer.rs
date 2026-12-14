@@ -4,17 +4,9 @@ use crate::client::{SseHandler, ToolCall};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-#[derive(Debug, Default)]
-struct PartialCall {
-    id: Option<String>,
-    name: String,
-    arguments: String,
-}
-
 pub struct StreamWriter<'a> {
     handler: &'a mut SseHandler,
     thinking: ThinkingBlock,
-    calls: Vec<PartialCall>,
 }
 
 impl<'a> StreamWriter<'a> {
@@ -22,7 +14,6 @@ impl<'a> StreamWriter<'a> {
         Self {
             handler,
             thinking: Default::default(),
-            calls: vec![],
         }
     }
 
@@ -44,23 +35,6 @@ impl<'a> StreamWriter<'a> {
         self.handler.tool_call(call)
     }
 
-    pub fn start_tool_call(&mut self, id: &str, name: &str) -> Result<()> {
-        self.close_thinking()?;
-        self.calls.push(PartialCall {
-            id: Some(id.to_string()),
-            name: name.to_string(),
-            ..Default::default()
-        });
-        Ok(())
-    }
-
-    /// More arguments for the last tool call started.
-    pub fn tool_arguments(&mut self, arguments: &str) {
-        if let Some(call) = self.calls.last_mut() {
-            call.arguments.push_str(arguments);
-        }
-    }
-
     pub fn usage(&mut self, input_tokens: u64, cached_tokens: u64, output_tokens: u64) {
         self.handler
             .usage(input_tokens, cached_tokens, output_tokens);
@@ -72,15 +46,7 @@ impl<'a> StreamWriter<'a> {
     }
 
     pub fn finish(mut self) -> Result<()> {
-        self.close_thinking()?;
-        for call in self.calls {
-            if !call.name.is_empty() {
-                let arguments = parse_arguments(&call.name, &call.arguments)?;
-                self.handler
-                    .tool_call(ToolCall::new(call.name, arguments, call.id))?;
-            }
-        }
-        Ok(())
+        self.close_thinking()
     }
 }
 

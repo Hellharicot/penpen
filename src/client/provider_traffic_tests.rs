@@ -342,44 +342,62 @@ fn openai_events() -> Reply {
     )
 }
 
+fn claude_usage(output_tokens: u64) -> Value {
+    json!({
+        "input_tokens": 10, "cache_creation_input_tokens": 50, "cache_read_input_tokens": 40,
+        "output_tokens": output_tokens,
+    })
+}
+
 fn claude_reply() -> Reply {
     Reply::json(json!({
-        "id": "r1",
+        "id": "r1", "type": "message", "role": "assistant",
         "content": [
-            {"type": "thinking", "thinking": "thinking"},
+            {"type": "thinking", "thinking": "thinking", "signature": "sig"},
             {"type": "text", "text": "Sunny."},
-            {"type": "text", "text": "Warm."},
             {"type": "tool_use", "id": "c1", "name": "weather", "input": {"city": "Nice"}},
             {"type": "tool_use", "id": "c2", "name": "now", "input": {}},
         ],
-        "usage": {"input_tokens": 100, "output_tokens": 20},
+        "stop_reason": "tool_use",
+        "usage": claude_usage(20),
     }))
 }
 
 fn claude_events() -> Reply {
-    let start = |block: Value| json!({"type": "content_block_start", "content_block": block});
-    let delta = |v: Value| json!({"type": "content_block_delta", "delta": v});
-    let stop = || json!({"type": "content_block_stop"});
+    let start = |index: u64, block: Value| json!({"type": "content_block_start", "index": index, "content_block": block});
+    let delta =
+        |index: u64, v: Value| json!({"type": "content_block_delta", "index": index, "delta": v});
+    let stop = |index: u64| json!({"type": "content_block_stop", "index": index});
+    let thinking = |v: &str| json!({"type": "thinking_delta", "thinking": v});
+    let arguments = |v: &str| json!({"type": "input_json_delta", "partial_json": v});
+    let call =
+        |id: &str, name: &str| json!({"type": "tool_use", "id": id, "name": name, "input": {}});
     Reply::sse(
         &[
-            json!({"type": "message_start", "message": {
-                "usage": {"input_tokens": 100, "output_tokens": 1},
-            }}),
-            start(json!({"type": "thinking"})),
-            delta(json!({"thinking": "thin"})),
-            delta(json!({"thinking": "king"})),
-            stop(),
-            start(json!({"type": "text"})),
-            delta(json!({"text": "Sunny."})),
-            stop(),
-            start(json!({"type": "tool_use", "id": "c1", "name": "weather"})),
-            delta(json!({"partial_json": "{\"city\":"})),
-            delta(json!({"partial_json": "\"Nice\"}"})),
-            stop(),
-            start(json!({"type": "tool_use", "id": "c2", "name": "now"})),
-            delta(json!({"partial_json": "{}"})),
-            stop(),
-            json!({"type": "message_delta", "usage": {"output_tokens": 20}}),
+            json!({"type": "message_start", "message": {"content": [], "usage": claude_usage(1)}}),
+            start(
+                0,
+                json!({"type": "thinking", "thinking": "", "signature": ""}),
+            ),
+            json!({"type": "ping"}),
+            delta(0, thinking("thin")),
+            delta(0, thinking("king")),
+            delta(0, json!({"type": "signature_delta", "signature": "sig"})),
+            stop(0),
+            start(1, json!({"type": "text", "text": ""})),
+            delta(1, json!({"type": "text_delta", "text": "Sunny."})),
+            stop(1),
+            start(2, call("c1", "weather")),
+            delta(2, arguments("{\"city\":")),
+            delta(2, arguments("\"Nice\"}")),
+            stop(2),
+            start(3, call("c2", "now")),
+            delta(3, arguments("")),
+            stop(3),
+            json!({
+                "type": "message_delta", "delta": {"stop_reason": "tool_use"},
+                "usage": {"output_tokens": 20},
+            }),
             json!({"type": "message_stop"}),
         ],
         false,
@@ -550,47 +568,25 @@ async fn mistral() {
 #[tokio::test]
 async fn claude() {
     let entry = json!({"type": "claude", "name": "snap-claude", "api_key": "key"});
-    let client = make_client(&entry, chat_model());
-    let client = client.as_ref();
-    let cases = vec![
-        (
-            "chat",
-            chat_case(client, rich_chat(false), claude_reply()).await,
-        ),
-        ("chat_stream", stream_case(client, claude_events()).await),
-        (
-            "chat_error",
-            chat_case(client, simple_chat(), api_error()).await,
-        ),
-    ];
-    let mut cases = cases;
-    let providers = &mut ALL_PROVIDER_MODELS.iter();
+    let mut cases = chat_cases(&entry, claude_reply(), claude_events()).await;
+    let mut providers = ALL_PROVIDER_MODELS.iter();
     let bundled = providers.find(|v| v.provider == "claude").unwrap();
-    let thinking = bundled
-        .models
-        .iter()
-        .find(|v| v.name.ends_with(":thinking"));
-    let client = make_client(&entry, thinking.unwrap().clone());
+    let opus = bundled.models.iter().find(|v| v.name == "claude-opus-5-5");
+    let client = make_client(&entry, opus.unwrap().clone());
     let case = chat_case(client.as_ref(), simple_chat(), api_error()).await;
-    cases.push(("chat_bundled_thinking", case["request"]["body"].clone()));
+    cases.push(("chat_bundled_model", case["request"]["body"].clone()));
     // The model's `params` go over the client's.
     let entry = json!({"type": "claude", "name": "snap-claude", "api_key": "key",
-        "params": {"top_k": 5, "stop_sequences": ["STOP"]}});
-    let mut model = chat_model();
-    model.params = json_map(json!({"stop_sequences": ["END"]}));
-    let client = make_client(&entry, model.clone());
-    let case = chat_case(client.as_ref(), simple_chat(), claude_reply()).await;
-    cases.push(("chat_params", case));
-    model.reasoning = Some(json!({"budget_tokens": 2000}));
-    let client = make_client(&entry, model);
-    // Refused before anything is sent.
-    let result = send_chat(client.as_ref(), simple_chat()).await;
-    let case = outcome(result.map(|_| json!("sent")));
-    cases.push(("chat_params_with_thinking", case));
+        "params": {"service_tier": "auto", "stop_sequences": ["STOP"]}});
+    let params = json!({"stop_sequences": ["END"]});
+    cases.push(("chat_params", params_case(&entry, params).await));
     let reply = json!({"has_more": false, "data": [
         {
             "id": "claude-a", "max_input_tokens": 1000000, "max_tokens": 128000,
-            "capabilities": {"image_input": {"supported": false}},
+            "capabilities": {
+                "image_input": {"supported": false},
+                "thinking": {"types": {"adaptive": {"supported": true}}},
+            },
         },
         {"id": "claude-b", "max_input_tokens": null, "max_tokens": null, "capabilities": null},
     ]});
@@ -632,12 +628,12 @@ fn params_are_checked_when_the_client_is_created() {
         (
             claude.clone(),
             json!({"name": "m", "params": {"top_kk": 5}}),
-            "Invalid `params` for 'c:m': unknown field `top_kk`, expected `top_k` or `stop_sequences`",
+            "Invalid `params` for 'c:m': unknown field `top_kk`, expected one of `stop_sequences`, `tool_choice`, `output_config`, `cache_control`, `service_tier`, `inference_geo`, `metadata`",
         ),
         (
             claude,
-            json!({"name": "m", "params": {"top_k": "five"}}),
-            "Invalid `params` for 'c:m': invalid type: string \"five\", expected u32",
+            json!({"name": "m", "params": {"service_tier": 5}}),
+            "Invalid `params` for 'c:m': invalid type: integer `5`, expected a string",
         ),
         // Named as in the vendor's API.
         (
