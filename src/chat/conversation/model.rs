@@ -171,11 +171,11 @@ impl Conversation {
             let providers = self.settings.providers.read();
             let mut clients = providers.clients.iter();
             let client = clients.find(|v| v.name() == model.client_name());
-            client.is_some_and(|v| ["mistral", "gemini"].contains(&v.kind.as_str()))
+            client.is_some_and(|v| ["mistral", "gemini", "claude"].contains(&v.kind.as_str()))
         };
         if !takes_effort {
             bail!(
-                "reasoning can only be set on Mistral and Gemini models (current: '{}')",
+                "reasoning can only be set on Mistral, Gemini and Claude models (current: '{}')",
                 model.id()
             );
         }

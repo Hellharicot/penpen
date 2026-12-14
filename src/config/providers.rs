@@ -90,8 +90,7 @@ pub struct ModelData {
     pub output_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_read_price: Option<f64>,
-    /// How the model should reason. Each wire format translates what it supports:
-    /// Mistral takes an effort, Claude takes `{budget_tokens: n}`.
+    /// How the model should reason: an effort, or what its wire format accepts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Value>,
     /// Fields added to the body of this model's requests.

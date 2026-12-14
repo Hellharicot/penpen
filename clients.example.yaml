@@ -12,7 +12,7 @@ llm:
     models:                       # A model listed here is active
       codestral-latest:           # Its limits and abilities are known from the provider
       mistral-large-latest:       # All that follows is optional
-        reasoning: low            # Gemini 2.5 takes 16000, Claude { budget_tokens: 16000 }
+        reasoning: low            # Or a number of tokens for older models, such as Gemini 2.5
         temperature: 1.0          # Unless a role, a session or an agent sets its own
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
@@ -27,8 +27,9 @@ llm:
 
   claude:                         # Also uses ANTHROPIC_API_KEY
     models:
-      claude-sonnet-4-6:
-        params: { top_k: 40 }
+      claude-opus-5-5:
+        reasoning: high
+        params: { cache_control: { type: ephemeral, ttl: 1h } } # 5 minutes by default. Costs more to write
 
   openai:
     # endpoint: eu                # For the projects created in Europe

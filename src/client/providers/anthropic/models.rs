@@ -5,9 +5,6 @@ use crate::config::providers::ModelData;
 use serde::Deserialize;
 use serde_json::Value;
 
-/// The API requires a limit on each request, so there must be one.
-const DEFAULT_MAX_OUTPUT_TOKENS: isize = 8192;
-
 pub const MODELS: ModelsApi = ModelsApi {
     path: "/models?limit=1000",
     read: read_models,
@@ -27,12 +24,13 @@ fn read_models(reply: &Value) -> Vec<ModelData> {
     let models = items.map(|item| {
         let mut model = ModelData::new(&item.id);
         model.max_input_tokens = item.max_input_tokens.filter(|v| *v > 0);
-        let max_tokens = item.max_tokens.filter(|v| *v > 0);
-        model.max_output_tokens = Some(max_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS));
-        model.require_max_tokens = true;
+        model.max_output_tokens = item.max_tokens.filter(|v| *v > 0);
         model.supports_function_calling = true;
         let vision = &item.capabilities["image_input"]["supported"];
         model.supports_vision = vision.as_bool().unwrap_or(true);
+        // By itself, not up to a number of tokens that it is given.
+        let adaptive = &item.capabilities["thinking"]["types"]["adaptive"]["supported"];
+        model.supports_reasoning = adaptive.as_bool().unwrap_or(false);
         model
     });
     models.collect()

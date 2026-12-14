@@ -4,11 +4,22 @@
       "url": "https://api.anthropic.com/v1/messages",
       "headers": {
         "content-type": "application/json",
-        "anthropic-version": "2023-06-01",
+        "anthropic-version": "2026-10-21",
+        "anthropic-beta": "thinking-binding-controls-2026-08-01",
         "x-api-key": "key"
       },
       "body": {
         "model": "test-model",
+        "max_tokens": 1000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Be brief.",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
         "messages": [
           {
             "role": "user",
@@ -134,10 +145,9 @@
             ]
           }
         ],
-        "system": "Be brief.",
-        "max_tokens": 1000,
-        "temperature": 0.5,
-        "top_p": 0.25,
+        "cache_control": {
+          "type": "ephemeral"
+        },
         "tools": [
           {
             "name": "weather",
@@ -166,7 +176,7 @@
       }
     },
     "result": {
-      "text": "<think>\nthinking\n</think>\n\nSunny.\n\nWarm.",
+      "text": "<think>\nthinking\n</think>\n\nSunny.",
       "tool_calls": [
         {
           "name": "weather",
@@ -183,7 +193,7 @@
       ],
       "usage": [
         100,
-        null,
+        40,
         20
       ]
     }
@@ -193,11 +203,22 @@
       "url": "https://api.anthropic.com/v1/messages",
       "headers": {
         "content-type": "application/json",
-        "anthropic-version": "2023-06-01",
+        "anthropic-version": "2026-10-21",
+        "anthropic-beta": "thinking-binding-controls-2026-08-01",
         "x-api-key": "key"
       },
       "body": {
         "model": "test-model",
+        "max_tokens": 1000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Be brief.",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
         "messages": [
           {
             "role": "user",
@@ -323,10 +344,9 @@
             ]
           }
         ],
-        "system": "Be brief.",
-        "max_tokens": 1000,
-        "temperature": 0.5,
-        "top_p": 0.25,
+        "cache_control": {
+          "type": "ephemeral"
+        },
         "stream": true,
         "tools": [
           {
@@ -373,7 +393,7 @@
       ],
       "usage": [
         100,
-        0,
+        40,
         20
       ]
     }
@@ -383,96 +403,252 @@
       "url": "https://api.anthropic.com/v1/messages",
       "headers": {
         "content-type": "application/json",
-        "anthropic-version": "2023-06-01",
+        "anthropic-version": "2026-10-21",
+        "anthropic-beta": "thinking-binding-controls-2026-08-01",
         "x-api-key": "key"
       },
       "body": {
         "model": "test-model",
+        "max_tokens": 1000,
         "messages": [
           {
             "role": "user",
             "content": "Hello"
           }
         ],
-        "max_tokens": 1000,
-        "temperature": 0.5,
-        "top_p": 0.25
+        "cache_control": {
+          "type": "ephemeral"
+        }
       }
     },
     "result": {
       "error": "bad key (type: auth)"
     }
   },
-  "chat_bundled_thinking": {
-    "model": "claude-opus-4-6",
+  "stream_error": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/messages",
+      "headers": {
+        "content-type": "application/json",
+        "anthropic-version": "2026-10-21",
+        "anthropic-beta": "thinking-binding-controls-2026-08-01",
+        "x-api-key": "key"
+      },
+      "body": {
+        "model": "test-model",
+        "max_tokens": 1000,
+        "system": [
+          {
+            "type": "text",
+            "text": "Be brief.",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "messages": [
+          {
+            "role": "user",
+            "content": "Hello"
+          },
+          {
+            "role": "assistant",
+            "content": "Hi!"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Weather here?"
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "QUJD"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-1",
+                "name": "weather",
+                "input": {
+                  "city": "Paris"
+                }
+              },
+              {
+                "type": "tool_use",
+                "id": "call-2",
+                "name": "weather",
+                "input": {
+                  "city": "Oslo"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-1",
+                "content": "{\"sky\":\"clear\"}"
+              },
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-2",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "And twice in a row?"
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-3",
+                "name": "weather",
+                "input": {
+                  "city": "Rome"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-3",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Let me check."
+              },
+              {
+                "type": "tool_use",
+                "id": "call-4",
+                "name": "weather",
+                "input": {
+                  "city": "Bern"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call-4",
+                "content": "{\"sky\":\"clear\"}"
+              }
+            ]
+          }
+        ],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "stream": true,
+        "tools": [
+          {
+            "name": "weather",
+            "description": "Current weather",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          },
+          {
+            "name": "now",
+            "description": "Current time",
+            "input_schema": {
+              "type": "object",
+              "properties": {}
+            }
+          }
+        ]
+      }
+    },
+    "result": {
+      "error": "bad key (type: auth)"
+    }
+  },
+  "chat_bundled_model": {
+    "model": "claude-opus-5-5",
+    "max_tokens": 128000,
     "messages": [
       {
         "role": "user",
         "content": "Hello"
       }
     ],
-    "max_tokens": 24000,
+    "cache_control": {
+      "type": "ephemeral"
+    },
     "thinking": {
-      "type": "enabled",
-      "budget_tokens": 16000
+      "type": "adaptive",
+      "display": "summarized",
+      "block_binding": {
+        "prefix_mismatch_behavior": "drop_block"
+      }
     }
   },
   "chat_params": {
-    "request": {
-      "url": "https://api.anthropic.com/v1/messages",
-      "headers": {
-        "content-type": "application/json",
-        "anthropic-version": "2023-06-01",
-        "x-api-key": "key"
-      },
-      "body": {
-        "model": "test-model",
-        "messages": [
-          {
-            "role": "user",
-            "content": "Hello"
-          }
-        ],
-        "max_tokens": 1000,
-        "temperature": 0.5,
-        "top_p": 0.25,
-        "top_k": 5,
-        "stop_sequences": [
-          "END"
-        ]
+    "model": "test-model",
+    "max_tokens": 1000,
+    "messages": [
+      {
+        "role": "user",
+        "content": "Hello"
       }
+    ],
+    "cache_control": {
+      "type": "ephemeral"
     },
-    "result": {
-      "text": "<think>\nthinking\n</think>\n\nSunny.\n\nWarm.",
-      "tool_calls": [
-        {
-          "name": "weather",
-          "arguments": {
-            "city": "Nice"
-          },
-          "id": "c1"
-        },
-        {
-          "name": "now",
-          "arguments": {},
-          "id": "c2"
-        }
-      ],
-      "usage": [
-        100,
-        null,
-        20
-      ]
-    }
-  },
-  "chat_params_with_thinking": {
-    "error": "`top_k` cannot be used with thinking (`reasoning.budget_tokens`)"
+    "stop_sequences": [
+      "END"
+    ],
+    "service_tier": "auto"
   },
   "models": {
     "request": {
       "url": "https://api.anthropic.com/v1/models?limit=1000",
       "headers": {
-        "anthropic-version": "2023-06-01",
+        "anthropic-version": "2026-10-21",
+        "anthropic-beta": "thinking-binding-controls-2026-08-01",
         "x-api-key": "key"
       },
       "body": null
@@ -482,13 +658,11 @@
         "name": "claude-a",
         "max_input_tokens": 1000000,
         "max_output_tokens": 128000,
-        "require_max_tokens": true,
-        "supports_function_calling": true
+        "supports_function_calling": true,
+        "supports_reasoning": true
       },
       {
         "name": "claude-b",
-        "max_output_tokens": 8192,
-        "require_max_tokens": true,
         "supports_vision": true,
         "supports_function_calling": true
       }
