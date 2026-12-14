@@ -29,6 +29,7 @@ pub use self::providers::{
 };
 pub use self::stream_handler::{SseEvent, SseHandler};
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
+pub use self::transport::debug::{is_debug, set_debug};
 
 use self::client_io::RerankOutput;
 use self::message::extract_system_message;

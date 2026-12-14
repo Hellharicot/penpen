@@ -324,15 +324,6 @@ impl Conversation {
         Ok(())
     }
 
-    pub fn set_save_session_this_time(&mut self) -> Result<()> {
-        if let Some(session) = self.session.as_mut() {
-            session.set_save_session_this_time();
-        } else {
-            bail!("No session")
-        }
-        Ok(())
-    }
-
     /// Those in folders are named `folder/session`.
     pub fn list_sessions(&self) -> Vec<String> {
         list_sessions_in(&self.sessions_dir())
@@ -746,10 +737,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn compress_session_e2e_dry_run_wraps_summary_and_prefixes_transcript() {
+    async fn compress_session_wraps_summary_and_prefixes_transcript() {
         use crate::chat::AppContext;
         let mut config = Conversation::default();
-        config.settings.run.write().dry_run = true;
+        config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
             use crate::config::providers::{ModelData, ProviderEntry};
@@ -794,7 +785,7 @@ mod tests {
     fn config_with_compressed_state_block(block: &str) -> crate::chat::AppContext {
         use crate::chat::AppContext;
         let mut config = Conversation::default();
-        config.settings.run.write().dry_run = true;
+        config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
             use crate::config::providers::{ModelData, ProviderEntry};
@@ -899,7 +890,7 @@ mod tests {
     async fn compress_session_without_prior_block_does_not_merge() {
         use crate::chat::AppContext;
         let mut config = Conversation::default();
-        config.settings.run.write().dry_run = true;
+        config.settings.run.write().echo = true;
         let mut model = Model::new("openai", "gpt-5");
         {
             use crate::config::providers::{ModelData, ProviderEntry};

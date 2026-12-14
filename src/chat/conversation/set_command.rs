@@ -1,4 +1,5 @@
 use crate::chat::{AppContext, Conversation};
+use crate::client::set_debug;
 use crate::config::env::parse_value;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -63,9 +64,8 @@ impl Conversation {
                 let value = token.parse().with_context(|| "Invalid value")?;
                 Self::set_rag_top_k(config, value)?;
             }
-            "dry_run" => {
-                let value = token.parse().with_context(|| "Invalid value")?;
-                config.settings.run.write().dry_run = value;
+            "debug" => {
+                set_debug(token.parse().with_context(|| "Invalid value")?);
             }
             "function_calling" => {
                 let value = token.parse().with_context(|| "Invalid value")?;

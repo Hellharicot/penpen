@@ -37,7 +37,6 @@ pub(crate) struct ConfigFile {
     pub code_model: Option<String>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
-    dry_run: bool,
     stream: bool,
     save: bool,
     keybindings: String,
@@ -47,7 +46,6 @@ pub(crate) struct ConfigFile {
     function_calling: bool,
     pub use_tools: Option<String>,
     repl_prelude: Option<String>,
-    cmd_prelude: Option<String>,
     agent_prelude: Option<String>,
     save_session: Option<bool>,
     compress_threshold: usize,
@@ -92,7 +90,6 @@ impl Default for ConfigFile {
             code_model: None,
             temperature: None,
             top_p: None,
-            dry_run: false,
             stream: true,
             save: false,
             keybindings: "emacs".into(),
@@ -102,7 +99,6 @@ impl Default for ConfigFile {
             function_calling: true,
             use_tools: None,
             repl_prelude: None,
-            cmd_prelude: None,
             agent_prelude: None,
             save_session: None,
             compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
@@ -219,9 +215,6 @@ impl ConfigFile {
             self.top_p = v;
         }
 
-        if let Some(Some(v)) = read_env_bool(&get_env_name("dry_run")) {
-            self.dry_run = v;
-        }
         if let Some(Some(v)) = read_env_bool(&get_env_name("stream")) {
             self.stream = v;
         }
@@ -252,9 +245,6 @@ impl ConfigFile {
 
         if let Some(v) = read_env_value::<String>(&get_env_name("repl_prelude")) {
             self.repl_prelude = v;
-        }
-        if let Some(v) = read_env_value::<String>(&get_env_name("cmd_prelude")) {
-            self.cmd_prelude = v;
         }
         if let Some(v) = read_env_value::<String>(&get_env_name("agent_prelude")) {
             self.agent_prelude = v;
@@ -402,7 +392,6 @@ impl ConfigFile {
                 left_prompt: self.left_prompt,
                 right_prompt: self.right_prompt,
                 repl_prelude: self.repl_prelude,
-                cmd_prelude: self.cmd_prelude,
                 agent_prelude: self.agent_prelude,
             }),
             sessions: shared(SessionSettings {
@@ -440,7 +429,8 @@ impl ConfigFile {
                 activity_log_max_lines: self.activity_log_max_lines,
             }),
             run: shared(RunFlags {
-                dry_run: self.dry_run,
+                #[cfg(test)]
+                echo: false,
                 stream: self.stream,
                 system_prompt_date: self.system_prompt_date,
             }),

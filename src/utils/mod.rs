@@ -28,8 +28,8 @@ pub use self::loader::{
 };
 pub use self::menu::{confirm, edit_text, select_menu};
 pub use self::path::{
-    expand_glob_paths, get_patch_extension, list_file_names, resolve_home_dir, safe_join_path,
-    to_absolute_path,
+    InputFile, expand_glob_paths, get_patch_extension, list_file_names, list_input_files,
+    resolve_home_dir, safe_join_path, to_absolute_path,
 };
 pub use self::render_prompt::render_prompt;
 pub use self::request::{

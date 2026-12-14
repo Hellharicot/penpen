@@ -164,12 +164,8 @@ pub async fn run_repl_command(
     }
     let flow = match parse_command(line) {
         Some((cmd, args)) => run_command(config, abort_signal, cmd, args).await?,
-        None if config.conversation.read().working_mode.is_dev() => {
-            dev::free_message(config, abort_signal, line).await
-        }
         None => {
-            let input = Input::from_str(config, line, None);
-            reply::ask(config, abort_signal, input, true).await?;
+            send_message(config, abort_signal, line).await?;
             Flow::Continue
         }
     };
@@ -178,6 +174,27 @@ pub async fn run_repl_command(
     }
     println!();
     Ok(false)
+}
+
+/// Sends what is no command, to the model or to the pilot of CODE mode.
+pub async fn send_message(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    text: &str,
+) -> Result<()> {
+    if config.conversation.read().working_mode.is_dev() {
+        dev::free_message(config, abort_signal, text).await;
+        return Ok(());
+    }
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    let attachments = config.conversation.write().attachments.take();
+    let input = match attachments {
+        Some(attachments) => Input::with_attachments(config, text, attachments),
+        None => Input::from_str(config, text, None),
+    };
+    reply::ask(config, abort_signal, input, true).await
 }
 
 async fn run_command(

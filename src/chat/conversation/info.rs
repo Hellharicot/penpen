@@ -1,4 +1,5 @@
 use crate::chat::{Conversation, RoleLike};
+use crate::client::is_debug;
 use crate::config::{log_config, paths};
 
 use anyhow::Result;
@@ -103,7 +104,7 @@ impl Conversation {
                 format_option_value(&rag_reranker_model),
             ),
             ("rag_top_k", rag_top_k.to_string()),
-            ("dry_run", self.settings.run.read().dry_run.to_string()),
+            ("debug", is_debug().to_string()),
             (
                 "function_calling",
                 self.settings.tools.read().function_calling.to_string(),

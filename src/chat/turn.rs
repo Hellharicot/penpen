@@ -9,8 +9,9 @@ use anyhow::{Context, Result, bail};
 use tokio::sync::mpsc::unbounded_channel;
 
 pub async fn chat_completions(client: &dyn Client, input: &Input) -> Result<ChatCompletionsOutput> {
-    if input.context().settings.run.read().dry_run {
-        let content = input.echo_messages();
+    #[cfg(test)]
+    if input.context().settings.run.read().echo {
+        let content = serde_yaml_ng::to_string(&input.build_messages()?)?;
         return Ok(ChatCompletionsOutput::new(&content));
     }
     let data = input.prepare_completion_data(client.model(), false)?;
@@ -28,11 +29,6 @@ async fn chat_completions_streaming(
     let abort_signal = handler.abort();
     tokio::select! {
         ret = async {
-            if input.context().settings.run.read().dry_run {
-                let content = input.echo_messages();
-                handler.text(&content)?;
-                return Ok(());
-            }
             let data = input.prepare_completion_data(client.model(), true)?;
             client.chat_completions_streaming(handler, data).await
         } => {
@@ -270,19 +266,5 @@ mod tests {
         assert_eq!(tool_results.len(), 1);
         let usage = config.conversation.read().dev.as_ref().unwrap().usage();
         assert_eq!((usage.input_tokens, usage.output_tokens), (7, 3));
-    }
-
-    #[tokio::test]
-    async fn dry_run_never_reaches_the_provider() {
-        let (config, client, input) = fixture(None);
-        config.settings.run.write().dry_run = true;
-        let (text, _) = call_chat_completions(&input, false, &client, create_abort_signal())
-            .await
-            .unwrap();
-        assert!(text.contains("hello"), "text: {text}");
-        let (text, _) = call_chat_completions_streaming(&input, &client, create_abort_signal())
-            .await
-            .unwrap();
-        assert!(text.contains("hello"), "text: {text}");
     }
 }

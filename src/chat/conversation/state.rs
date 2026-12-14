@@ -1,5 +1,7 @@
 use crate::chat::session::Session;
-use crate::chat::{Agent, AgentVariables, DevMode, LastMessage, Role, StateFlags, TokenUsage};
+use crate::chat::{
+    Agent, AgentVariables, Attachments, DevMode, LastMessage, Role, StateFlags, TokenUsage,
+};
 use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
@@ -26,6 +28,8 @@ pub struct Conversation {
     pub working_mode: WorkingMode,
     pub model: Model,
     pub last_message: Option<LastMessage>,
+    /// Goes with the next message.
+    pub attachments: Option<Attachments>,
     pub role: Option<Role>,
     pub session: Option<Session>,
     pub rag: Option<Arc<Rag>>,
@@ -53,9 +57,10 @@ impl Default for Conversation {
             use_tools: None,
             info_flag: false,
             agent_variables: None,
-            working_mode: WorkingMode::Cmd,
+            working_mode: WorkingMode::Repl,
             model: Default::default(),
             last_message: None,
+            attachments: None,
             role: None,
             session: None,
             rag: None,
@@ -84,6 +89,7 @@ impl Clone for Conversation {
             working_mode: self.working_mode,
             model: self.model.clone(),
             last_message: self.last_message.clone(),
+            attachments: self.attachments.clone(),
             role: self.role.clone(),
             session: self.session.clone(),
             rag: self.rag.clone(),

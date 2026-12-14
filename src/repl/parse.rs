@@ -116,12 +116,12 @@ mod tests {
         assert_eq!(parse_command(" :role"), Some((":role", None)));
         assert_eq!(parse_command(" :role  "), Some((":role", None)));
         assert_eq!(
-            parse_command(" :set dry_run true"),
-            Some((":set", Some("dry_run true")))
+            parse_command(" :set stream true"),
+            Some((":set", Some("stream true")))
         );
         assert_eq!(
-            parse_command(" :set dry_run true  "),
-            Some((":set", Some("dry_run true")))
+            parse_command(" :set stream true  "),
+            Some((":set", Some("stream true")))
         );
         assert_eq!(
             parse_command(":prompt \nabc\n"),

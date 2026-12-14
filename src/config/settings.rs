@@ -96,7 +96,6 @@ pub struct ReplSettings {
     pub left_prompt: Option<String>,
     pub right_prompt: Option<String>,
     pub repl_prelude: Option<String>,
-    pub cmd_prelude: Option<String>,
     pub agent_prelude: Option<String>,
 }
 
@@ -108,7 +107,6 @@ impl Default for ReplSettings {
             left_prompt: None,
             right_prompt: None,
             repl_prelude: None,
-            cmd_prelude: None,
             agent_prelude: None,
         }
     }
@@ -232,16 +230,19 @@ impl Default for HarnessSettings {
 /// Flags that affect every request of the current process.
 #[derive(Debug, Clone)]
 pub struct RunFlags {
-    pub dry_run: bool,
     pub stream: bool,
     /// Injects the current date into the system prompt of every request.
     pub system_prompt_date: bool,
+    /// Answers with the messages instead of calling a provider.
+    #[cfg(test)]
+    pub echo: bool,
 }
 
 impl Default for RunFlags {
     fn default() -> Self {
         Self {
-            dry_run: false,
+            #[cfg(test)]
+            echo: false,
             stream: true,
             system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
         }

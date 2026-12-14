@@ -4,7 +4,7 @@
 [![Crates](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
 [![Discord](https://img.shields.io/discord/1226737085453701222?label=Discord)](https://discord.gg/mr3ZZUB9hG)
 
-PenPen is an all-in-one LLM CLI tool featuring CMD & REPL Mode, RAG, AI Tools & Agents, and More. 
+PenPen is an all-in-one LLM CLI tool featuring a REPL, RAG, AI Tools & Agents, and More. 
 
 ## Install
 
@@ -26,11 +26,22 @@ Download pre-built binaries for macOS, Linux, and Windows from [GitHub Releases]
 
 Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, VoyageAI, any OpenAI-Compatible API provider.
 
-### CMD Mode
+### Starting PenPen
 
-Explore powerful command-line functionalities with PenPen's CMD mode.
+PenPen always answers in its REPL. What you give it on the command line sets it up:
 
-![penpen-cmd](https://github.com/user-attachments/assets/6c58c549-1564-43cf-b772-e1c9fe91d19c)
+```sh
+penpen                              # Open the REPL
+penpen why is the sky blue          # Open it, and send this first
+penpen -f src/ -f Cargo.toml        # Attach files to your next message
+penpen -f src/ explain              # Attach files, and send this
+git diff | penpen write the commit  # Send this, with what is piped
+penpen -a reviewer -s work          # Use an agent, in a session
+penpen -c                           # Start in CODE mode
+penpen --debug                      # Show each request as the provider gets it
+```
+
+Only `--info`, `--sync-models` and the `--list-*` options print something and exit. See `penpen --help` for all the options.
 
 ### REPL Mode
 
@@ -43,24 +54,23 @@ Experience an interactive Chat-REPL with features like tab autocompletion, multi
 In the REPL, `:set <key> <value>` modifies a runtime setting (`null` unsets the key):
 
 - `:set temperature <value>`, `:set top_p <value>`, `:set max_output_tokens <value>` — sampling parameters
-- `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set dry_run <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
+- `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
 - `:set compress_threshold <value>`, `:set rag_top_k <value>`, `:set rag_reranker_model <value>` — session compression & RAG
 - `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
 
-### Multi-Form Input
+### Files and Other Inputs
 
-Accept diverse input forms such as stdin, local files and directories, and remote URLs, allowing flexibility in data handling.
+| Input             | On the command line         | In the REPL                      |
+| ----------------- | --------------------------- | -------------------------------- |
+| Local files       | `-f image.png -f data.txt`  | `:file image.png data.txt`       |
+| Local directories | `-f dir/`                   | `:file dir/`                     |
+| By extension      | `-f 'src/**/*.rs'`          | `:file src/**/*.rs`              |
+| Remote URLs       | `-f https://example.com`    | `:file https://example.com`      |
+| External commands | ``-f '`git diff`'``         | ``:file `git diff` ``            |
+| Last reply        |                             | `:file %%`                       |
+| With a message    | `-f dir/ explain`           | `:file dir/ -- explain`          |
 
-| Input             | CMD                                  | REPL                             |
-| ----------------- | ------------------------------------ | -------------------------------- |
-| CMD               | `penpen hello`                       |                                  |
-| STDIN             | `cat data.txt \| penpen`             |                                  |
-| Last Reply        |                                      | `.file %%`                       |
-| Local files       | `penpen -f image.png -f data.txt`    | `.file image.png data.txt`       |
-| Local directories | `penpen -f dir/`                     | `.file dir/`                     |
-| Remote URLs       | `penpen -f https://example.com`      | `.file https://example.com`      |
-| External commands | ```penpen -f '`git diff`'```         | ```.file `git diff` ```          |
-| Combine Inputs    | `penpen -f dir/ -f data.txt explain` | `.file dir/ data.txt -- explain` |
+From a directory, PenPen takes the text files of your project: not those that are hidden, such as `.git` and `.env`, nor those ignored by `.gitignore` or `.ignore`, such as `target/`. Images are only taken by name or extension. What you name is always loaded, even if it is ignored.
 
 ### Role
 

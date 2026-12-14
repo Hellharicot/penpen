@@ -106,9 +106,6 @@ impl Conversation {
             Some(name) => {
                 let rag_path = config.conversation.read().rag_file(name);
                 if !rag_path.exists() {
-                    if config.conversation.read().working_mode.is_cmd() {
-                        bail!("Unknown RAG '{name}'")
-                    }
                     Rag::init(
                         &config.settings.rag_context(),
                         name,

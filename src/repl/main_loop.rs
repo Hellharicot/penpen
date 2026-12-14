@@ -1,12 +1,12 @@
 //! The REPL: reads a line, runs it, until the user leaves.
-use super::commands::run_repl_command;
+use super::commands::{run_repl_command, send_message};
 use super::editor::create_editor;
 use super::prompt::ReplPrompt;
-use crate::chat::{AppContext, AssertState, StateFlags};
+use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::config::paths;
 use crate::config::watcher::ConfigWatcher;
 use crate::render::render_error;
-use crate::utils::{AbortSignal, create_abort_signal};
+use crate::utils::{AbortSignal, create_abort_signal, dimmed_text};
 
 use anyhow::Result;
 use reedline::{Reedline, Signal};
@@ -38,7 +38,8 @@ impl Repl {
         })
     }
 
-    pub async fn run(&mut self) -> Result<()> {
+    /// `first_message` is sent before the user types anything.
+    pub async fn run(&mut self, first_message: Option<String>) -> Result<()> {
         if AssertState::False(StateFlags::AGENT | StateFlags::RAG)
             .assert(self.config.conversation.read().state())
         {
@@ -49,6 +50,15 @@ Type ":help" for additional help.
                 env!("CARGO_CRATE_NAME"),
                 env!("CARGO_PKG_VERSION"),
             )
+        }
+
+        if let Some(text) = first_message {
+            let input = Input::from_str(&self.config, &text, None);
+            println!("{}", dimmed_text(&format!(">> {}", input.summary())));
+            if let Err(err) = send_message(&self.config, self.abort_signal.clone(), &text).await {
+                render_error(err);
+            }
+            println!();
         }
 
         loop {

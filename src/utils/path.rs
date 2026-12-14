@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, bail};
+use ignore::WalkBuilder;
 use indexmap::IndexSet;
 
 pub fn safe_join_path<T1: AsRef<Path>, T2: AsRef<Path>>(
@@ -29,10 +30,7 @@ pub fn safe_join_path<T1: AsRef<Path>, T2: AsRef<Path>>(
     }
 }
 
-pub async fn expand_glob_paths<T: AsRef<str>>(
-    paths: &[T],
-    bail_non_exist: bool,
-) -> Result<IndexSet<String>> {
+pub async fn expand_glob_paths<T: AsRef<str>>(paths: &[T]) -> Result<IndexSet<String>> {
     let mut new_paths = IndexSet::new();
     for path in paths {
         let (path_str, suffixes, current_only) = parse_glob(path.as_ref())?;
@@ -41,11 +39,50 @@ pub async fn expand_glob_paths<T: AsRef<str>>(
             Path::new(&path_str),
             suffixes.as_ref(),
             current_only,
-            bail_non_exist,
         )
         .await?;
     }
     Ok(new_paths)
+}
+
+/// A file to send to the model.
+pub struct InputFile {
+    pub path: String,
+    /// Named by the user, or matching the extension they asked for, instead of just
+    /// being in a directory.
+    pub is_chosen: bool,
+}
+
+/// The files `path` stands for: a file, a directory, or a pattern such as `src/**/*.rs`.
+/// In directories, hidden files and those ignored by git are left out.
+pub fn list_input_files(path: &str) -> Result<Vec<InputFile>> {
+    let (base, suffixes, current_only) = parse_glob(path)?;
+    let base = Path::new(&base);
+    if !base.exists() {
+        bail!("Not found '{}'", base.display());
+    }
+    // `.gitignore` files count even outside of a git repository.
+    let entries = WalkBuilder::new(base)
+        .require_git(false)
+        .max_depth(current_only.then_some(1))
+        .sort_by_file_path(|a, b| a.cmp(b))
+        .build();
+    let is_chosen = base.is_file() || suffixes.is_some();
+    let mut files = vec![];
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_file() && is_valid_extension(suffixes.as_ref(), path) {
+            files.push(InputFile {
+                path: path.display().to_string(),
+                is_chosen,
+            });
+        }
+    }
+    if files.is_empty() {
+        bail!("No file in '{path}', besides those that are hidden or ignored by git");
+    }
+    Ok(files)
 }
 
 pub fn list_file_names<T: AsRef<Path>>(dir: T, ext: &str) -> Vec<String> {
@@ -162,14 +199,9 @@ async fn list_files(
     entry_path: &Path,
     suffixes: Option<&Vec<String>>,
     current_only: bool,
-    bail_non_exist: bool,
 ) -> Result<()> {
     if !entry_path.exists() {
-        if bail_non_exist {
-            bail!("Not found '{}'", entry_path.display());
-        } else {
-            return Ok(());
-        }
+        return Ok(());
     }
     if entry_path.is_dir() {
         let mut reader = tokio::fs::read_dir(entry_path).await?;
@@ -177,7 +209,7 @@ async fn list_files(
             let path = entry.path();
             if path.is_dir() {
                 if !current_only {
-                    list_files(files, &path, suffixes, current_only, bail_non_exist).await?;
+                    list_files(files, &path, suffixes, current_only).await?;
                 }
             } else {
                 add_file(files, suffixes, &path);

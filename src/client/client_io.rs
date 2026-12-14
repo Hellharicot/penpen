@@ -21,6 +21,7 @@ pub struct ChatCompletionsOutput {
     pub cached_tokens: Option<u64>,
 }
 
+#[cfg(test)]
 impl ChatCompletionsOutput {
     pub fn new(text: &str) -> Self {
         Self {

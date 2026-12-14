@@ -184,17 +184,6 @@ impl Role {
         self.prompt.contains(INPUT_PLACEHOLDER)
     }
 
-    pub fn echo_messages(&self, input: &Input) -> String {
-        let input_markdown = input.render();
-        if self.is_empty_prompt() {
-            input_markdown
-        } else if self.is_embedded_prompt() {
-            self.prompt.replace(INPUT_PLACEHOLDER, &input_markdown)
-        } else {
-            format!("{}\n\n{}", self.prompt, input_markdown)
-        }
-    }
-
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {
         let mut content = input.message_content();
         let mut messages = if self.is_empty_prompt() {

@@ -340,7 +340,7 @@ pub(super) async fn resolve_paths<T: AsRef<str>>(
             document_paths.insert(absolute_path);
         }
     }
-    let local_paths = expand_glob_paths(&absolute_paths, false).await?;
+    let local_paths = expand_glob_paths(&absolute_paths).await?;
     Ok((
         document_paths,
         recursive_urls,

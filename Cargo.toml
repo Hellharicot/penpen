@@ -39,6 +39,7 @@ sha2 = "0.10.8"
 unicode-width = "0.2.0"
 async-recursion = "1.1.1"
 time = { version = "0.3.36", features = ["macros"] }
+ignore = "0.4"
 indexmap = { version = "2.2.6", features = ["serde"] }
 unicode-segmentation = "1.11.0"
 hnsw_rs = "0.3.0"
