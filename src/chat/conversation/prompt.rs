@@ -113,9 +113,6 @@ impl Conversation {
         }
         if let Some(session) = &self.session {
             output.insert("session", session.name().to_string());
-            if let Some(autoname) = session.autoname() {
-                output.insert("session_autoname", autoname.to_string());
-            }
             output.insert("dirty", session.dirty().to_string());
             let (billed_in, billed_cached, billed_out) = session.usage_tokens();
             // Billed totals, same as `:stats`: no context estimation here.

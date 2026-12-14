@@ -1,6 +1,5 @@
 //! The messages of a session, and what is sent to the model.
-use super::{AutoName, Session};
-use crate::chat::TEMP_SESSION_NAME;
+use super::Session;
 use crate::chat::input::Input;
 use crate::client::{Message, MessageContent, MessageRole};
 
@@ -92,11 +91,6 @@ impl Session {
             }
         } else {
             if self.messages.is_empty() {
-                if self.name == TEMP_SESSION_NAME && self.save_session == Some(true) {
-                    let raw_input = input.raw();
-                    let chat_history = format!("USER: {raw_input}\nASSISTANT: {output}\n");
-                    self.autoname = Some(AutoName::new_from_chat_history(chat_history));
-                }
                 self.messages.extend(input.role().build_messages(input));
             } else {
                 self.messages
@@ -130,7 +124,6 @@ impl Session {
         self.subagent_cached_tokens = 0;
         self.subagent_output_tokens = 0;
         self.subagent_cost_usd = 0.0;
-        self.autoname = None;
         self.dirty = true;
         self.update_tokens();
     }

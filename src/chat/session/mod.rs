@@ -1,7 +1,6 @@
 //! A conversation kept across messages: its messages, role, usage, and how it is saved.
 //! Each file adds one concern to `Session`.
 
-mod autoname;
 mod compress;
 mod display;
 mod messages;
@@ -9,7 +8,6 @@ mod role;
 mod storage;
 mod usage;
 
-use self::autoname::{AutoName, RE_AUTONAME_PREFIX};
 pub(crate) use self::messages::mask_old_tool_outputs;
 use crate::chat::Conversation;
 use crate::chat::agent::AgentVariables;
@@ -79,8 +77,6 @@ pub struct Session {
     save_session_this_time: bool,
     #[serde(skip)]
     compressing: bool,
-    #[serde(skip)]
-    autoname: Option<AutoName>,
     #[serde(skip)]
     tokens: usize,
 }

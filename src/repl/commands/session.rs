@@ -8,7 +8,6 @@ use futures_util::future::LocalBoxFuture;
 
 pub fn session(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().use_session(call.args())?;
-    Conversation::maybe_autoname_session(call.config.clone());
     Ok(Flow::Continue)
 }
 

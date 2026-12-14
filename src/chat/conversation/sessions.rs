@@ -292,10 +292,7 @@ impl Conversation {
         let session_name = match &self.session {
             Some(session) => match name {
                 Some(v) => v.to_string(),
-                None => session
-                    .autoname()
-                    .unwrap_or_else(|| session.name())
-                    .to_string(),
+                None => session.name().to_string(),
             },
             None => bail!("No session"),
         };
@@ -353,7 +350,7 @@ impl Conversation {
         list_sessions_in(&self.sessions_dir())
     }
 
-    pub fn list_autoname_sessions(&self) -> Vec<String> {
+    pub fn list_saved_temp_sessions(&self) -> Vec<String> {
         list_file_names(self.sessions_dir().join("_"), ".yaml")
     }
 
@@ -484,57 +481,6 @@ impl Conversation {
             .as_ref()
             .map(|v| v.compressing())
             .unwrap_or_default()
-    }
-
-    pub fn maybe_autoname_session(config: AppContext) {
-        if config.conversation.read().working_mode.is_dev() {
-            return;
-        }
-        let mut need_autoname = false;
-        if let Some(session) = config.conversation.write().session.as_mut()
-            && session.need_autoname()
-        {
-            session.set_autonaming(true);
-            need_autoname = true;
-        }
-        if !need_autoname {
-            return;
-        }
-        let color = if config.settings.display.read().light_theme() {
-            anstyle::Color::Ansi(anstyle::AnsiColor::White)
-        } else {
-            anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
-        };
-        print!(
-            "\n📢 {}Autonaming the session.{}\n",
-            anstyle::Style::new()
-                .fg_color(Some(color))
-                .effects(anstyle::Effects::ITALIC)
-                .render(),
-            anstyle::Reset
-        );
-        tokio::spawn(async move {
-            if let Err(err) = Conversation::autoname_session(&config).await {
-                warn!("Failed to autonaming the session: {err}");
-            }
-            if let Some(session) = config.conversation.write().session.as_mut() {
-                session.set_autonaming(false);
-            }
-        });
-    }
-
-    pub async fn autoname_session(config: &AppContext) -> Result<()> {
-        if config
-            .conversation
-            .read()
-            .session
-            .as_ref()
-            .and_then(|v| v.chat_history_for_autonaming())
-            .is_none()
-        {
-            bail!("No chat history");
-        }
-        bail!("Auto-naming is not available: builtin roles have been removed");
     }
 }
 

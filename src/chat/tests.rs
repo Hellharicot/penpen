@@ -243,7 +243,6 @@ fn test_dev_mode_sessions_are_ram_only() {
     assert!(config.save_session(Some("x")).is_err());
 
     let global = AppContext::new(config.clone());
-    Conversation::maybe_autoname_session(global.clone());
     Conversation::maybe_compress_session(global);
 }
 
