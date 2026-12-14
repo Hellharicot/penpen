@@ -5,7 +5,7 @@
 //! diff of those files.
 use super::known_models::ALL_PROVIDER_MODELS;
 use super::pipeline::fetch_models;
-use super::providers::list_client_types;
+use super::providers::{find_provider, list_client_types};
 use crate::client::{
     ChatCompletionsData, ChatCompletionsOutput, Client, FunctionDeclaration, ImageUrl, Message,
     MessageContent, MessageContentPart, MessageContentToolCalls, MessageRole, Model, SseEvent,
@@ -688,6 +688,50 @@ async fn gemini() {
     ]});
     cases.push(("models", models_case(&entry, reply).await));
     check("gemini", cases);
+}
+
+/// Providers only cache the start that a request shares with an earlier one: what was sent
+/// must never change, nor move, when the conversation goes on.
+#[test]
+fn a_request_starts_with_all_of_the_previous_one() {
+    for kind in list_client_types() {
+        let format = find_provider(kind).unwrap().chat_format();
+        let mut model = chat_model();
+        if kind == "mistral" {
+            model.reasoning = Some(json!("high"));
+        }
+        let model = Model::from_config(kind, &[model]).remove(0);
+        let build = |data| format.build_body(data, &Map::new(), &model).unwrap();
+        let split = |mut body: Value| {
+            let name = if kind == "gemini" {
+                "contents"
+            } else {
+                "messages"
+            };
+            let messages = body[name].take().as_array().unwrap().clone();
+            (messages, body)
+        };
+        let mut whole = rich_chat(false);
+        // As the session keeps them, once the turn is over.
+        for message in &mut whole.messages {
+            if matches!(message.content, MessageContent::ToolCalls(_)) {
+                message.role = MessageRole::Tool;
+            }
+        }
+        let (messages, rest) = split(build(whole));
+        let mut shorter = rich_chat(false);
+        // Down to the first question. The model never answers its own answers.
+        while shorter.messages.len() > 2 {
+            shorter.messages.pop();
+            let last = shorter.messages.last().unwrap();
+            if matches!(last.content, MessageContent::Text(_)) && last.role.is_assistant() {
+                continue;
+            }
+            let (start, start_rest) = split(build(shorter.clone()));
+            assert_eq!(start[..], messages[..start.len()], "{kind}");
+            assert_eq!(start_rest, rest, "{kind}");
+        }
+    }
 }
 
 /// A provider without snapshots could change what it sends without anyone noticing.
