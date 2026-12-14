@@ -822,7 +822,8 @@ mod tests {
     impl crate::client::Client for FlakyThenOkClient {
         fn model(&self) -> &Model {
             &self.model
-        }        async fn chat_completions(
+        }
+        async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -887,7 +888,8 @@ mod tests {
         impl crate::client::Client for Always400 {
             fn model(&self) -> &Model {
                 &self.model
-            }            async fn chat_completions(
+            }
+            async fn chat_completions(
                 &self,
                 _data: ChatCompletionsData,
             ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -969,7 +971,8 @@ mod tests {
     impl crate::client::Client for AlwaysToolCallClient {
         fn model(&self) -> &Model {
             &self.model
-        }        async fn chat_completions(
+        }
+        async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
@@ -1157,7 +1160,10 @@ mod tests {
             let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
             let tool_calls =
                 MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
-            messages.push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+            messages.push(Message::new(
+                MessageRole::Tool,
+                MessageContent::ToolCalls(tool_calls),
+            ));
         }
         let source_before = messages.clone();
 

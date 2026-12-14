@@ -28,7 +28,10 @@ fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
         "{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round}",
         &vars,
     );
-    assert!(rendered.contains("(80% cached, 80 tok) round 1"), "{rendered}");
+    assert!(
+        rendered.contains("(80% cached, 80 tok) round 1"),
+        "{rendered}"
+    );
 }
 
 #[test]
@@ -268,7 +271,10 @@ fn maybe_compress_session_early_returns_in_dev_mode() {
     Conversation::maybe_compress_session(global.clone());
 
     let conversation = global.conversation.read();
-    let session = conversation.session.as_ref().expect("session must still be present");
+    let session = conversation
+        .session
+        .as_ref()
+        .expect("session must still be present");
     assert!(
         !session.compressing(),
         "CODE mode must early-return before flagging the session as compressing"
@@ -291,11 +297,8 @@ async fn compress_session_fails_cleanly_on_unknown_compress_model() {
     ));
     config.session = Some(session);
     let global = AppContext::new(config);
-    global
-        .settings
-        .sessions
-        .write()
-        .compress_model = Some("unknown-client:unknown-model".to_string());
+    global.settings.sessions.write().compress_model =
+        Some("unknown-client:unknown-model".to_string());
 
     let err = Conversation::compress_session(&global).await.unwrap_err();
     let msg = format!("{err:#}");
@@ -613,9 +616,10 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
             vec![ToolResult::new(call, Value::String(format!("output {i}")))],
             String::new(),
         );
-        session
-            .messages_mut()
-            .push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+        session.messages_mut().push(Message::new(
+            MessageRole::Tool,
+            MessageContent::ToolCalls(tool_calls),
+        ));
     }
     let session_before = session.messages().clone();
     config.session = Some(session);
@@ -733,9 +737,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
     config2.session = Some(session2);
     let global2 = AppContext::new(config2);
     let input2 = Input::from_str(&global2, "question", None);
-    let err = input2
-        .prepare_completion_data(&model, false)
-        .unwrap_err();
+    let err = input2.prepare_completion_data(&model, false).unwrap_err();
     assert!(
         format!("{err}").contains("Exceed max_input_tokens limit"),
         "unexpected error: {err}"

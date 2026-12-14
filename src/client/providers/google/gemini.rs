@@ -186,7 +186,10 @@ struct Content {
 /// `functionCall`): the API rejects it at `functionCall.thoughtSignature`.
 enum Part {
     Text(String),
-    InlineData { mime_type: String, data: String },
+    InlineData {
+        mime_type: String,
+        data: String,
+    },
     FunctionCall {
         name: String,
         args: Value,
@@ -238,8 +241,11 @@ impl Serialize for Part {
                 args,
                 thought_signature,
             } => {
-                let mut map =
-                    serializer.serialize_map(Some(if thought_signature.is_some() { 2 } else { 1 }))?;
+                let mut map = serializer.serialize_map(Some(if thought_signature.is_some() {
+                    2
+                } else {
+                    1
+                }))?;
                 map.serialize_entry("functionCall", &FunctionCallBody { name, args })?;
                 if let Some(signature) = thought_signature {
                     map.serialize_entry("thoughtSignature", signature)?;
@@ -457,10 +463,7 @@ mod tests {
             }
         });
         let response: Response = serde_json::from_value(payload).unwrap();
-        assert_eq!(
-            response.usage_metadata.cached_content_token_count,
-            Some(7)
-        );
+        assert_eq!(response.usage_metadata.cached_content_token_count, Some(7));
 
         let output = GeminiFormat.read_response(response).unwrap();
         assert_eq!(output.input_tokens, Some(10));
@@ -483,15 +486,22 @@ mod tests {
         assert_eq!(contents[0].role, "model");
         assert!(matches!(contents[0].parts[0], Part::FunctionCall { .. }));
         assert_eq!(contents[1].role, "user");
-        assert!(matches!(contents[1].parts[0], Part::FunctionResponse { .. }));
+        assert!(matches!(
+            contents[1].parts[0],
+            Part::FunctionResponse { .. }
+        ));
     }
 
     #[test]
     fn tool_exchange_serializes_thought_signature_when_present() {
         use crate::client::ToolResult;
 
-        let call = ToolCall::new("load_toolkit".to_string(), json!({ "toolkit": "git" }), None)
-            .with_thought_signature(Some("sig-abc123==".to_string()));
+        let call = ToolCall::new(
+            "load_toolkit".to_string(),
+            json!({ "toolkit": "git" }),
+            None,
+        )
+        .with_thought_signature(Some("sig-abc123==".to_string()));
         let calls = MessageContentToolCalls::new(
             vec![ToolResult::new(call, json!({ "ok": true }))],
             String::new(),
@@ -732,10 +742,7 @@ mod tests {
         assert_eq!(output.tool_calls.len(), 1);
         let call = &output.tool_calls[0];
         assert_eq!(call.name, "load_toolkit");
-        assert_eq!(
-            call.thought_signature.as_deref(),
-            Some("sig-abc123==")
-        );
+        assert_eq!(call.thought_signature.as_deref(), Some("sig-abc123=="));
     }
 
     #[test]
@@ -798,10 +805,7 @@ mod tests {
         let (_text, calls, _usage) = handler.take_with_usage();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].name, "load_toolkit");
-        assert_eq!(
-            calls[0].thought_signature.as_deref(),
-            Some("sig-abc123==")
-        );
+        assert_eq!(calls[0].thought_signature.as_deref(), Some("sig-abc123=="));
     }
 
     #[test]

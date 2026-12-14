@@ -45,7 +45,10 @@ fn patch_current_date_line(messages: &mut Vec<Message>) {
             return;
         }
     }
-    add_system_prefix(messages, MessageContent::Text(crate::utils::current_date_line()));
+    add_system_prefix(
+        messages,
+        MessageContent::Text(crate::utils::current_date_line()),
+    );
 }
 
 fn add_system_prefix(messages: &mut Vec<Message>, prefix: MessageContent) {
@@ -159,7 +162,8 @@ mod tests {
             .find(|l| l.starts_with("Current date:"))
             .expect("a date line");
         assert!(
-            date_line.starts_with("Current date: 20") && date_line.len() == "Current date: ".len() + 10,
+            date_line.starts_with("Current date: 20")
+                && date_line.len() == "Current date: ".len() + 10,
             "date line must be YYYY-MM-DD only, got: {date_line}"
         );
     }
@@ -176,7 +180,12 @@ mod tests {
         assert_eq!(messages[0].content.to_text(), format!("s\n\n{frozen}"));
         patch_messages(&mut messages, &model, true);
         assert_eq!(messages[0].content.to_text(), format!("s\n\n{frozen}"));
-        assert!(!messages[0].content.to_text().contains(&crate::utils::current_date_line()));
+        assert!(
+            !messages[0]
+                .content
+                .to_text()
+                .contains(&crate::utils::current_date_line())
+        );
     }
 
     #[test]

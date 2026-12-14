@@ -4,12 +4,10 @@ use crate::config::providers::ProviderEntry;
 use crate::config::settings::{
     DEFAULT_ACTIVITY_LOG, DEFAULT_ACTIVITY_LOG_MAX_LINES, DEFAULT_COMPRESS_KEEP_LAST,
     DEFAULT_COMPRESS_MERGE, DEFAULT_COMPRESS_THRESHOLD, DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
-    DEFAULT_MAX_ROUNDS,
-    DEFAULT_MAX_TOOL_OUTPUT_CHARS,
-    DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST,
-    DEFAULT_ORACLE_TIMEOUT_SECS, DEFAULT_SYSTEM_PROMPT_DATE,
-    DisplaySettings, HarnessSettings, LanguageServerConfig, ModelDefaults, ProviderSettings,
-    RagSettings, ReplSettings, RunFlags, SessionSettings, Settings, ToolSettings,
+    DEFAULT_MAX_ROUNDS, DEFAULT_MAX_TOOL_OUTPUT_CHARS, DEFAULT_ORACLE_TIMEOUT_SECS,
+    DEFAULT_SYSTEM_PROMPT_DATE, DEFAULT_TOOL_OUTPUT_MASK_KEEP_LAST, DisplaySettings,
+    HarnessSettings, LanguageServerConfig, ModelDefaults, ProviderSettings, RagSettings,
+    ReplSettings, RunFlags, SessionSettings, Settings, ToolSettings,
 };
 use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
 

@@ -271,7 +271,10 @@ mod tests {
     #[test]
     fn subcommands_are_found_before_their_verb() {
         // `:dev` is not a command: CODE mode is entered with `:code`.
-        assert!(find_command(":dev", None).is_none(), ":dev must be an unknown command");
+        assert!(
+            find_command(":dev", None).is_none(),
+            ":dev must be an unknown command"
+        );
         let found = |cmd: &str, args: Option<&'static str>| {
             find_command(cmd, args).map(|(command, args)| (command.name, args))
         };

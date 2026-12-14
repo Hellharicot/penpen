@@ -161,7 +161,8 @@ mod tests {
     impl Client for ScriptedClient {
         fn model(&self) -> &Model {
             &self.model
-        }        async fn chat_completions(
+        }
+        async fn chat_completions(
             &self,
             _data: ChatCompletionsData,
         ) -> Result<ChatCompletionsOutput> {

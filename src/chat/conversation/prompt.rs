@@ -42,7 +42,14 @@ impl Conversation {
                 "cache_hit_rate",
                 format!("{:.0}%", u.cache_hit_rate() * 100.0),
             );
-            output.insert("round", self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0).to_string());
+            output.insert(
+                "round",
+                self.dev
+                    .as_ref()
+                    .map(|v| v.rounds())
+                    .unwrap_or(0)
+                    .to_string(),
+            );
             if self.session.is_none() {
                 output.insert(
                     "consume_tokens",

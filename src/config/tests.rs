@@ -136,12 +136,18 @@ clients:
         assert_eq!(sessions.compress_threshold, 123);
         assert_eq!(sessions.compress_keep_last, 3);
         assert_eq!(sessions.compress_model.as_deref(), Some("openai:mini"));
-        assert_eq!(SessionSettings::default().compress_threshold, DEFAULT_COMPRESS_THRESHOLD);
+        assert_eq!(
+            SessionSettings::default().compress_threshold,
+            DEFAULT_COMPRESS_THRESHOLD
+        );
         assert_eq!(DEFAULT_COMPRESS_THRESHOLD, 32_000);
         assert_eq!(sessions.summarize_prompt.as_deref(), Some("summarize"));
         assert!(!sessions.compress_merge);
         assert_eq!(sessions.merge_prompt.as_deref(), Some("merge"));
-        assert!(SessionSettings::default().compress_merge, "compress_merge defaults to true");
+        assert!(
+            SessionSettings::default().compress_merge,
+            "compress_merge defaults to true"
+        );
         assert_eq!(SessionSettings::default().merge_prompt, None);
     }
     {

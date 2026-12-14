@@ -251,7 +251,10 @@ impl Input {
         stream: bool,
     ) -> Result<ChatCompletionsData> {
         let mut messages = self.build_messages()?;
-        if self.session(&self.config.conversation.read().session).is_some() {
+        if self
+            .session(&self.config.conversation.read().session)
+            .is_some()
+        {
             let keep = self.config.settings.tools.read().tool_output_mask_keep_last;
             mask_old_tool_outputs(&mut messages, keep);
         }
