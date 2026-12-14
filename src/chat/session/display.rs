@@ -164,9 +164,7 @@ mod tests {
         let line = output
             .lines()
             .find(|line| line.starts_with("compressed_up_to"))
-            .unwrap_or_else(|| {
-                panic!("expected `compressed_up_to` in :history output, got:\n{output}")
-            });
+            .unwrap_or_else(|| panic!("expected `compressed_up_to` in the output, got:\n{output}"));
         assert!(
             line.trim_end().ends_with('3'),
             "expected value 3 on `compressed_up_to` line, got: {line:?}"

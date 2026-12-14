@@ -39,7 +39,7 @@ struct Document {
 
 impl Attachments {
     /// Loads them, and says what was loaded.
-    pub async fn load_with_spinner(
+    async fn load_with_spinner(
         config: &AppContext,
         sources: Vec<String>,
         abort_signal: AbortSignal,
@@ -48,6 +48,51 @@ impl Attachments {
         let loaded = abortable_run_with_spinner(loading, "Loading files", abort_signal).await?;
         println!("{}", dimmed_text(&loaded.summary()));
         Ok(loaded)
+    }
+
+    /// Adds these to the next message.
+    pub async fn attach(
+        config: &AppContext,
+        sources: Vec<String>,
+        abort_signal: AbortSignal,
+    ) -> Result<()> {
+        let added = Self::load_with_spinner(config, sources, abort_signal).await?;
+        let mut conversation = config.conversation.write();
+        if conversation.working_mode.is_dev() {
+            added.check_text_only()?;
+        }
+        match conversation.attachments.as_mut() {
+            Some(attachments) => attachments.extend(added),
+            None => conversation.attachments = Some(added),
+        }
+        Ok(())
+    }
+
+    fn extend(&mut self, added: Self) {
+        let is_new = |v: &Document| !self.documents.iter().any(|old| old.path == v.path);
+        let documents: Vec<_> = added.documents.into_iter().filter(is_new).collect();
+        self.documents.extend(documents);
+        self.sources.extend(added.sources);
+        self.medias.extend(added.medias);
+        self.data_urls.extend(added.data_urls);
+        self.last_reply = added.last_reply.or(self.last_reply.take());
+    }
+
+    pub fn sources(&self) -> &[String] {
+        &self.sources
+    }
+
+    /// The agents of CODE mode only take text.
+    pub fn text_message(&self, text: &str) -> Result<String> {
+        self.check_text_only()?;
+        Ok(self.message(text))
+    }
+
+    fn check_text_only(&self) -> Result<()> {
+        if !self.medias.is_empty() {
+            bail!("The agents of CODE mode cannot take images");
+        }
+        Ok(())
     }
 
     pub async fn load(config: &AppContext, sources: Vec<String>) -> Result<Self> {

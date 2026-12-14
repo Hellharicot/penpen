@@ -41,7 +41,7 @@ In bash, the first part is needed to complete names with a `:`, such as models.
 
 ### Configuration
 
-PenPen has two files in `~/.config/penpen/`. `:edit config` opens both.
+PenPen has two files in `~/.config/penpen/`. `:config` opens both.
 
 - **`clients.yaml`**: the services you use, and your active models. See [clients.example.yaml](clients.example.yaml).
 - **`config.yaml`**: how PenPen behaves. Optional: it only needs what you change. See [config.example.yaml](config.example.yaml).
@@ -95,9 +95,28 @@ Experience an interactive Chat-REPL with features like tab autocompletion, multi
 
 ![penpen-repl](https://github.com/user-attachments/assets/218fab08-cdae-4c3b-bcf8-39b6651f1362)
 
+#### Commands
+
+A command is a thing, then what to do with it: `:session save`. The thing alone shows a list to choose from, with what is used now in green, and `:session work` opens it directly. Tab completes everything, and `:help` lists it.
+
+| Command | Actions |
+| --- | --- |
+| `:role` | `show`, `edit`, `save`, `leave`, `delete` |
+| `:session` | `show`, `edit`, `save`, `clear`, `compress`, `leave`, `delete` |
+| `:agent` | `show`, `edit`, `leave`, `delete` |
+| `:rag` | `show`, `docs`, `rebuild`, `sources`, `leave`, `delete` |
+| `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review` |
+
+- **Messages:** `:file`, `:retry`, `:copy`
+- **PenPen:** `:help`, `:info`, `:config`, `:set`, `:model`, `:stats`, `:exit`
+- **CODE mode:** `:code`, `:chat`, `:next`, `:reload`
+- **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
+
+`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once.
+
 #### Runtime settings (`:set`)
 
-In the REPL, `:set <key> <value>` modifies a runtime setting (`null` unsets the key):
+`:set` alone shows what can be set, with the values now. `:set <key> <value>` changes one until you leave (`null` unsets it):
 
 - `:set temperature <value>`, `:set top_p <value>`, `:set max_output_tokens <value>` — sampling parameters
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles

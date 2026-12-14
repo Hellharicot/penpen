@@ -22,7 +22,6 @@ pub struct Input {
     raw: (String, Vec<String>),
     patched_text: Option<String>,
     last_reply: Option<String>,
-    continue_output: Option<String>,
     regenerate: bool,
     medias: Vec<String>,
     data_urls: HashMap<String, String>,
@@ -42,7 +41,6 @@ impl Input {
             raw: (text.to_string(), vec![]),
             patched_text: None,
             last_reply: None,
-            continue_output: None,
             regenerate: false,
             medias: Default::default(),
             data_urls: Default::default(),
@@ -107,18 +105,6 @@ impl Input {
 
     pub fn last_reply(&self) -> Option<&str> {
         self.last_reply.as_deref()
-    }
-
-    pub fn continue_output(&self) -> Option<&str> {
-        self.continue_output.as_deref()
-    }
-
-    pub fn set_continue_output(&mut self, output: &str) {
-        let output = match &self.continue_output {
-            Some(v) => format!("{v}{output}"),
-            None => output.to_string(),
-        };
-        self.continue_output = Some(output);
     }
 
     pub fn regenerate(&self) -> bool {

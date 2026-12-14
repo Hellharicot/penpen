@@ -281,7 +281,7 @@ impl Conversation {
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
         if self.working_mode.is_dev() {
             bail!(
-                "`:save session` is forbidden in CODE mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
+                "`:session save` is forbidden in CODE mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
             );
         }
         let session_name = match &self.session {

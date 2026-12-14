@@ -1,5 +1,6 @@
 //! CODE mode: the orchestration harness, its phases, and messages to its pilot.
-use super::{Flow, Invocation};
+use super::menu::{Choice, choose};
+use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness;
@@ -26,14 +27,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             println!("✓ CODE mode active. {} — no active pilot.", phase.as_str());
             return Ok(Flow::Continue);
         }
-        let kickoff_phase = match phase {
-            Phase::Phase1Spec => "specs",
-            Phase::Phase2Audit => "audit",
-            Phase::Phase3Plan => "plan",
-            Phase::Phase4Exec => "exec",
-            Phase::Phase5Review => "review",
-            Phase::EndOfPipeline => "specs",
-        };
+        let kickoff_phase = kickoff_name(phase);
         if phase != Phase::Phase1Spec {
             println!(
                 "✓ CODE mode active. Resuming {} — pilot {}.",
@@ -48,7 +42,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             if harness::backlog::all_tasks_done(&dir)? {
                 harness::repl::maybe_prompt_next_phase(config, abort_signal).await?;
             } else {
-                println!("→ `:exec` to run the remaining tasks, or talk to {pilot}.");
+                println!("→ `:phase exec` to run the remaining tasks, or talk to {pilot}.");
             }
             return Ok(Flow::Continue);
         }
@@ -76,13 +70,47 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// `:specs`, `:audit`, `:plan`, `:exec` and `:review`: checks that the phase can
+/// `:phase` alone: the phases to choose from.
+pub fn choose_phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+    Box::pin(async move {
+        if let Some(name) = call.args() {
+            bail!("Unknown phase '{name}'");
+        }
+        let dir = harness::project_harness_dir()?;
+        let current = harness::state::current_phase(&dir).ok();
+        let phases = REPL_COMMANDS.iter().filter_map(|command| {
+            let name = command.name.strip_prefix(":phase ")?;
+            let is_current = current.is_some_and(|v| kickoff_name(v) == name);
+            Some(Choice::new(name, command.description, is_current))
+        });
+        let Some(name) = choose("Phase:", phases.collect())? else {
+            return Ok(Flow::Continue);
+        };
+        phase(Invocation {
+            name: format!(":phase {name}"),
+            ..call
+        })
+        .await
+    })
+}
+
+fn kickoff_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Phase1Spec | Phase::EndOfPipeline => "specs",
+        Phase::Phase2Audit => "audit",
+        Phase::Phase3Plan => "plan",
+        Phase::Phase4Exec => "exec",
+        Phase::Phase5Review => "review",
+    }
+}
+
+/// `:phase specs`, `:phase audit`, `:phase plan`, `:phase exec` and `:phase review`: checks that the phase can
 /// start, then starts its pilot.
 pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
         let abort_signal = call.abort_signal.clone();
-        let phase = &call.name[1..];
+        let phase = call.name.trim_start_matches(":phase ");
         match phase {
             "specs" => check_specs()?,
             "plan" => check_plan()?,
@@ -109,7 +137,7 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-/// `:exec` then goes on with the sessions of the interrupted agents.
+/// `:phase exec` then goes on with the sessions of the interrupted agents.
 fn is_execution_started() -> Result<bool> {
     let dir = harness::project_harness_dir()?;
     Ok(harness::check_blackboard(&dir)?
@@ -120,9 +148,9 @@ fn check_specs() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if harness::penpen_has_phase4_commits(&dir)? {
         let question =
-            "The `penpen` branch already contains Phase 4 commits. Apply `:specs` again?";
+            "The `penpen` branch already contains Phase 4 commits. Apply `:phase specs` again?";
         if crate::utils::confirm(question, false) != Some(true) {
-            bail!("`:specs` cancelled — no lock changed.");
+            bail!("`:phase specs` cancelled — no lock changed.");
         }
     }
     Ok(())
@@ -134,7 +162,7 @@ fn check_plan() -> Result<()> {
         return Ok(());
     }
     if crate::utils::confirm("No `audit.md` — skip the audit?", false) != Some(true) {
-        bail!("`:plan` cancelled — run `:audit` first.");
+        bail!("`:phase plan` cancelled — run `:phase audit` first.");
     }
     // The verdict is only indicative: the gate is the lock.
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
@@ -146,16 +174,16 @@ fn check_exec() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("specs.yaml").exists() {
         bail!(
-            "⚠ Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:specs`)."
+            "⚠ Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:phase specs`)."
         );
     }
     if !dir.join("backlog.yaml").exists() {
-        bail!("⚠ `backlog.yaml` missing — run `%planner%` first (`:plan`).");
+        bail!("⚠ `backlog.yaml` missing — run `%planner%` first (`:phase plan`).");
     }
     let backlog_status = backlog_status(&dir)?;
     if backlog_status != Status::Approved {
         bail!(
-            "⚠ `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:plan`.",
+            "⚠ `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:phase plan`.",
             backlog_status.as_str()
         );
     }
@@ -166,7 +194,7 @@ fn check_review() -> Result<()> {
     let dir = harness::project_harness_dir()?;
     if !dir.join("backlog.yaml").exists() {
         bail!(
-            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:plan`)."
+            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:phase plan`)."
         );
     }
     let backlog_status = backlog_status(&dir)?;
@@ -178,7 +206,7 @@ fn check_review() -> Result<()> {
     }
     if !harness::backlog::all_tasks_done(&dir)? {
         bail!(
-            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:exec` first."
+            "⚠ Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:phase exec` first."
         );
     }
     Ok(())

@@ -307,7 +307,7 @@ pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> 
         }
         Err(_) if is_aborted(&abort_signal) => {
             print!("{}", ensure_newline_if_needed());
-            println!("⏸ Phase 4 interrupted — `:exec` to go on.");
+            println!("⏸ Phase 4 interrupted — `:phase exec` to go on.");
             Ok(())
         }
         Err(err) => Err(err),
@@ -357,9 +357,12 @@ pub async fn run_tasks(config: &AppContext, abort_signal: AbortSignal) -> Result
                 println!("✓ task {} accepted.", task.id);
             }
             Next::Stop => {
-                // `:exec` starts again from the first attempt.
+                // `:phase exec` starts again from the first attempt.
                 attempts::forget_task(&task.id);
-                println!("⏸ Phase 4 stopped on {} — `:exec` to try again.", task.id);
+                println!(
+                    "⏸ Phase 4 stopped on {} — `:phase exec` to try again.",
+                    task.id
+                );
                 return Ok(false);
             }
         }
@@ -563,7 +566,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     );
                 }
                 CloseOutcome::BackToPhase1 => {
-                    println!("✓ Back to Phase 1 (:specs), `review.md` kept.");
+                    println!("✓ Back to Phase 1 (`:phase specs`), `review.md` kept.");
                     return restart_from_specs(config, &dir, abort_signal).await;
                 }
                 CloseOutcome::AbandonedAndArchived { archive } => {

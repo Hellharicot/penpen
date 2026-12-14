@@ -77,13 +77,7 @@ impl Session {
     }
 
     pub fn add_message(&mut self, input: &Input, output: &str) -> Result<()> {
-        if input.continue_output().is_some() {
-            if let Some(message) = self.messages.last_mut()
-                && let MessageContent::Text(text) = &mut message.content
-            {
-                *text = format!("{text}{output}");
-            }
-        } else if input.regenerate() {
+        if input.regenerate() {
             if let Some(message) = self.messages.last_mut()
                 && let MessageContent::Text(text) = &mut message.content
             {
@@ -130,9 +124,7 @@ impl Session {
 
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {
         let mut messages = self.messages.clone();
-        if input.continue_output().is_some() {
-            return messages;
-        } else if input.regenerate() {
+        if input.regenerate() {
             while let Some(last) = messages.last() {
                 if !last.role.is_user() {
                     messages.pop();

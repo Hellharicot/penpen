@@ -41,7 +41,7 @@ pub struct Cli {
     #[clap(
         short = 'c',
         long,
-        conflicts_with_all = ["prompt", "role", "session", "agent", "rag", "rebuild_rag", "file"]
+        conflicts_with_all = ["prompt", "role", "session", "agent", "rag", "rebuild_rag"]
     )]
     pub code: bool,
     /// Attach files, directories, URLs or `commands` to the first message
@@ -124,6 +124,7 @@ mod tests {
             "-s -f src explain",
             "-a dev -s work",
             "-c build a parser",
+            "-c -f src",
             "--rag docs --rebuild-rag",
         ] {
             assert!(is_valid(args), "{args}");
@@ -134,7 +135,6 @@ mod tests {
             "--prompt hi -r short",
             "-a dev --agent-variable lang rust",
             "-c -a dev",
-            "-c -f src",
             "--dry-run hello",
             "--empty-session",
             "--save-session",

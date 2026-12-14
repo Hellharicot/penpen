@@ -1,6 +1,6 @@
 //! Help, information, model and settings, and leaving the REPL.
-use super::models::select_model;
-use super::{Flow, Invocation, REPL_COMMANDS, agent, rag, role, session};
+use super::menu::choose_model;
+use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::Conversation;
 
 use anyhow::{Result, bail};
@@ -10,13 +10,18 @@ pub fn unknown_command() -> Result<Flow> {
 }
 
 pub fn help(_call: &Invocation) -> Result<Flow> {
-    let head = REPL_COMMANDS
-        .iter()
-        .map(|cmd| format!("{:<24} {}", cmd.name, cmd.description))
-        .collect::<Vec<String>>()
-        .join("\n");
+    for command in REPL_COMMANDS.iter() {
+        // The actions are under their thing: `:role`, then `edit`.
+        let name = match command.name.split_once(' ') {
+            Some((_, action)) => format!("    {action}"),
+            None => command.name.to_string(),
+        };
+        println!("{name:<14} {}", command.description);
+    }
     println!(
-        r###"{head}
+        r###"
+:role, :session, :agent, :rag, :model and :phase alone show a list to choose from.
+:@<agent>      Use an agent, like :agent <agent>
 
 Type ::: to start multi-line editing, type ::: to finish it.
 Press Ctrl+O to open an editor for editing the input buffer.
@@ -25,17 +30,14 @@ Press Ctrl+C to cancel the response, Ctrl+D to exit the REPL."###,
     Ok(Flow::Continue)
 }
 
-/// Information on the role, session, RAG or agent has its own subcommand.
+/// What is used has its own: `:role show`.
 pub fn info(call: &Invocation) -> Result<Flow> {
-    if call.args().is_some() {
-        return unknown_command();
-    }
     let output = call.config.conversation.read().sysinfo()?;
     print!("{output}");
     Ok(Flow::Continue)
 }
 
-pub fn edit_config(call: &Invocation) -> Result<Flow> {
+pub fn config(call: &Invocation) -> Result<Flow> {
     call.config.settings.repl.read().edit_config()?;
     Ok(Flow::Continue)
 }
@@ -46,7 +48,7 @@ pub fn model(call: &Invocation) -> Result<Flow> {
         Some(name) => Some(name.to_string()),
         None => {
             let choices = call.config.conversation.read().model_choices();
-            select_model(choices)?
+            choose_model(choices)?
         }
     };
     if let Some(name) = name {
@@ -55,38 +57,23 @@ pub fn model(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-pub fn prompt(call: &Invocation) -> Result<Flow> {
-    match call.args() {
-        Some(text) => call.config.conversation.write().use_prompt(text)?,
-        None => println!("Usage: :prompt <text>..."),
-    }
-    Ok(Flow::Continue)
-}
-
+/// `:set <key> <value>`, or `:set` alone for what can be set.
 pub fn set(call: &Invocation) -> Result<Flow> {
     match call.args() {
         Some(args) => Conversation::update(&call.config, args)?,
-        None => println!("Usage: :set <key> <value>..."),
+        None => {
+            for (key, value) in call.config.conversation.read().settable() {
+                println!("{key:<24}{value}");
+            }
+        }
     }
     Ok(Flow::Continue)
 }
 
-pub fn delete(call: &Invocation) -> Result<Flow> {
-    match call.args() {
-        Some(args) => Conversation::delete(&call.config, args)?,
-        None => println!("Usage: :delete <role|session|rag|agent>"),
-    }
-    Ok(Flow::Continue)
-}
-
-/// `:exit` and `:q`. `:q role` and the like work as `:exit role`.
+/// `:exit` and `:q`.
 pub fn exit(call: &Invocation) -> Result<Flow> {
     match call.args() {
         None => Ok(Flow::Exit),
-        Some("role") => role::exit(call),
-        Some("session") => session::exit(call),
-        Some("rag") => rag::exit(call),
-        Some("agent") => agent::exit(call),
-        Some(_) => unknown_command(),
+        Some(thing) => bail!("`:exit` leaves PenPen. Did you mean `:{thing} leave`?"),
     }
 }

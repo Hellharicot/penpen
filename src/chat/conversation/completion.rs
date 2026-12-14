@@ -1,3 +1,4 @@
+use super::set_command::SETTABLE;
 use crate::chat::{Conversation, complete_agent_variables, list_agents};
 use crate::client::{ModelType, is_debug, list_models};
 use crate::config::paths;
@@ -50,43 +51,14 @@ impl Conversation {
                 }
                 ":rag" => map_completion_values(Self::list_rags()),
                 ":agent" => map_completion_values(list_agents()),
-                ":starter" => match &self.agent {
-                    Some(agent) => agent
-                        .conversation_staters()
-                        .iter()
-                        .enumerate()
-                        .map(|(i, v)| ((i + 1).to_string(), Some(v.to_string())))
-                        .collect(),
-                    None => vec![],
-                },
                 ":set" => {
-                    let mut values = vec![
-                        "temperature",
-                        "top_p",
-                        "use_tools",
-                        "save_session",
-                        "compress_threshold",
-                        "compress_keep_last",
-                        "compress_model",
-                        "compress_merge",
-                        "rag_reranker_model",
-                        "rag_top_k",
-                        "max_output_tokens",
-                        "debug",
-                        "function_calling",
-                        "stream",
-                        "save",
-                        "highlight",
-                        "show_thinking",
-                        "reasoning",
-                    ];
+                    let mut values = SETTABLE.to_vec();
                     values.sort_unstable();
                     values
                         .into_iter()
                         .map(|v| (format!("{v} "), None))
                         .collect()
                 }
-                ":delete" => map_completion_values(vec!["role", "session", "rag", "agent"]),
                 _ => vec![],
             };
         } else if cmd == ":set" && args.len() == 2 {
@@ -146,6 +118,15 @@ impl Conversation {
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
+        } else if args[0] == "delete" {
+            // The only action that takes the name of what is there.
+            values = match cmd {
+                ":role" => map_completion_values(Self::list_roles()),
+                ":session" => map_completion_values(self.list_sessions()),
+                ":agent" => map_completion_values(list_agents()),
+                ":rag" => map_completion_values(Self::list_rags()),
+                _ => vec![],
+            };
         } else if cmd == ":agent" {
             if args.len() == 2 {
                 let dir = paths::local_path(paths::SESSIONS_DIR_NAME).join(args[0]);

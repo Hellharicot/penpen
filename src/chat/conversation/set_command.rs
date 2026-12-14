@@ -4,6 +4,28 @@ use crate::config::env::parse_value;
 
 use anyhow::{Context, Result, anyhow, bail};
 
+/// The keys of `:set`.
+pub(super) const SETTABLE: [&str; 18] = [
+    "temperature",
+    "top_p",
+    "use_tools",
+    "max_output_tokens",
+    "reasoning",
+    "save_session",
+    "compress_threshold",
+    "compress_keep_last",
+    "compress_model",
+    "compress_merge",
+    "rag_reranker_model",
+    "rag_top_k",
+    "debug",
+    "function_calling",
+    "stream",
+    "save",
+    "highlight",
+    "show_thinking",
+];
+
 impl Conversation {
     pub fn update(config: &AppContext, data: &str) -> Result<()> {
         // The value may be JSON with spaces.

@@ -709,11 +709,11 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
         verdict: review.verdict.unwrap_or(Verdict::Pending),
     };
     let deduced = deduce_phase(&spec, &audit, &plan, &review);
-    // `:review` moves on although the review is still pending.
+    // `:phase review` moves on although the review is still pending.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() == Some("review") {
         return Ok(Phase::Phase5Review);
     }
-    // An approved backlog does not start Phase 4: the user does, with `:next` or `:exec`.
+    // An approved backlog does not start Phase 4: the user does, with `:next` or `:phase exec`.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() != Some("exec") {
         return Ok(Phase::Phase3Plan);
     }

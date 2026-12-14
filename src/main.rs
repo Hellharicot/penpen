@@ -141,8 +141,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         Conversation::rebuild_rag(&config, abort_signal.clone()).await?;
     }
     if !cli.file.is_empty() {
-        let attachments = Attachments::load_with_spinner(&config, cli.file, abort_signal).await?;
-        config.conversation.write().attachments = Some(attachments);
+        Attachments::attach(&config, cli.file, abort_signal).await?;
         if first_message.is_none() {
             println!("They go with your next message.");
         }

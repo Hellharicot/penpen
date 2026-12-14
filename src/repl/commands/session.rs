@@ -1,17 +1,41 @@
 //! Sessions: conversations kept across messages, and saved on demand.
+use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
-use crate::chat::Conversation;
+use crate::chat::{Conversation, Kind, TEMP_SESSION_NAME};
 use crate::utils::abortable_run_with_spinner;
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
 
+/// `:session <name>` opens or creates it. `:session` alone shows them.
 pub fn session(call: &Invocation) -> Result<Flow> {
-    call.config.conversation.write().use_session(call.args())?;
+    let name = match call.args() {
+        Some(name) => Some(name.to_string()),
+        None => {
+            let conversation = call.config.conversation.read();
+            let current = conversation.session.as_ref().map(|v| v.name().to_string());
+            let names = conversation.list_sessions();
+            let saved = names
+                .iter()
+                .filter(|v| *v != TEMP_SESSION_NAME)
+                .map(|v| Choice::new(v, "", current.as_ref() == Some(v)));
+            let mut choices = vec![Choice::new(
+                TEMP_SESSION_NAME,
+                "a new one, to name when you save it",
+                false,
+            )];
+            choices.extend(saved);
+            drop(conversation);
+            choose("Session:", choices)?
+        }
+    };
+    if let Some(name) = name {
+        call.config.conversation.write().use_session(Some(&name))?;
+    }
     Ok(Flow::Continue)
 }
 
-pub fn empty(call: &Invocation) -> Result<Flow> {
+pub fn clear(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().empty_session()?;
     Ok(Flow::Continue)
 }
@@ -25,9 +49,9 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-pub fn history(call: &Invocation) -> Result<Flow> {
+pub fn show(call: &Invocation) -> Result<Flow> {
     let info = call.config.conversation.read().session_info()?;
-    print!("{info}");
+    println!("{info}");
     Ok(Flow::Continue)
 }
 
@@ -43,7 +67,7 @@ pub fn edit(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// `:save session [name]`, and `:w`.
+/// `:session save [name]`, and `:w`.
 pub fn save(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().save_session(call.args())?;
     Ok(Flow::Continue)
@@ -57,11 +81,16 @@ pub fn save_and_exit(call: &Invocation) -> Result<Flow> {
 }
 
 /// An agent's session is left through the agent.
-pub fn exit(call: &Invocation) -> Result<Flow> {
+pub fn leave(call: &Invocation) -> Result<Flow> {
     let mut conversation = call.config.conversation.write();
     match conversation.agent.is_some() {
         true => conversation.exit_agent_session()?,
         false => conversation.exit_session()?,
     }
+    Ok(Flow::Continue)
+}
+
+pub fn delete(call: &Invocation) -> Result<Flow> {
+    Conversation::delete(&call.config, Kind::Session, call.args())?;
     Ok(Flow::Continue)
 }

@@ -1,11 +1,11 @@
 //! Asking the model, and what to do with its last reply.
-use super::{Flow, Invocation};
+use super::{Flow, Invocation, send_message};
 use crate::chat::{
     AppContext, Attachments, Conversation, Input, LastMessage, call_chat_completions,
     call_chat_completions_streaming,
 };
 use crate::repl::parse::split_args_text;
-use crate::utils::{AbortSignal, set_text};
+use crate::utils::{AbortSignal, confirm, set_text};
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -53,52 +53,52 @@ pub async fn ask(
     }
 }
 
+/// `:file <files>` goes with the next message, `:file <files> -- <text>` with this one.
+/// `:file` alone shows what is attached.
 pub fn file(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
         let Some(args) = call.args() else {
-            println!(
-                r#"Usage: :file <file|dir|url|cmd|loader:resource|%%>... [-- <text>...]
-
-:file /tmp/file.txt
-:file src/ Cargo.toml -- analyze
-:file https://example.com/file.txt -- summarize
-:file https://example.com/image.png -- recognize text
-:file `git diff` -- Generate git commit message
-:file jina:https://example.com
-:file %% -- translate last reply to english"#
-            );
-            return Ok(Flow::Continue);
+            return show_attachments(config);
         };
         let (files, text) = split_args_text(args, cfg!(windows));
-        let abort_signal = call.abort_signal.clone();
-        let attachments = Attachments::load_with_spinner(config, files, abort_signal.clone());
-        let input = Input::with_attachments(config, text, attachments.await?);
-        ask(config, abort_signal, input, true).await?;
+        Attachments::attach(config, files, call.abort_signal.clone()).await?;
+        match text.trim() {
+            "" => println!("It goes with your next message."),
+            text => send_message(config, call.abort_signal.clone(), text).await?,
+        }
         Ok(Flow::Continue)
     })
 }
 
-pub fn continue_response(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
-    Box::pin(async move {
-        let last = last_message(&call.config, |v| v.continuous && !v.output.is_empty());
-        let Some(LastMessage {
-            mut input, output, ..
-        }) = last
-        else {
-            bail!("Unable to continue the response");
-        };
-        input.set_continue_output(&output);
-        ask(&call.config, call.abort_signal.clone(), input, true).await?;
-        Ok(Flow::Continue)
-    })
+fn show_attachments(config: &AppContext) -> Result<Flow> {
+    let Some(attachments) = config.conversation.read().attachments.clone() else {
+        println!(
+            r#"Usage: :file <file|dir|url|`command`|loader:resource|%%>... [-- <text>...]
+
+:file src/ Cargo.toml                            Goes with your next message
+:file src/ Cargo.toml -- explain                 Sends this at once
+:file https://example.com/image.png -- what is it
+:file `git diff` -- write the commit message
+:file %% -- translate it                         With the last reply"#
+        );
+        return Ok(Flow::Continue);
+    };
+    println!("Goes with your next message:");
+    for source in attachments.sources() {
+        println!("  {source}");
+    }
+    if confirm("Detach it?", false) == Some(true) {
+        config.conversation.write().attachments = None;
+    }
+    Ok(Flow::Continue)
 }
 
-pub fn regenerate(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+pub fn retry(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let Some(LastMessage { mut input, .. }) = last_message(&call.config, |v| v.continuous)
         else {
-            bail!("Unable to regenerate the response");
+            bail!("No reply to try again");
         };
         input.set_regenerate();
         ask(&call.config, call.abort_signal.clone(), input, true).await?;

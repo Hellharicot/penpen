@@ -46,14 +46,6 @@ impl Conversation {
         }
     }
 
-    pub fn agent_banner(&self) -> Result<String> {
-        if let Some(agent) = &self.agent {
-            Ok(agent.banner())
-        } else {
-            bail!("No agent")
-        }
-    }
-
     pub fn edit_agent_config(&self) -> Result<()> {
         let agent_name = match &self.agent {
             Some(agent) => agent.name(),

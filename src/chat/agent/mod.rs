@@ -1,4 +1,4 @@
-//! Agents: a role with its own tools, documents, variables and conversation starters.
+//! Agents: a role with its own tools, documents, and variables.
 //! `Agent` is defined here; each file adds one concern.
 
 mod catalog;
@@ -23,7 +23,8 @@ use serde_json::json;
 use std::sync::Arc;
 
 pub use self::catalog::{
-    complete_agent_variables, internal_agent_role, is_internal_agent_name, list_agents,
+    agent_description, complete_agent_variables, internal_agent_role, is_internal_agent_name,
+    list_agents,
 };
 pub use self::config::AgentConfig;
 
@@ -87,20 +88,12 @@ impl Agent {
         Ok(data)
     }
 
-    pub fn banner(&self) -> String {
-        self.definition.banner()
-    }
-
     pub fn name(&self) -> &str {
         &self.name
     }
 
     pub fn rag(&self) -> Option<Arc<Rag>> {
         self.rag.clone()
-    }
-
-    pub fn conversation_staters(&self) -> &[String] {
-        &self.definition.conversation_starters
     }
 
     pub fn agent_prelude(&self) -> Option<&str> {

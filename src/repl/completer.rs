@@ -1,5 +1,5 @@
 use super::{REPL_COMMANDS, ReplCommand};
-use crate::chat::{Conversation, ModelChoice, ModelStatus};
+use crate::chat::{Conversation, ModelChoice, ModelStatus, StateFlags};
 use crate::config::settings::Shared;
 use crate::utils::fuzzy_filter;
 
@@ -56,7 +56,10 @@ impl Completer for ReplCompleter {
             .commands
             .iter()
             .filter(|cmd| {
+                // The actions come once their thing is typed.
+                let is_shown = parts_len > 1 || !cmd.name.contains(' ');
                 cmd.is_valid(state)
+                    && is_shown
                     && (command_filter.len() == 1 || cmd.name.starts_with(&command_filter[..2]))
             })
             .collect();
@@ -66,6 +69,9 @@ impl Completer for ReplCompleter {
             let span = Span::new(parts[parts_len - 1].1, pos);
             let args_line = &line[parts[1].1..];
             let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
+            if args.len() == 1 {
+                suggestions.extend(self.complete_actions(cmd, args[0], state, span));
+            }
             if cmd == ":model" && args.len() == 1 {
                 let choices = self.conversation.read().model_choices();
                 suggestions.extend(complete_models(choices, args[0], span));
@@ -143,6 +149,25 @@ pub struct ReplCompleter {
 }
 
 impl ReplCompleter {
+    /// What can be done now, before the names of the things.
+    fn complete_actions(
+        &self,
+        cmd: &str,
+        typed: &str,
+        state: StateFlags,
+        span: Span,
+    ) -> Vec<Suggestion> {
+        let actions = self.commands.iter().filter_map(|command| {
+            let action = command.name.strip_prefix(cmd)?.strip_prefix(' ')?;
+            let is_match = action.starts_with(typed) && command.is_valid(state);
+            is_match.then(|| Suggestion {
+                style: Some(Color::Cyan.normal()),
+                ..create_suggestion(action, command.description, span)
+            })
+        });
+        actions.collect()
+    }
+
     pub fn new(conversation: &Shared<Conversation>) -> Self {
         let mut groups = HashMap::new();
 

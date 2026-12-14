@@ -174,7 +174,7 @@ impl Session {
     pub fn guard_empty(&self) -> Result<()> {
         if !self.is_empty() {
             bail!(
-                "Cannot perform this operation because the session has messages, please `:empty session` first."
+                "Cannot perform this operation because the session has messages, please `:session clear` first."
             );
         }
         Ok(())
