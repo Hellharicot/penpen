@@ -193,6 +193,17 @@ pub struct Step {
     pub stderr: Stream,
     /// From the user's `test_commands`: its exit code is the result of the line.
     pub is_oracle: bool,
+    /// The user wants it to run as it is: it needs the network, for example.
+    pub is_outside: bool,
+    /// What runs it, such as a sandbox, before its own arguments.
+    pub wrapper: Vec<String>,
+}
+
+impl Step {
+    /// The other programs are known to do no harm.
+    pub fn needs_sandbox(&self) -> bool {
+        self.is_oracle && !self.is_outside
+    }
 }
 
 /// How a pipeline depends on what ran before it.
@@ -222,6 +233,11 @@ impl Plan {
     pub fn has_oracle(&self) -> bool {
         self.pipelines.iter().any(Pipeline::has_oracle)
     }
+
+    pub fn needs_sandbox(&self) -> bool {
+        let mut steps = self.pipelines.iter().flat_map(|v| &v.commands);
+        steps.any(Step::needs_sandbox)
+    }
 }
 
 impl Pipeline<Step> {
@@ -237,6 +253,7 @@ pub struct CommandPolicy {
     root: PathBuf,
     read: Vec<Vec<String>>,
     oracle: Vec<Vec<String>>,
+    outside: Vec<Vec<String>>,
 }
 
 impl CommandPolicy {
@@ -247,6 +264,7 @@ impl CommandPolicy {
                 .map_err(|err| format!("the project folder is unreadable: {err}"))?,
             read: parse_entries("read_commands", &settings.read_commands)?,
             oracle: parse_entries("test_commands", &settings.test_commands)?,
+            outside: parse_entries("outside_sandbox", &settings.outside_sandbox)?,
         })
     }
 
@@ -262,6 +280,7 @@ impl CommandPolicy {
                     argv.extend(word.expand(&cwd)?);
                 }
                 let is_oracle = self.check_program(&argv, &cwd)?;
+                let is_outside = self.outside.iter().any(|v| argv.starts_with(v));
                 if argv[0].contains('/') {
                     argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
                 }
@@ -270,6 +289,8 @@ impl CommandPolicy {
                     stdout: command.stdout,
                     stderr: command.stderr,
                     is_oracle,
+                    is_outside,
+                    wrapper: vec![],
                 });
             }
             let pipeline = Pipeline {

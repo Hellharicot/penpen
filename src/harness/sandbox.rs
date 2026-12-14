@@ -5,9 +5,10 @@
 //! and the project. It has no network, no keys, and nothing else of the home folder. What it
 //! writes in the project goes to a folder of its own, put over the real one. `.git` is
 //! read-only: its hooks and its settings run programs.
-use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
+use super::command_policy::Plan;
+use super::command_runner::shell_plan;
 use crate::config::paths::sandbox_dir;
-use crate::utils::{SHELL, git_command, new_uuid_v4};
+use crate::utils::{git_command, new_uuid_v4};
 
 use anyhow::{Context, Result, bail};
 use fancy_regex::Regex;
@@ -20,6 +21,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::SystemTime;
+
+pub mod checks;
 
 const BWRAP: &str = "bwrap";
 
@@ -91,10 +94,10 @@ static PROBLEM: LazyLock<Option<String>> = LazyLock::new(|| {
     let check = || -> Result<Option<String>> {
         fs::create_dir_all(&dir)?;
         let sandbox = Sandbox::over(dir.canonicalize()?)?;
-        let plan = sandbox.plan("true", &sandbox.root);
-        let argv = &plan.pipelines[0].commands[0].argv;
-        let mut command = Command::new(&argv[0]);
-        let output = command.args(&argv[1..]).stdin(Stdio::null()).output()?;
+        let wrapper = sandbox.wrapper(&sandbox.root, Access::Write);
+        let mut command = Command::new(&wrapper[0]);
+        command.args(&wrapper[1..]).arg("true");
+        let output = command.stdin(Stdio::null()).output()?;
         let error = String::from_utf8_lossy(&output.stderr);
         Ok((!output.status.success()).then(|| describe_failure(&error)))
     };
@@ -121,6 +124,7 @@ fn remove_leftovers() {
         if pid.is_some_and(|v| !Path::new("/proc").join(v.to_string()).exists()) {
             remove_tree(&entry.path());
         }
+        checks::remove_unused(&entry.path());
     }
 }
 
@@ -187,31 +191,59 @@ fn without_secrets(toml: &str) -> String {
     secret.replace_all(toml, "$1\"\"").into_owned()
 }
 
-/// What one command may write to, deleted with it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Access {
+    Write,
+    /// What others wrote. Several can read at once.
+    Read,
+}
+
+/// What one command may write to, deleted with it unless it is kept.
 pub struct Sandbox {
     root: PathBuf,
     /// Has `upper`, with what changed, and `work`, which the system needs.
     store: PathBuf,
+    /// Then it also has `cache`, for the `~/.cache` of the commands.
+    is_kept: bool,
     started: SystemTime,
 }
 
 impl Sandbox {
-    /// `None` where there is none, or when it would show the home folder.
+    /// `None` where there is none.
     pub fn new(cwd: &Path) -> Result<Option<Self>> {
+        Self::root_of(cwd)?.map(Self::over).transpose()
+    }
+
+    /// The folder to put it over. `None` where there is no sandbox, or when it would show the
+    /// home folder, or its own files.
+    fn root_of(cwd: &Path) -> Result<Option<PathBuf>> {
         if !is_available() {
             return Ok(None);
         }
         let cwd = cwd.canonicalize()?;
-        let root = git_path(&cwd, "--show-toplevel").unwrap_or_else(|| cwd.clone());
+        let root = git_path(&cwd, "--show-toplevel").unwrap_or(cwd);
         let home = dirs::home_dir().and_then(|v| v.canonicalize().ok());
-        if root.parent().is_none() || home.is_none_or(|v| v.starts_with(&root)) {
-            return Ok(None);
-        }
-        Self::over(root).map(Some)
+        let store = sandbox_dir().canonicalize()?;
+        let is_too_wide = root.parent().is_none()
+            || home.is_none_or(|v| v.starts_with(&root))
+            || store.starts_with(&root);
+        Ok((!is_too_wide).then_some(root))
     }
 
     fn over(root: PathBuf) -> Result<Self> {
         let store = sandbox_dir().join(format!("{}-{}", std::process::id(), new_uuid_v4()));
+        Self::make(root, store, false)
+    }
+
+    /// Keeps what is written there for the next one.
+    fn kept_in(root: PathBuf, store: PathBuf) -> Result<Self> {
+        // Not `work`, which the system wants empty.
+        remove_tree(&store.join("work"));
+        fs::create_dir_all(store.join("cache"))?;
+        Self::make(root, store, true)
+    }
+
+    fn make(root: PathBuf, store: PathBuf, is_kept: bool) -> Result<Self> {
         for name in ["upper", "work"] {
             fs::create_dir_all(store.join(name))
                 .with_context(|| format!("Unable to create {store:?}"))?;
@@ -222,6 +254,7 @@ impl Sandbox {
         Ok(Self {
             root,
             store,
+            is_kept,
             started: SystemTime::now(),
         })
     }
@@ -231,6 +264,12 @@ impl Sandbox {
     }
 
     pub fn plan(&self, line: &str, cwd: &Path) -> Plan {
+        let wrapper = self.wrapper(cwd, Access::Write);
+        shell_plan(line.to_string(), self.root.clone(), wrapper)
+    }
+
+    /// What to put before a program and its arguments.
+    fn wrapper(&self, cwd: &Path, access: Access) -> Vec<String> {
         let mut argv = vec![BWRAP.to_string()];
         let mut add = |args: &[&str]| argv.extend(args.iter().map(|v| v.to_string()));
         add(&["--unshare-all", "--die-with-parent", "--new-session"]);
@@ -253,6 +292,11 @@ impl Sandbox {
         }
         if let Some(home) = dirs::home_dir() {
             add(&["--tmpfs", &home.to_string_lossy()]);
+            if self.is_kept {
+                let cache = self.store.join("cache");
+                let shown = home.join(".cache");
+                add(&["--bind", &cache.to_string_lossy(), &shown.to_string_lossy()]);
+            }
             let in_path = env::var_os("PATH").unwrap_or_default();
             let in_path = env::split_paths(&in_path).filter(|v| v.starts_with(&home) && *v != home);
             let shown: Vec<_> = TOOLCHAINS.iter().map(|v| home.join(v)).collect();
@@ -279,7 +323,11 @@ impl Sandbox {
         let root = self.root.to_string_lossy();
         let upper = self.upper().to_string_lossy().into_owned();
         let work = self.store.join("work").to_string_lossy().into_owned();
-        add(&["--overlay-src", &root, "--overlay", &upper, &work, &root]);
+        add(&["--overlay-src", &root]);
+        match access {
+            Access::Write => add(&["--overlay", &upper, &work, &root]),
+            Access::Read => add(&["--overlay-src", &upper, "--ro-overlay", &root]),
+        }
         for name in ["--git-common-dir", "--absolute-git-dir"] {
             if let Some(path) = git_path(&self.root, name) {
                 let path = path.to_string_lossy();
@@ -287,22 +335,7 @@ impl Sandbox {
             }
         }
         add(&["--chdir", &cwd.to_string_lossy(), "--"]);
-        add(&[&SHELL.cmd, &SHELL.arg, line]);
-
-        let step = Step {
-            argv,
-            stdout: Stream::Out,
-            stderr: Stream::Err,
-            is_oracle: false,
-        };
-        Plan {
-            cwd: self.root.clone(),
-            pipelines: vec![Pipeline {
-                joint: Joint::Always,
-                is_negated: false,
-                commands: vec![step],
-            }],
-        }
+        argv
     }
 
     /// What the command changed in the project.
@@ -376,11 +409,59 @@ impl Sandbox {
         }
         Ok(())
     }
+
+    /// Writes nothing if one of these files changed since.
+    fn apply(&self, list: &[&Change]) -> Result<()> {
+        for change in list {
+            let real = self.root.join(&change.path);
+            if let Some(path) = changed_since(&real, self.started) {
+                let path = path.strip_prefix(&self.root).unwrap_or(&path);
+                bail!(
+                    "`{}` changed meanwhile: nothing was written",
+                    path.display()
+                );
+            }
+        }
+        for change in list {
+            self.apply_one(change)
+                .with_context(|| format!("Unable to write `{}`", change.path.display()))?;
+        }
+        Ok(())
+    }
+
+    /// Never through a link, which could lead out of the project.
+    fn apply_one(&self, change: &Change) -> Result<()> {
+        let real = self.root.join(&change.path);
+        let new = self.upper().join(&change.path);
+        let before = fs::symlink_metadata(&real).ok();
+        let is_rewritten =
+            change.kind == Kind::File && before.as_ref().is_some_and(|v| v.is_file());
+        if let Some(before) = before.filter(|_| !is_rewritten) {
+            match before.is_dir() {
+                true => fs::remove_dir_all(&real)?,
+                false => fs::remove_file(&real)?,
+            }
+        }
+        match change.kind {
+            Kind::Deleted => {}
+            Kind::Folder => fs::create_dir(&real)?,
+            Kind::File => {
+                fs::copy(&new, &real)?;
+            }
+            Kind::Link => {
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(fs::read_link(&new)?, &real)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
-        remove_tree(&self.store);
+        if !self.is_kept {
+            remove_tree(&self.store);
+        }
     }
 }
 
@@ -477,55 +558,13 @@ impl Changes {
         Ok(lines)
     }
 
-    /// Does the same in the project. Nothing if one of these files changed since. What Git
-    /// ignores is left out, unless the user wants it.
+    /// Does the same in the project. What Git ignores is left out, unless the user wants it.
     pub fn apply(&self, with_ignored: bool) -> Result<()> {
         let ignored = self.ignored.iter().filter(|_| with_ignored);
         // Folders still come before what they have.
         let mut list: Vec<_> = self.list.iter().chain(ignored).collect();
         list.sort_by(|a, b| a.path.cmp(&b.path));
-        for change in &list {
-            let real = self.sandbox.root.join(&change.path);
-            if let Some(path) = changed_since(&real, self.sandbox.started) {
-                let path = path.strip_prefix(&self.sandbox.root).unwrap_or(&path);
-                bail!(
-                    "`{}` changed meanwhile: nothing was written",
-                    path.display()
-                );
-            }
-        }
-        for change in list {
-            self.apply_one(change)
-                .with_context(|| format!("Unable to write `{}`", change.path.display()))?;
-        }
-        Ok(())
-    }
-
-    /// Never through a link, which could lead out of the project.
-    fn apply_one(&self, change: &Change) -> Result<()> {
-        let real = self.sandbox.root.join(&change.path);
-        let new = self.sandbox.upper().join(&change.path);
-        let before = fs::symlink_metadata(&real).ok();
-        let is_rewritten =
-            change.kind == Kind::File && before.as_ref().is_some_and(|v| v.is_file());
-        if let Some(before) = before.filter(|_| !is_rewritten) {
-            match before.is_dir() {
-                true => fs::remove_dir_all(&real)?,
-                false => fs::remove_file(&real)?,
-            }
-        }
-        match change.kind {
-            Kind::Deleted => {}
-            Kind::Folder => fs::create_dir(&real)?,
-            Kind::File => {
-                fs::copy(&new, &real)?;
-            }
-            Kind::Link => {
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(fs::read_link(&new)?, &real)?;
-            }
-        }
-        Ok(())
+        self.sandbox.apply(&list)
     }
 }
 
@@ -705,7 +744,7 @@ mod tests {
     use std::process::Command;
 
     /// A repository with a few files. `None` where there is no sandbox.
-    fn project(tag: &str) -> Option<PathBuf> {
+    pub fn project(tag: &str) -> Option<PathBuf> {
         if !is_available() {
             eprintln!("skipped: no sandbox here");
             return None;
@@ -731,8 +770,10 @@ mod tests {
     fn run(dir: &Path, line: &str) -> (String, Changes) {
         let sandbox = Sandbox::new(dir).unwrap().unwrap();
         let plan = sandbox.plan(line, dir);
-        let argv = &plan.pipelines[0].commands[0].argv;
-        let output = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+        let step = &plan.pipelines[0].commands[0];
+        let mut command = Command::new(&step.wrapper[0]);
+        command.args(&step.wrapper[1..]).args(&step.argv);
+        let output = command.output().unwrap();
         let output = [output.stdout, output.stderr].concat();
         let output = String::from_utf8_lossy(&output).into_owned();
         (output, sandbox.changes().unwrap())

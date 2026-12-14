@@ -316,6 +316,8 @@ pub struct HarnessSettings {
     pub read_commands: Vec<String>,
     /// Commands that check the work, such as `cargo test`, and may run without asking.
     pub test_commands: Vec<String>,
+    /// Those of `test_commands` that the sandbox would stop, such as tests that need the network.
+    pub outside_sandbox: Vec<String>,
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
     pub language_servers: Vec<LanguageServerConfig>,
@@ -330,6 +332,7 @@ impl Default for HarnessSettings {
         Self {
             read_commands: vec![],
             test_commands: vec![],
+            outside_sandbox: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,

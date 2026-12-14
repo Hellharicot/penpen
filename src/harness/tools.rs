@@ -16,8 +16,8 @@ use crate::harness::lsp::{
     CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
 };
 use crate::harness::oracle::{
-    Decision, decide, describe_listed_commands, eval_git_diff, is_listed_check, is_oracle_tool,
-    run_command, verify_branch, verify_task,
+    Decision, SANDBOX_LIMITS, decide, describe_listed_commands, eval_git_diff, is_listed_check,
+    is_oracle_tool, run_command, run_listed, verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
@@ -460,12 +460,29 @@ async fn eval_shell_command(
 ) -> Result<Value> {
     let line = str_argument(call, "command").to_string();
     let cwd = std::env::current_dir().context("Unable to read current directory")?;
-    let decision = decide(&context.settings.harness.read(), &cwd, &call.name, &line);
+    let decision = decide(
+        &context.settings.harness.read(),
+        &cwd,
+        &call.name,
+        &line,
+        is_available(),
+    );
     let mut warning = None;
     let mut sandbox = None;
+    let mut is_listed = false;
     let is_outside = call.arguments["outside_sandbox"] == true;
     let job = match decision {
-        Decision::Run(plan) => Job::Plan(plan),
+        Decision::Run(plan) if is_outside && is_available() && plan.needs_sandbox() => {
+            let reason = "it asks to run outside of the sandbox";
+            if let Some(refusal) = ask_authorization(context, call, &line, reason).await {
+                return Ok(refusal);
+            }
+            Job::Plan(plan)
+        }
+        Decision::Run(plan) => {
+            is_listed = plan.has_oracle();
+            Job::Plan(plan)
+        }
         Decision::Refuse(reason) => bail!("Command not run: {reason}"),
         Decision::Ask(reason) => {
             if !is_outside {
@@ -504,7 +521,21 @@ async fn eval_shell_command(
         Ok(repo) if is_tester && call.name != "run_read" => Some(TestsGuard::new(repo)?),
         _ => None,
     };
-    let mut result = run_command(&context.settings, job, timeout_secs, abort_signal).await;
+    let settings = &context.settings;
+    let mut result = match job {
+        Job::Plan(plan) if is_listed => {
+            run_listed(settings, &cwd, plan, timeout_secs, abort_signal).await
+        }
+        job => run_command(settings, job, timeout_secs, abort_signal).await,
+    };
+    if let Ok(output) = &mut result
+        && (output["sandbox"].is_string() || sandbox.is_some() && output["exit_code"] != 0)
+    {
+        output["sandbox"] = format!(
+            "{SANDBOX_LIMITS} Only if that is why it failed, call it again with `outside_sandbox`."
+        )
+        .into();
+    }
     if let (Ok(output), Some(sandbox)) = (&result, sandbox) {
         result = accept_changes(context, call, sandbox, output.clone()).await;
     }
@@ -543,12 +574,6 @@ async fn accept_changes(
     sandbox: Sandbox,
     mut output: Value,
 ) -> Result<Value> {
-    if output["exit_code"] != 0 {
-        output["sandbox"] = "It ran without the network, with Git read-only and nothing outside \
-                             of the project. Only if that is why it failed, call it again with \
-                             `outside_sandbox`."
-            .into();
-    }
     if call.name == "run_oracle" {
         return Ok(output);
     }
@@ -969,6 +994,55 @@ mod tests {
         assert!(!has_kept);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn listed_commands_run_in_the_sandbox_too() {
+        if !is_available() {
+            return;
+        }
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let dir = std::env::temp_dir().join(format!("penpen-listed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        assert!(git(&["init", "-q"]).unwrap().0);
+        let outside = dir.with_extension("outside");
+        let script = format!("echo x > {}; echo s > snap.txt; exit 3", outside.display());
+        std::fs::write(dir.join("check.sh"), script).unwrap();
+        let config = test_config();
+        config.settings.harness.write().test_commands = vec!["sh check.sh".into()];
+        {
+            let mut conversation = config.conversation.write();
+            let state = dev_state_mut(&mut conversation);
+            state.pilot = Some("%dev%".to_string());
+            state.is_yes_man = true;
+        }
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let run = |tool: &str, is_outside: bool| {
+            let arguments = json!({"command": "sh check.sh", "outside_sandbox": is_outside});
+            let calls = vec![call(tool, arguments)];
+            let results = runtime.block_on(eval_tool_calls(&config, calls, None));
+            results.unwrap().remove(0).output
+        };
+        let check = run("run_oracle", false);
+        let has_written = [dir.join("snap.txt").exists(), outside.exists()];
+        // No one is there to allow it, and `yes_man` does not.
+        let refused = run("run_oracle", true);
+        let kept = run("run_write", false);
+        let has_kept = [dir.join("snap.txt").exists(), outside.exists()];
+        std::env::set_current_dir(previous).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(check["exit_code"], 3, "{check}");
+        assert_eq!(check["thrown_away"]["files"], json!(["snap.txt"]));
+        let hint = check["sandbox"].as_str().unwrap();
+        assert!(hint.contains("`outside_sandbox`"), "{hint}");
+        assert_eq!(has_written, [false, false]);
+        assert_eq!(refused["error"], super::REFUSED);
+        assert_eq!(kept["changes"], json!(["snap.txt"]));
+        assert_eq!(has_kept, [true, false]);
+    }
+
     #[test]
     fn what_git_ignores_is_accepted_apart() {
         use super::{Choice, choices};
@@ -1040,6 +1114,7 @@ mod tests {
         assert!(git(&["init", "-q"]).unwrap().0);
         let config = test_config();
         config.settings.harness.write().test_commands = vec!["sh -c".into()];
+        config.settings.harness.write().outside_sandbox = vec!["sh -c".into()];
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let mut seen = vec![];
         for pilot in ["%tester%", "%dev%"] {
