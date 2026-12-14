@@ -163,6 +163,15 @@ pub fn search_providers_with_key() -> Vec<SearchProvider> {
     providers.filter(|v| api(*v).key().is_some()).collect()
 }
 
+/// The tool, with who is asked: `Linkup web_search`.
+pub fn web_search_title(settings: &SearchSettings) -> String {
+    let Some(provider) = search_provider(settings) else {
+        return WEB_SEARCH.to_string();
+    };
+    let (initial, rest) = api(provider).name.split_at(1);
+    format!("{}{rest} {WEB_SEARCH}", initial.to_uppercase())
+}
+
 /// For the models to know the tool. It has no file in the tools of the user.
 pub fn web_search_declaration() -> FunctionDeclaration {
     parse_declaration(DECLARATION)
@@ -317,7 +326,7 @@ fn read_results(
 mod tests {
     use super::{
         Api, SearchResult, TEST_KEY, api, describe_web_search, error_message, eval_web_search,
-        read_request, search_provider, shorten, web_search_declaration,
+        read_request, search_provider, shorten, web_search_declaration, web_search_title,
     };
     use crate::config::settings::{SearchClient, SearchProvider, SearchSettings, Shared};
 
@@ -521,6 +530,15 @@ mod tests {
             assert_eq!(search_provider(&chosen(None)), None)
         })
         .await;
+    }
+
+    #[test]
+    fn the_user_sees_who_is_asked() {
+        let settings = SearchSettings {
+            provider: Some(SearchProvider::Linkup),
+            ..Default::default()
+        };
+        assert_eq!(web_search_title(&settings), "Linkup web_search");
     }
 
     #[test]
