@@ -638,6 +638,7 @@
         "name": "large-2611",
         "type": "chat",
         "max_input_tokens": 262144,
+        "shares_context": true,
         "supports_vision": true,
         "supports_function_calling": true
       },
@@ -645,6 +646,7 @@
         "name": "large-latest",
         "type": "chat",
         "max_input_tokens": 262144,
+        "shares_context": true,
         "supports_vision": true,
         "supports_function_calling": true
       }

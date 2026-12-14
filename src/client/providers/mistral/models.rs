@@ -48,7 +48,9 @@ fn read_models(reply: &Value) -> Vec<ModelData> {
                 true => ModelData::new(name),
                 false => embedding_model(name, item.max_context_length),
             };
+            // Its only limit: there is none for the output.
             model.max_input_tokens = item.max_context_length;
+            model.shares_context = completion_chat && item.max_context_length.is_some();
             model.supports_function_calling = function_calling;
             model.supports_vision = vision;
             models.push(model);

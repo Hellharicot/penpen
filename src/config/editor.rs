@@ -1,22 +1,30 @@
 use crate::config::paths;
 use crate::config::settings::ReplSettings;
-use crate::utils::edit_files;
+use crate::utils::edit_file;
 
 use anyhow::{Result, anyhow};
 
 use std::env;
+use std::path::Path;
 use std::sync::OnceLock;
 
 static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 
 impl ReplSettings {
     pub fn edit_config(&self) -> Result<()> {
-        let files = [paths::config_file(), paths::clients_file()];
-        edit_files(&self.editor()?, &files)?;
+        self.edit(&paths::config_file())
+    }
+
+    pub fn edit_clients(&self) -> Result<()> {
+        self.edit(&paths::clients_file())
+    }
+
+    /// One that is reloaded when it changes.
+    fn edit(&self, path: &Path) -> Result<()> {
+        edit_file(&self.editor()?, path)?;
         println!(
-            "NOTE: Changes to '{}' and '{}' are reloaded automatically.",
-            files[0].display(),
-            files[1].display(),
+            "NOTE: Changes to '{}' are reloaded automatically.",
+            path.display(),
         );
         Ok(())
     }

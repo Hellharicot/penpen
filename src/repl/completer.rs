@@ -1,3 +1,4 @@
+use super::completion_menu::with_header;
 use super::{REPL_COMMANDS, ReplCommand};
 use crate::chat::{Conversation, ModelChoice, ModelStatus, StateFlags};
 use crate::config::settings::Shared;
@@ -109,6 +110,7 @@ impl Completer for ReplCompleter {
 
 /// In color: the current one, then the active ones, then the others.
 fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Suggestion> {
+    let header = ModelChoice::header();
     let mut choices = fuzzy_filter(choices, |v| v.id.as_str(), typed);
     // Keeps the best matches first within each kind.
     choices.sort_by_key(|v| match v.status {
@@ -122,10 +124,11 @@ fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Su
             ModelStatus::Active => Color::Default.bold(),
             ModelStatus::Available => Color::Default.dimmed(),
         };
-        Suggestion {
+        let suggestion = Suggestion {
             style: Some(style),
             ..create_suggestion(&choice.id, &choice.description, span)
-        }
+        };
+        with_header(suggestion, "model", &header)
     });
     suggestions.collect()
 }

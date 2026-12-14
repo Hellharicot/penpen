@@ -82,6 +82,10 @@ pub struct ModelData {
     pub real_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_input_tokens: Option<usize>,
+    /// Whether `max_input_tokens` is for the input and the output together, as some
+    /// providers only have one limit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shares_context: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,8 +151,15 @@ impl ModelData {
         if self.model_type.is_empty() {
             self.model_type = other.model_type.clone();
         }
-        self.max_input_tokens = self.max_input_tokens.or(other.max_input_tokens);
-        self.max_output_tokens = self.max_output_tokens.or(other.max_output_tokens);
+        // Both limits from the same place: an output limit found elsewhere would be wrong
+        // for a context that is shared.
+        if self.max_input_tokens.is_none() {
+            self.max_input_tokens = other.max_input_tokens;
+            self.shares_context = other.shares_context;
+            self.max_output_tokens = self.max_output_tokens.or(other.max_output_tokens);
+        } else if !self.shares_context {
+            self.max_output_tokens = self.max_output_tokens.or(other.max_output_tokens);
+        }
         self.require_max_tokens |= other.require_max_tokens;
         self.input_price = self.input_price.or(other.input_price);
         self.output_price = self.output_price.or(other.output_price);

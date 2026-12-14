@@ -41,7 +41,7 @@ In bash, the first part is needed to complete names with a `:`, such as models.
 
 ### Configuration
 
-PenPen has two files in `~/.config/penpen/`. `:config` opens both.
+PenPen has two files in `~/.config/penpen/`. `:config` and `:clients` open them.
 
 - **`clients.yaml`**: the services you use, and your active models. See [clients.example.yaml](clients.example.yaml).
 - **`config.yaml`**: how PenPen behaves. Optional: it only needs what you change. See [config.example.yaml](config.example.yaml).
@@ -69,6 +69,7 @@ llm:
 In the REPL, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
 
 - What you leave out about a model comes from its API, then from the list bundled with PenPen. Few APIs give their prices: set `price` for exact costs.
+- `shared`, in the output column, means that a model has one limit for what it reads and writes together, as Mistral's do.
 - All the models available are kept in `~/.cache/penpen/models.yaml`, which you can delete.
 - Azure OpenAI does not list your deployments: add them to `clients.yaml`.
 
@@ -108,7 +109,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review` |
 
 - **Messages:** `:file`, `:retry`, `:copy`
-- **PenPen:** `:help`, `:info`, `:config`, `:set`, `:model`, `:stats`, `:exit`
+- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:stats`, `:exit`
 - **CODE mode:** `:code`, `:chat`, `:next`, `:reload`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 

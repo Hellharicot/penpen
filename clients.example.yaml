@@ -50,7 +50,8 @@ llm:
     api_base: http://localhost:11434/v1
     models:
       llama3.2-vision:
-        max_input_tokens: 131072  # For what the server does not tell
+        max_context_tokens: 131072 # For what the server does not tell. Or max_input_tokens, when
+                                  # the output has its own limit: max_output_tokens
         supports_vision: true
         supports_function_calling: true
       nomic-embed-text:

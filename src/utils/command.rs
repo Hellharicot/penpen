@@ -202,11 +202,7 @@ pub fn run_loader_command(path: &str, extension: &str, loader_command: &str) -> 
 }
 
 pub fn edit_file(editor: &str, path: &Path) -> Result<()> {
-    edit_files(editor, &[path])
-}
-
-pub fn edit_files<T: AsRef<OsStr>>(editor: &str, paths: &[T]) -> Result<()> {
-    let mut child = Command::new(editor).args(paths).spawn()?;
+    let mut child = Command::new(editor).arg(path).spawn()?;
     child.wait()?;
     Ok(())
 }

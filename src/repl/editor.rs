@@ -1,5 +1,6 @@
 //! The line editor: completion, highlighting, keybindings and multi-line input.
 use super::completer::ReplCompleter;
+use super::completion_menu::CompletionMenu;
 use super::highlighter::ReplHighlighter;
 use crate::chat::AppContext;
 use crate::utils::temp_file;
@@ -7,10 +8,9 @@ use crate::utils::temp_file;
 use anyhow::Result;
 use crossterm::cursor::SetCursorStyle;
 use reedline::{
-    ColumnarMenu, CursorConfig, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings,
-    MenuBuilder, Reedline, ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi,
-    default_emacs_keybindings, default_vi_insert_keybindings, default_vi_normal_keybindings,
-    default_vi_visual_keybindings,
+    CursorConfig, EditCommand, EditMode, Emacs, KeyCode, KeyModifiers, Keybindings, Reedline,
+    ReedlineEvent, ReedlineMenu, ValidationResult, Validator, Vi, default_emacs_keybindings,
+    default_vi_insert_keybindings, default_vi_normal_keybindings, default_vi_visual_keybindings,
 };
 
 use std::process;
@@ -96,8 +96,7 @@ fn create_edit_mode(config: &AppContext) -> Box<dyn EditMode> {
 }
 
 fn create_menu() -> ReedlineMenu {
-    let completion_menu = ColumnarMenu::default().with_name(MENU_NAME);
-    ReedlineMenu::EngineCompleter(Box::new(completion_menu))
+    ReedlineMenu::EngineCompleter(Box::new(CompletionMenu::new(MENU_NAME)))
 }
 
 /// A default validator which checks for mismatched quotes and brackets

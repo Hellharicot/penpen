@@ -740,7 +740,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
     let input2 = Input::from_str(&global2, "question", None);
     let err = input2.prepare_completion_data(&model, false).unwrap_err();
     assert!(
-        format!("{err}").contains("Exceed max_input_tokens limit"),
+        format!("{err}").contains("Too long for the model"),
         "unexpected error: {err}"
     );
 }

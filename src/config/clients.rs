@@ -48,6 +48,8 @@ struct ModelOptions {
     price: Price,
     extensions: Map<String, Value>,
     params: Map<String, Value>,
+    /// Of the input and the output together. Instead of `max_input_tokens`.
+    max_context_tokens: Option<usize>,
     max_input_tokens: Option<usize>,
     max_output_tokens: Option<isize>,
     require_max_tokens: bool,
@@ -163,7 +165,8 @@ impl ModelOptions {
             // Completed from what is known of the model, when unset.
             model_type: self.model_type.unwrap_or_default(),
             real_name: self.real_name,
-            max_input_tokens: self.max_input_tokens,
+            max_input_tokens: self.max_input_tokens.or(self.max_context_tokens),
+            shares_context: self.max_input_tokens.is_none() && self.max_context_tokens.is_some(),
             input_price: self.price.input,
             output_price: self.price.output,
             cache_read_price: self.price.cached,
