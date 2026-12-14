@@ -810,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn all_45_harness_tools_are_dispatched_internally() {
+    fn all_46_harness_tools_are_dispatched_internally() {
         // Otherwise it would fall through to the external executor.
         for name in crate::harness::assets::HARNESS_TOOLS {
             let internal = crate::harness::control::is_control_tool(name)
@@ -818,7 +818,7 @@ mod tests {
                 || crate::harness::oracle::is_oracle_tool(name)
                 || crate::harness::delegate::is_delegate_tool(name)
                 || crate::harness::lsp::is_code_tool(name)
-                || name == "web_search";
+                || ["web_search", "web_fetch"].contains(&name);
             assert!(internal, "harness tool `{name}` not dispatched internally");
         }
     }
