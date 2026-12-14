@@ -625,8 +625,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         let parent = feature.parent.as_str();
         println!("\n───── Review finished: {} ─────", verdict.as_str());
         println!(
-            "{PENPEN_BRANCH} {NEXT} {parent}: {} commits",
-            feature.commits.len()
+            "{PENPEN_BRANCH} {NEXT} {parent}: {}",
+            count_commits(feature.commits.len())
         );
         for commit in &feature.commits {
             println!("  {}", printable(commit));
@@ -670,9 +670,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 CloseAction::Merge
             }
             Closing::Abandon => {
-                let count = feature.commits.len();
-                let question =
-                    format!("Delete `{PENPEN_BRANCH}`? Its {count} commits will be lost.");
+                let count = count_commits(feature.commits.len());
+                let question = format!("Delete `{PENPEN_BRANCH}`? You lose {count}.");
                 if !is_sure(question).await {
                     continue;
                 }
@@ -691,6 +690,13 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             Ok(CloseOutcome::BackToPhase1) => return Ok(()),
             Err(err) => println!("{WARNING} {err:#}"),
         }
+    }
+}
+
+fn count_commits(count: usize) -> String {
+    match count {
+        1 => "1 commit".to_string(),
+        _ => format!("{count} commits"),
     }
 }
 
