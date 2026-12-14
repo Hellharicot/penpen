@@ -50,10 +50,6 @@ pub trait WireFormat: Clone + Send + Sync + 'static {
     fn on_end(&self, _state: &mut Self::StreamState, _out: &mut StreamWriter) -> Result<()> {
         Ok(())
     }
-
-    fn framing(&self) -> Framing {
-        Framing::Sse
-    }
 }
 
 impl<F: WireFormat> ChatFormat for F {
@@ -79,10 +75,6 @@ impl<F: WireFormat> ChatFormat for F {
             bail!(invalid());
         }
         Ok(output)
-    }
-
-    fn framing(&self) -> Framing {
-        WireFormat::framing(self)
     }
 
     fn stream_parser(&self) -> Box<dyn StreamParser> {
@@ -135,20 +127,7 @@ pub trait ChatFormat: Send + Sync {
 
     fn parse_reply(&self, reply: &Value) -> Result<ChatCompletionsOutput>;
 
-    fn framing(&self) -> Framing {
-        Framing::Sse
-    }
-
     fn stream_parser(&self) -> Box<dyn StreamParser>;
-}
-
-/// How a streamed reply is cut into JSON events.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Framing {
-    /// Server-sent events.
-    Sse,
-    /// One JSON array, sent piece by piece.
-    JsonArray,
 }
 
 pub trait StreamParser: Send {

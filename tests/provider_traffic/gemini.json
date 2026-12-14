@@ -20,7 +20,7 @@
             "role": "model",
             "parts": [
               {
-                "text": "<think>\nhm\n</think>\n\nHi!"
+                "text": "Hi!"
               }
             ]
           },
@@ -31,8 +31,8 @@
                 "text": "Weather here?"
               },
               {
-                "inline_data": {
-                  "mime_type": "image/png",
+                "inlineData": {
+                  "mimeType": "image/png",
                   "data": "QUJD"
                 }
               }
@@ -42,7 +42,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-1",
                   "name": "weather",
                   "args": {
                     "city": "Paris"
@@ -52,6 +56,7 @@
               },
               {
                 "functionCall": {
+                  "id": "call-2",
                   "name": "weather",
                   "args": {
                     "city": "Oslo"
@@ -66,23 +71,19 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-1",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               },
               {
                 "functionResponse": {
+                  "id": "call-2",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -100,7 +101,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-3",
                   "name": "weather",
                   "args": {
                     "city": "Rome"
@@ -115,12 +120,10 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-3",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -130,7 +133,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-4",
                   "name": "weather",
                   "args": {
                     "city": "Bern"
@@ -145,12 +152,10 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-4",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -197,14 +202,14 @@
       }
     },
     "result": {
-      "text": "<think>Sunny.</think>\n\nWarm.",
+      "text": "<think>\nSunny.\n</think>\n\nWarm.",
       "tool_calls": [
         {
           "name": "weather",
           "arguments": {
             "city": "Nice"
           },
-          "id": null,
+          "id": "c1",
           "thoughtSignature": "sig-nice=="
         }
       ],
@@ -217,7 +222,7 @@
   },
   "chat_stream": {
     "request": {
-      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:streamGenerateContent",
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/test-model:streamGenerateContent?alt=sse",
       "headers": {
         "content-type": "application/json",
         "x-goog-api-key": "key"
@@ -236,7 +241,7 @@
             "role": "model",
             "parts": [
               {
-                "text": "<think>\nhm\n</think>\n\nHi!"
+                "text": "Hi!"
               }
             ]
           },
@@ -247,8 +252,8 @@
                 "text": "Weather here?"
               },
               {
-                "inline_data": {
-                  "mime_type": "image/png",
+                "inlineData": {
+                  "mimeType": "image/png",
                   "data": "QUJD"
                 }
               }
@@ -258,7 +263,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-1",
                   "name": "weather",
                   "args": {
                     "city": "Paris"
@@ -268,6 +277,7 @@
               },
               {
                 "functionCall": {
+                  "id": "call-2",
                   "name": "weather",
                   "args": {
                     "city": "Oslo"
@@ -282,23 +292,19 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-1",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               },
               {
                 "functionResponse": {
+                  "id": "call-2",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -316,7 +322,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-3",
                   "name": "weather",
                   "args": {
                     "city": "Rome"
@@ -331,12 +341,10 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-3",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -346,7 +354,11 @@
             "role": "model",
             "parts": [
               {
+                "text": "Let me check."
+              },
+              {
                 "functionCall": {
+                  "id": "call-4",
                   "name": "weather",
                   "args": {
                     "city": "Bern"
@@ -361,12 +373,10 @@
             "parts": [
               {
                 "functionResponse": {
+                  "id": "call-4",
                   "name": "weather",
                   "response": {
-                    "name": "weather",
-                    "content": {
-                      "sky": "clear"
-                    }
+                    "sky": "clear"
                   }
                 }
               }
@@ -420,14 +430,14 @@
           "arguments": {
             "city": "Nice"
           },
-          "id": null,
+          "id": "c1",
           "thoughtSignature": "sig-nice=="
         }
       ],
       "usage": [
         100,
         0,
-        20
+        50
       ]
     }
   },
@@ -486,7 +496,7 @@
       }
     },
     "result": {
-      "error": "Blocked due to safety"
+      "error": "Gemini refused the message (SAFETY)"
     }
   },
   "chat_params": {

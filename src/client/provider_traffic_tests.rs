@@ -391,26 +391,29 @@ fn gemini_reply() -> Reply {
         "candidates": [{"content": {"parts": [
             {"text": "Sunny.", "thought": true},
             {"text": "Warm."},
-            {"functionCall": {"name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
+            {"functionCall": {"id": "c1", "name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
         ]}}],
         "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20},
     }))
 }
 
 fn gemini_events() -> Reply {
-    Reply::json(json!([
-        {
-            "candidates": [{"content": {"parts": [{"text": "Sun", "thought": true}]}}],
-            "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 1},
-        },
-        {
-            "candidates": [{"content": {"parts": [
-                {"text": "ny."},
-                {"functionCall": {"name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
-            ]}}],
-            "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20},
-        },
-    ]))
+    Reply::sse(
+        &[
+            json!({
+                "candidates": [{"content": {"parts": [{"text": "Sun", "thought": true}]}}],
+                "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 1},
+            }),
+            json!({
+                "candidates": [{"content": {"parts": [
+                    {"text": "ny."},
+                    {"functionCall": {"id": "c1", "name": "weather", "args": {"city": "Nice"}}, "thoughtSignature": "sig-nice=="},
+                ]}}],
+                "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 20, "thoughtsTokenCount": 30},
+            }),
+        ],
+        false,
+    )
 }
 
 fn mistral_usage() -> Value {
@@ -640,7 +643,7 @@ fn params_are_checked_when_the_client_is_created() {
         (
             gemini,
             json!({"name": "m", "params": {"top_k": 5}}),
-            "Invalid `params` for 'g:m': unknown field `top_k`, expected one of `topK`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`",
+            "Invalid `params` for 'g:m': unknown field `top_k`, expected one of `topK`, `stopSequences`, `seed`, `presencePenalty`, `frequencyPenalty`, `mediaResolution`, `responseFormat`, `toolConfig`, `safetySettings`, `serviceTier`, `store`",
         ),
         (openai, json!({"name": "m"}), "accepted"),
     ] {

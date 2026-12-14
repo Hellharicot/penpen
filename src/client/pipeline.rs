@@ -3,9 +3,9 @@
 use super::providers::find_provider;
 use super::providers::provider::{Api, Provider};
 use super::providers::stream_writer::StreamWriter;
-use super::providers::wire_format::{Framing, StreamParser};
+use super::providers::wire_format::StreamParser;
 use super::transport::extensions::{apply_extensions, merge};
-use super::transport::framing::{json_stream, sse_stream};
+use super::transport::framing::sse_stream;
 use super::transport::request::into_builder;
 use super::transport::response::catch_error;
 use super::{ChatCompletionsData, ChatCompletionsOutput, Model, SseHandler};
@@ -176,7 +176,7 @@ impl Client for ApiClient {
         let request = self.request(Api::Chat { stream: true }, body)?;
         let mut parser = format.stream_parser();
         let mut writer = StreamWriter::new(handler);
-        read_stream(request, format.framing(), parser.as_mut(), &mut writer).await?;
+        read_stream(request, parser.as_mut(), &mut writer).await?;
         parser.on_end(&mut writer)?;
         writer.finish()
     }
@@ -184,27 +184,17 @@ impl Client for ApiClient {
 
 async fn read_stream(
     request: RequestBuilder,
-    framing: Framing,
     parser: &mut dyn StreamParser,
     writer: &mut StreamWriter<'_>,
 ) -> Result<()> {
-    let mut on_event = |data: &str| -> Result<()> {
+    sse_stream(request, |data| {
+        if data == "[DONE]" {
+            return Ok(true);
+        }
         let data: Value = serde_json::from_str(data)?;
         debug!("stream-data: {data}");
-        parser.on_event(&data, writer)
-    };
-    if framing == Framing::Sse {
-        let handle = |data: &str| match data {
-            "[DONE]" => Ok(true),
-            data => on_event(data).map(|_| false),
-        };
-        return sse_stream(request, handle).await;
-    }
-    let response = request.send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        let reply: Value = response.json().await?;
-        return catch_error(&reply, status.as_u16());
-    }
-    json_stream(response.bytes_stream(), on_event).await
+        parser.on_event(&data, writer)?;
+        Ok(false)
+    })
+    .await
 }
