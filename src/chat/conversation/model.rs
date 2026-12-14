@@ -164,11 +164,20 @@ impl Conversation {
         };
     }
 
-    /// For Mistral models only. `value` is `null`, JSON, or an effort such as `high`.
+    /// `value` is `null`, JSON, or an effort such as `high`, which not all providers take.
     pub fn set_reasoning(&mut self, value: &str) -> Result<()> {
-        let client = self.current_model().client_name().to_string();
-        if client != "mistral" {
-            bail!("reasoning can only be set on Mistral models (current: '{client}')");
+        let model = self.current_model().clone();
+        let takes_effort = {
+            let providers = self.settings.providers.read();
+            let mut clients = providers.clients.iter();
+            let client = clients.find(|v| v.name() == model.client_name());
+            client.is_some_and(|v| ["mistral", "gemini"].contains(&v.kind.as_str()))
+        };
+        if !takes_effort {
+            bail!(
+                "reasoning can only be set on Mistral and Gemini models (current: '{}')",
+                model.id()
+            );
         }
         let parsed = if value == "null" {
             None

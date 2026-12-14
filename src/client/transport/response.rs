@@ -9,6 +9,8 @@ pub fn catch_error(data: &Value, status: u16) -> Result<()> {
     }
     debug!("Invalid response, status: {status}, data: {data}");
     match describe_error(data) {
+        // Those are worth another try, which the status tells.
+        Some(description) if status >= 500 => bail!("{description} (status: {status})"),
         Some(description) => bail!("{description}"),
         None => bail!("Invalid response data: {data} (status: {status})"),
     }
@@ -22,8 +24,13 @@ fn describe_error(data: &Value) -> Option<String> {
         if let Some(error_type) = error["type"].as_str() {
             return Some(format!("{message} (type: {error_type})"));
         }
-        let code = error["code"].as_str()?;
-        return Some(format!("{message} (code: {code})"));
+        if let Some(code) = error["code"].as_str() {
+            return Some(format!("{message} (code: {code})"));
+        }
+        return Some(match error["status"].as_str() {
+            Some(status) => format!("{message} ({status})"),
+            None => message.to_string(),
+        });
     }
 
     let error = &data["errors"][0];
@@ -31,13 +38,6 @@ fn describe_error(data: &Value) -> Option<String> {
         let message = error["message"].as_str()?;
         let code = error["code"].as_u64()?;
         return Some(format!("{message} (status: {code})"));
-    }
-
-    let error = &data[0]["error"];
-    if error.is_object() {
-        let message = error["message"].as_str()?;
-        let status = error["status"].as_str()?;
-        return Some(format!("{message} (status: {status})"));
     }
 
     if let (Some(detail), Some(status)) = (data["detail"].as_str(), data["status"].as_i64()) {
@@ -82,8 +82,8 @@ mod tests {
                 "m (status: 7)",
             ),
             (
-                json!([{"error": {"status": "S", "message": "m"}}]),
-                "m (status: S)",
+                json!({"error": {"code": 400, "status": "S", "message": "m"}}),
+                "m (S)",
             ),
             (json!({"detail": "d", "status": 9}), "d (status: 9)"),
             (
@@ -95,15 +95,14 @@ mod tests {
             ),
             (json!({"error": "e"}), "e"),
             (json!({"message": "m"}), "m"),
-            (
-                json!({"error": {"message": "m"}, "message": "other"}),
-                "Invalid response data: {\"error\":{\"message\":\"m\"},\"message\":\"other\"} (status: 400)",
-            ),
+            (json!({"error": {"message": "m"}}), "m"),
             (json!({}), "Invalid response data: {} (status: 400)"),
         ] {
             let err = catch_error(&reply, 400).unwrap_err();
             assert_eq!(err.to_string(), expected);
         }
         assert!(catch_error(&json!({"error": "e"}), 200).is_ok());
+        let err = catch_error(&json!({"error": "e"}), 503).unwrap_err();
+        assert_eq!(err.to_string(), "e (status: 503)");
     }
 }

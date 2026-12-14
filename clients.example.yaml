@@ -12,7 +12,7 @@ llm:
     models:                       # A model listed here is active
       codestral-latest:           # Its limits and abilities are known from the provider
       mistral-large-latest:       # All that follows is optional
-        reasoning: low            # Claude takes { budget_tokens: 16000 }
+        reasoning: low            # Gemini 2.5 takes 16000, Claude { budget_tokens: 16000 }
         temperature: 1.0          # Unless a role, a session or an agent sets its own
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
@@ -20,10 +20,10 @@ llm:
 
   gemini:
     models:
-      gemini-2.5-pro:
+      gemini-3.6-flash:
+        reasoning: medium
     extensions:                   # Fields added to the requests. They cannot replace what PenPen sends
-      generationConfig:
-        thinkingConfig: { includeThoughts: true }
+      labels: { app: penpen }
 
   claude:                         # Also uses ANTHROPIC_API_KEY
     models:

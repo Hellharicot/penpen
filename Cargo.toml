@@ -13,7 +13,6 @@ keywords = ["llm", "cli", "ai", "repl", "chatgpt", "claude", "mistral", "gemini"
 
 [dependencies]
 anyhow = "1.0.69"
-bytes = "1.4.0"
 clap = { version = "4.4.8", features = ["derive"] }
 clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 dirs = "6.0.0"
@@ -73,7 +72,6 @@ arboard = { version = "3.3.0", default-features = false }
 
 [dev-dependencies]
 pretty_assertions = "1.4.0"
-rand = "0.9.0"
 
 [profile.release]
 lto = true
