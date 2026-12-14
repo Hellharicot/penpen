@@ -41,20 +41,14 @@ impl Conversation {
             }
             "compress_keep_last" => {
                 let value = token.parse().with_context(|| "Invalid value")?;
-                config
-                    .settings
-                    .sessions
-                    .write()
-                    .compress_keep_last = value;
+                config.settings.sessions.write().compress_keep_last = value;
             }
             "compress_model" => {
                 let value = parse_value(token)?;
                 config.settings.sessions.write().compress_model = value;
             }
             "compress_merge" => {
-                let value = token
-                    .parse::<bool>()
-                    .with_context(|| "Invalid value")?;
+                let value = token.parse::<bool>().with_context(|| "Invalid value")?;
                 config.settings.sessions.write().compress_merge = value;
             }
             "merge_prompt" => {

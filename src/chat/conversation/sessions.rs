@@ -87,12 +87,9 @@ async fn call_compress_model(
 ) -> Result<String> {
     match compress_model.as_deref() {
         Some(model_id) => {
-            let model = Model::retrieve_model(
-                &config.settings.providers.read(),
-                model_id,
-                ModelType::Chat,
-            )
-            .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
+            let model =
+                Model::retrieve_model(&config.settings.providers.read(), model_id, ModelType::Chat)
+                    .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
             let client = init_client(&config.settings.providers, model)?;
             let text = chat_completions(&*client, input).await?.text;
             Ok(strip_think_tag(&text).to_string())
@@ -405,35 +402,32 @@ impl Conversation {
             .unwrap_or_else(|| SUMMARIZE_PROMPT.into());
         let transcript = {
             let conversation = config.conversation.read();
-            let session = conversation.session.as_ref().expect("session checked above");
+            let session = conversation
+                .session
+                .as_ref()
+                .expect("session checked above");
             format_compress_transcript(session.messages())
         };
         let input = Input::from_str(config, &format!("{prompt}\n{transcript}"), None);
-        let compress_model = config
-            .settings
-            .sessions
-            .read()
-            .compress_model
-            .clone();
+        let compress_model = config.settings.sessions.read().compress_model.clone();
         let summary = call_compress_model(config, &compress_model, &input).await?;
         // Merge the new state block B with the previous block A already in
         // the compressed history, when enabled.
         let compress_merge = config.settings.sessions.read().compress_merge;
         let previous_block = if compress_merge {
             let conversation = config.conversation.read();
-            let session = conversation.session.as_ref().expect("session checked above");
-            session
-                .compressed_messages()
-                .iter()
-                .rev()
-                .find_map(|m| {
-                    if m.role == crate::client::MessageRole::System {
-                        let text = m.content.to_text();
-                        extract_session_state_block(&text).map(|block| block.to_string())
-                    } else {
-                        None
-                    }
-                })
+            let session = conversation
+                .session
+                .as_ref()
+                .expect("session checked above");
+            session.compressed_messages().iter().rev().find_map(|m| {
+                if m.role == crate::client::MessageRole::System {
+                    let text = m.content.to_text();
+                    extract_session_state_block(&text).map(|block| block.to_string())
+                } else {
+                    None
+                }
+            })
         } else {
             None
         };
@@ -482,8 +476,8 @@ mod tests {
         SUMMARIZE_PROMPT, extract_session_state_block, format_compress_transcript,
         list_sessions_in, wrap_session_state,
     };
-    use crate::chat::role::RoleLike;
     use crate::chat::TokenUsage;
+    use crate::chat::role::RoleLike;
     use crate::chat::session::Session;
     use crate::client::{Message, MessageContent, MessageRole, Model};
     use crate::config::WorkingMode;
@@ -533,7 +527,10 @@ mod tests {
         assert!(stats.contains("cached_tokens     80408 (+8000)"), "{stats}");
         assert!(stats.contains("output_tokens     92106 (+400)"), "{stats}");
         assert!(stats.contains("cache_hit_rate    1%"), "{stats}");
-        assert!(stats.contains("session_rounds    1 (1 uncompressed)"), "{stats}");
+        assert!(
+            stats.contains("session_rounds    1 (1 uncompressed)"),
+            "{stats}"
+        );
         // The cost line ends with the delta; its exact total depends on the model price.
         let cost_line = stats.lines().find(|l| l.starts_with("cost_usd")).unwrap();
         assert!(cost_line.ends_with("(+0.048)"), "{cost_line}");
@@ -571,7 +568,10 @@ mod tests {
         assert!(stats.contains("input_tokens      1000 (+200)"), "{stats}");
         assert!(stats.contains("cached_tokens     500 (+100)"), "{stats}");
         assert!(stats.contains("output_tokens     100 (+20)"), "{stats}");
-        assert!(stats.contains("cost_usd          $0.5000 (+0.05)"), "{stats}");
+        assert!(
+            stats.contains("cost_usd          $0.5000 (+0.05)"),
+            "{stats}"
+        );
         assert!(stats.contains("cache_hit_rate    50%"), "{stats}");
         assert!(stats.contains("rounds            0"), "{stats}");
     }
@@ -598,10 +598,22 @@ mod tests {
     fn compress_transcript_prefixes_each_turn_with_turn_n_user_assistant() {
         let messages = vec![
             Message::new(MessageRole::System, MessageContent::Text("sys".into())),
-            Message::new(MessageRole::User, MessageContent::Text("first question".into())),
-            Message::new(MessageRole::Assistant, MessageContent::Text("first answer".into())),
-            Message::new(MessageRole::User, MessageContent::Text("second question".into())),
-            Message::new(MessageRole::Assistant, MessageContent::Text("second answer".into())),
+            Message::new(
+                MessageRole::User,
+                MessageContent::Text("first question".into()),
+            ),
+            Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("first answer".into()),
+            ),
+            Message::new(
+                MessageRole::User,
+                MessageContent::Text("second question".into()),
+            ),
+            Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("second answer".into()),
+            ),
         ];
         let transcript = format_compress_transcript(&messages);
         assert_eq!(
@@ -617,7 +629,10 @@ mod tests {
     fn compress_transcript_keeps_assistant_before_first_user_on_turn_zero() {
         let messages = vec![
             Message::new(MessageRole::System, MessageContent::Text("sys".into())),
-            Message::new(MessageRole::Assistant, MessageContent::Text("orphan".into())),
+            Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("orphan".into()),
+            ),
             Message::new(MessageRole::User, MessageContent::Text("hi".into())),
         ];
         let transcript = format_compress_transcript(&messages);
@@ -717,7 +732,15 @@ mod tests {
         let tags: Vec<&str> = inner
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| RE_TAG.captures(l).unwrap().unwrap().get(1).unwrap().as_str())
+            .map(|l| {
+                RE_TAG
+                    .captures(l)
+                    .unwrap()
+                    .unwrap()
+                    .get(1)
+                    .unwrap()
+                    .as_str()
+            })
             .collect();
         assert_eq!(tags, ["INTENT", "GOAL", "FACTS", "DONE", "NEXT"]);
     }
@@ -809,7 +832,10 @@ mod tests {
             .to_text();
         session
             .compressed_messages_mut_for_test()
-            .push(Message::new(MessageRole::System, MessageContent::Text(old_block)));
+            .push(Message::new(
+                MessageRole::System,
+                MessageContent::Text(old_block),
+            ));
         session.update_tokens();
         config.session = Some(session);
         AppContext::new(config)
@@ -817,7 +843,8 @@ mod tests {
 
     #[tokio::test]
     async fn compress_session_merges_with_existing_state_block_when_enabled() {
-        let old_block = wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
+        let old_block =
+            wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
         let global = config_with_compressed_state_block(&old_block);
 
         Conversation::compress_session(&global).await.unwrap();
@@ -834,13 +861,20 @@ mod tests {
         // merge prompt markers around both blocks, wrapped as a state block.
         assert!(text.contains(SESSION_STATE_OPEN_TAG), "{text}");
         assert!(text.contains(SESSION_STATE_CLOSE_TAG), "{text}");
-        assert!(text.contains("<block_a>"), "merge must have been called: {text}");
-        assert!(text.contains("<block_b>"), "merge must have been called: {text}");
+        assert!(
+            text.contains("<block_a>"),
+            "merge must have been called: {text}"
+        );
+        assert!(
+            text.contains("<block_b>"),
+            "merge must have been called: {text}"
+        );
     }
 
     #[tokio::test]
     async fn compress_session_skips_merge_when_compress_merge_is_false() {
-        let old_block = wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
+        let old_block =
+            wrap_session_state("- INTENT: debug the parser\n- NEXT: fix tokenizer.rs:42");
         let global = config_with_compressed_state_block(&old_block);
         global.settings.sessions.write().compress_merge = false;
 

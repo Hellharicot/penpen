@@ -73,7 +73,8 @@ impl DevMode for FakeDevMode {
         output_tokens: u64,
         cost_usd: f64,
     ) {
-        self.usage.add(input_tokens, cached_tokens, output_tokens, cost_usd);
+        self.usage
+            .add(input_tokens, cached_tokens, output_tokens, cost_usd);
     }
 
     fn clone_box(&self) -> Box<dyn DevMode> {

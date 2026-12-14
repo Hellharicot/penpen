@@ -133,8 +133,12 @@ mod tests {
 
     #[test]
     fn serde_round_trip_with_thought_signature() {
-        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()))
-            .with_thought_signature(Some("sig-abc123==".into()));
+        let original = ToolCall::new(
+            "load_toolkit".into(),
+            json!({"name": "web"}),
+            Some("id-1".into()),
+        )
+        .with_thought_signature(Some("sig-abc123==".into()));
         let json = serde_json::to_value(&original).unwrap();
         assert_eq!(json["thoughtSignature"], json!("sig-abc123=="));
         let back: ToolCall = serde_json::from_value(json).unwrap();
@@ -143,7 +147,11 @@ mod tests {
 
     #[test]
     fn serde_omits_thought_signature_when_none() {
-        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()));
+        let original = ToolCall::new(
+            "load_toolkit".into(),
+            json!({"name": "web"}),
+            Some("id-1".into()),
+        );
         let json = serde_json::to_value(&original).unwrap();
         assert!(json.get("thoughtSignature").is_none(), "got: {json}");
         assert!(json.get("thought_signature").is_none(), "got: {json}");
@@ -153,10 +161,17 @@ mod tests {
 
     #[test]
     fn yaml_round_trip_with_thought_signature() {
-        let original = ToolCall::new("load_toolkit".into(), json!({"name": "web"}), Some("id-1".into()))
-            .with_thought_signature(Some("sig-abc123==".into()));
+        let original = ToolCall::new(
+            "load_toolkit".into(),
+            json!({"name": "web"}),
+            Some("id-1".into()),
+        )
+        .with_thought_signature(Some("sig-abc123==".into()));
         let yaml = serde_yaml_ng::to_string(&original).unwrap();
-        assert!(yaml.contains("thoughtSignature: sig-abc123=="), "got: {yaml}");
+        assert!(
+            yaml.contains("thoughtSignature: sig-abc123=="),
+            "got: {yaml}"
+        );
         let back: ToolCall = serde_yaml_ng::from_str(&yaml).unwrap();
         assert_eq!(back.thought_signature.as_deref(), Some("sig-abc123=="));
         assert_eq!(back.name, "load_toolkit");

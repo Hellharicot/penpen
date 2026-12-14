@@ -133,13 +133,7 @@ impl Conversation {
                 "cost": cost,
                 "cache_hit_rate": cache_hit_rate(input_tokens, cached_tokens),
             });
-            let _ = std::io::Write::write_all(
-                &mut file,
-                format!(
-                    "{line}\n"
-                )
-                .as_bytes(),
-            );
+            let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
         }
     }
 }

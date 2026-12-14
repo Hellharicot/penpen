@@ -266,11 +266,10 @@ async fn embeddings_case(client: &dyn Client, reply: Reply) -> Value {
 async fn rerank_case(client: &dyn Client, reply: Reply) -> Value {
     let server = serve_once(reply);
     let data = RerankData::new("q".into(), vec!["a".into(), "b".into()], 1);
-    let result = client.rerank(&data).await.map(|v| {
-        v.iter()
-            .map(|v| json!(v.index))
-            .collect()
-    });
+    let result = client
+        .rerank(&data)
+        .await
+        .map(|v| v.iter().map(|v| json!(v.index)).collect());
     json!({"request": server.join().unwrap(), "result": outcome(result)})
 }
 

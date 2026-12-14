@@ -95,7 +95,12 @@ mod tests {
         assert_eq!(session.messages[0].content.to_text(), "msg5");
         assert_eq!(session.messages[1].content.to_text(), "msg6");
         assert_eq!(session.messages[2].role, MessageRole::System);
-        assert!(session.messages[2].content.to_text().contains("system prompt"));
+        assert!(
+            session.messages[2]
+                .content
+                .to_text()
+                .contains("system prompt")
+        );
         assert!(session.messages[2].content.to_text().contains("summary"));
         assert!(session.dirty());
     }

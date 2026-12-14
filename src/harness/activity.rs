@@ -301,10 +301,7 @@ mod tests {
         );
         // The ratio lives in the detail field: the CSV schema is unchanged, so the
         // row keeps exactly the header's field count (the detail has no comma here).
-        assert_eq!(
-            line.split(',').count(),
-            ACTIVITY_HEADER.split(',').count()
-        );
+        assert_eq!(line.split(',').count(), ACTIVITY_HEADER.split(',').count());
         let _ = fs::remove_dir_all(&dir);
     }
 }

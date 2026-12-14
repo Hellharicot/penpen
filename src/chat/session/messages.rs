@@ -224,9 +224,10 @@ mod tests {
             let call = ToolCall::new(format!("tool_{i}"), serde_json::json!({}), None);
             let tool_calls =
                 MessageContentToolCalls::new(vec![ToolResult::new(call, output)], String::new());
-            session
-                .messages
-                .push(Message::new(MessageRole::Tool, MessageContent::ToolCalls(tool_calls)));
+            session.messages.push(Message::new(
+                MessageRole::Tool,
+                MessageContent::ToolCalls(tool_calls),
+            ));
         }
         session
     }
@@ -350,7 +351,7 @@ mod tests {
             vec![
                 "msg6".to_string(),
                 "reply6".to_string(),
-                summary, // le résumé : on ne touche pas à son format
+                summary,            // le résumé : on ne touche pas à son format
                 "msg5".to_string(), // dernier User de compressed_messages
                 "reply5".to_string(),
                 "nouveau".to_string(),
