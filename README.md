@@ -280,6 +280,24 @@ Whatever the level, you are always asked before:
 
 In a chat, you accept each change.
 
+### Between the Phases
+
+When a phase is finished, PenPen asks before it goes on. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there.
+
+### The End of a Feature
+
+The `penpen` branch is made from the branch that is open when you start CODE mode, and goes back to that one. Once the review is finished, you see its commits and its files, and choose:
+
+| Choice | What happens | Then |
+| --- | --- | --- |
+| Show the diff, open `review.md` | Nothing changes | The same menu |
+| Merge into your branch | The session is archived, and `penpen` starts again from your branch | The specs of a new feature |
+| Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say | The specs of this feature |
+| Abandon | `penpen` is deleted, once you confirm, and starts again from your branch | The specs of a new feature |
+| Decide later | Nothing changes | `:next` shows the menu again |
+
+If the merge has conflicts, nothing is merged, and PenPen lists the files. `:chat` leaves CODE mode.
+
 ## The Scope of Each Task
 
 Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. The outline is kept with the task in `backlog.yaml`, and `%dev%` gets it with the task.

@@ -2,11 +2,10 @@
 //! closing menu.
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
-use crate::config::WorkingMode;
 use crate::config::settings::Approval;
 use crate::function::truncate_tool_output_with;
 use crate::harness::agents::resolve_harness_agent;
-use crate::harness::approval::{Decision, ask_commit};
+use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts::{self, Help};
 use crate::harness::backlog::{
     BacklogStatus, BacklogTask, all_tasks_done, build_task_context, change_success_command,
@@ -14,20 +13,24 @@ use crate::harness::backlog::{
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
-    CloseAction, CloseOutcome, apply_close_action, blackboard_root_is_empty, close_action_label,
-    current_review_verdict, verdict_options,
+    CloseAction, CloseOutcome, Feature, apply_close_action, current_review_verdict,
 };
+use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::gate::{ask_gate, open_document, read_label};
 use crate::harness::oracle::run_success_command;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{
-    CommitType, angular_commit_message, git_commit_task, project_harness_dir, repo_root,
+    CommitType, PENPEN_BRANCH, angular_commit_message, git_commit_task, is_git_dirty,
+    project_harness_dir, repo_root,
 };
-use crate::utils::icons::{FAILED, NEXT, OK, PAUSED, WARNING};
-use crate::utils::{AbortSignal, dimmed_text, edit_text, ensure_newline_if_needed, select_menu};
+use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, FAILED, MERGE, NEXT, OK, PAUSED, WARNING};
+use crate::utils::{
+    AbortSignal, confirm, dimmed_text, edit_text, ensure_newline_if_needed, select_menu,
+};
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
@@ -485,12 +488,24 @@ async fn ask_user(
     println!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
-        "Give advice to %dev% and try again".to_string(),
-        format!("Change its success command (`{}`)", task.success_command()),
-        "Accept the task as done".to_string(),
-        "Stop here".to_string(),
+        format!("{COMMENT} Give advice to %dev% and try again"),
+        format!(
+            "{EDIT} Change its success command (`{}`)",
+            task.success_command()
+        ),
+        format!("{OK} Accept the task as done"),
+        format!("{PAUSED} Stop here"),
+        // What %fixer% found.
+        read_label("fix.md"),
     ];
-    match spawn_blocking(move || select_menu(&title, options)).await? {
+    let picked = loop {
+        let (title, options) = (title.clone(), options.clone());
+        match spawn_blocking(move || select_menu(&title, options)).await? {
+            Some(4) => open_document(&config.settings, dir, "fix.md").await,
+            picked => break picked,
+        }
+    };
+    match picked {
         Some(0) => {
             let question = format!("How should %dev% go on with {}?", task.id);
             let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
@@ -564,69 +579,142 @@ fn with_document(reply: String, document: Result<Option<Value>>) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Closing {
+    ShowDiff,
+    ReadReview,
+    Merge,
+    AskForChanges,
+    Abandon,
+    Later,
+}
+
+/// Enter picks the first one, which changes nothing. Then what the review calls for.
+fn closing_choices(verdict: Verdict, parent: &str) -> Vec<(Closing, String)> {
+    let merge = match verdict {
+        Verdict::Approved => format!("{MERGE} Merge into {parent}, and start a new feature"),
+        _ => format!("{MERGE} Merge into {parent} anyway, and start a new feature"),
+    };
+    let mut choices = vec![
+        (Closing::ShowDiff, format!("{DIFF} Show the diff")),
+        (Closing::ReadReview, read_label("review.md")),
+        (Closing::Merge, merge),
+        (
+            Closing::AskForChanges,
+            format!("{COMMENT} Ask for changes, from the specs"),
+        ),
+        (Closing::Abandon, format!("{DELETE} Abandon this feature")),
+        (Closing::Later, format!("{PAUSED} Decide later")),
+    ];
+    if verdict != Verdict::Approved {
+        choices.swap(2, 3);
+    }
+    choices
+}
+
+/// What becomes of the feature, once it is reviewed.
 pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     let dir = project_harness_dir()?;
     let verdict = current_review_verdict(&dir)?;
-    let actions: Vec<CloseAction> = verdict_options(verdict);
-    if actions.is_empty() {
-        bail!("Unexpected review verdict: {}", verdict.as_str());
+    if verdict == Verdict::Pending {
+        bail!("The review has no verdict yet");
     }
-    let labels: Vec<String> = actions
-        .iter()
-        .map(|a| close_action_label(*a).to_string())
-        .collect();
-    let title = format!("Review verdict: {} — close action:", verdict.as_str());
-    match select_menu(&title, labels) {
-        Some(i) => {
-            let action = actions[i];
-            match apply_close_action(&dir, action)? {
-                CloseOutcome::MergedAndArchived { archive } => {
-                    println!(
-                        "{OK} `penpen` merged into the original branch, blackboard archived in `{}`.",
-                        archive.display()
-                    );
-                }
-                CloseOutcome::BackToPhase1 => {
-                    println!("{OK} Back to Phase 1 (`:phase specs`), `review.md` kept.");
-                    return restart_from_specs(config, &dir, abort_signal).await;
-                }
-                CloseOutcome::AbandonedAndArchived { archive } => {
-                    println!(
-                        "{OK} `penpen` branch deleted, blackboard archived in `{}`.",
-                        archive.display()
-                    );
-                }
-            }
-            if matches!(action, CloseAction::MergeAndClose | CloseAction::Abandon) {
-                crate::harness::activity::log_event(
-                    &config.settings.harness,
-                    dev_state(&config.conversation.read())
-                        .pilot
-                        .as_deref()
-                        .unwrap_or("")
-                        .trim_matches('%'),
-                    "close",
-                    "",
-                    &format!("pipeline close ({action:?})"),
-                    "",
-                    0,
-                    0,
-                    0,
-                    0.0,
-                );
-                if blackboard_root_is_empty(&dir) {
-                    println!("(blackboard root empty after archiving)");
-                }
-                config
-                    .conversation
-                    .write()
-                    .set_working_mode(WorkingMode::Repl)?;
-                println!("{OK} Back to CHAT mode.");
-            }
+    loop {
+        // Again each time, as the user may have committed something meanwhile.
+        let feature = Feature::read(&dir)?;
+        let parent = feature.parent.as_str();
+        println!("\n───── Review finished: {} ─────", verdict.as_str());
+        println!(
+            "{PENPEN_BRANCH} {NEXT} {parent}: {} commits",
+            feature.commits.len()
+        );
+        for commit in &feature.commits {
+            println!("  {}", printable(commit));
         }
-        None => println!("(close cancelled — manual resume from the blackboard)"),
+        println!();
+        print_files(&feature.before, &feature.after)?;
+        if is_git_dirty()? {
+            println!("{WARNING} Some changes are not committed.");
+        }
+        let choices = closing_choices(verdict, parent);
+        let labels = choices.iter().map(|(_, label)| label.clone()).collect();
+        let title = "What do you want to do with this feature?";
+        let picked = spawn_blocking(move || select_menu(title, labels)).await?;
+        let action = match picked.map_or(Closing::Later, |v| choices[v].0) {
+            Closing::ShowDiff => {
+                print_diff(&feature.before.diff(&feature.after)?, usize::MAX);
+                continue;
+            }
+            Closing::ReadReview => {
+                open_document(&config.settings, &dir, "review.md").await;
+                continue;
+            }
+            Closing::Later => {
+                println!("{PAUSED} Nothing was changed — `:next` to decide.");
+                return Ok(());
+            }
+            Closing::AskForChanges => {
+                let Some(comment) = ask_for_changes().await else {
+                    continue;
+                };
+                apply_close_action(&dir, CloseAction::BackToSpecs)?;
+                println!("{OK} Back to the specs, with the review.");
+                return restart_from_specs(config, &dir, &comment, abort_signal).await;
+            }
+            Closing::Merge => {
+                let question =
+                    format!("The review asks for changes. Merge into `{parent}` anyway?");
+                if verdict != Verdict::Approved && !is_sure(question).await {
+                    continue;
+                }
+                CloseAction::Merge
+            }
+            Closing::Abandon => {
+                let count = feature.commits.len();
+                let question =
+                    format!("Delete `{PENPEN_BRANCH}`? Its {count} commits will be lost.");
+                if !is_sure(question).await {
+                    continue;
+                }
+                CloseAction::Abandon
+            }
+        };
+        match apply_close_action(&dir, action) {
+            Ok(CloseOutcome::NewFeature { archive }) => {
+                match action {
+                    CloseAction::Merge => println!("{OK} Merged into `{parent}`."),
+                    _ => println!("{OK} Abandoned. `{parent}` is as it was."),
+                }
+                println!("{OK} Its documents are in `{}`.", archive.display());
+                return start_new_feature(config, abort_signal).await;
+            }
+            Ok(CloseOutcome::BackToPhase1) => return Ok(()),
+            Err(err) => println!("{WARNING} {err:#}"),
+        }
     }
-    Ok(())
+}
+
+async fn is_sure(question: String) -> bool {
+    let answer = spawn_blocking(move || confirm(&question, false)).await;
+    matches!(answer, Ok(Some(true)))
+}
+
+/// Can be empty, when the review says it all. `None` if the user changes their mind.
+async fn ask_for_changes() -> Option<String> {
+    let question = "What should change? (Enter: what the review says)";
+    let answer = spawn_blocking(move || ReplPrompter.prompt(question)).await;
+    answer.ok()?.ok().map(|v| v.trim().to_string())
+}
+
+/// With an empty blackboard: nothing is left of the previous one.
+async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
+    crate::harness::routing::purge_ram(config)?;
+    crate::harness::routing::set_next_prompted(false);
+    crate::harness::start_afresh(config);
+    let start = crate::harness::phases::start_phase_pilot("specs")?;
+    crate::harness::set_dev_pilot(config, start.pilot);
+    println!("{NEXT} A new feature — `:chat` to leave CODE mode.");
+    start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
 }
 
 /// What is missing to finish the current phase, if anything.
@@ -733,6 +821,7 @@ pub fn phase_completion_blocker_with_pilot(
 async fn restart_from_specs(
     config: &AppContext,
     dir: &Path,
+    comment: &str,
     abort_signal: AbortSignal,
 ) -> Result<()> {
     // The next review must not resume this one.
@@ -743,7 +832,16 @@ async fn restart_from_specs(
     crate::harness::routing::set_next_prompted(false);
     let start = crate::harness::phases::start_phase_pilot("specs")?;
     crate::harness::set_dev_pilot(config, start.pilot);
-    start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
+    let wanted = match comment {
+        "" => String::new(),
+        comment => format!(" They say:\n\n{comment}\n\n"),
+    };
+    let message = format!(
+        "The feature was made and reviewed, and the user asks for changes.{wanted} Read the specs \
+         and the review (`read_review`), then update the specs with the user. Keep the objectives \
+         that still hold."
+    );
+    run_pilot_message(config, abort_signal, start.pilot, &message, false).await
 }
 
 /// The verdict of an audit that only waits for the user: its gate is their decision.
@@ -788,8 +886,8 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
                 Phase::Phase3Plan => "Lock the backlog and move to Phase 4 (Exec)?".to_string(),
                 _ => format!("Lock {file}{lock_desc} and move to {next_phase_name}?"),
             };
-            match crate::utils::confirm(&prompt_label, true) {
-                Some(true) => {
+            match ask_gate(&config.settings, &dir, phase, &prompt_label).await? {
+                true => {
                     match phase {
                         Phase::Phase1Spec => {
                             update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")])?;
@@ -804,7 +902,7 @@ pub async fn next_phase(config: &AppContext, abort_signal: AbortSignal) -> Resul
                     }
                     println!("{OK} {file} locked{lock_desc}.");
                 }
-                _ => {
+                false => {
                     println!("{FAILED} `:next` blocked — {missing}");
                     return Ok(());
                 }
@@ -849,37 +947,29 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
     let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     let audit = audit_to_approve(&dir, dev_pilot.as_deref())?;
-    let (question, default) = match audit {
-        Some(Verdict::Go) => (
-            "Audit verdict: GO. Approve it and move to Phase 3 (Plan)?",
-            true,
-        ),
-        Some(_) => (
-            "Audit verdict: BLOCKED. Move to Phase 3 (Plan) anyway?",
-            false,
-        ),
+    let question = match audit {
+        Some(Verdict::Go) => "Audit verdict: GO. Approve it and move to Phase 3 (Plan)?",
+        Some(_) => "Audit verdict: BLOCKED. Move to Phase 3 (Plan) anyway?",
         None if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() => {
             return Ok(());
         }
-        None if phase == Phase::Phase4Exec => {
-            ("All the tasks are done. Start the review (Phase 5)?", true)
-        }
-        None => ("Move to the next phase?", true),
+        None if phase == Phase::Phase4Exec => "All the tasks are done. Start the review (Phase 5)?",
+        None => "Move to the next phase?",
     };
     set_next_prompted(true);
     if matches!(phase, Phase::Phase5Review | Phase::EndOfPipeline) {
         // The closing menu already asks.
         return next_phase(config, abort_signal).await;
     }
-    match crate::utils::confirm(question, default) {
-        Some(true) => {
+    match ask_gate(&config.settings, &dir, phase, question).await? {
+        true => {
             if audit.is_some() {
                 let approved = [("gate", "APPROVED")];
                 crate::harness::state::update_state_typed(&dir, "audit.md", &approved)?;
             }
             next_phase(config, abort_signal).await?;
         }
-        _ => {
+        false => {
             println!("(staying in the current phase — `:next` to advance manually)");
         }
     }
@@ -889,7 +979,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
 #[cfg(test)]
 mod tests {
     use super::{
-        Phase, Verdict, audit_to_approve, phase_completion_blocker,
+        Closing, Phase, Verdict, audit_to_approve, closing_choices, phase_completion_blocker,
         phase_completion_blocker_with_pilot,
     };
 
@@ -907,6 +997,18 @@ mod tests {
     /// With an explicit state.yaml, as a missing one would trigger the legacy migration.
     fn seed_state(dir: &std::path::Path, yaml: &str) {
         std::fs::write(dir.join("state.yaml"), yaml).unwrap();
+    }
+
+    #[test]
+    fn the_feature_goes_back_to_its_own_branch() {
+        let choices = closing_choices(Verdict::Approved, "work/login");
+        assert_eq!(choices[0].0, Closing::ShowDiff);
+        assert_eq!(choices[2].0, Closing::Merge);
+        assert!(choices[2].1.contains("Merge into work/login, and"));
+        let choices = closing_choices(Verdict::ChangesRequested, "work/login");
+        assert_eq!(choices[0].0, Closing::ShowDiff);
+        assert_eq!(choices[2].0, Closing::AskForChanges);
+        assert!(choices[3].1.contains("Merge into work/login anyway"));
     }
 
     #[test]

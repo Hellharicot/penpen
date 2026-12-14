@@ -23,3 +23,7 @@ pub const REFUSE: char = FAILED;
 pub const COMMENT: char = '\u{f075}';
 pub const DIFF: char = '\u{f440}';
 pub const COMMIT: char = '\u{f417}';
+pub const MERGE: char = '\u{f419}';
+pub const READ: char = '\u{f02d}';
+pub const DELETE: char = '\u{f1f8}';
+pub const EDIT: char = '\u{f040}';
