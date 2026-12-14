@@ -6,7 +6,7 @@ use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::Settings;
 use crate::function::{
     ToolCommand, Toolkit, WEB_FETCH, WEB_SEARCH, eval_web_fetch, eval_web_search, print_tool_call,
-    run_tool_command, truncate_tool_output,
+    run_tool_command, truncate_tool_output, web_search_title,
 };
 use crate::utils::AbortSignal;
 
@@ -76,7 +76,11 @@ async fn eval_calls(
     let mut results = vec![];
     let mut is_all_null = true;
     for call in calls {
-        print_tool_call(&context.settings.display, &call.name, &call.arguments);
+        let title = match call.name.as_str() {
+            WEB_SEARCH => web_search_title(&context.settings.search.read()),
+            name => name.to_string(),
+        };
+        print_tool_call(&context.settings.display, &title, &call.arguments);
         let mut output = match input {
             Some(input) => eval_offered_call(input, &call, abort_signal.clone()).await,
             None => eval_tool_call(context, &call, abort_signal.clone()).await,
