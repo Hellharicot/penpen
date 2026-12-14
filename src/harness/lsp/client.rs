@@ -96,6 +96,9 @@ impl Client {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for name in crate::config::private_variables() {
+            command.env_remove(name);
+        }
         // CTRL+C is for the agent: the server must stay for the next call.
         #[cfg(unix)]
         crate::harness::command_runner::detach(&mut command);
