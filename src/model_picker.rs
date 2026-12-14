@@ -309,16 +309,15 @@ mod tests {
     #[test]
     fn choices_become_changes_of_the_file() {
         let new = json!({
-            "type": "openai-compatible", "name": "local", "api_base": "http://localhost:1/v1",
+            "type": "openai", "name": "local", "api_base": "http://localhost:1/v1",
         });
         let created = edited("", new, false, &["a"]);
         assert_eq!(
             created,
-            "llm:\n  local:\n    type: openai-compatible\n    api_base: http://localhost:1/v1\n    \
+            "llm:\n  local:\n    type: openai\n    api_base: http://localhost:1/v1\n    \
              models:\n      a:\n"
         );
-        let listed =
-            json!({"type": "openai-compatible", "name": "local", "models": [{"name": "a"}]});
+        let listed = json!({"type": "openai", "name": "local", "models": [{"name": "a"}]});
         let changed = edited(&created, listed.clone(), true, &["b"]);
         assert!(changed.ends_with("    models:\n      b:\n"), "{changed}");
         assert_eq!(edited(&created, listed, true, &["a"]), created);

@@ -1,5 +1,5 @@
-//! What the OpenAI-style formats (OpenAI, Mistral) share: messages, tool
-//! calls, usage, and how streamed tool calls are put back together.
+//! The messages and tool calls of OpenAI's chat API, and how streamed calls are put back
+//! together.
 use crate::client::providers::helpers::nullable;
 use crate::client::providers::stream_writer::{StreamWriter, parse_arguments};
 use crate::client::{
@@ -31,14 +31,13 @@ pub enum RequestMessage {
     },
 }
 
-/// The messages of OpenAI's chat API. Calls made one after the other become one
-/// exchange each, and calls made together share one.
+/// The messages of OpenAI's chat API.
 pub fn build_messages(messages: Vec<Message>) -> Vec<RequestMessage> {
     let last = messages.len().saturating_sub(1);
     let mut built = vec![];
     for (i, Message { role, content }) in messages.into_iter().enumerate() {
         match content {
-            MessageContent::ToolCalls(calls) => built.extend(build_tool_exchanges(calls)),
+            MessageContent::ToolCalls(calls) => built.extend(build_tool_exchange(calls)),
             // Past reasoning is not sent back.
             MessageContent::Text(text) if role.is_assistant() && i != last => {
                 let content = MessageContent::Text(strip_think_tag(&text).into_owned());
@@ -50,37 +49,21 @@ pub fn build_messages(messages: Vec<Message>) -> Vec<RequestMessage> {
     built
 }
 
-fn build_tool_exchanges(calls: MessageContentToolCalls) -> Vec<RequestMessage> {
-    let MessageContentToolCalls {
-        tool_results,
-        sequence,
-        ..
-    } = calls;
-    let mut built = vec![];
-    for results in tool_results.chunks(batch_size(sequence, tool_results.len())) {
-        let tool_calls = results
+fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<RequestMessage> {
+    let calls = calls.tool_results;
+    let mut built = vec![RequestMessage::ToolCalls {
+        role: MessageRole::Assistant,
+        tool_calls: calls
             .iter()
-            .map(|v| RequestToolCall::new(&v.call, v.call.id.clone()))
-            .collect();
-        built.push(RequestMessage::ToolCalls {
-            role: MessageRole::Assistant,
-            tool_calls,
-        });
-        built.extend(results.iter().map(|v| RequestMessage::ToolResult {
-            role: MessageRole::Tool,
-            content: v.output.to_string(),
-            tool_call_id: v.call.id.clone(),
-        }));
-    }
+            .map(|v| RequestToolCall::new(&v.call))
+            .collect(),
+    }];
+    built.extend(calls.into_iter().map(|v| RequestMessage::ToolResult {
+        role: MessageRole::Tool,
+        content: v.output.to_string(),
+        tool_call_id: v.call.id,
+    }));
     built
-}
-
-/// How many tool results go in one exchange.
-pub fn batch_size(sequence: bool, len: usize) -> usize {
-    match sequence {
-        true => 1,
-        false => len.max(1),
-    }
 }
 
 #[derive(Serialize)]
@@ -99,9 +82,9 @@ struct RequestFunction {
 }
 
 impl RequestToolCall {
-    pub fn new(call: &ToolCall, id: Option<String>) -> Self {
+    fn new(call: &ToolCall) -> Self {
         Self {
-            id,
+            id: call.id.clone(),
             kind: "function",
             function: RequestFunction {
                 name: call.name.clone(),
@@ -309,7 +292,7 @@ mod tests {
         }
         deltas.finish(&mut writer).unwrap();
         writer.finish().unwrap();
-        let (_, calls, _) = handler.take_with_usage();
+        let calls = handler.into_output().tool_calls;
         let calls = calls.iter();
         calls.map(|v| json!([v.id, v.name, v.arguments])).collect()
     }

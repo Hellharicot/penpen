@@ -1,5 +1,5 @@
 //! What callers get from a streamed reply: its events, and what it adds up to.
-use super::ToolCall;
+use super::{ChatCompletionsOutput, ToolCall};
 use crate::utils::AbortSignal;
 
 use anyhow::{Context, Result};
@@ -12,6 +12,7 @@ pub struct SseHandler {
     buffer: String,
     tool_calls: Vec<ToolCall>,
     usage: Option<(u64, u64, u64)>,
+    is_cut: bool,
 }
 
 impl SseHandler {
@@ -22,6 +23,7 @@ impl SseHandler {
             buffer: String::new(),
             tool_calls: Vec::new(),
             usage: None,
+            is_cut: false,
         }
     }
 
@@ -66,14 +68,19 @@ impl SseHandler {
         self.usage = Some((input_tokens, cached_tokens, output_tokens));
     }
 
-    pub fn take_with_usage(self) -> (String, Vec<ToolCall>, Option<(u64, u64, u64)>) {
-        let Self {
-            buffer,
-            tool_calls,
-            usage,
-            ..
-        } = self;
-        (buffer, tool_calls, usage)
+    pub fn cut(&mut self) {
+        self.is_cut = true;
+    }
+
+    pub fn into_output(self) -> ChatCompletionsOutput {
+        ChatCompletionsOutput {
+            text: self.buffer,
+            tool_calls: self.tool_calls,
+            input_tokens: self.usage.map(|(input, _, _)| input),
+            output_tokens: self.usage.map(|(_, _, output)| output),
+            cached_tokens: self.usage.map(|(_, cached, _)| cached),
+            is_cut: self.is_cut,
+        }
     }
 }
 

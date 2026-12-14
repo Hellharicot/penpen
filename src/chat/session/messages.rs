@@ -91,11 +91,9 @@ impl Session {
                     .push(Message::new(MessageRole::User, input.message_content()));
             }
             self.data_urls.extend(input.data_urls());
-            if let Some(tool_calls) = input.tool_calls() {
-                self.messages.push(Message::new(
-                    MessageRole::Tool,
-                    MessageContent::ToolCalls(tool_calls.clone()),
-                ))
+            for round in input.tool_rounds() {
+                let content = MessageContent::ToolCalls(round.clone());
+                self.messages.push(Message::new(MessageRole::Tool, content));
             }
             self.messages.push(Message::new(
                 MessageRole::Assistant,

@@ -34,4 +34,6 @@ pub use self::state_flags::{AssertState, StateFlags};
 pub use self::system_prompt::patch_messages;
 pub use self::tools::{NativeToolkit, NativeTools, eval_input_calls, eval_tool_calls};
 
-pub use self::turn::{call_chat_completions, call_chat_completions_streaming, chat_completions};
+pub use self::turn::{
+    ANSWER_CUT, call_chat_completions, call_chat_completions_streaming, chat_completions,
+};

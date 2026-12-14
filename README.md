@@ -28,7 +28,7 @@ PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of thes
 
 ### Multi-Providers
 
-Integrate seamlessly with over 20 leading LLM providers through a unified interface. Supported providers include OpenAI, Claude, Gemini (Google AI Studio), Ollama, Groq, Azure-OpenAI, Github Models, Mistral, Deepseek, AI21, XAI Grok, Perplexity, Cloudflare, OpenRouter, Ernie, Qianwen, Moonshot, ZhipuAI, MiniMax, Deepinfra, any OpenAI-Compatible API provider.
+PenPen speaks the own API of each provider: OpenAI, Azure OpenAI, Claude, Gemini (Google AI Studio) and Mistral. Any other server with the API of OpenAI, such as Ollama, works with `type: openai` and its `api_base`.
 
 ### Shell Completion
 
@@ -126,7 +126,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
 - `:set approval <edit|commit|merge>` — when you check the work of CODE mode
 - `:set compress_threshold <value>` — session compression
-- `:set reasoning <value>` — **Mistral models only** (explicit error otherwise); `null` removes the setting; any other value is injected as-is into the request body (JSON object e.g. `{"reasoning_effort": "high"}`, or a plain level e.g. `high`); no validation of levels is done client-side, the Mistral API is authoritative.
+- `:set reasoning <value>` — **Mistral models only**: an effort such as `high`, or the fields of the API, `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. `null` removes the setting. Mistral decides which efforts a model accepts.
 
 ### Files and Other Inputs
 

@@ -1,8 +1,8 @@
 //! Helpers to build request bodies and read replies, shared by the formats.
-use crate::client::{Message, Model};
+use crate::client::Message;
 
 use anyhow::{Result, bail};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 
 /// For `#[serde(default, deserialize_with = "nullable")]`: vendors often send `null`
 /// where they mean "none", which serde would otherwise reject for a list or a struct.
@@ -30,17 +30,4 @@ pub fn reject_network_images(messages: &[Message]) -> Result<()> {
 /// Splits `data:{mime type};base64,{data}`.
 pub fn split_data_url(url: &str) -> Option<(&str, &str)> {
     url.strip_prefix("data:")?.split_once(";base64,")
-}
-
-/// Extended thinking of the Claude models.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Thinking {
-    Enabled { budget_tokens: u64 },
-}
-
-/// From `reasoning: {budget_tokens: n}` in the model's config.
-pub fn thinking(model: &Model) -> Option<Thinking> {
-    let budget_tokens = model.reasoning()?.get("budget_tokens")?.as_u64()?;
-    Some(Thinking::Enabled { budget_tokens })
 }

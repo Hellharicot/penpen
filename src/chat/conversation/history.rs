@@ -74,7 +74,7 @@ impl Conversation {
             return Ok(());
         }
         let mut file = self.open_message_file()?;
-        if output.is_empty() && input.tool_calls().is_none() {
+        if output.is_empty() && input.tool_rounds().is_empty() {
             return Ok(());
         }
         let now = now();
@@ -90,20 +90,16 @@ impl Conversation {
         } else {
             String::new()
         };
-        let tool_calls = match input.tool_calls() {
-            Some(MessageContentToolCalls {
-                tool_results, text, ..
-            }) => {
-                let mut lines = vec!["<tool_calls>".to_string()];
-                if !text.is_empty() {
-                    lines.push(text.clone());
-                }
-                lines.push(serde_json::to_string(&tool_results).unwrap_or_default());
-                lines.push("</tool_calls>\n".to_string());
-                lines.join("\n")
+        let mut tool_calls = String::new();
+        for MessageContentToolCalls { tool_results, text } in input.tool_rounds() {
+            let mut lines = vec!["<tool_calls>".to_string()];
+            if !text.is_empty() {
+                lines.push(text.clone());
             }
-            None => String::new(),
-        };
+            lines.push(serde_json::to_string(tool_results).unwrap_or_default());
+            lines.push("</tool_calls>\n".to_string());
+            tool_calls.push_str(&lines.join("\n"));
+        }
         let output = format!(
             "# CHAT: {summary} [{now}]{scope}\n{raw_input}\n--------\n{tool_calls}{output}\n--------\n\n",
         );

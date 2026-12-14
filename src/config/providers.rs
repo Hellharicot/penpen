@@ -117,6 +117,8 @@ pub struct ModelData {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub supports_function_calling: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub supports_reasoning: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_stream: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_system_message: bool,
@@ -150,6 +152,7 @@ impl ModelData {
         self.cache_read_price = self.cache_read_price.or(other.cache_read_price);
         self.supports_vision |= other.supports_vision;
         self.supports_function_calling |= other.supports_function_calling;
+        self.supports_reasoning |= other.supports_reasoning;
     }
 
     /// The same, over what is set here.

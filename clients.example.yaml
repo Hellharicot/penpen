@@ -16,6 +16,7 @@ llm:
         temperature: 1.0          # Unless a role, a session or an agent sets its own
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
+        params: { random_seed: 7 } # Settings of the provider, named as in its API. Also on a client
 
   gemini:
     models:
@@ -27,7 +28,7 @@ llm:
   claude:                         # Also uses ANTHROPIC_API_KEY
     models:
       claude-sonnet-4-6:
-        params: { top_k: 40 }     # Settings of the provider, named as in its API. Also on a client
+        params: { top_k: 40 }
 
   openai:
     # endpoint: eu                # For the projects created in Europe
@@ -37,15 +38,9 @@ llm:
     models:
       gpt-4o:
 
-  # These servers are known by their name: ai21, cloudflare, deepinfra, deepseek, ernie, github,
-  # groq, hunyuan, minimax, moonshot, openrouter, perplexity, qianwen, xai, zhipuai
-  groq:
-    models:
-      llama-3.3-70b-versatile:
-
-  # Any other server with the API of OpenAI
+  # Another server with the API of OpenAI. Its key, if it needs one, is OLLAMA_API_KEY
   ollama:
-    type: openai-compatible
+    type: openai
     api_base: http://localhost:11434/v1
     models:
       llama3.2-vision:

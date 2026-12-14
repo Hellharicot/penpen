@@ -251,8 +251,6 @@ fn config_only_depends_on_utils() {
 
 /// Folders of `providers/` that are one provider each.
 const PROVIDERS: [&str; 4] = ["anthropic", "google", "mistral", "openai"];
-/// Folders of `providers/` that several providers share.
-const SHARED_FOLDERS: [&str; 1] = ["openai_dialect"];
 
 fn providers_dir() -> PathBuf {
     src_dir().join("client").join("providers")
@@ -269,22 +267,21 @@ fn code_of(folder: &Path) -> Vec<(PathBuf, String)> {
     files.into_iter().map(read).collect()
 }
 
-/// Every folder of `providers/` must be classified, so the rules below see it.
+/// A provider has its own requests and replies: there is no folder for those that several
+/// would share.
 #[test]
-fn every_provider_folder_is_classified() {
+fn every_folder_is_one_provider() {
     for entry in fs::read_dir(providers_dir()).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
-        let known = PROVIDERS.contains(&name) || SHARED_FOLDERS.contains(&name);
         assert!(
-            !path.is_dir() || known,
-            "classify providers/{name} in tests/architecture.rs"
+            !path.is_dir() || PROVIDERS.contains(&name),
+            "add providers/{name} to PROVIDERS in tests/architecture.rs"
         );
     }
 }
 
-/// Shared code (the files at the root of `providers/` and the shared folders) names
-/// no provider. Only `mod.rs`, the list of providers, does.
+/// Shared code, the files at the root of `providers/`, names no provider. Only `mod.rs`, the list of providers, does.
 #[test]
 fn shared_provider_code_names_no_provider() {
     let mut shared = Vec::new();
@@ -295,9 +292,6 @@ fn shared_provider_code_names_no_provider() {
             let code = production_code(&fs::read_to_string(&path).unwrap());
             shared.push((path, code));
         }
-    }
-    for folder in SHARED_FOLDERS {
-        shared.extend(code_of(&providers_dir().join(folder)));
     }
     for (file, code) in shared {
         for provider in PROVIDERS {
@@ -311,7 +305,7 @@ fn shared_provider_code_names_no_provider() {
     }
 }
 
-/// What several providers share goes in shared code, so a provider reads on its own.
+/// A provider reads on its own, and a change of one breaks no other.
 #[test]
 fn providers_use_no_other_provider() {
     for provider in PROVIDERS {

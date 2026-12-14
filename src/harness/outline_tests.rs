@@ -169,7 +169,7 @@ async fn in_its_own_process() {
     // There is no one to ask.
     config.settings.harness.write().approval = Approval::Merge;
     config.settings.providers.write().clients = serde_json::from_value(json!([{
-        "type": "openai-compatible", "name": "fake", "api_base": url, "api_key": "x",
+        "type": "openai", "name": "fake", "api_base": url, "api_key": "x",
         "models": [{"name": "model", "supports_function_calling": true}],
     }]))
     .unwrap();

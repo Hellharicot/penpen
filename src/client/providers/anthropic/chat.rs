@@ -1,7 +1,5 @@
 //! Anthropic's Messages API.
-use crate::client::providers::helpers::{
-    Thinking, reject_network_images, split_data_url, thinking,
-};
+use crate::client::providers::helpers::{reject_network_images, split_data_url};
 use crate::client::providers::stream_writer::StreamWriter;
 use crate::client::providers::stream_writer::with_thinking;
 use crate::client::providers::wire_format::WireFormat;
@@ -87,6 +85,7 @@ impl WireFormat for ClaudeFormat {
             input_tokens: response.usage.input_tokens,
             output_tokens: response.usage.output_tokens,
             cached_tokens: None,
+            ..Default::default()
         })
     }
 
@@ -245,8 +244,10 @@ fn build_messages(message: Message, is_last: bool) -> Vec<RequestMessage> {
 fn build_tool_exchange(calls: MessageContentToolCalls) -> Vec<RequestMessage> {
     let mut uses = vec![];
     let mut results = vec![];
-    if !calls.text.is_empty() {
-        uses.push(RequestBlock::Text { text: calls.text });
+    // Past reasoning is not sent back.
+    let text = strip_think_tag(&calls.text).into_owned();
+    if !text.trim().is_empty() {
+        uses.push(RequestBlock::Text { text });
     }
     for result in calls.tool_results {
         results.push(RequestBlock::ToolResult {
@@ -284,6 +285,19 @@ fn build_part(part: MessageContentPart) -> RequestBlock {
             }
         }
     }
+}
+
+/// Extended thinking of the Claude models.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Thinking {
+    Enabled { budget_tokens: u64 },
+}
+
+/// From `reasoning: {budget_tokens: n}` in the model's config.
+fn thinking(model: &Model) -> Option<Thinking> {
+    let budget_tokens = model.reasoning()?.get("budget_tokens")?.as_u64()?;
+    Some(Thinking::Enabled { budget_tokens })
 }
 
 // ---- Response ------------------------------------------------------------------
