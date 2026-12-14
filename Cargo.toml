@@ -15,6 +15,7 @@ keywords = ["llm", "cli", "ai", "repl", "chatgpt", "claude", "mistral", "gemini"
 anyhow = "1.0.69"
 bytes = "1.4.0"
 clap = { version = "4.4.8", features = ["derive"] }
+clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 dirs = "6.0.0"
 futures-util = "0.3.29"
 inquire = "0.7.0"

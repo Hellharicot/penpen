@@ -3,6 +3,7 @@
 mod chat;
 mod cli;
 mod client;
+mod completion;
 mod config;
 mod first_run;
 mod function;
@@ -34,7 +35,8 @@ use crate::utils::{
 
 use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{CommandFactory, Parser};
+use clap_complete::CompleteEnv;
 use simplelog::{ConfigBuilder, LevelFilter, WriteLogger, format_description};
 use std::env;
 use std::sync::Arc;
@@ -42,6 +44,8 @@ use std::sync::Arc;
 #[tokio::main]
 async fn main() -> Result<()> {
     load_env_file()?;
+    // Answers the shell and exits, when it is asking for completions.
+    CompleteEnv::with_factory(Cli::command).complete();
     let cli = Cli::parse();
     let is_query = cli.is_query();
     if !is_query && !*IS_STDOUT_TERMINAL {
