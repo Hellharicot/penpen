@@ -7,6 +7,8 @@ use anyhow::Result;
 #[derive(Debug, Clone)]
 pub struct ModelChoice {
     pub id: String,
+    /// What it can do, in columns of the same width for all.
+    pub icons: String,
     pub description: String,
     pub status: ModelStatus,
 }
@@ -35,6 +37,7 @@ impl Conversation {
         let models = list_models(&self.settings.providers.read()).into_iter();
         let choices = models.map(|model| ModelChoice {
             id: model.id(),
+            icons: model.icons(),
             description: model.description(),
             status: match model.is_active() {
                 _ if model.id() == current => ModelStatus::Current,

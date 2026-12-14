@@ -81,7 +81,19 @@ impl Model {
 
     /// The names of the columns of `description`, for a chat model.
     pub fn description_header() -> String {
-        chat_columns("input", "output", "$ in", "$ out", "tool")
+        chat_columns("input", "output", "$ in", "$ out")
+    }
+
+    /// What the model can do, each in its column: images, reasoning and tools.
+    pub fn icons(&self) -> String {
+        let icons = [
+            (self.data.supports_vision, IMAGES),
+            (self.can_reason(), REASONING),
+            (self.data.supports_function_calling, TOOLS),
+        ];
+        icons
+            .map(|(can, icon)| if can { icon } else { ' ' }.to_string())
+            .join(" ")
     }
 
     pub fn description(&self) -> String {
@@ -90,8 +102,6 @@ impl Model {
             max_output_tokens,
             input_price,
             output_price,
-            supports_vision,
-            supports_function_calling,
             ..
         } = &self.data;
         let max_input_tokens = stringify_option_value(max_input_tokens);
@@ -101,27 +111,11 @@ impl Model {
         };
         let input_price = stringify_option_value(input_price);
         let output_price = stringify_option_value(output_price);
-        let mut capabilities = vec![];
-        if *supports_vision {
-            capabilities.push(IMAGES);
-        };
-        if self.can_reason() {
-            capabilities.push(REASONING);
-        }
-        if *supports_function_calling {
-            capabilities.push(TOOLS);
-        };
-        let capabilities: String = capabilities
-            .into_iter()
-            .map(|v| format!("{v} "))
-            .collect::<Vec<String>>()
-            .join("");
         chat_columns(
             &max_input_tokens,
             &max_output_tokens,
             &input_price,
             &output_price,
-            &capabilities,
         )
     }
 
@@ -270,8 +264,8 @@ fn tool_result_tokens(result: &ToolResult) -> usize {
     serde_json::to_string(result).map_or(0, |v| estimate_token_length(&v))
 }
 
-fn chat_columns(context: &str, output: &str, price_in: &str, price_out: &str, can: &str) -> String {
-    format!("{context:>8} / {output:>8}  |  {price_in:>6} / {price_out:>6}  {can:>6}")
+fn chat_columns(context: &str, output: &str, price_in: &str, price_out: &str) -> String {
+    format!("{context:>8} / {output:>8}  |  {price_in:>6} / {price_out:>6}")
 }
 
 fn stringify_option_value<T>(value: &Option<T>) -> String
@@ -294,23 +288,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn the_description_shows_what_a_model_can_do() {
+    fn each_thing_a_model_can_do_has_its_column() {
         let icons = |data: serde_json::Value| {
             let models = [serde_json::from_value(data).unwrap()];
-            let description = Model::from_config("c", &models)[0].description();
-            let icons = description.chars().filter(|v| !v.is_ascii());
-            icons.collect::<Vec<_>>()
+            Model::from_config("c", &models)[0].icons()
         };
-        assert!(icons(json!({"name": "m"})).is_empty());
-        assert_eq!(
-            icons(json!({"name": "m", "reasoning": "high"})),
-            [REASONING]
-        );
+        assert_eq!(icons(json!({"name": "m"})), "     ");
+        let reasons = json!({"name": "m", "reasoning": "high"});
+        assert_eq!(icons(reasons), format!("  {REASONING}  "));
         let all = json!({
             "name": "m", "supports_vision": true, "supports_reasoning": true,
             "supports_function_calling": true,
         });
-        assert_eq!(icons(all), [IMAGES, REASONING, TOOLS]);
+        assert_eq!(icons(all), format!("{IMAGES} {REASONING} {TOOLS}"));
     }
 
     #[test]

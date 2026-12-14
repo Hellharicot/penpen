@@ -15,6 +15,8 @@ const MAX_NAME_WIDTH: usize = 50;
 
 pub struct Choice {
     pub name: String,
+    /// Before the name: of the same width for all.
+    pub icons: String,
     pub description: String,
     pub status: ModelStatus,
 }
@@ -23,6 +25,7 @@ impl Choice {
     pub fn new(name: &str, description: &str, is_current: bool) -> Self {
         Self {
             name: name.to_string(),
+            icons: String::new(),
             description: description.to_string(),
             status: match is_current {
                 true => ModelStatus::Current,
@@ -50,9 +53,16 @@ impl Display for MenuItem {
             ModelStatus::Available => (' ', Style::new().dimmed()),
         };
         let Choice {
-            name, description, ..
+            name,
+            icons,
+            description,
+            ..
         } = choice;
-        write!(f, "{style}{mark} {name:<width$} {description}{style:#}")
+        let gap = if icons.is_empty() { "" } else { "  " };
+        write!(
+            f,
+            "{style}{mark} {icons}{gap}{name:<width$} {description}{style:#}"
+        )
     }
 }
 
@@ -68,6 +78,7 @@ pub fn choose_model(choices: Vec<ModelChoice>) -> Result<Option<String>> {
     }
     let choices = choices.into_iter().map(|v| Choice {
         name: v.id,
+        icons: v.icons,
         description: v.description,
         status: v.status,
     });
@@ -94,10 +105,15 @@ fn show(
         .position(|v| v.status == ModelStatus::Current);
     let width = choices.iter().map(|v| v.name.len()).max();
     let width = width.unwrap_or_default().min(MAX_NAME_WIDTH);
+    let icons = choices.first().map_or(0, |v| v.icons.chars().count());
+    let indent = if icons > 0 { icons + 2 } else { 0 };
     if let Some(header) = header {
         // Aligned with the items, which start with a cursor and a mark.
         let name = title.trim_end_matches(':').to_lowercase();
-        println!("{}", dimmed_text(&format!("    {name:<width$} {header}")));
+        println!(
+            "{}",
+            dimmed_text(&format!("    {:indent$}{name:<width$} {header}", ""))
+        );
     }
     let items = choices.into_iter();
     let items = items.map(|choice| MenuItem { choice, width }).collect();
