@@ -10,7 +10,7 @@ use serde_json::json;
 fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
-    session.add_usage(100, 80, 10);
+    session.add_usage(100, 80, 10, None);
     session.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::User,
         crate::client::MessageContent::Text("hello".to_string()),
@@ -39,7 +39,7 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
     // Billed totals (incl. subagent): input 1000, cached 400, output 200.
-    session.add_usage(900, 300, 150);
+    session.add_usage(900, 300, 150, None);
     session.add_subagent_usage(100, 100, 50, 0.0);
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
@@ -63,7 +63,7 @@ fn prompt_chat_shows_billed_totals_like_stats() {
 fn prompt_chat_consume_percent_can_exceed_100_and_is_0_without_max() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
-    session.add_usage(3000, 0, 0);
+    session.add_usage(3000, 0, 0, None);
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
     session.set_model(model);
@@ -73,7 +73,7 @@ fn prompt_chat_consume_percent_can_exceed_100_and_is_0_without_max() {
 
     let mut config2 = Conversation::default();
     let mut session2 = crate::chat::session::Session::new(&config2, "temp");
-    session2.add_usage(3000, 0, 0);
+    session2.add_usage(3000, 0, 0, None);
     config2.session = Some(session2);
     let vars2 = config2.generate_prompt_context();
     assert_eq!(vars2.get("consume_percent").map(|s| s.as_str()), Some("0"));

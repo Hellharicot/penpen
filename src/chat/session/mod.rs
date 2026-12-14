@@ -54,9 +54,9 @@ pub struct Session {
     total_cached_tokens: u64,
     #[serde(default)]
     total_output_tokens: u64,
-    /// See `ChatCompletionsOutput`.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    cache_write_extra: u64,
+    /// Without that of the agents that were called. Each request at the price of its model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_cost_usd: Option<f64>,
     #[serde(default)]
     subagent_input_tokens: u64,
     #[serde(default)]
@@ -82,8 +82,8 @@ pub struct Session {
     tokens: usize,
 }
 
-fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
-    *v == T::default()
+fn is_zero(v: &usize) -> bool {
+    *v == 0
 }
 
 impl Session {
