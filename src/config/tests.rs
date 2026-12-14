@@ -211,3 +211,25 @@ fn obj_6_readme_has_european_positioning() {
     assert!(has_europe_section,
         "OBJ-6 FAIL: README.md should have a section header mentioning Europe");
 }
+
+// OBJ-1: empty chat model in config is parsed as empty; application applies pinned default later
+#[test]
+fn obj_1_empty_chat_model_config_parsed_as_empty() {
+    use crate::config::file::ConfigFile;
+    let config_str = r#"
+models:
+  chat: ""
+  code: null
+start: {}
+repl: {}
+tools: { enabled: false, use: none }
+history: { save: false }
+files: {}
+code: {}
+requests: {}
+"#;
+    let file = ConfigFile::parse(config_str).unwrap();
+    let (_settings, models) = file.into_parts(crate::config::clients::ClientsFile::default());
+    // The user explicitly set chat to empty string; the application applies pinned default later (e.g., ModelDefaults::default())
+    assert_eq!(models.chat, "", "Empty chat model in config is parsed as empty; application applies pinned default later");
+}
