@@ -22,8 +22,6 @@ pub struct AgentDefinition {
     #[serde(default)]
     pub variables: Vec<AgentVariable>,
     #[serde(default)]
-    pub conversation_starters: Vec<String>,
-    #[serde(default)]
     pub documents: Vec<String>,
 }
 
@@ -34,35 +32,6 @@ impl AgentDefinition {
         let definition: Self = serde_yaml_ng::from_str(&contents)
             .with_context(|| format!("Failed to load agent index at '{}'", path.display()))?;
         Ok(definition)
-    }
-
-    pub(super) fn banner(&self) -> String {
-        let AgentDefinition {
-            name,
-            description,
-            version,
-            conversation_starters,
-            ..
-        } = self;
-        let starters = if conversation_starters.is_empty() {
-            String::new()
-        } else {
-            let starters = conversation_starters
-                .iter()
-                .map(|v| format!("- {v}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!(
-                r#"
-
-## Conversation Starters
-{starters}"#
-            )
-        };
-        format!(
-            r#"# {name} {version}
-{description}{starters}"#
-        )
     }
 }
 

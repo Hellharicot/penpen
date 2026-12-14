@@ -1,3 +1,4 @@
+use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
 use crate::client::is_debug;
 use crate::config::{log_config, paths};
@@ -42,7 +43,21 @@ impl Conversation {
         }
     }
 
+    /// What `:set` changes, with the values now.
+    pub fn settable(&self) -> Vec<(&'static str, String)> {
+        let mut items = self.info_items();
+        items.retain(|(key, _)| SETTABLE.contains(key));
+        items
+    }
+
     pub fn sysinfo(&self) -> Result<String> {
+        let items = self.info_items().into_iter();
+        Ok(items
+            .map(|(name, value)| format!("{name:<24}{value}\n"))
+            .collect())
+    }
+
+    fn info_items(&self) -> Vec<(&'static str, String)> {
         let display_path = |path: &Path| path.display().to_string();
         let wrap = self
             .settings
@@ -148,11 +163,6 @@ impl Conversation {
         if let Some((_, log_path)) = log_config() {
             items.push(("log_path", display_path(&log_path)));
         }
-        let output = items
-            .iter()
-            .map(|(name, value)| format!("{name:<24}{value}\n"))
-            .collect::<Vec<String>>()
-            .join("");
-        Ok(output)
+        items
     }
 }

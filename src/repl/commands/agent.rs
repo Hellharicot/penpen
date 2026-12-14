@@ -1,66 +1,63 @@
-//! Agents: a role with its own tools, documents and conversation starters.
-use super::reply::ask;
+//! Agents: a role with its own tools and documents.
+use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
-use crate::chat::{AgentVariables, AppContext, Conversation, Input, is_internal_agent_name};
-use crate::render::print_markdown;
+use crate::chat::{
+    AgentVariables, AppContext, Conversation, Kind, agent_description, is_internal_agent_name,
+    list_agents,
+};
+use crate::config::paths;
 use crate::repl::parse::{split_args_text, split_first_arg};
-use crate::utils::{AbortSignal, dimmed_text};
+use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
 
+/// `:agent <name>` uses it. `:agent` alone shows them.
 pub fn agent(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        match split_first_arg(call.args()) {
-            Some((name, args)) => {
-                use_agent(&call.config, call.abort_signal.clone(), name, args).await?
-            }
-            None => println!(r#"Usage: :agent <agent-name> [session-name] [key=value]..."#),
+        let chosen = match call.args() {
+            Some(_) => None,
+            None => choose_agent(&call)?,
+        };
+        let args = call.args().or(chosen.as_deref());
+        if let Some((name, args)) = split_first_arg(args) {
+            use_agent(&call.config, call.abort_signal.clone(), name, args).await?;
         }
         Ok(Flow::Continue)
     })
 }
 
-/// `:starter <n>` sends the agent's n-th conversation starter; `:starter` lists them.
-pub fn starter(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
-    Box::pin(async move {
-        let config = &call.config;
-        let Some(id) = call.args() else {
-            let banner = config.conversation.read().agent_banner()?;
-            print_markdown(&config.settings.display.read(), &banner)?;
-            return Ok(Flow::Continue);
-        };
-        let mut text = None;
-        if let Some(agent) = config.conversation.read().agent.as_ref() {
-            for (i, value) in agent.conversation_staters().iter().enumerate() {
-                if (i + 1).to_string() == id {
-                    text = Some(value.clone());
-                }
-            }
-        }
-        let Some(text) = text else {
-            bail!("Invalid starter value");
-        };
-        println!("{}", dimmed_text(&format!(">> {text}")));
-        let input = Input::from_str(config, &text, None);
-        ask(config, call.abort_signal.clone(), input, true).await?;
-        Ok(Flow::Continue)
-    })
+fn choose_agent(call: &Invocation) -> Result<Option<String>> {
+    let names = list_agents();
+    if names.is_empty() {
+        bail!("No agent in '{}'", paths::agents_dir().display());
+    }
+    let current = call.config.conversation.read();
+    let current = current.agent.as_ref().map(|v| v.name().to_string());
+    let choices = names
+        .iter()
+        .map(|v| Choice::new(v, &agent_description(v), current.as_ref() == Some(v)));
+    choose("Agent:", choices.collect())
 }
 
-pub fn edit_config(call: &Invocation) -> Result<Flow> {
+pub fn edit(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().edit_agent_config()?;
     Ok(Flow::Continue)
 }
 
-pub fn info(call: &Invocation) -> Result<Flow> {
+pub fn show(call: &Invocation) -> Result<Flow> {
     let info = call.config.conversation.read().agent_info()?;
     print!("{info}");
     Ok(Flow::Continue)
 }
 
-pub fn exit(call: &Invocation) -> Result<Flow> {
+pub fn leave(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().exit_agent()?;
+    Ok(Flow::Continue)
+}
+
+pub fn delete(call: &Invocation) -> Result<Flow> {
+    Conversation::delete(&call.config, Kind::Agent, call.args())?;
     Ok(Flow::Continue)
 }
 

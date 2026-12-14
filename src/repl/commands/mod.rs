@@ -3,13 +3,13 @@
 //! this folder.
 //!
 //! Adding a command: add a line to `REPL_COMMANDS`, and its function to the file of
-//! its theme. A command with subcommands, such as `:edit role`, has one line per
-//! subcommand; typing the verb alone shows their list.
+//! its theme. An action on something, such as `:role edit`, has its own line. Things have
+//! names of their own after their command, `:role short`: those of the actions win.
 
 mod agent;
 mod dev;
 mod general;
-mod models;
+mod menu;
 mod rag;
 mod reply;
 mod role;
@@ -35,7 +35,7 @@ pub enum Flow {
 pub struct Invocation {
     pub config: AppContext,
     pub abort_signal: AbortSignal,
-    /// As typed, e.g. `:specs`, for functions that serve several commands.
+    /// Such as `:phase exec`, for functions that serve several commands.
     pub name: String,
     /// What follows the command, or its subcommand.
     pub args: Option<String>,
@@ -94,61 +94,61 @@ fn commands() -> Vec<ReplCommand> {
     let session = S::SESSION_EMPTY | S::SESSION;
     let c = ReplCommand::new;
     vec![
-        c(":help", "Show this help guide", always, Plain(general::help)),
-        c(":info", "Show system info", always, Plain(general::info)),
-        c(":edit config", "Modify configuration file", always, Plain(general::edit_config)),
+        c(":help", "Show this help", always, Plain(general::help)),
+        c(":info", "Show the settings and where things are", always, Plain(general::info)),
+        c(":config", "Edit config.yaml and clients.yaml", always, Plain(general::config)),
+        c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
         c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
-        c(":prompt", "Set a temporary role using a prompt", False(S::SESSION | S::AGENT), Plain(general::prompt)),
+        c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
+        // Messages
+        c(":file", "Attach files, directories, URLs or `commands`", always, Async(reply::file)),
+        c(":retry", "Ask for the last reply again", False(S::DEV), Async(reply::retry)),
+        c(":copy", "Copy the last reply", always, Plain(reply::copy)),
         // Roles
-        c(":role", "Create or switch to a role", False(S::SESSION | S::AGENT | S::DEV), Async(role::role)),
-        c(":info role", "Show role info", True(S::ROLE), Plain(role::info)),
-        c(":edit role", "Modify current role", TrueFalse(S::ROLE, S::SESSION), Plain(role::edit)),
-        c(":save role", "Save current role to file", TrueFalse(S::ROLE, session), Plain(role::save)),
-        c(":exit role", "Exit active role", TrueFalse(S::ROLE, S::SESSION), Plain(role::exit)),
+        c(":role", "Choose a role, switch to one or create it", False(S::SESSION | S::AGENT | S::DEV), Async(role::role)),
+        c(":role show", "Show the current role", True(S::ROLE), Plain(role::show)),
+        c(":role edit", "Edit the current role", TrueFalse(S::ROLE, S::SESSION), Plain(role::edit)),
+        c(":role save", "Save it, under another name if given", TrueFalse(S::ROLE, session), Plain(role::save)),
+        c(":role leave", "Go on without it", TrueFalse(S::ROLE, S::SESSION), Plain(role::leave)),
+        c(":role delete", "Delete roles", False(S::DEV), Plain(role::delete)),
         // Sessions
-        c(":session", "Start or switch to a session", False(S::DEV), Plain(session::session)),
-        c(":empty session", "Clear session messages", True(S::SESSION), Plain(session::empty)),
-        c(":compress session", "Compress session messages", True(S::SESSION), Async(session::compress)),
-        c(":history", "Show session history", True(session), Plain(session::history)),
-        c(":stats", "Show token usage, cache hit rate, cost and rounds", always, Plain(session::stats)),
-        c(":edit session", "Modify current session", True(session), Plain(session::edit)),
-        c(":save session", "Save current session to file", TrueFalse(session, S::DEV), Plain(session::save)),
-        c(":w", "Save current session to file (shortcut for :save session)", TrueFalse(session, S::DEV), Plain(session::save)),
-        c(":wq", "Save current session then exit REPL (shortcut for :save session then :exit)", TrueFalse(session, S::DEV), Plain(session::save_and_exit)),
-        c(":exit session", "Exit active session", True(session), Plain(session::exit)),
+        c(":session", "Choose a session, open one or create it", False(S::DEV), Plain(session::session)),
+        c(":session show", "Show the messages", True(session), Plain(session::show)),
+        c(":session edit", "Edit the file of the session", True(session), Plain(session::edit)),
+        c(":session save", "Save it, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)),
+        c(":session clear", "Remove its messages", True(S::SESSION), Plain(session::clear)),
+        c(":session compress", "Summarize its older messages", True(S::SESSION), Async(session::compress)),
+        c(":session leave", "Go on without it", True(session), Plain(session::leave)),
+        c(":session delete", "Delete sessions", False(S::DEV), Plain(session::delete)),
+        c(":w", "Like :session save", TrueFalse(session, S::DEV), Plain(session::save)),
+        c(":wq", "Like :session save, then :exit", TrueFalse(session, S::DEV), Plain(session::save_and_exit)),
         // Agents
-        c(":agent", "Use an agent", False(S::DEV), Async(agent::agent)),
-        c(":starter", "Use a conversation starter", True(S::AGENT), Async(agent::starter)),
-        c(":edit agent-config", "Modify agent configuration file", True(S::AGENT), Plain(agent::edit_config)),
-        c(":info agent", "Show agent info", True(S::AGENT), Plain(agent::info)),
-        c(":exit agent", "Leave agent", True(S::AGENT), Plain(agent::exit)),
+        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Async(agent::agent)),
+        c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
+        c(":agent edit", "Edit its config", True(S::AGENT), Plain(agent::edit)),
+        c(":agent leave", "Go on without it", True(S::AGENT), Plain(agent::leave)),
+        c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
         // RAG
-        c(":rag", "Initialize or access RAG", False(S::AGENT), Async(rag::rag)),
-        c(":edit rag-docs", "Add or remove documents from an existing RAG", TrueFalse(S::RAG, S::AGENT), Async(rag::edit_docs)),
-        c(":rebuild rag", "Rebuild RAG for document changes", True(S::RAG), Async(rag::rebuild)),
-        c(":sources rag", "Show citation sources used in last query", True(S::RAG), Plain(rag::sources)),
-        c(":info rag", "Show RAG info", True(S::RAG), Plain(rag::info)),
-        c(":exit rag", "Leave RAG", TrueFalse(S::RAG, S::AGENT), Plain(rag::exit)),
-        // Replies
-        c(":file", "Include files, directories, URLs or commands", always, Async(reply::file)),
-        c(":continue", "Continue previous response", always, Async(reply::continue_response)),
-        c(":regenerate", "Regenerate last response", always, Async(reply::regenerate)),
-        c(":copy", "Copy last response", always, Plain(reply::copy)),
-        // Settings and exit
-        c(":set", "Modify runtime settings", always, Plain(general::set)),
-        c(":delete", "Delete roles, sessions, RAGs, or agents", always, Plain(general::delete)),
-        c(":exit", "Exit REPL", always, Plain(general::exit)),
-        c(":q", "Exit REPL", always, Plain(general::exit)),
+        c(":rag", "Choose a RAG, open one or create it", False(S::AGENT), Async(rag::rag)),
+        c(":rag show", "Show the current RAG", True(S::RAG), Plain(rag::show)),
+        c(":rag docs", "Add or remove its documents", TrueFalse(S::RAG, S::AGENT), Async(rag::docs)),
+        c(":rag rebuild", "Read its documents again", True(S::RAG), Async(rag::rebuild)),
+        c(":rag sources", "Show what the last answer used", True(S::RAG), Plain(rag::sources)),
+        c(":rag leave", "Go on without it", TrueFalse(S::RAG, S::AGENT), Plain(rag::leave)),
+        c(":rag delete", "Delete RAGs", False(S::DEV), Plain(rag::delete)),
         // CODE mode: the orchestration harness
-        c(":code", "Switch to CODE mode (orchestration harness)", False(S::DEV), Async(dev::dev)),
-        c(":chat", "Switch back to CHAT mode", True(S::DEV), Plain(dev::chat)),
-        c(":specs", "Phase 1: (re)start Spec on the blackboard", True(S::DEV), Async(dev::phase)),
-        c(":audit", "Phase 2: lock specs.yaml and start Audit", True(S::DEV), Async(dev::phase)),
-        c(":plan", "Phase 3: start Plan on the blackboard", True(S::DEV), Async(dev::phase)),
-        c(":exec", "Phase 4: approve backlog.yaml and start execution", True(S::DEV), Async(dev::phase)),
-        c(":review", "Phase 5: start Review on the blackboard", True(S::DEV), Async(dev::phase)),
-        c(":next", "Advance to the next phase (blocks if current phase not finished)", True(S::DEV), Async(dev::next)),
-        c(":reload", "Reload the harness from an archive", always, Async(dev::reload)),
+        c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
+        c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
+        c(":next", "Go to the next phase, when this one is finished", True(S::DEV), Async(dev::next)),
+        c(":phase", "Choose the phase to start or resume", True(S::DEV), Async(dev::choose_phase)),
+        c(":phase specs", "1. Write the specs", True(S::DEV), Async(dev::phase)),
+        c(":phase audit", "2. Lock the specs, and audit them", True(S::DEV), Async(dev::phase)),
+        c(":phase plan", "3. Plan the tasks", True(S::DEV), Async(dev::phase)),
+        c(":phase exec", "4. Do the tasks, or go on with them", True(S::DEV), Async(dev::phase)),
+        c(":phase review", "5. Review the work", True(S::DEV), Async(dev::phase)),
+        c(":reload", "Go back to an archived run", always, Async(dev::reload)),
+        c(":exit", "Leave PenPen", always, Plain(general::exit)),
+        c(":q", "Like :exit", always, Plain(general::exit)),
     ]
 }
 
@@ -183,11 +183,17 @@ pub async fn send_message(
     abort_signal: AbortSignal,
     text: &str,
 ) -> Result<()> {
-    if config.conversation.read().working_mode.is_dev() {
-        dev::free_message(config, abort_signal, text).await;
+    if text.trim().is_empty() {
         return Ok(());
     }
-    if text.trim().is_empty() {
+    if config.conversation.read().working_mode.is_dev() {
+        let attachments = config.conversation.read().attachments.clone();
+        let message = match attachments {
+            Some(attachments) => attachments.text_message(text)?,
+            None => text.to_string(),
+        };
+        config.conversation.write().attachments = None;
+        dev::free_message(config, abort_signal, &message).await;
         return Ok(());
     }
     let attachments = config.conversation.write().attachments.take();
@@ -210,24 +216,16 @@ async fn run_command(
         return Ok(Flow::Continue);
     }
     let Some((command, args)) = find_command(cmd, args) else {
-        return match usage(cmd) {
-            Some(usage) => {
-                println!("{usage}");
-                Ok(Flow::Continue)
-            }
-            None => general::unknown_command(),
-        };
+        return general::unknown_command();
     };
-    if !command.is_valid(config.conversation.read().state()) {
-        if config.conversation.read().working_mode.is_dev() {
-            bail!("Command '{cmd}' is not available in CODE mode");
-        }
-        bail!("Command '{cmd}' is not available in current mode");
+    let state = config.conversation.read().state();
+    if !command.is_valid(state) {
+        bail!("{}", why_not(command, state));
     }
     let invocation = Invocation {
         config: config.clone(),
         abort_signal,
-        name: cmd.to_string(),
+        name: command.name.to_string(),
         args: args.map(|v| v.to_string()),
     };
     match command.handler {
@@ -252,19 +250,35 @@ fn find_command<'a>(
     Some((command, args))
 }
 
-/// For a verb typed without a known subcommand: its subcommands.
-fn usage(cmd: &str) -> Option<String> {
-    let names = REPL_COMMANDS.iter().map(|v| v.name);
-    let subcommands: Vec<&str> = names
-        .filter_map(|v| v.strip_prefix(cmd)?.strip_prefix(' '))
-        .collect();
-    let subcommands = subcommands.join("|");
-    (!subcommands.is_empty()).then(|| format!("Usage: {cmd} <{subcommands}>"))
+/// Why a command is not possible now.
+fn why_not(command: &ReplCommand, state: S) -> String {
+    let name = command.name;
+    let thing = name.split(' ').next().unwrap_or(name);
+    let (needed, refused) = match command.state {
+        True(needed) => (needed, S::empty()),
+        False(refused) => (S::empty(), refused),
+        TrueFalse(needed, refused) => (needed, refused),
+    };
+    let blocking = [
+        (S::DEV, "in CODE mode"),
+        (S::AGENT, "with an agent: `:agent leave` first"),
+        (S::SESSION, "in a session that has messages"),
+        (S::SESSION_EMPTY, "in a session: `:session leave` first"),
+    ];
+    let is_on = |flag: S| flag & state != S::empty();
+    let blocking = blocking.iter().find(|v| is_on(v.0 & refused));
+    match blocking {
+        Some((_, place)) => format!("`{name}` is not possible {place}"),
+        None if needed == S::DEV => format!("`{name}` is for CODE mode: `:code` first"),
+        None if needed == S::SESSION && is_on(S::SESSION_EMPTY) => "The session is empty".into(),
+        None if matches!(name, ":w" | ":wq") => "There is no session to save".into(),
+        None => format!("Nothing to act on: `{thing}` chooses one"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Flow, Handler, REPL_COMMANDS, find_command};
+    use super::{Flow, Handler, REPL_COMMANDS, find_command, why_not};
     use crate::chat::StateFlags;
 
     use std::collections::HashSet;
@@ -287,30 +301,39 @@ mod tests {
     }
 
     #[test]
-    fn subcommands_are_found_before_their_verb() {
-        // `:dev` is not a command: CODE mode is entered with `:code`.
-        assert!(
-            find_command(":dev", None).is_none(),
-            ":dev must be an unknown command"
-        );
+    fn actions_are_found_before_names() {
         let found = |cmd: &str, args: Option<&'static str>| {
             find_command(cmd, args).map(|(command, args)| (command.name, args))
         };
         assert_eq!(
-            found(":save", Some("role x")),
-            Some((":save role", Some("x")))
+            found(":role", Some("save x")),
+            Some((":role save", Some("x")))
         );
-        assert_eq!(found(":info", Some("role")), Some((":info role", None)));
-        assert_eq!(found(":info", None), Some((":info", None)));
-        assert_eq!(found(":history", None), Some((":history", None)));
-        assert_eq!(found(":stats", None), Some((":stats", None)));
-        // An argument that is no subcommand goes to the verb.
+        assert_eq!(found(":role", Some("edit")), Some((":role edit", None)));
+        assert_eq!(found(":role", None), Some((":role", None)));
         assert_eq!(
             found(":role", Some("coder hello")),
             Some((":role", Some("coder hello")))
         );
-        assert_eq!(found(":edit", Some("nope")), None);
-        assert_eq!(found(":nope", None), None);
+        for old in [
+            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev",
+        ] {
+            assert_eq!(found(old, Some("role")), None, "{old}");
+        }
+    }
+
+    #[test]
+    fn things_have_the_same_actions() {
+        for thing in [":role", ":session", ":agent", ":rag"] {
+            for action in ["show", "leave", "delete"] {
+                find(&format!("{thing} {action}"));
+            }
+        }
+        let count = REPL_COMMANDS
+            .iter()
+            .filter(|v| !v.name.contains(' '))
+            .count();
+        assert_eq!(count, 22, "few enough to know them all");
     }
 
     #[test]
@@ -319,77 +342,56 @@ mod tests {
             (Handler::Plain(x), Handler::Plain(y)) => std::ptr::fn_addr_eq(x, y),
             _ => false,
         };
-        assert!(same_run(":w", ":save session"));
+        assert!(same_run(":w", ":session save"));
         assert!(same_run(":q", ":exit"));
         assert_ne!(Flow::Continue, Flow::Exit);
     }
 
     #[test]
-    fn test_dev_mode_command_filtering() {
-        let dev = StateFlags::DEV;
-        let chat = StateFlags::empty();
-        for name in [":agent", ":role"] {
-            assert!(!find(name).is_valid(dev), "{name} must be refused in CODE");
-            assert!(
-                find(name).is_valid(chat),
-                "{name} must stay available in CHAT"
-            );
-        }
-        assert!(
-            !find(":session").is_valid(dev),
-            ":session must be refused in CODE"
-        );
-        for flags in [
-            StateFlags::empty(),
-            StateFlags::SESSION_EMPTY,
-            StateFlags::SESSION,
+    fn code_mode_has_its_own_commands() {
+        let is_valid = |name: &str, state| find(name).is_valid(state);
+        let (code, chat) = (StateFlags::DEV, StateFlags::empty());
+        for name in [
+            ":role",
+            ":session",
+            ":agent",
+            ":retry",
+            ":code",
+            ":session delete",
         ] {
-            assert!(
-                find(":session").is_valid(flags),
-                ":session must be available in CHAT (flags={flags:?})"
-            );
+            assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
-        assert!(!find(":save session").is_valid(dev));
-        assert!(find(":save session").is_valid(StateFlags::SESSION));
-        for name in [":w", ":wq"] {
-            assert!(!find(name).is_valid(dev), "{name} must be refused in CODE");
-            assert!(
-                find(name).is_valid(StateFlags::SESSION),
-                "{name} must be available with session"
-            );
-            assert!(
-                find(name).is_valid(StateFlags::SESSION_EMPTY),
-                "{name} must be available with session empty"
-            );
+        for name in [":chat", ":next", ":phase", ":phase exec"] {
+            assert!(is_valid(name, code) && !is_valid(name, chat), "{name}");
         }
         for name in [
-            ":help",
-            ":info",
-            ":stats",
-            ":edit config",
-            ":model",
-            ":file",
-            ":continue",
-            ":regenerate",
-            ":copy",
-            ":set",
-            ":delete",
-            ":exit",
-            ":q",
+            ":help", ":info", ":config", ":model", ":stats", ":file", ":set", ":exit",
         ] {
-            assert!(
-                find(name).is_valid(dev),
-                "{name} must stay available in CODE"
-            );
-            assert!(
-                find(name).is_valid(chat),
-                "{name} must stay available in CHAT"
-            );
+            assert!(is_valid(name, code) && is_valid(name, chat), "{name}");
         }
-        // `:edit config` must also work inside an agent.
-        assert!(
-            find(":edit config").is_valid(StateFlags::AGENT),
-            ":edit config must stay available in AGENT mode"
-        );
+        for name in [":w", ":wq", ":session save"] {
+            for session in [StateFlags::SESSION, StateFlags::SESSION_EMPTY] {
+                assert!(is_valid(name, session), "{name}");
+                assert!(!is_valid(name, session | code), "{name}");
+            }
+        }
+        assert!(is_valid(":config", StateFlags::AGENT));
+    }
+
+    #[test]
+    fn refusals_say_what_to_do() {
+        let why = |name: &str, state| {
+            let command = find(name);
+            assert!(!command.is_valid(state), "{name}");
+            why_not(command, state)
+        };
+        let none = StateFlags::empty();
+        assert!(why(":role edit", none).contains("`:role` chooses one"));
+        assert!(why(":phase exec", none).contains("`:code`"));
+        assert!(why(":wq", none).contains("no session"));
+        assert!(why(":role", StateFlags::AGENT).contains("`:agent leave`"));
+        assert!(why(":role", StateFlags::SESSION).contains("has messages"));
+        assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
+        assert!(why(":session clear", StateFlags::SESSION_EMPTY).contains("empty"));
     }
 }

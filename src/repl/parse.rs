@@ -123,10 +123,7 @@ mod tests {
             parse_command(" :set stream true  "),
             Some((":set", Some("stream true")))
         );
-        assert_eq!(
-            parse_command(":prompt \nabc\n"),
-            Some((":prompt", Some("abc")))
-        );
+        assert_eq!(parse_command(":role \nabc\n"), Some((":role", Some("abc"))));
     }
 
     #[test]

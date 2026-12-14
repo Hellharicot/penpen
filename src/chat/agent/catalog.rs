@@ -44,6 +44,12 @@ pub fn list_agents() -> Vec<String> {
     list_agents_from(&paths::agents_dir())
 }
 
+/// From its card. Empty when it has none.
+pub fn agent_description(name: &str) -> String {
+    let card = AgentDefinition::load(&paths::agent_card_file(name));
+    card.map(|v| v.description).unwrap_or_default()
+}
+
 /// The role of an internal agent: `dev` for `%dev%`. `None` for any other name.
 pub fn internal_agent_role(name: &str) -> Option<&str> {
     name.strip_prefix('%')

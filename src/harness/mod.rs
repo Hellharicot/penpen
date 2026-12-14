@@ -1109,7 +1109,7 @@ mod tests {
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
-            "spec must be LOCKED after :plan: {spec_fm:?}"
+            "spec must be LOCKED after the plan: {spec_fm:?}"
         );
         apply_phase_command_in(&dir, "exec").unwrap();
         let backlog_fm = read_state_file(&dir, "backlog.yaml").unwrap();
@@ -1138,7 +1138,7 @@ mod tests {
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
         assert!(
             spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
-            "spec must stay LOCKED after :review: {spec_fm:?}"
+            "spec must stay LOCKED after the review: {spec_fm:?}"
         );
         apply_phase_command_in(&dir, "specs").unwrap();
         let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();

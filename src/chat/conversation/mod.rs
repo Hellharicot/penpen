@@ -15,6 +15,7 @@ mod state;
 mod tools;
 mod usage;
 
+pub use self::delete::Kind;
 pub use self::history::LastMessage;
 pub use self::model::{ModelChoice, ModelStatus};
 pub use self::sessions::TEMP_SESSION_NAME;

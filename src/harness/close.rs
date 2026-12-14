@@ -37,7 +37,7 @@ pub fn verdict_options(verdict: Verdict) -> Vec<CloseAction> {
 pub fn close_action_label(action: CloseAction) -> &'static str {
     match action {
         CloseAction::MergeAndClose => "Merge `penpen` into the base branch and close",
-        CloseAction::BackToSpecs => "Go back to Phase 1 (:specs) with review.md",
+        CloseAction::BackToSpecs => "Go back to Phase 1 (`:phase specs`) with review.md",
         CloseAction::Abandon => "Abandon and exit to :chat",
     }
 }
