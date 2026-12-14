@@ -425,5 +425,33 @@
   },
   "chat_params_with_thinking": {
     "error": "`top_k` cannot be used with thinking (`reasoning.budget_tokens`)"
+  },
+  "models": {
+    "request": {
+      "url": "https://api.anthropic.com/v1/models?limit=1000",
+      "headers": {
+        "anthropic-version": "2023-06-01",
+        "x-api-key": "key"
+      },
+      "body": null
+    },
+    "result": [
+      {
+        "name": "claude-a",
+        "type": "chat",
+        "max_input_tokens": 1000000,
+        "max_output_tokens": 128000,
+        "require_max_tokens": true,
+        "supports_function_calling": true
+      },
+      {
+        "name": "claude-b",
+        "type": "chat",
+        "max_output_tokens": 8192,
+        "require_max_tokens": true,
+        "supports_vision": true,
+        "supports_function_calling": true
+      }
+    ]
   }
 }

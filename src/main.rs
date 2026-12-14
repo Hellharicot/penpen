@@ -29,7 +29,7 @@ use crate::config::log_config;
 use crate::render::render_error;
 use crate::repl::Repl;
 use crate::utils::{
-    IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, get_env_name,
+    AbortSignal, IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, get_env_name,
 };
 
 use crate::harness::tools::HarnessTools;
@@ -70,12 +70,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     let abort_signal = create_abort_signal();
 
     if cli.sync_models {
-        let url = config.settings.providers.read().sync_models_url();
-        let sync = sync_models(&url);
-        let path = abortable_run_with_spinner(sync, "Fetching models.yaml", abort_signal).await?;
-        println!("✓ Fetched '{url}'");
-        println!("✓ Updated '{}'", path.display());
-        return Ok(());
+        return sync_client_models(&config, abort_signal).await;
     }
 
     if cli.list_models {
@@ -169,6 +164,23 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         }
     }
     Repl::init(&config)?.run(first_message).await
+}
+
+async fn sync_client_models(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
+    let settings = config.settings.providers.read().clone();
+    let sync = sync_models(&settings);
+    let (results, path) = abortable_run_with_spinner(sync, "Listing models", abort_signal).await?;
+    for (client, result) in &results {
+        match result {
+            Ok(count) => println!("✓ {client}: {count} models"),
+            Err(err) => println!("✗ {client}: {err:#}"),
+        }
+    }
+    if results.iter().all(|(_, result)| result.is_err()) {
+        bail!("No models were updated");
+    }
+    println!("Saved to '{}'", path.display());
+    Ok(())
 }
 
 fn setup_logger() -> Result<()> {

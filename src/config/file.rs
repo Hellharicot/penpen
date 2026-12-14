@@ -68,7 +68,6 @@ pub(crate) struct ConfigFile {
     left_prompt: Option<String>,
     right_prompt: Option<String>,
     user_agent: Option<String>,
-    sync_models_url: Option<String>,
     clients: Vec<ProviderEntry>,
     read_commands: Vec<String>,
     test_commands: Vec<String>,
@@ -121,7 +120,6 @@ impl Default for ConfigFile {
             left_prompt: None,
             right_prompt: None,
             user_agent: None,
-            sync_models_url: None,
             clients: vec![],
             read_commands: vec![],
             test_commands: vec![],
@@ -323,9 +321,6 @@ impl ConfigFile {
         if let Some(v) = read_env_value::<String>(&get_env_name("user_agent")) {
             self.user_agent = v;
         }
-        if let Some(v) = read_env_value::<String>(&get_env_name("sync_models_url")) {
-            self.sync_models_url = v;
-        }
         if let Some(Some(v)) = read_env_bool(&get_env_name("system_prompt_date")) {
             self.system_prompt_date = v;
         }
@@ -376,7 +371,6 @@ impl ConfigFile {
             providers: shared(ProviderSettings {
                 clients: self.clients,
                 user_agent: self.user_agent,
-                sync_models_url: self.sync_models_url,
             }),
             display: shared(DisplaySettings {
                 highlight: self.highlight,

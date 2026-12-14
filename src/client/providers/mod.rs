@@ -15,6 +15,7 @@ mod mistral;
 mod openai;
 
 pub mod helpers;
+pub mod models_api;
 pub mod openai_dialect;
 pub mod provider;
 pub mod rerank;
@@ -24,6 +25,7 @@ pub mod wire_format;
 use self::provider::Provider;
 
 pub use self::openai::{COMPATIBLE_KIND as OPENAI_COMPATIBLE, known_host as compatible_api_base};
+pub use self::openai_dialect::guess_model;
 pub use self::provider::SetupPrompt;
 
 /// Every provider, in the order the first-run setup offers them.

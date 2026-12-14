@@ -33,7 +33,7 @@ pub fn show_request(request: &RequestData) {
 }
 
 fn describe(request: &RequestData) -> String {
-    let mut lines = vec![format!("POST {}", request.url)];
+    let mut lines = vec![format!("{} {}", request.method(), request.url)];
     for (name, value) in &request.headers {
         let is_secret = name.contains("key") || name == "authorization";
         let value = if is_secret { "***" } else { value };
@@ -41,7 +41,9 @@ fn describe(request: &RequestData) -> String {
     }
     let mut body = request.body.clone();
     shorten_data(&mut body);
-    lines.push(format!("{body:#}"));
+    if !body.is_null() {
+        lines.push(format!("{body:#}"));
+    }
     lines.join("\n")
 }
 

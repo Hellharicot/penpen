@@ -1,6 +1,6 @@
 //! `openai-compatible`: any server that speaks OpenAI's API. The known ones can be
 //! named directly as a `type`.
-use crate::client::providers::openai_dialect::{OpenAiEmbeddings, OpenAiFormat};
+use crate::client::providers::openai_dialect::{MODELS, OpenAiEmbeddings, OpenAiFormat};
 use crate::client::providers::provider::{ApiKeyProvider, KnownHost};
 use crate::client::providers::rerank::CommonRerank;
 
@@ -8,6 +8,7 @@ pub const KIND: &str = "openai-compatible";
 
 pub const OPENAI_COMPATIBLE: ApiKeyProvider = ApiKeyProvider {
     key_required: false,
+    models: Some(&MODELS),
     embeddings: Some((&OpenAiEmbeddings, "/embeddings")),
     rerank: Some((&CommonRerank, "/rerank")),
     setup_prompts: &[],

@@ -75,7 +75,6 @@ tool_color: Cyan
 left_prompt: left
 right_prompt: right
 user_agent: agent/1
-sync_models_url: https://example.test/models.yaml
 read_commands: [jq]
 test_commands: [cargo test]
 oracle_timeout_secs: 7
@@ -180,10 +179,6 @@ clients:
         let providers = settings.providers.read();
         assert_eq!(providers.clients.len(), 1);
         assert_eq!(providers.user_agent.as_deref(), Some("agent/1"));
-        assert_eq!(
-            providers.sync_models_url.as_deref(),
-            Some("https://example.test/models.yaml")
-        );
     }
 }
 

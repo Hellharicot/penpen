@@ -12,7 +12,7 @@ use super::{
     ChatCompletionsData, ChatCompletionsOutput, EmbeddingsData, EmbeddingsOutput, Model, ModelType,
     RerankData, RerankOutput, SseHandler,
 };
-use crate::config::providers::ProviderEntry;
+use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::settings::{ProviderSettings, Shared};
 use crate::utils::set_proxy;
 
@@ -22,6 +22,8 @@ use reqwest::{Client as ReqwestClient, RequestBuilder};
 use serde_json::{Map, Value};
 
 use std::time::Duration;
+
+const MODELS_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[async_trait::async_trait]
 pub trait Client: Sync + Send {
@@ -93,21 +95,6 @@ struct ApiClient {
 }
 
 impl ApiClient {
-    fn http_client(&self) -> Result<ReqwestClient> {
-        let mut builder = ReqwestClient::builder();
-        if let Some(proxy) = &self.entry.extra.proxy {
-            builder = set_proxy(builder, proxy)?;
-        }
-        if let Some(user_agent) = &self.user_agent {
-            builder = builder.user_agent(user_agent);
-        }
-        let timeout = self.entry.extra.connect_timeout.unwrap_or(10);
-        builder
-            .connect_timeout(Duration::from_secs(timeout))
-            .build()
-            .context("Failed to build client")
-    }
-
     fn request(&self, api: Api, mut body: Value) -> Result<RequestBuilder> {
         let no_extensions = Map::new();
         let provider_extensions = match api {
@@ -116,19 +103,60 @@ impl ApiClient {
         };
         let model_extensions = &self.model.data().extensions;
         apply_extensions(&mut body, provider_extensions, model_extensions)?;
-        let http = self.http_client()?;
+        let http = http_client(&self.entry, self.user_agent.as_deref())?;
         let request = self.provider.request(&self.entry, &self.model, api, body)?;
         Ok(into_builder(request, &http))
     }
 
     async fn send(&self, api: Api, body: Value) -> Result<Value> {
-        let response = self.request(api, body)?.send().await?;
-        let status = response.status();
-        let reply: Value = response.json().await?;
-        catch_error(&reply, status.as_u16())?;
-        debug!("non-stream-data: {reply}");
-        Ok(reply)
+        read_reply(self.request(api, body)?).await
     }
+}
+
+fn http_client(entry: &ProviderEntry, user_agent: Option<&str>) -> Result<ReqwestClient> {
+    let mut builder = ReqwestClient::builder();
+    if let Some(proxy) = &entry.extra.proxy {
+        builder = set_proxy(builder, proxy)?;
+    }
+    if let Some(user_agent) = user_agent {
+        builder = builder.user_agent(user_agent);
+    }
+    let timeout = entry.extra.connect_timeout.unwrap_or(10);
+    builder
+        .connect_timeout(Duration::from_secs(timeout))
+        .build()
+        .context("Failed to build client")
+}
+
+async fn read_reply(request: RequestBuilder) -> Result<Value> {
+    let response = request.send().await?;
+    let status = response.status();
+    let reply: Value = response.json().await?;
+    catch_error(&reply, status.as_u16())?;
+    debug!("non-stream-data: {reply}");
+    Ok(reply)
+}
+
+/// The models the API of a client lists, sorted by name.
+pub async fn fetch_models(
+    entry: &ProviderEntry,
+    user_agent: Option<&str>,
+) -> Result<Vec<ModelData>> {
+    let provider =
+        find_provider(&entry.kind).ok_or_else(|| anyhow!("Unknown type '{}'", entry.kind))?;
+    let api = provider.models_api().ok_or_else(|| {
+        anyhow!("Its API does not list the models you can use: add them to `models` in the config")
+    })?;
+    let request = provider.request(entry, &Model::default(), Api::Models, Value::Null)?;
+    let request = into_builder(request, &http_client(entry, user_agent)?);
+    let reply = read_reply(request.timeout(MODELS_TIMEOUT)).await?;
+    let mut models = (api.read)(&reply);
+    if models.is_empty() {
+        bail!("No models in the reply of its API");
+    }
+    models.sort_by(|a, b| a.name.cmp(&b.name));
+    models.dedup_by(|a, b| a.name == b.name);
+    Ok(models)
 }
 
 #[async_trait::async_trait]
