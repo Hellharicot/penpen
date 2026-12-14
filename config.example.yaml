@@ -40,7 +40,7 @@ repl:
 # ---- Tools the model can use ----
 tools:
   enabled: true
-  use: null                       # Outside of agents, e.g. fs,web_search
+  use: null                       # Outside of agents. Tools and toolkits, e.g. read,web_search
   max_output_chars: 12000         # What a tool gives beyond this is cut
   keep_last_turns: 6              # Tool outputs of older turns are no longer sent
 
@@ -71,6 +71,7 @@ files:
 
 # ---- CODE mode ----
 code:
+  # The commands also apply to the `read` and `shell` toolkits, outside of CODE mode.
   # Agents can read your project without asking (ls, cat, rg, git log...). Anything else
   # needs your approval, unless you list it here. Each entry is the start of a command:
   # `cargo test` allows `cargo test --lib`, but not `cargo publish`.

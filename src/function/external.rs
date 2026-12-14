@@ -3,7 +3,6 @@ use crate::config::paths;
 use crate::utils::{IS_STDOUT_TERMINAL, dimmed_text, run_command, temp_file};
 
 use anyhow::{Context, Result, anyhow};
-use serde_json::Value;
 
 use std::collections::HashMap;
 use std::fs;
@@ -33,16 +32,6 @@ impl ToolCommand {
 pub struct ToolRun {
     pub exit_code: i32,
     pub output: Option<String>,
-    /// Tokens spent by the tool itself, when it called a model.
-    pub usage: Option<ToolUsage>,
-}
-
-#[derive(Default)]
-pub struct ToolUsage {
-    pub input_tokens: u64,
-    pub cached_tokens: u64,
-    pub output_tokens: u64,
-    pub cost: f64,
 }
 
 pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
@@ -102,8 +91,6 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
 
     let output_file = temp_file("-eval-", "");
     envs.insert("LLM_OUTPUT".into(), output_file.display().to_string());
-    let usage_file = temp_file("-usage-", "");
-    envs.insert("PENPEN_USAGE_FILE".into(), usage_file.display().to_string());
 
     #[cfg(windows)]
     let cmd_name = polyfill_cmd_name(&cmd_name, &bin_dirs);
@@ -114,8 +101,6 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
     }
     let exit_code = run_command(&cmd_name, &cmd_args, Some(envs))
         .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;
-    let usage = read_usage(&usage_file);
-    let _ = fs::remove_file(&usage_file);
     let mut output = None;
     if output_file.exists() {
         let contents =
@@ -125,27 +110,7 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
         }
         let _ = fs::remove_file(&output_file);
     };
-    Ok(ToolRun {
-        exit_code,
-        output,
-        usage,
-    })
-}
-
-/// Sums the JSON lines a tool appended to `PENPEN_USAGE_FILE`.
-fn read_usage(path: &Path) -> Option<ToolUsage> {
-    let contents = fs::read_to_string(path).ok()?;
-    let mut usage = None;
-    for line in contents.lines() {
-        if let Ok(entry) = serde_json::from_str::<Value>(line) {
-            let total: &mut ToolUsage = usage.get_or_insert_default();
-            total.input_tokens += entry["input"].as_u64().unwrap_or(0);
-            total.cached_tokens += entry["cached"].as_u64().unwrap_or(0);
-            total.output_tokens += entry["output"].as_u64().unwrap_or(0);
-            total.cost += entry["cost"].as_f64().unwrap_or(0.0);
-        }
-    }
-    usage
+    Ok(ToolRun { exit_code, output })
 }
 
 #[cfg(not(windows))]

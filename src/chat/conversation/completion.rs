@@ -88,14 +88,10 @@ impl Conversation {
                     if prefix.is_empty() {
                         values.push("all".to_string());
                     }
-                    values.extend(
-                        self.tool_registry
-                            .read()
-                            .functions
-                            .declarations()
-                            .iter()
-                            .map(|v| v.name.clone()),
-                    );
+                    let tools = self.tool_registry.read();
+                    values.extend(tools.toolkits.names().map(|v| v.to_string()));
+                    let declared = tools.functions.declarations().iter();
+                    values.extend(declared.map(|v| v.name.clone()));
                     values
                         .into_iter()
                         .filter(|v| !ignores.contains(v.as_str()))

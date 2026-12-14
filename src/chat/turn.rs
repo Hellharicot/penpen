@@ -1,6 +1,6 @@
 //! One exchange with the model: send the input, show the answer, record usage and
 //! evaluate the tools it asks for.
-use crate::chat::{Input, RoleLike, eval_tool_calls};
+use crate::chat::{Input, RoleLike, eval_input_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
 use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
@@ -78,7 +78,7 @@ pub async fn call_chat_completions(
             }
             Ok((
                 text,
-                eval_tool_calls(input.context(), tool_calls, Some(abort_signal.clone())).await?,
+                eval_input_calls(input, tool_calls, abort_signal.clone()).await?,
             ))
         }
         Err(err) => Err(err),
@@ -120,7 +120,7 @@ pub async fn call_chat_completions_streaming(
             }
             Ok((
                 text,
-                eval_tool_calls(input.context(), tool_calls, Some(abort_signal.clone())).await?,
+                eval_input_calls(input, tool_calls, abort_signal.clone()).await?,
             ))
         }
         Err(err) => {

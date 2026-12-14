@@ -174,9 +174,34 @@ Integrate external tools to automate tasks, retrieve information, and perform ac
 
 ![penpen-tool](https://github.com/user-attachments/assets/7459a111-7258-4ef0-a2dd-624d0f1b4f92)
 
+#### Built-in Toolkits
+
+Roles and agents can use the tools of CODE mode. Name them, or their toolkit, in `use_tools` of a role or an agent, or in `tools.use` in `config.yaml` for the rest:
+
+| Toolkit | Tools | Use |
+| --- | --- | --- |
+| `read` | `run_read` | Reads the files of the current folder and its git history, without asking. |
+| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands`, and asks you for anything else. See [Commands Agents Can Run](#commands-agents-can-run). |
+| `code` | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
+| `web` | `web_search` | Only with the key of a search provider. |
+
+The model gets the tools that you name at once. Those of a toolkit only take room once it has loaded it with `load_toolkit`, unless there is only one. Your own toolkits are in `tools/toolkits.yaml`: one with the same name as a built-in one replaces it.
+
+#### Agents That Call Others
+
+List in the `agent_card.yaml` of an agent those it may call. It then gets the `delegate` tool:
+
+```yaml
+name: lead
+use_tools: read
+delegates: [architect, dev]
+```
+
+The agent it calls has its own model, instructions and tools. It starts from nothing each time, so it only knows the task it is given, and only its final answer goes back. It cannot call others itself. What it spends counts in your session.
+
 #### Web Search
 
-`web_search` is built in: give it to the model with `tools.use: web_search` in `config.yaml`, in a toolkit, or in `use_tools` of an agent. It searches with Tavily, Linkup or Staan, whose keys are `TAVILY_API_KEY`, `LINKUP_API_KEY` and `STAAN_API_KEY`. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now. The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. See [clients.example.yaml](clients.example.yaml) for the defaults, and for where they process your searches.
+`web_search` searches with Tavily, Linkup or Staan, whose keys are `TAVILY_API_KEY`, `LINKUP_API_KEY` and `STAAN_API_KEY`. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now. The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. See [clients.example.yaml](clients.example.yaml) for the defaults, and for where they process your searches.
 
 #### AI Agents (CLI version of OpenAI GPTs)
 
@@ -234,7 +259,7 @@ code:
         checkOnSave: false
 ```
 
-Only the agents that need them get these tools:
+In CODE mode, only the agents that need them get these tools:
 
 | Tool | Agents | Use |
 | --- | --- | --- |
@@ -244,7 +269,7 @@ Only the agents that need them get these tools:
 | `trace_calls` | `%outliner%` | What does this function call, and what calls it? |
 | `rename_symbol` | `%dev%` | Renames it everywhere, once you have accepted. |
 
-A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. An agent waits for that up to `language_server_timeout_secs` (120 by default).
+A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
 
 No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. `config.example.yaml` has examples for other languages. Without any, `%outliner%` works with text searches.
 

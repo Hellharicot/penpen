@@ -15,6 +15,9 @@ pub struct AgentDefinition {
     pub version: String,
     #[serde(default)]
     pub use_tools: Option<String>,
+    /// The agents it may call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub delegates: Vec<String>,
     #[serde(default)]
     pub instructions: String,
     #[serde(default)]

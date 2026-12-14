@@ -27,6 +27,15 @@ impl AppContext {
     }
 
     pub fn with_native_tools(mut self, native_tools: Arc<dyn NativeTools>) -> Self {
+        {
+            let mut tools = self.tool_registry.write();
+            for (name, toolkit, declarations) in native_tools.toolkits(&self.settings) {
+                for declaration in declarations {
+                    tools.functions.add_built_in(declaration);
+                }
+                tools.toolkits.add_built_in(name, toolkit);
+            }
+        }
         self.native_tools = Some(native_tools);
         self
     }

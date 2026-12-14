@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 use std::env;
 use std::time::Duration;
 
-const TOOL: &str = "web_search";
+pub const WEB_SEARCH: &str = "web_search";
 /// Until a provider is known.
 const DECLARATION: &str = include_str!("../../../assets/harness/tools/web_search.yaml");
 const DEFAULT_RESULTS: i64 = 5;
@@ -177,7 +177,7 @@ pub fn describe_web_search(functions: &mut [FunctionDeclaration], settings: &Sea
     let Some(provider) = search_provider(settings) else {
         return;
     };
-    for function in functions.iter_mut().filter(|v| v.name == TOOL) {
+    for function in functions.iter_mut().filter(|v| v.name == WEB_SEARCH) {
         *function = api(provider).declaration(settings);
     }
 }

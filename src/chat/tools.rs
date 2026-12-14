@@ -1,9 +1,12 @@
 //! Evaluates the tool calls a model asks for, and the socket that other modules
 //! plug their built-in tools into.
-use crate::chat::AppContext;
-use crate::client::{ToolCall, ToolResult};
+use crate::chat::delegate::{DELEGATE, delegate};
+use crate::chat::{AppContext, Input};
+use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
+use crate::config::settings::Settings;
 use crate::function::{
-    ToolCommand, eval_web_search, print_tool_call, run_tool_command, truncate_tool_output,
+    ToolCommand, Toolkit, WEB_SEARCH, eval_web_search, print_tool_call, run_tool_command,
+    truncate_tool_output,
 };
 use crate::utils::AbortSignal;
 
@@ -12,10 +15,21 @@ use serde_json::{Value, json};
 
 use std::fmt::Debug;
 
+const LOAD_TOOLKIT: &str = "load_toolkit";
+
+/// Its name, what it is, and its tools.
+pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
+
 /// Tools implemented in Rust by a module above `chat`. The entry point plugs an
 /// implementation into `AppContext`, so `chat` never names that module.
 #[async_trait::async_trait]
 pub trait NativeTools: Debug + Send + Sync {
+    /// Those that roles and agents can use.
+    fn toolkits(&self, settings: &Settings) -> Vec<NativeToolkit>;
+
+    /// Adds what depends on the settings of now to what the model is told.
+    fn describe(&self, functions: &mut Vec<FunctionDeclaration>, settings: &Settings);
+
     /// Offered every call before any other tool. `None` declines the call; any
     /// value, including an error object, is its final result.
     async fn try_eval(
@@ -34,6 +48,24 @@ pub async fn eval_tool_calls(
     calls: Vec<ToolCall>,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Vec<ToolResult>> {
+    eval_calls(context, None, calls, abort_signal).await
+}
+
+/// The same for a message of the user: only what the model was offered can run.
+pub async fn eval_input_calls(
+    input: &Input,
+    calls: Vec<ToolCall>,
+    abort_signal: AbortSignal,
+) -> Result<Vec<ToolResult>> {
+    eval_calls(input.context(), Some(input), calls, Some(abort_signal)).await
+}
+
+async fn eval_calls(
+    context: &AppContext,
+    input: Option<&Input>,
+    calls: Vec<ToolCall>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Vec<ToolResult>> {
     if calls.is_empty() {
         return Ok(vec![]);
     }
@@ -45,7 +77,10 @@ pub async fn eval_tool_calls(
     let mut is_all_null = true;
     for call in calls {
         print_tool_call(&context.settings.display, &call.name, &call.arguments);
-        let mut output = eval_tool_call(context, &call, abort_signal.clone()).await;
+        let mut output = match input {
+            Some(input) => eval_offered_call(input, &call, abort_signal.clone()).await,
+            None => eval_tool_call(context, &call, abort_signal.clone()).await,
+        };
         if output.is_null() {
             output = json!("DONE");
         } else {
@@ -62,25 +97,50 @@ pub async fn eval_tool_calls(
     Ok(results)
 }
 
+async fn eval_offered_call(
+    input: &Input,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Value {
+    let name = &call.name;
+    let is_offered = name == LOAD_TOOLKIT || input.functions().iter().any(|v| v.name == *name);
+    if !is_offered {
+        return json!({"error": format!("Unexpected call: you have no tool `{name}`")});
+    }
+    let context = input.context();
+    let is_own = context.tool_registry.read().functions.is_own(name);
+    match is_own {
+        true => to_output(eval_external_tool(context, call)),
+        false => eval_tool_call(context, call, abort_signal).await,
+    }
+}
+
+fn to_output(result: Result<Value>) -> Value {
+    result.unwrap_or_else(|err| json!({"error": format!("{err:#}")}))
+}
+
 async fn eval_tool_call(
     context: &AppContext,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
 ) -> Value {
     if let Some(native_tools) = &context.native_tools
-        && let Some(output) = native_tools.try_eval(context, call, abort_signal).await
+        && let Some(output) = native_tools
+            .try_eval(context, call, abort_signal.clone())
+            .await
     {
         return output;
     }
     let result = match call.name.as_str() {
-        "web_search" => {
+        WEB_SEARCH => {
             let settings = &context.settings;
             eval_web_search(&settings.tools, &settings.search, &call.arguments).await
         }
-        "load_toolkit" => Ok(load_toolkit(context, call)),
+        LOAD_TOOLKIT => Ok(load_toolkit(context, call)),
+        DELEGATE => delegate(context, &call.arguments, abort_signal).await,
         _ => eval_external_tool(context, call),
     };
-    result.unwrap_or_else(|err| json!({"error": err.to_string()}))
+    to_output(result)
 }
 
 fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
@@ -112,14 +172,6 @@ fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
     command.args.push(arguments.to_string());
 
     let run = run_tool_command(command)?;
-    if let Some(usage) = run.usage {
-        context.conversation.write().record_subagent_usage(
-            usage.input_tokens,
-            usage.cached_tokens,
-            usage.output_tokens,
-            usage.cost,
-        );
-    }
     let output = run
         .output
         .map(|v| truncate_tool_output(v, &context.settings.tools));
@@ -136,11 +188,12 @@ fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NativeTools, eval_tool_calls};
-    use crate::chat::AppContext;
-    use crate::client::{ToolCall, ToolResult};
-    use crate::function::Toolkits;
-    use crate::utils::AbortSignal;
+    use super::{NativeToolkit, NativeTools, eval_input_calls, eval_tool_calls};
+    use crate::chat::{AppContext, Input};
+    use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
+    use crate::config::settings::Settings;
+    use crate::function::{Toolkit, Toolkits};
+    use crate::utils::{AbortSignal, create_abort_signal};
 
     use parking_lot::Mutex;
     use serde_json::{Value, json};
@@ -160,6 +213,25 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NativeTools for StubTools {
+        fn toolkits(&self, _settings: &Settings) -> Vec<NativeToolkit> {
+            let declare = |name: &str| FunctionDeclaration {
+                name: name.to_string(),
+                description: String::new(),
+                parameters: Default::default(),
+            };
+            let toolkit = Toolkit {
+                description: String::new(),
+                tools: vec!["mine".into(), "quiet".into()],
+            };
+            vec![("stub", toolkit, vec![declare("mine"), declare("quiet")])]
+        }
+
+        fn describe(&self, functions: &mut Vec<FunctionDeclaration>, _settings: &Settings) {
+            for function in functions {
+                function.description = "described".into();
+            }
+        }
+
         async fn try_eval(
             &self,
             _context: &AppContext,
@@ -196,6 +268,30 @@ mod tests {
         assert!(declined.contains("Unexpected call: missing"), "{declined}");
         assert_eq!(*stub.offered.lock(), ["mine", "missing"]);
         assert_eq!(*stub.finished.lock(), ["mine", "missing"]);
+    }
+
+    #[tokio::test]
+    async fn the_model_can_only_call_what_it_was_offered() {
+        let (context, _) = plugged();
+        let run = async |use_tools: &str, names: &[&str]| {
+            context.conversation.write().use_tools = Some(use_tools.to_string());
+            let input = Input::from_str(&context, "hello", None);
+            let calls = names.iter().map(|v| call(v, json!({"name": "stub"})));
+            let results = eval_input_calls(&input, calls.collect(), create_abort_signal()).await;
+            let results = results.unwrap().into_iter().map(|v| v.output);
+            results.collect::<Vec<_>>()
+        };
+        assert_eq!(run("mine", &["mine"]).await, [json!({"from": "stub"})]);
+        for use_tools in ["quiet", "stub"] {
+            let error = run(use_tools, &["mine"]).await[0]["error"].to_string();
+            assert!(error.contains("you have no tool `mine`"), "{error}");
+        }
+        // Some models load a toolkit and use it at once.
+        let outputs = run("stub", &["load_toolkit", "mine"]).await;
+        assert_eq!(outputs[1], json!({"from": "stub"}));
+
+        let functions = Input::from_str(&context, "hello", None).functions();
+        assert_eq!(functions[0].description, "described");
     }
 
     #[tokio::test]
