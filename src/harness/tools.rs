@@ -22,14 +22,16 @@ use crate::harness::oracle::{
 use crate::harness::outline::check_scope;
 use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
+use crate::harness::sandbox::{Sandbox, is_available};
 use crate::harness::state::{Status, simple_state, spec_state};
 use crate::harness::test_scope::TestsGuard;
 use crate::harness::{BranchGuard, CommitType, git_commit_task, project_harness_dir, repo_root};
 use crate::utils::{
-    AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, ensure_newline_if_needed,
-    select_menu,
+    AbortSignal, IS_STDIN_TERMINAL, color_text, confirm, create_abort_signal, dimmed_text,
+    ensure_newline_if_needed, select_menu,
 };
 
+use anstyle::{AnsiColor, Color};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
@@ -38,6 +40,9 @@ use std::path::Path;
 
 const REFUSED: &str = "denied by the user. Do not try to get the same result with another \
                        command or tool: go on without it, or say that you are blocked";
+
+const MAX_DIFF_LINES: usize = 120;
+const MAX_LISTED_FILES: usize = 50;
 
 /// What roles and agents can use outside of CODE mode. `run_read` is in `shell` too, as the
 /// others refuse what it can run.
@@ -165,6 +170,17 @@ fn current_pilot(context: &AppContext) -> Option<String> {
 /// In a chat, nothing is recorded, and the branch of the user is theirs to change.
 fn is_code_mode(context: &AppContext) -> bool {
     context.conversation.read().working_mode.is_dev() || current_pilot(context).is_some()
+}
+
+/// Only for what changes the files of the project: never for a command outside of the sandbox,
+/// an approved backlog or a question.
+fn is_yes_man(context: &AppContext) -> bool {
+    let is_code_mode = is_code_mode(context);
+    let conversation = context.conversation.read();
+    match is_code_mode {
+        true => dev_state(&conversation).is_yes_man,
+        false => conversation.agent.as_ref().is_some_and(|v| v.is_yes_man()),
+    }
 }
 
 /// Who is asking something of the user.
@@ -351,7 +367,11 @@ async fn rename(
 ) -> Result<Value> {
     let rename = prepare_rename(&context.settings, &call.arguments, abort_signal).await?;
     let reason = "it writes files";
-    if let Some(refusal) = ask_authorization(context, call, &rename.describe(), reason).await {
+    if is_yes_man(context) {
+        println!("{}", rename.describe());
+        println!("✓ accepted (yes_man)");
+    } else if let Some(refusal) = ask_authorization(context, call, &rename.describe(), reason).await
+    {
         return Ok(refusal);
     }
     Ok(json!({"output": rename.apply()?}))
@@ -432,11 +452,22 @@ async fn eval_shell_command(
     let cwd = std::env::current_dir().context("Unable to read current directory")?;
     let decision = decide(&context.settings.harness.read(), &cwd, &call.name, &line);
     let mut warning = None;
+    let mut sandbox = None;
+    let is_outside = call.arguments["outside_sandbox"] == true;
     let job = match decision {
         Decision::Run(plan) => Job::Plan(plan),
         Decision::Refuse(reason) => bail!("Command not run: {reason}"),
         Decision::Ask(reason) => {
-            if let Some(refusal) = ask_authorization(context, call, &line, &reason).await {
+            if !is_outside {
+                sandbox = Sandbox::new(&cwd)?;
+            }
+            let reason = match is_outside && is_available() {
+                true => format!("{reason}. It asks to run outside of the sandbox"),
+                false => reason,
+            };
+            if sandbox.is_none()
+                && let Some(refusal) = ask_authorization(context, call, &line, &reason).await
+            {
                 return Ok(refusal);
             }
             if call.name == "run_oracle" && line.contains(['|', ';']) {
@@ -444,9 +475,12 @@ async fn eval_shell_command(
                     "`|`, `||` and `;` can hide a failure: check the output, not only `exit_code`",
                 );
             }
-            Job::Approved {
-                line,
-                cwd: cwd.clone(),
+            match &sandbox {
+                Some(sandbox) => Job::Plan(sandbox.plan(&line, &cwd)),
+                None => Job::Approved {
+                    line,
+                    cwd: cwd.clone(),
+                },
             }
         }
     };
@@ -460,7 +494,10 @@ async fn eval_shell_command(
         Ok(repo) if is_tester && call.name != "run_read" => Some(TestsGuard::new(repo)?),
         _ => None,
     };
-    let result = run_command(&context.settings, job, timeout_secs, abort_signal).await;
+    let mut result = run_command(&context.settings, job, timeout_secs, abort_signal).await;
+    if let (Ok(output), Some(sandbox)) = (&result, sandbox) {
+        result = accept_changes(context, call, sandbox, output.clone()).await;
+    }
     let problem = guard.map(|v| v.restore()).transpose()?.flatten();
     if let Some(problem) = &problem {
         println!("⚠ {problem}.");
@@ -488,6 +525,121 @@ async fn eval_shell_command(
     Ok(output)
 }
 
+/// Writes in the project what the command did in the sandbox, if the user accepts it. Returns
+/// what to tell the agent. What a check writes is only for itself.
+async fn accept_changes(
+    context: &AppContext,
+    call: &ToolCall,
+    sandbox: Sandbox,
+    mut output: Value,
+) -> Result<Value> {
+    if output["exit_code"] != 0 {
+        output["sandbox"] = "It ran without the network, with Git read-only and nothing outside \
+                             of the project. Only if that is why it failed, call it again with \
+                             `outside_sandbox`."
+            .into();
+    }
+    if call.name == "run_oracle" {
+        return Ok(output);
+    }
+    if output["timed_out"] == true {
+        output["changes"] = "thrown away, as it did not end in time".into();
+        return Ok(output);
+    }
+    let (changes, diff) = spawn_blocking(move || {
+        let changes = sandbox.changes()?;
+        let diff = changes.diff()?;
+        anyhow::Ok((changes, diff))
+    })
+    .await??;
+    if changes.is_empty() {
+        output["changes"] = "none".into();
+        return Ok(output);
+    }
+    if is_yes_man(context) {
+        print_diff(&diff, MAX_DIFF_LINES);
+        println!("✓ accepted (yes_man)");
+    } else if let Some(refusal) = ask_changes(context, call, &output, &diff).await {
+        return Ok(refusal);
+    }
+    let files = changes.files();
+    spawn_blocking(move || changes.apply()).await??;
+    output["changes"] = match files.len() {
+        0 => "written: files that Git ignores".into(),
+        _ => json!(files.iter().take(MAX_LISTED_FILES).collect::<Vec<_>>()),
+    };
+    Ok(output)
+}
+
+/// Returns the refusal, if any.
+async fn ask_changes(
+    context: &AppContext,
+    call: &ToolCall,
+    output: &Value,
+    diff: &[String],
+) -> Option<Value> {
+    if !*IS_STDIN_TERMINAL {
+        return Some(json!({"error": REFUSED, "reason": "it changes files"}));
+    }
+    let line = printable(str_argument(call, "command"));
+    let failed = match output["exit_code"].as_i64() {
+        Some(0) | None => String::new(),
+        Some(code) => format!("\n\n⚠ It failed (exit code {code})."),
+    };
+    let message = format!("wants to change files, with:\n\n{line}{failed}\n");
+    print_intervention_banner(context, &message);
+    print_diff(diff, MAX_DIFF_LINES);
+    let mut is_cut = diff.len() > MAX_DIFF_LINES;
+    loop {
+        let mut options = vec![
+            // First, as Enter picks it.
+            "❌ deny  [default]".to_string(),
+            "✅ accept".to_string(),
+            "✏️ clarify".to_string(),
+        ];
+        if is_cut {
+            options.push("📄 show the whole diff".to_string());
+        }
+        let title = "Write these changes to the project?";
+        let decision = spawn_blocking(move || select_menu(title, options)).await;
+        match decision {
+            Ok(Some(1)) => return None,
+            Ok(Some(2)) => return Some(ask_clarification().await),
+            Ok(Some(3)) => {
+                print_diff(diff, usize::MAX);
+                is_cut = false;
+            }
+            _ => return Some(json!({"error": REFUSED})),
+        }
+    }
+}
+
+fn print_diff(diff: &[String], max_lines: usize) {
+    print!("{}", ensure_newline_if_needed());
+    for line in diff.iter().take(max_lines) {
+        let color = match line.chars().next() {
+            Some('+') => AnsiColor::Green,
+            Some('-') => AnsiColor::Red,
+            Some('●') => AnsiColor::Yellow,
+            Some('@') => {
+                println!("{}", dimmed_text(&printable(line)));
+                continue;
+            }
+            _ => {
+                println!("{}", printable(line));
+                continue;
+            }
+        };
+        println!("{}", color_text(&printable(line), Color::Ansi(color)));
+    }
+    if diff.len() > max_lines {
+        println!(
+            "{}",
+            dimmed_text(&format!("… {} more lines", diff.len() - max_lines))
+        );
+    }
+}
+
 /// The branch of the user, which gets the work at the end.
 fn base_branch(context: &AppContext) -> Option<String> {
     if !is_code_mode(context) {
@@ -505,13 +657,25 @@ fn names_branch(line: &str, branch: &str) -> bool {
 fn printable(line: &str) -> String {
     line.chars()
         .map(|c| {
-            if c.is_control() && c != '\n' {
+            if c.is_control() && c != '\n' && c != '\t' {
                 '\u{fffd}'
             } else {
                 c
             }
         })
         .collect()
+}
+
+async fn ask_clarification() -> Value {
+    let feedback =
+        spawn_blocking(|| ReplPrompter.prompt("Clarification to send to the model:")).await;
+    match feedback {
+        Ok(Ok(text)) if !text.trim().is_empty() => json!({
+            "error": "command denied",
+            "user_feedback": text.trim(),
+        }),
+        _ => json!({"error": REFUSED}),
+    }
 }
 
 /// Returns the refusal, if any. Only an explicit yes allows the command: without a TTY,
@@ -551,17 +715,7 @@ async fn ask_authorization(
     .await;
     match decision {
         Ok(Some(1)) => None,
-        Ok(Some(2)) => {
-            let feedback =
-                spawn_blocking(|| ReplPrompter.prompt("Clarification to send to the model:")).await;
-            match feedback {
-                Ok(Ok(text)) if !text.trim().is_empty() => Some(json!({
-                    "error": "command denied",
-                    "user_feedback": text.trim(),
-                })),
-                _ => Some(json!({"error": REFUSED})),
-            }
-        }
+        Ok(Some(2)) => Some(ask_clarification().await),
         _ => Some(json!({"error": REFUSED})),
     }
 }
@@ -577,6 +731,8 @@ mod tests {
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
+    #[cfg(target_os = "linux")]
+    use crate::harness::sandbox::is_available;
     use crate::utils::{create_abort_signal, git};
 
     use serde_json::{Value, json};
@@ -614,21 +770,76 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_oracle_write_command_requires_authorization() {
+    async fn what_leaves_the_sandbox_always_needs_the_user() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        let results = eval_tool_calls(
-            &config,
-            vec![call(
-                "run_write",
-                json!({"command": "echo x | tee /tmp/penpen-teeT > /dev/null     && echo done &"}),
-            )],
-            None,
-        )
-        .await
-        .unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].output["error"].as_str().unwrap(), super::REFUSED);
+        for is_yes_man in [false, true] {
+            {
+                let mut conversation = config.conversation.write();
+                let state = dev_state_mut(&mut conversation);
+                state.pilot = Some("%dev%".to_string());
+                state.is_yes_man = is_yes_man;
+            }
+            for tool in ["run_write", "run_oracle"] {
+                let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
+                let arguments = json!({"command": line, "outside_sandbox": true});
+                let calls = vec![call(tool, arguments)];
+                let results = eval_tool_calls(&config, calls, None).await.unwrap();
+                assert_eq!(results[0].output["error"], super::REFUSED, "{tool}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn changes_are_written_once_accepted() {
+        if !is_available() {
+            return;
+        }
+        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
+        let dir = std::env::temp_dir().join(format!("penpen-accept-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        assert!(git(&["init", "-q"]).unwrap().0);
+        let config = test_config();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let run = |tool: &str, line: &str, is_yes_man: bool| {
+            {
+                let mut conversation = config.conversation.write();
+                let state = dev_state_mut(&mut conversation);
+                state.pilot = Some("%dev%".to_string());
+                state.is_yes_man = is_yes_man;
+            }
+            let calls = vec![call(tool, json!({"command": line}))];
+            let results = runtime.block_on(eval_tool_calls(&config, calls, None));
+            results.unwrap().remove(0).output
+        };
+        // Tests have no terminal, so no one to accept.
+        let refused = run("run_write", "echo x > a.txt", false);
+        let exists = [dir.join("a.txt").exists()];
+        let accepted = run("run_write", "echo x > a.txt", true);
+        let exists = [exists[0], dir.join("a.txt").exists()];
+        let nothing = run("run_write", "touch a.txt; env > /dev/null", false);
+        let check = run("run_oracle", "echo y > b.txt; cat b.txt; exit 3", false);
+        let has_kept = dir.join("b.txt").exists();
+        std::env::set_current_dir(previous).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(refused["error"], super::REFUSED);
+        assert_eq!(exists, [false, true]);
+        assert_eq!(accepted["changes"], json!(["a.txt"]));
+        assert_eq!(nothing["changes"], "none");
+        assert_eq!(
+            (&check["output"], &check["exit_code"]),
+            (&json!("y\n"), &json!(3))
+        );
+        assert!(
+            check["sandbox"]
+                .as_str()
+                .unwrap()
+                .contains("`outside_sandbox`")
+        );
+        assert!(!has_kept);
     }
 
     #[tokio::test]

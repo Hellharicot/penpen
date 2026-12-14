@@ -4,6 +4,7 @@
 use super::backlog::BacklogTask;
 use super::command_policy::{CommandPolicy, Plan};
 use super::command_runner::{self, Job};
+use super::sandbox;
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
@@ -151,16 +152,35 @@ pub async fn verify_task(
 /// Tells the agents which commands the user listed, so they need not guess.
 pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings: &HarnessSettings) {
     for function in functions {
+        describe_sandbox(function, sandbox::is_available());
         let listed = match function.name.as_str() {
             "run_read" if settings.read_commands.is_empty() => continue,
             "run_read" => format!("Also allowed: {}.", settings.read_commands.join(", ")),
-            "run_oracle" if settings.test_commands.is_empty() => {
-                "None is listed: the user is asked every time.".to_string()
-            }
+            "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
             "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
             _ => continue,
         };
         function.description = format!("{} {listed}", function.description.trim_end());
+    }
+}
+
+fn describe_sandbox(function: &mut FunctionDeclaration, is_available: bool) {
+    let note = match (function.name.as_str(), is_available) {
+        ("run_write", true) => {
+            "It runs in a sandbox: no network, no Git writes, and nothing outside of the project. \
+             The user then sees the diff and accepts it or not, so do one thing at a time."
+        }
+        ("run_oracle", true) => {
+            "Listed commands run as they are. Others run in a sandbox, without the network, and \
+             what they write is thrown away."
+        }
+        ("run_write", false) => "The user is asked to allow it every time.",
+        ("run_oracle", false) => "The user is asked to allow those that are not listed.",
+        _ => return,
+    };
+    function.description = format!("{} {note}", function.description.trim_end());
+    if !is_available && let Some(properties) = &mut function.parameters.properties {
+        properties.shift_remove("outside_sandbox");
     }
 }
 

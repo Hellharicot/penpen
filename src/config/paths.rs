@@ -173,11 +173,19 @@ pub fn agent_rag_file(agent_name: &str, rag_name: &str) -> PathBuf {
 
 /// The models that can be used, as the APIs last listed them. Can be deleted.
 pub fn available_models_file() -> PathBuf {
-    let dir = match env::var(get_env_name("cache_dir")) {
+    cache_dir().join("models.yaml")
+}
+
+/// What commands write, until the user accepts it.
+pub fn sandbox_dir() -> PathBuf {
+    cache_dir().join("sandbox")
+}
+
+fn cache_dir() -> PathBuf {
+    match env::var(get_env_name("cache_dir")) {
         Ok(value) => PathBuf::from(value),
         Err(_) => default_cache_dir(),
-    };
-    dir.join("models.yaml")
+    }
 }
 
 #[cfg(not(test))]
