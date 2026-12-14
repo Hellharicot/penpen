@@ -69,6 +69,13 @@ impl Functions {
         Ok(Self { declarations })
     }
 
+    /// Those of the user come first: one with the same name replaces it.
+    pub fn add_built_in(&mut self, declaration: FunctionDeclaration) {
+        if !self.contains(&declaration.name) {
+            self.declarations.push(declaration);
+        }
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.declarations.iter().any(|v| v.name == name)
     }

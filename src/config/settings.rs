@@ -8,7 +8,7 @@ use crate::config::providers::ProviderEntry;
 
 use indexmap::IndexMap;
 use parking_lot::RwLock;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -56,24 +56,88 @@ pub struct StartSettings {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SearchSettings {
+    /// The first one that has a key, when unset.
     #[serde(rename = "use")]
-    pub provider: SearchProvider,
+    pub provider: Option<SearchProvider>,
     pub tavily: SearchClient,
+    pub linkup: LinkupClient,
+    pub staan: StaanClient,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchProvider {
-    #[default]
     Tavily,
+    Linkup,
+    Staan,
+}
+
+/// `endpoint` is the name of a known one, such as `eu`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SearchClient {
+    pub endpoint: Option<String>,
+    pub api_base: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct SearchClient {
-    /// The name of a known endpoint, such as `eu`.
-    pub endpoint: Option<String>,
-    pub api_base: Option<String>,
+pub struct LinkupClient {
+    #[serde(skip)]
+    pub client: SearchClient,
+    pub depth: LinkupDepth,
+}
+
+/// From the quickest to the most thorough. `deep` costs ten times the others.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkupDepth {
+    Flash,
+    #[default]
+    Fast,
+    Standard,
+    Deep,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StaanClient {
+    #[serde(skip)]
+    pub client: SearchClient,
+    /// The language and country of the results, such as `fr-fr`.
+    pub market: String,
+}
+
+impl Default for StaanClient {
+    fn default() -> Self {
+        Self {
+            client: Default::default(),
+            market: "en-us".into(),
+        }
+    }
+}
+
+impl SearchProvider {
+    pub const ALL: [Self; 3] = [Self::Tavily, Self::Linkup, Self::Staan];
+}
+
+impl SearchSettings {
+    pub fn client(&self, provider: SearchProvider) -> &SearchClient {
+        match provider {
+            SearchProvider::Tavily => &self.tavily,
+            SearchProvider::Linkup => &self.linkup.client,
+            SearchProvider::Staan => &self.staan.client,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn client_mut(&mut self, provider: SearchProvider) -> &mut SearchClient {
+        match provider {
+            SearchProvider::Tavily => &mut self.tavily,
+            SearchProvider::Linkup => &mut self.linkup.client,
+            SearchProvider::Staan => &mut self.staan.client,
+        }
+    }
 }
 
 /// LLM providers and how to reach them.

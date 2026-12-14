@@ -5,10 +5,11 @@ use crate::config::env::parse_value;
 use anyhow::{Context, Result, anyhow, bail};
 
 /// The keys of `:set`.
-pub(super) const SETTABLE: [&str; 18] = [
+pub(super) const SETTABLE: [&str; 19] = [
     "temperature",
     "top_p",
     "use_tools",
+    "search",
     "max_output_tokens",
     "reasoning",
     "save_session",
@@ -49,6 +50,13 @@ impl Conversation {
             "use_tools" => {
                 let value = parse_value(token)?;
                 config.conversation.write().set_use_tools(value);
+            }
+            "search" => {
+                let provider = match token {
+                    "null" => None,
+                    name => Some(serde_json::from_value(name.into())?),
+                };
+                config.settings.search.write().provider = provider;
             }
             "max_output_tokens" => {
                 let value = parse_value(token)?;

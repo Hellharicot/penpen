@@ -1,14 +1,16 @@
 name: web_search
-description: Web search (Tavily) reserved for %explorer%. Returns the results (title, URL, excerpt) truncated to the tool output cap. Requires the TAVILY_API_KEY environment variable.
+description: >-
+  Searches the web. Returns for each result its title, URL and an excerpt of the page, and its
+  date when it is known.
 parameters:
   type: object
   properties:
     query:
       type: string
-      description: Search query sent to the Tavily API.
+      description: What to search for, in a few precise words.
     max_results:
       type: integer
-      description: Maximum number of results returned (default 5).
+      description: Maximum number of results (default 5, at most 20).
       default: 5
   required:
     - query
