@@ -11,6 +11,13 @@ pub struct ModelChoice {
     pub status: ModelStatus,
 }
 
+impl ModelChoice {
+    /// The names of the columns of the descriptions.
+    pub fn header() -> String {
+        Model::description_header()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelStatus {
     /// The one that answers now.

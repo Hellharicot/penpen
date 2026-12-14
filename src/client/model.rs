@@ -90,6 +90,11 @@ impl Model {
         &mut self.data
     }
 
+    /// The names of the columns of `description`, for a chat model.
+    pub fn description_header() -> String {
+        chat_columns("context", "output", "$ in", "$ out", "can")
+    }
+
     pub fn description(&self) -> String {
         match self.model_type() {
             ModelType::Chat => {
@@ -118,8 +123,12 @@ impl Model {
                     .map(|v| format!("{v} "))
                     .collect::<Vec<String>>()
                     .join("");
-                format!(
-                    "{max_input_tokens:>8} / {max_output_tokens:>8}  |  {input_price:>6} / {output_price:>6}  {capabilities:>6}"
+                chat_columns(
+                    &max_input_tokens,
+                    &max_output_tokens,
+                    &input_price,
+                    &output_price,
+                    &capabilities,
                 )
             }
             ModelType::Embedding => {
@@ -300,6 +309,10 @@ impl ModelType {
             ModelType::Reranker => true,
         }
     }
+}
+
+fn chat_columns(context: &str, output: &str, price_in: &str, price_out: &str, can: &str) -> String {
+    format!("{context:>8} / {output:>8}  |  {price_in:>6} / {price_out:>6}  {can:>6}")
 }
 
 fn stringify_option_value<T>(value: &Option<T>) -> String
