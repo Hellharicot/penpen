@@ -174,6 +174,10 @@ Integrate external tools to automate tasks, retrieve information, and perform ac
 
 ![penpen-tool](https://github.com/user-attachments/assets/7459a111-7258-4ef0-a2dd-624d0f1b4f92)
 
+#### Web Search
+
+`web_search` is built in: give it to the model with `tools.use: web_search` in `config.yaml`, in a toolkit, or in `use_tools` of an agent. It searches with Tavily, Linkup or Staan, whose keys are `TAVILY_API_KEY`, `LINKUP_API_KEY` and `STAAN_API_KEY`. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now. See [clients.example.yaml](clients.example.yaml) for their options, and for where they process your searches.
+
 #### AI Agents (CLI version of OpenAI GPTs)
 
 AI Agent = Instructions (Prompt) + Tools (Function Callings) + Documents (RAG).

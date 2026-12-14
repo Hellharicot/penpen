@@ -213,7 +213,6 @@ mod tests {
 
     #[tokio::test]
     async fn web_search_without_api_key_is_explicit_error() {
-        unsafe { std::env::remove_var("TAVILY_API_KEY") };
         let calls = vec![call("web_search", json!({"query": "rust async"}))];
         let results = eval_tool_calls(&AppContext::default(), calls, None)
             .await

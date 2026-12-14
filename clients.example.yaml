@@ -72,7 +72,17 @@ llm:
       my-deployment:
         max_input_tokens: 128000
 
+# Where the `web_search` tool searches. Each provider has its key in the environment.
+# Their terms say where they process your searches, and they change. In December 2026:
+# - tavily: American. It has an `eu` endpoint, which its documentation does not describe
+# - linkup: French, but its searches can be processed in the US, Canada or Asia, unless you have
+#   an enterprise contract
+# - staan: by Qwant and Ecosia, hosted in France, with an American service as a fallback
 search:
-  use: tavily                     # With TAVILY_API_KEY
-  tavily:
+  use: tavily                     # Or linkup, staan. Unset: the first one that has a key
+  tavily:                         # TAVILY_API_KEY
     endpoint: global              # Or eu
+  linkup:                         # LINKUP_API_KEY
+    depth: fast                   # flash, fast, standard, or deep, which costs ten times more
+  staan:                          # STAAN_API_KEY
+    market: en-us                 # The language of the results: fr-fr, de-de...

@@ -2,6 +2,7 @@ use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
 use crate::client::is_debug;
 use crate::config::{log_config, paths};
+use crate::function::search_provider;
 
 use anyhow::Result;
 
@@ -85,6 +86,11 @@ impl Conversation {
                 format_option_value(&role.top_p().or(role.model().data().top_p)),
             ),
             ("use_tools", format_option_value(&role.use_tools())),
+            (
+                "search",
+                search_provider(&self.settings.search.read())
+                    .map_or("null".into(), |v| format!("{v:?}").to_lowercase()),
+            ),
             (
                 "max_output_tokens",
                 role.model()

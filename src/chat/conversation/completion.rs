@@ -2,6 +2,7 @@ use super::set_command::SETTABLE;
 use crate::chat::{Conversation, complete_agent_variables, list_agents};
 use crate::client::{ModelType, is_debug, list_models};
 use crate::config::paths;
+use crate::function::search_providers_with_key;
 use crate::utils::{fuzzy_filter, list_file_names};
 
 use std::collections::HashSet;
@@ -67,6 +68,10 @@ impl Conversation {
                     Some(v) => vec![v.to_string()],
                     None => vec![],
                 },
+                "search" => search_providers_with_key()
+                    .iter()
+                    .map(|v| format!("{v:?}").to_lowercase())
+                    .collect(),
                 "debug" => complete_bool(is_debug()),
                 "stream" => complete_bool(self.settings.run.read().stream),
                 "save" => complete_bool(self.settings.sessions.read().save),
