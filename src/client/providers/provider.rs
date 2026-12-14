@@ -49,7 +49,7 @@ pub trait Provider: Send + Sync {
         false
     }
 
-    fn chat_format(&self) -> &'static dyn ChatFormat;
+    fn chat_format(&self, entry: &ProviderEntry) -> &'static dyn ChatFormat;
 
     /// `None` when it does not list what the user can use.
     fn models_api(&self) -> Option<&'static ModelsApi> {
@@ -126,6 +126,8 @@ pub struct ApiKeyProvider {
     pub setting_headers: &'static [(&'static str, &'static str)],
     pub chat: &'static dyn ChatFormat,
     pub chat_path: &'static str,
+    /// The format and the path for other servers with an older API of this provider.
+    pub elsewhere: Option<(&'static dyn ChatFormat, &'static str)>,
     /// When streaming has a path of its own.
     pub stream_path: Option<&'static str>,
     pub models: Option<&'static ModelsApi>,
@@ -156,6 +158,7 @@ impl ApiKeyProvider {
             setting_headers: &[],
             chat,
             chat_path: "",
+            elsewhere: None,
             stream_path: None,
             models: None,
             setup_prompts: &[API_KEY_PROMPT],
@@ -188,7 +191,14 @@ impl ApiKeyProvider {
     /// Whether requests go to another server than the provider's, maybe a local one which
     /// asks for no key.
     fn is_elsewhere(&self, entry: &ProviderEntry) -> bool {
-        self.default_api_base.is_some() && entry.setting("api_base").is_some()
+        let Some(api_base) = entry.setting("api_base") else {
+            return false;
+        };
+        let endpoints = self.endpoints();
+        let is_own = endpoints
+            .iter()
+            .any(|v| v.1 == api_base.trim_end_matches('/'));
+        !endpoints.is_empty() && !is_own
     }
 
     fn api_key(&self, entry: &ProviderEntry) -> Result<Option<String>> {
@@ -202,13 +212,20 @@ impl ApiKeyProvider {
         }
     }
 
-    fn path(&self, api: Api) -> Result<&'static str> {
-        let path = match api {
+    fn path(&self, entry: &ProviderEntry, api: Api) -> Result<&'static str> {
+        let path = match (api, self.elsewhere) {
+            (Api::Chat { .. }, Some((_, path))) if self.is_elsewhere(entry) => Some(path),
+            (api, _) => self.own_path(api),
+        };
+        path.ok_or_else(|| anyhow!("Unsupported api"))
+    }
+
+    fn own_path(&self, api: Api) -> Option<&'static str> {
+        match api {
             Api::Chat { stream: true } => self.stream_path.or(Some(self.chat_path)),
             Api::Chat { stream: false } => Some(self.chat_path),
             Api::Models => self.models.map(|v| v.path),
-        };
-        path.ok_or_else(|| anyhow!("Unsupported api"))
+        }
     }
 }
 
@@ -231,8 +248,11 @@ impl Provider for ApiKeyProvider {
         matches!(self.api_key(entry), Ok(Some(_)))
     }
 
-    fn chat_format(&self) -> &'static dyn ChatFormat {
-        self.chat
+    fn chat_format(&self, entry: &ProviderEntry) -> &'static dyn ChatFormat {
+        match self.elsewhere {
+            Some((format, _)) if self.is_elsewhere(entry) => format,
+            _ => self.chat,
+        }
     }
 
     fn models_api(&self) -> Option<&'static ModelsApi> {
@@ -247,7 +267,7 @@ impl Provider for ApiKeyProvider {
         body: Value,
     ) -> Result<RequestData> {
         let api_key = self.api_key(entry)?;
-        let path = self.path(api)?.replace("{model}", model.real_name());
+        let path = self.path(entry, api)?.replace("{model}", model.real_name());
         let mut request = RequestData::new(format!("{}{path}", self.api_base(entry)?), body);
         for (header, value) in self.headers {
             request.header(header, *value);

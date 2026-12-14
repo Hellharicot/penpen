@@ -28,7 +28,7 @@ PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of thes
 
 ### Multi-Providers
 
-PenPen speaks the own API of each provider: OpenAI, Azure OpenAI, Claude, Gemini (Google AI Studio) and Mistral. Any other server with the API of OpenAI, such as Ollama, works with `type: openai` and its `api_base`.
+PenPen speaks the own API of each provider: OpenAI, Azure OpenAI, Claude, Gemini (Google AI Studio) and Mistral. Any other server with the chat completions API of OpenAI, such as Ollama, works with `type: openai` and its `api_base`.
 
 ### Shell Completion
 
@@ -126,7 +126,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - `:set stream <bool>`, `:set save <bool>`, `:set save_session <bool>`, `:set highlight <bool>`, `:set show_thinking <bool>`, `:set debug <bool>`, `:set use_tools <bool>`, `:set function_calling <bool>` — toggles
 - `:set approval <edit|commit|merge>` — when you check the work of CODE mode
 - `:set compress_threshold <value>` — session compression
-- `:set reasoning <value>` — for Mistral, Gemini and Claude models: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. `null` removes the setting. The provider decides which efforts a model accepts.
+- `:set reasoning <value>` — an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. `null` removes the setting. The provider decides which efforts a model accepts.
 
 ### Files and Other Inputs
 

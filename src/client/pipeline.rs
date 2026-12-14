@@ -61,7 +61,7 @@ fn chat_params(
 ) -> Result<Map<String, Value>> {
     let params = merge(&entry.params, &model.data().params);
     if !params.is_empty() {
-        provider.chat_format().check_params(&params)?;
+        provider.chat_format(entry).check_params(&params)?;
     }
     Ok(params)
 }
@@ -159,7 +159,7 @@ impl Client for ApiClient {
 
     async fn chat_completions(&self, data: ChatCompletionsData) -> Result<ChatCompletionsOutput> {
         let data = self.with_model_defaults(data);
-        let format = self.provider.chat_format();
+        let format = self.provider.chat_format(&self.entry);
         let body = format.build_body(data, &self.params, &self.model)?;
         let reply = self.send(Api::Chat { stream: false }, body).await?;
         format.parse_reply(&reply)
@@ -171,7 +171,7 @@ impl Client for ApiClient {
         data: ChatCompletionsData,
     ) -> Result<()> {
         let data = self.with_model_defaults(data);
-        let format = self.provider.chat_format();
+        let format = self.provider.chat_format(&self.entry);
         let body = format.build_body(data, &self.params, &self.model)?;
         let request = self.request(Api::Chat { stream: true }, body)?;
         let mut parser = format.stream_parser();

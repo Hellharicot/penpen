@@ -109,7 +109,7 @@ impl Conversation {
             }
             "approval" => config.settings.set_approval(token)?,
             "reasoning" => {
-                config.conversation.write().set_reasoning(value)?;
+                config.conversation.write().set_reasoning(value);
             }
             _ => bail!("Unknown key '{key}'"),
         }

@@ -167,7 +167,7 @@ fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversatio
 fn set_reasoning_visible_after_set_model_in_chat() {
     let mut config =
         config_with_mistral_client("mistral:mistral-large-latest", "mistral-large-latest");
-    config.set_reasoning("high").unwrap();
+    config.set_reasoning("high");
     assert_eq!(
         config.extract_role().model().reasoning(),
         Some(&json!("high"))
@@ -182,7 +182,7 @@ fn set_reasoning_visible_after_set_model_in_chat() {
             .any(|l| l.starts_with("reasoning") && l.contains("high")),
         ":info must show 'reasoning high':\n{info}"
     );
-    config.set_reasoning("null").unwrap();
+    config.set_reasoning("null");
     assert_eq!(config.extract_role().model().reasoning(), None);
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some(""));

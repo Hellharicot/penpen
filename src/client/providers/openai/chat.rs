@@ -1,5 +1,5 @@
-//! OpenAI's chat completions API. Other servers speak it too, more or less: what they do
-//! differently is accepted in replies.
+//! The chat completions API of OpenAI, for the other servers that speak it, more or less: what
+//! they do differently is accepted in replies.
 use super::messages::{
     DeltaToolCall, INCLUDE_USAGE, ReplyToolCall, RequestMessage, Stop, StreamOptions, Tool,
     ToolCallDeltas, Usage, build_messages, read_tool_calls, text, tools,
@@ -10,14 +10,14 @@ use crate::client::providers::stream_writer::with_thinking;
 use crate::client::providers::wire_format::WireFormat;
 use crate::client::{ChatCompletionsData, ChatCompletionsOutput, Model};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 #[derive(Clone)]
-pub struct OpenAiFormat;
+pub struct ChatFormat;
 
-impl WireFormat for OpenAiFormat {
+impl WireFormat for ChatFormat {
     type Request = Request;
     type Response = Response;
     type Event = Event;
@@ -30,13 +30,11 @@ impl WireFormat for OpenAiFormat {
         params: Params,
         model: &Model,
     ) -> Result<Request> {
-        let max_tokens = model.max_tokens_param();
-        let use_max_completion_tokens = model.data().use_max_completion_tokens;
         Ok(Request {
             model: model.real_name().to_string(),
             messages: build_messages(data.messages),
-            max_tokens: max_tokens.filter(|_| !use_max_completion_tokens),
-            max_completion_tokens: max_tokens.filter(|_| use_max_completion_tokens),
+            max_tokens: model.max_tokens_param(),
+            reasoning_effort: read_effort(model)?,
             temperature: data.temperature,
             top_p: data.top_p,
             params,
@@ -47,8 +45,9 @@ impl WireFormat for OpenAiFormat {
     }
 
     fn read_response(&self, response: Response) -> Result<ChatCompletionsOutput> {
-        let choice = response.choices.into_iter().next();
-        let message = choice.map(|v| v.message).unwrap_or_default();
+        let choice = response.choices.into_iter().next().unwrap_or_default();
+        let is_cut = choice.finish_reason.as_deref() == Some("length");
+        let message = choice.message;
         let thinking = text(&message.reasoning_content)
             .or_else(|| text(&message.reasoning))
             .map(|v| v.trim())
@@ -60,7 +59,8 @@ impl WireFormat for OpenAiFormat {
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.cached_tokens(),
-            ..Default::default()
+            cache_write_extra: 0,
+            is_cut,
         })
     }
 
@@ -73,8 +73,14 @@ impl WireFormat for OpenAiFormat {
         if let Some(usage) = event.usage {
             usage.write(out);
         }
-        let delta = event.choices.into_iter().next().map(|v| v.delta);
-        let delta = delta.unwrap_or_default();
+        if let Some(message) = event.error.as_ref().and_then(|v| v["message"].as_str()) {
+            bail!("{message}");
+        }
+        let choice = event.choices.into_iter().next().unwrap_or_default();
+        if choice.finish_reason.as_deref() == Some("length") {
+            out.cut();
+        }
+        let delta = choice.delta;
         if let Some(content) = text(&delta.content).filter(|v| !v.is_empty()) {
             out.text(content)?;
         } else if let Some(reasoning) = text(&delta.reasoning_content).or(text(&delta.reasoning)) {
@@ -107,9 +113,18 @@ pub struct Params {
     /// Token id to bias, from -100 to 100.
     #[serde(skip_serializing_if = "Option::is_none")]
     logit_bias: Option<Map<String, Value>>,
-    /// For reasoning models: `minimal`, `low`, `medium` or `high`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning_effort: Option<String>,
+}
+
+/// The `reasoning` of a model.
+fn read_effort(model: &Model) -> Result<Option<String>> {
+    match model.reasoning() {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(effort)) => Ok(Some(effort.clone())),
+        Some(_) => bail!(
+            "Invalid `reasoning` for '{}': give an effort, such as `high`",
+            model.id()
+        ),
+    }
 }
 
 // ---- Request -------------------------------------------------------------------
@@ -120,9 +135,8 @@ pub struct Request {
     messages: Vec<RequestMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<isize>,
-    /// Replaces `max_tokens` on newer OpenAI models.
     #[serde(skip_serializing_if = "Option::is_none")]
-    max_completion_tokens: Option<isize>,
+    reasoning_effort: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,10 +161,11 @@ pub struct Response {
     usage: Usage,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Choice {
     #[serde(default, deserialize_with = "nullable")]
     message: ReplyMessage,
+    finish_reason: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -171,12 +186,15 @@ pub struct Event {
     choices: Vec<StreamChoice>,
     /// In the last event only.
     usage: Option<Usage>,
+    /// When a stream fails after its start.
+    error: Option<Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct StreamChoice {
     #[serde(default, deserialize_with = "nullable")]
     delta: Delta,
+    finish_reason: Option<String>,
 }
 
 #[derive(Default, Deserialize)]

@@ -1,16 +1,16 @@
 {
   "chat": {
     "request": {
-      "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
+      "url": "https://res.openai.azure.test/openai/v1/responses",
       "headers": {
         "content-type": "application/json",
         "api-key": "key"
       },
       "body": {
         "model": "test-model",
-        "messages": [
+        "input": [
           {
-            "role": "system",
+            "role": "developer",
             "content": "Be brief."
           },
           {
@@ -25,47 +25,41 @@
             "role": "user",
             "content": [
               {
-                "type": "text",
+                "type": "input_text",
                 "text": "Weather here?"
               },
               {
-                "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "type": "input_image",
+                "image_url": "data:image/png;base64,QUJD",
+                "detail": "auto"
               }
             ]
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-1",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Paris\"}"
-                }
-              },
-              {
-                "id": "call-2",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Oslo\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-1"
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-2"
+            "type": "function_call",
+            "call_id": "call-2",
+            "name": "weather",
+            "arguments": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": "{\"sky\":\"clear\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-2",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "user",
@@ -73,73 +67,69 @@
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-3",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Rome\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-3"
+            "type": "function_call",
+            "call_id": "call-3",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-3",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-4",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Bern\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-4"
+            "type": "function_call",
+            "call_id": "call-4",
+            "name": "weather",
+            "arguments": "{\"city\":\"Bern\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-4",
+            "output": "{\"sky\":\"clear\"}"
           }
         ],
-        "max_tokens": 1000,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "max_output_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
         "tools": [
           {
             "type": "function",
-            "function": {
-              "name": "weather",
-              "description": "Current weather",
-              "parameters": {
-                "type": "object",
-                "properties": {
-                  "city": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "city"
-                ]
-              }
-            }
+            "name": "weather",
+            "description": "Current weather",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "strict": false
           },
           {
             "type": "function",
-            "function": {
-              "name": "now",
-              "description": "Current time",
-              "parameters": {
-                "type": "object",
-                "properties": {}
-              }
-            }
+            "name": "now",
+            "description": "Current time",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            },
+            "strict": false
           }
         ]
       }
@@ -169,16 +159,16 @@
   },
   "chat_stream": {
     "request": {
-      "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
+      "url": "https://res.openai.azure.test/openai/v1/responses",
       "headers": {
         "content-type": "application/json",
         "api-key": "key"
       },
       "body": {
         "model": "test-model",
-        "messages": [
+        "input": [
           {
-            "role": "system",
+            "role": "developer",
             "content": "Be brief."
           },
           {
@@ -193,47 +183,41 @@
             "role": "user",
             "content": [
               {
-                "type": "text",
+                "type": "input_text",
                 "text": "Weather here?"
               },
               {
-                "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "type": "input_image",
+                "image_url": "data:image/png;base64,QUJD",
+                "detail": "auto"
               }
             ]
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-1",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Paris\"}"
-                }
-              },
-              {
-                "id": "call-2",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Oslo\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-1"
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-2"
+            "type": "function_call",
+            "call_id": "call-2",
+            "name": "weather",
+            "arguments": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": "{\"sky\":\"clear\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-2",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "user",
@@ -241,79 +225,72 @@
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-3",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Rome\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-3"
+            "type": "function_call",
+            "call_id": "call-3",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-3",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-4",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Bern\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-4"
+            "type": "function_call",
+            "call_id": "call-4",
+            "name": "weather",
+            "arguments": "{\"city\":\"Bern\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-4",
+            "output": "{\"sky\":\"clear\"}"
           }
         ],
-        "max_tokens": 1000,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "max_output_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
-        "stream": true,
-        "stream_options": {
-          "include_usage": true
-        },
         "tools": [
           {
             "type": "function",
-            "function": {
-              "name": "weather",
-              "description": "Current weather",
-              "parameters": {
-                "type": "object",
-                "properties": {
-                  "city": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "city"
-                ]
-              }
-            }
+            "name": "weather",
+            "description": "Current weather",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "strict": false
           },
           {
             "type": "function",
-            "function": {
-              "name": "now",
-              "description": "Current time",
-              "parameters": {
-                "type": "object",
-                "properties": {}
-              }
-            }
+            "name": "now",
+            "description": "Current time",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            },
+            "strict": false
           }
-        ]
+        ],
+        "stream": true
       }
     },
     "result": {
@@ -341,20 +318,24 @@
   },
   "chat_error": {
     "request": {
-      "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
+      "url": "https://res.openai.azure.test/openai/v1/responses",
       "headers": {
         "content-type": "application/json",
         "api-key": "key"
       },
       "body": {
         "model": "test-model",
-        "messages": [
+        "input": [
           {
             "role": "user",
             "content": "Hello"
           }
         ],
-        "max_tokens": 1000,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "max_output_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25
       }
@@ -365,16 +346,16 @@
   },
   "stream_error": {
     "request": {
-      "url": "https://res.openai.azure.test/openai/deployments/test-model/chat/completions?api-version=2024-12-01-preview",
+      "url": "https://res.openai.azure.test/openai/v1/responses",
       "headers": {
         "content-type": "application/json",
         "api-key": "key"
       },
       "body": {
         "model": "test-model",
-        "messages": [
+        "input": [
           {
-            "role": "system",
+            "role": "developer",
             "content": "Be brief."
           },
           {
@@ -389,47 +370,41 @@
             "role": "user",
             "content": [
               {
-                "type": "text",
+                "type": "input_text",
                 "text": "Weather here?"
               },
               {
-                "type": "image_url",
-                "image_url": {
-                  "url": "data:image/png;base64,QUJD"
-                }
+                "type": "input_image",
+                "image_url": "data:image/png;base64,QUJD",
+                "detail": "auto"
               }
             ]
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-1",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Paris\"}"
-                }
-              },
-              {
-                "id": "call-2",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Oslo\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-1"
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "weather",
+            "arguments": "{\"city\":\"Paris\"}"
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-2"
+            "type": "function_call",
+            "call_id": "call-2",
+            "name": "weather",
+            "arguments": "{\"city\":\"Oslo\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": "{\"sky\":\"clear\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-2",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "user",
@@ -437,79 +412,72 @@
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-3",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Rome\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-3"
+            "type": "function_call",
+            "call_id": "call-3",
+            "name": "weather",
+            "arguments": "{\"city\":\"Rome\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-3",
+            "output": "{\"sky\":\"clear\"}"
           },
           {
             "role": "assistant",
-            "tool_calls": [
-              {
-                "id": "call-4",
-                "type": "function",
-                "function": {
-                  "name": "weather",
-                  "arguments": "{\"city\":\"Bern\"}"
-                }
-              }
-            ]
+            "content": "Let me check."
           },
           {
-            "role": "tool",
-            "content": "{\"sky\":\"clear\"}",
-            "tool_call_id": "call-4"
+            "type": "function_call",
+            "call_id": "call-4",
+            "name": "weather",
+            "arguments": "{\"city\":\"Bern\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call-4",
+            "output": "{\"sky\":\"clear\"}"
           }
         ],
-        "max_tokens": 1000,
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "max_output_tokens": 1000,
         "temperature": 0.5,
         "top_p": 0.25,
-        "stream": true,
-        "stream_options": {
-          "include_usage": true
-        },
         "tools": [
           {
             "type": "function",
-            "function": {
-              "name": "weather",
-              "description": "Current weather",
-              "parameters": {
-                "type": "object",
-                "properties": {
-                  "city": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "city"
-                ]
-              }
-            }
+            "name": "weather",
+            "description": "Current weather",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            },
+            "strict": false
           },
           {
             "type": "function",
-            "function": {
-              "name": "now",
-              "description": "Current time",
-              "parameters": {
-                "type": "object",
-                "properties": {}
-              }
-            }
+            "name": "now",
+            "description": "Current time",
+            "parameters": {
+              "type": "object",
+              "properties": {}
+            },
+            "strict": false
           }
-        ]
+        ],
+        "stream": true
       }
     },
     "result": {
