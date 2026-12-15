@@ -133,7 +133,7 @@ impl Edit {
 
     /// For an editor to show and ask.
     pub fn proposal(&self) -> Proposal {
-        let Target { path, name } = &self.target;
+        let path = &self.target.path;
         let mut paths = vec![path.as_path()];
         if let Action::Move { to } = &self.action {
             paths.push(&to.path);
@@ -148,8 +148,9 @@ impl Edit {
         match &self.action {
             Action::Write { before, after } => edit(before.clone(), Some(after.clone())),
             Action::Delete => edit(fs::read_to_string(path).ok(), None),
-            Action::Move { to } => Proposal::Change {
-                details: format!("Move {name} to {}", to.name),
+            Action::Move { to } => Proposal::Move {
+                from: path.clone(),
+                to: to.path.clone(),
                 risk,
             },
         }

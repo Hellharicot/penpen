@@ -143,7 +143,7 @@ fn an_editor_chats_is_asked_and_cancels() {
          m:\n        supports_function_calling: true\n"
     );
     fs::write(config.join("clients.yaml"), clients).unwrap();
-    let settings = "models: {chat: 'fake:m'}\ntools: {use: 'run_read,write_file'}\n";
+    let settings = "models: {chat: 'fake:m'}\ntools: {use: 'run_read,write_file,move_file'}\n";
     fs::write(config.join("config.yaml"), settings).unwrap();
 
     let mut penpen = Command::new(env!("CARGO_BIN_EXE_penpen"))
@@ -205,6 +205,46 @@ fn an_editor_chats_is_asked_and_cancels() {
         fs::read_to_string(project.join(".env")).unwrap(),
         "SECRET=canary\n"
     );
+
+    assert_eq!(client.asked[0]["name"], "write_file");
+
+    // A rule of the client sees both ends of a move.
+    fs::write(project.join("a.txt"), "1\n2\n3\n4\n").unwrap();
+    client.prompt(&session, r#"CALL move_file {"from":"a.txt","to":"b.txt"}"#);
+    let moved = &client.asked[1];
+    assert_eq!(moved["name"], "move_file");
+    let paths = moved["rawInput"]["paths"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (path, name) in paths.iter().zip(["a.txt", "b.txt"]) {
+        assert!(path.as_str().unwrap().ends_with(name), "{moved}");
+    }
+    assert!(project.join("a.txt").exists());
+
+    // A selection keeps where it was, even alone.
+    let file = project
+        .join("a.txt")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let uri = format!("file:///{}#L2-3", file.trim_start_matches('/'));
+    for block in [
+        json!({"type": "resource_link", "name": "a.txt", "uri": uri}),
+        json!({"type": "resource", "resource": {"uri": uri, "text": "2\n3\n"}}),
+    ] {
+        client.updates.clear();
+        client.request(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [block]}),
+        );
+        let said: String = client
+            .updates
+            .iter()
+            .filter(|v| v["sessionUpdate"] == "agent_message_chunk")
+            .filter_map(|v| v["content"]["text"].as_str())
+            .collect();
+        assert!(said.contains("a.txt, lines 2-3"), "{said}");
+        assert!(said.contains("2\n3\n") && !said.contains("4\n"), "{said}");
+    }
 
     let prompt = json!([{"type": "text", "text": "SLOW"}]);
     client.send(json!({

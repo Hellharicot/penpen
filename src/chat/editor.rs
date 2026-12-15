@@ -32,9 +32,16 @@ pub enum Proposal {
         /// Why it is more than an edit that Git can undo.
         risk: Option<String>,
     },
-    /// A change that is not the text of one file, such as a rename.
+    Move {
+        from: PathBuf,
+        to: PathBuf,
+        risk: Option<String>,
+    },
+    /// A change of several files at once, such as the rename of a symbol.
     Change {
         details: String,
+        /// All those that change.
+        paths: Vec<PathBuf>,
         risk: Option<String>,
     },
     Command {
