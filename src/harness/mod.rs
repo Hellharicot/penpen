@@ -647,7 +647,7 @@ fn start_afresh(config: &AppContext) {
     // Last, as the functions above take the same lock.
     let mut conversation = config.conversation.write();
     dev_state_mut(&mut conversation).usage = crate::chat::TokenUsage::default();
-    conversation.last_turn_usage = None;
+    conversation.forget_turn();
 }
 
 /// The total of the session goes on after a restart.
@@ -1025,6 +1025,12 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
         .set_working_mode(WorkingMode::Dev)?;
     clear_role_for_dev(config);
     force_stream_in_dev(config);
+    {
+        // Those of the archive, which may be less.
+        let mut conversation = config.conversation.write();
+        dev_state_mut(&mut conversation).usage = Default::default();
+        conversation.forget_turn();
+    }
     restore_usage(config, &dir);
     let phase = crate::harness::state::current_phase(&dir)?;
     set_dev_pilot(config, phase.pilot());

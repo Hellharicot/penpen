@@ -3,7 +3,7 @@
 //! those that work on one, kept in `pilot_sessions/<phase>/`.
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
-use crate::chat::{ANSWER_CUT, AppContext, eval_tool_calls, patch_messages};
+use crate::chat::{ANSWER_CUT, AppContext, Request, eval_tool_calls, patch_messages};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     SseHandler, init_client,
@@ -478,44 +478,38 @@ pub(crate) async fn run_subagent_session_inner(
                 ret.context("Sub-agent chat-completions call failed")?
             }
         };
-        if let (Some(in_tok), Some(out_tok)) = (output.input_tokens, output.output_tokens) {
+        let spent = {
+            let mut conversation = config.conversation.write();
+            // Its totals are kept there.
+            dev_state_mut(&mut conversation);
+            conversation.record_request(Request::CodeAgent, &model, &output)
+        };
+        if let Some(spent) = spent {
+            let (in_tok, cached) = (spent.input_tokens, spent.cached_tokens);
+            let out_tok = spent.output_tokens;
             total_in += in_tok;
             total_out += out_tok;
-            total_cached += output.cached_tokens.unwrap_or(0);
-            let cached = output.cached_tokens.unwrap_or(0);
-            // Here, as each agent may have its own model.
-            let cost = model
-                .calculate_cost(in_tok, cached, out_tok, output.cache_write_extra)
-                .unwrap_or(0.0);
-            {
-                let mut conversation = config.conversation.write();
-                let state = dev_state_mut(&mut conversation);
-                state.usage.add(in_tok, cached, out_tok, cost);
-                state.last_turn_usage.add(in_tok, cached, out_tok, cost);
-                state.rounds += 1;
-                conversation.last_turn_usage = Some(crate::chat::TokenUsage {
-                    input_tokens: in_tok,
-                    cached_tokens: cached,
-                    output_tokens: out_tok,
-                    cost_usd: cost,
-                });
-            }
+            total_cached += cached;
             let cache_pct = if in_tok == 0 {
                 0.0
             } else {
                 cached as f64 / in_tok as f64 * 100.0
             };
+            let mut detail = format!("round {_round}, cache {cache_pct:.0}%");
+            if spent.has_unknown_cost {
+                detail.push_str(crate::harness::activity::WITHOUT_PRICE);
+            }
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,
                 "llm_round",
                 "",
-                &format!("round {_round}, cache {cache_pct:.0}%"),
+                &detail,
                 &model.id(),
                 in_tok,
                 cached,
                 out_tok,
-                cost,
+                spent.cost_usd,
             );
         }
         if output.is_cut {
@@ -587,11 +581,12 @@ pub(crate) async fn run_subagent_session_inner(
             role,
             "max_rounds_reached",
             "",
-            &format!("round {round}"),
+            &format!("round {round}, in={total_in} cached={total_cached} out={total_out}"),
             &model.id(),
-            total_in,
-            total_cached,
-            total_out,
+            // Each round has its own row.
+            0,
+            0,
+            0,
             0.0,
         );
         final_text = format!("{final_text}\n\nWarning: {warning}");
@@ -739,11 +734,14 @@ async fn run_delegate(
         role,
         "delegate_end",
         tool,
-        &format!("delegation end, back from %{role}%"),
+        &format!(
+            "delegation end, back from %{role}%, in={in_tok} cached={cached_tok} out={out_tok}"
+        ),
         "",
-        in_tok,
-        cached_tok,
-        out_tok,
+        // Each of its rounds has its own row.
+        0,
+        0,
+        0,
         0.0,
     );
     let cost = dev_state(&config.conversation.read()).usage.cost_usd - cost_before;

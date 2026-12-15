@@ -22,4 +22,4 @@ pub use self::model::{ModelChoice, ModelStatus};
 pub(in crate::chat) use self::sessions::SESSION_STATE_OPEN_TAG;
 pub use self::sessions::TEMP_SESSION_NAME;
 pub use self::state::Conversation;
-pub use self::usage::{TokenUsage, cache_hit_rate};
+pub use self::usage::{ContextSize, Request, TokenUsage, cache_hit_rate, format_cost};

@@ -108,6 +108,9 @@ impl Session {
         self.subagent_cached_tokens = 0;
         self.subagent_output_tokens = 0;
         self.subagent_cost_usd = 0.0;
+        self.cost_is_incomplete = false;
+        self.cost_is_estimated = false;
+        self.context_tokens = None;
         self.dirty = true;
         self.update_tokens();
     }

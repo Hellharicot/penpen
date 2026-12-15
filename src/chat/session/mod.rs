@@ -9,6 +9,7 @@ mod storage;
 mod usage;
 
 pub(crate) use self::messages::mask_old_tool_outputs;
+pub(in crate::chat) use self::usage::SOME_WITHOUT_PRICE;
 use crate::chat::Conversation;
 use crate::chat::agent::AgentVariables;
 use crate::chat::role::RoleLike;
@@ -65,6 +66,15 @@ pub struct Session {
     subagent_output_tokens: u64,
     #[serde(default)]
     subagent_cost_usd: f64,
+    /// Some requests went to a model without a price.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cost_is_incomplete: bool,
+    /// The costs were not kept: that of the model of the session was used.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    cost_is_estimated: bool,
+    /// What the last reply read and wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_tokens: Option<u64>,
 
     #[serde(skip)]
     model: Model,

@@ -1,6 +1,7 @@
 //! Showing a session's history in the terminal, and how full its context is.
 use super::Session;
 use crate::chat::attachments::resolve_data_url;
+use crate::chat::conversation::format_cost;
 use crate::chat::message_display::render_input;
 use crate::chat::role::RoleLike;
 use crate::client::{MessageContent, MessageRole};
@@ -74,11 +75,15 @@ impl Session {
                 ));
                 items.push((
                     "subagent_cost_usd",
-                    format!("${:.4}", self.subagent_cost_usd),
+                    format!("${}", format_cost(self.subagent_cost_usd)),
                 ));
             }
             if let Some(cost) = self.total_cost() {
-                items.push(("total_cost_usd", format!("${cost:.4}")));
+                items.push(("total_cost_usd", format!("${}", format_cost(cost))));
+            }
+            let notes = self.cost_notes();
+            if !notes.is_empty() {
+                items.push(("cost_note", notes.join(", ")));
             }
         }
 
@@ -117,18 +122,6 @@ impl Session {
         }
 
         Ok(lines.join("\n"))
-    }
-
-    pub fn tokens_usage(&self) -> (usize, f32) {
-        let tokens = self.tokens();
-        let max_input_tokens = self.model().max_input_tokens().unwrap_or_default();
-        let percent = if max_input_tokens == 0 {
-            0.0
-        } else {
-            let percent = tokens as f32 / max_input_tokens as f32 * 100.0;
-            (percent * 100.0).round() / 100.0
-        };
-        (tokens, percent)
     }
 }
 

@@ -1,5 +1,6 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
 use super::Session;
+use crate::chat::conversation::format_cost;
 use crate::chat::role::RoleLike;
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
 use crate::client::Model;
@@ -63,8 +64,9 @@ impl Session {
         if let Some(save_session) = self.save_session() {
             data["save_session"] = save_session.into();
         }
-        let (tokens, percent) = self.tokens_usage();
-        data["total_tokens"] = tokens.into();
+        let context = self.context_size();
+        let percent = context.percent();
+        data["context_tokens"] = context.tokens.into();
         if self.total_input_tokens > 0
             || self.total_output_tokens > 0
             || self.subagent_cost_usd > 0.0
@@ -76,17 +78,21 @@ impl Session {
                 data["subagent_input_tokens"] = self.subagent_input_tokens.into();
                 data["subagent_cached_tokens"] = self.subagent_cached_tokens.into();
                 data["subagent_output_tokens"] = self.subagent_output_tokens.into();
-                data["subagent_cost_usd"] = format!("{:.4}", self.subagent_cost_usd).into();
+                data["subagent_cost_usd"] = format_cost(self.subagent_cost_usd).into();
             }
             if let Some(cost) = self.total_cost() {
-                data["total_cost_usd"] = format!("{cost:.4}").into();
+                data["total_cost_usd"] = format_cost(cost).into();
+            }
+            let notes = self.cost_notes();
+            if !notes.is_empty() {
+                data["cost_note"] = notes.join(", ").into();
             }
         }
         if let Some(max_input_tokens) = self.model().max_input_tokens() {
             data["max_input_tokens"] = max_input_tokens.into();
         }
         if percent != 0.0 {
-            data["total/max"] = format!("{percent}%").into();
+            data["context/max"] = format!("{percent}%").into();
         }
         data["messages"] = json!(self.messages);
 

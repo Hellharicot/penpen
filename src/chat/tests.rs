@@ -44,32 +44,34 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
     session.set_model(model);
+    session.set_context(Some(300));
     config.session = Some(session);
     let vars = config.generate_prompt_context();
     // consume_tokens = billed input + output = 1000 + 200, not a context estimate.
     assert_eq!(vars.get("consume_tokens").map(|s| s.as_str()), Some("1200"));
     assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("400"));
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("40%"));
-    // consume_percent = billed_input / max_input_tokens * 100 = 1000/2000 = 50.
-    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("50"));
+    // consume_percent = context of the last request / max_input_tokens * 100 = 300/2000 = 15.
+    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("15"));
     let rendered = crate::utils::render_prompt(
         "{consume_tokens}({cache_hit_rate} cached, {consume_percent}%)",
         &vars,
     );
-    assert_eq!(rendered, "1200(40% cached, 50%)", "{rendered}");
+    assert_eq!(rendered, "1200(40% cached, 15%)", "{rendered}");
 }
 
 #[test]
-fn prompt_chat_consume_percent_can_exceed_100_and_is_0_without_max() {
+fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
     let mut config = Conversation::default();
     let mut session = crate::chat::session::Session::new(&config, "temp");
     session.add_usage(3000, 0, 0, None);
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
     session.set_model(model);
+    session.set_context(Some(500));
     config.session = Some(session);
     let vars = config.generate_prompt_context();
-    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("150"));
+    assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("25"));
 
     let mut config2 = Conversation::default();
     let mut session2 = crate::chat::session::Session::new(&config2, "temp");
@@ -90,6 +92,7 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
             cached_tokens: 40,
             output_tokens: 5,
             cost_usd: 0.1,
+            ..Default::default()
         },
         ..Default::default()
     }));

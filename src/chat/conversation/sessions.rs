@@ -1,5 +1,8 @@
-use crate::chat::session::Session;
-use crate::chat::{AppContext, Conversation, Input, LastMessage, Role, RoleLike, chat_completions};
+use crate::chat::session::{SOME_WITHOUT_PRICE, Session};
+use crate::chat::{
+    AppContext, Conversation, Input, LastMessage, Request, Role, RoleLike, TokenUsage,
+    chat_completions,
+};
 use crate::client::{MessageContent, MessageRole, Model, init_client};
 use crate::config::paths;
 use crate::render::{MarkdownRender, render_options};
@@ -117,16 +120,20 @@ async fn call_compress_model(
     compress_model: &Option<String>,
     input: &Input,
 ) -> Result<String> {
-    match compress_model.as_deref() {
+    let client = match compress_model.as_deref() {
         Some(model_id) => {
             let model = Model::retrieve_model(&config.settings.providers.read(), model_id)
                 .with_context(|| format!("Unable to resolve compress model '{model_id}'"))?;
-            let client = init_client(&config.settings.providers, model)?;
-            let text = chat_completions(&*client, input).await?.text;
-            Ok(strip_think_tag(&text).to_string())
+            init_client(&config.settings.providers, model)?
         }
-        None => input.fetch_chat_text().await,
-    }
+        None => input.create_client()?,
+    };
+    let output = chat_completions(&*client, input).await?;
+    config
+        .conversation
+        .write()
+        .record_request(Request::Compression, client.model(), &output);
+    Ok(strip_think_tag(&output.text).to_string())
 }
 
 fn list_sessions_in(dir: &Path) -> Vec<String> {
@@ -207,69 +214,77 @@ impl Conversation {
             }
         }
         self.session = session;
+        self.forget_turn();
         self.init_agent_session_variables(new_session)?;
         Ok(())
     }
 
-    /// `:stats`: input/cached tokens, cache hit rate, cost, and rounds, in CHAT and DEV.
-    /// Each value carries the delta of the last turn as `(+...)`, when there was one.
+    /// `:stats`: the totals of the session, or of CODE mode, each with what the last turn
+    /// added as `(+...)`, then the context.
     pub fn usage_stats(&self) -> Result<String> {
-        use super::usage::{cache_hit_rate, cost_delta, token_delta};
+        use super::usage::{cache_hit_rate, cost_delta, format_cost, token_delta};
         let delta = self.last_turn_usage.as_ref();
-        let with_delta = |value: String, d: u64| match delta {
-            Some(_) => format!("{value} ({})", token_delta(d)),
-            None => value,
+        let with_delta = |value: u64, field: fn(&TokenUsage) -> u64| match delta {
+            Some(turn) => format!("{value} ({})", token_delta(field(turn))),
+            None => value.to_string(),
         };
-        let mut items: Vec<(&str, String)> = Vec::new();
-        if let Some(session) = &self.session {
-            let (input, cached, output) = session.usage_tokens();
-            let d = delta.map(|v| v.input_tokens).unwrap_or(0);
-            items.push(("input_tokens", with_delta(input.to_string(), d)));
-            let d = delta.map(|v| v.cached_tokens).unwrap_or(0);
-            items.push(("cached_tokens", with_delta(cached.to_string(), d)));
-            items.push((
-                "cache_hit_rate",
-                format!("{:.0}%", cache_hit_rate(input, cached) * 100.0),
-            ));
-            let d = delta.map(|v| v.output_tokens).unwrap_or(0);
-            items.push(("output_tokens", with_delta(output.to_string(), d)));
-            if let Some(cost) = session.total_cost() {
-                let value = format!("${cost:.4}");
-                let value = match delta {
-                    Some(v) => format!("{value} ({})", cost_delta(v.cost_usd)),
-                    None => value,
-                };
-                items.push(("cost_usd", value));
-            }
+        let (totals, cost, notes, context, count) = if let Some(session) = &self.session {
+            let messages = session.session_rounds();
             let uncompressed = session.uncompressed_rounds();
-            let total = session.session_rounds();
-            items.push((
-                "session_rounds",
-                format!("{total} ({uncompressed} uncompressed)"),
-            ));
+            (
+                session.usage_tokens(),
+                session.total_cost(),
+                session.cost_notes(),
+                Some(session.context_size()),
+                (
+                    "messages",
+                    format!("{messages} ({uncompressed} uncompressed)"),
+                ),
+            )
         } else if self.working_mode.is_dev() {
-            let u = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
-            let d = delta.map(|v| v.input_tokens).unwrap_or(0);
-            items.push(("input_tokens", with_delta(u.input_tokens.to_string(), d)));
-            let d = delta.map(|v| v.cached_tokens).unwrap_or(0);
-            items.push(("cached_tokens", with_delta(u.cached_tokens.to_string(), d)));
-            items.push((
-                "cache_hit_rate",
-                format!("{:.0}%", u.cache_hit_rate() * 100.0),
-            ));
-            let d = delta.map(|v| v.output_tokens).unwrap_or(0);
-            items.push(("output_tokens", with_delta(u.output_tokens.to_string(), d)));
-            let value = format!("${:.4}", u.cost_usd);
-            let value = match delta {
-                Some(v) => format!("{value} ({})", cost_delta(v.cost_usd)),
-                None => value,
-            };
-            items.push(("cost_usd", value));
-            let rounds = self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0);
-            items.push(("rounds", rounds.to_string()));
+            let usage = self.dev.as_ref().map(|v| v.usage()).unwrap_or_default();
+            let requests = self.dev.as_ref().map(|v| v.rounds()).unwrap_or(0);
+            let mut notes = vec![];
+            if usage.has_unknown_cost {
+                notes.push(SOME_WITHOUT_PRICE);
+            }
+            (
+                (usage.input_tokens, usage.cached_tokens, usage.output_tokens),
+                Some(usage.cost_usd),
+                notes,
+                self.last_context,
+                ("requests", requests.to_string()),
+            )
         } else {
             bail!("No session: start one with `:session`, or switch to CODE mode with `:code`")
+        };
+        let (input, cached, output) = totals;
+        let mut items = vec![
+            ("input_tokens", with_delta(input, |v| v.input_tokens)),
+            ("cached_tokens", with_delta(cached, |v| v.cached_tokens)),
+            (
+                "cache_hit_rate",
+                format!("{:.0}%", cache_hit_rate(input, cached) * 100.0),
+            ),
+            ("output_tokens", with_delta(output, |v| v.output_tokens)),
+        ];
+        if cost.is_some() || input > 0 {
+            let mut value = cost.map_or("unknown".to_string(), |v| format!("${}", format_cost(v)));
+            if let Some(turn) = delta
+                && cost.is_some()
+                && (turn.cost_usd > 0.0 || !turn.has_unknown_cost)
+            {
+                value.push_str(&format!(" ({})", cost_delta(turn.cost_usd)));
+            }
+            if !notes.is_empty() {
+                value.push_str(&format!(", {}", notes.join(", ")));
+            }
+            items.push(("cost_usd", value));
         }
+        if let Some(context) = context {
+            items.push(("context", context.to_string()));
+        }
+        items.push(count);
         let output = items
             .iter()
             .map(|(name, value)| format!("{name:<18}{value}\n"))
@@ -299,6 +314,7 @@ impl Conversation {
             self.discontinuous_last_message();
             self.tool_registry.write().active_toolkits.clear();
             self.default_session = None;
+            self.forget_turn();
         }
         Ok(())
     }
@@ -337,7 +353,10 @@ impl Conversation {
                 session_path.display()
             )
         })?;
-        self.session = Some(Session::load(self, &name, &session_path)?);
+        let mut session = Session::load(self, &name, &session_path)?;
+        session.set_context(None);
+        self.session = Some(session);
+        self.forget_turn();
         self.discontinuous_last_message();
         Ok(())
     }
@@ -351,6 +370,7 @@ impl Conversation {
         } else {
             bail!("No session")
         }
+        self.forget_turn();
         self.discontinuous_last_message();
         self.tool_registry.write().active_toolkits.clear();
         Ok(())
@@ -540,6 +560,7 @@ mod tests {
             cached_tokens: 8_000,
             output_tokens: 400,
             cost_usd: 0.048,
+            ..Default::default()
         });
         let stats = config.usage_stats().unwrap();
         assert!(
@@ -550,7 +571,7 @@ mod tests {
         assert!(stats.contains("output_tokens     92106 (+400)"), "{stats}");
         assert!(stats.contains("cache_hit_rate    1%"), "{stats}");
         assert!(
-            stats.contains("session_rounds    1 (1 uncompressed)"),
+            stats.contains("messages          1 (1 uncompressed)"),
             "{stats}"
         );
         // The cost line ends with the delta; its exact total depends on the model price.
@@ -577,6 +598,7 @@ mod tests {
                 cached_tokens: 500,
                 output_tokens: 100,
                 cost_usd: 0.5,
+                ..Default::default()
             },
             ..Default::default()
         }));
@@ -585,6 +607,7 @@ mod tests {
             cached_tokens: 100,
             output_tokens: 20,
             cost_usd: 0.05,
+            ..Default::default()
         });
         let stats = config.usage_stats().unwrap();
         assert!(stats.contains("input_tokens      1000 (+200)"), "{stats}");
@@ -595,7 +618,7 @@ mod tests {
             "{stats}"
         );
         assert!(stats.contains("cache_hit_rate    50%"), "{stats}");
-        assert!(stats.contains("rounds            0"), "{stats}");
+        assert!(stats.contains("requests          0"), "{stats}");
     }
 
     #[test]

@@ -1,5 +1,11 @@
 //! Tokens and cost spent in a session, including by the tools that call models.
 use super::Session;
+use crate::chat::conversation::ContextSize;
+use crate::chat::role::RoleLike;
+
+pub(in crate::chat) const SOME_WITHOUT_PRICE: &str =
+    "without the requests that have no known price";
+const ESTIMATED: &str = "estimated with the price of the current model";
 
 impl Session {
     /// `cost` is unknown when the model has no price.
@@ -13,21 +19,57 @@ impl Session {
         self.total_input_tokens += input_tokens;
         self.total_cached_tokens += cached_tokens;
         self.total_output_tokens += output_tokens;
-        if let Some(cost) = cost {
-            *self.total_cost_usd.get_or_insert_default() += cost;
+        match cost {
+            Some(cost) => *self.total_cost_usd.get_or_insert_default() += cost,
+            None => self.cost_is_incomplete = true,
         }
         self.dirty = true;
     }
 
-    /// Sessions did not always keep their cost: the best guess is the price of their model.
+    /// Sessions did not always keep their cost: the best guess is the price of their model, and
+    /// is said to be one. A request without a price is not guessed, as it had another model.
     pub(super) fn guess_missing_cost(&mut self) {
-        if self.total_cost_usd.is_none() && self.total_input_tokens > 0 {
-            self.total_cost_usd = self.model.calculate_cost(
-                self.total_input_tokens,
-                self.total_cached_tokens,
-                self.total_output_tokens,
-                0,
-            );
+        if self.total_cost_usd.is_some() || self.cost_is_incomplete || self.total_input_tokens == 0
+        {
+            return;
+        }
+        self.total_cost_usd = self.model.calculate_cost(
+            self.total_input_tokens,
+            self.total_cached_tokens,
+            self.total_output_tokens,
+            0,
+        );
+        match self.total_cost_usd {
+            Some(_) => self.cost_is_estimated = true,
+            None => self.cost_is_incomplete = true,
+        }
+    }
+
+    pub fn set_cost_incomplete(&mut self) {
+        self.cost_is_incomplete = true;
+    }
+
+    /// What to say next to the cost.
+    pub fn cost_notes(&self) -> Vec<&'static str> {
+        let mut notes = vec![];
+        if self.cost_is_estimated {
+            notes.push(ESTIMATED);
+        }
+        if self.cost_is_incomplete {
+            notes.push(SOME_WITHOUT_PRICE);
+        }
+        notes
+    }
+
+    pub fn set_context(&mut self, tokens: Option<u64>) {
+        self.context_tokens = tokens;
+    }
+
+    pub fn context_size(&self) -> ContextSize {
+        ContextSize {
+            tokens: self.context_tokens.unwrap_or(self.tokens as u64),
+            max: self.model().max_input_tokens(),
+            is_estimated: self.context_tokens.is_none(),
         }
     }
 
@@ -100,5 +142,18 @@ mod tests {
         };
         session.guess_missing_cost();
         assert_eq!(session.total_cost(), Some(3.0));
+        assert_eq!(session.cost_notes(), [super::ESTIMATED]);
+    }
+
+    #[test]
+    fn a_request_without_a_price_is_not_guessed() {
+        let mut session = Session {
+            model: model(Some(3.0)),
+            ..Default::default()
+        };
+        session.add_usage(1_000_000, 0, 0, None);
+        session.guess_missing_cost();
+        assert_eq!(session.total_cost(), None);
+        assert_eq!(session.cost_notes(), [super::SOME_WITHOUT_PRICE]);
     }
 }
