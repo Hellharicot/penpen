@@ -122,6 +122,14 @@ impl Input {
         self
     }
 
+    /// Of this turn, the last one first.
+    pub fn earlier_results(&self) -> impl Iterator<Item = &[ToolResult]> {
+        self.tool_rounds
+            .iter()
+            .rev()
+            .map(|v| v.tool_results.as_slice())
+    }
+
     pub fn context(&self) -> &AppContext {
         &self.config
     }

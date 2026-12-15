@@ -471,7 +471,7 @@ impl Usage {
 }
 
 /// The calls of a whole reply, which is kept to be sent back.
-fn finish(content: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
+fn finish(mut content: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let is_call = |v: &&Value| v["type"] == "tool_use";
     if is_cut && content.last().as_ref().is_some_and(is_call) {
         // Its arguments can look complete.
@@ -486,6 +486,12 @@ fn finish(content: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let ids: Vec<&str> = calls.iter().filter_map(|v| v.id.as_deref()).collect();
     let texts = content.iter().filter(|v| v["type"] == "text");
     let answer: String = texts.map(|v| text(v, "text")).collect();
+    for block in content.iter_mut().filter(|v| v["type"] == "tool_use") {
+        if block["input"].is_string() {
+            // The API refuses them back as they came.
+            block["input"] = json!({});
+        }
+    }
     RECEIVED.keep(&ids, &answer, content);
     Ok(calls)
 }
@@ -869,6 +875,26 @@ mod tests {
                 {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}},
                 {"type": "image", "source": {"type": "url", "url": "https://a.b/c.png"}},
             ])
+        );
+    }
+
+    #[test]
+    fn arguments_that_are_not_json_do_not_go_back() {
+        let broken = "{\"path\": \"a\" oops";
+        let start = json!({"type": "tool_use", "id": "broken", "name": "read", "input": {}});
+        let delta = json!({"type": "input_json_delta", "partial_json": broken});
+        let output = stream([block(start, &[delta]), vec![end("tool_use")]].concat()).unwrap();
+        let mut called = output.tool_calls[0].clone();
+        assert_eq!(called.arguments, json!(broken));
+        called.arguments = json!({});
+        let results = vec![ToolResult::new(called, json!({"error": "not JSON"}))];
+        let calls = MessageContentToolCalls::new(results, String::new());
+        let message = Message::new(MessageRole::Tool, MessageContent::ToolCalls(calls));
+        let body = body(vec![message], &Model::new("anthropic", "claude"), json!({})).unwrap();
+        assert_eq!(
+            body["messages"][0]["content"][0]["input"],
+            json!({}),
+            "{body}"
         );
     }
 

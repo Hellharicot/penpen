@@ -55,7 +55,7 @@ impl WireFormat for ChatFormat {
         let usage = response.usage;
         Ok(ChatCompletionsOutput {
             text: with_thinking(thinking, text(&message.content).unwrap_or_default()),
-            tool_calls: read_tool_calls(message.tool_calls)?,
+            tool_calls: read_tool_calls(message.tool_calls, is_cut)?,
             input_tokens: usage.prompt_tokens,
             output_tokens: usage.completion_tokens,
             cached_tokens: usage.cached_tokens(),
@@ -79,6 +79,7 @@ impl WireFormat for ChatFormat {
         let choice = event.choices.into_iter().next().unwrap_or_default();
         if choice.finish_reason.as_deref() == Some("length") {
             out.cut();
+            calls.is_cut = true;
         }
         let delta = choice.delta;
         if let Some(content) = text(&delta.content).filter(|v| !v.is_empty()) {

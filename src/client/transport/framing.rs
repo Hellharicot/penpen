@@ -44,6 +44,25 @@ async fn explain_sse_error(err: EventSourceError) -> Result<()> {
                 header_value.to_str().unwrap_or_default()
             )
         }
-        err => bail!("{err}"),
+        // With its causes, such as a refused connection.
+        err => bail!("{:#}", anyhow::Error::new(err)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sse_stream;
+
+    #[tokio::test]
+    async fn a_connection_that_fails_says_why() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let err = sse_stream(client.post(url), |_| Ok(false))
+            .await
+            .unwrap_err();
+        let error = format!("{err:#}").to_lowercase();
+        assert!(error.contains("connection refused"), "{error}");
     }
 }

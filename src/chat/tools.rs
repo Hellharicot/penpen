@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use std::fmt::Debug;
 
 const LOAD_TOOLKIT: &str = "load_toolkit";
+const INVALID_ARGUMENTS: &str = "invalid_arguments";
+/// Rounds in a row: nothing else stops a model that cannot write them.
+const MAX_INVALID_ROUNDS: usize = 3;
+const MAX_QUOTED_CHARS: usize = 2000;
 
 /// Its name, what it is, and its tools.
 pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
@@ -75,15 +79,16 @@ async fn eval_calls(
     }
     let mut results = vec![];
     let mut is_all_null = true;
-    for call in calls {
+    for mut call in calls {
         let title = match call.name.as_str() {
             WEB_SEARCH => web_search_title(&context.settings.search.read()),
             name => name.to_string(),
         };
         print_tool_call(&context.settings.display, &title, &call.arguments);
-        let mut output = match input {
-            Some(input) => eval_offered_call(input, &call, abort_signal.clone()).await,
-            None => eval_tool_call(context, &call, abort_signal.clone()).await,
+        let mut output = match (refuse_invalid_arguments(&mut call), input) {
+            (Some(refusal), _) => refusal,
+            (None, Some(input)) => eval_offered_call(input, &call, abort_signal.clone()).await,
+            (None, None) => eval_tool_call(context, &call, abort_signal.clone()).await,
         };
         if output.is_null() {
             output = json!("DONE");
@@ -99,6 +104,43 @@ async fn eval_calls(
         results.clear();
     }
     Ok(results)
+}
+
+/// Providers keep arguments that are not JSON as text. They go back as `{}`, as the APIs only
+/// accept an object.
+fn refuse_invalid_arguments(call: &mut ToolCall) -> Option<Value> {
+    let text = call.arguments.as_str()?;
+    let err = serde_json::from_str::<Value>(text).err()?;
+    let error = format!(
+        "`{}` was not run, as its arguments are not valid JSON ({err}). Call it again with one \
+         JSON object, its quotes and line breaks escaped.",
+        call.name
+    );
+    let quoted: String = text.chars().take(MAX_QUOTED_CHARS).collect();
+    call.arguments = json!({});
+    Some(json!({"error": error, INVALID_ARGUMENTS: quoted}))
+}
+
+/// `earlier` are the rounds of this turn, the last one first.
+pub fn check_invalid_streak<'a>(
+    earlier: impl Iterator<Item = &'a [ToolResult]>,
+    results: &'a [ToolResult],
+) -> Result<()> {
+    let is_invalid = |round: &&[ToolResult]| {
+        round
+            .iter()
+            .any(|v| v.output.get(INVALID_ARGUMENTS).is_some())
+    };
+    let streak = std::iter::once(results)
+        .chain(earlier)
+        .take_while(is_invalid);
+    if streak.take(MAX_INVALID_ROUNDS).count() == MAX_INVALID_ROUNDS {
+        bail!(
+            "The model sent tool arguments that are not JSON {MAX_INVALID_ROUNDS} times in a \
+             row, so it was stopped. Try again with a smaller request, or another model"
+        )
+    }
+    Ok(())
 }
 
 async fn eval_offered_call(
@@ -313,6 +355,21 @@ mod tests {
         let results = eval_tool_calls(&context, calls, None).await.unwrap();
         assert!(results.is_empty());
         assert_eq!(*stub.finished.lock(), ["quiet", "mine", "quiet"]);
+    }
+
+    #[tokio::test]
+    async fn arguments_that_are_not_json_are_told_to_the_model() {
+        let (context, stub) = plugged();
+        let calls = vec![call("mine", json!("{\"path\": \"a\" oops"))];
+        let results = eval_tool_calls(&context, calls, None).await.unwrap();
+        let error = results[0].output["error"].to_string();
+        assert!(
+            error.contains("was not run") && error.contains("column"),
+            "{error}"
+        );
+        // Providers refuse a history where arguments are not an object.
+        assert_eq!(results[0].call.arguments, json!({}));
+        assert_eq!(*stub.finished.lock(), ["mine"]);
     }
 
     #[tokio::test]

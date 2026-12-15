@@ -5,7 +5,7 @@
 use crate::client::providers::helpers::nullable;
 use crate::client::providers::received::Received;
 use crate::client::providers::stream_writer::{
-    StreamWriter, parse_arguments, split_thinking, with_thinking,
+    StreamWriter, read_arguments, split_thinking, with_thinking,
 };
 use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
@@ -472,13 +472,13 @@ fn answer(output: &[Value]) -> String {
 }
 
 /// The calls of a whole reply, which is kept to be sent back.
-fn finish(output: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
+fn finish(mut output: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let calls = output.iter().filter(|v| v["type"] == "function_call");
     let calls = calls.map(|v| {
         let text = |field: &str| v[field].as_str().unwrap_or_default();
         let arguments = match v["status"].as_str() {
             Some("incomplete") if is_cut => None,
-            _ => Some(parse_arguments(text("name"), text("arguments"))),
+            _ => Some(read_arguments(text("name"), text("arguments"), is_cut)),
         };
         let arguments = arguments.context("The model reached its limit while calling a tool")??;
         let id = Some(text("call_id").to_string());
@@ -487,6 +487,13 @@ fn finish(output: Vec<Value>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let calls = calls.collect::<Result<Vec<_>>>()?;
     let ids: Vec<&str> = calls.iter().filter_map(|v| v.id.as_deref()).collect();
     let text = answer(&output);
+    let items = output.iter_mut().filter(|v| v["type"] == "function_call");
+    for (item, call) in items.zip(&calls) {
+        if call.arguments.is_string() {
+            // The API refuses them back as they came.
+            item["arguments"] = "{}".into();
+        }
+    }
     RECEIVED.keep(&ids, &text, output);
     Ok(calls)
 }
@@ -662,6 +669,22 @@ mod tests {
                     ])
                 );
             }
+        }
+    }
+
+    #[test]
+    fn arguments_that_are_not_json_do_not_go_back() {
+        let broken = "{\"path\": \"a\" oops";
+        let output = json!([call("broken", broken, "completed")]);
+        for reply in both(json!({"status": "completed", "output": output})) {
+            let mut called = reply.unwrap().tool_calls.remove(0);
+            assert_eq!(called.arguments, json!(broken));
+            called.arguments = json!({});
+            let results = vec![ToolResult::new(called, json!({"error": "not JSON"}))];
+            let calls = MessageContentToolCalls::new(results, String::new());
+            let message = Message::new(MessageRole::Tool, MessageContent::ToolCalls(calls));
+            let body = body(vec![message], json!(null), true).unwrap();
+            assert_eq!(body["input"][0]["arguments"], "{}", "{body}");
         }
     }
 

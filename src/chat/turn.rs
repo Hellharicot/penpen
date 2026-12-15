@@ -1,6 +1,6 @@
 //! One exchange with the model: send the input, show the answer, record usage and
 //! evaluate the tools it asks for.
-use crate::chat::{Input, Request, RoleLike, eval_input_calls};
+use crate::chat::{Input, Request, RoleLike, check_invalid_streak, eval_input_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
 use crate::utils::icons::WARNING;
@@ -84,6 +84,7 @@ async fn evaluate(
         eprintln!("{WARNING} {ANSWER_CUT}");
     }
     let results = eval_input_calls(input, output.tool_calls, abort_signal).await?;
+    check_invalid_streak(input.earlier_results(), &results)?;
     Ok((output.text, results))
 }
 
