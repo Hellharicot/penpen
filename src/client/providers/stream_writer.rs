@@ -55,6 +55,15 @@ impl<'a> StreamWriter<'a> {
     }
 }
 
+/// Those that are not JSON are kept as text, for the model to be told. Unless it reached
+/// its limit, as it would again.
+pub fn read_arguments(name: &str, arguments: &str, is_cut: bool) -> Result<Value> {
+    match parse_arguments(name, arguments) {
+        Err(err) if is_cut => Err(err.context("The model reached its limit while calling a tool")),
+        parsed => Ok(parsed.unwrap_or_else(|_| Value::String(arguments.to_string()))),
+    }
+}
+
 pub fn parse_arguments(name: &str, arguments: &str) -> Result<Value> {
     if arguments.trim().is_empty() {
         return Ok(json!({}));

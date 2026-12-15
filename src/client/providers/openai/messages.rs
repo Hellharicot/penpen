@@ -1,7 +1,7 @@
 //! The messages and tool calls of the chat API, and how streamed calls are put back
 //! together.
 use crate::client::providers::helpers::nullable;
-use crate::client::providers::stream_writer::{StreamWriter, parse_arguments};
+use crate::client::providers::stream_writer::{StreamWriter, read_arguments};
 use crate::client::{
     FunctionDeclaration, Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall,
 };
@@ -156,12 +156,12 @@ struct ReplyFunction {
 }
 
 /// The calls that have a name.
-pub fn read_tool_calls(calls: Vec<ReplyToolCall>) -> Result<Vec<ToolCall>> {
+pub fn read_tool_calls(calls: Vec<ReplyToolCall>, is_cut: bool) -> Result<Vec<ToolCall>> {
     let named = calls.into_iter().filter(|v| !v.function.name.is_empty());
     named
         .map(|ReplyToolCall { id, function }| {
             let arguments = match function.arguments {
-                Value::String(arguments) => parse_arguments(&function.name, &arguments)?,
+                Value::String(arguments) => read_arguments(&function.name, &arguments, is_cut)?,
                 Value::Null => json!({}),
                 arguments => arguments,
             };
@@ -227,6 +227,8 @@ struct PartialCall {
 /// Tool calls being put back together from their pieces.
 #[derive(Default)]
 pub struct ToolCallDeltas {
+    /// The model reached its limit.
+    pub is_cut: bool,
     calls: Vec<PartialCall>,
 }
 
@@ -267,7 +269,7 @@ impl ToolCallDeltas {
     pub fn finish(&mut self, out: &mut StreamWriter) -> Result<()> {
         for call in std::mem::take(&mut self.calls) {
             if !call.name.is_empty() {
-                let arguments = parse_arguments(&call.name, &call.arguments)?;
+                let arguments = read_arguments(&call.name, &call.arguments, self.is_cut)?;
                 out.tool_call(ToolCall::new(call.name, arguments, call.id))?;
             }
         }
@@ -284,6 +286,14 @@ mod tests {
 
     use serde_json::{Value, json};
     use tokio::sync::mpsc::unbounded_channel;
+
+    #[test]
+    fn arguments_that_are_not_json_are_kept_to_be_told() {
+        let broken = "{\"path\": \"a\" oops";
+        let piece =
+            json!({"index": 0, "id": "a", "function": {"name": "read", "arguments": broken}});
+        assert_eq!(assemble(&[piece]), json!([["a", "read", broken]]));
+    }
 
     fn assemble(pieces: &[Value]) -> Value {
         let (tx, _rx) = unbounded_channel();

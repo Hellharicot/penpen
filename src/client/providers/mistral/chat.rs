@@ -1,7 +1,7 @@
 //! Mistral's chat completions API: https://docs.mistral.ai/api/endpoint/chat
 use crate::client::providers::helpers::nullable;
 use crate::client::providers::stream_writer::{
-    StreamWriter, parse_arguments, split_thinking, with_thinking,
+    StreamWriter, read_arguments, split_thinking, with_thinking,
 };
 use crate::client::providers::wire_format::WireFormat;
 use crate::client::{
@@ -585,11 +585,8 @@ impl PartialCall {
     }
 
     fn finish(self, is_cut: bool) -> Result<ToolCall> {
-        let mut arguments = parse_arguments(&self.name, &self.arguments);
-        if is_cut {
-            arguments = arguments.context("The model reached its limit while calling a tool");
-        }
-        Ok(ToolCall::new(self.name, arguments?, self.id))
+        let arguments = read_arguments(&self.name, &self.arguments, is_cut)?;
+        Ok(ToolCall::new(self.name, arguments, self.id))
     }
 }
 
