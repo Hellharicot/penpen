@@ -1,6 +1,6 @@
 //! One exchange with the model: send the input, show the answer, record usage and
 //! evaluate the tools it asks for.
-use crate::chat::{Input, RoleLike, eval_input_calls};
+use crate::chat::{Input, Request, RoleLike, eval_input_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
 use crate::utils::icons::WARNING;
@@ -68,15 +68,11 @@ pub async fn call_chat_completions(
 }
 
 fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
-    if let (Some(input_tokens), Some(output_tokens)) = (output.input_tokens, output.output_tokens) {
-        input.context().conversation.write().record_token_usage(
-            input.role().model(),
-            input_tokens,
-            output.cached_tokens.unwrap_or(0),
-            output_tokens,
-            output.cache_write_extra,
-        );
-    }
+    input.context().conversation.write().record_request(
+        Request::Reply,
+        input.role().model(),
+        output,
+    );
 }
 
 async fn evaluate(
@@ -104,20 +100,22 @@ pub async fn call_chat_completions_streaming(
         render_stream(rx, &input.context().settings.display, abort_signal.clone()),
     );
 
-    if handler.abort().aborted() {
+    let is_aborted = handler.abort().aborted();
+    let output = handler.into_output();
+    // First, as it is paid however the request ends.
+    record_usage(input, &output);
+    if is_aborted {
         bail!("Aborted.");
     }
 
     render_ret?;
 
-    let output = handler.into_output();
     if let Err(err) = send_ret {
         if !output.text.is_empty() {
             println!();
         }
         return Err(err);
     }
-    record_usage(input, &output);
     if !output.text.is_empty() && !output.text.ends_with('\n') {
         println!();
     }

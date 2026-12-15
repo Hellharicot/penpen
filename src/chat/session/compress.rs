@@ -50,6 +50,8 @@ impl Session {
             0,
             Message::new(MessageRole::System, MessageContent::Text(prompt)),
         );
+        // No request was made with it yet.
+        self.context_tokens = None;
         self.dirty = true;
         self.update_tokens();
     }

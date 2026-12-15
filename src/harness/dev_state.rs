@@ -17,12 +17,8 @@ pub struct DevState {
     pub pilot_model: Option<String>,
     pub pilot_temperature: Option<f64>,
     pub pilot_top_p: Option<f64>,
-    /// Tokens and cost across all pilots, reset when entering `:dev`.
+    /// Tokens, cost and requests across all agents, reset with a new blackboard.
     pub usage: TokenUsage,
-    /// What the last pilot turn (all its LLM rounds) added, for the `:stats` delta.
-    pub last_turn_usage: TokenUsage,
-    /// LLM rounds run by the pilots of this DEV session, exposed as `{round}`.
-    pub rounds: u64,
     /// Persistent session of the current phase's pilot. `save_session` is forced to
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
@@ -46,7 +42,7 @@ impl DevState {
 
 impl DevMode for DevState {
     fn prompt_variables(&self) -> Vec<(&'static str, String)> {
-        let mut variables = vec![("round", self.rounds.to_string())];
+        let mut variables = vec![("round", self.usage.requests.to_string())];
         if let Some(pilot) = self.pilot.clone() {
             // Prompts show the tokens next to the session: here, that of the pilot.
             let session = pilot_phase(&pilot).and_then(phase_session_name);
@@ -65,20 +61,11 @@ impl DevMode for DevState {
     }
 
     fn rounds(&self) -> u64 {
-        self.rounds
+        self.usage.requests
     }
 
-    fn record_usage(
-        &mut self,
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost_usd: f64,
-    ) {
-        self.usage
-            .add(input_tokens, cached_tokens, output_tokens, cost_usd);
-        self.last_turn_usage
-            .add(input_tokens, cached_tokens, output_tokens, cost_usd);
+    fn record_usage(&mut self, spent: &TokenUsage) {
+        self.usage.add(spent);
     }
 
     /// The caps and approvals of a pilot are those of CODE mode. The totals stay.
@@ -131,7 +118,7 @@ mod tests {
     #[test]
     fn the_prompt_shows_the_session_of_the_pilot() {
         let mut state = DevState::default();
-        state.rounds = 3;
+        state.usage.requests = 3;
         let variables = state.prompt_variables();
         assert!(variables.contains(&("round", "3".to_string())));
         state.pilot = Some("%lead%".to_string());

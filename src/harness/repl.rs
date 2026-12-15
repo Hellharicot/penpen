@@ -195,12 +195,6 @@ async fn run_pilot_turn(
         0.0,
     );
     let result = {
-        // A new pilot turn starts from zero: `:stats` shows what this turn added.
-        {
-            let mut conversation = config.conversation.write();
-            dev_state_mut(&mut conversation).last_turn_usage = Default::default();
-            conversation.last_turn_usage = None;
-        }
         let mut message = message.to_string();
         if let Some(seen) = harness_dir.as_ref().and_then(|v| Seen::by(v, pilot)) {
             match is_resumed {

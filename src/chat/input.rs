@@ -2,12 +2,11 @@ use crate::chat::attachments::Attachments;
 use crate::chat::delegate::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::{Session, mask_old_tool_outputs};
-use crate::chat::{AppContext, Conversation, chat_completions, patch_messages};
+use crate::chat::{AppContext, Conversation, patch_messages};
 use crate::client::{
     ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
     MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
 };
-use crate::utils::strip_think_tag;
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -129,13 +128,6 @@ impl Input {
 
     pub fn create_client(&self) -> Result<Box<dyn Client>> {
         init_client(&self.config.settings.providers, self.role().model().clone())
-    }
-
-    pub async fn fetch_chat_text(&self) -> Result<String> {
-        let client = self.create_client()?;
-        let text = chat_completions(client.as_ref(), self).await?.text;
-        let text = strip_think_tag(&text).to_string();
-        Ok(text)
     }
 
     pub fn prepare_completion_data(

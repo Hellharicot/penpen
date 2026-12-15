@@ -18,6 +18,9 @@ pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
 pub const ACTIVITY_HEADER: &str = "timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
 
+/// In the detail of a request whose model has no price.
+pub const WITHOUT_PRICE: &str = ", no price";
+
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn csv_escape(field: &str) -> String {
@@ -139,20 +142,33 @@ pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
     Ok(lines[start..].join("\n"))
 }
 
-/// What all the agents of the session spent.
+/// What all the agents of the session spent, with the rows that were rotated.
 pub fn total_usage(dir: &Path) -> TokenUsage {
     let mut total = TokenUsage::default();
-    let text = std::fs::read_to_string(activity_path(dir)).unwrap_or_default();
-    for line in text.lines().filter(|v| v.contains(",llm_round,")) {
-        // From the end, as the detail may contain commas.
-        let mut fields = line.rsplit(',');
-        let cost = fields.next().and_then(|v| v.parse().ok());
-        let mut tokens = fields.skip(1).map(|v| v.parse().ok());
-        let mut next = || tokens.next().flatten();
-        if let (Some(cost), Some(output), Some(cached), Some(input)) =
-            (cost, next(), next(), next())
+    for path in [dir.join(format!("{ACTIVITY_FILE}.1")), activity_path(dir)] {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        // By the column of the event, as a detail can quote another row.
+        for line in text
+            .lines()
+            .filter(|v| v.split(',').nth(3) == Some("llm_round"))
         {
-            total.add(input, cached, output, cost);
+            // From the end, as the detail may contain commas.
+            let mut fields = line.rsplit(',');
+            let cost = fields.next().and_then(|v| v.parse().ok());
+            let mut tokens = fields.skip(1).map(|v| v.parse().ok());
+            let mut next = || tokens.next().flatten();
+            if let (Some(cost), Some(output), Some(cached), Some(input)) =
+                (cost, next(), next(), next())
+            {
+                total.add(&TokenUsage {
+                    input_tokens: input,
+                    output_tokens: output,
+                    cached_tokens: cached,
+                    cost_usd: cost,
+                    requests: 1,
+                    has_unknown_cost: line.contains(WITHOUT_PRICE),
+                });
+            }
         }
     }
     total
@@ -187,9 +203,8 @@ pub fn log_event(
         return;
     };
     let phase = current_phase_str(&dir);
-    let total = input_tokens
-        .saturating_add(cached_tokens)
-        .saturating_add(output_tokens);
+    // The cached tokens are in the input.
+    let total = input_tokens.saturating_add(output_tokens);
     let _ = append_activity(
         &dir,
         activity_log_max_lines(harness),
@@ -271,6 +286,16 @@ mod tests {
         let usage = super::total_usage(&dir);
         assert_eq!((usage.input_tokens, usage.cached_tokens), (300, 30));
         assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
+        assert_eq!((usage.requests, usage.has_unknown_cost), (2, false));
+
+        let quote = "p,dev,llm_round, read from the log";
+        log("tool_result", quote, 900, 90, 9, 9.0);
+        log("llm_round", "round 2, no price", 1, 0, 1, 0.0);
+        std::fs::rename(dir.join(super::ACTIVITY_FILE), dir.join("activity.csv.1")).unwrap();
+        log("llm_round", "round 3", 10, 0, 1, 0.0);
+        let usage = super::total_usage(&dir);
+        assert_eq!((usage.input_tokens, usage.requests), (311, 4));
+        assert!(usage.has_unknown_cost);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

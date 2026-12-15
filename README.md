@@ -137,6 +137,16 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - `:set compress_threshold <value>` — session compression
 - `:set reasoning <value>` — an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. `null` removes the setting. The provider decides which efforts a model accepts.
 
+#### What It Costs (`:stats`)
+
+`:stats` shows three figures:
+
+- **The totals** of the session, or of CODE mode, with compression and the agents that were called.
+- **The turn**, as `(+...)`: all the requests since you last sent something.
+- **The context**: what the last request read and wrote, of what the model can take. It is the percentage in the prompt, and `about` means that no request has told it yet.
+
+Cached tokens are a part of the input. The cost says when it is estimated, or misses a model without a price.
+
 ### Files and Other Inputs
 
 | Input             | On the command line         | In the REPL                      |

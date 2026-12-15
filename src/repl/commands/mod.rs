@@ -183,6 +183,7 @@ pub async fn send_message(
     if text.trim().is_empty() {
         return Ok(());
     }
+    config.conversation.write().end_turn();
     if config.conversation.read().working_mode.is_dev() {
         let attachments = config.conversation.read().attachments.clone();
         let message = match attachments {
@@ -227,7 +228,11 @@ async fn run_command(
     };
     match command.handler {
         Plain(run) => run(&invocation),
-        Async(run) => run(invocation).await,
+        // The others cannot call a model, so `:stats` still shows the turn before it.
+        Async(run) => {
+            config.conversation.write().end_turn();
+            run(invocation).await
+        }
     }
 }
 

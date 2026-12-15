@@ -1,3 +1,4 @@
+use crate::chat::conversation::ContextSize;
 use crate::chat::session::Session;
 use crate::chat::{
     Agent, AgentVariables, Attachments, DevMode, LastMessage, Role, StateFlags, TokenUsage,
@@ -34,9 +35,13 @@ pub struct Conversation {
     pub is_delegate: bool,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
-    /// What the last LLM call added (tokens and cost), for the `:stats` delta.
-    /// Not persisted: it belongs to the current process, like the totals of a session.
+    /// What the last turn added, with all its requests, for the `:stats` delta.
+    /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
+    /// The next request starts another turn.
+    pub(in crate::chat) is_turn_over: bool,
+    /// For CODE mode, as a session keeps its own.
+    pub(in crate::chat) last_context: Option<ContextSize>,
     pub(in crate::chat) default_session: Option<String>,
     /// Lazily resolved base model for the current mode when no role, session or
     /// agent overrides `model`.
@@ -65,6 +70,8 @@ impl Default for Conversation {
             is_delegate: false,
             dev: Default::default(),
             last_turn_usage: None,
+            is_turn_over: false,
+            last_context: None,
             default_session: None,
             base_model_cache: Default::default(),
         }
@@ -94,6 +101,8 @@ impl Clone for Conversation {
             is_delegate: self.is_delegate,
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             last_turn_usage: self.last_turn_usage.clone(),
+            is_turn_over: self.is_turn_over,
+            last_context: self.last_context,
             default_session: self.default_session.clone(),
             base_model_cache: Default::default(),
         }
@@ -139,6 +148,7 @@ impl Conversation {
             self.exit_session()?;
         }
         self.working_mode = mode;
+        self.forget_turn();
         // Re-resolve the base model for the new mode when no role/session/agent
         // overrides it, so `:info` reflects the mode's model immediately.
         if self.role_like_mut().is_none() {

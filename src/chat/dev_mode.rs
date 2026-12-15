@@ -20,15 +20,8 @@ pub trait DevMode: Debug + Send + Sync {
         0
     }
 
-    /// A chat turn spent this in DEV mode. Cached tokens included, so the last-turn
-    /// delta shown by `:stats` matches the totals.
-    fn record_usage(
-        &mut self,
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost_usd: f64,
-    );
+    /// A request spent this in DEV mode. Cached tokens are in the input.
+    fn record_usage(&mut self, spent: &TokenUsage);
 
     /// The user went back to CHAT: nothing of DEV mode applies there.
     fn leave(&mut self) {}
@@ -69,15 +62,8 @@ impl DevMode for FakeDevMode {
         0
     }
 
-    fn record_usage(
-        &mut self,
-        input_tokens: u64,
-        cached_tokens: u64,
-        output_tokens: u64,
-        cost_usd: f64,
-    ) {
-        self.usage
-            .add(input_tokens, cached_tokens, output_tokens, cost_usd);
+    fn record_usage(&mut self, spent: &TokenUsage) {
+        self.usage.add(spent);
     }
 
     fn clone_box(&self) -> Box<dyn DevMode> {
