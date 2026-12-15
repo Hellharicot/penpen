@@ -9,7 +9,7 @@ use crate::function::truncate_tool_output_with;
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::project::project_root;
 use crate::harness::snapshot::{Snapshot, git_in};
-use crate::utils::icons::WARNING;
+use crate::utils::ui::say;
 use crate::utils::{new_uuid_v4, sha256, temp_file};
 
 use anyhow::{Context, Result, bail};
@@ -133,7 +133,10 @@ impl Drop for TesterCopy {
     fn drop(&mut self) {
         if let Err(err) = fs::remove_dir_all(&self.root) {
             let root = self.root.display();
-            println!("{WARNING} The copy of the tester is still in `{root}`: {err}");
+            say!(
+                Warning,
+                "The copy of the tester is still in `{root}`: {err}"
+            );
         }
     }
 }
@@ -172,7 +175,7 @@ impl TesterTurn {
         // Nothing stops a program from writing elsewhere with an absolute path.
         if state_of(&self.project)? != self.before {
             let warning = "the project changed while the tester worked in its copy";
-            println!("{WARNING} Check `git status`: {warning}.");
+            say!(Warning, "Check `git status`: {warning}.");
             output["warning"] = warning.into();
         }
         Ok(())

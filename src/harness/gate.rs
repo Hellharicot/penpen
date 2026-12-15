@@ -3,7 +3,8 @@ use crate::config::settings::Settings;
 use crate::harness::backlog::load_backlog_no_migrate;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, changed_files, record_checksum};
-use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ, WARNING};
+use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
+use crate::utils::ui::say;
 use crate::utils::{edit_file, select_menu};
 
 use anyhow::{Context, Result};
@@ -79,7 +80,7 @@ pub async fn ask_gate(
             return Ok(answer);
         }
         match files.iter().find_map(|v| check_document(dir, v).err()) {
-            Some(err) => println!("{WARNING} {err:#}"),
+            Some(err) => say!(Warning, "{err:#}"),
             None => return Ok(answer),
         }
     }
@@ -105,7 +106,7 @@ pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
         Ok(())
     };
     if let Err(err) = open().await {
-        println!("{WARNING} {err:#}");
+        say!(Warning, "{err:#}");
     }
 }
 

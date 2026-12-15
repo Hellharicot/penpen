@@ -20,8 +20,8 @@ use crate::harness::outline::{close_if_already_done, describe_request, is_outlin
 use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::harness::tester::TesterTurn;
 use crate::render::render_stream;
-use crate::utils::icons::{NEXT, OK, WARNING};
-use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
+use crate::utils::ui::say;
+use crate::utils::{AbortSignal, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -528,7 +528,7 @@ pub(crate) async fn run_subagent_session_inner(
             );
         }
         if output.is_cut {
-            println!("{WARNING} {ANSWER_CUT}");
+            say!(Warning, "{ANSWER_CUT}");
         }
         if output.tool_calls.is_empty() {
             final_text = output.text;
@@ -595,7 +595,7 @@ pub(crate) async fn run_subagent_session_inner(
         let warning = format!(
             "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
         );
-        println!("{WARNING} {warning}");
+        say!(Warning, "{warning}");
         crate::harness::activity::log_event(
             &config.settings.harness,
             role,
@@ -629,7 +629,7 @@ pub async fn eval_delegate_tool(
     if tool == "dispatch_dev" {
         let task_id = required_task_id(tool, arguments)?;
         if let Some(closed) = outline_task(config, &task_id, &abort_signal).await? {
-            println!("{OK} {closed}");
+            say!(Done, "{closed}");
             return Ok(Some(
                 json!({"agent": "%outliner%", "tool": tool, "response": closed}),
             ));
@@ -714,7 +714,7 @@ async fn write_outline(
     if is_outlined(&task) {
         return Ok(task);
     }
-    println!("{NEXT} %outliner% traces the scope of {task_id}");
+    say!(Next, "%outliner% traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let mut request = describe_request(&task);
     for _ in 0..MAX_OUTLINE_REQUESTS {
@@ -730,7 +730,7 @@ async fn write_outline(
             signal,
         )
         .await?;
-        print!("{}", ensure_newline_if_needed());
+        crate::utils::ui::start_line();
         task = validate_dispatch_task(dir, task_id)?;
         if is_outlined(&task) {
             return Ok(task);
@@ -844,7 +844,7 @@ mod tests {
     };
     use crate::client::FunctionDeclaration;
     use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
-    use crate::utils::icons::WARNING;
+    use crate::utils::ui::say;
 
     use anyhow::Context;
 
@@ -1213,7 +1213,7 @@ mod tests {
             let warning = format!(
                 "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
             );
-            println!("{WARNING} {warning}");
+            say!(Warning, "{warning}");
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,

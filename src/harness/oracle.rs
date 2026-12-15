@@ -7,7 +7,8 @@ use super::command_runner::{self, Job};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
-use crate::utils::icons::{FAILED, OK, WORKING};
+use crate::utils::icons::WORKING;
+use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -98,14 +99,14 @@ async fn run_check(
     plan: Plan,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
-    println!(
+    show!(
         "{}",
         dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
     );
     let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
     match result["exit_code"] == 0 {
-        true => println!("{OK} `{line}` passes."),
-        false => println!("{FAILED} `{line}` fails."),
+        true => say!(Done, "`{line}` passes."),
+        false => say!(Failed, "`{line}` fails."),
     }
     Ok(result)
 }

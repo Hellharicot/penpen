@@ -29,11 +29,10 @@ use crate::harness::{
     CommitType, PENPEN_BRANCH, angular_commit_message, git_commit_task, is_git_dirty,
     project_harness_dir, repo_root,
 };
-use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, FAILED, MERGE, NEXT, OK, PAUSED, WARNING};
-use crate::utils::mascot::{Eye, say};
-use crate::utils::{
-    AbortSignal, confirm, dimmed_text, edit_text, ensure_newline_if_needed, select_menu,
-};
+use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, MERGE, NEXT, OK, PAUSED};
+use crate::utils::mascot::{self, Eye};
+use crate::utils::ui::{say, show};
+use crate::utils::{AbortSignal, confirm, dimmed_text, edit_text, select_menu};
 
 use anyhow::{Result, bail};
 use crossterm::cursor;
@@ -80,7 +79,10 @@ pub async fn start_pilot_session(
                 let same = current.iter().all(|(k, v)| last.get(k) == Some(v))
                     && last.keys().all(|k| current.contains_key(k));
                 if same && !current.is_empty() {
-                    println!("{NEXT} phase resumed, files unchanged — staying on pilot {pilot}.");
+                    say!(
+                        Next,
+                        "phase resumed, files unchanged — staying on pilot {pilot}."
+                    );
                     return Ok(());
                 }
             }
@@ -98,7 +100,7 @@ pub async fn route_and_run_free_message(
     message: &str,
 ) -> Result<()> {
     let (pilot, message) = route_free_message(config, message)?;
-    println!(
+    show!(
         "{}",
         dimmed_text(&format!("{NEXT} message routed to {pilot}"))
     );
@@ -122,7 +124,7 @@ async fn run_pilot_message(
     crate::harness::record_repo_state();
     let reply = reply?;
     if reply.is_none() {
-        println!("{PAUSED} {pilot} interrupted — type a message to go on.");
+        say!(Paused, "{pilot} interrupted — type a message to go on.");
         return Ok(());
     }
     // Also after the user stopped the task: it is the one way to start it again.
@@ -147,10 +149,10 @@ async fn run_pilot_turn(
     let role = internal_agent_role(pilot)
         .ok_or_else(|| anyhow::anyhow!("Invalid harness pilot name `{pilot}`"))?;
     crate::harness::load_pilot_agent_override(config, pilot);
-    println!("{}", dimmed_text(&format!("{NEXT} pilot {pilot}")));
+    say!(Dim, "{NEXT} pilot {pilot}");
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
-    println!();
+    show!();
     let phase_name = match pilot {
         "%specifier%" => "specs",
         "%auditor%" => "audit",
@@ -172,7 +174,7 @@ async fn run_pilot_turn(
         }
     }
     if let Some(task) = task {
-        println!("{}", dimmed_text(&format!("  about {}", task.id)));
+        say!(Dim, "  about {}", task.id);
     }
     let is_new_session = dev_state(&config.conversation.read())
         .pilot_session
@@ -202,7 +204,10 @@ async fn run_pilot_turn(
         .is_some_and(|v| v.messages_mut().len() > 1);
     if is_kickoff && is_resumed {
         // Some APIs refuse a conversation that ends with a reply, so wait for the user.
-        println!("{NEXT} {pilot} is back with its conversation: type a message to go on.");
+        say!(
+            Next,
+            "{pilot} is back with its conversation: type a message to go on."
+        );
         return Ok(Some(String::new()));
     }
     crate::harness::activity::log_event(
@@ -224,7 +229,7 @@ async fn run_pilot_turn(
                 true => {
                     if let Some(changes) = seen.take_changes()? {
                         message = format!("{message}\n\n{changes}");
-                        println!("{}", dimmed_text("  with your changes to the documents"));
+                        say!(Dim, "  with your changes to the documents");
                     }
                 }
                 false => seen.forget(),
@@ -274,7 +279,7 @@ async fn run_pilot_turn(
             match task {
                 Some(task) => {
                     if let Err(err) = lead::save_session(dir, &task.id, session, read_events) {
-                        println!("{WARNING} %lead% will forget this turn: {err:#}");
+                        say!(Warning, "%lead% will forget this turn: {err:#}");
                     }
                 }
                 None => {
@@ -297,7 +302,7 @@ async fn run_pilot_turn(
             0,
             0.0,
         );
-        print!("{}", ensure_newline_if_needed());
+        crate::utils::ui::start_line();
         return Ok(None);
     } else {
         crate::harness::activity::log_event(
@@ -324,7 +329,7 @@ async fn run_pilot_turn(
     }
     // Streamed text has already been displayed.
     if !text.is_empty() && !config.settings.run.read().stream {
-        println!("{text}");
+        show!("{text}");
     }
     let (total_in, total_cached, total_out, total_cost) = {
         let cfg = config.conversation.read();
@@ -334,9 +339,9 @@ async fn run_pilot_turn(
     if let Ok((col, _)) = cursor::position()
         && col != 0
     {
-        println!();
+        show!();
     }
-    println!(
+    show!(
         "{}",
         dimmed_text(&format!(
             "(total cumulative usage: in={total_in} cached={total_cached} out={total_out} cost=${total_cost:.6})"
@@ -376,8 +381,8 @@ async fn run_phase4_loop_from(
             maybe_prompt_next_phase(config, abort_signal).await
         }
         Err(_) if is_aborted(&abort_signal) => {
-            print!("{}", ensure_newline_if_needed());
-            println!("{PAUSED} Phase 4 interrupted — `:phase exec` to go on.");
+            crate::utils::ui::start_line();
+            say!(Paused, "Phase 4 interrupted — `:phase exec` to go on.");
             Ok(())
         }
         Err(err) => Err(err),
@@ -398,7 +403,7 @@ pub async fn run_tasks(
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
         }
-        println!("{NEXT} task {}: {}", task.id, task.title);
+        say!(Next, "task {}: {}", task.id, task.title);
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
@@ -426,12 +431,12 @@ pub async fn run_tasks(
                 return Ok(false);
             }
             attempts::forget_task(&task.id);
-            say(Eye::Happy, OK, &format!("task {} done.", task.id));
+            mascot::say(Eye::Happy, OK, &format!("task {} done.", task.id));
             continue;
         }
         let is_new_failure = attempts::failure_count(&task.id) > failures_before;
         if !is_new_failure && attempts::scope_gap(&task.id).is_some() {
-            println!("{NEXT} the outline of {} misses something.", task.id);
+            say!(Next, "the outline of {} misses something.", task.id);
             continue;
         }
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
@@ -439,7 +444,7 @@ pub async fn run_tasks(
             lead::tell(&dir, &task.id, &format!("%dev% failed. {unreported}"));
         }
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
-        println!("{FAILED} task {} failed (attempt {failures}).", task.id);
+        say!(Failed, "task {} failed (attempt {failures}).", task.id);
         let route = choose_route(config, &task, failures, &abort_signal).await?;
         let next = follow_route(config, &dir, &task, failures, route, &abort_signal).await?;
         if !settle(config, &dir, &task, next).await? {
@@ -449,13 +454,13 @@ pub async fn run_tasks(
     if all_tasks_done(&dir)? {
         return Ok(true);
     }
-    println!("{WARNING} No task can start:");
+    say!(Warning, "No task can start:");
     for task in load_backlog(&dir)? {
         match task.status {
             BacklogStatus::Done => {}
-            BacklogStatus::Blocked => println!("  {} is set as blocked", task.id),
+            BacklogStatus::Blocked => show!("  {} is set as blocked", task.id),
             BacklogStatus::Pending => {
-                println!("  {} waits for {}", task.id, task.depends_on.join(", "));
+                show!("  {} waits for {}", task.id, task.depends_on.join(", "));
             }
         }
     }
@@ -480,7 +485,7 @@ async fn settle(config: &AppContext, dir: &Path, task: &BacklogTask, next: Next)
             }
             mark_task_done(dir, &task.id)?;
             attempts::forget_task(&task.id);
-            say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
+            mascot::say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
             Ok(true)
         }
         Next::Stop => {
@@ -488,8 +493,9 @@ async fn settle(config: &AppContext, dir: &Path, task: &BacklogTask, next: Next)
             lead::tell(dir, &task.id, &event);
             // `:phase exec` starts again from the first attempt.
             attempts::forget_task(&task.id);
-            println!(
-                "{PAUSED} Phase 4 stopped on {} — tell %lead% how to go on, or `:phase exec` to \
+            say!(
+                Paused,
+                "Phase 4 stopped on {} — tell %lead% how to go on, or `:phase exec` to \
                  try again.",
                 task.id
             );
@@ -507,13 +513,16 @@ async fn summarize_execution(config: &AppContext, abort_signal: AbortSignal) -> 
     let commits = Feature::read(&dir).map(|v| v.commits).unwrap_or_default();
     let max_chars = config.settings.tools.read().max_tool_output_chars;
     let request = lead::build_summary_request(&dir, &commits, max_chars)?;
-    println!("{NEXT} %lead% sums up the execution");
+    say!(Next, "%lead% sums up the execution");
     // Interrupted, it may still have written it.
     run_pilot_turn(config, abort_signal, "%lead%", None, &request, false).await?;
     if crate::harness::control::execution_approved(&dir)? {
         return Ok(());
     }
-    println!("{WARNING} %lead% wrote no summary: `{EXECUTION_FILE}` only has the facts.");
+    say!(
+        Warning,
+        "%lead% wrote no summary: `{EXECUTION_FILE}` only has the facts."
+    );
     let plain = lead::plain_summary(&dir, &commits)?;
     crate::harness::control::finish_execution(&dir, &plain).map(|_| ())
 }
@@ -528,8 +537,9 @@ async fn commit_task(
         let message = angular_commit_message(commit_type, &task.id, &task.title);
         let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
         if !matches!(decision, Decision::Commit { .. }) {
-            println!(
-                "{PAUSED} {} is not committed — `:phase exec` to go on.",
+            say!(
+                Paused,
+                "{} is not committed — `:phase exec` to go on.",
                 task.id
             );
             return Ok(false);
@@ -546,7 +556,7 @@ async fn ask_agent(
     abort_signal: &AbortSignal,
 ) -> Result<String> {
     let output = eval_delegate_tool(config, tool, args, Some(abort_signal.clone())).await?;
-    print!("{}", ensure_newline_if_needed());
+    crate::utils::ui::start_line();
     let reply = output.as_ref().and_then(|v| v["response"].as_str());
     Ok(reply.unwrap_or_default().to_string())
 }
@@ -584,10 +594,7 @@ async fn choose_route(
         Some(route) => route,
         None => {
             let next = lead::Next::by_default(failures);
-            println!(
-                "{WARNING} %lead% chose no one: `{}` goes on.",
-                next.as_str()
-            );
+            say!(Warning, "%lead% chose no one: `{}` goes on.", next.as_str());
             Route {
                 next,
                 instructions: String::new(),
@@ -608,11 +615,11 @@ async fn follow_route(
     let focus = route.instructions.trim();
     let (from, advice) = match route.next {
         lead::Next::Retry => {
-            println!("{NEXT} %dev% tries again, with the advice of %lead%");
+            say!(Next, "%dev% tries again, with the advice of %lead%");
             ("%lead%", focus.to_string())
         }
         lead::Next::Explorer => {
-            println!("{NEXT} %explorer% looks for the cause");
+            say!(Next, "%explorer% looks for the cause");
             let ask = match focus.is_empty() {
                 true => {
                     "Find in the repository the facts that explain why, and what the next \
@@ -632,7 +639,7 @@ async fn follow_route(
             ("%explorer%", with_document(reply, files))
         }
         lead::Next::Fixer => {
-            println!("{NEXT} %fixer% looks for a fix");
+            say!(Next, "%fixer% looks for a fix");
             let path = dir.join("fix.md");
             let before = std::fs::read_to_string(&path).unwrap_or_default();
             let reply = dispatch_fixer(config, task, focus, abort_signal).await?;
@@ -645,7 +652,7 @@ async fn follow_route(
         }
         lead::Next::User => {
             if !focus.is_empty() {
-                println!("{NEXT} %lead%: {focus}");
+                say!(Next, "%lead%: {focus}");
             }
             return ask_user(config, dir, task, abort_signal).await;
         }
@@ -668,7 +675,7 @@ async fn ask_user(
     task: &BacklogTask,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
-    println!("{}", attempts::describe_failures(&task.id));
+    show!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
         format!("{COMMENT} Give advice to %dev% and try again"),
@@ -741,7 +748,7 @@ async fn dispatch_fixer(
         let Some(question) = caller.take_question() else {
             return Ok(reply);
         };
-        println!("{NEXT} %lead% answers: {question}");
+        say!(Next, "%lead% answers: {question}");
         let message = format!(
             "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer in what \
              happened on this task, on the blackboard, with `ask_explorer`, or from the user with \
@@ -815,18 +822,18 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
         let parent = feature.parent.as_str();
-        println!("\n───── Review finished: {} ─────", verdict.as_str());
-        println!(
+        crate::utils::ui::heading(&format!("Review finished: {}", verdict.as_str()));
+        show!(
             "{PENPEN_BRANCH} {NEXT} {parent}: {}",
             count_commits(feature.commits.len())
         );
         for commit in &feature.commits {
-            println!("  {}", printable(commit));
+            show!("  {}", printable(commit));
         }
-        println!();
+        show!();
         print_files(&feature.before, &feature.after)?;
         if is_git_dirty()? {
-            println!("{WARNING} Some changes are not committed.");
+            say!(Warning, "Some changes are not committed.");
         }
         let choices = closing_choices(verdict, parent);
         let labels = choices.iter().map(|(_, label)| label.clone()).collect();
@@ -842,7 +849,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 continue;
             }
             Closing::Later => {
-                println!("{PAUSED} Nothing was changed — `:next` to decide.");
+                say!(Paused, "Nothing was changed — `:next` to decide.");
                 return Ok(());
             }
             Closing::AskForChanges => {
@@ -850,7 +857,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     continue;
                 };
                 apply_close_action(&dir, CloseAction::BackToSpecs)?;
-                println!("{OK} Back to the specs, with the review.");
+                say!(Done, "Back to the specs, with the review.");
                 return restart_from_specs(config, &dir, &comment, abort_signal).await;
             }
             Closing::Merge => {
@@ -873,14 +880,16 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         match apply_close_action(&dir, action) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
-                    CloseAction::Merge => say(Eye::Happy, OK, &format!("Merged into `{parent}`.")),
-                    _ => println!("{OK} Abandoned. `{parent}` is as it was."),
+                    CloseAction::Merge => {
+                        mascot::say(Eye::Happy, OK, &format!("Merged into `{parent}`."))
+                    }
+                    _ => say!(Done, "Abandoned. `{parent}` is as it was."),
                 }
-                println!("{OK} Its documents are in `{}`.", archive.display());
+                say!(Done, "Its documents are in `{}`.", archive.display());
                 return start_new_feature(config, abort_signal).await;
             }
             Ok(CloseOutcome::BackToPhase1) => return Ok(()),
-            Err(err) => println!("{WARNING} {err:#}"),
+            Err(err) => say!(Warning, "{err:#}"),
         }
     }
 }
@@ -911,7 +920,7 @@ async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Re
     crate::harness::start_afresh(config);
     let start = crate::harness::phases::start_phase_pilot("specs")?;
     crate::harness::set_dev_pilot(config, start.pilot);
-    println!("{NEXT} A new feature — `:chat` to leave CODE mode.");
+    say!(Next, "A new feature — `:chat` to leave CODE mode.");
     start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
 }
 
@@ -1080,7 +1089,7 @@ fn lock_phase(dir: &Path, phase: Phase, dev_pilot: Option<&str>) -> Result<Optio
         update_state_typed(dir, file, &[(key, open)])?;
         return Ok(Some(missing));
     }
-    println!("{OK} {file} locked.");
+    say!(Done, "{file} locked.");
     Ok(None)
 }
 
@@ -1098,14 +1107,14 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
     let phase = current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
     if let Some(missing) = lock_phase(&dir, phase, dev_pilot.as_deref())? {
-        println!("{FAILED} `:next` blocked — {missing}");
+        say!(Failed, "`:next` blocked — {missing}");
         return Ok(());
     }
     let next = match phase {
         Phase::Phase1Spec if answer == Answer::SkipAudit => {
             let skipped = [("gate", "SKIPPED")];
             crate::harness::state::update_state_typed(&dir, "audit.md", &skipped)?;
-            println!("{OK} Audit skipped.");
+            say!(Done, "Audit skipped.");
             "plan"
         }
         Phase::Phase1Spec => "audit",
@@ -1117,7 +1126,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
             return Ok(());
         }
     };
-    println!("{NEXT} `:next`: moving to phase `{next}`");
+    say!(Next, "`:next`: moving to phase `{next}`");
     crate::harness::apply_phase_command(next)?;
     crate::harness::routing::purge_ram(config)?;
     crate::harness::routing::set_next_prompted(false);
@@ -1167,7 +1176,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     }
     match ask_gate(&config.settings, &dir, phase, question).await? {
         Answer::NotYet => {
-            println!("{PAUSED} Say what should change, or `:next` to go on.");
+            say!(Paused, "Say what should change, or `:next` to go on.");
         }
         answer => {
             if audit.is_some() {

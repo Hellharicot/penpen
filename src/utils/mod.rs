@@ -13,6 +13,7 @@ mod path;
 mod request;
 mod spinner;
 pub mod style;
+pub mod ui;
 mod variables;
 
 pub use self::abort_signal::{

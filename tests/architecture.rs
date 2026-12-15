@@ -341,3 +341,31 @@ fn chat_does_not_name_the_harness() {
         }
     }
 }
+
+/// The harness says what happens and asks its questions through `utils::ui` (ADR 0002): a
+/// terminal UI can then replace the REPL without touching it.
+#[test]
+fn the_harness_never_prints_nor_prompts_itself() {
+    let mut files = Vec::new();
+    rust_files(&src_dir().join("harness"), &mut files);
+    let forbidden = ["println!", "print!(", "eprintln!", "eprint!(", "inquire::"];
+    let mut offenders = vec![];
+    for file in &files {
+        let code = production_code(&fs::read_to_string(file).unwrap());
+        for (number, line) in code.lines().enumerate() {
+            if forbidden.iter().any(|v| line.contains(v)) {
+                offenders.push(format!(
+                    "{}:{}: {}",
+                    file.display(),
+                    number + 1,
+                    line.trim()
+                ));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "use utils::ui instead:\n{}",
+        offenders.join("\n")
+    );
+}

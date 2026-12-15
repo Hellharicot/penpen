@@ -14,7 +14,7 @@ use crate::harness::backlog::{
 use crate::harness::pilot_session::{
     load_subagent_session, save_subagent_session, subagent_session_path,
 };
-use crate::utils::icons::WARNING;
+use crate::utils::ui::say;
 
 use anyhow::{Context, Result, bail};
 
@@ -150,7 +150,10 @@ pub fn tell(dir: &Path, task_id: &str, event: &str) {
         write_unread(dir, task_id, &events)
     });
     if let Err(err) = kept {
-        println!("{WARNING} %lead% will not know of this on {task_id}: {err:#}");
+        say!(
+            Warning,
+            "%lead% will not know of this on {task_id}: {err:#}"
+        );
     }
     remember(dir, task_id, event);
 }
@@ -163,7 +166,10 @@ fn remember(dir: &Path, task_id: &str, event: &str) {
         write_events(&path, &events)
     });
     if let Err(err) = kept {
-        println!("{WARNING} the summary of the execution will miss this on {task_id}: {err:#}");
+        say!(
+            Warning,
+            "the summary of the execution will miss this on {task_id}: {err:#}"
+        );
     }
 }
 
