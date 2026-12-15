@@ -358,6 +358,100 @@ fn test_use_session_switches_without_saving() {
     assert!(!config.session_file("nonexistent-session").exists());
 }
 
+/// Runs with a folder of sessions of its own.
+fn with_sessions(tag: &str, test: impl FnOnce(&std::path::Path, &mut Conversation)) {
+    let base = std::env::temp_dir().join(format!("penpen-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("sessions");
+    std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: tests run on a single thread.
+    unsafe { std::env::set_var("PENPEN_SESSIONS_DIR", &dir) };
+    test(&dir, &mut Conversation::default());
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("PENPEN_SESSIONS_DIR") };
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_session_stays_in_the_folder_of_sessions() {
+    with_sessions("session-names", |dir, config| {
+        config.use_session(Some("work")).unwrap();
+        for name in [
+            "../out",
+            "/tmp/out",
+            "a//tmp/out",
+            "a/../../out",
+            "a/b/c",
+            "..",
+            "a/..",
+            "a\\b",
+            "a/",
+            "",
+        ] {
+            assert!(config.use_session(Some(name)).is_err(), "{name:?}");
+            assert!(config.save_session(Some(name)).is_err(), "{name:?}");
+            let current = config.session.as_ref().map(|v| v.name());
+            assert_eq!(current, Some("work"), "{name:?} left the session");
+        }
+        for name in ["plan", "lead/plan", "_/20261215T120000", "v1.2", "été 2026"] {
+            config.save_session(Some(name)).unwrap();
+            assert!(config.session_file(name).starts_with(dir));
+            assert!(config.session_file(name).exists(), "{name}");
+        }
+    });
+}
+
+#[test]
+fn an_agent_stays_in_the_folder_of_agents() {
+    let base = std::env::temp_dir().join(format!("penpen-agent-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join("agents");
+    std::fs::create_dir_all(&dir).unwrap();
+    // SAFETY: tests run on a single thread.
+    unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
+    let mut names = vec!["../out", "/tmp/out", "a/b", "a\\b", "..\\out", ""];
+    if cfg!(windows) {
+        names.extend(["C:out", "C:\\out"]);
+    }
+    let mut config = Conversation::default();
+    config.role = Some(Role::new("mine", "Be brief."));
+    for name in names {
+        assert!(config.save_agent(Some(name)).is_err(), "save {name:?}");
+        assert!(config.new_agent(name).is_err(), "create {name:?}");
+        assert!(config.upsert_agent(name).is_err(), "edit {name:?}");
+    }
+    // As given by the file of a session.
+    config.role = Some(Role::new("../out", "Be brief."));
+    assert!(config.save_agent(None).is_err());
+    assert!(config.edit_agent().is_err());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&base).unwrap().count(), 1);
+
+    for name in ["terse", "v1.2", "été 2026"] {
+        config.save_agent(Some(name)).unwrap();
+        assert!(dir.join(format!("{name}.md")).exists(), "{name}");
+    }
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_saved_temporary_session_is_never_deleted() {
+    with_sessions("session-temp", |dir, config| {
+        // Twice in the same second, too.
+        for count in 1..=3 {
+            config.use_session(None).unwrap();
+            config.save_session(None).unwrap();
+            assert!(dir.join("temp.yaml").exists());
+            assert_eq!(config.list_saved_temp_sessions().len(), count - 1);
+        }
+        config.use_session(None).unwrap();
+        assert!(!dir.join("temp.yaml").exists());
+        assert_eq!(config.list_saved_temp_sessions().len(), 3);
+    });
+}
+
 #[test]
 fn test_dev_to_chat_exits_session_as_repl() {
     let mut config = Conversation::default();

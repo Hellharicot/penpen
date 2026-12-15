@@ -57,10 +57,22 @@ pub fn agent_text(name: &str) -> Option<String> {
     agent_text_in(&paths::agents_dir(), name)
 }
 
-fn agent_text_in(dir: &Path, name: &str) -> Option<String> {
-    if name.is_empty() || name.contains(['/', '\\']) {
-        return None;
+/// An agent is a file right in the folder of agents.
+pub(in crate::chat) fn check_agent_name(name: &str) -> Result<(), String> {
+    let is_plain = !name.is_empty()
+        && !name.contains(['/', '\\'])
+        // `C:name` is on another drive.
+        && !(cfg!(windows) && name.contains(':'));
+    match is_plain {
+        true => Ok(()),
+        false => Err(format!(
+            "Invalid agent name '{name}': it is the name of a file, without its folder"
+        )),
     }
+}
+
+fn agent_text_in(dir: &Path, name: &str) -> Option<String> {
+    check_agent_name(name).ok()?;
     if let Ok(text) = read_to_string(dir.join(format!("{name}.md"))) {
         return Some(text);
     }

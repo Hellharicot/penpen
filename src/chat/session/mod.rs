@@ -9,6 +9,7 @@ mod storage;
 mod usage;
 
 pub(crate) use self::messages::mask_old_tool_outputs;
+pub(in crate::chat) use self::storage::{check_session_name, dated_name};
 pub(in crate::chat) use self::usage::SOME_WITHOUT_PRICE;
 use crate::chat::Conversation;
 use crate::chat::role::RoleLike;

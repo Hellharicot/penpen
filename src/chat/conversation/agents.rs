@@ -1,13 +1,13 @@
 //! The agent a conversation talks with: outside of a session, `Conversation::role`; in one, the
 //! session keeps it.
-use crate::chat::agents::{agent_text, has_agent, is_built_in};
+use crate::chat::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::Model;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::edit_file;
 use crate::utils::ui::{self, say};
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Error, Result, anyhow, bail};
 
 /// The agent that `--prompt` makes, until `:agent save` names it.
 pub const TEMP_AGENT_NAME: &str = "%%";
@@ -106,6 +106,8 @@ impl Conversation {
     }
 
     pub fn new_agent(&mut self, name: &str) -> Result<()> {
+        // Before the question, which would be for nothing.
+        check_agent_name(name).map_err(Error::msg)?;
         if ui::confirm("Create a new agent?", true) != Some(true) {
             bail!("No agent");
         }
@@ -129,6 +131,8 @@ impl Conversation {
 
     /// A built-in agent is copied to the folder of the user first: the copy replaces it.
     pub fn upsert_agent(&mut self, name: &str) -> Result<()> {
+        // It can come from the file of a session.
+        check_agent_name(name).map_err(Error::msg)?;
         let path = paths::agent_file(name);
         ensure_parent_exists(&path)?;
         if !path.exists()
@@ -151,14 +155,13 @@ impl Conversation {
         };
         let mut name = name.unwrap_or(agent.name()).to_string();
         if name == TEMP_AGENT_NAME {
-            let answer = ui::ask_valid("Agent name:", |input| {
-                match input.contains('%') || input.contains(['/', '\\']) {
-                    true => Err("Use letters, digits, `-` or `_`".to_string()),
-                    false => Ok(()),
-                }
+            let answer = ui::ask_valid("Agent name:", |input| match input.contains('%') {
+                true => Err("Use letters, digits, `-` or `_`".to_string()),
+                false => check_agent_name(input),
             });
             name = answer.ok_or_else(|| anyhow!("The agent was not saved"))?;
         }
+        check_agent_name(&name).map_err(Error::msg)?;
         let path = paths::agent_file(&name);
         let is_repl = self.working_mode.is_repl();
         if let Some(agent) = self.role.as_mut() {
