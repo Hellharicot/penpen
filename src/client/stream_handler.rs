@@ -30,14 +30,23 @@ impl SseHandler {
     }
 
     pub fn text(&mut self, text: &str) -> Result<()> {
+        self.add(text, SseEvent::Text)
+    }
+
+    /// Reasoning, with its tags: in the text of the reply, but it can be hidden.
+    pub fn thinking(&mut self, text: &str) -> Result<()> {
+        self.add(text, SseEvent::Thinking)
+    }
+
+    fn add(&mut self, text: &str, event: fn(String) -> SseEvent) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         }
         self.buffer.push_str(text);
         let ret = self
             .sender
-            .send(SseEvent::Text(text.to_string()))
-            .with_context(|| "Failed to send SseEvent:Text");
+            .send(event(text.to_string()))
+            .with_context(|| "Failed to send a piece of the reply");
         if let Err(err) = ret {
             if self.abort_signal.aborted() {
                 return Ok(());
@@ -94,5 +103,6 @@ impl SseHandler {
 #[derive(Debug)]
 pub enum SseEvent {
     Text(String),
+    Thinking(String),
     Done,
 }

@@ -18,15 +18,20 @@ impl<'a> StreamWriter<'a> {
     }
 
     pub fn text(&mut self, text: &str) -> Result<()> {
-        self.thinking.text(text, &mut |v| self.handler.text(v))
+        if text.is_empty() {
+            return Ok(());
+        }
+        self.close_thinking()?;
+        self.handler.text(text)
     }
 
     pub fn thinking(&mut self, text: &str) -> Result<()> {
-        self.thinking.thinking(text, &mut |v| self.handler.text(v))
+        self.thinking
+            .thinking(text, &mut |v| self.handler.thinking(v))
     }
 
     pub fn close_thinking(&mut self) -> Result<()> {
-        self.thinking.close(&mut |v| self.handler.text(v))
+        self.thinking.close(&mut |v| self.handler.thinking(v))
     }
 
     /// A tool call that arrives whole.
@@ -95,14 +100,6 @@ impl ThinkingBlock {
             out(OPEN)?;
             self.is_open = true;
         }
-        out(text)
-    }
-
-    fn text(&mut self, text: &str, out: Sink) -> Result<()> {
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.close(out)?;
         out(text)
     }
 
