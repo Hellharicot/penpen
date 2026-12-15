@@ -1,4 +1,5 @@
-use super::{get_env_name, git_command, temp_file};
+use super::icons::WARNING;
+use super::{IS_STDIN_TERMINAL, get_env_name, git_command, temp_file};
 use log::debug;
 
 use std::{collections::HashMap, env, ffi::OsStr, path::Path, process::Command};
@@ -206,6 +207,12 @@ pub fn run_loader_command(path: &str, extension: &str, loader_command: &str) -> 
 }
 
 pub fn edit_file(editor: &str, path: &Path) -> Result<()> {
+    if !*IS_STDIN_TERMINAL {
+        let path = path.display();
+        println!(
+            "{WARNING} The input is not a terminal: if your editor needs one, edit '{path}' yourself."
+        );
+    }
     let mut child = Command::new(editor).arg(path).spawn()?;
     child.wait()?;
     Ok(())

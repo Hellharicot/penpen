@@ -7,7 +7,7 @@ use crate::function::Toolkit;
 use crate::harness::activity::log_event;
 use crate::harness::approval::{
     Decision as CommitDecision, MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit,
-    print_diff, printable,
+    print_diff, printable, tell_refused,
 };
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::backlog::{BacklogStatus, read_task};
@@ -353,6 +353,7 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
 
 async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
     if !*IS_STDIN_TERMINAL {
+        tell_refused(&format!("not done: {}", printable(change)));
         return false;
     }
     print_intervention_banner(context, &format!("wants to {}", printable(change)));
@@ -716,6 +717,7 @@ async fn ask_authorization(
     reason: &str,
 ) -> Option<Value> {
     if !*IS_STDIN_TERMINAL {
+        tell_refused(&format!("`{}` did not run", printable(line)));
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
     let tool = call.name.clone();

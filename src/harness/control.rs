@@ -513,6 +513,7 @@ impl UserPrompter for ReplPrompter {
         // Without a TTY, inquire fails or returns a default value, which must never
         // pass for the user's consent.
         if !*crate::utils::IS_STDIN_TERMINAL {
+            crate::harness::approval::tell_refused("the question was not answered");
             bail!("user prompt unavailable: stdin is not a terminal (fail-closed refusal)");
         }
         use inquire::Text;

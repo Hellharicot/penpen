@@ -34,10 +34,11 @@ pub enum Decision {
 /// Returns the refusal, if any. Only an explicit yes allows it: without a terminal, or if the
 /// menu is cancelled, the answer is no.
 pub async fn ask_edit(diff: &[String]) -> Option<Value> {
+    print_diff(diff, MAX_DIFF_LINES);
     if !*IS_STDIN_TERMINAL {
+        tell_refused("the change was not written");
         return Some(json!({"error": REFUSED, "reason": "there is no terminal to ask the user"}));
     }
-    print_diff(diff, MAX_DIFF_LINES);
     let mut is_cut = diff.len() > MAX_DIFF_LINES;
     loop {
         let mut options = vec![
@@ -60,6 +61,11 @@ pub async fn ask_edit(diff: &[String]) -> Option<Value> {
             _ => return Some(json!({"error": REFUSED})),
         }
     }
+}
+
+/// The user must not find out later that the answer was no.
+pub fn tell_refused(what: &str) {
+    println!("{WARNING} Refused, as there is no terminal to ask you: {what}.");
 }
 
 pub async fn ask_comment() -> Value {
