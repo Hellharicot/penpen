@@ -86,10 +86,7 @@ impl Input {
 
     pub fn stream(&self) -> bool {
         let config = self.config.conversation.read();
-        let stream = match &config.agent {
-            Some(agent) => agent.stream().unwrap_or(config.settings.run.read().stream),
-            None => config.settings.run.read().stream,
-        };
+        let stream = config.settings.run.read().stream;
         stream && !self.role().model().no_stream()
     }
 
@@ -233,10 +230,6 @@ impl Input {
         }
     }
 
-    pub fn with_agent(&self) -> bool {
-        self.with_agent
-    }
-
     pub fn summary(&self) -> String {
         let text: String = self
             .text
@@ -302,7 +295,7 @@ fn resolve_role(config: &Conversation, role: Option<Role>) -> (Role, bool, bool)
         None => (
             config.extract_role(),
             config.session.is_some(),
-            config.agent.is_some(),
+            config.agent_name().is_some(),
         ),
     }
 }

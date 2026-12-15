@@ -108,7 +108,7 @@ pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
 
 fn prompt_of(role: Option<&str>, default: &str) -> Result<String> {
     match role {
-        Some(role) => Conversation::role_prompt(role),
+        Some(agent) => Conversation::agent_prompt(agent),
         None => Ok(default.to_string()),
     }
 }
@@ -150,12 +150,9 @@ fn list_sessions_in(dir: &Path) -> Vec<String> {
 
 impl Conversation {
     pub fn sessions_dir(&self) -> PathBuf {
-        match &self.agent {
-            None => match env::var(get_env_name("sessions_dir")) {
-                Ok(value) => PathBuf::from(value),
-                Err(_) => paths::local_path(paths::SESSIONS_DIR_NAME),
-            },
-            Some(agent) => paths::local_path(paths::SESSIONS_DIR_NAME).join(agent.name()),
+        match env::var(get_env_name("sessions_dir")) {
+            Ok(value) => PathBuf::from(value),
+            Err(_) => paths::local_path(paths::SESSIONS_DIR_NAME),
         }
     }
 
@@ -190,32 +187,26 @@ impl Conversation {
                 }
             }
         }
-        let mut new_session = false;
         if let Some(session) = session.as_mut()
             && session.is_empty()
-        {
-            new_session = true;
-            if let Some(LastMessage {
+            && let Some(LastMessage {
                 input,
                 output,
                 continuous,
                 ..
             }) = &self.last_message
-                && (*continuous && !output.is_empty())
-                && self.agent.is_some() == input.with_agent()
-            {
-                let ans =
-                    Confirm::new("Start a session that incorporates the last question and answer?")
-                        .with_default(false)
-                        .prompt()?;
-                if ans {
-                    session.add_message(input, output)?;
-                }
+            && (*continuous && !output.is_empty())
+        {
+            let ans =
+                Confirm::new("Start a session that incorporates the last question and answer?")
+                    .with_default(false)
+                    .prompt()?;
+            if ans {
+                session.add_message(input, output)?;
             }
         }
         self.session = session;
         self.forget_turn();
-        self.init_agent_session_variables(new_session)?;
         Ok(())
     }
 
@@ -313,7 +304,6 @@ impl Conversation {
             session.exit(&sessions_dir, self.working_mode.is_repl())?;
             self.discontinuous_last_message();
             self.tool_registry.write().active_toolkits.clear();
-            self.default_session = None;
             self.forget_turn();
         }
         Ok(())
@@ -363,9 +353,6 @@ impl Conversation {
 
     pub fn empty_session(&mut self) -> Result<()> {
         if let Some(session) = self.session.as_mut() {
-            if let Some(agent) = self.agent.as_ref() {
-                session.sync_agent(agent);
-            }
             session.clear_messages();
         } else {
             bail!("No session")
@@ -436,7 +423,7 @@ impl Conversation {
             None => bail!("No session"),
         }
 
-        let role = config.settings.sessions.read().summarize_role.clone();
+        let role = config.settings.sessions.read().summarize_agent.clone();
         let prompt = prompt_of(role.as_deref(), SUMMARIZE_PROMPT)?;
         let transcript = {
             let conversation = config.conversation.read();
@@ -482,7 +469,7 @@ impl Conversation {
         let new_block = wrap_session_state(&summary);
         let merged_block = match previous_block {
             Some(block_a) => {
-                let role = config.settings.sessions.read().merge_role.clone();
+                let role = config.settings.sessions.read().merge_agent.clone();
                 let merge_prompt = prompt_of(role.as_deref(), MERGE_PROMPT)?;
                 let merge_input = alone(&format!(
                     "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"

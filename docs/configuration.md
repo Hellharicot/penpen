@@ -1,0 +1,75 @@
+# Configuration
+
+PenPen has two files in `~/.config/penpen/`, which `:clients` and `:config` open. Changes are reloaded while PenPen runs.
+
+- **`clients.yaml`**: the services you use, and your active models. See [clients.example.yaml](../clients.example.yaml).
+- **`config.yaml`**: how PenPen behaves. Optional: it only needs what you change, and an unknown setting is an error. See [config.example.yaml](../config.example.yaml), which has every setting with its default.
+
+Keys never go in these files. Each client has its environment variable, such as `MISTRAL_API_KEY`, which PenPen reads from your environment, such as your `.zshenv`. You can also put it in `~/.config/penpen/.env`, which only PenPen loads: the key then does not reach the other programs you run.
+
+## Providers: `clients.yaml`
+
+```yaml
+llm:
+  mistral:
+    endpoint: eu                  # the default
+    models:
+      codestral-latest:
+      mistral-large-latest:
+        reasoning: low
+        price: { input: 0.5, output: 1.5 }
+```
+
+PenPen speaks the own API of each provider: Mistral, OpenAI, Azure OpenAI, Anthropic (`claude`) and Gemini (Google AI Studio). Any other server with the chat completions API of OpenAI, such as Ollama, works with `type: openai` and its `api_base`.
+
+`endpoint` is the address PenPen contacts, where a provider has several:
+
+| Provider | Endpoints |
+| --- | --- |
+| Mistral | `eu` (the default), `global` |
+| OpenAI | `global` (the default), `eu`, which only takes the keys of a project created in Europe |
+
+Where a provider then processes your data, and how long it keeps it, is in its terms: see [Privacy](privacy.md).
+
+A second client of the same provider, with its own key, a proxy or timeouts: see [clients.example.yaml](../clients.example.yaml).
+
+## Choosing Models
+
+`penpen --sync-models` finds the providers you have a key for, asks those you agree to for their models, and lets you choose the active ones. It then shows the changes to `clients.yaml`, keeps your comments, and warns you before it deletes a model you had given settings to. Run it again whenever you want the new models.
+
+In the REPL, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
+
+- What you leave out about a model comes from its API, then from the list bundled with PenPen. Few APIs give their prices: set `price` for exact costs.
+- `shared`, in the output column, means that a model has one limit for what it reads and writes together, as Mistral's do.
+- All the models available are kept in `~/.cache/penpen/models.yaml`, which you can delete.
+- Azure OpenAI does not list your deployments: add them to `clients.yaml`.
+
+## Behaviour: `config.yaml`
+
+| Section | What it sets |
+| --- | --- |
+| `models` | The models to chat with, for CODE mode, and to compress sessions |
+| `start` | The session and agent the REPL starts with |
+| `repl` | Keybindings, editor, wrapping, highlighting, theme, prompts |
+| `tools` | Whether tools are on, which ones outside of agents, and their limits |
+| `history` | What is kept of conversations, and when sessions are compressed |
+| `files` | The programs that read PDF, Word and other files |
+| `code` | CODE mode: approval, the commands you trust, language servers, limits |
+| `requests` | Streaming, whether the model gets the date, the user agent |
+
+[config.example.yaml](../config.example.yaml) describes each setting.
+
+## Environment Variables
+
+Each setting of `config.yaml` can also be given by an environment variable, such as `PENPEN_REPL_KEYBINDINGS=vi`. Others move what PenPen reads and writes:
+
+| Variable | What it changes |
+| --- | --- |
+| `PENPEN_CONFIG_DIR` | The folder of the configuration, sessions and agents |
+| `PENPEN_CACHE_DIR` | The folder of the model list and the copies of `%tester%` |
+| `PENPEN_CONFIG_FILE`, `PENPEN_ENV_FILE` | `config.yaml` and `.env` |
+| `PENPEN_SESSIONS_DIR`, `PENPEN_AGENTS_DIR`, `PENPEN_TOOLS_DIR` | Where these are |
+| `PENPEN_LOG_LEVEL`, `PENPEN_LOG_PATH` | Logs, off by default |
+| `<CLIENT>_API_KEY` | The key of a client, such as `MISTRAL_API_KEY` |
+
+PenPen makes its configuration and cache folders readable by you only, wherever `PENPEN_CONFIG_DIR` and `PENPEN_CACHE_DIR` put them. A folder that you move out of them with the other variables is left as it is.

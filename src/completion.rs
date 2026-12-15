@@ -32,10 +32,6 @@ pub fn models(typed: &OsStr) -> Vec<CompletionCandidate> {
     }
 }
 
-pub fn roles(typed: &OsStr) -> Vec<CompletionCandidate> {
-    matching(Conversation::list_roles(), typed)
-}
-
 pub fn sessions(typed: &OsStr) -> Vec<CompletionCandidate> {
     matching(Conversation::default().list_sessions(), typed)
 }

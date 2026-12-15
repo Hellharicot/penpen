@@ -1,153 +1,193 @@
-use crate::chat::{Agent, AppContext, Conversation};
+//! The agent a conversation talks with: outside of a session, `Conversation::role`; in one, the
+//! session keeps it.
+use crate::chat::agents::{agent_text, has_agent, is_built_in};
+use crate::chat::{Conversation, Role, RoleLike};
+use crate::client::Model;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::edit_file;
+use crate::utils::icons::OK;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, anyhow, bail};
+use inquire::validator::Validation;
+use inquire::{Confirm, Text};
+
+/// The agent that `--prompt` makes, until `:agent save` names it.
+pub const TEMP_AGENT_NAME: &str = "%%";
 
 impl Conversation {
-    pub fn use_agent(
-        config: &AppContext,
-        agent_name: &str,
-        session_name: Option<&str>,
-    ) -> Result<()> {
-        if !config.settings.tools.read().function_calling {
-            bail!("Please enable function calling before using the agent.");
-        }
-        if config.conversation.read().agent.is_some() {
-            config.conversation.write().exit_agent()?;
-        }
-        if config.conversation.read().session.is_some() {
-            config.conversation.write().exit_session()?;
-        }
-        if config.conversation.read().role.is_some() {
-            config.conversation.write().exit_role()?;
-        }
-        let agent = Agent::init(config, agent_name)?;
-        let session = session_name
-            .map(|v| v.to_string())
-            .or_else(|| agent.agent_prelude().map(|v| v.to_string()));
-        config.conversation.write().agent = Some(agent);
-        if let Some(session) = session {
-            config.conversation.write().use_session(Some(&session))?;
-            config.conversation.write().default_session = Some(session);
+    pub fn use_prompt(&mut self, prompt: &str) -> Result<()> {
+        let mut agent = Role::new(TEMP_AGENT_NAME, prompt);
+        agent.set_model(self.current_model().clone());
+        self.use_agent_obj(agent)
+    }
+
+    pub fn use_agent(&mut self, name: &str) -> Result<()> {
+        let agent = self.retrieve_agent(name)?;
+        self.use_agent_obj(agent)
+    }
+
+    pub fn use_agent_obj(&mut self, agent: Role) -> Result<()> {
+        if let Some(session) = self.session.as_mut() {
+            session.guard_empty()?;
+            session.set_role(agent);
         } else {
-            config.conversation.write().init_agent_shared_variables()?;
+            self.role = Some(agent);
         }
         Ok(())
     }
 
+    /// The name of the agent in use, in the session or outside of it.
+    pub fn agent_name(&self) -> Option<&str> {
+        let name = match &self.session {
+            Some(session) => session.role_name(),
+            None => self.role.as_ref().map(|v| v.name()),
+        };
+        name.filter(|v| !v.is_empty())
+    }
+
+    /// The agents that the one in use may call, as its file lists them.
+    pub fn agent_delegates(&self) -> Vec<String> {
+        let Some(name) = self.agent_name() else {
+            return vec![];
+        };
+        let text = agent_text(name).unwrap_or_default();
+        Role::new(name, &text).delegates().to_vec()
+    }
+
     pub fn agent_info(&self) -> Result<String> {
-        if let Some(agent) = &self.agent {
-            agent.export()
+        if let Some(session) = &self.session {
+            if session.role_name().is_some() {
+                Ok(session.to_role().export())
+            } else {
+                bail!("The session has no agent")
+            }
+        } else if let Some(agent) = &self.role {
+            Ok(agent.export())
         } else {
             bail!("No agent")
         }
     }
 
-    pub fn edit_agent_config(&self) -> Result<()> {
-        let agent_name = match &self.agent {
-            Some(agent) => agent.name(),
-            None => bail!("No agent"),
-        };
-        let agent_config_path = paths::agent_config_file(agent_name);
-        ensure_parent_exists(&agent_config_path)?;
-        if !agent_config_path.exists() {
-            std::fs::write(
-                &agent_config_path,
-                "# see https://github.com/hellharicot/penpen/blob/main/config.agent.example.yaml\n",
-            )
-            .with_context(|| format!("Failed to write to '{}'", agent_config_path.display()))?;
-        }
-        let editor = self.settings.repl.read().editor()?;
-        edit_file(&editor, &agent_config_path)?;
-        println!(
-            "NOTE: Remember to reload the agent if there are changes made to '{}'",
-            agent_config_path.display()
-        );
-        Ok(())
-    }
-
     pub fn exit_agent(&mut self) -> Result<()> {
-        self.exit_session()?;
-        if self.agent.take().is_some() {
-            self.discontinuous_last_message();
+        if let Some(session) = self.session.as_mut() {
+            session.guard_empty()?;
+            session.clear_role();
+        } else if self.role.take().is_some() {
             self.tool_registry.write().active_toolkits.clear();
         }
         Ok(())
     }
 
-    pub fn exit_agent_session(&mut self) -> Result<()> {
-        self.exit_session()?;
-        if let Some(agent) = self.agent.as_mut() {
-            agent.exit_session();
-            if self.working_mode.is_repl() {
-                self.init_agent_shared_variables()?;
+    /// With its model and reasoning, or else the current ones.
+    pub fn retrieve_agent(&self, name: &str) -> Result<Role> {
+        let Some(text) = agent_text(name) else {
+            bail!("Unknown agent `{name}`");
+        };
+        let mut agent = Role::new(name, &text);
+        let current_model = self.current_model().clone();
+        let mut model = match agent.model_id() {
+            Some(id) if id != current_model.id() => {
+                Model::retrieve_model(&self.settings.providers.read(), id)?
             }
+            Some(_) => current_model,
+            None => {
+                if agent.temperature().is_none() {
+                    agent.set_temperature(self.temperature);
+                }
+                if agent.top_p().is_none() {
+                    agent.set_top_p(self.top_p);
+                }
+                current_model
+            }
+        };
+        if let Some(reasoning) = agent.reasoning() {
+            model.data_mut().reasoning = Some(reasoning.clone());
+        }
+        agent.set_model(model);
+        Ok(agent)
+    }
+
+    pub fn new_agent(&mut self, name: &str) -> Result<()> {
+        let create = Confirm::new("Create a new agent?")
+            .with_default(true)
+            .prompt()?;
+        if !create {
+            bail!("No agent");
+        }
+        self.upsert_agent(name)
+    }
+
+    pub fn edit_agent(&mut self) -> Result<()> {
+        let name = match self.session.as_ref() {
+            Some(session) if !session.is_empty() => {
+                bail!("The session has messages: its agent can no longer change")
+            }
+            Some(session) => session.role_name().map(|v| v.to_string()),
+            None => self.role.as_ref().map(|v| v.name().to_string()),
+        };
+        let name = name
+            .filter(|v| v != TEMP_AGENT_NAME)
+            .ok_or_else(|| anyhow!("No agent to edit: `:agent save` names this one first"))?;
+        self.upsert_agent(&name)?;
+        self.use_agent(&name)
+    }
+
+    /// A built-in agent is copied to the folder of the user first: the copy replaces it.
+    pub fn upsert_agent(&mut self, name: &str) -> Result<()> {
+        let path = paths::agent_file(name);
+        ensure_parent_exists(&path)?;
+        if !path.exists()
+            && is_built_in(name)
+            && let Some(text) = agent_text(name)
+        {
+            std::fs::write(&path, text)?;
+        }
+        let editor = self.settings.repl.read().editor()?;
+        edit_file(&editor, &path)?;
+        if self.working_mode.is_repl() {
+            println!("{OK} Saved the agent to '{}'.", path.display());
         }
         Ok(())
     }
 
-    pub(in crate::chat) fn init_agent_shared_variables(&mut self) -> Result<()> {
-        let agent = match self.agent.as_mut() {
-            Some(v) => v,
-            None => return Ok(()),
+    pub fn save_agent(&mut self, name: Option<&str>) -> Result<()> {
+        let Some(agent) = &self.role else {
+            bail!("No agent")
         };
-        if !agent.defined_variables().is_empty() && agent.shared_variables().is_empty() {
-            let mut config_variables = agent.config_variables().clone();
-            if let Some(v) = &self.agent_variables {
-                config_variables.extend(v.clone());
-            }
-            let new_variables = Agent::init_agent_variables(
-                agent.defined_variables(),
-                &config_variables,
-                self.info_flag,
-            )?;
-            agent.set_shared_variables(new_variables);
-        }
-        if !self.info_flag {
-            agent.update_shared_dynamic_instructions(false)?;
-        }
-        Ok(())
-    }
-
-    pub(in crate::chat) fn init_agent_session_variables(
-        &mut self,
-        new_session: bool,
-    ) -> Result<()> {
-        let (agent, session) = match (self.agent.as_mut(), self.session.as_mut()) {
-            (Some(agent), Some(session)) => (agent, session),
-            _ => return Ok(()),
-        };
-        if new_session {
-            let shared_variables = agent.shared_variables().clone();
-            let session_variables =
-                if !agent.defined_variables().is_empty() && shared_variables.is_empty() {
-                    let mut config_variables = agent.config_variables().clone();
-                    if let Some(v) = &self.agent_variables {
-                        config_variables.extend(v.clone());
+        let mut name = name.unwrap_or(agent.name()).to_string();
+        if name == TEMP_AGENT_NAME {
+            name = Text::new("Agent name:")
+                .with_validator(|input: &str| {
+                    let input = input.trim();
+                    if input.is_empty() {
+                        Ok(Validation::Invalid("This name is required".into()))
+                    } else if input.contains('%') || input.contains(['/', '\\']) {
+                        Ok(Validation::Invalid(
+                            "Use letters, digits, `-` or `_`".into(),
+                        ))
+                    } else {
+                        Ok(Validation::Valid)
                     }
-                    let new_variables = Agent::init_agent_variables(
-                        agent.defined_variables(),
-                        &config_variables,
-                        self.info_flag,
-                    )?;
-                    agent.set_shared_variables(new_variables.clone());
-                    new_variables
-                } else {
-                    shared_variables
-                };
-            agent.set_session_variables(session_variables);
-            if !self.info_flag {
-                agent.update_session_dynamic_instructions(None)?;
-            }
-            session.sync_agent(agent);
-        } else {
-            let variables = session.agent_variables();
-            agent.set_session_variables(variables.clone());
-            agent.update_session_dynamic_instructions(Some(
-                session.agent_instructions().to_string(),
-            ))?;
+                })
+                .prompt()?;
+        }
+        let path = paths::agent_file(&name);
+        let is_repl = self.working_mode.is_repl();
+        if let Some(agent) = self.role.as_mut() {
+            agent.save(&name, &path, is_repl)?;
         }
         Ok(())
+    }
+
+    /// The system prompt of an agent, without the rest of it.
+    pub fn agent_prompt(name: &str) -> Result<String> {
+        let Some(text) = agent_text(name) else {
+            bail!("Unknown agent `{name}`");
+        };
+        Ok(Role::new(name, &text).prompt().to_string())
+    }
+
+    pub fn has_agent(name: &str) -> bool {
+        has_agent(name)
     }
 }

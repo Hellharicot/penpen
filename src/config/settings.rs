@@ -63,9 +63,7 @@ impl Default for ModelDefaults {
 #[serde(default, deny_unknown_fields)]
 pub struct StartSettings {
     pub session: Option<String>,
-    pub role: Option<String>,
-    /// The session each agent starts with.
-    pub agent_session: Option<String>,
+    pub agent: Option<String>,
 }
 
 /// Where `web_search` searches.
@@ -232,8 +230,8 @@ pub struct SessionSettings {
     pub compress_keep_last: usize,
     pub compress_merge: bool,
     /// Roles whose prompts replace the built-in ones.
-    pub summarize_role: Option<String>,
-    pub merge_role: Option<String>,
+    pub summarize_agent: Option<String>,
+    pub merge_agent: Option<String>,
     /// From `models`.
     #[serde(skip)]
     pub compress_model: Option<String>,
@@ -247,8 +245,8 @@ impl Default for SessionSettings {
             compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
             compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
             compress_merge: DEFAULT_COMPRESS_MERGE,
-            summarize_role: None,
-            merge_role: None,
+            summarize_agent: None,
+            merge_agent: None,
             compress_model: None,
         }
     }

@@ -1,0 +1,108 @@
+# Chatting with PenPen
+
+In CHAT mode, PenPen is a REPL: you talk with a model, or with an agent, which can use tools on your machine when you allow them. It suits questions and small tasks. For a whole feature, see [CODE Mode](code-mode.md).
+
+The REPL completes commands, paths and models with Tab, takes several lines, and has emacs or vi keybindings (`repl.keybindings` in `config.yaml`).
+
+## Commands
+
+A command is a thing, then what to do with it: `:session save`. The thing alone shows a list to choose from, with what is used now in green, and `:session work` opens it directly. Tab completes everything, and `:help` lists it.
+
+| Command                | Actions                                                        |
+| ---------------------- | -------------------------------------------------------------- |
+| `:agent`               | `show`, `edit`, `save`, `leave`, `delete`                      |
+| `:session`             | `show`, `edit`, `save`, `clear`, `compress`, `leave`, `delete` |
+| `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review`                     |
+
+- **Messages:** `:file`, `:retry`, `:copy`
+- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:stats`, `:exit`
+- **CODE mode:** `:code`, `:chat`, `:next`, `:reload`, `:archive delete`
+- **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
+
+## Files and Other Inputs
+
+| Input             | On the command line         | In the REPL                      |
+| ----------------- | --------------------------- | -------------------------------- |
+| Local files       | `-f image.png -f data.txt`  | `:file image.png data.txt`       |
+| Local directories | `-f dir/`                   | `:file dir/`                     |
+| By extension      | `-f 'src/**/*.rs'`          | `:file src/**/*.rs`              |
+| Remote URLs       | `-f https://example.com`    | `:file https://example.com`      |
+| External commands | ``-f '`git diff`'``         | ``:file `git diff` ``            |
+| Last reply        |                             | `:file %%`                       |
+| With a message    | `-f dir/ explain`           | `:file dir/ -- explain`          |
+
+`:file src/` goes with your next message, and `:file src/ -- explain` is sent at once. Tab completes the paths.
+
+From a directory, PenPen takes the text files of your project: not those that are hidden, such as `.git` and `.env`, nor those ignored by `.gitignore` or `.ignore`, such as `target/`. Images are only taken by name or extension. What you name is always loaded, even if it is ignored. PDF and Word files are read with the programs in `files.loaders` of `config.yaml`.
+
+## Sessions
+
+A session keeps a conversation, and the agent it talks with, so you can come back to both. It is only saved when you ask, with `:session save`, in `~/.config/penpen/sessions/`. The agent of a session can change only while it is empty. When it grows past `history.compress_threshold` tokens, PenPen summarizes its older messages, and `:session compress` does it at once.
+
+Outside of a session, nothing is written, unless you set `history.save`.
+
+## Agents
+
+An agent is a model with a system prompt. It can also have its own model and settings, the tools it may use, and the agents it may call. Without tools, it only changes how the model answers; with them, it can work on your files.
+
+PenPen comes with three:
+
+| Agent | What it does | Tools |
+| --- | --- | --- |
+| `coder` | Changes the code of the current project, and checks the change with its tests. It can ask `researcher` and `reviewer` | `edit`, `shell`, `code` |
+| `researcher` | Searches the web, and answers with its sources | `web` |
+| `reviewer` | Reviews a change or a part of the code, and reports bugs and risks without changing anything | reading, tests, `code` without renaming |
+
+Start one with `penpen -a coder`, or `:agent coder` in the REPL. `:agent coder fix the failing test` sends one message to it, without switching. `:agent` alone lists them, and `:agent leave` goes back to the model alone.
+
+### Your Own Agents
+
+An agent is a Markdown file in `~/.config/penpen/agents/`, such as `terse.md`. Its front matter holds the settings, all optional, and the rest is its system prompt:
+
+```markdown
+---
+description: Answers in one sentence
+model: mistral:mistral-small-latest
+temperature: 0.2
+reasoning: low
+tools: read, web_search
+delegates: [researcher]
+---
+Answer in one sentence. Give the command or the code, then stop.
+```
+
+- `:agent <name>` creates one that does not exist, in your editor, and `:agent edit` changes the one in use.
+- A file with the name of a built-in agent replaces it: `:agent edit` on `coder` starts from a copy of it.
+- `penpen --prompt "..."` uses a system prompt as an agent without a name, which `:agent save` names.
+- Without `model`, an agent uses the current model. `tools` names tools or [toolkits](tools.md).
+
+### Agents That Call Others
+
+An agent that lists others in `delegates` gets the `delegate` tool. The agent it calls has its own model, prompt and tools. It starts from nothing each time, so it only knows the task it is given, and only its final answer goes back. It cannot call others itself. What it spends counts in your session.
+
+## Settings for Now: `:set`
+
+`:set` alone shows what can be set, with the values now. `:set <key> <value>` changes one until you leave (`null` unsets it):
+
+- `temperature`, `top_p`, `max_output_tokens`: sampling
+- `stream`, `save`, `save_session`, `highlight`, `show_thinking`, `debug`, `use_tools`, `function_calling`: on or off
+- `approval`: `edit`, `commit` or `merge`, when you check the work of CODE mode
+- `compress_threshold`: when a session is compressed
+- `search`: the search API, such as `staan`
+- `reasoning`: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. The provider decides which efforts a model accepts.
+
+## What It Costs: `:stats`
+
+`:stats` shows three figures:
+
+- **The totals** of the session, or of CODE mode, with compression and the agents that were called.
+- **The turn**, as `(+...)`: all the requests since you last sent something.
+- **The context**: what the last request read and wrote, of what the model can take. It is the percentage in the prompt, and `about` means that no request has told it yet.
+
+Cached tokens are a part of the input. The cost says when it is estimated, or misses a model without a price.
+
+## Look and Prompt
+
+PenPen highlights replies and code with a dark or a light theme, the one of your terminal unless `repl.theme` says otherwise. A `dark.tmTheme` or `light.tmTheme` file in `~/.config/penpen/` replaces the built-in one.
+
+`repl.left_prompt` and `repl.right_prompt` set your own prompts. [config.example.yaml](../config.example.yaml) lists what they can show, such as the model, the session, the tokens used or the cost.

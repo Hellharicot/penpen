@@ -51,8 +51,6 @@ impl Conversation {
     pub fn current_model(&self) -> Model {
         if let Some(session) = self.session.as_ref() {
             session.model().clone()
-        } else if let Some(agent) = self.agent.as_ref() {
-            agent.model().clone()
         } else if let Some(role) = self.role.as_ref() {
             role.model().clone()
         } else {
@@ -105,8 +103,6 @@ impl Conversation {
     pub fn role_like_mut(&mut self) -> Option<&mut dyn RoleLike> {
         if let Some(session) = self.session.as_mut() {
             Some(session)
-        } else if let Some(agent) = self.agent.as_mut() {
-            Some(agent)
         } else if let Some(role) = self.role.as_mut() {
             Some(role)
         } else {
@@ -117,8 +113,6 @@ impl Conversation {
     pub fn extract_role(&self) -> Role {
         if let Some(session) = self.session.as_ref() {
             session.to_role()
-        } else if let Some(agent) = self.agent.as_ref() {
-            agent.to_role()
         } else if let Some(role) = self.role.as_ref() {
             role.clone()
         } else {

@@ -16,7 +16,7 @@ mod utils;
 use crate::chat::AppContext;
 use crate::chat::Attachments;
 use crate::chat::Conversation;
-use crate::chat::TEMP_SESSION_NAME;
+use crate::chat::is_internal_agent_name;
 use crate::chat::list_agents;
 use crate::cli::Cli;
 use crate::client::list_models;
@@ -68,6 +68,19 @@ async fn main() -> Result<()> {
         return model_picker::choose_models().await;
     }
     first_run::ensure_clients().await?;
+    let legacy = crate::chat::legacy_agent_files();
+    if !legacy.is_empty() {
+        let dir = crate::config::paths::config_dir();
+        let title = format!(
+            "{WARNING} PenPen no longer reads these files of '{}', made before roles and agents \
+             became one Markdown file each (see docs/chat.md):",
+            dir.display()
+        );
+        eprintln!("{}", warning_text(&title));
+        for found in legacy {
+            eprintln!("  {found}");
+        }
+    }
     let working_mode = match cli.code {
         true => WorkingMode::Dev,
         false => WorkingMode::Repl,
@@ -91,11 +104,6 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         }
         return Ok(());
     }
-    if cli.list_roles {
-        let roles = Conversation::list_roles().join("\n");
-        println!("{roles}");
-        return Ok(());
-    }
     if cli.list_agents {
         let agents = list_agents().join("\n");
         println!("{agents}");
@@ -104,24 +112,20 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
 
     set_debug(cli.debug);
 
-    if let Some(agent) = &cli.agent {
-        let session = cli.session.as_ref().map(|v| match v {
-            Some(v) => v.as_str(),
-            None => TEMP_SESSION_NAME,
-        });
-        Conversation::use_agent(&config, agent, session)?;
-    } else {
-        if let Some(prompt) = &cli.prompt {
-            config.conversation.write().use_prompt(prompt)?;
-        } else if let Some(name) = &cli.role {
-            config.conversation.write().use_role(name)?;
+    if let Some(prompt) = &cli.prompt {
+        config.conversation.write().use_prompt(prompt)?;
+    } else if let Some(name) = &cli.agent {
+        if is_internal_agent_name(name) {
+            bail!("`{name}` belongs to CODE mode: its agents only run there");
         }
-        if let Some(session) = &cli.session {
-            config
-                .conversation
-                .write()
-                .use_session(session.as_ref().map(|v| v.as_str()))?;
-        }
+        config.conversation.write().use_agent(name)?;
+    }
+    // A new session takes the agent; one that has messages keeps its own.
+    if let Some(session) = &cli.session {
+        config
+            .conversation
+            .write()
+            .use_session(session.as_ref().map(|v| v.as_str()))?;
     }
     if cli.list_sessions {
         let sessions = config.conversation.read().list_sessions().join("\n");

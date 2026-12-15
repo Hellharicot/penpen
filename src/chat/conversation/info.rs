@@ -20,20 +20,7 @@ where
 
 impl Conversation {
     pub fn info(&self) -> Result<String> {
-        if let Some(agent) = &self.agent {
-            let output = agent.export()?;
-            if let Some(session) = &self.session {
-                let session = session
-                    .export()?
-                    .split('\n')
-                    .map(|v| format!("  {v}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                Ok(format!("{output}session:\n{session}"))
-            } else {
-                Ok(output)
-            }
-        } else if let Some(session) = &self.session {
+        if let Some(session) = &self.session {
             session.export()
         } else if let Some(role) = &self.role {
             Ok(role.export())
@@ -146,7 +133,6 @@ impl Conversation {
                 display_path(&paths::available_models_file()),
             ),
             ("env_file", display_path(&paths::env_file())),
-            ("roles_dir", display_path(&paths::roles_dir())),
             ("sessions_dir", display_path(&self.sessions_dir())),
             ("tools_dir", display_path(&paths::tools_dir())),
             ("agents_dir", display_path(&paths::agents_dir())),

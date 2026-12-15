@@ -14,28 +14,20 @@ pub struct Cli {
     /// Select a LLM model
     #[clap(short, long, add = ArgValueCompleter::new(completion::models))]
     pub model: Option<String>,
-    /// Use a system prompt, as a temporary role
-    #[clap(long, conflicts_with = "role", value_hint = ValueHint::Other)]
+    /// Use a system prompt, as an agent without a name
+    #[clap(long, conflicts_with = "agent", value_hint = ValueHint::Other)]
     pub prompt: Option<String>,
-    /// Select a role
-    #[clap(short, long, add = ArgValueCompleter::new(completion::roles))]
-    pub role: Option<String>,
     /// Start or join a session; a temporary one without a name
     #[clap(short = 's', long, add = ArgValueCompleter::new(completion::sessions))]
     pub session: Option<Option<String>>,
-    /// Use an agent
-    #[clap(
-        short = 'a',
-        long,
-        conflicts_with_all = ["prompt", "role"],
-        add = ArgValueCompleter::new(completion::agents)
-    )]
+    /// Use an agent, such as coder
+    #[clap(short = 'a', long, add = ArgValueCompleter::new(completion::agents))]
     pub agent: Option<String>,
     /// Start in CODE mode
     #[clap(
         short = 'c',
         long,
-        conflicts_with_all = ["prompt", "role", "session", "agent"]
+        conflicts_with_all = ["prompt", "session", "agent"]
     )]
     pub code: bool,
     /// Attach files, directories, URLs or `commands` to the first message
@@ -56,9 +48,6 @@ pub struct Cli {
     /// List the active chat models
     #[clap(long)]
     pub list_models: bool,
-    /// List all roles
-    #[clap(long)]
-    pub list_roles: bool,
     /// List all sessions
     #[clap(long)]
     pub list_sessions: bool,
@@ -73,12 +62,7 @@ pub struct Cli {
 impl Cli {
     /// Whether to print something and exit, without opening the REPL.
     pub fn is_query(&self) -> bool {
-        self.info
-            || self.sync_models
-            || self.list_models
-            || self.list_roles
-            || self.list_sessions
-            || self.list_agents
+        self.info || self.sync_models || self.list_models || self.list_sessions || self.list_agents
     }
 
     /// The first message: the text, then what is piped.
@@ -110,7 +94,8 @@ mod tests {
         };
         for args in [
             "",
-            "-r short hello there",
+            "-a coder hello there",
+            "--prompt terse hello",
             "-s -f src explain",
             "-a dev -s work",
             "-c build a parser",
@@ -119,9 +104,10 @@ mod tests {
             assert!(is_valid(args), "{args}");
         }
         for args in [
-            "-a dev -r short",
+            "-r short",
+            "--list-roles",
             "--rag docs",
-            "--prompt hi -r short",
+            "--prompt hi -a coder",
             "-a dev --agent-variable lang rust",
             "-c -a dev",
             "--dry-run hello",

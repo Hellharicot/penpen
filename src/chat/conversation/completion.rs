@@ -1,10 +1,9 @@
 use super::set_command::SETTABLE;
-use crate::chat::{Conversation, complete_agent_variables, list_agents};
+use crate::chat::{Conversation, list_agents, list_user_agents};
 use crate::client::is_debug;
-use crate::config::paths;
 use crate::config::settings::Approval;
 use crate::function::search_providers_with_key;
-use crate::utils::{fuzzy_filter, list_file_names};
+use crate::utils::fuzzy_filter;
 
 use std::collections::HashSet;
 
@@ -37,7 +36,6 @@ impl Conversation {
         let filter = args.last().unwrap_or(&"");
         if args.len() == 1 {
             values = match cmd {
-                ":role" => map_completion_values(Self::list_roles()),
                 ":session" => {
                     if args[0].starts_with("_/") {
                         map_completion_values(
@@ -117,21 +115,11 @@ impl Conversation {
         } else if args[0] == "delete" {
             // The only action that takes the name of what is there.
             values = match cmd {
-                ":role" => map_completion_values(Self::list_roles()),
                 ":session" => map_completion_values(self.list_sessions()),
-                ":agent" => map_completion_values(list_agents()),
+                ":agent" => map_completion_values(list_user_agents()),
                 _ => vec![],
             };
-        } else if cmd == ":agent" {
-            if args.len() == 2 {
-                let dir = paths::local_path(paths::SESSIONS_DIR_NAME).join(args[0]);
-                values = list_file_names(dir, ".yaml")
-                    .into_iter()
-                    .map(|v| (v, None))
-                    .collect();
-            }
-            values.extend(complete_agent_variables(args[0]));
-        };
+        }
         fuzzy_filter(values, |v| v.0.as_str(), filter)
     }
 }

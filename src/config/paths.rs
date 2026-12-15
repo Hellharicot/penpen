@@ -1,4 +1,4 @@
-use crate::utils::{get_env_name, normalize_env_name};
+use crate::utils::get_env_name;
 
 use anyhow::{Context, Result, anyhow};
 
@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 pub(crate) const CONFIG_FILE_NAME: &str = "config.yaml";
 
 pub(crate) const CLIENTS_FILE_NAME: &str = "clients.yaml";
-
-pub(crate) const ROLES_DIR_NAME: &str = "roles";
 
 pub(crate) const ENV_FILE_NAME: &str = ".env";
 
@@ -23,8 +21,6 @@ pub(crate) const TOOLS_DIR_NAME: &str = "tools";
 pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
 
 pub(crate) const AGENTS_DIR_NAME: &str = "agents";
-
-pub(crate) const AGENT_CARD_FILE_NAME: &str = "agent_card.yaml";
 
 #[cfg(not(test))]
 pub(crate) fn default_config_dir() -> PathBuf {
@@ -106,17 +102,6 @@ pub fn clients_file() -> PathBuf {
     local_path(CLIENTS_FILE_NAME)
 }
 
-pub fn roles_dir() -> PathBuf {
-    match env::var(get_env_name("roles_dir")) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => local_path(ROLES_DIR_NAME),
-    }
-}
-
-pub fn role_file(name: &str) -> PathBuf {
-    roles_dir().join(format!("{name}.md"))
-}
-
 pub fn env_file() -> PathBuf {
     match env::var(get_env_name("env_file")) {
         Ok(value) => PathBuf::from(value),
@@ -135,6 +120,7 @@ pub fn toolkits_file() -> PathBuf {
     tools_dir().join(TOOLKITS_FILE_NAME)
 }
 
+/// The agents of the user, one Markdown file each, and the settings of those of CODE mode.
 pub fn agents_dir() -> PathBuf {
     match env::var(get_env_name("agents_dir")) {
         Ok(value) => PathBuf::from(value),
@@ -142,26 +128,8 @@ pub fn agents_dir() -> PathBuf {
     }
 }
 
-pub fn agent_dir(name: &str) -> PathBuf {
-    match env::var(format!("{}_AGENT_DIR", normalize_env_name(name))) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => agents_dir().join(name),
-    }
-}
-
-pub fn agent_card_file(name: &str) -> PathBuf {
-    agent_dir(name).join(AGENT_CARD_FILE_NAME)
-}
-
-pub fn agent_config_file(name: &str) -> PathBuf {
-    match env::var(format!("{}_CONFIG_FILE", normalize_env_name(name))) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => agent_dir(name).join(CONFIG_FILE_NAME),
-    }
-}
-
-pub fn agent_tools_dir(name: &str) -> PathBuf {
-    agent_dir(name).join(TOOLS_DIR_NAME)
+pub fn agent_file(name: &str) -> PathBuf {
+    agents_dir().join(format!("{name}.md"))
 }
 
 /// The models that can be used, as the APIs last listed them. Can be deleted.

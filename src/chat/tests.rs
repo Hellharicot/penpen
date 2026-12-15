@@ -1,6 +1,5 @@
-use crate::chat::agent::AgentConfig;
 use crate::chat::role::RoleLike;
-use crate::chat::{Agent, AppContext, Conversation, Input, Role, StateFlags, TEMP_SESSION_NAME};
+use crate::chat::{AppContext, Conversation, Input, Role, StateFlags, TEMP_SESSION_NAME};
 use crate::client::Model;
 use crate::config::{WorkingMode, paths};
 
@@ -198,23 +197,17 @@ fn set_reasoning_visible_after_set_model_in_chat() {
 }
 
 #[test]
-fn test_default_session_restored_by_use_role_obj_with_agent() {
+fn an_agent_goes_into_the_session_which_remembers_it() {
     let mut config = Conversation::default();
-    config.settings.tools.write().function_calling = true;
-
-    config.exit_session().unwrap();
     config.use_session(Some(TEMP_SESSION_NAME)).unwrap();
-    config.default_session = Some(TEMP_SESSION_NAME.to_string());
-
-    config.agent = Some(Agent::mock());
-    let role = Role::new("default", "You are helpful.");
-    config.use_role_obj(role).unwrap();
-
-    assert_eq!(
-        config.session.as_ref().map(|s| s.name()),
-        Some(TEMP_SESSION_NAME)
-    );
-    assert!(config.session.as_ref().unwrap().role_name().is_some());
+    let agent = Role::new("default", "You are helpful.");
+    config.use_agent_obj(agent).unwrap();
+    assert_eq!(config.agent_name(), Some("default"));
+    assert!(config.state().contains(StateFlags::AGENT));
+    let saved = serde_yaml_ng::to_string(config.session.as_ref().unwrap()).unwrap();
+    assert!(saved.contains("agent: default"), "{saved}");
+    config.exit_agent().unwrap();
+    assert_eq!(config.agent_name(), None);
 }
 
 #[test]
@@ -312,36 +305,6 @@ async fn compress_session_fails_cleanly_on_unknown_compress_model() {
 }
 
 #[test]
-fn test_agent_stream_override() {
-    let mut config = Conversation::default();
-    config.settings.run.write().stream = true;
-    let agent = Agent::mock_with_config(AgentConfig {
-        stream: Some(false),
-        ..Default::default()
-    });
-    config.agent = Some(agent);
-    let input = Input::from_str(&AppContext::new(config), "hi", None);
-    assert!(!input.stream());
-
-    let mut config = Conversation::default();
-    config.settings.run.write().stream = false;
-    let agent = Agent::mock_with_config(AgentConfig {
-        stream: Some(true),
-        ..Default::default()
-    });
-    config.agent = Some(agent);
-    let input = Input::from_str(&AppContext::new(config), "hi", None);
-    assert!(input.stream());
-
-    let mut config = Conversation::default();
-    config.settings.run.write().stream = true;
-    let agent = Agent::mock();
-    config.agent = Some(agent);
-    let input = Input::from_str(&AppContext::new(config), "hi", None);
-    assert!(input.stream());
-}
-
-#[test]
 fn test_set_working_mode_resolves_base_model() {
     use crate::config::providers::{ModelData, ProviderEntry};
 
@@ -427,11 +390,11 @@ fn test_dev_to_chat_exits_session_as_repl() {
 
 #[test]
 fn test_chat_command_applies_the_start_after_dev() {
-    std::fs::create_dir_all(paths::roles_dir()).unwrap();
-    std::fs::write(paths::role_file("default"), "test role").unwrap();
+    std::fs::create_dir_all(paths::agents_dir()).unwrap();
+    std::fs::write(paths::agent_file("default"), "test agent").unwrap();
     let mut config = Conversation::default();
     config.settings.start.write().session = Some("temp".to_string());
-    config.settings.start.write().role = Some("default".to_string());
+    config.settings.start.write().agent = Some("default".to_string());
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
@@ -453,7 +416,6 @@ fn test_chat_command_applies_the_start_after_dev() {
         config.session.as_ref().and_then(|s| s.role_name()),
         Some("default")
     );
-    assert_eq!(config.default_session.as_deref(), Some(TEMP_SESSION_NAME));
 }
 
 #[cfg(test)]

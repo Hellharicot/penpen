@@ -46,14 +46,9 @@ impl LastMessage {
 
 impl Conversation {
     pub fn messages_file(&self) -> PathBuf {
-        match &self.agent {
-            None => match env::var(get_env_name("messages_file")) {
-                Ok(value) => PathBuf::from(value),
-                Err(_) => paths::local_path(paths::MESSAGES_FILE_NAME),
-            },
-            Some(agent) => paths::local_path(paths::SESSIONS_DIR_NAME)
-                .join(agent.name())
-                .join(paths::MESSAGES_FILE_NAME),
+        match env::var(get_env_name("messages_file")) {
+            Ok(value) => PathBuf::from(value),
+            Err(_) => paths::local_path(paths::MESSAGES_FILE_NAME),
         }
     }
 
@@ -114,15 +109,9 @@ impl Conversation {
         let now = now();
         let summary = input.summary();
         let raw_input = input.raw();
-        let scope = if self.agent.is_none() {
-            let role_name = if input.role().is_derived() {
-                None
-            } else {
-                Some(input.role().name())
-            };
-            role_name.map_or_else(String::new, |role| format!(" ({role})"))
-        } else {
-            String::new()
+        let scope = match input.role().is_derived() {
+            true => String::new(),
+            false => format!(" ({})", input.role().name()),
         };
         let mut tool_calls = String::new();
         for MessageContentToolCalls { tool_results, text } in input.tool_rounds() {

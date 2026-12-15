@@ -62,12 +62,6 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
         .collect();
 
     let mut bin_dirs: Vec<PathBuf> = vec![];
-    if cmd_args.len() > 1 {
-        let dir = paths::agent_tools_dir(&cmd_name);
-        if dir.exists() {
-            bin_dirs.push(dir);
-        }
-    }
     if let Ok(exe_path) = std::env::current_exe()
         && let Some(exe_dir) = exe_path.parent()
     {

@@ -5,7 +5,7 @@ mod history;
 mod info;
 mod model;
 mod prompt;
-mod roles;
+
 mod sessions;
 mod set_command;
 mod setup;

@@ -2,9 +2,9 @@
 pub struct StateFlags(u32);
 
 impl StateFlags {
-    pub const ROLE: Self = Self(1 << 0);
     pub const SESSION_EMPTY: Self = Self(1 << 1);
     pub const SESSION: Self = Self(1 << 2);
+    /// An agent is in use, in a session or outside of one.
     pub const AGENT: Self = Self(1 << 3);
     pub const DEV: Self = Self(1 << 4);
 

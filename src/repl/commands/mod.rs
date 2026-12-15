@@ -11,7 +11,6 @@ mod dev;
 mod general;
 mod menu;
 mod reply;
-mod role;
 mod session;
 
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
@@ -111,13 +110,13 @@ fn commands() -> Vec<ReplCommand> {
         c(":file", "Attach files, directories, URLs or `commands`", always, Async(reply::file)),
         c(":retry", "Ask for the last reply again", False(S::DEV), Async(reply::retry)),
         c(":copy", "Copy the last reply", always, Plain(reply::copy)),
-        // Roles
-        c(":role", "Choose a role, switch to one or create it", False(S::SESSION | S::AGENT | S::DEV), Async(role::role)),
-        c(":role show", "Show the current role", True(S::ROLE), Plain(role::show)),
-        c(":role edit", "Edit the current role", TrueFalse(S::ROLE, S::SESSION), Plain(role::edit)),
-        c(":role save", "Save it, under another name if given", TrueFalse(S::ROLE, session), Plain(role::save)),
-        c(":role leave", "Go on without it", TrueFalse(S::ROLE, S::SESSION), Plain(role::leave)),
-        c(":role delete", "Delete roles", False(S::DEV), Plain(role::delete)),
+        // Agents
+        c(":agent", "Choose an agent, switch to one or create it", False(S::SESSION | S::DEV), Async(agent::agent)).shortcut(":@name"),
+        c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
+        c(":agent edit", "Edit the current agent", TrueFalse(S::AGENT, S::SESSION), Plain(agent::edit)),
+        c(":agent save", "Save it, under another name if given", TrueFalse(S::AGENT, session), Plain(agent::save)),
+        c(":agent leave", "Go on without it", TrueFalse(S::AGENT, S::SESSION), Plain(agent::leave)),
+        c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
         // Sessions
         c(":session", "Choose a session, open one or create it", False(S::DEV), Plain(session::session)),
         c(":session show", "Show the messages", True(session), Plain(session::show)),
@@ -127,12 +126,6 @@ fn commands() -> Vec<ReplCommand> {
         c(":session compress", "Summarize its older messages", True(S::SESSION), Async(session::compress)),
         c(":session leave", "Go on without it", True(session), Plain(session::leave)),
         c(":session delete", "Delete sessions", False(S::DEV), Plain(session::delete)),
-        // Agents
-        c(":agent", "Choose an agent, or switch to one", False(S::DEV), Plain(agent::agent)).shortcut(":@name"),
-        c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
-        c(":agent edit", "Edit its config", True(S::AGENT), Plain(agent::edit)),
-        c(":agent leave", "Go on without it", True(S::AGENT), Plain(agent::leave)),
-        c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
@@ -211,7 +204,17 @@ async fn run_command(
 ) -> Result<Flow> {
     // `:@name` uses the agent `name`: a shortcut, not a command of the table.
     if let Some(agent_name) = cmd.strip_prefix(":@") {
-        agent::use_agent(config, agent_name, args)?;
+        let call = Invocation {
+            config: config.clone(),
+            abort_signal,
+            name: ":agent".to_string(),
+            args: None,
+        };
+        let line = match args {
+            Some(text) => format!("{agent_name} {text}"),
+            None => agent_name.to_string(),
+        };
+        agent::use_agent(&call, &line).await?;
         return Ok(Flow::Continue);
     }
     let Some((command, args)) = find_command(cmd, args) else {
@@ -310,25 +313,25 @@ mod tests {
             find_command(cmd, args).map(|(command, args)| (command.name, args))
         };
         assert_eq!(
-            found(":role", Some("save x")),
-            Some((":role save", Some("x")))
+            found(":agent", Some("save x")),
+            Some((":agent save", Some("x")))
         );
-        assert_eq!(found(":role", Some("edit")), Some((":role edit", None)));
-        assert_eq!(found(":role", None), Some((":role", None)));
+        assert_eq!(found(":agent", Some("edit")), Some((":agent edit", None)));
+        assert_eq!(found(":agent", None), Some((":agent", None)));
         assert_eq!(
-            found(":role", Some("coder hello")),
-            Some((":role", Some("coder hello")))
+            found(":agent", Some("coder hello")),
+            Some((":agent", Some("coder hello")))
         );
         for old in [
-            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev",
+            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev", ":role",
         ] {
-            assert_eq!(found(old, Some("role")), None, "{old}");
+            assert_eq!(found(old, Some("agent")), None, "{old}");
         }
     }
 
     #[test]
     fn things_have_the_same_actions() {
-        for thing in [":role", ":session", ":agent"] {
+        for thing in [":session", ":agent"] {
             for action in ["show", "leave", "delete"] {
                 find(&format!("{thing} {action}"));
             }
@@ -337,7 +340,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 20, "few enough to know them all");
+        assert_eq!(count, 19, "few enough to know them all");
     }
 
     #[test]
@@ -358,14 +361,7 @@ mod tests {
     fn code_mode_has_its_own_commands() {
         let is_valid = |name: &str, state| find(name).is_valid(state);
         let (code, chat) = (StateFlags::DEV, StateFlags::empty());
-        for name in [
-            ":role",
-            ":session",
-            ":agent",
-            ":retry",
-            ":code",
-            ":session delete",
-        ] {
+        for name in [":session", ":agent", ":retry", ":code", ":session delete"] {
             assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
         for name in [":chat", ":next", ":phase", ":phase exec"] {
@@ -393,11 +389,11 @@ mod tests {
             why_not(command, state)
         };
         let none = StateFlags::empty();
-        assert!(why(":role edit", none).contains("`:role` chooses one"));
+        assert!(why(":agent edit", none).contains("`:agent` chooses one"));
         assert!(why(":phase exec", none).contains("`:code`"));
         assert!(why(":wq", none).contains("no session"));
-        assert!(why(":role", StateFlags::AGENT).contains("`:agent leave`"));
-        assert!(why(":role", StateFlags::SESSION).contains("has messages"));
+        assert!(why(":agent save", StateFlags::SESSION_EMPTY).contains("`:session leave`"));
+        assert!(why(":agent", StateFlags::SESSION).contains("has messages"));
         assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
         assert!(why(":session clear", StateFlags::SESSION_EMPTY).contains("empty"));
     }

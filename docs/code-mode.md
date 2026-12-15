@@ -1,0 +1,134 @@
+# CODE Mode
+
+CODE mode turns a need into a reviewed feature, on a branch of its own. Instead of one agent that does everything, it runs a pipeline of narrow agents. Each one knows only its mission and has only the tools it needs, and they share their work through documents.
+
+It is slower than a chat, and meant for features rather than small changes. For those, a [chat](chat.md) with the `edit` and `shell` toolkits is enough. Why it is built this way is in [ADR 0001](adr/0001-harness.md).
+
+## Starting
+
+From the root of a Git repository:
+
+```sh
+penpen -c        # or :code in the REPL
+```
+
+The agents work on the `penpen` branch, made from the branch you are on. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
+
+What you type goes to the pilot of the current phase, shown in the prompt. `:chat` leaves CODE mode, and the work stays where it is.
+
+## The Phases
+
+| Phase | Pilot | Helped by | It writes |
+| --- | --- | --- | --- |
+| 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
+| 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
+| 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the tasks |
+| 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%` | the code, one commit per task, and `execution.md` |
+| 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the branch does what the specs say |
+
+**Specs.** A discussion: `%specifier%` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
+
+**Audit.** A critical check of the specs against the real code. When the specs are finished, you can have them audited, or skip to the plan.
+
+**Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. `%backlogger%` breaks that design into small tasks, each with a success command, and `%planner%` checks that they cover every objective.
+
+**Exec.** The tasks run one at a time, in order. See [Each Task](#each-task).
+
+**Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
+
+### Between the Phases
+
+When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice.
+
+The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
+
+When the specs are finished, the menu also offers to skip the audit. It is recorded as skipped, as it is when `:phase plan` starts the plan before the audit has a verdict.
+
+## Checking the Work
+
+Each task is a commit on the `penpen` branch. You choose when you check, with `code.approval` in `config.yaml`, or `:set approval merge` until you leave:
+
+| `approval` | You check |
+| ---------- | --------- |
+| `edit`     | Each change, before it is written. Then as with `commit`. |
+| `commit`   | Each task, once its success command passes and before it is committed. This is the default. |
+| `merge`    | The whole branch, at the end of the review. |
+
+Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
+
+Whatever the level, you are always asked before:
+
+- a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file;
+- a command that you did not list (see [Commands Agents Can Run](tools.md#commands-agents-can-run));
+- a change to an approved backlog: a task added or removed, a success command changed, or a task marked done without its check;
+- the merge.
+
+## Each Task
+
+Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `%dev%` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
+
+When `%dev%` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt.
+
+When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
+
+### When a Task Fails
+
+`%lead%` has one conversation for each task, which keeps each report of `%dev%`, the answers of the helpers and your decisions, also after a restart. When you type a message during the tasks, it goes there.
+
+After each failed attempt, `%lead%` chooses who goes on:
+
+- `%dev%` again, with its advice;
+- `%explorer%`, when facts about the code are missing;
+- `%fixer%`, when the cause has to be found with commands;
+- you, when only you can decide.
+
+After the third failure, you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice.
+
+Once all the tasks are done, `%lead%` writes `execution.md`: what each task changed, what failed, who helped, what you accepted without its check, and what stays fragile. `%reviewer%` reads it first.
+
+## The Review
+
+`%tester%` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed.
+
+When `%tester%` has a question, it asks `%reviewer%`, who answers from the specs or asks you, and it keeps its copy until the answer. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text.
+
+The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
+
+The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+
+## The End of a Feature
+
+Once the review is finished, you see the commits and files of the branch, and choose:
+
+| Choice | What happens | Then |
+| --- | --- | --- |
+| Show the diff, open `review.md` | Nothing changes | The same menu |
+| Merge into your branch | The run is archived, and `penpen` starts again from your branch | The specs of a new feature |
+| Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say | The specs of this feature |
+| Abandon | `penpen` is deleted, once you confirm, and starts again from your branch | The specs of a new feature |
+| Decide later | Nothing changes | `:next` shows the menu again |
+
+If the merge has conflicts, nothing is merged, and PenPen lists the files.
+
+## Where CODE Mode Keeps Its Work
+
+The documents, approvals, agent conversations and archives of a project are in `.penpen/harness/`, at its root, so two projects with the same name never mix. Start CODE mode from that root. Each worktree has its own folder.
+
+- Only you can read the folder.
+- `.penpen/` holds a `.gitignore` that ignores all of it, so your own `.gitignore` is left as it is and the folder is ignored on every branch. It goes away with `git clean -x`.
+- The agents cannot edit it, read it with their commands, or find it when they search, but a program that your `test_commands` run could.
+- PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
+
+Each run that is merged or abandoned, and each one that a `:reload` replaces, is archived there with its conversations. `:reload` goes back to one, and `:archive delete` deletes them.
+
+## Overriding the Agents
+
+Each agent of CODE mode can have its own model, in the front matter of `~/.config/penpen/agents/%<role>%.md`. For example, to have `%specifier%` use Mistral Small:
+
+```markdown
+---
+model: mistral:mistral-small-latest
+---
+```
+
+Only `model`, `temperature` and `top_p` are read there, and the rest of the file is ignored. The instructions and tools of each agent are built in: they are what keeps it to its mission.
