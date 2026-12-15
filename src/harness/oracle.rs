@@ -4,18 +4,16 @@
 use super::backlog::BacklogTask;
 use super::command_policy::{CommandPolicy, Plan};
 use super::command_runner::{self, Job};
-use super::sandbox::{self, Sandbox};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
-use crate::utils::icons::{FAILED, OK, WARNING, WORKING};
+use crate::utils::icons::{FAILED, OK, WORKING};
 use crate::utils::{AbortSignal, dimmed_text, git_command};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use std::path::Path;
-use std::sync::Once;
 use std::time::Duration;
 
 pub const ORACLE_TOOLS: [&str; 4] = ["run_read", "run_write", "run_oracle", "get_git_diff"];
@@ -23,9 +21,6 @@ pub const ORACLE_TOOLS: [&str; 4] = ["run_read", "run_write", "run_oracle", "get
 pub fn is_oracle_tool(name: &str) -> bool {
     ORACLE_TOOLS.contains(&name)
 }
-
-pub const SANDBOX_LIMITS: &str = "It ran without the network, with Git read-only and nothing \
-                                  outside of the project.";
 
 #[derive(Debug)]
 pub enum Decision {
@@ -66,44 +61,6 @@ pub fn is_listed_check(settings: &HarnessSettings, project: &Path, line: &str) -
             .is_ok_and(|v| v.has_oracle())
 }
 
-/// Runs a checked plan, in the sandbox where there is one. `sandbox` is then in the result of
-/// tests that fail.
-pub async fn run_plan(
-    settings: &Settings,
-    project: &Path,
-    mut plan: Plan,
-    timeout_secs: Option<u64>,
-    abort_signal: Option<AbortSignal>,
-) -> Result<Value> {
-    let is_test = plan.has_oracle();
-    let sandbox = match plan.needs_sandbox() {
-        true => Sandbox::new(project)?,
-        false => None,
-    };
-    let Some(sandbox) = sandbox else {
-        if let Some(problem) = sandbox::problem().filter(|_| is_test && plan.needs_sandbox()) {
-            static IS_TOLD: Once = Once::new();
-            IS_TOLD.call_once(|| println!("{WARNING} Tests run without a sandbox: {problem}."));
-        }
-        return run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await;
-    };
-    sandbox.wrap(&mut plan);
-    let result = run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await;
-    if is_test {
-        for name in sandbox.finish()? {
-            println!(
-                "{WARNING} The tests made a repository, whose settings Git would run: `{name}` was \
-                 renamed."
-            );
-        }
-    }
-    let mut output = result?;
-    if is_test && output["exit_code"] != 0 {
-        output["sandbox"] = SANDBOX_LIMITS.into();
-    }
-    Ok(output)
-}
-
 pub async fn run_command(
     settings: &Settings,
     job: Job,
@@ -129,14 +86,13 @@ pub async fn run_success_command(
     let Ok(plan) = plan else {
         return Ok(None);
     };
-    run_check(settings, project, &task.id, line, plan, abort_signal)
+    run_check(settings, &task.id, line, plan, abort_signal)
         .await
         .map(Some)
 }
 
 async fn run_check(
     settings: &Settings,
-    project: &Path,
     what: &str,
     line: &str,
     plan: Plan,
@@ -146,15 +102,10 @@ async fn run_check(
         "{}",
         dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
     );
-    let result = run_plan(settings, project, plan, None, abort_signal).await?;
+    let result = run_command(settings, Job::Plan(plan), None, abort_signal).await?;
     match result["exit_code"] == 0 {
         true => println!("{OK} `{line}` passes."),
         false => println!("{FAILED} `{line}` fails."),
-    }
-    if result["sandbox"].is_string() {
-        let hint = "   It ran in the sandbox. If it needs the network, or more of this machine, \
-                    list it in `outside_sandbox` (config.yaml).";
-        println!("{}", dimmed_text(hint));
     }
     Ok(result)
 }
@@ -172,7 +123,7 @@ pub async fn verify_branch(
             .and_then(|v| v.check(&line))
             .map_err(|reason| anyhow!("Unable to check the branch with `{line}`: {reason}"))?;
         let signal = abort_signal.clone();
-        let result = run_check(settings, project, "the branch", &line, plan, signal).await?;
+        let result = run_check(settings, "the branch", &line, plan, signal).await?;
         if result["exit_code"] != 0 {
             return Ok(Some(json!({
                 "error": format!(
@@ -212,39 +163,22 @@ pub async fn verify_task(
 /// Tells the agents which commands the user listed, so they need not guess.
 pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings: &HarnessSettings) {
     for function in functions {
-        describe_sandbox(function, sandbox::is_available());
+        describe_asking(function);
         let listed = match function.name.as_str() {
             "run_read" if settings.read_commands.is_empty() => continue,
             "run_read" => format!("Also allowed: {}.", settings.read_commands.join(", ")),
             "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
-            "run_oracle" => {
-                let listed = format!("Listed: {}.", settings.test_commands.join(", "));
-                match settings.outside_sandbox.is_empty() || !sandbox::is_available() {
-                    true => listed,
-                    false => format!(
-                        "{listed} These already run outside of the sandbox: {}.",
-                        settings.outside_sandbox.join(", ")
-                    ),
-                }
-            }
+            "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
             _ => continue,
         };
         function.description = format!("{} {listed}", function.description.trim_end());
     }
 }
 
-fn describe_sandbox(function: &mut FunctionDeclaration, is_available: bool) {
-    let note = match (function.name.as_str(), is_available) {
-        ("run_oracle", true) => {
-            "Listed commands run in a sandbox, without the network. The user is asked to allow the \
-             others."
-        }
-        ("run_oracle", false) => "The user is asked to allow those that are not listed.",
-        _ => return,
-    };
-    function.description = format!("{} {note}", function.description.trim_end());
-    if !is_available && let Some(properties) = &mut function.parameters.properties {
-        properties.shift_remove("outside_sandbox");
+fn describe_asking(function: &mut FunctionDeclaration) {
+    if function.name == "run_oracle" {
+        let note = "The user is asked to allow those that are not listed.";
+        function.description = format!("{} {note}", function.description.trim_end());
     }
 }
 

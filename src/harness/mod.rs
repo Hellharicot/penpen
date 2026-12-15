@@ -28,7 +28,6 @@ pub mod pilot_session;
 pub mod project;
 pub mod repl;
 pub mod routing;
-pub mod sandbox;
 pub mod seen;
 pub mod snapshot;
 pub mod specs;

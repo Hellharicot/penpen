@@ -147,11 +147,6 @@ pub fn available_models_file() -> PathBuf {
     cache_dir().join("models.yaml")
 }
 
-/// Copies of settings of the home folder, without their secrets, for the sandbox.
-pub fn sandbox_dir() -> PathBuf {
-    cache_dir().join("sandbox")
-}
-
 /// The copies in which `%tester%` works, and what it builds. Can be deleted.
 pub fn tester_dir() -> PathBuf {
     cache_dir().join("tester")

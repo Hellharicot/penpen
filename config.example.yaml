@@ -69,11 +69,9 @@ code:
   # needs your approval, unless you list it here. Each entry is the start of a command:
   # `cargo test` allows `cargo test --lib`, but not `cargo publish`.
   read_commands: []
-  # Commands that check the work. They run the code agents wrote, in the sandbox if there is one.
+  # Commands that check the work. They run the code agents wrote, as your user: PenPen does not isolate them.
   # All must pass, as listed here, before a review can approve the branch.
   test_commands: []
-  # Those of `test_commands` to run as they are, as they need the network or Docker for example.
-  outside_sandbox: []
   oracle_timeout_secs: 600        # The longest a command can run
   # Language servers, with which agents trace the code instead of reading whole files, and
   # rename. They stop with the agent that uses them.
