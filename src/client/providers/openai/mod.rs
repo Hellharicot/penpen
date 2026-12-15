@@ -12,9 +12,12 @@ use self::responses::ResponsesFormat;
 use crate::client::providers::provider::{API_KEY_PROMPT, ApiKeyProvider, Auth, SetupPrompt};
 
 pub const OPENAI: ApiKeyProvider = ApiKeyProvider {
-    default_api_base: Some("https://api.openai.com/v1"),
-    // For the projects created in Europe.
-    endpoints: &[("eu", "https://eu.api.openai.com/v1")],
+    // Global first: the EU one only takes the keys of a project created in Europe, which OpenAI
+    // grants on request.
+    endpoints: &[
+        ("global", "https://api.openai.com/v1"),
+        ("eu", "https://eu.api.openai.com/v1"),
+    ],
     models: Some(&models::MODELS),
     setting_headers: &[("OpenAI-Organization", "organization_id")],
     chat_path: "/responses",

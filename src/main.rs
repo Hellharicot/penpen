@@ -43,6 +43,8 @@ use std::sync::Arc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Conversations, keys and logs are personal data: no other user of the machine reads them.
+    crate::config::paths::make_own_folders_private()?;
     load_env_file()?;
     // Answers the shell and exits, when it is asking for completions.
     CompleteEnv::with_factory(Cli::command).complete();

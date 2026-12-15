@@ -238,6 +238,54 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
+/// Archives keep every conversation of a run, as long as the user does not delete them.
+pub fn delete_archives(call: &Invocation) -> Result<Flow> {
+    use inquire::{Confirm, MultiSelect};
+    let archives = harness::archive::list_archives()?;
+    let chosen: Vec<_> = match call.args() {
+        Some(name) => match archives.iter().find(|v| v.name == name) {
+            Some(archive) => vec![archive],
+            None => bail!("Unknown archive `{name}`"),
+        },
+        None if archives.is_empty() => bail!("No archived run for this project"),
+        None if !*IS_STDIN_TERMINAL => bail!("Name the archive to delete"),
+        None => {
+            let labels: Vec<_> = archives
+                .iter()
+                .map(|v| format!("{}  {}", v.name, v.description()))
+                .collect();
+            let picked = MultiSelect::new("Which archived runs to delete?", labels.clone())
+                .prompt_skippable()?
+                .unwrap_or_default();
+            let is_picked = |i: &usize| picked.contains(&labels[*i]);
+            (0..archives.len())
+                .filter(is_picked)
+                .map(|i| &archives[i])
+                .collect()
+        }
+    };
+    if chosen.is_empty() {
+        return Ok(Flow::Continue);
+    }
+    for archive in &chosen {
+        println!("  {}", archive.path.display());
+    }
+    let question = "Delete these runs, with their specs, plans and conversations?";
+    let confirmed = match *IS_STDIN_TERMINAL {
+        true => Confirm::new(question)
+            .with_default(false)
+            .prompt_skippable()?,
+        false => None,
+    };
+    if confirmed != Some(true) {
+        println!("Nothing was deleted.");
+        return Ok(Flow::Continue);
+    }
+    harness::archive::delete_archives(&chosen)?;
+    println!("{OK} {} archived run(s) deleted.", chosen.len());
+    Ok(Flow::Continue)
+}
+
 /// A message that is no command, in CODE mode, goes to the pilot of the current phase.
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) {

@@ -522,9 +522,9 @@ mod tests {
             ..Default::default()
         };
         with_keys(&["LINKUP_API_KEY", "STAAN_API_KEY"], async {
-            assert_eq!(search_provider(&chosen(None)), Some(SearchProvider::Linkup));
-            let staan = Some(SearchProvider::Staan);
-            assert_eq!(search_provider(&chosen(staan)), staan);
+            assert_eq!(search_provider(&chosen(None)), Some(SearchProvider::Staan));
+            let linkup = Some(SearchProvider::Linkup);
+            assert_eq!(search_provider(&chosen(linkup)), linkup);
             // Never another one than the user chose.
             let settings = Shared::<SearchSettings>::default();
             settings.write().provider = Some(SearchProvider::Tavily);
@@ -545,56 +545,26 @@ mod tests {
         .await;
     }
 
+    /// The European ones first: Staan, hosted in France, then Linkup, then Tavily.
     #[tokio::test]
-    async fn search_provider_prefers_linkup_with_linkup_only_keys() {
-        with_keys(&["LINKUP_API_KEY"], async {
-            assert_eq!(
-                search_provider(&SearchSettings::default()),
-                Some(SearchProvider::Linkup)
-            );
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn search_provider_prefers_linkup_with_linkup_and_tavily_keys() {
-        let chosen = |provider| SearchSettings {
-            provider,
-            ..Default::default()
-        };
-        with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY"], async {
-            assert_eq!(search_provider(&chosen(None)), Some(SearchProvider::Linkup));
-            // An explicit user choice still wins.
-            let tavily = Some(SearchProvider::Tavily);
-            assert_eq!(search_provider(&chosen(tavily)), tavily);
-        })
-        .await;
-    }
-
-    // OBJ-4 edge cases below
-    #[tokio::test]
-    async fn search_provider_prefers_linkup_with_all_three_keys() {
-        with_keys(
-            &["LINKUP_API_KEY", "TAVILY_API_KEY", "STAAN_API_KEY"],
-            async {
-                assert_eq!(
-                    search_provider(&SearchSettings::default()),
-                    Some(SearchProvider::Linkup)
-                );
-            },
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn search_provider_prefers_linkup_with_linkup_and_staan_keys() {
-        with_keys(&["LINKUP_API_KEY", "STAAN_API_KEY"], async {
-            assert_eq!(
-                search_provider(&SearchSettings::default()),
-                Some(SearchProvider::Linkup)
-            );
-        })
-        .await;
+    async fn without_a_choice_the_first_with_a_key_is_the_most_european() {
+        use SearchProvider::{Linkup, Staan, Tavily};
+        for (keys, expected) in [
+            (
+                &["STAAN_API_KEY", "LINKUP_API_KEY", "TAVILY_API_KEY"][..],
+                Staan,
+            ),
+            (&["STAAN_API_KEY", "TAVILY_API_KEY"][..], Staan),
+            (&["LINKUP_API_KEY", "TAVILY_API_KEY"][..], Linkup),
+            (&["LINKUP_API_KEY"][..], Linkup),
+            (&["TAVILY_API_KEY"][..], Tavily),
+        ] {
+            with_keys(keys, async {
+                let found = search_provider(&SearchSettings::default());
+                assert_eq!(found, Some(expected), "{keys:?}");
+            })
+            .await;
+        }
     }
 
     #[tokio::test]

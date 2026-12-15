@@ -123,7 +123,8 @@ pub enum LinkupDepth {
 pub struct StaanClient {
     #[serde(skip)]
     pub client: SearchClient,
-    /// The language and country of the results, such as `fr-fr`.
+    /// The language and country of the results, such as `fr-fr`, when the model does not
+    /// choose one: it is told to, from the language of its query.
     pub market: String,
 }
 
@@ -137,7 +138,8 @@ impl Default for StaanClient {
 }
 
 impl SearchProvider {
-    pub const ALL: [Self; 3] = [Self::Linkup, Self::Tavily, Self::Staan];
+    /// Without a choice, the first one that has a key: the most European first.
+    pub const ALL: [Self; 3] = [Self::Staan, Self::Linkup, Self::Tavily];
 }
 
 impl SearchSettings {

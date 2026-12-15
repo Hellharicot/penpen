@@ -144,6 +144,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":phase exec", "4. Do the tasks, or go on with them", True(S::DEV), Async(dev::phase)),
         c(":phase review", "5. Review the work", True(S::DEV), Async(dev::phase)),
         c(":reload", "Go back to an archived run", always, Async(dev::reload)),
+        c(":archive delete", "Delete archived runs of this project", always, Plain(dev::delete_archives)),
         c(":exit", "Leave PenPen", always, Plain(general::exit)).shortcut(":q"),
         c(":wq", "Save the session, then leave PenPen", TrueFalse(session, S::DEV), Plain(session::save_and_exit)).shortcut(":wq"),
     ]

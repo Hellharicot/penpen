@@ -1,14 +1,15 @@
 //! `--sync-models`: asks the providers for their models, lets the user choose the active
 //! ones, and writes them in `clients.yaml`.
 use crate::client::{
-    check_clients, endpoint_names, list_available_models, providers_with_key, sync_models,
+    check_clients, endpoint_names, list_available_models, privacy_note, providers_with_key,
+    sync_models,
 };
 use crate::config::clients::ClientsFile;
 use crate::config::clients_edit::{Change, edit_clients, model_options};
 use crate::config::file::load_settings;
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::{ensure_parent_exists, paths};
-use crate::utils::icons::{FAILED, OK, WARNING};
+use crate::utils::icons::{FAILED, OK, PRIVACY, WARNING};
 use crate::utils::{
     IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, dimmed_text, warning_text,
 };
@@ -112,6 +113,9 @@ pub async fn choose_models() -> Result<()> {
 /// `clients.yaml` was changed.
 pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     for candidate in candidates.iter_mut().filter(|v| !v.is_listed) {
+        if let Some(note) = privacy_note(&candidate.entry.kind) {
+            println!("{PRIVACY} {note} More in the README, under Privacy.\n");
+        }
         choose_endpoint(&mut candidate.entry)?;
     }
     let entries: Vec<_> = candidates.iter().map(|v| v.entry.clone()).collect();

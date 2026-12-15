@@ -255,30 +255,11 @@ fn obj_3_provider_entry_creation() {
     assert_eq!(entry.name(), "test");
 }
 
-// OBJ-4: Test that SearchProvider::ALL has Linkup as first provider
+/// Without a choice, the first one that has a key: the most European first.
 #[test]
-fn obj_4_search_provider_order_linkup_first() {
-    let all_providers = SearchProvider::ALL;
-    assert!(
-        !all_providers.is_empty(),
-        "SearchProvider::ALL should not be empty"
-    );
-
-    assert_eq!(
-        all_providers[0],
-        SearchProvider::Linkup,
-        "OBJ-4 FAIL: First search provider should be Linkup"
-    );
-    assert_eq!(
-        all_providers[1],
-        SearchProvider::Tavily,
-        "OBJ-4 FAIL: Second search provider should be Tavily"
-    );
-    assert_eq!(
-        all_providers[2],
-        SearchProvider::Staan,
-        "OBJ-4 FAIL: Third search provider should be Staan"
-    );
+fn search_providers_are_tried_from_the_most_european() {
+    use SearchProvider::{Linkup, Staan, Tavily};
+    assert_eq!(SearchProvider::ALL, [Staan, Linkup, Tavily]);
 }
 
 // OBJ-5: Test that sessions directory name is 'sessions'
@@ -379,4 +360,23 @@ requests: {}
         models.chat, "",
         "Empty chat model in config is parsed as empty; application applies pinned default later"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn what_penpen_keeps_is_for_its_owner_only() {
+    use crate::config::paths::make_private;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("penpen-private-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mode = |dir: &std::path::Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+    make_private(&dir.join("new")).unwrap();
+    assert_eq!(mode(&dir.join("new")), 0o700);
+    // One made before, open to all.
+    let old = dir.join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    make_private(&old).unwrap();
+    assert_eq!(mode(&old), 0o700);
+    std::fs::remove_dir_all(dir).unwrap();
 }

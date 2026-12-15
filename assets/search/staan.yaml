@@ -18,7 +18,9 @@ parameters:
       type: string
       description: >-
         The language and country of the results: fr-fr, de-de, en-us, en-gb, en-ca, en-au, en-fr,
-        en-ie, en-in, en-nz, en-sg or en-za.
+        en-ie, en-in, en-nz, en-sg or en-za. Choose the one of the language you write `query`
+        in, or of the country the question is about. When it finds too little, as for technical
+        subjects, which are mostly in English, search again in English with en-us.
     include_domains:
       type: array
       items: { type: string }
@@ -35,3 +37,4 @@ parameters:
       description: Gives the whole pages instead of excerpts, where they can be read. Long, so ask for few results. Twice the price.
   required:
     - query
+    - market

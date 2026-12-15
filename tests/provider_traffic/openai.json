@@ -1,7 +1,7 @@
 {
   "chat": {
     "request": {
-      "url": "https://eu.api.openai.com/v1/responses",
+      "url": "https://api.openai.com/v1/responses",
       "headers": {
         "content-type": "application/json",
         "openai-organization": "org",
@@ -160,7 +160,7 @@
   },
   "chat_stream": {
     "request": {
-      "url": "https://eu.api.openai.com/v1/responses",
+      "url": "https://api.openai.com/v1/responses",
       "headers": {
         "content-type": "application/json",
         "openai-organization": "org",
@@ -320,7 +320,7 @@
   },
   "chat_error": {
     "request": {
-      "url": "https://eu.api.openai.com/v1/responses",
+      "url": "https://api.openai.com/v1/responses",
       "headers": {
         "content-type": "application/json",
         "openai-organization": "org",
@@ -349,7 +349,7 @@
   },
   "stream_error": {
     "request": {
-      "url": "https://eu.api.openai.com/v1/responses",
+      "url": "https://api.openai.com/v1/responses",
       "headers": {
         "content-type": "application/json",
         "openai-organization": "org",
@@ -510,7 +510,7 @@
   },
   "models": {
     "request": {
-      "url": "https://eu.api.openai.com/v1/models",
+      "url": "https://api.openai.com/v1/models",
       "headers": {
         "openai-organization": "org",
         "authorization": "Bearer key"

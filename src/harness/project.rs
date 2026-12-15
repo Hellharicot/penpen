@@ -69,6 +69,8 @@ pub fn check_private_folder(root: &Path) -> Result<()> {
 pub fn keep_out_of_git(root: &Path) -> Result<()> {
     check_private_folder(root)?;
     let folder = root.join(PRIVATE_FOLDER);
+    // It holds the conversations of CODE mode: only its owner reads them.
+    crate::config::paths::make_private(&folder)?;
     let ignore = folder.join(".gitignore");
     if fs::read_to_string(&ignore).is_ok_and(|v| v == IGNORE_ALL) {
         return Ok(());

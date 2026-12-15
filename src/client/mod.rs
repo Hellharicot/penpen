@@ -25,7 +25,7 @@ pub use self::message::{
 pub use self::model::Model;
 pub use self::pipeline::{Client, init_client};
 pub use self::providers::{
-    API_KEY, endpoint_names, list_client_types, providers_with_key, setup_prompts,
+    API_KEY, endpoint_names, list_client_types, privacy_note, providers_with_key, setup_prompts,
 };
 pub use self::stream_handler::{SseEvent, SseHandler};
 pub use self::tool::{FunctionDeclaration, JsonSchema, ToolCall, ToolResult};
