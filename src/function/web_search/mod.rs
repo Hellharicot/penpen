@@ -75,6 +75,12 @@ impl Request {
         self.arguments.get(name) == Some(&Value::Bool(true))
     }
 
+    fn list(&self, name: &str) -> Vec<String> {
+        let list = self.arguments.get(name).and_then(|v| v.as_array());
+        let items = list.into_iter().flatten().filter_map(|v| v.as_str());
+        items.map(|v| v.to_string()).collect()
+    }
+
     fn text(&self, name: &str) -> Option<&str> {
         self.arguments.get(name)?.as_str()
     }
@@ -282,6 +288,13 @@ fn error_message(reply: &Value) -> Option<String> {
     let details: Vec<_> = details.collect();
     if !details.is_empty() {
         return Some(details.join(". "));
+    }
+    // Staan's, one for each option that is wrong.
+    if let Some(list) = reply["message"].as_array() {
+        let list: Vec<_> = list.iter().filter_map(|v| v.as_str()).collect();
+        if !list.is_empty() {
+            return Some(list.join(". "));
+        }
     }
     let paths = ["/error/message", "/detail/error", "/detail", "/message"];
     let mut messages = paths.iter().filter_map(|v| reply.pointer(v)?.as_str());
@@ -599,6 +612,19 @@ mod tests {
             assert_eq!(search_provider(&settings), Some(SearchProvider::Staan));
         })
         .await;
+    }
+
+    #[test]
+    fn the_reasons_of_staan_are_shown() {
+        let refused = json!({
+            "message": ["offset must be a factor of 10", "count must be equal to 10"],
+            "error": "Bad Request", "statusCode": 400,
+        });
+        let shown = error_message(&refused);
+        let expected = "offset must be a factor of 10. count must be equal to 10";
+        assert_eq!(shown.as_deref(), Some(expected));
+        let unknown = json!({"code": "INVALID_CREDENTIALS", "message": "Unknown API key"});
+        assert_eq!(error_message(&unknown).as_deref(), Some("Unknown API key"));
     }
 
     #[test]
