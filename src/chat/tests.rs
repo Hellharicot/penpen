@@ -673,7 +673,7 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     assert_eq!(serialized, expected);
 }
 
-/// With compressed history reintegrated, exceeding `max_input_tokens` must warn
+/// With compressed history, exceeding `max_input_tokens` must warn
 /// instead of erroring; without compressed history the bail behavior is unchanged.
 #[test]
 fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exceeds_max() {
@@ -690,7 +690,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
     }
 
     // Build a session with a compressed tail: compress() moves the oldest
-    // messages into `compressed_messages`, which `build_messages` reintegrates.
+    // messages into `compressed_messages`, and a summary stands for them.
     let mut session = Session::new(&config, "temp");
     for i in 1..=6 {
         session.messages_mut().push(Message::new(
@@ -708,7 +708,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
 
     let global = AppContext::new(config);
 
-    // Tiny max_input_tokens: the reintegrated context must exceed it.
+    // Tiny max_input_tokens: the context must exceed it.
     let mut model = Model::new("openai", "gpt-4o");
     model.data_mut().max_input_tokens = Some(10);
 
@@ -743,6 +743,77 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
         format!("{err}").contains("Too long for the model"),
         "unexpected error: {err}"
     );
+}
+
+fn with_tool_round(input: Input) -> Input {
+    use crate::client::{ToolCall, ToolResult};
+    let call = ToolCall::new("write_file".into(), json!({"path": "new.txt"}), None);
+    let result = ToolResult::new(call, json!({"output": "written: new.txt"}));
+    input.with_tool_round(String::new(), vec![result])
+}
+
+fn texts_sent(input: &Input) -> Vec<String> {
+    let messages = input.build_messages().unwrap();
+    let text = |v: &crate::client::Message| match &v.content {
+        crate::client::MessageContent::ToolCalls(_) => "<tools>".to_string(),
+        content => content.to_text(),
+    };
+    messages.iter().map(text).collect()
+}
+
+#[test]
+fn retry_after_a_failure_sends_the_message_that_failed() {
+    let mut conversation = Conversation::default();
+    conversation.use_session(None).unwrap();
+    let context = AppContext::new(conversation);
+    let first = Input::from_str(&context, "first", None);
+    let mut conversation = context.conversation.write();
+    conversation
+        .after_chat_completion(&first, "one", &[])
+        .unwrap();
+    drop(conversation);
+
+    let second = Input::from_str(&context, "second", None);
+    let mut conversation = context.conversation.write();
+    conversation.before_chat_completion(&second).unwrap();
+    conversation.keep_failed_turn(&second).unwrap();
+    let last = conversation.last_message.clone().unwrap();
+    drop(conversation);
+
+    assert_eq!(texts_sent(&last.to_retry()), ["first", "one", "second"]);
+}
+
+#[test]
+fn a_failed_turn_keeps_what_its_tools_did() {
+    use crate::chat::conversation::STOPPED;
+    for has_session in [true, false] {
+        let mut conversation = Conversation::default();
+        if has_session {
+            conversation.use_session(None).unwrap();
+        }
+        let context = AppContext::new(conversation);
+        let input = with_tool_round(Input::from_str(&context, "write it", None));
+        let mut conversation = context.conversation.write();
+        conversation.before_chat_completion(&input).unwrap();
+        conversation.keep_failed_turn(&input).unwrap();
+        let last = conversation.last_message.clone().unwrap();
+        drop(conversation);
+
+        assert_eq!(texts_sent(&last.to_retry()), ["write it", "<tools>"]);
+        if !has_session {
+            continue;
+        }
+        let next = Input::from_str(&context, "next", None);
+        assert_eq!(texts_sent(&next), ["write it", "<tools>", STOPPED, "next"]);
+
+        let retried = last.to_retry();
+        let mut conversation = context.conversation.write();
+        conversation
+            .after_chat_completion(&retried, "done", &[])
+            .unwrap();
+        drop(conversation);
+        assert_eq!(texts_sent(&next), ["write it", "<tools>", "done", "next"]);
+    }
 }
 
 #[test]

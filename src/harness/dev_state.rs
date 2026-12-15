@@ -81,6 +81,14 @@ impl DevMode for DevState {
             .add(input_tokens, cached_tokens, output_tokens, cost_usd);
     }
 
+    /// The caps and approvals of a pilot are those of CODE mode. The totals stay.
+    fn leave(&mut self) {
+        self.pilot = None;
+        self.pilot_model = None;
+        self.pilot_temperature = None;
+        self.pilot_top_p = None;
+    }
+
     fn clone_box(&self) -> Box<dyn DevMode> {
         Box::new(self.clone())
     }
@@ -129,6 +137,17 @@ mod tests {
         state.pilot = Some("%lead%".to_string());
         let variables = state.prompt_variables();
         assert!(variables.contains(&("session", "exec".to_string())));
+    }
+
+    #[test]
+    fn a_chat_after_code_mode_has_no_pilot() {
+        let mut conversation = crate::chat::Conversation::default();
+        conversation.working_mode = crate::config::WorkingMode::Dev;
+        super::dev_state_mut(&mut conversation).pilot = Some("%specifier%".to_string());
+        conversation
+            .set_working_mode(crate::config::WorkingMode::Repl)
+            .unwrap();
+        assert_eq!(super::dev_state(&conversation).pilot, None);
     }
 
     #[test]

@@ -39,6 +39,7 @@ impl Session {
             session.role_prompt = role.prompt().to_string();
         }
 
+        session.put_summary_first();
         session.update_tokens();
         session.guess_missing_cost();
 

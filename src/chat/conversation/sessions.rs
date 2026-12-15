@@ -1,6 +1,6 @@
 use crate::chat::session::Session;
-use crate::chat::{AppContext, Conversation, Input, LastMessage, chat_completions};
-use crate::client::{Model, init_client};
+use crate::chat::{AppContext, Conversation, Input, LastMessage, Role, RoleLike, chat_completions};
+use crate::client::{MessageContent, MessageRole, Model, init_client};
 use crate::config::paths;
 use crate::render::{MarkdownRender, render_options};
 use crate::utils::icons::WORKING;
@@ -15,8 +15,10 @@ use std::fs::remove_file;
 use std::path::{Path, PathBuf};
 
 pub const TEMP_SESSION_NAME: &str = "temp";
+const MAX_TRANSCRIPT_TOOL_CHARS: usize = 600;
 
 pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
+"turn N TOOL:" lines are the tool calls that ran, with their results, shortened.
 Extract only the current state needed to resume work without re-reading prior turns. Keep the latest valid state; drop abandoned plans, resolved errors, duplicates.
 Preserve verbatim: file paths, symbol names, CLI commands, config keys, active error messages. Line numbers only in NEXT.
 Output ONLY bullet lines, one concise clause per bullet, tags in this order, omit empty tags:
@@ -47,18 +49,32 @@ pub(in crate::chat) fn extract_session_state_block(text: &str) -> Option<&str> {
 }
 
 /// Formats session messages as a transcript for the compression prompt:
-/// one line per message, `turn N USER:` / `turn N ASSISTANT:` (turns share N).
-/// System and tool messages are skipped.
+/// one line per message, `turn N USER:` / `turn N ASSISTANT:` (turns share N), and
+/// `turn N TOOL:` for each call, shortened. System messages are skipped.
 pub(in crate::chat) fn format_compress_transcript(messages: &[crate::client::Message]) -> String {
     let mut lines = Vec::new();
     let mut turn = 0usize;
     for message in messages {
+        if let MessageContent::ToolCalls(round) = &message.content {
+            if !round.text.is_empty() {
+                lines.push(format!("turn {turn} ASSISTANT: {}", round.text));
+            }
+            for result in &round.tool_results {
+                lines.push(format!(
+                    "turn {turn} TOOL: {} {} -> {}",
+                    result.call.name,
+                    shorten(&result.call.arguments.to_string()),
+                    shorten(&result.output.to_string())
+                ));
+            }
+            continue;
+        }
         match message.role {
-            crate::client::MessageRole::User => {
+            MessageRole::User => {
                 turn += 1;
                 lines.push(format!("turn {turn} USER: {}", message.content.to_text()));
             }
-            crate::client::MessageRole::Assistant => {
+            MessageRole::Assistant => {
                 lines.push(format!(
                     "turn {turn} ASSISTANT: {}",
                     message.content.to_text()
@@ -68,6 +84,14 @@ pub(in crate::chat) fn format_compress_transcript(messages: &[crate::client::Mes
         }
     }
     lines.join("\n")
+}
+
+/// Enough to tell what was done.
+fn shorten(text: &str) -> String {
+    match text.char_indices().nth(MAX_TRANSCRIPT_TOOL_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 /// Wraps a summary in `<session_state>…</session_state>` (idempotent).
@@ -168,6 +192,7 @@ impl Conversation {
                 input,
                 output,
                 continuous,
+                ..
             }) = &self.last_message
                 && (*continuous && !output.is_empty())
                 && self.agent.is_some() == input.with_agent()
@@ -401,9 +426,18 @@ impl Conversation {
                 .expect("session checked above");
             format_compress_transcript(session.messages())
         };
-        let input = Input::from_str(config, &format!("{prompt}\n{transcript}"), None);
+        // On its own: with the session, the model would get the history twice, and its tools.
+        let alone = |text: &str| {
+            let mut role = Role::new("compress", "");
+            role.set_model(config.conversation.read().extract_role().model().clone());
+            Input::from_str(config, text, Some(role))
+        };
+        let input = alone(&format!("{prompt}\n{transcript}"));
         let compress_model = config.settings.sessions.read().compress_model.clone();
         let summary = call_compress_model(config, &compress_model, &input).await?;
+        if summary.trim().is_empty() {
+            bail!("The model gave an empty summary: the session is as it was");
+        }
         // Merge the new state block B with the previous block A already in
         // the compressed history, when enabled.
         let compress_merge = config.settings.sessions.read().compress_merge;
@@ -413,7 +447,8 @@ impl Conversation {
                 .session
                 .as_ref()
                 .expect("session checked above");
-            session.compressed_messages().iter().rev().find_map(|m| {
+            let history = session.compressed_messages().iter();
+            history.chain(session.messages()).rev().find_map(|m| {
                 if m.role == crate::client::MessageRole::System {
                     let text = m.content.to_text();
                     extract_session_state_block(&text).map(|block| block.to_string())
@@ -429,14 +464,13 @@ impl Conversation {
             Some(block_a) => {
                 let role = config.settings.sessions.read().merge_role.clone();
                 let merge_prompt = prompt_of(role.as_deref(), MERGE_PROMPT)?;
-                let merge_input = Input::from_str(
-                    config,
-                    &format!(
-                        "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
-                    ),
-                    None,
-                );
+                let merge_input = alone(&format!(
+                    "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
+                ));
                 let merged = call_compress_model(config, &compress_model, &merge_input).await?;
+                if merged.trim().is_empty() {
+                    bail!("The model gave an empty summary: the session is as it was");
+                }
                 wrap_session_state(&merged)
             }
             None => new_block,
@@ -611,6 +645,21 @@ mod tests {
              turn 2 USER: second question\n\
              turn 2 ASSISTANT: second answer"
         );
+    }
+
+    #[test]
+    fn compress_transcript_says_what_the_tools_did() {
+        use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+        let call = ToolCall::new("write_file".into(), serde_json::json!({"path": "a"}), None);
+        let result = ToolResult::new(call, serde_json::json!("x".repeat(5000)));
+        let round = MessageContentToolCalls::new(vec![result], String::new());
+        let messages = [Message::new(
+            MessageRole::Tool,
+            MessageContent::ToolCalls(round),
+        )];
+        let transcript = format_compress_transcript(&messages);
+        assert!(transcript.starts_with(r#"turn 0 TOOL: write_file {"path":"a"} -> "xxx"#));
+        assert!(transcript.len() < 700, "{transcript}");
     }
 
     #[test]
