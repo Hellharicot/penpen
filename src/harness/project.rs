@@ -18,6 +18,11 @@ const IGNORE_ALL: &str = "# Made by PenPen, for Git to ignore this folder.\n*\n"
 /// CODE mode makes the repository.
 pub fn project_root() -> Result<PathBuf> {
     let cwd = env::current_dir().context("Unable to read current directory")?;
+    // Like the config: tests never reach the session of who works on PenPen, with `cargo test`.
+    #[cfg(test)]
+    if cwd.starts_with(env!("CARGO_MANIFEST_DIR")) {
+        return Ok(env::temp_dir().join(format!("penpen-test-project-{}", std::process::id())));
+    }
     let root = cwd.ancestors().find(|v| v.join(".git").exists());
     Ok(root.unwrap_or(&cwd).to_path_buf())
 }
@@ -130,6 +135,15 @@ mod tests {
         assert_eq!(found[2], found[0]);
         assert_eq!(root_of(&found[0]), Some(work.as_path()));
         assert_eq!(root_of(Path::new("/tmp/blackboard")), None);
+    }
+
+    #[test]
+    fn tests_never_reach_the_session_of_this_repository() {
+        let _lock = crate::harness::CWD_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|v| v.into_inner());
+        let dir = project_harness_dir().unwrap();
+        assert!(!dir.starts_with(env!("CARGO_MANIFEST_DIR")), "{dir:?}");
     }
 
     #[test]
