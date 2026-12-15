@@ -5,7 +5,7 @@
 PenPen is not in a package manager or on crates.io yet, and has no release. Build it from source, with Rust 1.95 or later:
 
 ```sh
-cargo install --git https://github.com/hellharicot/penpen
+cargo install --locked --git https://github.com/hellharicot/penpen --branch dev
 ```
 
 PenPen shows icons from [Nerd Fonts](https://www.nerdfonts.com). Use one of these fonts in your terminal, or the icons show as empty boxes.
