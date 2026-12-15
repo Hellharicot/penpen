@@ -7,8 +7,8 @@ use crate::harness;
 use crate::harness::dev_state::dev_state;
 use crate::harness::state::{Phase, Status};
 use crate::render::render_error;
-use crate::utils::AbortSignal;
 use crate::utils::icons::{NEXT, OK, WARNING};
+use crate::utils::{AbortSignal, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -230,6 +230,10 @@ pub fn next(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
+        // It starts CODE mode too.
+        if !*IS_STDIN_TERMINAL {
+            bail!("{CODE_NEEDS_TERMINAL}");
+        }
         harness::reload_archive(&call.config, call.args()).await?;
         Ok(Flow::Continue)
     })

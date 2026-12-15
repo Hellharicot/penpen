@@ -99,6 +99,8 @@ penpen -c                           # Start in CODE mode
 penpen --debug                      # Show each request as the provider gets it
 ```
 
+When the input is piped or redirected, PenPen has no one to ask, and says so when it starts: what needs your approval is then refused, each time with a message, and CODE mode does not start. To be asked, attach with `-f` instead: ``penpen -f '`git diff`' explain``.
+
 Only `--info`, `--sync-models` and the `--list-*` options print something and exit. See `penpen --help` for all the options.
 
 ### REPL Mode

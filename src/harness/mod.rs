@@ -47,7 +47,7 @@ use crate::harness::state::{read_state_file, update_state_typed};
 use crate::utils::current_branch;
 use crate::utils::git;
 use crate::utils::icons::{OK, WARNING};
-use crate::utils::{confirm, select_menu};
+use crate::utils::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, confirm, select_menu};
 
 use anyhow::{Context, Result, bail};
 use std::env;
@@ -288,7 +288,7 @@ pub fn determine_base_branch() -> Result<String> {
     let picked = match names.len() {
         0 => None,
         1 => Some(0),
-        _ if !*crate::utils::IS_STDIN_TERMINAL => None,
+        _ if !*IS_STDIN_TERMINAL => None,
         _ => select_menu(
             "Which branch does the work start from, and go back to?",
             names.clone(),
@@ -662,7 +662,15 @@ fn restore_usage(config: &AppContext, dir: &Path) {
 }
 
 pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
-    match bootstrap_dev().await? {
+    if !*IS_STDIN_TERMINAL {
+        bail!("{CODE_NEEDS_TERMINAL}");
+    }
+    let outcome = bootstrap_dev().await?;
+    if !matches!(outcome, BootstrapOutcome::BackToChat) {
+        // Before the mode changes, as the user may cancel.
+        check_blackboard(&project_harness_dir()?)?;
+    }
+    match outcome {
         BootstrapOutcome::Initialized => {
             config
                 .conversation
@@ -672,7 +680,6 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             start_afresh(config);
             let dir = crate::harness::project_harness_dir()?;
-            check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
@@ -698,7 +705,6 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
             restore_usage(config, &dir);
-            check_blackboard(&dir)?;
             let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
             let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
@@ -817,17 +823,31 @@ pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
 }
 
 /// The user decides for the files changed outside the harness: an agent may have done it.
-/// Returns whether all the locks are still there.
+/// Returns whether all the locks are still there. Only an explicit no unlocks: when the user
+/// cancels, or cannot be asked, nothing changes.
 pub fn check_blackboard(dir: &Path) -> Result<bool> {
+    check_blackboard_with(dir, |question| match *IS_STDIN_TERMINAL {
+        true => confirm(question, true),
+        false => None,
+    })
+}
+
+fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Result<bool> {
     let mut is_intact = true;
     for file in crate::harness::state::changed_files(dir)? {
-        let question = format!("`{file}` was changed outside PenPen. Keep the change?");
-        if *crate::utils::IS_STDIN_TERMINAL && confirm(&question, true) == Some(true) {
-            crate::harness::state::record_checksum(dir, &file)?;
-        } else {
-            crate::harness::state::unlock_file(dir, &file)?;
-            println!("{WARNING} `{file}` is unlocked: its phase has to be validated again.");
-            is_intact = false;
+        match ask(&format!(
+            "`{file}` was changed outside PenPen. Keep the change?"
+        )) {
+            Some(true) => crate::harness::state::record_checksum(dir, &file)?,
+            Some(false) => {
+                crate::harness::state::unlock_file(dir, &file)?;
+                println!("{WARNING} `{file}` is unlocked: its phase has to be validated again.");
+                is_intact = false;
+            }
+            None => bail!(
+                "`{file}` was changed outside PenPen, and you did not say whether to keep the \
+                 change. Its lock is as it was, and nothing goes on until you answer"
+            ),
         }
     }
     Ok(is_intact)
@@ -1427,6 +1447,37 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_an_explicit_no_unlocks_a_changed_document() {
+        use crate::harness::state::{Status, record_checksum, spec_state};
+        for (answer, expected) in [
+            (Some(true), Status::Locked),
+            (Some(false), Status::Draft),
+            (None, Status::Locked),
+        ] {
+            let dir =
+                env::temp_dir().join(format!("penpen-keep-{answer:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            init_blackboard(&dir, "main").unwrap();
+            update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+            record_checksum(&dir, "specs.yaml").unwrap();
+            write(dir.join("specs.yaml"), "objectives: []\n# changed\n").unwrap();
+
+            let checked = super::check_blackboard_with(&dir, |_| answer);
+            assert_eq!(
+                spec_state(&dir).unwrap().status,
+                Some(expected),
+                "{answer:?}"
+            );
+            assert_eq!(checked.ok(), answer, "{answer:?}");
+            let asks_again = !crate::harness::state::changed_files(&dir)
+                .unwrap()
+                .is_empty();
+            assert_eq!(asks_again, answer.is_none(), "{answer:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

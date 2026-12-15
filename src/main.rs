@@ -27,7 +27,11 @@ use crate::config::load_env_file;
 use crate::config::log_config;
 use crate::render::render_error;
 use crate::repl::Repl;
-use crate::utils::{IS_STDOUT_TERMINAL, create_abort_signal, get_env_name};
+use crate::utils::icons::WARNING;
+use crate::utils::{
+    CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
+    get_env_name, warning_text,
+};
 
 use crate::harness::tools::HarnessTools;
 use anyhow::{Result, bail};
@@ -51,6 +55,12 @@ async fn main() -> Result<()> {
         true => None,
         false => cli.first_message()?,
     };
+    if !is_query && !*IS_STDIN_TERMINAL {
+        if cli.code {
+            bail!("{CODE_NEEDS_TERMINAL}");
+        }
+        eprintln!("{}", warning_text(&format!("{WARNING} {CANNOT_ASK}")));
+    }
     setup_logger()?;
     if cli.sync_models {
         return model_picker::choose_models().await;
