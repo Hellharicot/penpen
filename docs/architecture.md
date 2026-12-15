@@ -1,0 +1,74 @@
+# Architecture
+
+PenPen is a single Rust binary. This page says how its code is organized, how a message becomes a request and a reply, and the rules it keeps, each with the test that guards it. Why CODE mode and the terminal UI are built as they are is in the [decisions](adr/).
+
+## Modules
+
+| Module | What it does |
+| --- | --- |
+| `main.rs`, `cli.rs` | The command line: it sets up a conversation, then opens the REPL, or answers `--info` and the `--list-*` options |
+| `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models`: providers, keys, endpoints, active models |
+| `repl/` | The line editor, its commands (`:agent`, `:session`…), completion and the status line above the input |
+| `chat/` | A conversation: agents, sessions, the input of a turn, the tools a model calls, `delegate` |
+| `client/` | Talking to the providers: one folder per provider in `providers/`, and `transport/`, which moves the bytes |
+| `function/` | The tools that are not CODE mode's: `web_search`, `web_fetch`, the tools of the user |
+| `harness/` | CODE mode: its agents and their tools, the blackboard, the phases, the tasks, the review |
+| `render/` | How the terminal shows a reply: Markdown rendered, streamed line by line |
+| `config/` | `config.yaml`, `clients.yaml`, paths, environment variables, reloading |
+| `utils/` | What everything else shares: the UI layer, colors, the mascot, files, commands, git |
+
+## How a Message Goes
+
+1. **The REPL** reads a line. A command (`:agent coder`) runs in `repl/commands/`; anything else is a message.
+2. **The input** (`chat/input.rs`) gathers the message, its attachments, and the role: the system prompt and settings of the agent or session in use (`chat/role.rs`).
+3. **The turn** (`chat/turn.rs`) asks the client for a reply, streamed when it can.
+4. **The client** finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.
+5. **Tool calls** in the reply run in `chat/tools.rs`: those of `function/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
+6. **The reply** is rendered by `render/` as it arrives, then kept in the session, if there is one.
+
+In CODE mode, the REPL sends messages to the pilot of the current phase (`harness/repl.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/assets.rs`), and the exec loop runs the tasks one at a time (`harness/repl.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
+
+## Where Things Are Kept
+
+| What | Where |
+| --- | --- |
+| Settings | `~/.config/penpen/config.yaml`, `clients.yaml`, and an optional `.env` for keys |
+| Agents, sessions, your tools | `~/.config/penpen/agents/`, `sessions/`, `tools/` |
+| The list of models, the copies of `%tester%` | `~/.cache/penpen/` |
+| CODE mode: documents, approvals, conversations, archives | `.penpen/harness/` in the project, ignored by Git |
+| The models PenPen knows | `models.yaml` in this repository, built into the binary |
+| Prompts of the agents, tool schemas, built-in agents | `assets/`, built into the binary |
+
+## The UI Layer
+
+The logic never prints nor prompts. It says what happens and asks its questions through `utils::ui`:
+
+- **What it shows:** notes (`say!(Done, "task {} done.", id)`), text as it is (`show!`), headings, and the moods of the mascot.
+- **What it asks:** a choice, several, a pick in a long list, a confirmation, a text, a secret, an answer that is checked.
+
+The terminal implements the `Ui` trait today, with printing and inquire. The terminal UI of [ADR 0002](adr/0002-tui.md) will implement it too, and replace the REPL without touching the logic. Only the terminal's own output prints: the UI itself, the drawings of the mascot, `render/`, and the answers of `--info` and `--list-*`, which are meant to be piped.
+
+In tests, `utils::ui::recorder::record` captures what code shows and gives it scripted answers.
+
+## Colors
+
+Everything is drawn as lines of styled spans (`utils/style.rs`), colored by role: a heading, a keyword, a warning. By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of its theme; `colors` in `config.yaml` changes any of them. Code blocks are highlighted by syntect, with a theme whose colors are roles. The same lines map to the `Line` and `Span` of Ratatui later.
+
+## Rules, and What Guards Them
+
+| Rule | Guarded by |
+| --- | --- |
+| A module depends only on those it is allowed to, and there is no cycle | `module_dependencies_match_the_allowed_list` and `module_graph_has_no_cycle` in `tests/architecture.rs` |
+| `config` depends only on `utils` | `config_only_depends_on_utils` |
+| Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` |
+| Each provider is one folder, uses no other provider, and leaves the bytes to `transport` | `every_folder_is_one_provider`, `providers_use_no_other_provider`, `providers_do_not_use_transport`, `shared_provider_code_names_no_provider` |
+| `chat` does not name the harness | `chat_does_not_name_the_harness` |
+| What each provider is sent does not change by accident, such as storing data on its side | The snapshots of `tests/provider_traffic/`, written by `client/provider_traffic_tests.rs` |
+| Each agent of CODE mode has exactly its tools | The tool matrix in `harness/assets.rs` (`isp_matrix_exhaustive_*`) |
+| Each provider tells the user what to do for their data, and Mistral comes first | `the_user_is_told_about_the_data_of_each_provider_and_mistral_is_first` in `client/providers/mod.rs` |
+| Search tries the most European provider first | `search_providers_are_tried_from_the_most_european` in `config/tests.rs` |
+| What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `config/tests.rs` |
+| The example configuration shows every default, and is valid | `examples_are_valid` in `config/tests.rs` |
+| The built-in agents are written like those of CODE mode | `the_built_in_agents_are_written_like_those_of_code_mode` in `chat/agents.rs` |
+
+Some rules have no test, and depend on review: PenPen has no telemetry and contacts nothing the user did not configure; nothing is saved without the user asking; a provider's EU endpoint is the default when it takes ordinary keys.
