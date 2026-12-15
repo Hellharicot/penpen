@@ -1,5 +1,4 @@
-//! Past sessions of a project, kept in `<project>/archive/<timestamp>/`.
-use crate::config::paths;
+//! Past sessions of a project, kept in `.penpen/harness/archive/<timestamp>/`.
 use crate::harness::specs::{SPECS_FILE, load_specs_yaml};
 
 use anyhow::{Context, Result, bail};
@@ -8,9 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ARCHIVE_DIR: &str = "archive";
-/// Where older versions moved the sessions whose repository had changed, as
-/// `<project>-<timestamp>`.
-const SHARED_ARCHIVES_DIR: &str = "archives";
 
 #[derive(Debug)]
 pub struct Archive {
@@ -33,25 +29,13 @@ impl Archive {
 
 /// The archives of the current project, the newest first.
 pub fn list_archives() -> Result<Vec<Archive>> {
-    let project = crate::harness::current_project_name()?;
-    Ok(list_archives_in(&paths::harness_dir(), &project))
+    Ok(list_archives_in(&crate::harness::project_harness_dir()?))
 }
 
-fn list_archives_in(harness_dir: &Path, project: &str) -> Vec<Archive> {
-    let mut archives = subfolders(&harness_dir.join(project).join(ARCHIVE_DIR));
-    for mut archive in subfolders(&harness_dir.join(SHARED_ARCHIVES_DIR)) {
-        // `demo-app-<timestamp>` is not an archive of `demo`.
-        let name = archive.name.strip_prefix(&format!("{project}-"));
-        if let Some(name) = name.filter(|v| is_timestamp(v)) {
-            archive.name = name.to_string();
-            // They were moved with the older archives of the project.
-            archives.extend(subfolders(&archive.path.join(ARCHIVE_DIR)));
-            archives.push(archive);
-        }
-    }
+fn list_archives_in(project_dir: &Path) -> Vec<Archive> {
+    let mut archives = subfolders(&project_dir.join(ARCHIVE_DIR));
     archives.retain(|v| v.path.join(SPECS_FILE).exists());
     archives.sort_by(|a, b| b.name.cmp(&a.name));
-    archives.dedup_by(|a, b| a.name == b.name);
     archives
 }
 
@@ -64,16 +48,6 @@ fn subfolders(dir: &Path) -> Vec<Archive> {
             path: v.path(),
         })
         .collect()
-}
-
-/// As made by `timestamp()`: `2026-12-07T18-25-29`.
-fn is_timestamp(value: &str) -> bool {
-    value.len() == 19
-        && value.bytes().enumerate().all(|(i, c)| match i {
-            4 | 7 | 13 | 16 => c == b'-',
-            10 => c == b'T',
-            _ => c.is_ascii_digit(),
-        })
 }
 
 /// Moves the whole session of `project_dir` to its archives.
@@ -194,24 +168,21 @@ mod tests {
     }
 
     #[test]
-    fn archives_are_found_wherever_they_were_put() {
+    fn the_archives_of_the_project_are_found_the_newest_first() {
         let root = temp_dir("list");
         for path in [
-            "demo/archive/2026-01-03T00-00-00",
-            "archives/demo-2026-01-02T00-00-00",
-            "archives/demo-2026-01-02T00-00-00/archive/2026-01-01T00-00-00",
-            // Of other projects.
-            "other/archive/2026-01-04T00-00-00",
-            "archives/demo-app-2026-01-05T00-00-00",
+            "archive/2026-01-03T00-00-00",
+            "archive/2026-01-01T00-00-00",
+            "archive/2026-01-02T00-00-00",
         ] {
             let specs = "objectives:\n- {id: OBJ-1, title: A title, given: g, when: w, then: t}\n";
             write(&root.join(path).join("specs.yaml"), specs);
         }
         write(
-            &root.join("demo/archive/2026-01-06T00-00-00/audit.md"),
+            &root.join("archive/2026-01-06T00-00-00/audit.md"),
             "no specs",
         );
-        let archives = list_archives_in(&root, "demo");
+        let archives = list_archives_in(&root);
         let names: Vec<&str> = archives.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(
             names,
@@ -222,7 +193,7 @@ mod tests {
             ]
         );
         assert_eq!(archives[0].description(), "A title");
-        assert!(list_archives_in(&root, "unknown").is_empty());
+        assert!(list_archives_in(&root.join("unknown")).is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -24,7 +24,7 @@ pub use self::command::{
 pub use self::complete_path::complete_path;
 pub use self::crypto::{base64_encode, sha256};
 
-pub use self::git::{SAFE_GIT, current_branch, git, git_command};
+pub use self::git::{SAFE_GIT, current_branch, git, git_command, git_in_folder};
 pub use self::loader::{is_loader_protocol, load_file, load_protocol_path};
 pub use self::menu::{confirm, edit_text, select_menu};
 pub use self::path::{

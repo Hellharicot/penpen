@@ -36,7 +36,6 @@ fn tasks_follow_their_outline() {
         .args(["--exact", test, "--ignored", "--nocapture"])
         .current_dir(&repo)
         .env("PENPEN_CONFIG_DIR", base.join("config"))
-        .env("PENPEN_HARNESS_DIR", base.join("harness"))
         .env("PENPEN_AGENTS_DIR", base.join("agents"))
         .env("NO_PROXY", "127.0.0.1")
         .output()
@@ -149,6 +148,7 @@ async fn in_its_own_process() {
     assert!(git(&["commit", "-m", "init"]).unwrap().0);
 
     let dir = project_harness_dir().unwrap();
+    crate::harness::project::keep_out_of_git(Path::new(".")).unwrap();
     fs::create_dir_all(&dir).unwrap();
     let state = "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  \
                  gate: APPROVED\nbacklog:\n  status: APPROVED\n";

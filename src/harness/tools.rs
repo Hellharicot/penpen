@@ -1034,6 +1034,37 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn agents_do_not_reach_the_folder_of_penpen() {
+        in_repository("private", |dir| {
+            let folder = dir.join(".penpen/harness");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("specs.yaml"), "SECRET plan\n").unwrap();
+            std::fs::write(dir.join("seen.txt"), "SECRET seen\n").unwrap();
+            let config = test_config();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            for line in [
+                "cat .penpen/harness/specs.yaml",
+                "cat .p*/harness/specs.yaml",
+                "cd .penpen && ls",
+                "grep -rn SECRET .",
+                "rg --hidden --no-ignore SECRET",
+                "rg --hidden --no-ignore -- SECRET .",
+            ] {
+                let calls = vec![call("run_read", json!({"command": line}))];
+                let results = runtime.block_on(eval_tool_calls(&config, calls, None));
+                let output = results.unwrap().remove(0).output.to_string();
+                assert!(!output.contains("SECRET plan"), "{line}: {output}");
+                if line.contains("SECRET")
+                    && (line.starts_with("grep") || which::which("rg").is_ok())
+                {
+                    assert!(output.contains("SECRET seen"), "{line}: {output}");
+                }
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_tester_only_changes_tests() {
         let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
         let dir = std::env::temp_dir().join(format!("penpen-tester-{}", std::process::id()));

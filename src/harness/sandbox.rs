@@ -5,6 +5,7 @@
 //! and the project. It has no network, no keys, and nothing else of the home folder. `.git` is
 //! read-only: its hooks and its settings run programs.
 use super::command_policy::Plan;
+use super::project::PRIVATE_FOLDER;
 use crate::config::paths::sandbox_dir;
 use crate::utils::{git_command, new_uuid_v4};
 
@@ -206,6 +207,8 @@ impl Sandbox {
     /// To call once the command is done. Git on this machine would run what the settings of a new
     /// repository say: this one is put aside. Returns where they were.
     pub fn finish(&self) -> Result<Vec<String>> {
+        // Where it was hidden. Only goes if it is empty.
+        let _ = fs::remove_dir(self.root.join(PRIVATE_FOLDER));
         let found = self.find_nested();
         let mut names = vec![];
         for path in found.iter().filter(|v| !self.nested.contains(v)) {
@@ -286,6 +289,13 @@ impl Sandbox {
         for path in self.protected() {
             let path = path.to_string_lossy();
             add(&["--ro-bind", &path, &path]);
+        }
+        // Tests could otherwise write an approval there. A read-only project has no place to
+        // make it, and no one to write in it.
+        let private = self.root.join(PRIVATE_FOLDER);
+        let is_there = private.is_dir();
+        if !private.is_symlink() && (is_there || is_writable && !private.exists()) {
+            add(&["--tmpfs", &private.to_string_lossy()]);
         }
         add(&["--chdir", &cwd.to_string_lossy(), "--"]);
         argv

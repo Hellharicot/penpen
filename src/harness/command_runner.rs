@@ -1,5 +1,6 @@
 //! Runs the commands of the agents, with their output, a time limit and CTRL+C.
 use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
+use super::project::PRIVATE_FOLDER;
 use crate::config::private_variables;
 use crate::utils::{AbortSignal, SAFE_GIT, SHELL};
 
@@ -233,6 +234,7 @@ impl Runner<'_> {
                 })
             };
             let mut argv = [&step.wrapper[..], &step.argv[..]].concat();
+            skip_private_folder(&mut argv, step.wrapper.len() + 1, &step.argv);
             if step.argv[0] == "git" {
                 let at = step.wrapper.len() + 1;
                 argv.splice(at..at, SAFE_GIT.map(String::from));
@@ -301,6 +303,21 @@ impl Runner<'_> {
         for child in children.iter_mut().flatten() {
             let _ = child.kill();
         }
+    }
+}
+
+/// What searches a whole folder would find the conversations of all the agents there.
+/// `at` is where the arguments of the program start.
+fn skip_private_folder(argv: &mut Vec<String>, at: usize, program: &[String]) {
+    match program[0].as_str() {
+        "grep" => argv.insert(at, format!("--exclude-dir={PRIVATE_FOLDER}")),
+        "rg" => {
+            // Last, as the last glob wins.
+            let options = program.iter().position(|v| v == "--");
+            let end = options.map_or(argv.len(), |v| at + v - 1);
+            argv.insert(end, format!("--glob=!{PRIVATE_FOLDER}"));
+        }
+        _ => {}
     }
 }
 

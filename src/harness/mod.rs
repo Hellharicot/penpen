@@ -25,6 +25,7 @@ pub mod outline;
 mod outline_tests;
 pub mod phases;
 pub mod pilot_session;
+pub mod project;
 pub mod repl;
 pub mod routing;
 pub mod sandbox;
@@ -37,7 +38,6 @@ pub mod tools;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
-use crate::config::paths;
 use crate::harness::archive::{
     archive_session, delete_session, list_archives, restore_session, set_aside,
 };
@@ -61,50 +61,10 @@ const PARENT_SETTING: &str = "branch.penpen.parent";
 #[cfg(test)]
 pub static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// E.g. `My Project!.git` -> `my-project-git`, `café` -> `cafe`.
-pub fn project_name(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        let lower = c.to_lowercase().to_string();
-        for lc in lower.chars() {
-            let ch = match lc {
-                'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-                'ç' => 'c',
-                'è' | 'é' | 'ê' | 'ë' => 'e',
-                'ì' | 'í' | 'î' | 'ï' => 'i',
-                'ñ' => 'n',
-                'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-                'ù' | 'ú' | 'û' | 'ü' => 'u',
-                'ý' | 'ÿ' => 'y',
-                other if other.is_ascii_alphanumeric() => other,
-                _ => '-',
-            };
-            if ch == '-' && out.ends_with('-') {
-                continue;
-            }
-            out.push(ch);
-        }
-    }
-    let trimmed = out.trim_matches('-');
-    if trimmed.is_empty() {
-        "default".to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
+pub use self::project::project_harness_dir;
 
 pub fn timestamp() -> String {
     jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
-}
-
-pub fn current_project_name() -> Result<String> {
-    let pwd = env::current_dir().context("Unable to read current directory")?;
-    let base = pwd.file_name().and_then(|v| v.to_str()).unwrap_or_default();
-    Ok(project_name(base))
-}
-
-pub fn project_harness_dir() -> Result<PathBuf> {
-    Ok(paths::harness_project_dir(&current_project_name()?))
 }
 
 fn git_ok(args: &[&str]) -> Result<bool> {
@@ -233,7 +193,11 @@ pub fn git_commit_task(
     if !is_git_dirty()? {
         return Ok(false);
     }
-    ensure_gitignore(&repo_root()?)?;
+    let root = repo_root()?;
+    if root.join(project::PRIVATE_FOLDER).exists() {
+        project::keep_out_of_git(&root)?;
+    }
+    ensure_gitignore(&root)?;
     git(&["add", "-A"])?;
     let subject = angular_commit_message(commit_type, scope, title);
     let body = textwrap::fill(body.trim(), 72);
@@ -465,8 +429,18 @@ fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
 /// Resumes the project's session if there is one. Cancelling any question goes back to
 /// CHAT, with nothing changed.
 pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
-    let project = current_project_name()?;
-    let harness_dir = paths::harness_project_dir(&project);
+    project::check_at_root()?;
+    let root = project::project_root()?;
+    if root.join(project::PRIVATE_FOLDER).exists() {
+        // Before anything is committed.
+        project::keep_out_of_git(&root)?;
+    }
+    let project = root
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let harness_dir = project_harness_dir()?;
     let specs_path = harness_dir.join("specs.yaml");
 
     if specs_path.exists() {
@@ -765,6 +739,9 @@ fn strip_leading_delimiter(text: &str) -> &str {
 /// Only creates `specs.yaml` and `state.yaml`: the other files are created on entering
 /// their phase, by [`ensure_blackboard_file`].
 pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
+    if let Some(root) = project::root_of(dir) {
+        project::keep_out_of_git(root)?;
+    }
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     create_dir_all(dir.join("explorations"))
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
@@ -949,6 +926,9 @@ fn has_work_of(archive: &Path) -> Result<bool> {
 }
 
 pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<()> {
+    project::check_at_root()?;
+    let root = project::project_root()?;
+    project::check_private_folder(&root)?;
     let dir = project_harness_dir()?;
     let mut archives = list_archives()?;
     if archives.is_empty() {
@@ -1002,6 +982,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
         // Leftovers would mix with the archive.
         set_aside(&dir, &timestamp())?;
     }
+    project::keep_out_of_git(&root)?;
     create_dir_all(&dir)?;
     crate::harness::routing::purge_ram(config)?;
     restore_session(&archive.path, &dir)?;
@@ -1041,19 +1022,13 @@ mod tests {
     use super::{
         AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
         apply_orphan_session_choice, bail, create_dir_all, current_repo_fingerprint,
-        ensure_blackboard_file, init_blackboard, project_harness_dir, project_name,
-        read_state_file, reload_archive, rev_list_count_beyond, sanitize_commit_subject, timestamp,
+        ensure_blackboard_file, init_blackboard, project_harness_dir, read_state_file,
+        reload_archive, rev_list_count_beyond, sanitize_commit_subject, timestamp,
         update_state_typed, verify_git_integrity, write,
     };
     use crate::utils::run_command_with_output;
 
     use std::env;
-
-    #[test]
-    fn project_name_transliterates_accents() {
-        assert_eq!(project_name("café"), "cafe");
-        assert_eq!(project_name("Ñandú à çù"), "nandu-a-cu");
-    }
 
     #[test]
     fn sanitize_commit_subject_collapses_and_truncates() {
@@ -1390,8 +1365,6 @@ mod tests {
         write(repo.join("dirty.txt"), "uncommitted").unwrap();
         assert!(is_git_dirty_in(&repo));
 
-        let harness_root = root.join("harness");
-        unsafe { env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let dir = {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
@@ -1413,6 +1386,11 @@ mod tests {
         write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
         create_dir_all(&dir).unwrap();
         write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        crate::harness::project::keep_out_of_git(&repo).unwrap();
+        assert!(
+            is_git_dirty_in(&repo),
+            "the change of the user is still seen"
+        );
 
         let config: AppContext = AppContext::default();
         config
@@ -1448,7 +1426,6 @@ mod tests {
             "working mode must be unchanged"
         );
 
-        unsafe { env::remove_var("PENPEN_HARNESS_DIR") };
         let _ = std::fs::remove_dir_all(&root);
     }
 
