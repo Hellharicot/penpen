@@ -51,9 +51,19 @@ Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if
 
 These rules also apply to the `read` and `shell` toolkits, outside of CODE mode.
 
+### Dotfiles
+
+What is read without asking leaves out dotfiles: files and folders whose name starts with a dot, from the folder where PenPen works, and the `.env` of PenPen wherever it is. `cat .env` is refused, searches and diffs skip them, and the code tools too. Their names can still be listed, with `ls -a` or `find`.
+
+An agent that needs one asks you, with a command that you allow. You can also attach one yourself with `-f`. In CODE mode, the success commands of the tasks and the diff of the review do see them, as they are a part of the work.
+
+### Git Without Asking
+
+A repository can have settings that make Git run programs. When Git runs without asking, they are off: hooks, diff programs, text conversions, signature programs, fsmonitor, and the filters that the repository defines itself. Those of your own Git settings, such as Git LFS, stay. Nothing is fetched, and changes inside submodules are not shown.
+
 ### Isolation
 
-PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
+PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
 
 The rules above, and the copy in which `%tester%` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
 

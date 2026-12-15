@@ -1,6 +1,8 @@
 //! Runs the commands of the agents, with their output, a time limit and CTRL+C.
 use super::command_policy::{Joint, Pipeline, Plan, Step, Stream};
+use super::dotfiles;
 use super::project::PRIVATE_FOLDER;
+use super::reading_git::reading_git;
 use crate::config::private_variables;
 use crate::utils::{AbortSignal, SAFE_GIT, SHELL};
 
@@ -128,6 +130,8 @@ fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
         stdout: Stream::Out,
         stderr: Stream::Err,
         is_oracle: false,
+        is_reading_git: false,
+        hides_dotfiles: false,
     };
     Plan {
         cwd,
@@ -236,20 +240,22 @@ impl Runner<'_> {
                     Stream::Null => Stdio::null(),
                 })
             };
-            let mut argv = step.argv.clone();
-            skip_private_folder(&mut argv, &step.argv);
-            if step.argv[0] == "git" {
-                argv.splice(1..1, SAFE_GIT.map(String::from));
-            }
-            let mut command = Command::new(&argv[0]);
+            let mut command = match self.command(step) {
+                Ok(command) => command,
+                Err(err) => {
+                    // As a command that could not start.
+                    let _ = writeln!(self.sink, "{}: not run: {err:#}", step.argv[0]);
+                    children.push(None);
+                    input = next_input;
+                    continue;
+                }
+            };
             if !self.is_approved {
                 for name in private_variables() {
                     command.env_remove(name);
                 }
             }
             command
-                .args(&argv[1..])
-                .current_dir(&self.plan.cwd)
                 .envs(self.plan.env.iter().map(|(name, value)| (name, value)))
                 .stdin(std::mem::replace(&mut input, next_input))
                 .stdout(stdio(step.stdout)?)
@@ -267,6 +273,26 @@ impl Runner<'_> {
             });
         }
         self.wait(children)
+    }
+
+    fn command(&self, step: &Step) -> Result<Command> {
+        let cwd = &self.plan.cwd;
+        if step.is_reading_git {
+            let args: Vec<&str> = step.argv[1..].iter().map(String::as_str).collect();
+            return reading_git(cwd, &args, step.hides_dotfiles);
+        }
+        let mut argv = step.argv.clone();
+        match step.hides_dotfiles {
+            // Which include the folder of PenPen.
+            true => dotfiles::leave_out(&mut argv),
+            false => skip_private_folder(&mut argv, &step.argv),
+        }
+        if step.argv[0] == "git" {
+            argv.splice(1..1, SAFE_GIT.map(String::from));
+        }
+        let mut command = Command::new(&argv[0]);
+        command.args(&argv[1..]).current_dir(cwd);
+        Ok(command)
     }
 
     fn wait(&mut self, mut children: Vec<Option<Child>>) -> Result<Vec<i32>> {

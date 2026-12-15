@@ -6,8 +6,14 @@ use std::path::Path;
 use std::process::Command;
 
 /// For a project where agents write. A folder laid out like a repository has its own
-/// settings, which run programs: without this option, Git would use those of any such folder.
-pub const SAFE_GIT: [&str; 2] = ["-c", "safe.bareRepository=explicit"];
+/// settings, which run programs: without the first option, Git would use those of any such
+/// folder. The second is a program that Git runs whenever it looks at the files.
+pub const SAFE_GIT: [&str; 4] = [
+    "-c",
+    "safe.bareRepository=explicit",
+    "-c",
+    "core.fsmonitor=",
+];
 
 pub fn git_command() -> Command {
     let mut command = Command::new("git");
