@@ -13,6 +13,35 @@ use serde_json::json;
 use std::fs::{read_to_string, write};
 use std::path::Path;
 
+/// `name`, or `folder/name`: a session stays in the folder of sessions.
+pub(in crate::chat) fn check_session_name(name: &str) -> Result<(), String> {
+    let is_plain = |part: &str| {
+        !matches!(part, "" | "." | "..")
+            && !part.contains('\\')
+            // `C:name` is on another drive.
+            && !(cfg!(windows) && part.contains(':'))
+    };
+    let parts: Vec<&str> = name.split('/').collect();
+    match parts.len() <= 2 && parts.into_iter().all(is_plain) {
+        true => Ok(()),
+        false => Err(format!(
+            "Invalid session name '{name}': use `name`, or `folder/name`"
+        )),
+    }
+}
+
+/// A name by the date for a temporary session, in `_/`, that no other has.
+pub(in crate::chat) fn dated_name(dir: &Path) -> String {
+    let date = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
+    let mut name = date.clone();
+    let mut count = 1;
+    while dir.join(format!("{name}.yaml")).exists() {
+        count += 1;
+        name = format!("{date}-{count}");
+    }
+    name
+}
+
 impl Session {
     pub fn load(config: &Conversation, name: &str, path: &Path) -> Result<Self> {
         let content = read_to_string(path)
@@ -121,7 +150,7 @@ impl Session {
                 if session_name == TEMP_SESSION_NAME {
                     let name = ui::ask_valid("Session name:", |input| match input {
                         TEMP_SESSION_NAME => Err("This name is reserved".to_string()),
-                        _ => Ok(()),
+                        _ => check_session_name(input),
                     });
                     let Some(name) = name else {
                         return Ok(());
@@ -134,7 +163,7 @@ impl Session {
                     format!("Failed to create directory '{}'", session_dir.display())
                 })?;
 
-                session_name = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
+                session_name = dated_name(&session_dir);
             }
             let session_path = session_dir.join(format!("{session_name}.yaml"));
             self.save(&session_name, &session_path, is_repl)?;

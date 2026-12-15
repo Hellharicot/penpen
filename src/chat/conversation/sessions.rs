@@ -1,4 +1,4 @@
-use crate::chat::session::{SOME_WITHOUT_PRICE, Session};
+use crate::chat::session::{SOME_WITHOUT_PRICE, Session, check_session_name, dated_name};
 use crate::chat::{
     AppContext, Conversation, Input, LastMessage, Request, Role, RoleLike, TokenUsage,
     chat_completions,
@@ -9,11 +9,11 @@ use crate::render::{MarkdownRender, render_options};
 use crate::utils::icons::WORKING;
 use crate::utils::{edit_file, get_env_name, list_file_names, strip_think_tag};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Error, Result, bail};
 use log::warn;
 
 use std::env;
-use std::fs::remove_file;
+use std::fs::rename;
 use std::path::{Path, PathBuf};
 
 pub const TEMP_SESSION_NAME: &str = "temp";
@@ -163,18 +163,17 @@ impl Conversation {
     }
 
     pub fn use_session(&mut self, session_name: Option<&str>) -> Result<()> {
+        if let Some(name) = session_name {
+            // First, or a wrong name would leave the current session.
+            check_session_name(name).map_err(Error::msg)?;
+        }
         if self.session.is_some() {
             self.exit_session()?;
         }
         let mut session;
         match session_name {
             None | Some(TEMP_SESSION_NAME) => {
-                let session_file = self.session_file(TEMP_SESSION_NAME);
-                if session_file.exists() {
-                    remove_file(session_file).with_context(|| {
-                        format!("Failed to cleanup previous '{TEMP_SESSION_NAME}' session")
-                    })?;
-                }
+                self.set_saved_temp_aside()?;
                 session = Some(Session::new(self, TEMP_SESSION_NAME));
             }
             Some(name) => {
@@ -203,6 +202,27 @@ impl Conversation {
         }
         self.session = session;
         self.forget_turn();
+        Ok(())
+    }
+
+    /// A new temporary session starts empty, and what was saved of the one before is kept with
+    /// the other saved ones, in `_/`.
+    fn set_saved_temp_aside(&self) -> Result<()> {
+        let file = self.session_file(TEMP_SESSION_NAME);
+        if !file.exists() {
+            return Ok(());
+        }
+        let dir = self.sessions_dir().join("_");
+        let name = dated_name(&dir);
+        let kept = dir.join(format!("{name}.yaml"));
+        paths::ensure_parent_exists(&kept)?;
+        rename(&file, &kept).with_context(|| {
+            format!("Failed to keep the saved '{TEMP_SESSION_NAME}' session as '_/{name}'")
+        })?;
+        crate::utils::ui::say!(
+            Dim,
+            "The temporary session saved before is kept: `:session _/{name}` opens it."
+        );
         Ok(())
     }
 
@@ -318,6 +338,7 @@ impl Conversation {
             },
             None => bail!("No session"),
         };
+        check_session_name(&session_name).map_err(Error::msg)?;
         let session_path = self.session_file(&session_name);
         if let Some(session) = self.session.as_mut() {
             session.save(&session_name, &session_path, self.working_mode.is_repl())?;

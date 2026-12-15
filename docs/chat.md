@@ -39,6 +39,8 @@ From a directory, PenPen takes the text files of your project: not those that ar
 
 A session keeps a conversation, and the agent it talks with, so you can come back to both. It is only saved when you ask, with `:session save`, in `~/.config/penpen/sessions/`. The agent of a session can change only while it is empty. When it grows past `history.compress_threshold` tokens, PenPen summarizes its older messages, and `:session compress` does it at once.
 
+A temporary session saved without a name is `temp`. When the next one starts, it is moved to `_/` under the date, and `:session _/` then Tab finds it.
+
 Outside of a session, nothing is written, unless you set `history.save`.
 
 ## Agents
