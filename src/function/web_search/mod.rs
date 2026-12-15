@@ -561,12 +561,15 @@ mod tests {
     // OBJ-4 edge cases below
     #[tokio::test]
     async fn search_provider_prefers_linkup_with_all_three_keys() {
-        with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY", "STAAN_API_KEY"], async {
-            assert_eq!(
-                search_provider(&SearchSettings::default()),
-                Some(SearchProvider::Linkup)
-            );
-        })
+        with_keys(
+            &["LINKUP_API_KEY", "TAVILY_API_KEY", "STAAN_API_KEY"],
+            async {
+                assert_eq!(
+                    search_provider(&SearchSettings::default()),
+                    Some(SearchProvider::Linkup)
+                );
+            },
+        )
         .await;
     }
 
@@ -584,9 +587,15 @@ mod tests {
     #[tokio::test]
     async fn search_provider_explicit_choice_wins_with_multiple_keys() {
         with_keys(&["LINKUP_API_KEY", "TAVILY_API_KEY"], async {
-            let settings = SearchSettings { provider: Some(SearchProvider::Tavily), ..Default::default() };
+            let settings = SearchSettings {
+                provider: Some(SearchProvider::Tavily),
+                ..Default::default()
+            };
             assert_eq!(search_provider(&settings), Some(SearchProvider::Tavily));
-            let settings = SearchSettings { provider: Some(SearchProvider::Staan), ..Default::default() };
+            let settings = SearchSettings {
+                provider: Some(SearchProvider::Staan),
+                ..Default::default()
+            };
             assert_eq!(search_provider(&settings), Some(SearchProvider::Staan));
         })
         .await;

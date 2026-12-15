@@ -304,7 +304,11 @@ mod tests {
     fn named_endpoints_come_before_the_global_default() {
         let endpoints = MISTRAL.endpoints();
         assert_eq!(endpoints.first().map(|v| v.0), Some("eu"));
-        assert!(endpoints.iter().any(|v| v == &("global", "https://api.mistral.ai/v1")));
+        assert!(
+            endpoints
+                .iter()
+                .any(|v| v == &("global", "https://api.mistral.ai/v1"))
+        );
     }
 
     #[test]
@@ -323,29 +327,42 @@ mod tests {
 
     #[test]
     fn an_explicit_api_base_wins() {
-        let base =
-            MISTRAL.api_base(&entry(&[("api_base", "http://localhost:1234/v1")])).unwrap();
+        let base = MISTRAL
+            .api_base(&entry(&[("api_base", "http://localhost:1234/v1")]))
+            .unwrap();
         assert_eq!(base, "http://localhost:1234/v1");
     }
 
     #[test]
     fn missing_everything_is_an_error() {
-        let provider = ApiKeyProvider::new("empty", &crate::client::providers::mistral::MistralFormat);
+        let provider =
+            ApiKeyProvider::new("empty", &crate::client::providers::mistral::MistralFormat);
         let error = provider.api_base(&entry(&[])).unwrap_err();
         assert!(error.to_string().contains("Miss 'api_base'"), "{error}");
     }
 
     #[test]
     fn api_base_wins_over_endpoint() {
-        let base = MISTRAL.api_base(&entry(&[("endpoint", "eu"), ("api_base", "http://override:1234/v1")])).unwrap();
+        let base = MISTRAL
+            .api_base(&entry(&[
+                ("endpoint", "eu"),
+                ("api_base", "http://override:1234/v1"),
+            ]))
+            .unwrap();
         assert_eq!(base, "http://override:1234/v1");
     }
 
     #[test]
     fn endpoint_not_declared_errors() {
-        let provider = ApiKeyProvider::new("custom", &crate::client::providers::mistral::MistralFormat);
-        let error = provider.api_base(&entry(&[("endpoint", "nonexistent")])).unwrap_err();
+        let provider =
+            ApiKeyProvider::new("custom", &crate::client::providers::mistral::MistralFormat);
+        let error = provider
+            .api_base(&entry(&[("endpoint", "nonexistent")]))
+            .unwrap_err();
         let msg = error.to_string();
-        assert!(msg.contains("nonexistent"), "error message should mention the unknown endpoint: {msg}");
+        assert!(
+            msg.contains("nonexistent"),
+            "error message should mention the unknown endpoint: {msg}"
+        );
     }
 }
