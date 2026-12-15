@@ -278,7 +278,7 @@ impl CommandPolicy {
             return Err(format!(
                 "the command is {len} characters, over the limit of {}. Split it into smaller commands.",
                 self.max_command_length
-            ).into());
+            ));
         }
         let mut raw = parse_line(line)?;
         let cwd = self.leading_cd(&mut raw)?;

@@ -104,10 +104,16 @@ fn session_name(role: &str, arguments: &Value) -> (String, bool) {
         Some(task_id) => (format!("{role}-{task_id}"), true),
         // No task: a throwaway session, never reloaded nor saved, so the context
         // does not grow from one question to the next.
-        None => (format!("{role}-{}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default()), false),
+        None => (
+            format!(
+                "{role}-{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or_default()
+            ),
+            false,
+        ),
     }
 }
 
@@ -219,7 +225,8 @@ pub fn run_subagent_session_with_abort<'a>(
                 .insert(session_name.to_string(), session);
         }
         // Also after an error or an abort, so the history is not lost.
-        if persistent && let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
+        if persistent && let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref())
+        {
             let cfg = config.conversation.read();
             if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
                 let _ = crate::harness::pilot_session::save_subagent_session(
@@ -664,7 +671,16 @@ async fn write_outline(
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_dev";
-        run_delegate(config, tool, "outliner", &session_name, true, &request, signal).await?;
+        run_delegate(
+            config,
+            tool,
+            "outliner",
+            &session_name,
+            true,
+            &request,
+            signal,
+        )
+        .await?;
         print!("{}", ensure_newline_if_needed());
         task = validate_dispatch_task(dir, task_id)?;
         if is_outlined(&task) {

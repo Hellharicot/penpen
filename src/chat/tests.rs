@@ -891,9 +891,9 @@ fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
 // OBJ-2: Code/harness model reasoning is forced to high
 #[test]
 fn obj_2_code_mode_default_model_reasoning_high() {
+    use crate::chat::conversation::Conversation;
     use crate::config::providers::{ModelData, ProviderEntry};
     use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
-    use crate::chat::conversation::Conversation;
 
     let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
     config.settings.providers.write().clients = vec![ProviderEntry::new(
@@ -917,6 +917,8 @@ fn obj_2_code_mode_default_model_reasoning_high() {
 #[test]
 fn obj_5_sessions_dir_is_local() {
     use crate::config::paths::SESSIONS_DIR_NAME;
-    assert_eq!(SESSIONS_DIR_NAME, "sessions",
-        "OBJ-5: Sessions directory name must be 'sessions'");
+    assert_eq!(
+        SESSIONS_DIR_NAME, "sessions",
+        "OBJ-5: Sessions directory name must be 'sessions'"
+    );
 }
