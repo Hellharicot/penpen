@@ -65,7 +65,7 @@ cd my-project && penpen -c
 PenPen is not in a package manager or on crates.io yet, and has no release. Build it from source, with Rust 1.95 or later:
 
 ```sh
-cargo install --git https://github.com/hellharicot/penpen
+cargo install --locked --git https://github.com/hellharicot/penpen --branch dev
 ```
 
 Then run `penpen`: it asks for a provider, its key and your models. Icons need a [Nerd Font](https://www.nerdfonts.com) in your terminal.
