@@ -34,6 +34,7 @@ pub mod snapshot;
 pub mod specs;
 pub mod state;
 pub mod test_scope;
+pub mod tester;
 pub mod tools;
 
 use crate::chat::AppContext;
@@ -931,6 +932,8 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         }
         _ => unreachable!(),
     }
+    // Each review has its own tests.
+    crate::harness::state::set_tester_ran_tests(&dir, false)?;
     // Wins over the phase deduced from the locks.
     crate::harness::state::set_active_phase(&dir, phase)?;
     Ok(())

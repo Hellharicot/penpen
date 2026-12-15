@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[derive(Debug)]
 pub struct Snapshot {
     repo: PathBuf,
     /// As Git names it.
@@ -129,12 +130,14 @@ impl Snapshot {
         Ok(())
     }
 
-    /// Nothing when there is no such file.
-    pub fn read(&self, file: &str) -> Result<String> {
+    /// `None` when there is no such file.
+    pub fn read(&self, file: &str) -> Result<Option<String>> {
         let args = ["--literal-pathspecs", "ls-tree", "--name-only", &self.tree];
         match self.git(&[&args[..], &["--", file]].concat())?.is_empty() {
-            true => Ok(String::new()),
-            false => self.git(&["cat-file", "blob", &format!("{}:{file}", self.tree)]),
+            true => Ok(None),
+            false => self
+                .git(&["cat-file", "blob", &format!("{}:{file}", self.tree)])
+                .map(Some),
         }
     }
 

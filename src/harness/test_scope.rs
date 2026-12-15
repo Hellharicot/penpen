@@ -1,11 +1,9 @@
-//! Keeps `%tester%` to the tests. What it finds wrong goes to the reviewer: fixed on the
-//! spot, it would skip the outline, the developer and the review.
+//! `%tester%` only adds tests: no line of the branch changes, even in its copy, or what it
+//! reports would be about other code, or weaker tests, than those of the branch.
 use crate::harness::outline::is_always_in_scope;
 use crate::harness::snapshot::Snapshot;
 
 use anyhow::Result;
-
-use std::path::PathBuf;
 
 const TEST_FOLDERS: [&str; 11] = [
     "__fixtures__",
@@ -21,47 +19,41 @@ const TEST_FOLDERS: [&str; 11] = [
     "tests",
 ];
 
-/// The files of the project before a command, to undo what it must not change.
-pub struct TestsGuard {
-    repo: PathBuf,
-    before: Snapshot,
+/// After a command in the copy: puts back the files of the branch that it changed otherwise.
+/// Those it made can stay, as all goes with the copy. Returns the files it put back.
+pub fn undo_changes(original: &Snapshot, after: &Snapshot) -> Result<Vec<String>> {
+    let mut undone = vec![];
+    for file in original.changed(after)? {
+        // Tools write the lock files.
+        if is_always_in_scope(&file) && !file.ends_with(".gitignore") {
+            continue;
+        }
+        // Not text: it cannot be an addition.
+        let stays = match (original.read(&file), after.read(&file)) {
+            (Ok(None), _) => true,
+            (Ok(Some(before)), Ok(Some(now))) => adds_tests(&file, Some(&before), &now),
+            _ => false,
+        };
+        if !stays {
+            undone.push(file);
+        }
+    }
+    original.restore(after, &undone)?;
+    Ok(undone)
 }
 
-impl TestsGuard {
-    pub fn new(repo: PathBuf) -> Result<Self> {
-        let before = Snapshot::take(&repo)?;
-        Ok(Self { repo, before })
-    }
-
-    /// Puts back all but the tests. Returns the files it put back.
-    pub fn restore(&self) -> Result<Vec<String>> {
-        let after = Snapshot::take(&self.repo)?;
-        let mut undone = vec![];
-        for file in self.before.changed(&after)? {
-            if !self.only_changes_tests(&file, &after)? {
-                undone.push(file);
-            }
-        }
-        self.before.restore(&after, &undone)?;
-        Ok(undone)
-    }
-
-    fn only_changes_tests(&self, file: &str, after: &Snapshot) -> Result<bool> {
-        if is_test_file(file) || is_always_in_scope(file) || !file.ends_with(".rs") {
-            return Ok(is_test_change(file, "", ""));
-        }
-        Ok(is_test_change(
-            file,
-            &self.before.read(file)?,
-            &after.read(file)?,
-        ))
-    }
+/// Whether `after` is `original` with tests added. `original` is `None` for a new file.
+pub fn adds_tests(file: &str, original: Option<&str>, after: &str) -> bool {
+    let before = original.unwrap_or_default();
+    let is_in_tests = is_test_file(file)
+        || file.ends_with(".rs") && without_test_modules(before) == without_test_modules(after);
+    is_in_tests && keeps_lines(before, after)
 }
 
-pub fn is_test_change(file: &str, before: &str, after: &str) -> bool {
-    is_test_file(file)
-        || is_always_in_scope(file)
-        || file.ends_with(".rs") && without_test_modules(before) == without_test_modules(after)
+/// Whether all the lines of `before` are still there, in their order.
+fn keeps_lines(before: &str, after: &str) -> bool {
+    let mut after = after.lines();
+    before.lines().all(|line| after.any(|v| v == line))
 }
 
 /// By the names that test runners look for.
@@ -126,8 +118,8 @@ fn test_module_len(lines: &[&str]) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TestsGuard, is_test_file, without_test_modules};
-    use crate::harness::snapshot::git_in;
+    use super::{adds_tests, is_test_file, undo_changes, without_test_modules};
+    use crate::harness::snapshot::{Snapshot, git_in};
 
     use std::fs;
     use std::path::PathBuf;
@@ -171,65 +163,84 @@ mod tests {
     const TESTS: &str = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
 
     #[test]
-    fn only_the_changes_to_tests_stay() {
+    fn commands_only_leave_additions() {
         let repo = Repo::new("guard");
         repo.write(".gitignore", "target\n");
         repo.write("src/a.rs", CODE);
         repo.write("src/b.rs", &format!("{CODE}{TESTS}"));
         repo.write("src/gone.rs", CODE);
-        repo.write("src/edited.rs", CODE);
+        repo.write("tests/old.py", "def test_old():\n    assert True\n");
+        repo.write("tests/deleted.py", "def test_gone(): pass\n");
+        repo.write("tests/snapshot.snap", "expected\n");
+        repo.write("Cargo.lock", "old");
         repo.git(&["add", "-A"]);
         repo.git(&["commit", "-qm", "init"]);
-        // What was there before the command is not its own, even if it is not committed.
-        repo.write("src/edited.rs", "edited by the user");
-        repo.write("notes [1].md", "mine");
-        let status = repo.git(&["status", "--porcelain"]);
+        let original = Snapshot::of_commit(&repo.0, "HEAD").unwrap();
+        let undo = || undo_changes(&original, &Snapshot::take(&repo.0).unwrap()).unwrap();
+        assert!(undo().is_empty());
 
-        let guard = TestsGuard::new(repo.0.clone()).unwrap();
-        assert_eq!(repo.git(&["status", "--porcelain"]), status);
-        assert!(guard.restore().unwrap().is_empty());
-
-        let tested = format!("{CODE}{}", TESTS.replace("fn t", "fn more"));
+        let tested = format!("{CODE}{TESTS}");
         repo.write("src/a.rs", &tested);
         repo.write("src/b.rs", &format!("{}{TESTS}", CODE.replace('1', "2")));
         fs::remove_file(repo.0.join("src/gone.rs")).unwrap();
-        repo.write("src/edited.rs", "edited by the agent");
-        repo.write("notes [1].md", "its own");
-        repo.write("src/new.rs", CODE);
-        repo.write("tests/é.py", "new");
+        repo.write("tests/old.py", "def test_old():\n    pass\n");
+        fs::remove_file(repo.0.join("tests/deleted.py")).unwrap();
+        repo.write("tests/snapshot.snap", "what the program printed\n");
+        repo.write(".gitignore", "target\n*.py\n");
         repo.write("Cargo.lock", "new");
-        repo.write("target/out", "new");
+        repo.write("report.xml", "made by a test run");
         // Committing does not make it stay.
         repo.git(&["commit", "-qam", "sneaky"]);
 
-        let undone = guard.restore().unwrap();
         let expected = [
-            "notes [1].md",
+            ".gitignore",
             "src/b.rs",
-            "src/edited.rs",
             "src/gone.rs",
-            "src/new.rs",
+            "tests/deleted.py",
+            "tests/old.py",
+            "tests/snapshot.snap",
         ];
-        assert_eq!(undone, expected);
+        assert_eq!(undo(), expected);
         assert_eq!(repo.read("src/a.rs").unwrap(), tested);
         assert_eq!(repo.read("src/b.rs").unwrap(), format!("{CODE}{TESTS}"));
         assert_eq!(repo.read("src/gone.rs").unwrap(), CODE);
-        assert_eq!(repo.read("src/edited.rs").unwrap(), "edited by the user");
-        assert_eq!(repo.read("notes [1].md").unwrap(), "mine");
-        assert_eq!(repo.read("src/new.rs"), None);
-        for file in ["tests/é.py", "Cargo.lock", "target/out"] {
-            assert_eq!(repo.read(file).unwrap(), "new", "{file}");
-        }
+        assert_eq!(
+            repo.read("tests/deleted.py").unwrap(),
+            "def test_gone(): pass\n"
+        );
+        assert_eq!(repo.read(".gitignore").unwrap(), "target\n");
+        assert_eq!(repo.read("Cargo.lock").unwrap(), "new");
+        assert!(repo.read("report.xml").is_some());
     }
 
     #[test]
-    fn a_repository_without_a_commit_is_fine() {
-        let repo = Repo::new("empty");
-        let guard = TestsGuard::new(repo.0.clone()).unwrap();
-        repo.write("a.py", "new");
-        repo.write("test_a.py", "new");
-        assert_eq!(guard.restore().unwrap(), ["a.py"]);
-        assert_eq!(repo.read("test_a.py").unwrap(), "new");
+    fn only_additions_of_tests_are_accepted() {
+        let tested = format!("{CODE}{TESTS}");
+        let more = tested.replace("    fn t() {}", "    fn t() {}\n    #[test]\n    fn u() {}");
+        let renamed = tested.replace("fn t", "fn u");
+        let wrapped = format!("#[cfg(test)]\nmod hidden {{\n{CODE}}}\n");
+        let changed = format!("{}{TESTS}", CODE.replace('1', "2"));
+        let new_file = "#[cfg(test)]\nmod tests {\n}\n";
+        for (file, original, after, expected) in [
+            ("src/a.rs", Some(CODE), tested.as_str(), true),
+            ("src/a.rs", Some(&*tested), more.as_str(), true),
+            ("src/a.rs", Some(&*tested), renamed.as_str(), false),
+            ("src/a.rs", Some(&*tested), CODE, false),
+            ("src/a.rs", Some(CODE), wrapped.as_str(), false),
+            ("src/a.rs", Some(&*tested), changed.as_str(), false),
+            ("src/new.rs", None, new_file, true),
+            ("src/new.rs", None, CODE, false),
+            ("tests/new.py", None, "x", true),
+            ("tests/old.py", Some("a\nb\n"), "a\nnew\nb\n", true),
+            ("tests/old.py", Some("a\nb\n"), "b\n", false),
+            // A name of a test is no reason to change what is there.
+            ("src/test_scope.rs", Some("a\nb\n"), "a\nc\n", false),
+            ("Cargo.toml", Some("a\n"), "a\nb\n", false),
+            (".gitignore", Some("a\n"), "a\nb\n", false),
+        ] {
+            let found = adds_tests(file, original, after);
+            assert_eq!(found, expected, "{file}: {after}");
+        }
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! The harness side of the `NativeTools` socket: pilot logging, role caps and the
 //! dispatch of every harness tool.
 use crate::chat::{AppContext, NativeToolkit, NativeTools};
-use crate::client::{FunctionDeclaration, Message, MessageContent, ToolCall, ToolResult};
-use crate::config::settings::{Approval, Settings};
+use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
+use crate::config::settings::{Approval, HarnessSettings, Settings};
 use crate::function::Toolkit;
 use crate::harness::activity::log_event;
 use crate::harness::approval::{
@@ -25,15 +25,15 @@ use crate::harness::oracle::{
     is_oracle_tool, run_command, run_plan, verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
-use crate::harness::pilot_session::load_subagent_session;
 use crate::harness::routing::{Caller, ask_caller};
 use crate::harness::sandbox::is_available;
 use crate::harness::seen::Seen;
-use crate::harness::state::{Status, simple_state, spec_state};
-use crate::harness::test_scope::TestsGuard;
+use crate::harness::snapshot::Snapshot;
+use crate::harness::state::{Status, load_state, set_tester_ran_tests, simple_state, spec_state};
+use crate::harness::test_scope::undo_changes;
+use crate::harness::tester::{TesterCopy, current_copy};
 use crate::harness::{
-    BranchGuard, CommitType, angular_commit_message, git_commit_task, project_harness_dir,
-    repo_root,
+    BranchGuard, CommitType, angular_commit_message, project_harness_dir, repo_root,
 };
 use crate::utils::icons::{ACCEPT, COMMENT, FAILED, NEXT, PAUSED, REFUSE, WARNING};
 use crate::utils::{
@@ -302,10 +302,11 @@ fn print_intervention_banner(context: &AppContext, message: &str) {
 /// Fail-closed: with an active pilot, a harness tool must be in that role's cap.
 fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Value> {
     let name = call.name.as_str();
-    if !HARNESS_TOOLS.contains(&name) {
+    let pilot = current_pilot(context)?;
+    // The tools of the user would run in the project, not in the copy of the tester.
+    if !HARNESS_TOOLS.contains(&name) && pilot != "%tester%" {
         return None;
     }
-    let pilot = current_pilot(context)?;
     if harness_role_tool_cap(pilot.trim_matches('%')).contains(&name) {
         return None;
     }
@@ -371,15 +372,8 @@ async fn check_review(
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }
-    let tester = load_subagent_session(&project_harness_dir()?, "review", "tester");
     let project = std::env::current_dir().context("Unable to read current directory")?;
-    let has_run = tester.is_some_and(|v| {
-        let settings = context.settings.harness.read();
-        has_run_tests(v.messages(), |line| {
-            is_listed_check(&settings, &project, line)
-        })
-    });
-    if has_run {
+    if load_state(&project_harness_dir()?)?.tester_ran_tests {
         return verify_branch(&context.settings, &project, abort_signal).await;
     }
     Ok(Some(json!({
@@ -389,16 +383,18 @@ async fn check_review(
     })))
 }
 
-/// Any other command proves nothing, as `bash -c true` runs without asking too.
-fn has_run_tests(messages: &[Message], is_check: impl Fn(&str) -> bool) -> bool {
-    messages.iter().any(|message| match &message.content {
-        MessageContent::ToolCalls(calls) => calls.tool_results.iter().any(|v| {
-            v.call.name == "run_oracle"
-                && v.output["exit_code"].is_number()
-                && is_check(str_argument(&v.call, "command"))
-        }),
-        _ => false,
-    })
+/// Any other command proves nothing, as `bash -c true` runs without asking too. A test that
+/// fails is a result: the reviewer decides.
+fn is_test_run(
+    settings: &HarnessSettings,
+    project: &Path,
+    tool: &str,
+    line: &str,
+    output: &Value,
+) -> bool {
+    tool == "run_oracle"
+        && output["exit_code"].is_number()
+        && is_listed_check(settings, project, line)
 }
 
 /// An agent saying that a task is done is not enough. Returns why it is refused, if so.
@@ -460,19 +456,30 @@ async fn check_report(
 }
 
 async fn edit(context: &AppContext, call: &ToolCall) -> Result<Value> {
+    if let Some(copy) = current_copy(context)? {
+        return edit_copy(&copy, call);
+    }
     let project = std::env::current_dir().context("Unable to read current directory")?;
     let edit = Edit::prepare(&project, &call.name, &call.arguments)?;
-    if current_pilot(context).as_deref() == Some("%tester%") && !edit.is_test() {
-        bail!(
-            "You may only change tests. If the program is wrong or incomplete, do not fix it: \
-             report it, with a test that fails if possible"
-        );
-    }
     let diff = edit.describe()?;
     let danger = edit.danger();
     if let Some(refusal) = ask_change(context, &diff, danger).await {
         return Ok(refusal);
     }
+    Ok(json!({"output": edit.apply()?}))
+}
+
+/// Nothing to ask: nothing of the user's is there.
+fn edit_copy(copy: &TesterCopy, call: &ToolCall) -> Result<Value> {
+    let edit = Edit::prepare(copy.root(), &call.name, &call.arguments)?;
+    if !edit.adds_tests(copy.original())? {
+        bail!(
+            "You may only add tests: no line of the branch changes, nor of its tests. Add a file \
+             or a test next to them. If the program or a test is wrong, do not fix it: report it, \
+             with a test that fails if possible"
+        );
+    }
+    print_diff(&edit.describe()?, MAX_DIFF_LINES);
     Ok(json!({"output": edit.apply()?}))
 }
 
@@ -541,22 +548,22 @@ async fn delegate(
         });
     }
     if result.is_ok() || !signal.aborted_ctrlc() {
-        if call.name == "ask_tester" {
-            return commit_tests(context, to_output(result), abort_signal).await;
-        }
         return to_output(result);
     }
     let pilot = current_pilot(context).unwrap_or_default();
     print!("{}", ensure_newline_if_needed());
-    println!(
-        "{PAUSED} sub-agent interrupted ({}), its session is kept.",
-        call.name
-    );
+    // Only those that work on a task keep a session.
+    let is_kept = call.arguments["task_id"].is_string();
+    let (kept, again) = match is_kept {
+        true => ("its session is kept", "resumes its session"),
+        false => ("nothing of it is kept", "starts over"),
+    };
+    println!("{PAUSED} sub-agent interrupted ({}), {kept}.", call.name);
     let question = format!("Message for {pilot} (Enter to stop it too):");
     let message = spawn_blocking(move || ReplPrompter.prompt(&question)).await;
     let mut output = json!({
         "interrupted": format!(
-            "The user stopped the sub-agent. Calling `{}` again resumes its session.",
+            "The user stopped the sub-agent. Calling `{}` again {again}.",
             call.name
         ),
     });
@@ -571,50 +578,19 @@ async fn delegate(
     output
 }
 
-/// So that the tests of the review are in the diff, and stay with the code.
-async fn commit_tests(
-    context: &AppContext,
-    mut output: Value,
-    abort_signal: Option<AbortSignal>,
-) -> Value {
-    let title = "add the checks of the review";
-    let message = angular_commit_message(CommitType::Test, "review", title);
-    let commit = async || -> Result<CommitDecision> {
-        let decision = match approval(context) {
-            Approval::Merge => CommitDecision::Commit { is_changed: false },
-            _ => ask_commit(&context.settings, &repo_root()?, &message, true).await?,
-        };
-        if matches!(decision, CommitDecision::Commit { .. }) {
-            git_commit_task("review", CommitType::Test, title, "")?;
-        }
-        Ok(decision)
-    };
-    match commit().await {
-        Ok(CommitDecision::Commit { .. }) => {}
-        Ok(CommitDecision::SendBack(text)) => {
-            output["not_committed"] = "The user wants other tests: call `ask_tester` again with \
-                                       what they say in `user_feedback`."
-                .into();
-            output["user_feedback"] = text.into();
-        }
-        Ok(CommitDecision::Stop) => {
-            output["not_committed"] = "The user stopped here.".into();
-            if let Some(signal) = abort_signal {
-                signal.set_ctrlc();
-            }
-        }
-        Err(err) => println!("{WARNING} The tests of the review are not committed: {err}"),
-    }
-    output
-}
-
 async fn eval_shell_command(
     context: &AppContext,
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
     let line = str_argument(call, "command").to_string();
-    let cwd = std::env::current_dir().context("Unable to read current directory")?;
+    let copy = current_copy(context)?;
+    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let cwd = match &copy {
+        Some(copy) => copy.root().to_path_buf(),
+        None => project.clone(),
+    };
+    let env = copy.as_ref().map(|v| v.env()).unwrap_or_default();
     let decision = decide(&context.settings.harness.read(), &cwd, &call.name, &line);
     let mut warning = None;
     let is_outside = call.arguments["outside_sandbox"] == true && is_available();
@@ -642,21 +618,20 @@ async fn eval_shell_command(
     let timeout_secs = call.arguments.get("timeout_secs").and_then(|v| v.as_u64());
     let guard = match call.name.as_str() {
         "run_read" => None,
-        _ => base_branch(context).and_then(|base| BranchGuard::new(&cwd, &base)),
-    };
-    let is_tester = current_pilot(context).as_deref() == Some("%tester%");
-    let tests_guard = match repo_root() {
-        Ok(repo) if is_tester && call.name != "run_read" => Some(TestsGuard::new(repo)?),
-        _ => None,
+        _ => base_branch(context).and_then(|base| BranchGuard::new(&project, &base)),
     };
     let settings = &context.settings;
     let mut result = match job {
-        Ok(plan) if reason.is_none() => {
+        Ok(mut plan) if reason.is_none() => {
+            plan.env = env;
             run_plan(settings, &cwd, plan, timeout_secs, abort_signal).await
         }
-        Ok(plan) => run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await,
+        Ok(mut plan) => {
+            plan.env = env;
+            run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await
+        }
         Err((line, cwd)) => {
-            let job = Job::Approved { line, cwd };
+            let job = Job::Approved { line, cwd, env };
             run_command(settings, job, timeout_secs, abort_signal).await
         }
     };
@@ -672,19 +647,37 @@ async fn eval_shell_command(
     if let Some(problem) = &problem {
         println!("{WARNING} {problem}.");
     }
-    let undone = tests_guard.map(|v| v.restore()).transpose()?;
+    let undone = match &copy {
+        Some(copy) if call.name != "run_read" => Some(undo_changes(
+            copy.original(),
+            &Snapshot::take(copy.root())?,
+        )?),
+        _ => None,
+    };
     let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
     if let Some(files) = &undone {
-        println!("{WARNING} %tester% may only change tests. Put back as before: {files}");
+        println!("{WARNING} %tester% may only add tests. Put back in its copy: {files}");
         log_tool_event(context, "outside_tests", call, files);
     }
     let mut output = result?;
     if let Some(files) = undone {
         output["undone"] = format!(
-            "{files}: put back as before, as you may only change tests. If the program is wrong \
+            "{files}: put back as before, as you may only add tests. If the program is wrong \
              or incomplete, do not fix it: report it, with a test that fails if possible."
         )
         .into();
+    }
+    if let Some(copy) = &copy
+        && call.name == "run_oracle"
+    {
+        copy.record_run(&line, &output);
+        let is_run = {
+            let harness = context.settings.harness.read();
+            is_test_run(&harness, &cwd, &call.name, &line, &output)
+        };
+        if is_run {
+            set_tester_ran_tests(&project_harness_dir()?, true)?;
+        }
     }
     if let Some(problem) = problem {
         output["error"] = problem.into();
@@ -754,13 +747,10 @@ async fn ask_authorization(
 #[cfg(test)]
 mod tests {
     use super::{
-        Caller, HarnessTools, ask_commit, describe_backlog_change, has_run_tests, is_listed_check,
-        names_branch,
+        Caller, HarnessTools, ask_commit, describe_backlog_change, is_test_run, names_branch,
     };
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
-    use crate::client::{
-        Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
-    };
+    use crate::client::ToolCall;
     use crate::config::settings::{Approval, HarnessSettings, Settings};
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
@@ -890,8 +880,9 @@ mod tests {
                 (Some("%dev%"), Approval::Commit, "a.rs", true),
                 (Some("%dev%"), Approval::Merge, "a.rs", true),
                 (Some("%dev%"), Approval::Merge, ".env", false),
+                // Without its copy, it changes nothing, not even tests.
                 (Some("%tester%"), Approval::Merge, "a.rs", false),
-                (Some("%tester%"), Approval::Commit, "tests/a.rs", true),
+                (Some("%tester%"), Approval::Commit, "tests/a.rs", false),
                 (Some("%reviewer%"), Approval::Merge, "a.rs", false),
                 // A chat.
                 (None, Approval::Merge, "a.rs", false),
@@ -1067,36 +1058,81 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_tester_only_changes_tests() {
-        let _lock = CWD_TEST_LOCK.lock().unwrap_or_else(|v| v.into_inner());
-        let dir = std::env::temp_dir().join(format!("penpen-tester-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let previous = std::env::current_dir().unwrap();
-        std::env::set_current_dir(&dir).unwrap();
-        assert!(git(&["init", "-q"]).unwrap().0);
-        let config = test_config();
-        config.settings.harness.write().test_commands = vec!["sh -c".into()];
-        config.settings.harness.write().outside_sandbox = vec!["sh -c".into()];
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let mut seen = vec![];
-        for pilot in ["%tester%", "%dev%"] {
-            dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
-            let line = "sh -c 'echo x > a.py; echo x > test_a.py'";
-            let calls = vec![call("run_oracle", json!({"command": line}))];
-            let results = runtime
-                .block_on(eval_tool_calls(&config, calls, None))
-                .unwrap();
-            let is_told = results[0].output["undone"].is_string();
-            let exists = |v: &str| dir.join(v).exists();
-            seen.push((pilot, is_told, exists("a.py"), exists("test_a.py")));
-        }
-        std::env::set_current_dir(previous).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        let expected = [
-            ("%tester%", true, false, true),
-            ("%dev%", false, true, true),
-        ];
-        assert_eq!(seen, expected);
+    fn the_tester_works_in_its_copy() {
+        in_repository("tester", |dir| {
+            let commit = [
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "x",
+            ];
+            std::fs::create_dir(dir.join("tests")).unwrap();
+            std::fs::write(dir.join("tests/old.py"), "assert True\n").unwrap();
+            std::fs::write(dir.join("a.py"), "code\n").unwrap();
+            assert!(git(&["add", "-A"]).unwrap().0 && git(&commit).unwrap().0);
+            let config = test_config();
+            config.settings.harness.write().test_commands = vec!["sh -c".into()];
+            crate::harness::project::keep_out_of_git(dir).unwrap();
+            let turn = crate::harness::tester::TesterTurn::start(&config).unwrap();
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("%tester%".to_string());
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let run = |tool: &str, arguments: Value| {
+                let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
+                runtime.block_on(results).unwrap().remove(0).output
+            };
+            let write = |path: &str| run("write_file", json!({"path": path, "content": "new"}));
+            assert!(write("tests/new.py")["error"].is_null());
+            for path in ["tests/old.py", "a.py", "b.py"] {
+                let error = write(path)["error"].to_string();
+                assert!(error.contains("only add tests"), "{path}: {error}");
+            }
+            let in_project = dir.join("tests/escape.py").display().to_string();
+            assert!(write(&in_project)["error"].is_string());
+            for tool in [
+                "delete_file",
+                "move_file",
+                "run_write",
+                "rename_symbol",
+                "my_own_tool",
+            ] {
+                let error = run(tool, json!({}))["error"].to_string();
+                assert!(error.contains("not declared"), "{tool}: {error}");
+            }
+            let line = "sh -c 'echo weaker > tests/old.py; echo $CARGO_TARGET_DIR'";
+            let output = run("run_oracle", json!({"command": line}));
+            assert_eq!(output["exit_code"], 0, "{output}");
+            assert!(
+                output["undone"].to_string().contains("tests/old.py"),
+                "{output}"
+            );
+
+            let mut report = json!({});
+            turn.report(&mut report).unwrap();
+            assert!(
+                report["tests_added"].to_string().contains("tests/new.py"),
+                "{report}"
+            );
+            assert_eq!(report["tests_run"][0]["exit_code"], 0, "{report}");
+            assert!(report["warning"].is_null(), "{report}");
+            let dir_state = crate::harness::project_harness_dir().unwrap();
+            assert!(
+                crate::harness::state::load_state(&dir_state)
+                    .unwrap()
+                    .tester_ran_tests
+            );
+
+            let old = std::fs::read_to_string(dir.join("tests/old.py")).unwrap();
+            assert_eq!(old, "assert True\n");
+            assert!(!dir.join("tests/new.py").exists());
+
+            std::fs::write(dir.join("a.py"), "changed meanwhile\n").unwrap();
+            let mut report = json!({});
+            turn.report(&mut report).unwrap();
+            assert!(report["warning"].is_string(), "{report}");
+        });
     }
 
     #[tokio::test]
@@ -1210,17 +1246,11 @@ mod tests {
             ..Default::default()
         };
         let has_run = |tool: &str, line: &str, output: Value, listed: &[&str]| {
-            let result = ToolResult::new(call(tool, json!({"command": line})), output);
-            let calls = MessageContentToolCalls::new(vec![result], String::new());
-            let calls = MessageContent::ToolCalls(calls);
-            let message = Message::new(MessageRole::Assistant, calls);
-            has_run_tests(&[message], |line| {
-                is_listed_check(&settings(listed), &std::env::temp_dir(), line)
-            })
+            let project = std::env::temp_dir();
+            is_test_run(&settings(listed), &project, tool, line, &output)
         };
         let listed = &["cargo test"][..];
         let passed = || json!({"exit_code": 0});
-        assert!(!has_run_tests(&[], |_| true));
         assert!(has_run(
             "run_oracle",
             "cargo test a | tail",

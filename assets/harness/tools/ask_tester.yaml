@@ -1,5 +1,5 @@
 name: ask_tester
-description: Has the %tester% agent try the program on cases that the existing tests do not cover, and returns its report. A review cannot be approved without it.
+description: Has the %tester% agent try the program on cases that the existing tests do not cover, in a throwaway copy of the branch. Returns its report, the commands it ran with their exit codes, and the tests it added, which are not kept. Each call starts afresh. A review cannot be approved without it.
 parameters:
   type: object
   properties:

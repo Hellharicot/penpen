@@ -228,6 +228,8 @@ pub struct Pipeline<T> {
 #[derive(Debug)]
 pub struct Plan {
     pub cwd: PathBuf,
+    /// Besides those of PenPen.
+    pub env: Vec<(String, String)>,
     pub pipelines: Vec<Pipeline<Step>>,
 }
 
@@ -315,7 +317,11 @@ impl CommandPolicy {
             }
             pipelines.push(pipeline);
         }
-        Ok(Plan { cwd, pipelines })
+        Ok(Plan {
+            cwd,
+            env: vec![],
+            pipelines,
+        })
     }
 
     /// Only at the start, as later on it might not run, and the paths that follow could

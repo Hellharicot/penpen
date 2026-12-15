@@ -14,7 +14,7 @@
 
 ## 3. Critical Tests & Edge Cases (`tester`)
 
-- **Tests added / run**:
+- **Tests run in the copy of the tester** (not kept: quote those that fail):
   - `tests/test_name.rs` (`cargo test ...` $\rightarrow$ `PASS`): covers [edge
     case from section 4 of `specs.yaml`]
 - **Critical coverage gaps**: [None | Precise description if an edge case from
