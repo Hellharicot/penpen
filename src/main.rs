@@ -1,5 +1,6 @@
 #![cfg_attr(test, allow(clippy::field_reassign_with_default))]
 
+mod acp;
 mod chat;
 mod cli;
 mod client;
@@ -18,7 +19,7 @@ use crate::chat::Attachments;
 use crate::chat::Conversation;
 use crate::chat::is_internal_agent_name;
 use crate::chat::list_agents;
-use crate::cli::Cli;
+use crate::cli::{Cli, Command};
 use crate::client::list_models;
 use crate::client::set_debug;
 use crate::config::WorkingMode;
@@ -48,6 +49,13 @@ async fn main() -> Result<()> {
     // Answers the shell and exits, when it is asking for completions.
     CompleteEnv::with_factory(Cli::command).complete();
     let cli = Cli::parse();
+    if let Some(Command::Acp) = cli.command {
+        setup_logger()?;
+        let served = crate::acp::serve(Arc::new(HarnessTools)).await;
+        // They would outlive PenPen.
+        drop(crate::harness::lsp::ServersGuard);
+        return served;
+    }
     let is_query = cli.is_query();
     if !is_query && !*IS_STDOUT_TERMINAL {
         bail!("PenPen answers in its REPL, which needs a terminal: its output cannot be redirected")

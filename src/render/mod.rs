@@ -6,7 +6,7 @@ mod thinking;
 pub use self::display::{print_markdown, render_options};
 pub use self::markdown::{MarkdownRender, RenderOptions};
 use self::stream::{markdown_stream, raw_stream};
-use self::thinking::SplitThinking;
+pub use self::thinking::SplitThinking;
 
 use crate::client::SseEvent;
 use crate::config::settings::DisplaySettings;

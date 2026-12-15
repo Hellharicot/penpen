@@ -205,6 +205,14 @@ impl Conversation {
         Ok(())
     }
 
+    /// A session that is never saved, and leaves the saved ones as they are.
+    pub fn start_unsaved_session(&mut self) {
+        let mut session = Session::new(self, TEMP_SESSION_NAME);
+        session.set_save_session(Some(false));
+        self.session = Some(session);
+        self.forget_turn();
+    }
+
     /// A new temporary session starts empty, and what was saved of the one before is kept with
     /// the other saved ones, in `_/`.
     fn set_saved_temp_aside(&self) -> Result<()> {

@@ -1,6 +1,6 @@
 //! The harness side of the `NativeTools` socket: pilot logging, role caps and the
 //! dispatch of every harness tool.
-use crate::chat::{AppContext, NativeToolkit, NativeTools};
+use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{Approval, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, Settings};
 use crate::function::{Toolkit, truncate_tool_output_with};
@@ -16,7 +16,7 @@ use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
 use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
-use crate::harness::edit::{Edit, is_edit_tool, is_ignored};
+use crate::harness::edit::{Edit, is_edit_tool, is_ignored, risk};
 use crate::harness::lsp::{
     CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
 };
@@ -180,7 +180,7 @@ async fn eval_tool(
         return Some(to_output(result.map(Some)));
     }
     if is_edit_tool(&call.name) {
-        return Some(to_output(edit(context, call).await.map(Some)));
+        return Some(to_output(edit(context, call, abort_signal).await.map(Some)));
     }
     if call.name == "rename_symbol" {
         return Some(to_output(
@@ -189,7 +189,12 @@ async fn eval_tool(
     }
     if is_code_tool(&call.name) {
         let settings = &context.settings;
-        let result = eval_code_tool(settings, &call.name, &call.arguments, abort_signal).await;
+        let result = match context.project() {
+            Ok(root) => {
+                eval_code_tool(settings, &root, &call.name, &call.arguments, abort_signal).await
+            }
+            Err(err) => Err(err),
+        };
         return Some(to_output(result.map(Some)));
     }
     if is_delegate_tool(&call.name) {
@@ -469,15 +474,25 @@ async fn check_report(
     }
 }
 
-async fn edit(context: &AppContext, call: &ToolCall) -> Result<Value> {
+async fn edit(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
     if let Some(copy) = current_copy(context)? {
         return edit_copy(&copy, call);
     }
-    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let project = context.project()?;
     let edit = Edit::prepare(&project, &call.name, &call.arguments)?;
-    let diff = edit.describe()?;
-    let danger = edit.danger();
-    if let Some(refusal) = ask_change(context, &diff, danger).await {
+    let refusal = match &context.editor {
+        Some(editor) => ask_editor(editor, edit.proposal(), abort_signal.as_ref()).await,
+        None => {
+            let diff = edit.describe()?;
+            let danger = edit.danger();
+            ask_change(context, &diff, danger).await
+        }
+    };
+    if let Some(refusal) = refusal {
         return Ok(refusal);
     }
     Ok(json!({"output": edit.apply()?}))
@@ -519,12 +534,24 @@ async fn rename(
     call: &ToolCall,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
-    let rename = prepare_rename(&context.settings, &call.arguments, abort_signal).await?;
-    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let project = context.project()?;
+    let signal = abort_signal.clone();
+    let rename = prepare_rename(&context.settings, &project, &call.arguments, signal).await?;
     let ignored = rename.files().into_iter().find(|v| is_ignored(&project, v));
     let danger = ignored.map(|v| format!("Git does not track {v:?}, and cannot undo this"));
     let lines: Vec<_> = rename.describe().lines().map(|v| v.to_string()).collect();
-    if let Some(refusal) = ask_change(context, &lines, danger).await {
+    let refusal = match &context.editor {
+        Some(editor) => {
+            let root = project.canonicalize()?;
+            let proposal = Proposal::Change {
+                details: rename.describe(),
+                risk: danger.or_else(|| risk(&root, &rename.files())),
+            };
+            ask_editor(editor, proposal, abort_signal.as_ref()).await
+        }
+        None => ask_change(context, &lines, danger).await,
+    };
+    if let Some(refusal) = refusal {
         return Ok(refusal);
     }
     Ok(json!({"output": rename.apply()?}))
@@ -599,7 +626,7 @@ async fn eval_shell_command(
 ) -> Result<Value> {
     let line = str_argument(call, "command").to_string();
     let copy = current_copy(context)?;
-    let project = std::env::current_dir().context("Unable to read current directory")?;
+    let project = context.project()?;
     let cwd = match &copy {
         Some(copy) => copy.root().to_path_buf(),
         None => project.clone(),
@@ -619,10 +646,21 @@ async fn eval_shell_command(
             (Err((line.clone(), cwd.clone())), Some(reason))
         }
     };
-    if let Some(reason) = &reason
-        && let Some(refusal) = ask_authorization(context, call, &line, reason).await
-    {
-        return Ok(refusal);
+    if let Some(reason) = &reason {
+        let refusal = match &context.editor {
+            Some(editor) => {
+                let proposal = Proposal::Command {
+                    line: line.clone(),
+                    cwd: cwd.clone(),
+                    reason: reason.clone(),
+                };
+                ask_editor(editor, proposal, abort_signal.as_ref()).await
+            }
+            None => ask_authorization(context, call, &line, reason).await,
+        };
+        if let Some(refusal) = refusal {
+            return Ok(refusal);
+        }
     }
     let timeout_secs = call.arguments.get("timeout_secs").and_then(|v| v.as_u64());
     let guard = match call.name.as_str() {
@@ -636,7 +674,10 @@ async fn eval_shell_command(
             run_command(settings, Job::Plan(plan), timeout_secs, abort_signal).await
         }
         Err((line, cwd)) => {
-            let job = Job::Approved { line, cwd, env };
+            let job = match context.editor {
+                Some(_) => Job::unattended(line, cwd),
+                None => Job::Approved { line, cwd, env },
+            };
             run_command(settings, job, timeout_secs, abort_signal).await
         }
     };

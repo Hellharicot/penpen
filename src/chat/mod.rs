@@ -4,6 +4,7 @@ mod context;
 mod conversation;
 mod delegate;
 mod dev_mode;
+mod editor;
 mod input;
 mod message_display;
 mod role;
@@ -29,6 +30,7 @@ pub use self::conversation::{
 pub use self::dev_mode::DevMode;
 #[cfg(test)]
 pub use self::dev_mode::FakeDevMode;
+pub use self::editor::{Delegated, Editor, Proposal, Shown, ask_editor};
 pub use self::input::Input;
 pub use self::role::{Role, RoleLike};
 pub use self::state_flags::{AssertState, StateFlags};
@@ -38,5 +40,5 @@ pub use self::tools::{
 };
 
 pub use self::turn::{
-    ANSWER_CUT, call_chat_completions, call_chat_completions_streaming, chat_completions,
+    ANSWER_CUT, call_chat_completions, call_chat_completions_streaming, chat_completions, run_turn,
 };

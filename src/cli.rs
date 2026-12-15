@@ -1,7 +1,7 @@
 use crate::completion;
 
 use anyhow::{Context, Result};
-use clap::{Parser, ValueHint};
+use clap::{Parser, Subcommand, ValueHint};
 use clap_complete::engine::ArgValueCompleter;
 use std::io::IsTerminal;
 use std::io::{Read, stdin};
@@ -10,7 +10,11 @@ use std::io::{Read, stdin};
 /// something, such as `--info`, print it and exit instead.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
+// Without `help`, which starts many questions: `penpen help me with...`
+#[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
 pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
     /// Select a LLM model
     #[clap(short, long, add = ArgValueCompleter::new(completion::models))]
     pub model: Option<String>,
@@ -59,6 +63,12 @@ pub struct Cli {
     text: Vec<String>,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Serve editors with the Agent Client Protocol, on stdin and stdout
+    Acp,
+}
+
 impl Cli {
     /// Whether to print something and exit, without opening the REPL.
     pub fn is_query(&self) -> bool {
@@ -86,6 +96,20 @@ mod tests {
     use clap::{CommandFactory, Parser};
 
     #[test]
+    fn only_acp_alone_is_the_subcommand() {
+        for (args, is_acp) in [
+            ("acp", true),
+            ("-- acp", false),
+            ("explain acp", false),
+            ("-a coder acp", false),
+            ("help me with this", false),
+        ] {
+            let cli = Cli::try_parse_from(std::iter::once("penpen").chain(args.split(' ')));
+            assert_eq!(cli.unwrap().command.is_some(), is_acp, "{args}");
+        }
+    }
+
+    #[test]
     fn options_that_cannot_work_together_are_refused() {
         Cli::command().debug_assert();
         let is_valid = |args: &str| {
@@ -100,6 +124,7 @@ mod tests {
             "-a dev -s work",
             "-c build a parser",
             "-c -f src",
+            "acp",
         ] {
             assert!(is_valid(args), "{args}");
         }
@@ -113,6 +138,7 @@ mod tests {
             "--dry-run hello",
             "--empty-session",
             "--save-session",
+            "acp explain",
         ] {
             assert!(!is_valid(args), "{args}");
         }

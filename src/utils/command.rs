@@ -1,7 +1,9 @@
-use super::{IS_STDIN_TERMINAL, get_env_name, git_command, temp_file};
+use super::{AbortSignal, IS_STDIN_TERMINAL, get_env_name, git_command, temp_file};
 use log::debug;
 
-use std::{collections::HashMap, env, ffi::OsStr, path::Path, process::Command};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use std::{collections::HashMap, env, ffi::OsStr, path::Path};
 
 use anyhow::{Context, Result, anyhow, bail};
 use std::sync::LazyLock;
@@ -80,6 +82,59 @@ pub fn run_command<T: AsRef<OsStr>>(
         .envs(envs.unwrap_or_default())
         .status()?;
     Ok(status.code().unwrap_or_default())
+}
+
+/// Gives the command its own session, which has no terminal. A process group is not enough:
+/// the system suspends a background group that touches the terminal, as some test suites
+/// do, and the command then hangs until its timeout.
+#[cfg(unix)]
+pub fn detach(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `setsid` is safe to call between `fork` and `exec`.
+    unsafe {
+        command.pre_exec(|| match libc::setsid() {
+            -1 => Err(std::io::Error::last_os_error()),
+            _ => Ok(()),
+        })
+    };
+}
+
+/// With no input, no output and no terminal. The signal stops it, with what it started.
+pub fn run_unattended<T: AsRef<OsStr>>(
+    cmd: &str,
+    args: &[T],
+    envs: HashMap<String, String>,
+    cwd: &Path,
+    signal: &AbortSignal,
+) -> Result<i32> {
+    let mut command = Command::new(cmd);
+    command
+        .args(args.iter())
+        .envs(envs)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    detach(&mut command);
+    let mut child = command.spawn()?;
+    loop {
+        if signal.aborted() {
+            #[cfg(unix)]
+            // SAFETY: only sends a signal. The child has not been waited for, so its id still
+            // names the group that `detach` created.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL)
+            };
+            let _ = child.kill();
+            child.wait()?;
+            bail!("the user interrupted it");
+        }
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(-1));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub fn run_command_with_output<T: AsRef<OsStr>>(

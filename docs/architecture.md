@@ -8,6 +8,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 | --- | --- |
 | `main.rs`, `cli.rs` | The command line: it sets up a conversation, then opens the REPL, or answers `--info` and the `--list-*` options |
 | `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models`: providers, keys, endpoints, active models |
+| `acp/` | `penpen acp`: CHAT for editors, with the Agent Client Protocol on stdio |
 | `repl/` | The line editor, its commands (`:agent`, `:session`…), completion and the status line above the input |
 | `chat/` | A conversation: agents, sessions, the input of a turn, the tools a model calls, `delegate` |
 | `client/` | Talking to the providers: one folder per provider in `providers/`, and `transport/`, which moves the bytes |
@@ -25,6 +26,8 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 4. **The client** finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.
 5. **Tool calls** in the reply run in `chat/tools.rs`: those of `function/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
 6. **The reply** is rendered by `render/` as it arrives, then kept in the session, if there is one.
+
+With `penpen acp`, the client takes the place of the REPL and of `render/`. The conversation then has an `Editor` (`chat/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
 In CODE mode, the REPL sends messages to the pilot of the current phase (`harness/repl.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/assets.rs`), and the exec loop runs the tasks one at a time (`harness/repl.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 

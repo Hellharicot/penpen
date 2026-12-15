@@ -1,10 +1,6 @@
 //! Asking the model, and what to do with its last reply.
 use super::{Flow, Invocation, send_message};
-use crate::chat::{
-    AppContext, Attachments, Conversation, Input, LastMessage, call_chat_completions,
-    call_chat_completions_streaming,
-};
-use crate::render::render_error;
+use crate::chat::{AppContext, Attachments, Input, LastMessage, run_turn};
 use crate::repl::parse::split_args_text;
 use crate::utils::ui::show;
 use crate::utils::{AbortSignal, confirm, set_text};
@@ -12,47 +8,9 @@ use crate::utils::{AbortSignal, confirm, set_text};
 use anyhow::{Context, Result, bail};
 use futures_util::future::LocalBoxFuture;
 
-/// Sends the input, then the results of the tools it called until there are none.
-#[async_recursion::async_recursion]
+/// Sends the input, with the tools it calls.
 pub async fn ask(config: &AppContext, abort_signal: AbortSignal, input: Input) -> Result<()> {
-    if input.is_empty() {
-        return Ok(());
-    }
-    while config.conversation.read().is_compressing_session() {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-
-    let client = input.create_client()?;
-    config.conversation.write().before_chat_completion(&input)?;
-    let reply = if input.stream() {
-        call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await
-    } else {
-        call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await
-    };
-    let (output, tool_results) = match reply {
-        Ok(reply) => reply,
-        Err(err) => {
-            if let Err(error) = config.conversation.write().keep_failed_turn(&input) {
-                render_error(error.context("Failed to keep what the tools did"));
-            }
-            return Err(err);
-        }
-    };
-    config
-        .conversation
-        .write()
-        .after_chat_completion(&input, &output, &tool_results)?;
-    if !tool_results.is_empty() {
-        ask(
-            config,
-            abort_signal,
-            input.with_tool_round(output, tool_results),
-        )
-        .await
-    } else {
-        Conversation::maybe_compress_session(config.clone());
-        Ok(())
-    }
+    run_turn(config, abort_signal, input).await
 }
 
 /// `:file <files>` goes with the next message, `:file <files> -- <text>` with this one.

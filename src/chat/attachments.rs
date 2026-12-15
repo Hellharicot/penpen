@@ -13,6 +13,7 @@ use indexmap::IndexSet;
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
 
 const IMAGE_EXTS: [&str; 5] = ["png", "jpeg", "jpg", "webp", "gif"];
 
@@ -76,6 +77,28 @@ impl Attachments {
         self.medias.extend(added.medias);
         self.data_urls.extend(added.data_urls);
         self.last_reply = added.last_reply.or(self.last_reply.take());
+    }
+
+    /// One file, by its path alone: never a pattern, a command or an address.
+    pub async fn attach_file(&mut self, config: &AppContext, path: &Path) -> Result<()> {
+        let name = path.display().to_string();
+        if is_image(&name) {
+            self.add_media(&name, read_image(&name)?);
+        } else {
+            let loaders = config.settings.files.read().loaders.clone();
+            let contents = load_file(&loaders, &name)
+                .await
+                .with_context(|| format!("Unable to read file '{name}'"))?;
+            self.add_document("FILE", &name, contents);
+        }
+        self.sources.push(name);
+        Ok(())
+    }
+
+    /// A text that has a name, such as a file as it is in an editor.
+    pub fn attach_text(&mut self, name: &str, text: String) {
+        self.add_document("FILE", name, text);
+        self.sources.push(name.to_string());
     }
 
     pub fn sources(&self) -> &[String] {

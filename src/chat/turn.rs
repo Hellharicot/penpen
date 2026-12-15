@@ -1,13 +1,18 @@
 //! One exchange with the model: send the input, show the answer, record usage and
 //! evaluate the tools it asks for.
-use crate::chat::{Input, Request, RoleLike, check_invalid_streak, eval_input_calls};
-use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
-use crate::render::{print_markdown, render_stream};
+use crate::chat::{
+    AppContext, Conversation, Editor, Input, Request, RoleLike, Shown, check_invalid_streak,
+    eval_input_calls,
+};
+use crate::client::{ChatCompletionsOutput, Client, SseEvent, SseHandler, ToolResult};
+use crate::render::{SplitThinking, print_markdown, render_error, render_stream};
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use std::time::Duration;
 
 /// A model does not always say that it had more to tell.
 pub const ANSWER_CUT: &str = "The answer is incomplete: the model reached its limit";
@@ -62,7 +67,15 @@ pub async fn call_chat_completions(
     let output = ret?;
     record_usage(input, &output);
     if print && !output.text.is_empty() {
-        print_markdown(&input.context().settings.display.read(), &output.text)?;
+        match &input.context().editor {
+            Some(editor) => {
+                let mut split = SplitThinking::default();
+                for event in [SseEvent::Text(output.text.clone()), SseEvent::Done] {
+                    show_split(editor.as_ref(), &mut split, event);
+                }
+            }
+            None => print_markdown(&input.context().settings.display.read(), &output.text)?,
+        }
     }
     evaluate(input, output, abort_signal).await
 }
@@ -81,7 +94,10 @@ async fn evaluate(
     abort_signal: AbortSignal,
 ) -> Result<(String, Vec<ToolResult>)> {
     if output.is_cut {
-        say!(Warning, "{ANSWER_CUT}");
+        match &input.context().editor {
+            Some(editor) => editor.show(Shown::Cut),
+            None => say!(Warning, "{ANSWER_CUT}"),
+        }
     }
     let results = eval_input_calls(input, output.tool_calls, abort_signal).await?;
     check_invalid_streak(input.earlier_results(), &results)?;
@@ -96,9 +112,20 @@ pub async fn call_chat_completions_streaming(
     let (tx, rx) = unbounded_channel();
     let mut handler = SseHandler::new(tx, abort_signal.clone());
 
+    let show = async {
+        match &input.context().editor {
+            Some(editor) => {
+                show_stream(rx, editor.as_ref()).await;
+                Ok(())
+            }
+            None => {
+                render_stream(rx, &input.context().settings.display, abort_signal.clone()).await
+            }
+        }
+    };
     let (send_ret, render_ret) = tokio::join!(
         chat_completions_streaming(client, input, &mut handler),
-        render_stream(rx, &input.context().settings.display, abort_signal.clone()),
+        show,
     );
 
     let is_aborted = handler.abort().aborted();
@@ -121,6 +148,71 @@ pub async fn call_chat_completions_streaming(
         show!();
     }
     evaluate(input, output, abort_signal).await
+}
+
+async fn show_stream(mut rx: UnboundedReceiver<SseEvent>, editor: &dyn Editor) {
+    let mut split = SplitThinking::default();
+    while let Some(event) = rx.recv().await {
+        let is_done = matches!(event, SseEvent::Done);
+        show_split(editor, &mut split, event);
+        if is_done {
+            break;
+        }
+    }
+}
+
+fn show_split(editor: &dyn Editor, split: &mut SplitThinking, event: SseEvent) {
+    for event in split.split(event) {
+        match event {
+            SseEvent::Text(text) => editor.show(Shown::Text(&text)),
+            SseEvent::Thinking(text) => editor.show(Shown::Thought(&text)),
+            SseEvent::Done => {}
+        }
+    }
+}
+
+/// Sends the input, then the results of the tools it called until there are none.
+pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Input) -> Result<()> {
+    if input.is_empty() {
+        return Ok(());
+    }
+    while config.conversation.read().is_compressing_session() {
+        if abort_signal.aborted() {
+            bail!("Aborted.");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let client = input.create_client()?;
+    let mut input = input;
+    loop {
+        config.conversation.write().before_chat_completion(&input)?;
+        let reply = if abort_signal.aborted() {
+            // Such as during its tools: nothing more is sent.
+            Err(anyhow::anyhow!("Aborted."))
+        } else if input.stream() {
+            call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await
+        } else {
+            call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await
+        };
+        let (output, tool_results) = match reply {
+            Ok(reply) => reply,
+            Err(err) => {
+                if let Err(error) = config.conversation.write().keep_failed_turn(&input) {
+                    render_error(error.context("Failed to keep what the tools did"));
+                }
+                return Err(err);
+            }
+        };
+        config
+            .conversation
+            .write()
+            .after_chat_completion(&input, &output, &tool_results)?;
+        if tool_results.is_empty() {
+            Conversation::maybe_compress_session(config.clone());
+            return Ok(());
+        }
+        input = input.with_tool_round(output, tool_results);
+    }
 }
 
 #[cfg(test)]

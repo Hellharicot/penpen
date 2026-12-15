@@ -1,6 +1,6 @@
 //! Runs a tool as an external process.
 use crate::config::paths;
-use crate::utils::{IS_STDOUT_TERMINAL, run_command, temp_file};
+use crate::utils::{AbortSignal, IS_STDOUT_TERMINAL, run_command, run_unattended, temp_file};
 
 use anyhow::{Context, Result, anyhow};
 
@@ -17,6 +17,8 @@ pub struct ToolCommand {
     pub name: String,
     pub args: Vec<String>,
     pub envs: HashMap<String, String>,
+    /// Without a terminal: the folder it runs in, and what stops it.
+    pub unattended: Option<(PathBuf, AbortSignal)>,
 }
 
 impl ToolCommand {
@@ -25,6 +27,7 @@ impl ToolCommand {
             name: name.to_string(),
             args: vec![],
             envs: Default::default(),
+            unattended: None,
         }
     }
 }
@@ -39,6 +42,7 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
         name: cmd_name,
         args: cmd_args,
         mut envs,
+        unattended,
     } = command;
     let prompt = format!("Call {cmd_name} {}", cmd_args.join(" "));
     let cmd_args: Vec<String> = cmd_args
@@ -93,8 +97,11 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
     if *IS_STDOUT_TERMINAL {
         crate::utils::ui::note(crate::utils::ui::Kind::Dim, &prompt);
     }
-    let exit_code = run_command(&cmd_name, &cmd_args, Some(envs))
-        .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;
+    let exit_code = match &unattended {
+        Some((cwd, signal)) => run_unattended(&cmd_name, &cmd_args, envs, cwd, signal),
+        None => run_command(&cmd_name, &cmd_args, Some(envs)),
+    }
+    .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;
     let mut output = None;
     if output_file.exists() {
         let contents =

@@ -14,6 +14,9 @@ use std::path::PathBuf;
 pub(in crate::chat) const STOPPED: &str =
     "(This turn stopped before its end. The tool calls above did run.)";
 
+/// The end of an answer that the user stopped.
+const CANCELLED: &str = "(The user stopped this reply.)";
+
 #[derive(Debug, Clone)]
 pub struct LastMessage {
     pub input: Input,
@@ -72,6 +75,12 @@ impl Conversation {
             ..LastMessage::new(input.clone(), String::new())
         });
         Ok(())
+    }
+
+    /// The user stopped the reply: what they said, and what they saw of the answer, stay.
+    pub fn keep_cancelled_turn(&mut self, input: &Input, answer: &str) -> Result<()> {
+        let output = format!("{answer}\n\n{CANCELLED}");
+        self.save_message(input, output.trim_start())
     }
 
     pub fn after_chat_completion(
