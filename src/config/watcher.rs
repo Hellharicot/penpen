@@ -81,6 +81,8 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
         Ok((new_settings, _)) => {
             *settings.providers.write() = new_settings.providers.read().clone();
             *settings.display.write() = new_settings.display.read().clone();
+            crate::utils::mascot::set_mascot(new_settings.display.read().mascot);
+            crate::utils::style::set_palette(new_settings.display.read().palette.clone());
             *settings.repl.write() = new_settings.repl.read().clone();
             *settings.sessions.write() = new_settings.sessions.read().clone();
             *settings.files.write() = new_settings.files.read().clone();

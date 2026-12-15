@@ -2,7 +2,7 @@
 use super::commands::{run_repl_command, send_message};
 use super::editor::create_editor;
 use super::prompt::ReplPrompt;
-use crate::chat::{AppContext, AssertState, Input, StateFlags};
+use crate::chat::{AppContext, Input};
 use crate::config::paths;
 use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::render::render_error;
@@ -43,15 +43,8 @@ impl Repl {
 
     /// `first_message` is sent before the user types anything.
     pub async fn run(&mut self, first_message: Option<String>) -> Result<()> {
-        if AssertState::False(StateFlags::AGENT).assert(self.config.conversation.read().state()) {
-            print!(
-                r#"Welcome to {} {}
-Type ":help" for additional help.
-"#,
-                env!("CARGO_CRATE_NAME"),
-                env!("CARGO_PKG_VERSION"),
-            )
-        }
+        let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
+        crate::utils::mascot::hello(&["", &welcome, "Type \":help\" for help."]);
 
         if let Some(text) = first_message {
             let input = Input::from_str(&self.config, &text, None);
@@ -70,6 +63,8 @@ Type ":help" for additional help.
             match sig {
                 Ok(Signal::Success(line)) => {
                     self.abort_signal.reset();
+                    // A new message: the penguin forgets how the last one went.
+                    crate::utils::mascot::set_mood(crate::utils::mascot::Eye::Open);
                     match run_repl_command(&self.config, self.abort_signal.clone(), &line).await {
                         Ok(exit) => {
                             if exit {

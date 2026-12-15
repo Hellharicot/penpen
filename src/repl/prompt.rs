@@ -1,7 +1,7 @@
 use crate::chat::Conversation;
 use crate::config::settings::Shared;
 
-use reedline::{Prompt, PromptHistorySearch, PromptHistorySearchStatus};
+use reedline::{Color, Prompt, PromptHistorySearch, PromptHistorySearchStatus};
 
 use std::borrow::Cow;
 
@@ -25,6 +25,23 @@ impl Prompt for ReplPrompt {
 
     fn render_prompt_right(&self) -> Cow<'_, str> {
         Cow::Owned(self.conversation.read().render_prompt_right())
+    }
+
+    /// The status colors itself, from the palette: reedline must not paint over it.
+    fn get_prompt_color(&self) -> Color {
+        Color::Default
+    }
+
+    fn get_prompt_multiline_color(&self) -> Color {
+        Color::Default
+    }
+
+    fn get_indicator_color(&self) -> Color {
+        Color::Default
+    }
+
+    fn get_prompt_right_color(&self) -> Color {
+        Color::Default
     }
 
     fn render_prompt_indicator(&self, _prompt_mode: reedline::PromptEditMode) -> Cow<'_, str> {

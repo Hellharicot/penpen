@@ -46,7 +46,7 @@ unicode-segmentation = "1.11.0"
 html_to_markdown = "0.1.0"
 which = "8.0.0"
 fuzzy-matcher = "0.3.7"
-terminal-colorsaurus = "0.4.8"
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [dependencies.reqwest]
 version = "0.12.0"

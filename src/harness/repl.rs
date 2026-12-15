@@ -30,6 +30,7 @@ use crate::harness::{
     project_harness_dir, repo_root,
 };
 use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, FAILED, MERGE, NEXT, OK, PAUSED, WARNING};
+use crate::utils::mascot::{Eye, say};
 use crate::utils::{
     AbortSignal, confirm, dimmed_text, edit_text, ensure_newline_if_needed, select_menu,
 };
@@ -425,7 +426,7 @@ pub async fn run_tasks(
                 return Ok(false);
             }
             attempts::forget_task(&task.id);
-            println!("{OK} task {} done.", task.id);
+            say(Eye::Happy, OK, &format!("task {} done.", task.id));
             continue;
         }
         let is_new_failure = attempts::failure_count(&task.id) > failures_before;
@@ -479,7 +480,7 @@ async fn settle(config: &AppContext, dir: &Path, task: &BacklogTask, next: Next)
             }
             mark_task_done(dir, &task.id)?;
             attempts::forget_task(&task.id);
-            println!("{OK} task {} accepted.", task.id);
+            say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
             Ok(true)
         }
         Next::Stop => {
@@ -872,7 +873,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         match apply_close_action(&dir, action) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
-                    CloseAction::Merge => println!("{OK} Merged into `{parent}`."),
+                    CloseAction::Merge => say(Eye::Happy, OK, &format!("Merged into `{parent}`.")),
                     _ => println!("{OK} Abandoned. `{parent}` is as it was."),
                 }
                 println!("{OK} Its documents are in `{}`.", archive.display());

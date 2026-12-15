@@ -101,8 +101,41 @@ An agent that lists others in `delegates` gets the `delegate` tool. The agent it
 
 Cached tokens are a part of the input. The cost says when it is estimated, or misses a model without a price.
 
-## Look and Prompt
+## Look and Status
 
-PenPen highlights replies and code with a dark or a light theme, the one of your terminal unless `repl.theme` says otherwise. A `dark.tmTheme` or `light.tmTheme` file in `~/.config/penpen/` replaces the built-in one.
+PenPen renders the Markdown of replies: headings, *italics*, **bold**, ~~strikethrough~~, `code`, links, lists, quotes, tables, and code blocks highlighted in their language. Long lines wrap at the width of the terminal, under the text of their item or quote, and a table too wide narrows its columns and wraps its cells. Code keeps its lines, so that it can be copied, unless `repl.wrap_code` is set. `repl.wrap` takes a width, or `no`, and `repl.highlight: false` keeps the layout without colors.
 
-`repl.left_prompt` and `repl.right_prompt` set your own prompts. [config.example.yaml](../config.example.yaml) lists what they can show, such as the model, the session, the tokens used or the cost.
+It uses the 16 colors of your terminal, so it takes the look of your terminal's theme, whatever it is. To change one, set it in the `colors` section of `config.yaml`, in the group of where it shows: `reply` for the Markdown of replies, `code` for code blocks, `notes` for what PenPen says around them. [config.example.yaml](../config.example.yaml) lists every entry with what it colors. A color is a terminal color such as `bright_blue`, or a hex value such as `'#7aa2f7'`. `NO_COLOR` turns colors off.
+
+```yaml
+colors:
+  reply:
+    heading: '#7aa2f7'            # # Titles
+  code:
+    comment: bright_black         # // Comments
+```
+
+Above the input, a status line shows the segments of `repl.status`, in order. Each segment has its fields, and the colors of its background and text:
+
+```yaml
+repl:
+  status:
+    - fields: [mode]
+      background: blue
+      text: black
+    - fields: [penpen, model, reasoning, agent, session]
+      background: bright_black
+      text: bright_white
+    - fields: [tokens, cost]      # No background: plain text, after the others
+```
+
+The fields are `penpen`, `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached` and `cost`. With `repl.status_style: blocks`, the default, the segments stand on blocks, and lines link them to the input:
+
+```
+╭─░▒▓ CHAT ▓▒░ ( o > mistral-small-latest │ coder │ work ▓▒░ 12.4k tok · $0.003
+╰─❯
+```
+
+`plain` puts them on one line, each in the color of its background.
+
+`penpen` is the mascot, a penguin's head. Its eye shows how the last message went until you send the next one: `^` when a task is done, `@` when you are asked something, `x` after an error. While a reply arrives, PenPen follows it, blinking now and then, and leaves once it is complete. It says hello when PenPen starts. `repl.mascot: false` turns it off.

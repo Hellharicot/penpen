@@ -17,7 +17,7 @@ pub async fn ensure_clients() -> Result<()> {
         return Ok(());
     }
     // Also refuses a config made for an older PenPen, before asking anything.
-    let (settings, _) = load_settings(false)?;
+    let (settings, _) = load_settings()?;
     if !settings.providers.read().clients.is_empty() {
         return Ok(());
     }
@@ -70,7 +70,7 @@ fn ask(label: &str, help: Option<&str>) -> Result<String> {
 
 /// Writes it in a new `config.yaml`. One that exists already is for the user to change.
 fn choose_chat_model() -> Result<()> {
-    let (settings, _) = load_settings(false)?;
+    let (settings, _) = load_settings()?;
     let models = list_models(&settings.providers.read());
     let active: Vec<_> = models
         .iter()

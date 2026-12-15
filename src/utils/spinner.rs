@@ -1,3 +1,4 @@
+use super::mascot::{self, STEP};
 use super::{AbortSignal, IS_STDOUT_TERMINAL, poll_abort_signal, wait_abort_signal};
 
 use anyhow::{Result, bail};
@@ -5,7 +6,7 @@ use crossterm::{cursor, queue, style, terminal};
 use std::{
     future::Future,
     io::{Write, stdout},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     sync::{
@@ -15,10 +16,13 @@ use tokio::{
     time::interval,
 };
 
+/// One line: the penguin waiting, or a spinner when it is off.
 #[derive(Debug, Default)]
 pub struct SpinnerInner {
     index: usize,
     message: String,
+    /// When the penguin started to wait.
+    walking_since: Option<Instant>,
 }
 
 impl SpinnerInner {
@@ -27,6 +31,9 @@ impl SpinnerInner {
     fn step(&mut self) -> Result<()> {
         if !*IS_STDOUT_TERMINAL || self.message.is_empty() {
             return Ok(());
+        }
+        if mascot::is_shown() {
+            return self.walk();
         }
         let mut writer = stdout();
         let frame = Self::DATA[self.index % Self::DATA.len()];
@@ -38,6 +45,25 @@ impl SpinnerInner {
         }
         writer.flush()?;
         self.index += 1;
+        Ok(())
+    }
+
+    /// The penguin's head, on the line of the message.
+    fn walk(&mut self) -> Result<()> {
+        let mut writer = stdout();
+        let since = *self.walking_since.get_or_insert_with(Instant::now);
+        let step = (since.elapsed().as_millis() / STEP.as_millis()) as usize;
+        let text = format!("{}{:<3}", self.message.trim_start(), ".".repeat(step % 4));
+        let line = mascot::waiting(since.elapsed(), &text);
+        let clear = terminal::Clear(terminal::ClearType::CurrentLine);
+        queue!(
+            writer,
+            cursor::Hide,
+            cursor::MoveToColumn(0),
+            clear,
+            style::Print(line)
+        )?;
+        writer.flush()?;
         Ok(())
     }
 
@@ -54,6 +80,7 @@ impl SpinnerInner {
             return Ok(());
         }
         self.message.clear();
+        self.walking_since = None;
         let mut writer = stdout();
         queue!(
             writer,

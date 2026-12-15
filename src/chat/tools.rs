@@ -84,7 +84,7 @@ async fn eval_calls(
             WEB_SEARCH => web_search_title(&context.settings.search.read()),
             name => name.to_string(),
         };
-        print_tool_call(&context.settings.display, &title, &call.arguments);
+        print_tool_call(&title, &call.arguments);
         let mut output = match (refuse_invalid_arguments(&mut call), input) {
             (Some(refusal), _) => refusal,
             (None, Some(input)) => eval_offered_call(input, &call, abort_signal.clone()).await,

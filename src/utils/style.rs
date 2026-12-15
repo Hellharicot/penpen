@@ -1,0 +1,430 @@
+//! What PenPen draws: lines of styled spans, colored by role from a palette. They print as
+//! terminal colors today, and map one-to-one to the `Line` and `Span` of Ratatui later.
+//!
+//! By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of
+//! the terminal's own theme. The `colors` section of `config.yaml` overrides any of them.
+use super::NO_COLOR;
+
+use anyhow::{Result, bail};
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, RwLock};
+
+/// The palette of the settings, for what prints outside of a reply: warnings, errors, the
+/// penguin. Set at startup, and when `config.yaml` changes.
+static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(Default::default);
+
+pub fn set_palette(palette: Palette) {
+    *PALETTE.write().unwrap_or_else(|v| v.into_inner()) = palette;
+}
+
+/// `text` in the color of `role`, unless `NO_COLOR` is set.
+pub fn paint(role: Role, text: &str) -> String {
+    paint_with(Style::role(role), text)
+}
+
+pub fn paint_with(style: Style, text: &str) -> String {
+    let palette = PALETTE.read().unwrap_or_else(|v| v.into_inner());
+    Line::new(vec![Span::new(text, style)]).to_ansi(&palette, !*NO_COLOR)
+}
+
+/// A color of the terminal's palette, by its number, or an exact one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Color {
+    /// The default color of the terminal's text.
+    Default,
+    /// 0 to 15: black, red, green, yellow, blue, magenta, cyan, white, then their bright ones.
+    Ansi(u8),
+    Rgb(u8, u8, u8),
+}
+
+const ANSI_NAMES: [&str; 16] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "bright_black",
+    "bright_red",
+    "bright_green",
+    "bright_yellow",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
+    "bright_white",
+];
+
+impl Color {
+    /// `blue`, `bright_black`, `default` or `#7aa2f7`.
+    pub fn parse(value: &str) -> Result<Self> {
+        let value = value.trim().to_lowercase();
+        if value == "default" {
+            return Ok(Color::Default);
+        }
+        if let Some(index) = ANSI_NAMES.iter().position(|v| *v == value) {
+            return Ok(Color::Ansi(index as u8));
+        }
+        let hex = value.strip_prefix('#').unwrap_or_default();
+        let channel = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+        match (hex.len(), channel(0), channel(2), channel(4)) {
+            (6, Some(r), Some(g), Some(b)) => Ok(Color::Rgb(r, g, b)),
+            _ => bail!(
+                "`{value}` is not a color: use `default`, a terminal color such as `blue` or \
+                 `bright_black`, or a hex value such as `#7aa2f7`"
+            ),
+        }
+    }
+
+    fn fg_code(self) -> Option<String> {
+        match self {
+            Color::Default => None,
+            Color::Ansi(n) if n < 8 => Some(format!("{}", 30 + n)),
+            Color::Ansi(n) => Some(format!("{}", 90 + n - 8)),
+            Color::Rgb(r, g, b) => Some(format!("38;2;{r};{g};{b}")),
+        }
+    }
+
+    fn bg_code(self) -> Option<String> {
+        match self {
+            Color::Default => None,
+            Color::Ansi(n) if n < 8 => Some(format!("{}", 40 + n)),
+            Color::Ansi(n) => Some(format!("{}", 100 + n - 8)),
+            Color::Rgb(r, g, b) => Some(format!("48;2;{r};{g};{b}")),
+        }
+    }
+}
+
+/// What a color is for: each one is an entry of the `colors` section, in its group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Role {
+    Text,
+    Heading,
+    Link,
+    InlineCode,
+    Quote,
+    ListMarker,
+    Keyword,
+    String,
+    Number,
+    Function,
+    Type,
+    Comment,
+    Dim,
+    Success,
+    Warning,
+    Error,
+}
+
+/// Each role: its group and name in `colors`, its default color, and what it colors.
+pub const ROLES: [(Role, &str, &str, Color, &str); 16] = [
+    (
+        Role::Text,
+        "reply",
+        "text",
+        Color::Default,
+        "The text of replies",
+    ),
+    (
+        Role::Heading,
+        "reply",
+        "heading",
+        Color::Ansi(4),
+        "# Titles",
+    ),
+    (Role::Link, "reply", "link", Color::Ansi(6), "[Links](...)"),
+    (
+        Role::InlineCode,
+        "reply",
+        "inline_code",
+        Color::Ansi(3),
+        "`Code` in a sentence",
+    ),
+    (Role::Quote, "reply", "quote", Color::Ansi(8), "> Quotes"),
+    (
+        Role::ListMarker,
+        "reply",
+        "list_marker",
+        Color::Ansi(4),
+        "• and 1. before items",
+    ),
+    (
+        Role::Keyword,
+        "code",
+        "keyword",
+        Color::Ansi(5),
+        "fn, let, if, return...",
+    ),
+    (
+        Role::String,
+        "code",
+        "string",
+        Color::Ansi(2),
+        "\"Strings\"",
+    ),
+    (
+        Role::Number,
+        "code",
+        "number",
+        Color::Ansi(3),
+        "42, true, null",
+    ),
+    (
+        Role::Function,
+        "code",
+        "function",
+        Color::Ansi(4),
+        "Names of functions",
+    ),
+    (
+        Role::Type,
+        "code",
+        "type",
+        Color::Ansi(6),
+        "Names of types and classes",
+    ),
+    (
+        Role::Comment,
+        "code",
+        "comment",
+        Color::Ansi(8),
+        "// Comments",
+    ),
+    (
+        Role::Dim,
+        "notes",
+        "dim",
+        Color::Ansi(8),
+        "Tool calls, hints, borders, what the model thinks",
+    ),
+    (
+        Role::Success,
+        "notes",
+        "success",
+        Color::Ansi(2),
+        "Work done, lines added to a file",
+    ),
+    (
+        Role::Warning,
+        "notes",
+        "warning",
+        Color::Ansi(3),
+        "Warnings",
+    ),
+    (
+        Role::Error,
+        "notes",
+        "error",
+        Color::Ansi(1),
+        "Errors, lines removed from a file",
+    ),
+];
+
+impl Role {
+    pub fn index(self) -> usize {
+        ROLES.iter().position(|v| v.0 == self).unwrap_or_default()
+    }
+
+    pub fn from_index(index: usize) -> Role {
+        ROLES.get(index).map_or(Role::Text, |v| v.0)
+    }
+}
+
+/// The color of each role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Palette {
+    colors: [Color; ROLES.len()],
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            colors: ROLES.map(|v| v.3),
+        }
+    }
+}
+
+/// The `colors` section: groups, then roles and their colors.
+pub type ColorsConfig = HashMap<String, HashMap<String, String>>;
+
+impl Palette {
+    pub fn from_config(colors: &ColorsConfig) -> Result<Self> {
+        let mut palette = Self::default();
+        for (group, entries) in colors {
+            if !ROLES.iter().any(|v| v.1 == group) {
+                bail!("`colors.{group}` is not a group: use reply, code or notes");
+            }
+            for (key, value) in entries {
+                let found = ROLES.iter().position(|v| v.1 == group && v.2 == key);
+                let Some(index) = found else {
+                    let keys: Vec<_> = ROLES.iter().filter(|v| v.1 == group).map(|v| v.2).collect();
+                    bail!(
+                        "`colors.{group}.{key}` is not a color: use {}",
+                        keys.join(", ")
+                    );
+                };
+                let color = Color::parse(value);
+                palette.colors[index] =
+                    color.map_err(|e| anyhow::anyhow!("`colors.{group}.{key}`: {e}"))?;
+            }
+        }
+        Ok(palette)
+    }
+
+    pub fn color(&self, role: Role) -> Color {
+        self.colors[role.index()]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Style {
+    pub role: Option<Role>,
+    /// Instead of that of the role, such as those of a segment of the status line.
+    pub color: Option<Color>,
+    pub bg: Option<Color>,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+}
+
+impl Style {
+    pub fn role(role: Role) -> Self {
+        Self {
+            role: Some(role),
+            ..Default::default()
+        }
+    }
+
+    fn codes(self, palette: &Palette) -> Vec<String> {
+        let mut codes = vec![];
+        if self.bold {
+            codes.push("1".to_string());
+        }
+        if self.italic {
+            codes.push("3".to_string());
+        }
+        if self.underline {
+            codes.push("4".to_string());
+        }
+        if self.strike {
+            codes.push("9".to_string());
+        }
+        let color = self.color.or(self.role.map(|v| palette.color(v)));
+        codes.extend(color.and_then(Color::fg_code));
+        codes.extend(self.bg.and_then(Color::bg_code));
+        codes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub style: Style,
+}
+
+impl Span {
+    pub fn new(text: impl Into<String>, style: Style) -> Self {
+        Self {
+            text: text.into(),
+            style,
+        }
+    }
+
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self::new(text, Style::default())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Line {
+    pub spans: Vec<Span>,
+}
+
+impl Line {
+    pub fn new(spans: Vec<Span>) -> Self {
+        Self { spans }
+    }
+
+    pub fn plain_text(&self) -> String {
+        self.spans.iter().map(|v| v.text.as_str()).collect()
+    }
+
+    /// With the escape codes of the terminal, or without when there is no color.
+    pub fn to_ansi(&self, palette: &Palette, color: bool) -> String {
+        if !color {
+            return self.plain_text();
+        }
+        let mut out = String::new();
+        for span in &self.spans {
+            let codes = span.style.codes(palette);
+            match codes.is_empty() {
+                true => out.push_str(&span.text),
+                false => out.push_str(&format!("\x1b[{}m{}\x1b[0m", codes.join(";"), span.text)),
+            }
+        }
+        out
+    }
+}
+
+/// Without the escape codes of the terminal.
+#[cfg(test)]
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Color, Line, Palette, Role, Span, Style};
+
+    use std::collections::HashMap;
+
+    #[test]
+    fn colors_are_those_of_the_terminal_unless_the_user_chooses() {
+        let palette = Palette::default();
+        assert_eq!(palette.color(Role::Error), Color::Ansi(1));
+        assert_eq!(palette.color(Role::Text), Color::Default);
+        let group = |group: &str, key: &str, value: &str| {
+            let entries = HashMap::from([(key.to_string(), value.to_string())]);
+            HashMap::from([(group.to_string(), entries)])
+        };
+        let mine = Palette::from_config(&group("reply", "heading", "#7aa2f7")).unwrap();
+        assert_eq!(mine.color(Role::Heading), Color::Rgb(0x7a, 0xa2, 0xf7));
+        assert_eq!(mine.color(Role::Link), Color::Ansi(6));
+        let error = Palette::from_config(&group("reply", "keyword", "blue")).unwrap_err();
+        assert!(error.to_string().contains("list_marker"), "{error}");
+        let error = Palette::from_config(&group("status", "x", "blue")).unwrap_err();
+        assert!(
+            error.to_string().contains("reply, code or notes"),
+            "{error}"
+        );
+        assert!(Color::parse("#12345").is_err() && Color::parse("blu").is_err());
+    }
+
+    #[test]
+    fn a_line_prints_with_or_without_color() {
+        let style = Style {
+            italic: true,
+            ..Style::role(Role::Error)
+        };
+        let line = Line::new(vec![Span::plain("a "), Span::new("b", style)]);
+        let palette = Palette::default();
+        assert_eq!(line.to_ansi(&palette, true), "a \x1b[3;31mb\x1b[0m");
+        assert_eq!(line.to_ansi(&palette, false), "a b");
+    }
+}

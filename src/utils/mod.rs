@@ -7,11 +7,12 @@ mod git;
 mod html_to_md;
 pub mod icons;
 mod loader;
+pub mod mascot;
 mod menu;
 mod path;
-mod render_prompt;
 mod request;
 mod spinner;
+pub mod style;
 mod variables;
 
 pub use self::abort_signal::{
@@ -30,7 +31,6 @@ pub use self::menu::{confirm, edit_text, select_menu};
 pub use self::path::{
     InputFile, get_patch_extension, list_file_names, list_input_files, resolve_home_dir,
 };
-pub use self::render_prompt::render_prompt;
 pub use self::request::{
     DEFAULT_EXTENSION, MEDIA_URL_EXTENSION, fetch_with_loaders, read_response,
 };
@@ -185,37 +185,19 @@ pub fn indent_text<T: ToString>(s: T, size: usize) -> String {
 }
 
 pub fn error_text(input: &str) -> String {
-    color_text(input, anstyle::Color::Ansi(anstyle::AnsiColor::Red))
+    style::paint(style::Role::Error, input)
 }
 
 pub fn warning_text(input: &str) -> String {
-    color_text(input, anstyle::Color::Ansi(anstyle::AnsiColor::Yellow))
+    style::paint(style::Role::Warning, input)
 }
 
-pub fn color_text(input: &str, color: anstyle::Color) -> String {
-    if *NO_COLOR {
-        return input.to_string();
-    }
-    format!(
-        "{}{}{}",
-        anstyle::Style::new().fg_color(Some(color)).render(),
-        input,
-        anstyle::Reset
-    )
+pub fn color_text(input: &str, role: style::Role) -> String {
+    style::paint(role, input)
 }
 
 pub fn dimmed_text(input: &str) -> String {
-    if *NO_COLOR {
-        return input.to_string();
-    }
-    format!(
-        "{}{}{}",
-        anstyle::Style::new()
-            .effects(anstyle::Effects::DIMMED)
-            .render(),
-        input,
-        anstyle::Reset
-    )
+    style::paint(style::Role::Dim, input)
 }
 
 pub fn newline_prefix_for_col(col: u16) -> &'static str {
@@ -230,71 +212,7 @@ pub fn ensure_newline_if_needed() -> &'static str {
     }
 }
 
-pub fn thinking_text(input: &str) -> String {
-    if *NO_COLOR {
-        return input.to_string();
-    }
-    format!(
-        "{}{}{}",
-        anstyle::Style::new()
-            .effects(anstyle::Effects::ITALIC | anstyle::Effects::DIMMED)
-            .render(),
-        input,
-        anstyle::Reset
-    )
-}
-
-fn parse_color(name: &str) -> Option<anstyle::Color> {
-    match name.to_ascii_lowercase().as_str() {
-        "black" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Black)),
-        "red" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Red)),
-        "green" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Green)),
-        "yellow" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Yellow)),
-        "blue" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Blue)),
-        "magenta" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Magenta)),
-        "cyan" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::Cyan)),
-        "white" => Some(anstyle::Color::Ansi(anstyle::AnsiColor::White)),
-        other => {
-            if let Some(fixed) = other.strip_prefix("fixed") {
-                fixed
-                    .trim_start_matches('(')
-                    .trim_end_matches(')')
-                    .parse::<u8>()
-                    .ok()
-                    .map(|n| anstyle::Color::Ansi256(anstyle::Ansi256Color::from(n)))
-            } else if let Some(rgb) = other.strip_prefix("rgb") {
-                let parts: Vec<u8> = rgb
-                    .trim_start_matches('(')
-                    .trim_end_matches(')')
-                    .split(',')
-                    .filter_map(|p| p.trim().parse::<u8>().ok())
-                    .collect();
-                if parts.len() == 3 {
-                    Some(anstyle::Color::Rgb(anstyle::RgbColor(
-                        parts[0], parts[1], parts[2],
-                    )))
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        }
-    }
-}
-
-pub fn tool_call_text(input: &str, color: Option<&str>) -> String {
-    if *NO_COLOR {
-        return input.to_string();
-    }
-    if let Some(c) = color.and_then(parse_color) {
-        return format!(
-            "{}{}{}",
-            anstyle::Style::new().fg_color(Some(c)).render(),
-            input,
-            anstyle::Reset
-        );
-    }
+pub fn tool_call_text(input: &str) -> String {
     dimmed_text(input)
 }
 

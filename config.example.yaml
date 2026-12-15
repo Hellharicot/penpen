@@ -20,20 +20,51 @@ start:
 repl:
   keybindings: emacs              # Or vi
   editor: null                    # Unset: $VISUAL or $EDITOR
-  wrap: null                      # Wraps the text: no, auto, or a width
+  wrap: auto                      # At the width of the terminal, at most a width such as 100, or no
   wrap_code: false
   highlight: true                 # Colors in the answers
   show_thinking: true             # What the model thinks before it answers
-  theme: null                     # dark or light. Unset: the one of the terminal
-  tool_color: null                # Of the `>> tool ...` lines. Unset: dimmed
-  # Your own prompts. These are the default ones:
-  # {?name ...} shows the rest when `name` is set, {!name ...} when it is not.
-  # In both modes: mode.code, mode.chat, model, agent, session, reasoning, thinking,
-  # consume_tokens, consume_cost, cached_tokens, cache_hit_rate, round. In CODE mode: code_pilot,
-  # code_branch. These are totals, but consume_percent: how full the last request left the
-  # context. round is the messages in a chat, and the requests in CODE mode.
-  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {session}{?agent /}}{agent}{color.cyan}{?session )}{!session >}{color.reset} '
-  right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
+  mascot: true                    # PenPen: it follows replies as they arrive, and reacts
+  # The status line above the input: segments, in this order. Each has fields, and the colors
+  # of its background and its text. A segment without background is plain text, after the
+  # others. The fields: penpen (the mascot: its eye shows how the last message went),
+  # mode, model, reasoning, agent, session, branch (that of CODE mode), tokens, context (how
+  # full the last request left it), cached (the share of input read from the cache), cost.
+  status:
+    - fields: [mode]
+      background: blue
+      text: black
+    - fields: [penpen, model, reasoning, agent, session]
+      background: bright_black
+      text: bright_white
+    - fields: [tokens, cost]
+  status_style: blocks            # Segments on blocks, linked to the input. Or plain: one line
+
+# ---- Colors ----
+# PenPen uses the 16 colors of your terminal, so it takes the look of its theme. To change
+# what an entry colors, give it a terminal color (black, red, green, yellow, blue, magenta,
+# cyan, white, bright_black... bright_white), `default`, or a hex value such as '#7aa2f7'.
+# These are the defaults:
+colors:
+  reply:                          # The Markdown of replies
+    # text: default               # The text of replies
+    # heading: blue               # # Titles
+    # link: cyan                  # [Links](...)
+    # inline_code: yellow         # `Code` in a sentence
+    # quote: bright_black         # > Quotes
+    # list_marker: blue           # • and 1. before items
+  code:                           # Code blocks
+    # keyword: magenta            # fn, let, if, return...
+    # string: green               # "Strings"
+    # number: yellow              # 42, true, null
+    # function: blue              # Names of functions
+    # type: cyan                  # Names of types and classes
+    # comment: bright_black       # // Comments
+  notes:                          # What PenPen says, around the replies
+    # dim: bright_black           # Tool calls, hints, borders, what the model thinks
+    # success: green              # Work done, lines added to a file
+    # warning: yellow             # Warnings
+    # error: red                  # Errors, lines removed from a file
 
 # ---- Tools the model can use ----
 tools:

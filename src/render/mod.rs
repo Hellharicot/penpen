@@ -50,6 +50,11 @@ pub async fn render_stream(
     ret.map_err(|err| err.context("Failed to reader stream"))
 }
 
+/// The penguin is knocked out first, unless the user stopped what ran.
 pub fn render_error(err: anyhow::Error) {
+    let text = err.to_string().to_lowercase();
+    if !text.starts_with("aborted") && !text.starts_with("interrupted") {
+        crate::utils::mascot::knocked_out();
+    }
     eprintln!("{}", error_text(&pretty_error(&err)));
 }

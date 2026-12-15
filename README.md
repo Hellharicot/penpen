@@ -1,5 +1,12 @@
 # PenPen
 
+```
+ ___
+( o >
+/u  ){}
+\ _/_
+```
+
 [![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
 
 PenPen is a CLI for LLMs with two modes: CHAT, a REPL where models and agents answer, use tools and work on your files; and CODE, a pipeline of agents that specifies, plans, builds and reviews a feature, one commit at a time.
@@ -11,6 +18,19 @@ PenPen is a CLI for LLMs with two modes: CHAT, a REPL where models and agents an
 - **You stay in control.** Agents read your project freely, but ask before running a command you did not list, and you choose when to check their work: each change, each task, or the whole branch.
 - **European by default.** PenPen starts with Mistral, on its EU endpoint, and with Staan, a search API hosted in France. Each is one line away from another. [Why PenPen is European](docs/why-european.md).
 - **Open source**, under MIT or Apache 2.0.
+
+## Meet PenPen
+
+PenPen is also the mascot: a penguin with its drink, who keeps you company in the terminal.
+
+```
+ ___      ___      ___
+( o >    ( - >    ( x >
+/u  ){}  /u  ){}  /u  ){}
+\ _/_    \ _/_    \ _/_
+```
+
+It says hello when PenPen starts, and sits in the status line above your input. While a reply arrives, it follows the text and blinks now and then. Its eye shows how things went: `^` when work is done, `@` when you are asked something, `x` after an error. `repl.mascot: false` sends it home.
 
 ## Two Ways to Work
 

@@ -23,14 +23,6 @@ fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
     assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("80"));
     assert_eq!(vars.get("round").map(|s| s.as_str()), Some("1"));
-    let rendered = crate::utils::render_prompt(
-        "{consume_tokens} tok ({cache_hit_rate} cached, {cached_tokens} tok) round {round}",
-        &vars,
-    );
-    assert!(
-        rendered.contains("(80% cached, 80 tok) round 1"),
-        "{rendered}"
-    );
 }
 
 #[test]
@@ -52,11 +44,11 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("40%"));
     // consume_percent = context of the last request / max_input_tokens * 100 = 300/2000 = 15.
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("15"));
-    let rendered = crate::utils::render_prompt(
-        "{consume_tokens}({cache_hit_rate} cached, {consume_percent}%)",
-        &vars,
-    );
-    assert_eq!(rendered, "1200(40% cached, 15%)", "{rendered}");
+    let segment: crate::config::settings::StatusSegment =
+        serde_yaml_ng::from_str("fields: [tokens, cached, context]").unwrap();
+    config.settings.repl.write().status = vec![segment];
+    let status = crate::utils::style::strip_ansi(&config.render_status());
+    assert_eq!(status, "1.2k tok │ 40% cached │ 15% context", "{status}");
 }
 
 #[test]
@@ -107,10 +99,10 @@ fn prompt_in_code_mode_shows_the_code_tag() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     config.dev = Some(Box::new(crate::chat::FakeDevMode::default()));
-    let rendered = config.render_prompt_left();
+    let rendered = crate::utils::style::strip_ansi(&config.render_prompt_left());
     assert!(
-        rendered.starts_with("[CODE]"),
-        "CODE mode prompt must show [CODE], got: {rendered:?}"
+        rendered.contains("CODE") && rendered.ends_with("❯ "),
+        "the status must show CODE, then the input line: {rendered:?}"
     );
 }
 
@@ -129,8 +121,6 @@ fn thinking_var_full_flow_session_think_then_render_prompt() {
     config.session = Some(session);
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some("xxx"));
-    let rendered = crate::utils::render_prompt("{?thinking ({thinking})}", &vars);
-    assert_eq!(rendered, "(xxx)");
     let mut config2 = Conversation::default();
     let mut session2 = crate::chat::session::Session::new(&config2, "temp");
     session2.messages_mut().push(crate::client::Message::new(
@@ -139,10 +129,7 @@ fn thinking_var_full_flow_session_think_then_render_prompt() {
     ));
     config2.session = Some(session2);
     let vars2 = config2.generate_prompt_context();
-    assert_eq!(
-        crate::utils::render_prompt("{?thinking ({thinking})}", &vars2),
-        ""
-    );
+    assert_eq!(vars2.get("thinking").map(|s| s.as_str()), Some(""));
 }
 
 fn config_with_mistral_client(chat_model: &str, model_name: &str) -> Conversation {
@@ -176,8 +163,6 @@ fn set_reasoning_visible_after_set_model_in_chat() {
     );
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
-    let rendered = crate::utils::render_prompt("{?reasoning ({reasoning})}", &vars);
-    assert_eq!(rendered, "(high)");
     let info = config.sysinfo().unwrap();
     assert!(
         info.lines()
@@ -449,8 +434,6 @@ mod e2e_tests {
             Some("e2e analysis"),
             "the thinking variable must contain the last_message think outside a session"
         );
-        let rendered = crate::utils::render_prompt("R={thinking}", &vars);
-        assert_eq!(rendered, "R=e2e analysis");
     }
 }
 

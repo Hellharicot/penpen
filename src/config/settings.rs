@@ -5,6 +5,7 @@
 //! `Conversation` may read settings while its own lock is held, so the lock
 //! graph has no cycle.
 use crate::config::providers::ProviderEntry;
+use crate::utils::style::{Color, Palette};
 
 use anyhow::{Result, bail};
 use indexmap::IndexMap;
@@ -172,11 +173,12 @@ pub struct DisplaySettings {
     pub highlight: bool,
     /// Shows `<think>...</think>` blocks; `false` hides the model's reasoning.
     pub show_thinking: bool,
-    pub theme: Option<String>,
-    /// Color name for `>> tool ...` lines in the REPL (dimmed when unset).
-    pub tool_color: Option<String>,
+    /// The colors of the roles: those of the terminal, unless `colors` says otherwise.
+    pub palette: Palette,
     pub wrap: Option<String>,
     pub wrap_code: bool,
+    /// The penguin, which walks while a model works and reacts to what happens.
+    pub mascot: bool,
 }
 
 impl Default for DisplaySettings {
@@ -184,27 +186,69 @@ impl Default for DisplaySettings {
         Self {
             highlight: true,
             show_thinking: true,
-            theme: None,
-            tool_color: None,
-            wrap: None,
+            palette: Palette::default(),
+            wrap: Some("auto".into()),
             wrap_code: false,
+            mascot: true,
         }
     }
 }
 
-impl DisplaySettings {
-    pub fn light_theme(&self) -> bool {
-        matches!(self.theme.as_deref(), Some("light"))
+/// What the status line above the input can show, in the order the user lists them.
+pub const STATUS_FIELDS: [&str; 11] = [
+    "penpen",
+    "mode",
+    "model",
+    "reasoning",
+    "agent",
+    "session",
+    "tokens",
+    "context",
+    "cached",
+    "cost",
+    "branch",
+];
+
+/// A part of the status line: its fields, and the colors of its background and text. A
+/// segment without background is plain text, after the others.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatusSegment {
+    pub fields: Vec<String>,
+    #[serde(default)]
+    pub background: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+impl StatusSegment {
+    fn new(fields: &[&str], background: Option<&str>, text: Option<&str>) -> Self {
+        Self {
+            fields: fields.iter().map(|v| v.to_string()).collect(),
+            background: background.map(String::from),
+            text: text.map(String::from),
+        }
+    }
+
+    pub fn background(&self) -> Option<Color> {
+        self.background
+            .as_deref()
+            .and_then(|v| Color::parse(v).ok())
+    }
+
+    pub fn text(&self) -> Option<Color> {
+        self.text.as_deref().and_then(|v| Color::parse(v).ok())
     }
 }
 
-/// The line editor and its prompts.
+/// The line editor and the status line above it.
 #[derive(Debug, Clone)]
 pub struct ReplSettings {
     pub keybindings: String,
     pub editor: Option<String>,
-    pub left_prompt: Option<String>,
-    pub right_prompt: Option<String>,
+    pub status: Vec<StatusSegment>,
+    /// `blocks`, on colored backgrounds and linked to the input, or `plain`.
+    pub status_style: String,
 }
 
 impl Default for ReplSettings {
@@ -212,9 +256,39 @@ impl Default for ReplSettings {
         Self {
             keybindings: "emacs".into(),
             editor: None,
-            left_prompt: None,
-            right_prompt: None,
+            status: vec![
+                StatusSegment::new(&["mode"], Some("blue"), Some("black")),
+                StatusSegment::new(
+                    &["penpen", "model", "reasoning", "agent", "session"],
+                    Some("bright_black"),
+                    Some("bright_white"),
+                ),
+                StatusSegment::new(&["tokens", "cost"], None, None),
+            ],
+            status_style: "blocks".into(),
         }
+    }
+}
+
+impl ReplSettings {
+    pub fn check_status(segments: &[StatusSegment], style: &str) -> Result<()> {
+        if !["blocks", "plain"].contains(&style) {
+            bail!("`repl.status_style` is `{style}`: use `blocks` or `plain`");
+        }
+        for segment in segments {
+            for field in &segment.fields {
+                if !STATUS_FIELDS.contains(&field.as_str()) {
+                    bail!(
+                        "`repl.status` has `{field}`, which is not a field: use {}",
+                        STATUS_FIELDS.join(", ")
+                    );
+                }
+            }
+            for color in [&segment.background, &segment.text].into_iter().flatten() {
+                Color::parse(color).map_err(|e| anyhow::anyhow!("`repl.status`: {e}"))?;
+            }
+        }
+        Ok(())
     }
 }
 

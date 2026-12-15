@@ -390,19 +390,8 @@ impl Conversation {
         if !need_compress {
             return;
         }
-        let color = if config.settings.display.read().light_theme() {
-            anstyle::Color::Ansi(anstyle::AnsiColor::White)
-        } else {
-            anstyle::Color::Ansi(anstyle::AnsiColor::BrightBlack)
-        };
-        print!(
-            "\n{WORKING} {}Compressing the session.{}\n",
-            anstyle::Style::new()
-                .fg_color(Some(color))
-                .effects(anstyle::Effects::ITALIC)
-                .render(),
-            anstyle::Reset
-        );
+        let text = format!("{WORKING} Compressing the session.");
+        print!("\n{}\n", crate::utils::dimmed_text(&text));
         tokio::spawn(async move {
             if let Err(err) = Conversation::compress_session(&config).await {
                 warn!("Failed to compress the session: {err}");

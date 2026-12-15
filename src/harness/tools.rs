@@ -297,8 +297,15 @@ fn is_question(call: &ToolCall) -> bool {
     call.name == "request_info" || call.name == "escalate_user"
 }
 
+/// The penguin is surprised: someone needs the user.
 fn print_intervention_banner(context: &AppContext, message: &str) {
     let speaker = speaker(context);
+    if crate::utils::mascot::is_shown() {
+        println!();
+        let eye = crate::utils::mascot::Eye::Surprised;
+        crate::utils::mascot::say(eye, ' ', &format!("{speaker} {message}"));
+        return;
+    }
     println!("\n───── INTERVENTION REQUIRED ─────");
     println!("{speaker} {message}");
     println!("────────────────────────────────");
