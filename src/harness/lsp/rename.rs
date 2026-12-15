@@ -149,10 +149,13 @@ fn offset(text: &str, position: &Value) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rename, apply_edits};
+    #[cfg(unix)]
+    use super::Rename;
+    use super::apply_edits;
 
     use serde_json::{Value, json};
 
+    #[cfg(unix)]
     use std::fs;
 
     fn edit(line: usize, start: usize, end: usize, new: &str) -> Value {

@@ -77,26 +77,28 @@ pub fn resolve_home_dir(path: &str) -> String {
 }
 
 fn parse_glob(path_str: &str) -> Result<(String, Option<Vec<String>>, bool)> {
-    let glob_result =
-        if let Some(start) = path_str.find("/**/*.").or_else(|| path_str.find(r"\**\*.")) {
-            Some((start, 6, false))
-        } else if let Some(start) = path_str.find("**/*.").or_else(|| path_str.find(r"**\*.")) {
-            if start == 0 {
-                Some((start, 5, false))
-            } else {
-                None
-            }
-        } else if let Some(start) = path_str.find("/*.").or_else(|| path_str.find(r"\*.")) {
-            Some((start, 3, true))
-        } else if let Some(start) = path_str.find("*.") {
-            if start == 0 {
-                Some((start, 2, true))
-            } else {
-                None
-            }
+    let glob_result = if let Some(start) = [r"/**/*.", r"\**\*.", r"\**/*.", r"/**\*."]
+        .iter()
+        .find_map(|pattern| path_str.find(pattern))
+    {
+        Some((start, 6, false))
+    } else if let Some(start) = path_str.find("**/*.").or_else(|| path_str.find(r"**\*.")) {
+        if start == 0 {
+            Some((start, 5, false))
         } else {
             None
-        };
+        }
+    } else if let Some(start) = path_str.find("/*.").or_else(|| path_str.find(r"\*.")) {
+        Some((start, 3, true))
+    } else if let Some(start) = path_str.find("*.") {
+        if start == 0 {
+            Some((start, 2, true))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     if let Some((start, offset, current_only)) = glob_result {
         let mut base_path = path_str[..start].to_string();
         if base_path.is_empty() {
@@ -188,6 +190,11 @@ mod tests {
                 Some(vec!["md".into(), "txt".into()]),
                 false
             )
+        );
+        // A folder of Windows, then a pattern typed with `/`.
+        assert_eq!(
+            parse_glob("C:\\dir\\**/*.md").unwrap(),
+            ("C:\\dir".into(), Some(vec!["md".into()]), false)
         );
         assert_eq!(
             parse_glob("*.md").unwrap(),
