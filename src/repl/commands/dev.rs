@@ -168,9 +168,8 @@ fn check_plan() -> Result<()> {
     if crate::utils::confirm("No `audit.md` — skip the audit?", false) != Some(true) {
         bail!("`:phase plan` cancelled — run `:phase audit` first.");
     }
-    // The verdict is only indicative: the gate is the lock.
-    harness::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])?;
-    println!("{OK} Audit skipped — `audit.md` gate APPROVED (indicative verdict kept).");
+    harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
+    println!("{OK} Audit skipped.");
     Ok(())
 }
 

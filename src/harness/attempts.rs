@@ -5,24 +5,6 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 
 static ATTEMPTS: LazyLock<Mutex<Attempts>> = LazyLock::new(Default::default);
 
-/// Who can help after a failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Help {
-    Explorer,
-    Fixer,
-    User,
-}
-
-impl Help {
-    pub fn after(failures: usize) -> Self {
-        match failures {
-            0 | 1 => Self::Explorer,
-            2 => Self::Fixer,
-            _ => Self::User,
-        }
-    }
-}
-
 #[derive(Debug)]
 struct Attempt {
     failure: String,
@@ -167,7 +149,7 @@ pub fn forget_all() {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attempts, Help};
+    use super::Attempts;
 
     #[test]
     fn an_attempt_counts_once_whatever_was_reported() {
@@ -206,11 +188,5 @@ mod tests {
             .unwrap();
         assert!(advice < text.find("## Failed attempt 2").unwrap());
         assert_eq!(attempts.describe("T-2"), "");
-    }
-
-    #[test]
-    fn help_comes_from_the_explorer_then_the_fixer_then_the_user() {
-        let help: Vec<Help> = (1..=4).map(Help::after).collect();
-        assert_eq!(help, [Help::Explorer, Help::Fixer, Help::User, Help::User]);
     }
 }

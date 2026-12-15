@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 21] = [
+pub const BLACKBOARD_TOOLS: [&str; 22] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -30,6 +30,7 @@ pub const BLACKBOARD_TOOLS: [&str; 21] = [
     "write_architecture",
     "write_outline",
     "read_activity",
+    "read_execution",
 ];
 
 pub fn is_blackboard_tool(name: &str) -> bool {
@@ -42,6 +43,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_review" | "write_review" => Ok("review.md"),
         "read_exploration" | "write_exploration" => bail!("exploration tools handled separately"),
         "read_fix" | "write_fix" => Ok("fix.md"),
+        "read_execution" => Ok(crate::harness::control::EXECUTION_FILE),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
         "read_task" | "update_task" | "remove_task" => {
@@ -87,6 +89,22 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     let file = blackboard_file(tool)?;
     let path = dir.join(file);
 
+    if tool == "read_audit"
+        && crate::harness::state::audit_state(dir)?.gate
+            == Some(crate::harness::state::Gate::Skipped)
+    {
+        // The file, if any, is of earlier specs.
+        return Ok(json!({
+            "file": file,
+            "skipped": "The user skipped the audit: these specs have none. Go on with the other documents.",
+        }));
+    }
+    if tool == "read_execution" && !path.exists() {
+        return Ok(json!({
+            "file": file,
+            "missing": "The lead writes it at the end of Phase 4 (Exec): there is none yet. Go on with the other documents.",
+        }));
+    }
     if tool.starts_with("read_") {
         if !path.exists() {
             let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("unknown");

@@ -44,7 +44,7 @@ fn tasks_follow_their_outline() {
     let _ = fs::remove_dir_all(&base);
 }
 
-const TESTER_STEPS: usize = 3;
+const TESTER_STEPS: usize = 4;
 
 /// One answer of the model: the files it changes first, then the tool it calls, if any.
 struct Step {
@@ -138,9 +138,16 @@ fn script() -> Vec<Step> {
                 json!({"path": "tests/extra.txt", "content": "later"}),
             )),
         ),
+        // It asks the reviewer, and keeps its copy until the answer.
         step(
             "tester",
             "written: tests/extra.txt",
+            &[],
+            Some(("request_info", json!({"question": "Which word?"}))),
+        ),
+        step(
+            "tester",
+            "Answer to your question:\n\nlater",
             &[],
             Some((
                 "run_oracle",
@@ -193,7 +200,7 @@ async fn in_its_own_process() {
     .unwrap();
     config.conversation.write().code_model = Some("fake:model".into());
 
-    let result = run_tasks(&config, create_abort_signal()).await;
+    let result = run_tasks(&config, create_abort_signal(), None).await;
     let found = problems.lock().unwrap().clone();
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());
@@ -228,12 +235,14 @@ async fn check_approval(config: &AppContext, dir: &Path) {
     assert!(!is_approved && error.contains("the tester"), "{error}");
 
     config.settings.harness.write().test_commands = vec!["git grep".into()];
-    let calls = vec![call("ask_tester", json!({"question": "try T-3"}))];
-    let report = eval_tool_calls(config, calls, None)
-        .await
-        .unwrap()
-        .remove(0)
-        .output;
+    let ask = async |arguments: Value| {
+        let calls = vec![call("ask_tester", arguments)];
+        let results = eval_tool_calls(config, calls, None).await.unwrap();
+        results[0].output.clone()
+    };
+    let asked = ask(json!({"question": "try T-3"})).await;
+    assert_eq!(asked["question"], "Which word?", "{asked}");
+    let report = ask(json!({"question": "try T-3", "answer": "later"})).await;
     assert!(report["error"].is_null(), "{report}");
     assert!(
         report["tests_added"]
@@ -313,7 +322,7 @@ fn play(step: Step, body: &Value) -> Result<Value, String> {
     let agent = match (has_tool("write_outline"), has_tool("report_task")) {
         (true, false) => "outliner",
         (false, true) => "dev",
-        (false, false) if has_tool("escalate_user") && has_tool("run_oracle") => "tester",
+        (false, false) if has_tool("edit_file") && has_tool("run_oracle") => "tester",
         _ => "another agent",
     };
     let messages = body["messages"].as_array().unwrap();

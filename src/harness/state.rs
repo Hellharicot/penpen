@@ -84,14 +84,24 @@ pub enum Gate {
     Pending,
     #[serde(rename = "APPROVED")]
     Approved,
+    /// The user went on without an audit.
+    #[serde(rename = "SKIPPED")]
+    Skipped,
 }
 
 impl Gate {
+    pub fn is_passed(self) -> bool {
+        self != Gate::Pending
+    }
+
     pub fn parse(v: &str) -> Result<Gate> {
         match v {
             "PENDING" => Ok(Gate::Pending),
             "APPROVED" => Ok(Gate::Approved),
-            other => bail!("Invalid `gate` value `{other}` (expected PENDING | APPROVED)"),
+            "SKIPPED" => Ok(Gate::Skipped),
+            other => {
+                bail!("Invalid `gate` value `{other}` (expected PENDING | APPROVED | SKIPPED)")
+            }
         }
     }
 
@@ -99,6 +109,7 @@ impl Gate {
         match self {
             Gate::Pending => "PENDING",
             Gate::Approved => "APPROVED",
+            Gate::Skipped => "SKIPPED",
         }
     }
 }
@@ -137,6 +148,9 @@ pub struct BlackboardState {
     pub architecture: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backlog: Option<SimpleState>,
+    /// Approved by the lead, as the architecture is by the planner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksums: Option<HashMap<String, String>>,
     /// As of the pilot's last run: if nothing changed since, it is not run again.
@@ -161,12 +175,13 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
     }
 }
 
-pub const BLACKBOARD_FILES: [&str; 5] = [
+pub const BLACKBOARD_FILES: [&str; 6] = [
     "specs.yaml",
     "audit.md",
     "review.md",
     "fix.md",
     "architecture.md",
+    "execution.md",
 ];
 
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
@@ -208,6 +223,7 @@ pub fn state_key(file: &str) -> Option<&'static str> {
         "fix.md" => Some("fix"),
         "architecture.md" => Some("architecture"),
         "backlog.yaml" => Some("backlog"),
+        "execution.md" => Some("execution"),
         _ => None,
     }
 }
@@ -220,6 +236,7 @@ pub fn default_state(file: &str) -> Option<&'static str> {
         "fix.md" => Some("status: DRAFT"),
         "architecture.md" => Some("status: DRAFT"),
         "backlog.yaml" => Some("status: DRAFT"),
+        "execution.md" => Some("status: DRAFT"),
         _ => None,
     }
 }
@@ -231,6 +248,7 @@ pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
         "backlog.yaml" => Some("Phase 3 (Plan)"),
         "architecture.md" => Some("Phase 3 (Plan)"),
         "fix.md" => Some("Phase 4 (Exec)"),
+        "execution.md" => Some("Phase 4 (Exec)"),
         "review.md" => Some("Phase 5 (Review)"),
         _ => None,
     }
@@ -358,6 +376,7 @@ fn apply_legacy_pairs(state: &mut BlackboardState, file: &str, pairs: &[(String,
                 "exploration" => state.exploration.get_or_insert_with(SimpleState::default),
                 "fix" => state.fix.get_or_insert_with(SimpleState::default),
                 "architecture" => state.architecture.get_or_insert_with(SimpleState::default),
+                "execution" => state.execution.get_or_insert_with(SimpleState::default),
                 _ => return,
             };
             if s.status.is_none()
@@ -446,6 +465,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
         Some("fix") => state.fix,
         Some("architecture") => state.architecture,
         Some("backlog") => state.backlog,
+        Some("execution") => state.execution,
         _ => bail!("Not a blackboard file: {file}"),
     };
     Ok(s.unwrap_or_default())
@@ -453,7 +473,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
 
 fn default_simple(file: &str) -> SimpleState {
     match file {
-        "fix.md" | "architecture.md" => SimpleState {
+        "fix.md" | "architecture.md" | "execution.md" => SimpleState {
             status: Some(Status::Draft),
             verdict: None,
         },
@@ -496,6 +516,7 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
                 "fix" => &state.fix,
                 "architecture" => &state.architecture,
                 "backlog" => &state.backlog,
+                "execution" => &state.execution,
                 _ => &None,
             };
             if let Some(s) = s {
@@ -543,6 +564,7 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
                 "fix" => &mut state.fix,
                 "architecture" => &mut state.architecture,
                 "backlog" => &mut state.backlog,
+                "execution" => &mut state.execution,
                 _ => bail!("Not a blackboard file: {file}"),
             };
             let s = slot.get_or_insert_with(SimpleState::default);
@@ -677,7 +699,7 @@ pub fn deduce_phase(
         Status::Draft => Phase::Phase1Spec,
         Status::Locked => match audit.gate {
             Gate::Pending => Phase::Phase2Audit,
-            Gate::Approved => match plan.status {
+            Gate::Approved | Gate::Skipped => match plan.status {
                 Status::Draft => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
                     Verdict::Pending => Phase::Phase4Exec,

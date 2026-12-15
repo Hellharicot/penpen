@@ -1,5 +1,5 @@
 name: request_info
-description: Asks the lead for information you cannot find in the code. Ask everything you need at once, then stop; the answer comes as your next message, or as the result when the user answers directly.
+description: Asks the agent that called you (the lead for the fixer, the reviewer for the tester) for information you cannot find in the code. Ask everything you need at once, then stop; the answer comes as your next message, or as the result when the user answers directly.
 parameters:
   type: object
   properties:

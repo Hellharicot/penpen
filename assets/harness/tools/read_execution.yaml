@@ -1,0 +1,9 @@
+name: read_execution
+description: >-
+  Reads execution.md from the harness blackboard: the summary that the lead wrote at the end
+  of Phase 4 (Exec), with what each task changed, what failed, who helped, and what the user
+  decided.
+parameters:
+  type: object
+  properties: {}
+  required: []

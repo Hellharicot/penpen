@@ -1,6 +1,15 @@
 name: finish_execution
-description: Checks that all the tasks of the backlog are done, and fails if some are still pending. It merges nothing, as the user decides that after the review (Phase 5).
+description: >-
+  Writes your summary of the execution to execution.md, once all the tasks of the backlog are
+  done; fails while some are still pending. The reviewer reads it before judging the branch.
+  It merges nothing, as the user decides that after the review (Phase 5).
 parameters:
   type: object
-  properties: {}
-  required: []
+  properties:
+    summary:
+      type: string
+      description: >-
+        Markdown, starting with `# Execution`: for each task what it changed and, if it failed,
+        why, who helped and how it ended; then what stays fragile or unverified.
+  required:
+    - summary

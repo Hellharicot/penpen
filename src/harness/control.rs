@@ -9,7 +9,8 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
 
-pub const CONTROL_TOOLS: [&str; 10] = [
+pub const CONTROL_TOOLS: [&str; 11] = [
+    "route_task",
     "finish_specs",
     "finish_audit",
     "finish_execution",
@@ -94,11 +95,25 @@ pub fn eval_control_tool_in(
             }))
         }
         "finish_execution" => {
-            let transitions = finish_execution(dir)?;
+            let summary = arguments["summary"].as_str().unwrap_or_default();
+            let transitions = finish_execution(dir, summary)?;
             log_phase_transition(tool, "execution finished");
-            Ok(
-                json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
-            )
+            Ok(json!({
+                "tool": tool,
+                "file": EXECUTION_FILE,
+                "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+                "next": "End your turn with one sentence: the user is then asked to start the review.",
+            }))
+        }
+        "route_task" => {
+            let next = arguments["next"].as_str().unwrap_or_default();
+            let instructions = arguments["instructions"].as_str().unwrap_or_default();
+            let route = crate::harness::lead::choose(dir, next, instructions)?;
+            Ok(json!({
+                "tool": tool,
+                "next": route.next.as_str(),
+                "then": "End your turn now, in one sentence: the harness goes on with your choice.",
+            }))
         }
         "report_task" => {
             let task_id = arguments
@@ -134,6 +149,9 @@ pub fn eval_control_tool_in(
                 && is_valid_task_id(task_id)
                 && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
             {
+                let event =
+                    format!("%dev% stopped, and %outliner% completes the outline. {summary}");
+                crate::harness::lead::tell(dir, task_id, &event);
                 return Ok(json!({
                     "tool": tool,
                     "task_id": task_id,
@@ -366,9 +384,9 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.yaml`");
     }
     let audit = crate::harness::state::audit_state(dir)?;
-    if audit.gate != Some(crate::harness::state::Gate::Approved) {
+    if !audit.gate.is_some_and(|v| v.is_passed()) {
         bail!(
-            "`finish_backlog` locked: requires `gate: APPROVED` in `state.yaml` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
+            "`finish_backlog` locked: requires `gate: APPROVED` or `SKIPPED` in `state.yaml` (never `audit: APPROVED` — audit GO+APPROVED is not enough)"
         );
     }
     if !architecture_approved(dir)? {
@@ -397,7 +415,13 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     Ok(Vec::new())
 }
 
-pub fn finish_execution(dir: &Path) -> Result<Vec<Phase>> {
+/// Written by the lead at the end of the execution, for the review.
+pub const EXECUTION_FILE: &str = "execution.md";
+
+pub fn finish_execution(dir: &Path, summary: &str) -> Result<Vec<Phase>> {
+    if summary.trim().is_empty() {
+        bail!("`summary` is empty: write the summary of the execution, for the reviewer");
+    }
     let tasks = crate::harness::backlog::load_backlog(dir)?;
     if !tasks.is_empty()
         && !tasks
@@ -414,7 +438,15 @@ pub fn finish_execution(dir: &Path) -> Result<Vec<Phase>> {
             pending.join(", ")
         );
     }
+    crate::harness::state::write_body(dir, EXECUTION_FILE, summary)?;
+    update_state_typed(dir, EXECUTION_FILE, &[("status", "APPROVED")])?;
     Ok(Vec::new())
+}
+
+/// Set by the lead with its summary, it lets the review start.
+pub fn execution_approved(dir: &Path) -> Result<bool> {
+    let state = crate::harness::state::simple_state(dir, EXECUTION_FILE)?;
+    Ok(state.status == Some(crate::harness::state::Status::Approved))
 }
 
 pub fn is_valid_task_id(task_id: &str) -> bool {
@@ -490,6 +522,8 @@ pub fn report_task(
         }
         TaskStatus::Blocked => {
             let failures = record_failure(task_id, summary);
+            let event = format!("%dev% reported {task_id} as blocked:\n\n{summary}");
+            crate::harness::lead::tell(dir, task_id, &event);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
                 status,
@@ -661,8 +695,9 @@ mod tests {
     fn finish_execution_errors_while_tasks_pending() {
         let dir = temp_dir("exec-pending");
         phase4_blackboard(&dir);
-        let err = finish_execution(&dir).unwrap_err();
+        let err = finish_execution(&dir, "summary").unwrap_err();
         assert!(err.to_string().contains("T-1"), "got: {err}");
+        assert!(!dir.join(super::EXECUTION_FILE).exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -2,8 +2,8 @@
 //! dispatch of every harness tool.
 use crate::chat::{AppContext, NativeToolkit, NativeTools};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-use crate::config::settings::{Approval, HarnessSettings, Settings};
-use crate::function::Toolkit;
+use crate::config::settings::{Approval, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, Settings};
+use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
 use crate::harness::approval::{
     Decision as CommitDecision, MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit,
@@ -114,9 +114,9 @@ impl NativeTools for HarnessTools {
     ) -> Option<Value> {
         let output = eval_tool(context, call, abort_signal).await?;
         // Now, as the user may change the documents while the next tools run.
-        if output.get("error").is_none()
-            && let Err(err) = record_seen(context, call)
-        {
+        // The backlogger may have written before it failed.
+        let has_written = output.get("error").is_none() || call.name == "dispatch_backlogger";
+        if has_written && let Err(err) = record_seen(context, call) {
             println!("{WARNING} {err:#}");
         }
         Some(output)
@@ -146,7 +146,7 @@ async fn eval_tool(
     match refuse_erasing(context, call) {
         Ok(None) => {}
         Ok(Some(refusal)) => return Some(refusal),
-        Err(err) => return Some(json!({"error": err.to_string()})),
+        Err(err) => return Some(error_output(&err)),
     }
     if let Some(change) = backlog_change(call)
         && !ask_backlog_change(context, &change).await
@@ -162,13 +162,13 @@ async fn eval_tool(
     match check_review(context, call, abort_signal.clone()).await {
         Ok(None) => {}
         Ok(Some(refusal)) => return Some(refusal),
-        Err(err) => return Some(json!({"error": err.to_string()})),
+        Err(err) => return Some(error_output(&err)),
     }
     if is_control_tool(&call.name) {
         return Some(match check_report(context, call, abort_signal).await {
             Ok(None) => eval_control(call),
             Ok(Some(refusal)) => refusal,
-            Err(err) => json!({"error": err.to_string()}),
+            Err(err) => error_output(&err),
         });
     }
     if is_blackboard_tool(&call.name) {
@@ -276,8 +276,14 @@ fn log_tool_event(context: &AppContext, event: &str, call: &ToolCall, detail: &s
 fn to_output(result: Result<Option<Value>>) -> Value {
     match result {
         Ok(output) => output.unwrap_or(Value::Null),
-        Err(err) => json!({"error": err.to_string()}),
+        Err(err) => error_output(&err),
     }
+}
+
+/// With its causes: they say what to do. Some hold a whole reply of an API.
+fn error_output(err: &anyhow::Error) -> Value {
+    let error = truncate_tool_output_with(format!("{err:#}"), DEFAULT_MAX_TOOL_OUTPUT_CHARS);
+    json!({"error": error})
 }
 
 fn str_argument<'a>(call: &'a ToolCall, name: &str) -> &'a str {
@@ -306,11 +312,14 @@ fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Valu
     if !HARNESS_TOOLS.contains(&name) && pilot != "%tester%" {
         return None;
     }
-    if harness_role_tool_cap(pilot.trim_matches('%')).contains(&name) {
+    let tools = harness_role_tool_cap(pilot.trim_matches('%'));
+    if tools.contains(&name) {
         return None;
     }
     Some(json!({"error": format!(
-        "Tool `{name}` is not declared for the current role `{pilot}` (role cap enforced, fail-closed)"
+        "`{name}` was not run, as it is not a tool of `{pilot}`. Its tools are `{}`. Go on with \
+         these, and if the work needs more, say what is missing when you report or answer.",
+        tools.join("`, `")
     )}))
 }
 
@@ -520,7 +529,7 @@ fn eval_control(call: &ToolCall) -> Value {
         return json!({"error": format!("Unable to evaluate control tool `{}`", call.name)});
     };
     eval_control_tool_in(&dir, &mut ReplPrompter, &call.name, &call.arguments)
-        .unwrap_or_else(|err| json!({"error": err.to_string()}))
+        .unwrap_or_else(|err| error_output(&err))
 }
 
 /// CTRL+C stops the sub-agent only, so it gets a signal of its own. The user then tells
@@ -765,13 +774,10 @@ mod tests {
         .unwrap();
         assert_eq!(results.len(), 1);
         let err = results[0].output["error"].as_str().unwrap();
-        assert!(
-            err.contains("not declared for the current role"),
-            "err: {err}"
-        );
+        assert!(err.contains("is not a tool of"), "err: {err}");
         assert!(err.contains("ask_explorer"), "err: {err}");
         assert!(err.contains("%dev%"), "err: {err}");
-        assert!(err.contains("fail-closed"), "err: {err}");
+        assert!(err.contains("Its tools are"), "err: {err}");
     }
 
     #[test]
@@ -820,6 +826,251 @@ mod tests {
                 assert_eq!(results[0].output["error"], super::REFUSED, "{tool}");
             }
         }
+    }
+
+    #[test]
+    fn an_agent_is_told_the_cause_and_what_to_do() {
+        in_repository("explained", |dir| {
+            std::fs::write(dir.join("a.rs"), "one();\none();\n").unwrap();
+            let config = test_config();
+            config.settings.harness.write().approval = Approval::Merge;
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let error = |tool: &str, args: Value| {
+                let calls = vec![call(tool, args)];
+                let results = runtime.block_on(eval_tool_calls(&config, calls, None));
+                let output = results.unwrap().remove(0).output;
+                format!("{} {}", output["error"], output["reason"])
+            };
+            let edit = |old: &str| json!({"path": "a.rs", "old_text": old, "new_text": "two"});
+            let absent = error("edit_file", edit("three"));
+            assert!(absent.contains("Copy it exactly"), "{absent}");
+            let ambiguous = error("edit_file", edit("one"));
+            assert!(ambiguous.contains("add the lines around it"), "{ambiguous}");
+            let outside = error("read_specs", json!({}));
+            assert!(
+                outside.contains("`edit_file`") && outside.contains("`report_task`"),
+                "{outside}"
+            );
+            let refused = error("run_oracle", json!({"command": "python3 x.py"}));
+            assert!(refused.contains("is not allowed here"), "{refused}");
+            assert!(!refused.contains("Try again"), "{refused}");
+            let read = error("run_read", json!({"command": "python3 x.py"}));
+            assert!(
+                read.contains("Try again with the commands listed"),
+                "{read}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_long_diff_is_read_to_its_end() {
+        in_repository("long-diff", |dir| {
+            let git = |args: &[&str]| assert!(git(args).unwrap().0, "{args:?}");
+            git(&["config", "user.name", "t"]);
+            git(&["config", "user.email", "t@example.com"]);
+            for name in ["a.txt", "m.txt", "z.txt"] {
+                std::fs::write(dir.join(name), "old\n").unwrap();
+            }
+            git(&["add", "."]);
+            git(&["commit", "-qm", "x"]);
+            let long: String = (0..1500).map(|i| format!("line number {i} é\n")).collect();
+            std::fs::write(dir.join("a.txt"), &long).unwrap();
+            std::fs::write(dir.join("m.txt"), "middle\n").unwrap();
+            std::fs::write(dir.join("z.txt"), "the end\n").unwrap();
+            let config = test_config();
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("%fixer%".to_string());
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let read = |args: Value| {
+                let calls = vec![call("get_git_diff", args)];
+                runtime
+                    .block_on(eval_tool_calls(&config, calls, None))
+                    .unwrap()
+                    .remove(0)
+                    .output
+            };
+            let mut page = read(json!({}));
+            assert_eq!(page["files_after"], json!(["m.txt", "z.txt"]), "{page}");
+            let mut whole = page["diff"].as_str().unwrap().to_string();
+            while let Some(from) = page["next_line"].as_u64() {
+                page = read(json!({"from_line": from}));
+                whole += page["diff"].as_str().unwrap();
+                assert!(whole.len() < 100_000, "{page}");
+            }
+            let (_, expected, _) = crate::utils::git(&["diff", "HEAD"]).unwrap();
+            assert_eq!(whole.trim_end(), expected.trim_end());
+            let past = read(json!({"from_line": 99_999}))["error"].to_string();
+            assert!(past.contains("lines"), "{past}");
+        });
+    }
+
+    #[test]
+    fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
+        use crate::harness::state::{Phase, current_phase, read_state_file, update_state_typed};
+        in_repository("skipped-audit", |_| {
+            let dir = crate::harness::project_harness_dir().unwrap();
+            crate::harness::init_blackboard(&dir, "main").unwrap();
+            // Left by the round before.
+            crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
+            update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+            update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")]).unwrap();
+            assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
+            crate::harness::apply_phase_command("plan").unwrap();
+            let audit = read_state_file(&dir, "audit.md").unwrap();
+            assert!(
+                audit.contains(&("gate".into(), "SKIPPED".into())),
+                "{audit:?}"
+            );
+
+            let config = test_config();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let run = |pilot: &str, tool: &str, arguments: Value| {
+                dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+                let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
+                runtime.block_on(results).unwrap().remove(0).output
+            };
+            let read = run("%reviewer%", "read_audit", json!({}));
+            assert!(read["content"].is_null(), "an old audit: {read}");
+            assert!(read["skipped"].is_string(), "{read}");
+
+            update_state_typed(&dir, "architecture.md", &[("status", "APPROVED")]).unwrap();
+            let task = json!({"title": "t", "description": "d", "oracle": "true"});
+            assert!(run("%backlogger%", "add_task", task)["error"].is_null());
+            let finished = run("%planner%", "finish_backlog", json!({}));
+            assert!(finished["error"].is_null(), "{finished}");
+
+            std::fs::remove_file(dir.join("audit.md")).unwrap();
+            crate::harness::apply_phase_command("specs").unwrap();
+            let audit = read_state_file(&dir, "audit.md").unwrap();
+            assert!(
+                audit.contains(&("gate".into(), "PENDING".into())),
+                "{audit:?}"
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn the_plan_skips_an_audit_without_a_verdict_on_these_specs() {
+        use crate::harness::apply_phase_command;
+        use crate::harness::state::{read_state_file, update_state_typed};
+        in_repository("plan-without-audit", |_| {
+            let dir = crate::harness::project_harness_dir().unwrap();
+            crate::harness::init_blackboard(&dir, "main").unwrap();
+            let gate = || {
+                let state = read_state_file(&dir, "audit.md").unwrap();
+                state.into_iter().find(|v| v.0 == "gate").map(|v| v.1)
+            };
+            // Straight from the specs: there is no `audit.md`.
+            apply_phase_command("plan").unwrap();
+            assert_eq!(gate().as_deref(), Some("SKIPPED"));
+
+            apply_phase_command("specs").unwrap();
+            apply_phase_command("audit").unwrap();
+            update_state_typed(&dir, "audit.md", &[("verdict", "GO")]).unwrap();
+            apply_phase_command("plan").unwrap();
+            assert_eq!(gate().as_deref(), Some("APPROVED"));
+
+            // That `audit.md` is now of the specs before.
+            apply_phase_command("specs").unwrap();
+            assert!(dir.join("audit.md").exists());
+            apply_phase_command("plan").unwrap();
+            assert_eq!(gate().as_deref(), Some("SKIPPED"));
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn the_lead_routes_the_task_and_sums_up_the_execution() {
+        use crate::harness::backlog::{BacklogTask, mark_task_done, save_backlog};
+        use crate::harness::lead;
+        in_repository("lead-route", |_| {
+            let dir = crate::harness::project_harness_dir().unwrap();
+            crate::harness::init_blackboard(&dir, "main").unwrap();
+            let task = json!({"id": "T-1", "title": "t", "status": "pending", "oracle": "true"});
+            let task: BacklogTask = serde_json::from_value(task).unwrap();
+            save_backlog(&dir, &[task]).unwrap();
+            let config = test_config();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let run = |pilot: &str, tool: &str, arguments: Value| {
+                dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+                let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
+                runtime.block_on(results).unwrap().remove(0).output
+            };
+            let route = |next: &str| json!({"next": next, "instructions": "look at the parser"});
+
+            let refused = run("%dev%", "route_task", route("user"))["error"].to_string();
+            assert!(refused.contains("not a tool of"), "{refused}");
+            let unknown = run("%lead%", "route_task", route("tester"))["error"].to_string();
+            assert!(unknown.contains("`next`"), "{unknown}");
+            assert_eq!(lead::take_route(), None);
+            let chosen = run("%lead%", "route_task", route("fixer"));
+            assert!(chosen["error"].is_null(), "{chosen}");
+            assert_eq!(lead::take_route().unwrap().next, lead::Next::Fixer);
+            assert_eq!(lead::take_route(), None);
+            for delegation in ["dispatch_dev", "dispatch_fixer"] {
+                let error =
+                    run("%lead%", delegation, json!({"task_id": "T-1"}))["error"].to_string();
+                assert!(error.contains("not a tool of"), "{delegation}: {error}");
+            }
+
+            let summary = json!({"summary": "# Execution\n\nT-1 was hard."});
+            let early = run("%lead%", "finish_execution", summary.clone())["error"].to_string();
+            assert!(early.contains("T-1"), "{early}");
+            let none = run("%reviewer%", "read_execution", json!({}));
+            assert!(none["missing"].is_string(), "{none}");
+            mark_task_done(&dir, "T-1").unwrap();
+            assert!(!crate::harness::control::execution_approved(&dir).unwrap());
+            let done = run("%lead%", "finish_execution", summary);
+            assert!(done["error"].is_null(), "{done}");
+            assert!(crate::harness::control::execution_approved(&dir).unwrap());
+            // Entering the execution again calls for a new summary.
+            crate::harness::apply_phase_command("exec").unwrap();
+            assert!(!crate::harness::control::execution_approved(&dir).unwrap());
+            let read = run("%specifier%", "read_execution", json!({}));
+            assert!(read["content"].as_str().unwrap().contains("T-1 was hard."));
+
+            let commits = ["feat(T-1): t".to_string()];
+            let request = lead::build_summary_request(&dir, &commits, 10_000).unwrap();
+            assert!(request.contains("look at the parser"), "{request}");
+            assert!(request.contains("feat(T-1): t"), "{request}");
+            let plain = lead::plain_summary(&dir, &commits).unwrap();
+            assert!(
+                plain.contains("T-1 (done, failed at least once)"),
+                "{plain}"
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        });
+    }
+
+    #[test]
+    fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
+        in_repository("planner-backlog", |_| {
+            let dir = crate::harness::project_harness_dir().unwrap();
+            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::backlog::ensure_backlog_file(&dir).unwrap();
+            let config = test_config();
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".to_string());
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let calls = vec![call("read_tasks", json!({}))];
+            let read = runtime
+                .block_on(eval_tool_calls(&config, calls, None))
+                .unwrap();
+            assert!(read[0].output["error"].is_null(), "{}", read[0].output);
+
+            let seen = crate::harness::seen::Seen::by(&dir, "%planner%").unwrap();
+            let path = dir.join("backlog.yaml");
+            let write = |line: &str| {
+                let text = std::fs::read_to_string(&path).unwrap();
+                std::fs::write(&path, text + line).unwrap();
+            };
+            write("# by the backlogger\n");
+            seen.record("dispatch_backlogger").unwrap();
+            assert_eq!(seen.take_changes().unwrap(), None);
+            write("# by the user\n");
+            assert!(seen.refuse("dispatch_backlogger").unwrap().is_some());
+            let _ = std::fs::remove_dir_all(dir);
+        });
     }
 
     /// Runs in a new repository, which is the current folder meanwhile.
@@ -1043,7 +1294,7 @@ mod tests {
                 "my_own_tool",
             ] {
                 let error = run(tool, json!({}))["error"].to_string();
-                assert!(error.contains("not declared"), "{tool}: {error}");
+                assert!(error.contains("not a tool of"), "{tool}: {error}");
             }
             let line = "sh -c 'echo weaker > tests/old.py; echo $CARGO_TARGET_DIR'";
             let output = run("run_oracle", json!({"command": line}));
@@ -1085,7 +1336,7 @@ mod tests {
         let config = test_config();
         for (pilot, expected) in [
             ("%explorer%", "No language server is listed"),
-            ("%dev%", "not declared for the current role"),
+            ("%dev%", "is not a tool of"),
         ] {
             dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
             let calls = vec![call("find_symbol", json!({"symbol": "x"}))];

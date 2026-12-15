@@ -2,11 +2,15 @@ name: get_git_diff
 description: >-
   Returns the read-only git diff of the current changes against `base_branch`
   (configured base branch), limited to the current repository.
-  Use `file` to return only the diff of a specific file.
+  Use `file` to return only the diff of a specific file. A long diff comes in parts: each
+  part gives the files that come after it and the line to continue from.
 parameters:
   type: object
   properties:
     file:
       type: string
       description: (Optional) Relative path of a repository file, to restrict the diff to that file; rejected if outside the repository.
+    from_line:
+      type: integer
+      description: (Optional) Line of the diff to read from, as given by `next_line`. Default 1.
   required: []
