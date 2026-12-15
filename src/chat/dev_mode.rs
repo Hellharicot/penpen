@@ -30,6 +30,9 @@ pub trait DevMode: Debug + Send + Sync {
         cost_usd: f64,
     );
 
+    /// The user went back to CHAT: nothing of DEV mode applies there.
+    fn leave(&mut self) {}
+
     fn clone_box(&self) -> Box<dyn DevMode>;
 
     /// For the owner of the state to get its own type back.

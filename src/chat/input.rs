@@ -102,11 +102,16 @@ impl Input {
         self.regenerate
     }
 
-    pub fn set_regenerate(&mut self) {
+    /// The user may have changed the model since.
+    pub fn refresh_role(&mut self) {
         let role = self.config.conversation.read().extract_role();
         if role.name() == self.role().name() {
             self.role = role;
         }
+    }
+
+    pub fn set_regenerate(&mut self) {
+        self.refresh_role();
         self.regenerate = true;
         self.tool_rounds.clear();
     }
@@ -150,16 +155,16 @@ impl Input {
         patch_messages(&mut messages, model, system_prompt_date);
         let conversation = self.config.conversation.read();
         let session = self.session(&conversation.session);
-        let reintegrating = session
+        let is_compressed = session
             .map(|s| s.has_compressed_messages())
             .unwrap_or(false);
         if let Err(err) = model.guard_max_input_tokens(&messages) {
-            if reintegrating {
+            if is_compressed {
                 let total_tokens = model.total_tokens(&messages);
                 let max_input_tokens = model.data().max_input_tokens.unwrap_or(0);
                 log::warn!(
                     "session context ({total_tokens} tokens) exceeds model max_input_tokens ({max_input_tokens}) \
-                     after reintegrating compressed history — raise `compress_threshold` or lower `compress_keep_last`"
+                     although it is compressed — lower `compress_threshold` or `compress_keep_last`"
                 );
             } else {
                 return Err(err);

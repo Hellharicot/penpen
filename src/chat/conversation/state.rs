@@ -131,6 +131,9 @@ impl Conversation {
             return Ok(());
         }
         if self.working_mode.is_dev() && !mode.is_dev() {
+            if let Some(dev) = self.dev.as_mut() {
+                dev.leave();
+            }
             // Before leaving the session: `exit_session` only offers to save in REPL mode.
             self.working_mode = mode;
             self.exit_session()?;

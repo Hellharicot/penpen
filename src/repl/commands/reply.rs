@@ -4,6 +4,7 @@ use crate::chat::{
     AppContext, Attachments, Conversation, Input, LastMessage, call_chat_completions,
     call_chat_completions_streaming,
 };
+use crate::render::render_error;
 use crate::repl::parse::split_args_text;
 use crate::utils::{AbortSignal, confirm, set_text};
 
@@ -22,10 +23,19 @@ pub async fn ask(config: &AppContext, abort_signal: AbortSignal, input: Input) -
 
     let client = input.create_client()?;
     config.conversation.write().before_chat_completion(&input)?;
-    let (output, tool_results) = if input.stream() {
-        call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await?
+    let reply = if input.stream() {
+        call_chat_completions_streaming(&input, client.as_ref(), abort_signal.clone()).await
     } else {
-        call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await?
+        call_chat_completions(&input, true, client.as_ref(), abort_signal.clone()).await
+    };
+    let (output, tool_results) = match reply {
+        Ok(reply) => reply,
+        Err(err) => {
+            if let Err(error) = config.conversation.write().keep_failed_turn(&input) {
+                render_error(error.context("Failed to keep what the tools did"));
+            }
+            return Err(err);
+        }
     };
     config
         .conversation
@@ -87,12 +97,10 @@ fn show_attachments(config: &AppContext) -> Result<Flow> {
 
 pub fn retry(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        let Some(LastMessage { mut input, .. }) = last_message(&call.config, |v| v.continuous)
-        else {
+        let Some(last) = last_message(&call.config, |v| v.continuous) else {
             bail!("No reply to try again");
         };
-        input.set_regenerate();
-        ask(&call.config, call.abort_signal.clone(), input).await?;
+        ask(&call.config, call.abort_signal.clone(), last.to_retry()).await?;
         Ok(Flow::Continue)
     })
 }

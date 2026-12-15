@@ -16,7 +16,10 @@ mod usage;
 
 pub use self::delete::Kind;
 pub use self::history::LastMessage;
+#[cfg(test)]
+pub(in crate::chat) use self::history::STOPPED;
 pub use self::model::{ModelChoice, ModelStatus};
+pub(in crate::chat) use self::sessions::SESSION_STATE_OPEN_TAG;
 pub use self::sessions::TEMP_SESSION_NAME;
 pub use self::state::Conversation;
 pub use self::usage::{TokenUsage, cache_hit_rate};

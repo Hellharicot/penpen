@@ -42,8 +42,7 @@ impl Session {
         self.user_messages_len()
     }
 
-    /// Whether any history has been moved into `compressed_messages`
-    /// (i.e. will be reintegrated into the next request).
+    /// Whether a summary stands for the start of the session.
     pub fn has_compressed_messages(&self) -> bool {
         !self.compressed_messages.is_empty()
     }
@@ -59,30 +58,10 @@ impl Session {
         &mut self.compressed_messages
     }
 
-    /// Segment of `compressed_messages` that would be reintegrated into
-    /// `build_messages` (from the last `User` message onwards), or `&[]` if
-    /// there is nothing to reintegrate.
-    pub(crate) fn reintegrated_compressed(&self) -> &[Message] {
-        if self.compressed_messages.is_empty() {
-            return &[];
-        }
-        match self
-            .compressed_messages
-            .iter()
-            .rposition(|v| v.role == MessageRole::User)
-        {
-            Some(index) => &self.compressed_messages[index..],
-            None => &[],
-        }
-    }
-
     pub fn add_message(&mut self, input: &Input, output: &str) -> Result<()> {
         if input.regenerate() {
-            if let Some(message) = self.messages.last_mut()
-                && let MessageContent::Text(text) = &mut message.content
-            {
-                *text = output.to_string();
-            }
+            self.messages.truncate(self.len_without_answer());
+            self.push_rounds_and_answer(input, output);
         } else {
             if self.messages.is_empty() {
                 self.messages.extend(input.role().build_messages(input));
@@ -91,18 +70,30 @@ impl Session {
                     .push(Message::new(MessageRole::User, input.message_content()));
             }
             self.data_urls.extend(input.data_urls());
-            for round in input.tool_rounds() {
-                let content = MessageContent::ToolCalls(round.clone());
-                self.messages.push(Message::new(MessageRole::Tool, content));
-            }
-            self.messages.push(Message::new(
-                MessageRole::Assistant,
-                MessageContent::Text(output.to_string()),
-            ));
+            self.push_rounds_and_answer(input, output);
         }
         self.dirty = true;
         self.update_tokens();
         Ok(())
+    }
+
+    fn push_rounds_and_answer(&mut self, input: &Input, output: &str) {
+        for round in input.tool_rounds() {
+            let content = MessageContent::ToolCalls(round.clone());
+            self.messages.push(Message::new(MessageRole::Tool, content));
+        }
+        self.messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text(output.to_string()),
+        ));
+    }
+
+    /// Without the answer to do again. The tools before it ran: they stay.
+    fn len_without_answer(&self) -> usize {
+        let is_answer = self.messages.last().is_some_and(|v| {
+            v.role.is_assistant() && !matches!(v.content, MessageContent::ToolCalls(_))
+        });
+        self.messages.len() - usize::from(is_answer)
     }
 
     pub fn clear_messages(&mut self) {
@@ -124,22 +115,13 @@ impl Session {
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {
         let mut messages = self.messages.clone();
         if input.regenerate() {
-            while let Some(last) = messages.last() {
-                if !last.role.is_user() {
-                    messages.pop();
-                } else {
-                    break;
-                }
-            }
+            messages.truncate(self.len_without_answer());
             return messages;
         }
         let mut need_add_msg = true;
-        let len = messages.len();
-        if len == 0 {
+        if messages.is_empty() {
             messages = input.role().build_messages(input);
             need_add_msg = false;
-        } else if !self.compressed_messages.is_empty() {
-            messages.extend(self.reintegrated_compressed().to_vec());
         }
         if need_add_msg {
             messages.push(Message::new(MessageRole::User, input.message_content()));
@@ -307,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn build_messages_reintegrates_compressed_tail_from_last_user() {
+    fn what_was_compressed_is_never_sent_again() {
         use crate::chat::input::Input;
 
         let mut session = Session::default();
@@ -322,7 +304,7 @@ mod tests {
             ));
         }
         session.compress("summary".into(), 2);
-        // 12 messages ; keep = 2 -> messages = [msg6, reply6, résumé],
+        // 12 messages ; keep = 2 -> messages = [résumé, msg6, reply6],
         // compressed_messages = [msg1, reply1, ..., msg5, reply5] (10 messages)
         assert_eq!(session.messages.len(), 3);
         assert_eq!(session.compressed_messages.len(), 10);
@@ -331,18 +313,7 @@ mod tests {
         let built = session.build_messages(&input);
 
         let texts: Vec<String> = built.iter().map(|m| m.content.to_text()).collect();
-        let summary = texts[2].clone();
-        assert_eq!(
-            texts,
-            vec![
-                "msg6".to_string(),
-                "reply6".to_string(),
-                summary,            // le résumé : on ne touche pas à son format
-                "msg5".to_string(), // dernier User de compressed_messages
-                "reply5".to_string(),
-                "nouveau".to_string(),
-            ]
-        );
+        assert_eq!(texts, ["summary", "msg6", "reply6", "nouveau"]);
         assert_eq!(built.last().unwrap().role, MessageRole::User);
         assert_eq!(built.last().unwrap().content.to_text(), "nouveau");
     }
