@@ -424,8 +424,7 @@ mod tests {
         git_in(&repo, &["add", "-A"]);
         git_in(&repo, &["commit", "-m", "init"]);
 
-        let harness_root = root.join("harness");
-        let bb = harness_root.join("repo"); // project_name = "repo"
+        let bb = repo.join(".penpen/harness");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::backlog::save_backlog(
             &bb,
@@ -453,8 +452,6 @@ mod tests {
         .unwrap();
 
         let _guard = cwd_guard();
-        let prev_harness = std::env::var("PENPEN_HARNESS_DIR").ok();
-        unsafe { std::env::set_var("PENPEN_HARNESS_DIR", &harness_root) };
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&repo).unwrap();
 
@@ -495,10 +492,6 @@ mod tests {
         assert!(msg.contains("T-2"), "dispatch_fixer same validation: {msg}");
 
         let _ = std::env::set_current_dir(cwd);
-        match prev_harness {
-            Some(v) => unsafe { std::env::set_var("PENPEN_HARNESS_DIR", v) },
-            None => unsafe { std::env::remove_var("PENPEN_HARNESS_DIR") },
-        }
         drop(_guard);
         let _ = fs::remove_dir_all(&root);
     }

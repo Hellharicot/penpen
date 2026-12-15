@@ -24,8 +24,6 @@ pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
 
 pub(crate) const AGENTS_DIR_NAME: &str = "agents";
 
-pub(crate) const HARNESS_DIR_NAME: &str = "harness";
-
 pub(crate) const AGENT_CARD_FILE_NAME: &str = "agent_card.yaml";
 
 #[cfg(not(test))]
@@ -120,20 +118,6 @@ pub fn agents_dir() -> PathBuf {
         Ok(value) => PathBuf::from(value),
         Err(_) => local_path(AGENTS_DIR_NAME),
     }
-}
-
-/// Harness (DEV orchestration) root dir: `~/.config/penpen/harness/`,
-/// overridable via the `PENPEN_HARNESS_DIR` env var like the other dirs.
-pub fn harness_dir() -> PathBuf {
-    match env::var(get_env_name("harness_dir")) {
-        Ok(value) => PathBuf::from(value),
-        Err(_) => local_path(HARNESS_DIR_NAME),
-    }
-}
-
-/// Harness dir for a given project: `<harness_dir>/<project_name>/`.
-pub fn harness_project_dir(project_name: &str) -> PathBuf {
-    harness_dir().join(project_name)
 }
 
 pub fn agent_dir(name: &str) -> PathBuf {

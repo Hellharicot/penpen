@@ -1,5 +1,6 @@
 //! The tools that change the files of the project. Each change is checked before anything is
 //! written: it stays in the project, out of Git's own files, and off links.
+use crate::harness::project::is_private;
 use crate::harness::test_scope::{is_test_change, is_test_file};
 use crate::utils::git_command;
 
@@ -208,6 +209,9 @@ impl Target {
         if relative.components().any(is_git) {
             bail!("`{name}` belongs to Git");
         }
+        if is_private(relative) {
+            bail!("`{name}` belongs to PenPen");
+        }
         if path.is_symlink() {
             bail!("`{name}` is a link: change the file it leads to");
         }
@@ -328,6 +332,9 @@ mod tests {
         assert!(edit("fn z()", "", false).unwrap_err().contains("not in"));
         assert!(edit("fn ", "", false).unwrap_err().contains("2 times"));
         assert!(edit("", "x", false).unwrap_err().contains("empty"));
+        let arguments = json!({"path": ".penpen/harness/state.yaml", "content": "x"});
+        let error = apply(&dir, "write_file", arguments).unwrap_err();
+        assert!(error.contains("belongs to PenPen"), "{error}");
         edit("fn ", "pub fn ", true).unwrap();
         assert_eq!(read("src/a.rs"), "pub fn c() {}\npub fn b() {}\n");
 

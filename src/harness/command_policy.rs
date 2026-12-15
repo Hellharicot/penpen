@@ -4,6 +4,7 @@
 //! listed, here or in the user's config. The result is a [`Plan`]: programs and their
 //! exact arguments, run without a shell, so nothing can read the line differently.
 use crate::config::settings::HarnessSettings;
+use crate::harness::project::is_private;
 
 use std::iter::Peekable;
 use std::path::{Path, PathBuf};
@@ -341,6 +342,9 @@ impl CommandPolicy {
         if !path.starts_with(&self.root) {
             return Err(format!("`{folder}` is outside the project"));
         }
+        if self.is_private(&path) {
+            return Err(format!("`{folder}` belongs to PenPen"));
+        }
         raw[0].joint = Joint::Always;
         Ok(path)
     }
@@ -406,13 +410,22 @@ impl CommandPolicy {
             candidates.extend(arg.char_indices().skip(2).map(|(i, _)| &arg[i..]));
         }
         for candidate in candidates {
-            if let Ok(path) = cwd.join(candidate).canonicalize()
-                && !path.starts_with(&self.root)
-            {
-                return Err(format!("`{candidate}` is outside the project"));
+            if let Ok(path) = cwd.join(candidate).canonicalize() {
+                if !path.starts_with(&self.root) {
+                    return Err(format!("`{candidate}` is outside the project"));
+                }
+                if self.is_private(&path) {
+                    return Err(format!(
+                        "`{candidate}` belongs to PenPen: use the tools that read its documents"
+                    ));
+                }
             }
         }
         Ok(())
+    }
+
+    fn is_private(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.root).is_ok_and(is_private)
     }
 }
 

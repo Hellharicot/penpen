@@ -31,7 +31,7 @@ PenPen is built with European providers and endpoints in mind:
 - **Mistral EU**: PenPen talks to Mistral through its EU endpoint (`endpoint: eu`), so your prompts stay in the European Union.
 - **EU providers and endpoints**: the `endpoint` of each client in `clients.yaml` points PenPen at the region you choose.
 - **Linkup search**: `web_search` can run on Linkup, a European search API, alongside Tavily and Staan.
-- **Local-first data**: your sessions, roles, agents and cache live on your machine, in `~/.config/penpen/` and `~/.cache/penpen/`.
+- **Local-first data**: your sessions, roles, agents and cache live on your machine, in `~/.config/penpen/` and `~/.cache/penpen/`. What CODE mode writes about a project stays in that project, in `.penpen/`.
 
 ### Multi-Providers
 
@@ -281,6 +281,12 @@ In a chat, you accept each change.
 ### Between the Phases
 
 When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
+
+### Where CODE Mode Keeps Its Work
+
+The documents, approvals, agent conversations and archives of a project are in `.penpen/harness/`, at its root, so two projects with the same name never mix. Start CODE mode from that root. Each worktree has its own folder.
+
+`.penpen/` holds a `.gitignore` that ignores all of it, so your own `.gitignore` is left as it is and the folder is ignored on every branch. It goes away with `git clean -x`. The agents cannot edit it, read it with their commands, or find it when they search, and tests in the sandbox do not see it. PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
 
 ### The End of a Feature
 
