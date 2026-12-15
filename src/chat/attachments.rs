@@ -36,6 +36,8 @@ struct Document {
     kind: &'static str,
     path: String,
     contents: String,
+    /// What an editor shares keeps its name, even alone: it says where it comes from.
+    keeps_name: bool,
 }
 
 impl Attachments {
@@ -80,25 +82,49 @@ impl Attachments {
     }
 
     /// One file, by its path alone: never a pattern, a command or an address.
-    pub async fn attach_file(&mut self, config: &AppContext, path: &Path) -> Result<()> {
+    /// With `lines`, only these, from 1.
+    pub async fn attach_file(
+        &mut self,
+        config: &AppContext,
+        path: &Path,
+        lines: Option<(usize, usize)>,
+    ) -> Result<()> {
         let name = path.display().to_string();
         if is_image(&name) {
             self.add_media(&name, read_image(&name)?);
-        } else {
-            let loaders = config.settings.files.read().loaders.clone();
-            let contents = load_file(&loaders, &name)
-                .await
-                .with_context(|| format!("Unable to read file '{name}'"))?;
-            self.add_document("FILE", &name, contents);
+            self.sources.push(name);
+            return Ok(());
         }
-        self.sources.push(name);
+        let loaders = config.settings.files.read().loaders.clone();
+        let mut contents = load_file(&loaders, &name)
+            .await
+            .with_context(|| format!("Unable to read file '{name}'"))?;
+        if let Some((start, end)) = lines {
+            let all = contents.split_inclusive('\n');
+            let chosen: String = all.skip(start - 1).take(end - start + 1).collect();
+            if chosen.is_empty() {
+                bail!("'{name}' has no line {start}");
+            }
+            contents = chosen;
+        }
+        self.attach_text(&name, contents, lines);
         Ok(())
     }
 
-    /// A text that has a name, such as a file as it is in an editor.
-    pub fn attach_text(&mut self, name: &str, text: String) {
-        self.add_document("FILE", name, text);
-        self.sources.push(name.to_string());
+    /// A text that has a name, such as a selection in an editor, with the lines it was in.
+    pub fn attach_text(&mut self, name: &str, text: String, lines: Option<(usize, usize)>) {
+        let name = match lines {
+            Some((start, end)) if start == end => format!("{name}, line {start}"),
+            Some((start, end)) => format!("{name}, lines {start}-{end}"),
+            None => name.to_string(),
+        };
+        self.documents.push(Document {
+            kind: "FILE",
+            path: name.clone(),
+            contents: text,
+            keeps_name: true,
+        });
+        self.sources.push(name);
     }
 
     pub fn sources(&self) -> &[String] {
@@ -206,6 +232,7 @@ impl Attachments {
             kind,
             path: path.to_string(),
             contents,
+            keeps_name: false,
         });
     }
 
@@ -228,9 +255,10 @@ impl Attachments {
             kind,
             path,
             contents,
+            keeps_name,
         } in &self.documents
         {
-            parts.push(match is_alone {
+            parts.push(match is_alone && !keeps_name {
                 true => format!("\n{contents}"),
                 false => format!("\n============ {kind}: {path} ============\n{contents}"),
             });

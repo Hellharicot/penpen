@@ -545,6 +545,7 @@ async fn rename(
             let root = project.canonicalize()?;
             let proposal = Proposal::Change {
                 details: rename.describe(),
+                paths: rename.files().into_iter().map(Path::to_path_buf).collect(),
                 risk: danger.or_else(|| risk(&root, &rename.files())),
             };
             ask_editor(editor, proposal, abort_signal.as_ref()).await

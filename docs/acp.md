@@ -66,6 +66,7 @@ Then `:CodeCompanionChat`. `/acp_session_options` in the chat changes the agent 
 - **Each chat is a session** in the folder that the editor gives, usually its current one. It is never saved.
 - **The agent and the model** are options of the session. The agent can change until the first message. `start.agent` in `config.yaml` chooses the first one.
 - **Reading the project takes a tool.** With no agent and no `tools.use` in `config.yaml`, the model gets `read`. Otherwise it only has the tools that they give: with only `web_search`, it sees what you share and nothing else.
+- **A selection keeps its lines**: in a link, `#L12-18` after the file sends only these, and says which they are.
 - **`config.yaml` is read again** for each new chat.
 
 ## Approvals
@@ -76,7 +77,14 @@ Then `:CodeCompanionChat`. `/acp_session_options` in the chat changes the agent 
 | Commands that you did not list | Your `test_commands` |
 | Your own tools, which do not ask in the REPL | `web_search`, `web_fetch`, `delegate` |
 
-PenPen remembers no answer: the rules are those of your editor. As a rule can say yes in your place:
+PenPen remembers no answer: the rules are those of your editor. For them, each request has:
+
+- `name`: the tool, such as `edit_file`, `move_file` or the name of yours;
+- `rawInput.paths`, for a change: all its files, as absolute paths in the folder of the session, both ends of a move included;
+- `rawInput.command` and `rawInput.cwd`, for a command;
+- `rawInput.tool` and `rawInput.arguments`, for a tool of yours.
+
+As a rule can say yes in your place:
 
 - an approved command gets no key of PenPen, and no terminal;
 - a change of a dotfile, of the configuration of PenPen, or of what Git cannot undo is sent with the kind `other` instead of `edit`, so that editors that accept edits by themselves still ask.
