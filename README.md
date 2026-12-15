@@ -281,7 +281,7 @@ In a chat, you accept each change.
 
 ### Between the Phases
 
-When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
+When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking. The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`): `specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` or `review.md`. You can change them there, or at any time with another editor. When the specs are finished, the menu also offers "Skip audit and proceed to plan": the audit is then recorded as skipped, as it is when `:phase plan` starts the plan before the audit has a verdict. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
 ### Where CODE Mode Keeps Its Work
 
@@ -309,9 +309,13 @@ Before a task starts, `%outliner%` traces its scope in the current code: the cri
 
 When `%dev%` finds that the outline misses something, it stops and says what. The outline is then completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
 
+`%lead%` has one conversation for each task, until the phase changes: it gets each blocked report of `%dev%`, the answers of `%explorer%` and `%fixer%`, and your decisions, and still has them after a restart. When you type a message during the tasks, it goes to the conversation of the task in progress.
+
+When a task fails, `%lead%` chooses who goes on with it: `%dev%` again with its advice, `%explorer%`, `%fixer%`, or you. After the third failure, you decide: give advice, change the success command, accept the task or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice. Once all the tasks are done, `%lead%` writes what happened in `execution.md`, which `%reviewer%` reads before the review.
+
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
-In the review, `%tester%` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text, and can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
+In the review, `%tester%` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed. When `%tester%` has a question, it asks `%reviewer%`, who answers from the specs or asks you, and it keeps its copy until the answer. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text, and can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
 
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete.
 

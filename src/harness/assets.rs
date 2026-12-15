@@ -51,6 +51,7 @@ harness_asset!(BLACKBOARD_AUDIT, "blackboard/audit.md");
 harness_asset!(BLACKBOARD_EXPLORATION, "blackboard/exploration.md");
 harness_asset!(BLACKBOARD_FIX, "blackboard/fix.md");
 harness_asset!(BLACKBOARD_REVIEW, "blackboard/review.md");
+harness_asset!(BLACKBOARD_EXECUTION, "blackboard/execution.md");
 
 pub fn agent_card(role: &str) -> Option<&'static str> {
     match role {
@@ -89,6 +90,7 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
 pub fn blackboard_template(name: &str) -> Option<&'static str> {
     match name {
         "architecture" => Some(BLACKBOARD_ARCHITECTURE),
+        "execution" => Some(BLACKBOARD_EXECUTION),
         "audit" => Some(BLACKBOARD_AUDIT),
         "exploration" => Some(BLACKBOARD_EXPLORATION),
         "fix" => Some(BLACKBOARD_FIX),
@@ -97,7 +99,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 51] = [
+pub const HARNESS_TOOLS: [&str; 53] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -149,6 +151,8 @@ pub const HARNESS_TOOLS: [&str; 51] = [
     "web_fetch",
     "read_activity",
     "finish_backlog",
+    "route_task",
+    "read_execution",
 ];
 
 harness_asset!(TOOL_READ_ARCHITECTURE, "tools/read_architecture.yaml");
@@ -202,6 +206,8 @@ harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
 harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.yaml");
 harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
 harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
+harness_asset!(TOOL_ROUTE_TASK, "tools/route_task.yaml");
+harness_asset!(TOOL_READ_EXECUTION, "tools/read_execution.yaml");
 
 pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
     match name {
@@ -256,6 +262,8 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "web_fetch" => Some(TOOL_WEB_FETCH),
         "read_activity" => Some(TOOL_READ_ACTIVITY),
         "finish_backlog" => Some(TOOL_FINISH_BACKLOG),
+        "route_task" => Some(TOOL_ROUTE_TASK),
+        "read_execution" => Some(TOOL_READ_EXECUTION),
         _ => None,
     }
 }
@@ -265,8 +273,12 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 ///
 /// Choices that are not obvious from the lists:
 /// - only pilots delegate, so a sub-agent can never start another one;
-/// - the specifier knows the project through the explorer only: it says what is wanted, not how;
-/// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`;
+/// - the specifier knows the project through the explorer only: it says what is wanted, not how.
+///   It reads the whole blackboard, to discuss with the user where the feature stands;
+/// - no agent runs `%dev%` or `%fixer%`: the harness does, one task at a time, and after a
+///   failure the lead chooses who goes on (`route_task`);
+/// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`, and the
+///   tester asks the reviewer the same way. Only pilots talk to the user;
 /// - the explorer answers questions and the outliner traces the scope of a task: the others
 ///   get what these two found, not their tools;
 /// - the backlogger writes tasks, but the planner checks and locks the backlog. The lead
@@ -284,6 +296,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_review",
             "read_architecture",
             "read_tasks",
+            "read_execution",
             "read_exploration",
             "ask_explorer",
         ],
@@ -322,6 +335,8 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_specs",
             "read_exploration",
             "read_architecture",
+            "read_tasks",
+            "read_task",
             "write_architecture",
             "ask_explorer",
             "dispatch_backlogger",
@@ -348,10 +363,9 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_architecture",
             "read_tasks",
             "read_task",
-            "dispatch_dev",
+            "route_task",
             "dispatch_backlogger",
             "ask_explorer",
-            "dispatch_fixer",
             "escalate_user",
             "finish_execution",
             "update_task",
@@ -385,6 +399,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_audit",
             "read_review",
             "read_architecture",
+            "read_execution",
             "write_review",
             "ask_tester",
             "finish_review",
@@ -400,7 +415,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "edit_file",
             "write_file",
             "run_oracle",
-            "escalate_user",
+            "request_info",
         ],
         _ => &[],
     }
@@ -422,6 +437,21 @@ mod tests {
     };
 
     #[test]
+    fn every_agent_knows_its_place() {
+        for role in super::HARNESS_ROLES {
+            let prompt = super::agent_messages(role).unwrap();
+            for item in [
+                "- Purpose: ",
+                "- Position: ",
+                "- When done: ",
+                "- When stuck: ",
+            ] {
+                assert!(prompt.contains(item), "{role} lacks `{item}`");
+            }
+        }
+    }
+
+    #[test]
     fn all_harness_tool_schemas_are_valid_yaml() {
         for name in HARNESS_TOOLS {
             let schema = harness_tool_schema(name).unwrap_or_else(|| panic!("tool {name} missing"));
@@ -437,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn isp_matrix_exhaustive_11_roles_x_51_tools() {
+    fn isp_matrix_exhaustive_11_roles_x_53_tools() {
         let expected: &[(&str, &[&str])] = &[
             (
                 "read_spec",
@@ -487,8 +517,11 @@ mod tests {
                     "tester",
                 ],
             ),
-            ("read_tasks", &["specifier", "backlogger", "lead"]),
-            ("read_task", &["backlogger", "lead"]),
+            (
+                "read_tasks",
+                &["specifier", "planner", "backlogger", "lead"],
+            ),
+            ("read_task", &["planner", "backlogger", "lead"]),
             ("add_task", &["backlogger"]),
             ("update_task", &["backlogger", "lead"]),
             ("remove_task", &["backlogger", "lead"]),
@@ -500,16 +533,20 @@ mod tests {
             ("ask_explorer", &["specifier", "auditor", "planner", "lead"]),
             ("dispatch_backlogger", &["planner", "lead"]),
             ("ask_tester", &["reviewer"]),
-            ("dispatch_fixer", &["lead"]),
-            ("dispatch_dev", &["lead"]),
+            // Only the harness runs a task, from the choice of the lead.
+            ("dispatch_fixer", &[]),
+            ("dispatch_dev", &[]),
+            ("route_task", &["lead"]),
+            ("read_execution", &["specifier", "reviewer"]),
             ("finish_audit", &["auditor"]),
             ("finish_execution", &["lead"]),
             ("finish_review", &["reviewer"]),
             ("report_task", &["dev"]),
             ("finish_architecture", &["planner"]),
             ("finish_backlog", &["planner"]),
-            ("escalate_user", &["lead", "tester"]),
-            ("request_info", &["fixer"]),
+            // Only a pilot talks to the user: the others ask who called them.
+            ("escalate_user", &["lead"]),
+            ("request_info", &["fixer", "tester"]),
             (
                 "run_read",
                 &[
@@ -629,7 +666,7 @@ mod tests {
             let has = harness_role_tool_cap(role).contains(&"read_tasks");
             assert_eq!(
                 has,
-                role == "specifier" || role == "backlogger" || role == "lead",
+                ["specifier", "planner", "backlogger", "lead"].contains(&role),
                 "read_tasks for {role}"
             );
         }

@@ -128,6 +128,7 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
         .subagent_sessions
         .clear();
     attempts::forget_all();
+    crate::harness::tester::forget_waiting();
     set_specs_finished(false);
     Ok(())
 }

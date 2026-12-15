@@ -1,4 +1,4 @@
 name: lead
-description: Drives the sequential execution of the tasks in backlog.yaml through dispatch_dev.
+description: Pilots the task in progress, with the memory of what happened on it.
 version: "1.0"
 instructions: "See messages.md for the full system prompt."

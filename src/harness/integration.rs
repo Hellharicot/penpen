@@ -218,7 +218,7 @@ mod tests {
             "Angular commit expected: {log}"
         );
 
-        let transitions = finish_execution(&bb).unwrap();
+        let transitions = finish_execution(&bb, "# Execution").unwrap();
         assert!(transitions.is_empty());
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 

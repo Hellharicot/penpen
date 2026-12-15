@@ -10,6 +10,9 @@ use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::str::Chars;
 
+/// For an agent that chooses among commands: one that waits for the user has nothing to retry.
+pub const TRY_LISTED: &str = " Try again with the commands listed in the tool description.";
+
 const MAX_GLOB_MATCHES: usize = 5000;
 
 /// Nothing here can write a file or run another program, whatever the arguments.
@@ -369,9 +372,7 @@ impl CommandPolicy {
                 return Err(format!("`{program}` sets a variable"));
             }
             _ => {
-                return Err(format!(
-                    "`{program}` is not allowed here. Try again with the commands listed in the tool description."
-                ));
+                return Err(format!("`{program}` is not allowed here.{TRY_LISTED}"));
             }
         }
         if !IGNORES_PATHS.contains(&program) {
@@ -460,7 +461,7 @@ fn check_git(args: &[String]) -> Result<(), Reason> {
         "rev-parse" => GIT_REV_PARSE,
         _ => {
             return Err(format!(
-                "`git {subcommand}` is not allowed here. Try again with the commands listed in the tool description."
+                "`git {subcommand}` is not allowed here.{TRY_LISTED}"
             ));
         }
     };

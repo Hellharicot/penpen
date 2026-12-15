@@ -1,5 +1,5 @@
 name: dispatch_dev
-description: Dispatches an atomic T-x task from backlog.yaml to the %dev% agent (temporary session per task) and returns its report. The harness first has the scope of the task outlined in the current code, if needed, then builds the task context (title, description, oracle, dependencies, notes, outline) from backlog.yaml — provide only the task_id.
+description: Run by the harness for each task in turn. Dispatches an atomic T-x task from backlog.yaml to the %dev% agent (temporary session per task) and returns its report. The harness first has the scope of the task outlined in the current code, if needed, then builds the task context (title, description, oracle, dependencies, notes, outline) from backlog.yaml — provide only the task_id.
 parameters:
   type: object
   properties:

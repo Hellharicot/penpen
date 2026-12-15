@@ -132,8 +132,15 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
             {
                 return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
             }
-            Ok(crate::harness::backlog::build_task_context(&task)
-                + &crate::harness::attempts::describe_failures(&task_id))
+            let mut message = crate::harness::backlog::build_task_context(&task)
+                + &crate::harness::attempts::describe_failures(&task_id);
+            if let Some(focus) = arguments["focus"].as_str().filter(|v| !v.trim().is_empty()) {
+                message += &format!(
+                    "\n## What the lead asks you to look at first\n\n{}\n",
+                    focus.trim()
+                );
+            }
+            Ok(message)
         }
         _ => {
             let question = arguments
@@ -364,7 +371,7 @@ async fn subagent_chat_completions(
                         "llm_retry",
                         "",
                         &format!(
-                            "attempt {attempt}/{LLM_MAX_ATTEMPTS} — transient error: {e} — retrying in {backoff}ms"
+                            "attempt {attempt}/{LLM_MAX_ATTEMPTS} — transient error: {e:#} — retrying in {backoff}ms"
                         ),
                         &client.model().id(),
                         0,
@@ -548,6 +555,11 @@ pub(crate) async fn run_subagent_session_inner(
                 ret.context("Sub-agent tool call evaluation failed")?
             }
         };
+        let earlier = messages.iter().rev().map_while(|v| match &v.content {
+            MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
+            _ => None,
+        });
+        crate::chat::check_invalid_streak(earlier, &results)?;
         // One assistant message holds the calls and their results: each client
         // splits it as its API expects. A separate `Tool` message would be sent
         // as a user message by the Mistral client and break the sequence.
@@ -623,13 +635,25 @@ pub async fn eval_delegate_tool(
             ));
         }
     }
-    let user_message = build_delegate_user_message(tool, arguments)?;
-    let (session_name, persistent) = session_name(role, arguments);
-    let tester = match tool {
-        "ask_tester" => Some(TesterTurn::start(config)?),
-        _ => None,
-    };
-    let mut output = run_delegate(
+    let mut user_message = build_delegate_user_message(tool, arguments)?;
+    let (mut session_name, mut persistent) = session_name(role, arguments);
+    let mut tester = None;
+    if tool == "ask_tester" {
+        let answer = arguments["answer"]
+            .as_str()
+            .filter(|v| !v.trim().is_empty());
+        match (answer, crate::harness::tester::resume()) {
+            (Some(answer), Some((session, turn))) => {
+                user_message = format!("Answer to your question:\n\n{}", answer.trim());
+                (session_name, tester) = (session, Some(turn));
+            }
+            // A new question: a tester that waited for another answer is thrown away.
+            _ => tester = Some(TesterTurn::start(config)?),
+        }
+        // In RAM, so that it can be resumed if it asks the reviewer.
+        persistent = true;
+    }
+    let output = run_delegate(
         config,
         tool,
         role,
@@ -638,10 +662,27 @@ pub async fn eval_delegate_tool(
         &user_message,
         abort_signal,
     )
-    .await?;
-    if let Some(tester) = &tester {
-        tester.report(&mut output)?;
+    .await;
+    let Some(turn) = tester else {
+        return output.map(Some);
+    };
+    if output.is_ok() && crate::harness::routing::is_caller_asked() {
+        crate::harness::tester::wait(&session_name, turn);
+        return output.map(Some);
     }
+    // Its conversation is not kept: the next question starts afresh.
+    dev_state_mut(&mut config.conversation.write())
+        .subagent_sessions
+        .remove(&session_name);
+    if let Ok(dir) = crate::harness::project_harness_dir()
+        && let Ok(phase) = crate::harness::state::current_phase(&dir)
+        && let Some(phase) = crate::harness::pilot_session::phase_session_name(phase)
+    {
+        let path = crate::harness::pilot_session::subagent_session_path(&dir, phase, &session_name);
+        let _ = std::fs::remove_file(path);
+    }
+    let mut output = output?;
+    turn.report(&mut output)?;
     Ok(Some(output))
 }
 

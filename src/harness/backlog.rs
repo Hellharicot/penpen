@@ -258,7 +258,9 @@ pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
         bail!("Task `{task_id}` referenced in the `depends_on` of another task, removal forbidden");
     }
     tasks.retain(|t| t.id != task_id);
-    save_backlog(dir, &tasks)
+    save_backlog(dir, &tasks)?;
+    crate::harness::lead::forget(dir, task_id);
+    Ok(())
 }
 
 pub fn read_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {

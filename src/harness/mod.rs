@@ -18,6 +18,7 @@ pub mod dev_state;
 pub mod edit;
 pub mod gate;
 pub mod integration;
+pub mod lead;
 pub mod lsp;
 pub mod oracle;
 pub mod outline;
@@ -788,7 +789,7 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, have the breakdown into `T-x` tasks produced in `backlog.yaml` (via `dispatch_backlogger` + `add_task`, `covers` field mandatory) and validate its coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `backlog: APPROVED` + `architecture: APPROVED` + non-empty backlog + `specs: LOCKED` + `gate: APPROVED` to move to Phase 4)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, have the breakdown into `T-x` tasks produced in `backlog.yaml` (via `dispatch_backlogger` + `add_task`, `covers` field mandatory) and validate its coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `backlog: APPROVED` + `architecture: APPROVED` + non-empty backlog + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` to move to Phase 4)."
         }
         "exec" => {
             "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."
@@ -874,7 +875,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         "specs" => &[],
         "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md"],
-        "exec" => &["fix.md"],
+        "exec" => &["fix.md", "execution.md"],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
@@ -902,7 +903,8 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     match phase {
         "specs" => {
             update(&specs, &[("status", "DRAFT")])?;
-            update_if_exists(
+            // Also without the file: a skip is only in `state.yaml`.
+            update(
                 &dir.join("audit.md"),
                 &[("gate", "PENDING"), ("verdict", "PENDING")],
             )?;
@@ -918,12 +920,23 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         }
         "plan" => {
             update(&specs, &[("status", "LOCKED")])?;
-            update_if_exists(&dir.join("audit.md"), &[("gate", "APPROVED")])?;
+            // Without a verdict on these specs, any `audit.md` is of earlier ones.
+            let audit = crate::harness::state::audit_state(&dir)?;
+            let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
+            let gate = match audit.gate {
+                Some(state::Gate::Approved | state::Gate::Skipped) => None,
+                _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
+                _ => Some("SKIPPED"),
+            };
+            if let Some(gate) = gate {
+                update(&dir.join("audit.md"), &[("gate", gate)])?;
+            }
             update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
         "exec" => {
-            // Nothing to lock: `check_exec` already requires an APPROVED backlog.
+            // `check_exec` already requires an APPROVED backlog. The summary is of these tasks.
+            update(&dir.join("execution.md"), &[("status", "DRAFT")])?;
         }
         "review" => {
             update(&specs, &[("status", "LOCKED")])?;

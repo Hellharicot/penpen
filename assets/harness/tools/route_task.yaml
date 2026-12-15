@@ -1,0 +1,23 @@
+name: route_task
+description: >-
+  Chooses who goes on with the task in progress after a failed attempt, or after the user
+  stopped it. `retry`: the developer tries again with your advice, when you already know what
+  it missed. `explorer`: facts about the code or a library are missing. `fixer`: the cause has
+  to be diagnosed in the code, with commands. `user`: only they can decide (an ambiguous spec,
+  a trade-off, a success command that cannot pass). The harness runs your choice once you end
+  your turn; after the third failure, the user decides whatever you chose.
+parameters:
+  type: object
+  properties:
+    next:
+      type: string
+      enum: [retry, explorer, fixer, user]
+      description: Who goes on with the task.
+    instructions:
+      type: string
+      description: >-
+        Self-contained, for who goes on: the advice for the developer, the question for the
+        explorer, what the fixer should look at, or what the user has to decide and why.
+  required:
+    - next
+    - instructions

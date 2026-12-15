@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 const COMMIT: [&str; 15] = [
     "-c",
@@ -183,6 +183,34 @@ impl Drop for TesterTurn {
     fn drop(&mut self) {
         dev_state_mut(&mut self.config.conversation.write()).tester_copy = None;
     }
+}
+
+/// A tester that asked the reviewer, with its copy and its conversation, until the answer.
+struct Waiting {
+    session: String,
+    turn: TesterTurn,
+}
+
+static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
+
+fn waiting() -> MutexGuard<'static, Option<Waiting>> {
+    WAITING.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// Keeps the tester until the reviewer answers its question.
+pub fn wait(session: &str, turn: TesterTurn) {
+    let session = session.to_string();
+    *waiting() = Some(Waiting { session, turn });
+}
+
+/// The tester that waits for an answer, and the name of its conversation.
+pub fn resume() -> Option<(String, TesterTurn)> {
+    waiting().take().map(|v| (v.session, v.turn))
+}
+
+/// Deletes its copy: the reviewer asked something else, or the phase changed.
+pub fn forget_waiting() {
+    waiting().take();
 }
 
 /// Its files, commit and branch.

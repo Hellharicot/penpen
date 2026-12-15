@@ -3,13 +3,36 @@ use crate::config::settings::Settings;
 use crate::harness::backlog::load_backlog_no_migrate;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, changed_files, record_checksum};
-use crate::utils::icons::{ACCEPT, PAUSED, READ, WARNING};
+use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ, WARNING};
 use crate::utils::{edit_file, select_menu};
 
 use anyhow::{Context, Result};
 use tokio::task::spawn_blocking;
 
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    GoOn,
+    SkipAudit,
+    NotYet,
+}
+
+/// After the documents, which the menu shows first.
+fn answers(phase: Phase) -> Vec<(Answer, String)> {
+    let mut answers = match phase {
+        Phase::Phase1Spec => vec![
+            (Answer::GoOn, format!("{ACCEPT} Yes, audit them")),
+            (
+                Answer::SkipAudit,
+                format!("{NEXT} Skip audit and proceed to plan"),
+            ),
+        ],
+        _ => vec![(Answer::GoOn, format!("{ACCEPT} Yes"))],
+    };
+    answers.push((Answer::NotYet, format!("{PAUSED} Not yet")));
+    answers
+}
 
 /// What a phase writes on the blackboard.
 pub fn documents(phase: Phase) -> &'static [&'static str] {
@@ -18,7 +41,7 @@ pub fn documents(phase: Phase) -> &'static [&'static str] {
         Phase::Phase2Audit => &["audit.md"],
         Phase::Phase3Plan => &["architecture.md", "backlog.yaml"],
         // Also what each task has become.
-        Phase::Phase4Exec => &["backlog.yaml"],
+        Phase::Phase4Exec => &["execution.md", "backlog.yaml"],
         Phase::Phase5Review | Phase::EndOfPipeline => &["review.md"],
     }
 }
@@ -29,29 +52,35 @@ pub fn existing_documents(dir: &Path, phase: Phase) -> Vec<&'static str> {
     files.filter(|v| dir.join(v).is_file()).collect()
 }
 
-/// Returns whether to go on. Reading comes first, as Enter picks it: it decides nothing.
+/// Reading comes first, as Enter picks it: it decides nothing.
 pub async fn ask_gate(
     settings: &Settings,
     dir: &Path,
     phase: Phase,
     question: &str,
-) -> Result<bool> {
+) -> Result<Answer> {
     let files = existing_documents(dir, phase);
+    let answers = answers(phase);
     loop {
         let mut options: Vec<_> = files.iter().map(|v| read_label(v)).collect();
-        options.push(format!("{ACCEPT} Yes"));
-        options.push(format!("{PAUSED} Not yet"));
+        options.extend(answers.iter().map(|(_, label)| label.clone()));
         let title = question.to_string();
-        let picked = spawn_blocking(move || select_menu(&title, options)).await?;
-        match picked {
-            Some(index) if index < files.len() => open_document(settings, dir, files[index]).await,
-            Some(index) if index == files.len() => {
-                match files.iter().find_map(|v| check_document(dir, v).err()) {
-                    Some(err) => println!("{WARNING} {err:#}"),
-                    None => return Ok(true),
-                }
-            }
-            _ => return Ok(false),
+        let Some(index) = spawn_blocking(move || select_menu(&title, options)).await? else {
+            return Ok(Answer::NotYet);
+        };
+        if let Some(file) = files.get(index) {
+            open_document(settings, dir, file).await;
+            continue;
+        }
+        let answer = answers
+            .get(index - files.len())
+            .map_or(Answer::NotYet, |v| v.0);
+        if answer == Answer::NotYet {
+            return Ok(answer);
+        }
+        match files.iter().find_map(|v| check_document(dir, v).err()) {
+            Some(err) => println!("{WARNING} {err:#}"),
+            None => return Ok(answer),
         }
     }
 }

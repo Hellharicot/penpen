@@ -2,7 +2,7 @@
 //! `command_policy` accepts; the user decides for `run_write`, and for `run_oracle` when a
 //! command is not listed. Also `get_git_diff`.
 use super::backlog::BacklogTask;
-use super::command_policy::{CommandPolicy, Plan};
+use super::command_policy::{CommandPolicy, Plan, TRY_LISTED};
 use super::command_runner::{self, Job};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
@@ -49,7 +49,7 @@ pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str
         }
         ("run_read", Err(reason)) => Decision::Refuse(reason),
         (_, Err(_)) if line.trim().is_empty() => Decision::Refuse("the command is empty".into()),
-        (_, Err(reason)) => Decision::Ask(reason),
+        (_, Err(reason)) => Decision::Ask(reason.replace(TRY_LISTED, "")),
     }
 }
 
@@ -186,7 +186,9 @@ pub fn eval_git_diff(settings: &Settings, arguments: &Value) -> Result<Value> {
     let cwd = std::env::current_dir().context("Unable to read current directory")?;
     let max_chars = settings.tools.read().max_tool_output_chars;
     let file = arguments.get("file").and_then(|v| v.as_str());
-    get_git_diff_in(&cwd, file, &diff_base_for_current_phase(), max_chars)
+    let from_line = arguments["from_line"].as_u64().unwrap_or(1) as usize;
+    let base = diff_base_for_current_phase();
+    get_git_diff_in(&cwd, file, &base, from_line, max_chars)
 }
 
 /// Keeps the diff inside the repository.
@@ -210,22 +212,62 @@ pub fn get_git_diff_in(
     cwd: &Path,
     file: Option<&str>,
     base: &str,
+    from_line: usize,
     max_output_chars: usize,
 ) -> Result<Value> {
-    let mut args: Vec<&str> = vec!["diff", base];
+    let mut paths = vec![];
     if let Some(file) = file {
         validate_diff_file(file)?;
-        args.push("--");
-        args.push(file);
+        paths = vec!["--", file];
     }
-    let (ok, stdout, stderr) = git_in(cwd, &args)?;
-    if !ok {
-        bail!("`git diff {base}` failed: {}", stderr.trim());
+    let diff = |options: &[&str]| -> Result<String> {
+        let args = [&["diff"][..], options, &[base][..], &paths[..]].concat();
+        let (ok, stdout, stderr) = git_in(cwd, &args)?;
+        if !ok {
+            bail!("`git diff {base}` failed: {}", stderr.trim());
+        }
+        Ok(stdout)
+    };
+    let whole = diff(&[])?;
+    let lines: Vec<&str> = whole.split_inclusive('\n').collect();
+    let start = from_line.saturating_sub(1);
+    if start > 0 && start >= lines.len() {
+        let count = lines.len();
+        bail!(
+            "The diff has {count} lines: give a `from_line` up to {count}, or none to start over"
+        );
     }
-    Ok(json!({
+    let mut end = start;
+    let mut chars = 0;
+    while let Some(line) = lines.get(end) {
+        chars += line.chars().count();
+        if chars > max_output_chars && end > start {
+            break;
+        }
+        end += 1;
+    }
+    let part = lines[start..end].concat();
+    let mut output = json!({
         "base": base,
-        "diff": truncate_tool_output_with(stdout, max_output_chars),
-    }))
+        "diff": truncate_tool_output_with(part, max_output_chars),
+    });
+    if end < lines.len() {
+        let names = diff(&["--name-only", "-z"])?;
+        let names: Vec<&str> = names.split('\0').filter(|v| !v.is_empty()).collect();
+        let rest = lines[end..].iter();
+        let not_started = rest.filter(|v| v.starts_with("diff --git ")).count();
+        let after = &names[names.len().saturating_sub(not_started)..];
+        output["lines"] = format!("{}-{end} of {}", start + 1, lines.len()).into();
+        output["next_line"] = (end + 1).into();
+        output["files_after"] = json!(after);
+        output["next"] = format!(
+            "The diff goes on: call again with `from_line` {} to read on, or with `file` to go \
+             straight to one of `files_after`.",
+            end + 1
+        )
+        .into();
+    }
+    Ok(output)
 }
 
 fn git_in(cwd: &Path, args: &[&str]) -> Result<(bool, String, String)> {
@@ -358,10 +400,10 @@ mod tests {
         assert!(git(&["add", "a.txt"]).0);
         assert!(git(&["commit", "-m", "init"]).0);
         fs::write(dir.join("a.txt"), "hello world\n").unwrap();
-        let out = get_git_diff_in(&dir, None, "HEAD", 12_000).unwrap();
+        let out = get_git_diff_in(&dir, None, "HEAD", 1, 12_000).unwrap();
         let diff = out["diff"].as_str().unwrap();
         assert!(diff.contains("hello world"), "diff: {diff}");
-        let out2 = get_git_diff_in(&dir, Some("a.txt"), "HEAD", 12_000).unwrap();
+        let out2 = get_git_diff_in(&dir, Some("a.txt"), "HEAD", 1, 12_000).unwrap();
         assert!(out2["diff"].as_str().unwrap().contains("hello world"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -369,16 +411,16 @@ mod tests {
     #[test]
     fn get_git_diff_rejects_parent_traversal() {
         let dir = temp_dir("git-escape");
-        assert!(get_git_diff_in(&dir, Some("../x"), "HEAD", 12_000).is_err());
-        assert!(get_git_diff_in(&dir, Some("a/../../x"), "HEAD", 12_000).is_err());
-        assert!(get_git_diff_in(&dir, Some("..\\x"), "HEAD", 12_000).is_err());
+        assert!(get_git_diff_in(&dir, Some("../x"), "HEAD", 1, 12_000).is_err());
+        assert!(get_git_diff_in(&dir, Some("a/../../x"), "HEAD", 1, 12_000).is_err());
+        assert!(get_git_diff_in(&dir, Some("..\\x"), "HEAD", 1, 12_000).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn get_git_diff_rejects_absolute_path() {
         let dir = temp_dir("git-abs");
-        assert!(get_git_diff_in(&dir, Some("/etc/passwd"), "HEAD", 12_000).is_err());
+        assert!(get_git_diff_in(&dir, Some("/etc/passwd"), "HEAD", 1, 12_000).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }
