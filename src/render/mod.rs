@@ -1,10 +1,12 @@
 mod display;
 mod markdown;
 mod stream;
+mod thinking;
 
 pub use self::display::{print_markdown, render_options};
 pub use self::markdown::{MarkdownRender, RenderOptions};
 use self::stream::{markdown_stream, raw_stream};
+use self::thinking::SplitThinking;
 
 use crate::client::SseEvent;
 use crate::config::settings::DisplaySettings;
@@ -26,15 +28,12 @@ pub async fn render_stream(
         let (tx, rx2) = tokio::sync::mpsc::unbounded_channel();
         let mut rx = rx;
         tokio::spawn(async move {
-            while let Some(evt) = rx.recv().await {
-                let evt = match evt {
-                    SseEvent::Text(t) => {
-                        SseEvent::Text(crate::utils::strip_think_tag(&t).into_owned())
+            let mut split = SplitThinking::default();
+            while let Some(event) = rx.recv().await {
+                for event in split.split(event) {
+                    if !matches!(event, SseEvent::Thinking(_)) && tx.send(event).is_err() {
+                        return;
                     }
-                    other => other,
-                };
-                if tx.send(evt).is_err() {
-                    break;
                 }
             }
         });

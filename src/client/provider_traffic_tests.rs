@@ -252,7 +252,7 @@ async fn stream_case(client: &dyn Client, reply: Reply) -> Value {
     let sent = send_chat_streaming(client, &mut handler, rich_chat(true)).await;
     let output = handler.into_output();
     let mut shown = String::new();
-    while let Ok(SseEvent::Text(v)) = rx.try_recv() {
+    while let Ok(SseEvent::Text(v) | SseEvent::Thinking(v)) = rx.try_recv() {
         shown.push_str(&v);
     }
     assert_eq!(shown, output.text);

@@ -48,7 +48,7 @@ pub async fn raw_stream(
             }
 
             match evt {
-                SseEvent::Text(text) => {
+                SseEvent::Text(text) | SseEvent::Thinking(text) => {
                     print!("{text}");
                     stdout().flush()?;
                 }
@@ -180,7 +180,7 @@ async fn gather_events(rx: &mut UnboundedReceiver<SseEvent>) -> Vec<SseEvent> {
         _ = async {
             while let Some(reply_event) = rx.recv().await {
                 match reply_event {
-                    SseEvent::Text(v) => texts.push(v),
+                    SseEvent::Text(v) | SseEvent::Thinking(v) => texts.push(v),
                     SseEvent::Done => {
                         done = true;
                         break;
