@@ -2,7 +2,7 @@
 //! phase commands, and `:reload` from an archive.
 
 pub mod activity;
-pub mod agents;
+
 pub mod approval;
 pub mod archive;
 pub mod assets;
@@ -603,8 +603,8 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     Ok(BootstrapOutcome::Initialized)
 }
 
-/// Unlike `exit_role()`, works on a session with messages. A role and an agent must
-/// never be active together.
+/// Unlike `exit_agent()`, works on a session with messages: in CODE mode, only the agents
+/// of the harness talk.
 pub fn clear_role_for_dev(config: &AppContext) {
     let mut cfg = config.conversation.write();
     cfg.role = None;
@@ -618,19 +618,19 @@ pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     load_pilot_agent_override(config, pilot);
 }
 
-/// Model and sampling from the user's `agents/%role%/config.yaml`, or none.
+/// The model and sampling of the front matter of `agents/%role%.md`, or none. Its prompt is
+/// ignored: the mission of each agent is built in.
 pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
-    use crate::chat::AgentConfig;
-    let path = crate::config::paths::agent_config_file(pilot);
-    let agent_config = if path.exists() {
-        AgentConfig::load(&path).ok()
-    } else {
-        None
-    };
+    use crate::chat::RoleLike;
+    let path = crate::config::paths::agent_file(pilot);
+    let agent = std::fs::read_to_string(path)
+        .ok()
+        .map(|text| crate::chat::Role::new(pilot, &text));
     let mut cfg = config.conversation.write();
-    dev_state_mut(&mut cfg).pilot_model = agent_config.as_ref().and_then(|c| c.model_id.clone());
-    dev_state_mut(&mut cfg).pilot_temperature = agent_config.as_ref().and_then(|c| c.temperature);
-    dev_state_mut(&mut cfg).pilot_top_p = agent_config.as_ref().and_then(|c| c.top_p);
+    let state = dev_state_mut(&mut cfg);
+    state.pilot_model = agent.as_ref().and_then(|v| v.model_id().map(Into::into));
+    state.pilot_temperature = agent.as_ref().and_then(|v| v.temperature());
+    state.pilot_top_p = agent.as_ref().and_then(|v| v.top_p());
 }
 
 /// So that agents are shown live, even with `stream: false` in the config.

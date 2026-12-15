@@ -11,11 +11,9 @@ mod usage;
 pub(crate) use self::messages::mask_old_tool_outputs;
 pub(in crate::chat) use self::usage::SOME_WITHOUT_PRICE;
 use crate::chat::Conversation;
-use crate::chat::agent::AgentVariables;
 use crate::chat::role::RoleLike;
 use crate::client::{Message, Model};
 
-use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use std::collections::HashMap;
@@ -35,12 +33,13 @@ pub struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     compress_threshold: Option<usize>,
 
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The agent it talks with, brought back when the session is opened again.
+    #[serde(
+        rename = "agent",
+        alias = "role_name",
+        skip_serializing_if = "Option::is_none"
+    )]
     role_name: Option<String>,
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
-    agent_variables: AgentVariables,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    agent_instructions: String,
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     compressed_messages: Vec<Message>,

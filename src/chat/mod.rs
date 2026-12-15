@@ -1,4 +1,4 @@
-mod agent;
+mod agents;
 mod attachments;
 mod context;
 mod conversation;
@@ -16,9 +16,9 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
-pub use self::agent::{
-    Agent, AgentConfig, AgentVariables, agent_description, complete_agent_variables,
-    internal_agent_role, is_internal_agent_name, list_agents,
+pub use self::agents::{
+    agent_description, has_agent, internal_agent_role, is_internal_agent_name, legacy_agent_files,
+    list_agents, list_user_agents,
 };
 pub use self::attachments::Attachments;
 pub use self::context::AppContext;

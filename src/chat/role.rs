@@ -1,3 +1,5 @@
+//! What a request is built from: a system prompt and the settings of the model. An agent, once
+//! loaded, is one; so is what a session or the base settings give.
 use crate::chat::input::Input;
 use crate::client::{Message, MessageContent, MessageRole, Model};
 use crate::config::ensure_parent_exists;
@@ -11,8 +13,6 @@ use serde_json::Value;
 
 use std::path::Path;
 use std::sync::LazyLock;
-
-pub const INPUT_PLACEHOLDER: &str = "__INPUT__";
 
 static RE_METADATA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)-{3,}\s*(.*?)\s*-{3,}\s*(.*)").unwrap());
@@ -34,6 +34,8 @@ pub struct Role {
     name: String,
     #[serde(default)]
     prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
     #[serde(
         rename(serialize = "model", deserialize = "model"),
         skip_serializing_if = "Option::is_none"
@@ -44,13 +46,19 @@ pub struct Role {
     #[serde(skip_serializing_if = "Option::is_none")]
     top_p: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     use_tools: Option<String>,
+    /// The agents it may call with `delegate`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    delegates: Vec<String>,
 
     #[serde(skip)]
     model: Model,
 }
 
 impl Role {
+    /// From the text of an agent file: YAML front matter, then the system prompt.
     pub fn new(name: &str, content: &str) -> Self {
         let mut metadata = "";
         let mut prompt = content.trim();
@@ -72,11 +80,19 @@ impl Role {
             && let Some(value) = value.as_object()
         {
             for (key, value) in value {
+                let text = || value.as_str().map(|v| v.trim().to_string());
                 match key.as_str() {
-                    "model" => role.model_id = value.as_str().map(|v| v.to_string()),
+                    "description" => role.description = text(),
+                    "model" => role.model_id = text(),
                     "temperature" => role.temperature = value.as_f64(),
                     "top_p" => role.top_p = value.as_f64(),
-                    "use_tools" => role.use_tools = value.as_str().map(|v| v.to_string()),
+                    "reasoning" => role.reasoning = Some(value.clone()),
+                    "tools" | "use_tools" => role.use_tools = list(value),
+                    "delegates" => {
+                        let names = list(value).unwrap_or_default();
+                        let names = names.split(',').map(|v| v.trim().to_string());
+                        role.delegates = names.filter(|v| !v.is_empty()).collect();
+                    }
                     _ => (),
                 }
             }
@@ -84,12 +100,11 @@ impl Role {
         role
     }
 
-    pub fn has_args(&self) -> bool {
-        self.name.contains('#')
-    }
-
     pub fn export(&self) -> String {
         let mut metadata = vec![];
+        if let Some(description) = &self.description {
+            metadata.push(format!("description: {description}"));
+        }
         if let Some(model) = self.model_id() {
             metadata.push(format!("model: {model}"));
         }
@@ -99,8 +114,14 @@ impl Role {
         if let Some(top_p) = self.top_p() {
             metadata.push(format!("top_p: {top_p}"));
         }
+        if let Some(reasoning) = &self.reasoning {
+            metadata.push(format!("reasoning: {reasoning}"));
+        }
         if let Some(use_tools) = self.use_tools() {
-            metadata.push(format!("use_tools: {use_tools}"));
+            metadata.push(format!("tools: {use_tools}"));
+        }
+        if !self.delegates.is_empty() {
+            metadata.push(format!("delegates: [{}]", self.delegates.join(", ")));
         }
         if metadata.is_empty() {
             format!("{}\n", self.prompt)
@@ -111,26 +132,18 @@ impl Role {
         }
     }
 
-    pub fn save(&mut self, role_name: &str, role_path: &Path, is_repl: bool) -> Result<()> {
-        ensure_parent_exists(role_path)?;
-
+    pub fn save(&mut self, name: &str, path: &Path, is_repl: bool) -> Result<()> {
+        ensure_parent_exists(path)?;
         let content = self.export();
-        std::fs::write(role_path, content).with_context(|| {
-            format!(
-                "Failed to write role {} to {}",
-                self.name,
-                role_path.display()
-            )
+        std::fs::write(path, content).with_context(|| {
+            format!("Failed to write agent {} to {}", self.name, path.display())
         })?;
-
         if is_repl {
-            println!("{OK} Saved role to '{}'.", role_path.display());
+            println!("{OK} Saved the agent to '{}'.", path.display());
         }
-
-        if role_name != self.name {
-            self.name = role_name.to_string();
+        if name != self.name {
+            self.name = name.to_string();
         }
-
         Ok(())
     }
 
@@ -161,6 +174,7 @@ impl Role {
         }
     }
 
+    /// Made from the base settings or a session, rather than loaded from an agent.
     pub fn is_derived(&self) -> bool {
         self.name.is_empty()
     }
@@ -169,8 +183,21 @@ impl Role {
         &self.name
     }
 
+    pub fn description(&self) -> &str {
+        self.description.as_deref().unwrap_or_default()
+    }
+
     pub fn model_id(&self) -> Option<&str> {
         self.model_id.as_deref()
+    }
+
+    /// The `reasoning` of the agent wins over the one set on its model.
+    pub fn reasoning(&self) -> Option<&Value> {
+        self.reasoning.as_ref()
+    }
+
+    pub fn delegates(&self) -> &[String] {
+        &self.delegates
     }
 
     pub fn prompt(&self) -> &str {
@@ -181,38 +208,29 @@ impl Role {
         self.prompt.is_empty()
     }
 
-    pub fn is_embedded_prompt(&self) -> bool {
-        self.prompt.contains(INPUT_PLACEHOLDER)
-    }
-
     pub fn build_messages(&self, input: &Input) -> Vec<Message> {
-        let mut content = input.message_content();
-        if self.is_empty_prompt() {
-            vec![Message::new(MessageRole::User, content)]
-        } else if self.is_embedded_prompt() {
-            content.merge_prompt(|v: &str| self.prompt.replace(INPUT_PLACEHOLDER, v));
-            vec![Message::new(MessageRole::User, content)]
-        } else {
-            let mut messages = vec![];
-            let (system, cases) = parse_structure_prompt(&self.prompt);
-            if !system.is_empty() {
-                messages.push(Message::new(
-                    MessageRole::System,
-                    MessageContent::Text(system.to_string()),
-                ));
-            }
-            if !cases.is_empty() {
-                messages.extend(cases.into_iter().flat_map(|(i, o)| {
-                    vec![
-                        Message::new(MessageRole::User, MessageContent::Text(i.to_string())),
-                        Message::new(MessageRole::Assistant, MessageContent::Text(o.to_string())),
-                    ]
-                }));
-            }
-            messages.push(Message::new(MessageRole::User, content));
-            messages
+        let content = input.message_content();
+        let mut messages = vec![];
+        if !self.is_empty_prompt() {
+            let system = MessageContent::Text(self.prompt.clone());
+            messages.push(Message::new(MessageRole::System, system));
         }
+        messages.push(Message::new(MessageRole::User, content));
+        messages
     }
+}
+
+/// `read, edit` or `[read, edit]`, as one comma-separated string.
+fn list(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.trim().to_string()),
+        Value::Array(items) => {
+            let items: Vec<_> = items.iter().filter_map(|v| v.as_str()).collect();
+            Some(items.join(","))
+        }
+        _ => None,
+    }
+    .filter(|v| !v.is_empty())
 }
 
 impl RoleLike for Role {
@@ -256,94 +274,26 @@ impl RoleLike for Role {
     }
 }
 
-fn parse_structure_prompt(prompt: &str) -> (&str, Vec<(&str, &str)>) {
-    let mut text = prompt;
-    let mut search_input = true;
-    let mut system = None;
-    let mut parts = vec![];
-    loop {
-        let search = if search_input {
-            "### INPUT:"
-        } else {
-            "### OUTPUT:"
-        };
-        match text.find(search) {
-            Some(idx) => {
-                if system.is_none() {
-                    system = Some(&text[..idx])
-                } else {
-                    parts.push(&text[..idx])
-                }
-                search_input = !search_input;
-                text = &text[(idx + search.len())..];
-            }
-            None => {
-                if !text.is_empty() {
-                    if system.is_none() {
-                        system = Some(text)
-                    } else {
-                        parts.push(text)
-                    }
-                }
-                break;
-            }
-        }
-    }
-    let parts_len = parts.len();
-    if parts_len > 0 && parts_len % 2 == 0 {
-        let cases: Vec<(&str, &str)> = parts
-            .iter()
-            .step_by(2)
-            .zip(parts.iter().skip(1).step_by(2))
-            .map(|(i, o)| (i.trim(), o.trim()))
-            .collect();
-        let system = system.map(|v| v.trim()).unwrap_or_default();
-        return (system, cases);
-    }
-
-    (prompt, vec![])
-}
-
 #[cfg(test)]
 mod tests {
-    use super::parse_structure_prompt;
+    use super::Role;
 
     #[test]
-    fn test_parse_structure_prompt1() {
-        let prompt = r#"
-System message
-### INPUT:
-Input 1
-### OUTPUT:
-Output 1
-"#;
-        assert_eq!(
-            parse_structure_prompt(prompt),
-            ("System message", vec![("Input 1", "Output 1")])
-        );
-    }
-
-    #[test]
-    fn test_parse_structure_prompt2() {
-        let prompt = r#"
-### INPUT:
-Input 1
-### OUTPUT:
-Output 1
-"#;
-        assert_eq!(
-            parse_structure_prompt(prompt),
-            ("", vec![("Input 1", "Output 1")])
-        );
-    }
-
-    #[test]
-    fn test_parse_structure_prompt3() {
-        let prompt = r#"
-System message
-### INPUT:
-Input 1
-"#;
-        assert_eq!(parse_structure_prompt(prompt), (prompt, vec![]));
+    fn an_agent_file_gives_its_prompt_and_settings() {
+        let text = "---\ndescription: Writes code\nmodel: mistral:devstral\ntools: [read, edit]\n\
+                    delegates: reviewer, researcher\nreasoning: high\n---\n\n<role>\nCode.\n</role>\n";
+        let agent = Role::new("coder", text);
+        assert_eq!(agent.description(), "Writes code");
+        assert_eq!(agent.model_id(), Some("mistral:devstral"));
+        assert_eq!(agent.use_tools.as_deref(), Some("read,edit"));
+        assert_eq!(agent.delegates(), ["reviewer", "researcher"]);
+        assert_eq!(agent.reasoning(), Some(&serde_json::json!("high")));
+        assert_eq!(agent.prompt(), "<role>\nCode.\n</role>");
+        let again = Role::new("coder", &agent.export());
+        assert_eq!(again.export(), agent.export());
+        // Without front matter, it is only a system prompt.
+        let plain = Role::new("short", "Answer in one sentence.");
+        assert_eq!(plain.prompt(), "Answer in one sentence.");
+        assert!(plain.delegates().is_empty() && plain.use_tools.is_none());
     }
 }

@@ -64,22 +64,6 @@ pub enum MessageContent {
 }
 
 impl MessageContent {
-    pub fn merge_prompt(&mut self, replace_fn: impl Fn(&str) -> String) {
-        match self {
-            MessageContent::Text(text) => *text = replace_fn(text),
-            MessageContent::Array(parts) if parts.is_empty() => {
-                let text = replace_fn("");
-                parts.push(MessageContentPart::Text { text });
-            }
-            MessageContent::Array(parts) => {
-                if let MessageContentPart::Text { text } = &mut parts[0] {
-                    *text = replace_fn(text);
-                }
-            }
-            MessageContent::ToolCalls(_) => {}
-        }
-    }
-
     pub fn to_text(&self) -> String {
         match self {
             MessageContent::Text(text) => text.to_string(),
@@ -210,21 +194,6 @@ mod tests {
         assert_eq!(merged(text("u"), list(&["s", "t"])), all(&["s", "t", "u"]));
         assert_eq!(merged(list(&["u"]), list(&["s"])), all(&["s", "u"]));
         assert_eq!(merged(tool_calls("x"), text("s")), json!(tool_calls("x")));
-    }
-
-    #[test]
-    fn prompts_are_merged_into_the_first_text() {
-        let merge = |mut content: MessageContent| {
-            content.merge_prompt(|v| format!("[{v}]"));
-            json!(content)
-        };
-        assert_eq!(merge(text("a")), json!("[a]"));
-        let empty = MessageContent::Array(vec![]);
-        assert_eq!(merge(empty), json!([{"type": "text", "text": "[]"}]));
-        let list = MessageContent::Array(vec![text_part("a"), text_part("b")]);
-        assert_eq!(merge(list)[0]["text"], "[a]");
-        let image = MessageContent::Array(vec![image_part("u"), text_part("b")]);
-        assert_eq!(merge(image.clone()), json!(image));
     }
 
     #[test]

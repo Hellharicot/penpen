@@ -242,7 +242,7 @@ fn speaker(context: &AppContext) -> String {
         return current_pilot(context).unwrap_or_else(|| "%lead%".to_string());
     }
     let conversation = context.conversation.read();
-    let agent = conversation.agent.as_ref().map(|v| v.name().to_string());
+    let agent = conversation.agent_name().map(|v| v.to_string());
     agent.unwrap_or_else(|| "The model".to_string())
 }
 

@@ -1,9 +1,9 @@
 //! `delegate`: an agent gives a task to another one, which starts from nothing and answers once.
 //!
-//! The card of an agent lists those it may call. An agent that was called cannot call others.
+//! The file of an agent lists those it may call. An agent that was called cannot call others.
 use crate::chat::{
-    Agent, AppContext, Conversation, Input, agent_description, call_chat_completions,
-    call_chat_completions_streaming, list_agents,
+    AppContext, Conversation, Input, agent_description, call_chat_completions,
+    call_chat_completions_streaming, has_agent,
 };
 use crate::client::FunctionDeclaration;
 use crate::function::{ToolRegistry, truncate_tool_output};
@@ -24,17 +24,13 @@ pub fn delegate_declaration(conversation: &Conversation) -> Option<FunctionDecla
     declare(&callable_agents(conversation))
 }
 
-/// Those that the card lists and that exist. None for an agent that was itself called.
+/// Those that its file lists and that exist. None for an agent that was itself called.
 fn callable_agents(conversation: &Conversation) -> Vec<String> {
-    let Some(agent) = conversation.agent.as_ref() else {
-        return vec![];
-    };
-    if conversation.is_delegate || agent.delegates().is_empty() {
+    if conversation.is_delegate {
         return vec![];
     }
-    let existing = list_agents();
-    let listed = agent.delegates().iter();
-    listed.filter(|v| existing.contains(v)).cloned().collect()
+    let listed = conversation.agent_delegates().into_iter();
+    listed.filter(|v| has_agent(v)).collect()
 }
 
 fn declare(agents: &[String]) -> Option<FunctionDeclaration> {
@@ -73,12 +69,7 @@ pub fn delegate<'a>(
         }
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
         let callee = fresh_context(context);
-        let agent = Agent::init(&callee, name)?;
-        {
-            let mut conversation = callee.conversation.write();
-            conversation.agent = Some(agent);
-            conversation.init_agent_shared_variables()?;
-        }
+        callee.conversation.write().use_agent(name)?;
         let answer = run(context, &callee, task, signal).await;
         println!("{}", dimmed_text(&format!("← {name}")));
         let answer = truncate_tool_output(answer?, &context.settings.tools);
@@ -144,28 +135,27 @@ async fn run(
 #[cfg(test)]
 mod tests {
     use super::{DELEGATE, declare, delegate, delegate_declaration, fresh_context};
-    use crate::chat::{Agent, AppContext};
+    use crate::chat::AppContext;
 
     use serde_json::json;
 
     /// Runs with the agents `boss`, which may call `worker` and `gone`, and `worker`.
     async fn with_agents(test: impl AsyncFnOnce(AppContext)) {
         let dir = std::env::temp_dir().join(format!("penpen-delegate-{}", std::process::id()));
-        for (name, card) in [
-            ("boss", "name: boss\ndelegates: [worker, gone]\n"),
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [
+            ("boss", "---\ndelegates: [worker, gone]\n---\nLead."),
             (
                 "worker",
-                "name: worker\ndescription: Works\ndelegates: [boss]\n",
+                "---\ndescription: Works\ndelegates: [boss]\n---\nWork.",
             ),
         ] {
-            std::fs::create_dir_all(dir.join(name)).unwrap();
-            std::fs::write(dir.join(name).join("agent_card.yaml"), card).unwrap();
+            std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
         }
         // SAFETY: tests run on a single thread.
         unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
         let context = AppContext::default();
-        let boss = Agent::init(&context, "boss");
-        context.conversation.write().agent = Some(boss.unwrap());
+        context.conversation.write().use_agent("boss").unwrap();
         test(context).await;
         // SAFETY: as above.
         unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
@@ -207,8 +197,7 @@ mod tests {
             context.tool_registry.write().active_toolkits.insert(loaded);
             let callee = fresh_context(&context);
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
-            let worker = Agent::init(&callee, "worker").unwrap();
-            callee.conversation.write().agent = Some(worker);
+            callee.conversation.write().use_agent("worker").unwrap();
             assert!(delegate_declaration(&callee.conversation.read()).is_none());
             let arguments = json!({"agent": "boss", "task": "x"});
             assert!(delegate(&callee, &arguments, None).await.is_err());

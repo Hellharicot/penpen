@@ -1,17 +1,17 @@
-//! Deleting the roles, sessions and agents of the user.
-use crate::chat::{AppContext, Conversation, list_agents};
+//! Deleting the sessions and agents of the user. A built-in agent cannot be deleted: deleting
+//! the file of the user that replaces it brings it back.
+use crate::chat::{AppContext, Conversation, list_user_agents};
 use crate::config::paths;
 use crate::utils::icons::OK;
 
 use anyhow::{Context, Result, bail};
 use inquire::{Confirm, MultiSelect};
 
-use std::fs::{remove_dir_all, remove_file};
+use std::fs::remove_file;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    Role,
     Session,
     Agent,
 }
@@ -19,7 +19,6 @@ pub enum Kind {
 impl Kind {
     fn name(self) -> &'static str {
         match self {
-            Kind::Role => "role",
             Kind::Session => "session",
             Kind::Agent => "agent",
         }
@@ -58,11 +57,7 @@ impl Conversation {
         for path in &paths {
             println!("  {}", path.display());
         }
-        let question = match kind {
-            Kind::Agent => "Delete these folders, with all they contain?",
-            _ => "Delete these files?",
-        };
-        if Confirm::new(question)
+        if Confirm::new("Delete these files?")
             .with_default(false)
             .prompt_skippable()?
             != Some(true)
@@ -71,11 +66,7 @@ impl Conversation {
             return Ok(());
         }
         for path in &paths {
-            let deleted = match kind {
-                Kind::Agent => remove_dir_all(path),
-                _ => remove_file(path),
-            };
-            deleted.with_context(|| format!("Failed to delete '{}'", path.display()))?;
+            remove_file(path).with_context(|| format!("Failed to delete '{}'", path.display()))?;
         }
         println!("{OK} Deleted {}.", chosen.join(", "));
         Ok(())
@@ -84,28 +75,22 @@ impl Conversation {
     /// Those of CODE mode (`%dev%`...) are settings, not agents to delete.
     fn names_of(&self, kind: Kind) -> Vec<String> {
         match kind {
-            Kind::Role => Self::list_roles(),
             Kind::Session => self.list_sessions(),
-            Kind::Agent => list_agents(),
+            Kind::Agent => list_user_agents(),
         }
     }
 
     fn current_name_of(&self, kind: Kind) -> Option<String> {
         match kind {
-            Kind::Role => match &self.session {
-                Some(session) => session.role_name().map(|v| v.to_string()),
-                None => self.role.as_ref().map(|v| v.name().to_string()),
-            },
             Kind::Session => self.session.as_ref().map(|v| v.name().to_string()),
-            Kind::Agent => self.agent.as_ref().map(|v| v.name().to_string()),
+            Kind::Agent => self.agent_name().map(|v| v.to_string()),
         }
     }
 
     fn path_of(&self, kind: Kind, name: &str) -> PathBuf {
         match kind {
-            Kind::Role => paths::role_file(name),
             Kind::Session => self.session_file(name),
-            Kind::Agent => paths::agent_dir(name),
+            Kind::Agent => paths::agent_file(name),
         }
     }
 }
@@ -118,17 +103,19 @@ mod tests {
 
     #[test]
     fn what_is_unknown_or_in_use_is_not_deleted() {
-        std::fs::create_dir_all(paths::roles_dir()).unwrap();
-        std::fs::write(paths::role_file("in-use"), "prompt").unwrap();
+        std::fs::create_dir_all(paths::agents_dir()).unwrap();
+        std::fs::write(paths::agent_file("in-use"), "prompt").unwrap();
         let config = AppContext::default();
         config.conversation.write().role = Some(Role::new("in-use", "prompt"));
         let delete = |name: &str| {
-            let deleted = Conversation::delete(&config, Kind::Role, Some(name));
+            let deleted = Conversation::delete(&config, Kind::Agent, Some(name));
             deleted.unwrap_err().to_string()
         };
-        assert_eq!(delete("nope"), "Unknown role 'nope'");
-        assert!(delete("in-use").contains("`:role leave`"));
-        assert!(paths::role_file("in-use").exists());
-        std::fs::remove_file(paths::role_file("in-use")).unwrap();
+        assert_eq!(delete("nope"), "Unknown agent 'nope'");
+        // A built-in one has no file to delete.
+        assert_eq!(delete("coder"), "Unknown agent 'coder'");
+        assert!(delete("in-use").contains("`:agent leave`"));
+        assert!(paths::agent_file("in-use").exists());
+        std::fs::remove_file(paths::agent_file("in-use")).unwrap();
     }
 }

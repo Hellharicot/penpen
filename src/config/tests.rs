@@ -19,7 +19,7 @@ fn groups_are_distributed_to_their_parts() {
     let (settings, models) = load(
         r#"
 models: { chat: a:chat, code: a:code, compress: a:mini }
-start: { session: temp, role: short, agent_session: work }
+start: { session: temp, agent: short }
 repl:
   keybindings: vi
   editor: vim
@@ -38,8 +38,8 @@ history:
   compress_threshold: 123
   compress_keep_last: 3
   compress_merge: false
-  summarize_role: sum
-  merge_role: merge
+  summarize_agent: sum
+  merge_agent: merge
 files:
   loaders: { pdf: mine $1 }
 code:
@@ -61,8 +61,7 @@ requests: { stream: false, date: false, user_agent: agent/1 }
 
     let start = settings.start.read();
     assert_eq!(start.session.as_deref(), Some("temp"));
-    assert_eq!(start.role.as_deref(), Some("short"));
-    assert_eq!(start.agent_session.as_deref(), Some("work"));
+    assert_eq!(start.agent.as_deref(), Some("short"));
 
     let repl = settings.repl.read();
     assert_eq!(repl.keybindings, "vi");
@@ -88,8 +87,8 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(sessions.compress_threshold, 123);
     assert_eq!(sessions.compress_keep_last, 3);
     assert_eq!(sessions.compress_model.as_deref(), Some("a:mini"));
-    assert_eq!(sessions.summarize_role.as_deref(), Some("sum"));
-    assert_eq!(sessions.merge_role.as_deref(), Some("merge"));
+    assert_eq!(sessions.summarize_agent.as_deref(), Some("sum"));
+    assert_eq!(sessions.merge_agent.as_deref(), Some("merge"));
 
     let files = settings.files.read();
     assert_eq!(files.loaders["pdf"], "mine $1");
@@ -299,42 +298,20 @@ fn obj_6_readme_no_forbidden_terms() {
     );
 }
 
-// OBJ-6: Test that README.md has European positioning section
+/// The European defaults are stated as facts among the others, not as a banner: the README
+/// names them, and links the page that explains them.
 #[test]
-fn obj_6_readme_has_european_positioning() {
-    use std::fs;
-    use std::path::Path;
-
-    let readme_path = Path::new("README.md");
-    assert!(readme_path.exists(), "OBJ-6 FAIL: README.md should exist");
-
-    let content = fs::read_to_string(readme_path).expect("Failed to read README.md");
-
-    let eu_keywords = ["european", "eu", "europe", "mistral eu", "linkup"];
-    let mut found_eu_keyword = false;
-
-    for keyword in eu_keywords {
-        if content.to_lowercase().contains(&keyword.to_lowercase()) {
-            found_eu_keyword = true;
-            break;
-        }
+fn the_readme_states_the_european_defaults_and_links_why() {
+    let content = std::fs::read_to_string("README.md").expect("README.md");
+    for fact in [
+        "European by default",
+        "Mistral",
+        "Staan",
+        "docs/why-european.md",
+    ] {
+        assert!(content.contains(fact), "README.md should mention `{fact}`");
     }
-
-    assert!(
-        found_eu_keyword,
-        "OBJ-6 FAIL: README.md should have a European positioning section"
-    );
-
-    let lines: Vec<&str> = content.lines().collect();
-    let has_europe_section = lines.iter().any(|line| {
-        line.to_lowercase().contains("europe")
-            && (line.contains("##") || line.contains("###") || line.contains("---"))
-    });
-
-    assert!(
-        has_europe_section,
-        "OBJ-6 FAIL: README.md should have a section header mentioning Europe"
-    );
+    assert!(std::path::Path::new("docs/why-european.md").exists());
 }
 
 // OBJ-1: empty chat model in config is parsed as empty; application applies pinned default later

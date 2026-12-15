@@ -1,0 +1,85 @@
+# Tools
+
+Models can call tools, which run on your machine. In CODE mode, each agent gets the tools of its mission. In a chat, you choose them.
+
+## Toolkits
+
+Name tools, or their toolkit, in the `tools` of an [agent](chat.md#agents), or in `tools.use` of `config.yaml` for the model alone:
+
+| Toolkit | Tools | Use |
+| ------- | ----- | --- |
+| `read`  | `run_read` | Reads the files of the current folder and its Git history, without asking. |
+| `edit`  | `run_read`, `edit_file`, `write_file`, `move_file`, `delete_file` | Changes the files of the project. You accept each change. |
+| `shell` | `run_read`, `run_oracle`, `run_write` | Runs your `test_commands`, and asks you for anything else. See [Commands Agents Can Run](#commands-agents-can-run). |
+| `code`  | `outline_file`, `find_symbol`, `find_references`, `trace_calls`, `rename_symbol` | Finds code by symbol. Only with [language servers](#language-servers). |
+| `web`   | `web_fetch`, `web_search` | Reads a page, and finds some. The search needs the key of a provider. |
+
+The model gets the tools that you name at once. Those of a toolkit only take room once it has loaded it with `load_toolkit`, unless there is only one. Your own toolkits are in `~/.config/penpen/tools/toolkits.yaml`: one with the same name as a built-in one replaces it.
+
+What a tool gives beyond `tools.max_output_chars` is cut, and the outputs of turns older than `tools.keep_last_turns` are no longer sent.
+
+## Web Search
+
+`web_search` searches with Staan, Linkup or Tavily, whose keys are `STAAN_API_KEY`, `LINKUP_API_KEY` and `TAVILY_API_KEY`. Without a choice, it uses the first of them you have a key for, in that order. Choose one with `search.use` in `clients.yaml`, or `:set search linkup` for now.
+
+The model gets the options of the one in use, such as the sites, the dates, the language or the depth of a search. With Staan, it chooses the market of the results from the language of its query, and searches again in English when it finds too little. See [clients.example.yaml](../clients.example.yaml) for the defaults, and [Privacy](privacy.md) for where each one processes your searches.
+
+## Web Pages
+
+`web_fetch` reads a page, and gives its text. It refuses addresses on your machine or your local network, and long URLs, through which a model could send data out.
+
+## Commands Agents Can Run
+
+Agents can read your project without asking, with `ls`, `cat`, `head`, `tail`, `wc`, `du`, `grep`, `rg`, `find`, `sort`, `uniq`, `which` and `git status/log/diff/show/blame/ls-files/ls-tree/branch/rev-parse`. Options that write a file or run another program are refused, and so are paths outside the project.
+
+List in `config.yaml` the other commands you trust:
+
+```yaml
+code:
+  test_commands:    # check the work
+    - cargo test
+    - cargo clippy
+  read_commands:    # read more
+    - jq
+```
+
+Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of Git. Each entry of `test_commands` must also work as it is, on the whole project, as PenPen runs it before a review can approve your branch.
+
+PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
+
+Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. You are asked before any other command runs, and it then runs as you would run it.
+
+These rules also apply to the `read` and `shell` toolkits, outside of CODE mode.
+
+### Isolation
+
+PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
+
+The rules above, and the copy in which `%tester%` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
+
+## Language Servers
+
+Agents can trace the code with your language servers, instead of reading whole files. List them in `config.yaml`:
+
+```yaml
+code:
+  language_servers:
+    - command: rust-analyzer
+      languages: { rs: rust }          # file extension: LSP language id
+      initialization_options:          # optional, specific to the server
+        checkOnSave: false
+```
+
+In CODE mode, only the agents that need them get these tools:
+
+| Tool              | Agents                     | Use |
+| ----------------- | -------------------------- | --- |
+| `outline_file`    | `%explorer%`, `%outliner%` | What is in this file, and on which lines? |
+| `find_symbol`     | `%explorer%`, `%outliner%` | Where is this defined? With its code, if asked. |
+| `find_references` | `%explorer%`, `%outliner%` | What uses it, function by function? |
+| `trace_calls`     | `%outliner%`               | What does this function call, and what calls it? |
+| `rename_symbol`   | `%dev%`                    | Renames it everywhere. |
+
+A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
+
+No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [config.example.yaml](../config.example.yaml) has examples for other languages. Without any, `%outliner%` works with text searches.

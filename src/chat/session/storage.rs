@@ -35,7 +35,7 @@ impl Session {
         }
 
         if let Some(role_name) = &session.role_name
-            && let Ok(role) = config.retrieve_role(role_name)
+            && let Ok(role) = config.retrieve_agent(role_name)
         {
             session.role_prompt = role.prompt().to_string();
         }

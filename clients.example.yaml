@@ -13,7 +13,7 @@ llm:
       codestral-latest:           # Its limits and abilities are known from the provider
       mistral-large-latest:       # All that follows is optional
         reasoning: low            # Or a number of tokens for older models, such as Gemini 2.5
-        temperature: 1.0          # Unless a role, a session or an agent sets its own
+        temperature: 1.0          # Unless a session or an agent sets its own
         top_p: 0.95
         price: { input: 0.5, cached: 0.05, output: 1.5 } # Dollars per million tokens. Few APIs tell
         params: { random_seed: 7 } # Settings of the provider, named as in its API. Also on a client

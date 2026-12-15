@@ -1,0 +1,166 @@
+//! Which agents exist: those built into PenPen, and the files of the user in `agents/`, which
+//! replace a built-in one of the same name. An agent is a system prompt, with its settings in
+//! the front matter: see `Role::new`.
+//!
+//! Names such as `%dev%` belong to the agents of CODE mode, which users can neither list nor
+//! select.
+use crate::chat::Role;
+use crate::config::paths;
+
+use std::collections::BTreeSet;
+use std::fs::{read_dir, read_to_string};
+use std::path::Path;
+
+const BUILT_IN: [(&str, &str); 3] = [
+    ("coder", include_str!("../../assets/agents/coder.md")),
+    (
+        "researcher",
+        include_str!("../../assets/agents/researcher.md"),
+    ),
+    ("reviewer", include_str!("../../assets/agents/reviewer.md")),
+];
+
+/// Sorted by name.
+pub fn list_agents() -> Vec<String> {
+    list_agents_in(&paths::agents_dir())
+}
+
+fn list_agents_in(dir: &Path) -> Vec<String> {
+    let mut names: BTreeSet<String> = BUILT_IN.iter().map(|v| v.0.to_string()).collect();
+    for entry in read_dir(dir).into_iter().flatten().flatten() {
+        let file = entry.file_name();
+        let Some(name) = file.to_str().and_then(|v| v.strip_suffix(".md")) else {
+            continue;
+        };
+        if entry.path().is_file() && !is_internal_agent_name(name) {
+            names.insert(name.to_string());
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Those that have a file of the user, which `:agent delete` can delete.
+pub fn list_user_agents() -> Vec<String> {
+    let dir = paths::agents_dir();
+    let names = list_agents_in(&dir).into_iter();
+    names
+        .filter(|v| dir.join(format!("{v}.md")).is_file())
+        .collect()
+}
+
+pub fn has_agent(name: &str) -> bool {
+    agent_text(name).is_some()
+}
+
+/// The file of the user, or else the built-in one.
+pub fn agent_text(name: &str) -> Option<String> {
+    agent_text_in(&paths::agents_dir(), name)
+}
+
+fn agent_text_in(dir: &Path, name: &str) -> Option<String> {
+    if name.is_empty() || name.contains(['/', '\\']) {
+        return None;
+    }
+    if let Ok(text) = read_to_string(dir.join(format!("{name}.md"))) {
+        return Some(text);
+    }
+    let built_in = BUILT_IN.iter().find(|v| v.0 == name);
+    built_in.map(|v| v.1.to_string())
+}
+
+pub fn is_built_in(name: &str) -> bool {
+    BUILT_IN.iter().any(|v| v.0 == name)
+}
+
+/// From its front matter. Empty when it has none.
+pub fn agent_description(name: &str) -> String {
+    let text = agent_text(name).unwrap_or_default();
+    Role::new(name, &text).description().to_string()
+}
+
+pub fn is_internal_agent_name(name: &str) -> bool {
+    internal_agent_role(name).is_some()
+}
+
+/// The role of an agent of CODE mode: `dev` for `%dev%`. `None` for any other name.
+pub fn internal_agent_role(name: &str) -> Option<&str> {
+    name.strip_prefix('%')
+        .and_then(|s| s.strip_suffix('%'))
+        .filter(|role| !role.is_empty() && !role.contains('%'))
+}
+
+/// What versions before the merge of roles and agents left, which PenPen no longer reads: each
+/// file or folder, and what replaces it.
+pub fn legacy_agent_files() -> Vec<String> {
+    let mut found = vec![];
+    let has_roles = read_dir(paths::local_path("roles"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    if has_roles
+        .into_iter()
+        .any(|v| v.path().extension().is_some_and(|v| v == "md"))
+    {
+        found.push("roles/: each role is now an agent, agents/<name>.md".to_string());
+    }
+    for entry in read_dir(paths::agents_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if path.join("agent_card.yaml").is_file() {
+            found.push(format!("agents/{name}/: now agents/{name}.md"));
+        } else if is_internal_agent_name(&name) && path.join("config.yaml").is_file() {
+            found.push(format!(
+                "agents/{name}/config.yaml: now the front matter of agents/{name}.md"
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUILT_IN, agent_text_in, internal_agent_role, list_agents_in};
+    use crate::chat::Role;
+
+    #[test]
+    fn the_files_of_the_user_add_to_the_built_in_agents_and_replace_them() {
+        let dir = std::env::temp_dir().join(format!("penpen-agents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::fs::write(dir.join("coder.md"), "Mine.").unwrap();
+        std::fs::write(dir.join("short.md"), "Answer briefly.").unwrap();
+        std::fs::write(dir.join("%dev%.md"), "model: x").unwrap();
+        let names = list_agents_in(&dir);
+        assert_eq!(names, ["coder", "researcher", "reviewer", "short"]);
+        assert_eq!(agent_text_in(&dir, "coder").as_deref(), Some("Mine."));
+        assert!(agent_text_in(&dir, "reviewer").unwrap().contains("<role>"));
+        assert_eq!(agent_text_in(&dir, "../short"), None);
+        assert_eq!(agent_text_in(&dir, "unknown"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(internal_agent_role("%dev%"), Some("dev"));
+        assert_eq!(internal_agent_role("dev"), None);
+    }
+
+    /// As the agents of CODE mode: their sections, and a description for `delegate`.
+    #[test]
+    fn the_built_in_agents_are_written_like_those_of_code_mode() {
+        for (name, text) in BUILT_IN {
+            let agent = Role::new(name, text);
+            assert!(!agent.description().is_empty(), "{name}");
+            for section in ["<role>", "<scope>", "<protocol>", "<stopping>", "<output>"] {
+                assert!(agent.prompt().contains(section), "{name} lacks {section}");
+            }
+            for delegate in agent.delegates() {
+                assert!(
+                    BUILT_IN.iter().any(|v| v.0 == delegate),
+                    "{name}: {delegate}"
+                );
+            }
+        }
+    }
+}

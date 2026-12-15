@@ -1,0 +1,33 @@
+# Privacy
+
+PenPen runs on your machine and has no server: it collects nothing about you. Under the GDPR, you, or the organisation you work for, decide what goes to which provider. PenPen helps by design:
+
+- **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` asks before it queries a provider.
+- **Stateless calls**: each request carries the whole conversation, so PenPen needs nothing stored on the side of the provider. PenPen always sends `store: false` to the OpenAI Responses API, which otherwise keeps requests 30 days. It sends no identifier of you.
+- **Local and private**: your tools run here, and your sessions, keys, logs and caches stay in `~/.config/penpen/`, `~/.cache/penpen/` and the `.penpen/` folder of each project. PenPen makes these folders readable by you only.
+- **Minimal by default**: a conversation is only saved when you ask, the REPL history is not written, and logs are off. CODE mode archives each run with its conversations, and `:archive delete` deletes them.
+- **Nothing about you in requests**: besides the conversation and the description of the tools, a request carries the date, which `requests.date: false` turns off, and no user agent unless you set `requests.user_agent`.
+
+What you send is another matter: a provider gets everything in the conversation, including the files and command output its agents read. Keep secrets out of what agents can read, and choose a provider you can trust with your code. On its side, check where it processes your data, how long it keeps it, and whether it trains on it. In December 2026, their terms said:
+
+| Provider | Where it processes | What it keeps | What you can do |
+| --- | --- | --- | --- |
+| [Mistral](https://docs.mistral.ai/studio-api/regional-inference) (Paris) | In the EU and EFTA with `endpoint: eu`, PenPen's default, for 10% more. Keys and billing may be handled elsewhere | [30 days](https://help.mistral.ai/en/articles/156207-how-long-are-model-inputs-or-outputs-stored-on-mistral-ai-servers), used to improve its services unless you opt out | Turn that off in Admin > Privacy. Ask its support for [zero retention](https://docs.mistral.ai/admin/monitor-comply/zero-data-retention) |
+| [OpenAI](https://developers.openai.com/api/docs/guides/data-residency) (US) | In Europe with `endpoint: eu`, for a project created there, which OpenAI grants on request | [30 days](https://developers.openai.com/api/docs/guides/your-data), no training | Ask its sales team for a European project and zero retention |
+| Azure OpenAI (US) | In the region of your resource | Per Microsoft's terms | Create the resource in the EU |
+| [Anthropic](https://platform.claude.com/docs/en/manage-claude/data-residency) (US) | No EU processing on its API | [30 days](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention), no training | Ask its sales team for zero retention |
+| [Gemini API](https://aistudio.google.com/docs/terms) (US) | No EU processing on this API | The free tier trains on your requests, and people may read them | Use the paid tier only: the free one is not for users in the EEA |
+
+Each of them offers a data processing agreement. The American ones fall under the US CLOUD Act, which lets American authorities ask for data even when it is processed in the EU: an EU endpoint keeps your data in the EU, not out of their reach.
+
+For `web_search`:
+
+| Search API | Where it processes | What you can do |
+| --- | --- | --- |
+| [Staan](https://staan.ai/privacy-policy), by Qwant and Ecosia (Paris) | In France, at OVHcloud. An American service, which keeps nothing, takes over when it fails | Ask for its data processing agreement |
+| [Linkup](https://docs.linkup.so/pages/security-and-privacy/data-privacy) (French) | In the US, the EU, Canada or Asia, as its load goes | Ask for zero retention and its agreement |
+| [Tavily](https://help.tavily.com/articles/6781493822-data-retention) (owned by Nebius, run from the US) | Not stated | It acts as controller of your searches, not as processor: keep personal data out of them |
+
+Terms change: check them before you trust this table with personal data.
+
+Why PenPen starts with European services, and what that does and does not guarantee, is in [Why PenPen Is European](why-european.md).

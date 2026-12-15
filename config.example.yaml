@@ -14,8 +14,7 @@ models:
 # ---- What PenPen starts with ----
 start:
   session: null                   # A session, or `temp` for one that has no name yet
-  role: null
-  agent_session: null             # The session each agent starts with
+  agent: null                     # An agent, such as coder. Unset: none, only the model
 
 # ---- The terminal ----
 repl:
@@ -29,11 +28,11 @@ repl:
   tool_color: null                # Of the `>> tool ...` lines. Unset: dimmed
   # Your own prompts. These are the default ones:
   # {?name ...} shows the rest when `name` is set, {!name ...} when it is not.
-  # In both modes: mode.code, mode.chat, model, role, session, agent, reasoning, thinking,
+  # In both modes: mode.code, mode.chat, model, agent, session, reasoning, thinking,
   # consume_tokens, consume_cost, cached_tokens, cache_hit_rate, round. In CODE mode: code_pilot,
   # code_branch. These are totals, but consume_percent: how full the last request left the
   # context. round is the messages in a chat, and the requests in CODE mode.
-  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {?agent {agent}>}{session}{?role /}}{!session {?agent {agent}>}}{role}{color.cyan}{?session )}{!session >}{color.reset} '
+  left_prompt: '{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {session}{?agent /}}{agent}{color.cyan}{?session )}{!session >}{color.reset} '
   right_prompt: '{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}'
 
 # ---- Tools the model can use ----
@@ -50,8 +49,8 @@ history:
   compress_threshold: 32000       # Compresses a session that has this many tokens
   compress_keep_last: 6           # Messages kept as they are
   compress_merge: true            # Merges each summary with the previous one
-  summarize_role: null            # A role whose prompt replaces the one that summarizes
-  merge_role: null                # A role whose prompt replaces the one that merges
+  summarize_agent: null           # An agent whose prompt replaces the one that summarizes
+  merge_agent: null               # An agent whose prompt replaces the one that merges
 
 # ---- Reading files, for --file, :file and web_fetch ----
 files:

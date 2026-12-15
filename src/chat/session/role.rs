@@ -1,6 +1,5 @@
-//! The role or agent a session talks with.
+//! The agent a session talks with.
 use super::Session;
-use crate::chat::agent::{Agent, AgentVariables};
 use crate::chat::role::{Role, RoleLike};
 use crate::client::Model;
 use crate::utils::convert_option_string;
@@ -21,21 +20,6 @@ impl Session {
     pub fn clear_role(&mut self) {
         self.role_name = None;
         self.role_prompt.clear();
-    }
-
-    pub fn sync_agent(&mut self, agent: &Agent) {
-        self.role_name = None;
-        self.role_prompt = agent.interpolated_instructions();
-        self.agent_variables = agent.variables().clone();
-        self.agent_instructions = self.role_prompt.clone();
-    }
-
-    pub fn agent_variables(&self) -> &AgentVariables {
-        &self.agent_variables
-    }
-
-    pub fn agent_instructions(&self) -> &str {
-        &self.agent_instructions
     }
 }
 

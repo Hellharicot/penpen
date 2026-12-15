@@ -81,13 +81,8 @@ pub fn save_and_exit(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Exit)
 }
 
-/// An agent's session is left through the agent.
 pub fn leave(call: &Invocation) -> Result<Flow> {
-    let mut conversation = call.config.conversation.write();
-    match conversation.agent.is_some() {
-        true => conversation.exit_agent_session()?,
-        false => conversation.exit_session()?,
-    }
+    call.config.conversation.write().exit_session()?;
     Ok(Flow::Continue)
 }
 

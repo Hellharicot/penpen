@@ -1,5 +1,4 @@
 use crate::config::{ensure_parent_exists, paths};
-use crate::utils::parse_bool;
 
 use anyhow::{Result, bail};
 use log::debug;
@@ -72,15 +71,6 @@ pub fn save_env_variable(name: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn read_env_value<T>(key: &str) -> Option<Option<T>>
-where
-    T: std::str::FromStr,
-{
-    let value = env::var(key).ok()?;
-    let value = parse_value(&value).ok()?;
-    Some(value)
-}
-
 pub(crate) fn parse_value<T>(value: &str) -> Result<Option<T>>
 where
     T: std::str::FromStr,
@@ -95,9 +85,4 @@ where
         Some(value)
     };
     Ok(value)
-}
-
-pub(crate) fn read_env_bool(key: &str) -> Option<Option<bool>> {
-    let value = env::var(key).ok()?;
-    Some(parse_bool(&value))
 }

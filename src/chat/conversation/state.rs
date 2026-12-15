@@ -1,8 +1,6 @@
 use crate::chat::conversation::ContextSize;
 use crate::chat::session::Session;
-use crate::chat::{
-    Agent, AgentVariables, Attachments, DevMode, LastMessage, Role, StateFlags, TokenUsage,
-};
+use crate::chat::{Attachments, DevMode, LastMessage, Role, StateFlags, TokenUsage};
 use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
@@ -22,15 +20,14 @@ pub struct Conversation {
     pub use_tools: Option<String>,
 
     pub info_flag: bool,
-    pub agent_variables: Option<AgentVariables>,
     pub working_mode: WorkingMode,
     pub model: Model,
     pub last_message: Option<LastMessage>,
     /// Goes with the next message.
     pub attachments: Option<Attachments>,
+    /// The agent in use outside of a session. A session keeps its own.
     pub role: Option<Role>,
     pub session: Option<Session>,
-    pub agent: Option<Agent>,
     /// Whether another agent called this one.
     pub is_delegate: bool,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
@@ -42,7 +39,6 @@ pub struct Conversation {
     pub(in crate::chat) is_turn_over: bool,
     /// For CODE mode, as a session keeps its own.
     pub(in crate::chat) last_context: Option<ContextSize>,
-    pub(in crate::chat) default_session: Option<String>,
     /// Lazily resolved base model for the current mode when no role, session or
     /// agent overrides `model`.
     pub(in crate::chat) base_model_cache: std::sync::RwLock<Option<Model>>,
@@ -59,20 +55,17 @@ impl Default for Conversation {
             top_p: None,
             use_tools: None,
             info_flag: false,
-            agent_variables: None,
             working_mode: WorkingMode::Repl,
             model: Default::default(),
             last_message: None,
             attachments: None,
             role: None,
             session: None,
-            agent: None,
             is_delegate: false,
             dev: Default::default(),
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
-            default_session: None,
             base_model_cache: Default::default(),
         }
     }
@@ -90,20 +83,17 @@ impl Clone for Conversation {
             top_p: self.top_p,
             use_tools: self.use_tools.clone(),
             info_flag: self.info_flag,
-            agent_variables: self.agent_variables.clone(),
             working_mode: self.working_mode,
             model: self.model.clone(),
             last_message: self.last_message.clone(),
             attachments: self.attachments.clone(),
             role: self.role.clone(),
             session: self.session.clone(),
-            agent: self.agent.clone(),
             is_delegate: self.is_delegate,
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,
             last_context: self.last_context,
-            default_session: self.default_session.clone(),
             base_model_cache: Default::default(),
         }
     }
@@ -119,12 +109,9 @@ impl Conversation {
                 flags |= StateFlags::SESSION;
             }
             if session.role_name().is_some() {
-                flags |= StateFlags::ROLE;
+                flags |= StateFlags::AGENT;
             }
         } else if self.role.is_some() {
-            flags |= StateFlags::ROLE;
-        }
-        if self.agent.is_some() {
             flags |= StateFlags::AGENT;
         }
         if self.working_mode.is_dev() {

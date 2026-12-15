@@ -4,7 +4,6 @@ use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
 use crate::config::settings::Approval;
 use crate::function::truncate_tool_output_with;
-use crate::harness::agents::resolve_harness_agent;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
 use crate::harness::backlog::{
@@ -142,20 +141,12 @@ async fn run_pilot_turn(
     message: &str,
     is_kickoff: bool,
 ) -> Result<Option<String>> {
-    // A role and an agent must never be active together.
+    // In CODE mode, only the agents of the harness talk.
     crate::harness::clear_role_for_dev(config);
     let role = internal_agent_role(pilot)
         .ok_or_else(|| anyhow::anyhow!("Invalid harness pilot name `{pilot}`"))?;
     crate::harness::load_pilot_agent_override(config, pilot);
-    let (source, _card, _messages) = resolve_harness_agent(pilot).ok_or_else(|| {
-        anyhow::anyhow!("Harness agent `{pilot}` not found (neither override nor embedded)")
-    })?;
-    println!(
-        "{}",
-        dimmed_text(&format!(
-            "{NEXT} pilot {pilot} resolved ({source:?}) — 100% RAM session"
-        ))
-    );
+    println!("{}", dimmed_text(&format!("{NEXT} pilot {pilot}")));
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
     println!();
