@@ -56,6 +56,10 @@ Each agent knows only its mission and has only the tools it needs, and they shar
 cd my-project && penpen -c
 ```
 
+## In Your Editor
+
+`penpen acp` brings CHAT to the editors that speak the [Agent Client Protocol](https://agentclientprotocol.com), such as Neovim with CodeCompanion. See [PenPen in Your Editor](docs/acp.md).
+
 ## Install
 
 PenPen is not in a package manager or on crates.io yet, and has no release. Build it from source, with Rust 1.95 or later:
@@ -72,6 +76,7 @@ Then run `penpen`: it asks for a provider, its key and your models. Icons need a
 | --- | --- |
 | [Getting Started](docs/getting-started.md) | Install, the first run, the command line, shell completion |
 | [Chat](docs/chat.md) | The REPL, its commands, files, agents, sessions, costs |
+| [PenPen in Your Editor](docs/acp.md) | `penpen acp`, CodeCompanion, approvals |
 | [Tools](docs/tools.md) | Toolkits, web search, the commands agents can run, language servers |
 | [CODE Mode](docs/code-mode.md) | The phases, checking the work, tasks, the review, the end of a feature |
 | [Configuration](docs/configuration.md) | Providers and models, `config.yaml`, environment variables |

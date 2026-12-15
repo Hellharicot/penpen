@@ -4,7 +4,7 @@ use super::dotfiles;
 use super::project::PRIVATE_FOLDER;
 use super::reading_git::reading_git;
 use crate::config::private_variables;
-use crate::utils::{AbortSignal, SAFE_GIT, SHELL};
+use crate::utils::{AbortSignal, SAFE_GIT, SHELL, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -66,8 +66,19 @@ pub async fn run_cancellable<T: Send + 'static>(
     let _guard = CancelOnDrop(cancelled.clone());
     let flag = cancelled.clone();
     let mut task = tokio::task::spawn_blocking(move || work(&flag));
+    let aborted = async {
+        match &abort_signal {
+            Some(signal) => wait_abort_signal(signal).await,
+            None => std::future::pending().await,
+        }
+    };
     tokio::select! {
         result = &mut task => result.context("The command runner failed")?,
+        _ = aborted => {
+            cancelled.store(true, Ordering::SeqCst);
+            let _ = task.await;
+            bail!("Command interrupted")
+        }
         _ = tokio::signal::ctrl_c() => {
             cancelled.store(true, Ordering::SeqCst);
             if let Some(signal) = abort_signal {
@@ -141,6 +152,14 @@ fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
             is_negated: false,
             commands: vec![step],
         }],
+    }
+}
+
+impl Job {
+    /// Approved where no one is at a terminal, maybe by a rule of an editor. So it gets no key
+    /// of PenPen and no terminal, and it can be stopped with what it started.
+    pub fn unattended(line: String, cwd: PathBuf) -> Self {
+        Self::Plan(shell_plan(line, cwd, vec![]))
     }
 }
 
@@ -353,20 +372,8 @@ fn skip_private_folder(argv: &mut Vec<String>, program: &[String]) {
     }
 }
 
-/// Gives the command its own session, which has no terminal. A process group is not enough:
-/// the system suspends a background group that touches the terminal, as some test suites
-/// do, and the command then hangs until its timeout.
 #[cfg(unix)]
-pub fn detach(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // SAFETY: `setsid` is safe to call between `fork` and `exec`.
-    unsafe {
-        command.pre_exec(|| match libc::setsid() {
-            -1 => Err(std::io::Error::last_os_error()),
-            _ => Ok(()),
-        })
-    };
-}
+pub use crate::utils::detach;
 
 /// Leaves the child to be waited for, so that its id is not given to another process.
 #[cfg(unix)]

@@ -2,7 +2,7 @@
 //!
 //! The file of an agent lists those it may call. An agent that was called cannot call others.
 use crate::chat::{
-    AppContext, Conversation, Input, agent_description, call_chat_completions,
+    AppContext, Conversation, Delegated, Editor, Input, agent_description, call_chat_completions,
     call_chat_completions_streaming, has_agent,
 };
 use crate::client::FunctionDeclaration;
@@ -98,11 +98,14 @@ fn fresh_context(context: &AppContext) -> AppContext {
         top_p: caller.top_p,
         use_tools: caller.use_tools.clone(),
         model: caller.model.clone(),
+        workdir: caller.workdir.clone(),
         is_delegate: true,
         ..Default::default()
     };
+    let editor = context.editor.clone();
     AppContext {
         native_tools: context.native_tools.clone(),
+        editor: editor.map(|v| Arc::new(Delegated(v)) as Arc<dyn Editor>),
         ..AppContext::new(conversation)
     }
 }

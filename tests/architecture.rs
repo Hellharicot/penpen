@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 /// grow by accident. Removing a dependency also requires deleting it here, so
 /// the list can only shrink.
 const ALLOWED_EDGES: &[(&str, &str)] = &[
+    ("acp", "chat"),
+    ("acp", "client"),
+    ("acp", "config"),
+    ("acp", "utils"),
     ("chat", "client"),
     ("chat", "config"),
     ("chat", "function"),
@@ -34,6 +38,7 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("harness", "function"),
     ("harness", "render"),
     ("harness", "utils"),
+    ("main", "acp"),
     ("main", "chat"),
     ("main", "cli"),
     ("main", "client"),

@@ -20,8 +20,10 @@ pub use self::abort_signal::{
     AbortSignal, create_abort_signal, poll_abort_signal, wait_abort_signal,
 };
 pub use self::clipboard::set_text;
+#[cfg(unix)]
+pub use self::command::detach;
 pub use self::command::{
-    SHELL, edit_file, run_command, run_command_with_output, run_loader_command,
+    SHELL, edit_file, run_command, run_command_with_output, run_loader_command, run_unattended,
 };
 pub use self::complete_path::complete_path;
 pub use self::crypto::{base64_encode, sha256};

@@ -8,6 +8,8 @@ use crate::function::ToolRegistry;
 
 use anyhow::Result;
 
+use std::path::PathBuf;
+
 #[derive(Debug)]
 pub struct Conversation {
     pub settings: Settings,
@@ -28,6 +30,8 @@ pub struct Conversation {
     /// The agent in use outside of a session. A session keeps its own.
     pub role: Option<Role>,
     pub session: Option<Session>,
+    /// Where its tools work, when that is not the folder of the process.
+    pub workdir: Option<PathBuf>,
     /// Whether another agent called this one.
     pub is_delegate: bool,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
@@ -61,6 +65,7 @@ impl Default for Conversation {
             attachments: None,
             role: None,
             session: None,
+            workdir: None,
             is_delegate: false,
             dev: Default::default(),
             last_turn_usage: None,
@@ -89,6 +94,7 @@ impl Clone for Conversation {
             attachments: self.attachments.clone(),
             role: self.role.clone(),
             session: self.session.clone(),
+            workdir: self.workdir.clone(),
             is_delegate: self.is_delegate,
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             last_turn_usage: self.last_turn_usage.clone(),

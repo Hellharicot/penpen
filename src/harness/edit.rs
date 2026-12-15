@@ -1,5 +1,7 @@
 //! The tools that change the files of the project. Each change is checked before anything is
 //! written: it stays in the project, out of Git's own files, and off links.
+use crate::chat::Proposal;
+use crate::harness::dotfiles;
 use crate::harness::project::is_private;
 use crate::harness::snapshot::Snapshot;
 use crate::harness::test_scope::adds_tests;
@@ -129,6 +131,30 @@ impl Edit {
         reveals.then(|| "Git may start to track files that it ignores".to_string())
     }
 
+    /// For an editor to show and ask.
+    pub fn proposal(&self) -> Proposal {
+        let Target { path, name } = &self.target;
+        let mut paths = vec![path.as_path()];
+        if let Action::Move { to } = &self.action {
+            paths.push(&to.path);
+        }
+        let risk = self.danger().or_else(|| risk(&self.root, &paths));
+        let edit = |before, after| Proposal::Edit {
+            path: path.clone(),
+            before,
+            after,
+            risk: risk.clone(),
+        };
+        match &self.action {
+            Action::Write { before, after } => edit(before.clone(), Some(after.clone())),
+            Action::Delete => edit(fs::read_to_string(path).ok(), None),
+            Action::Move { to } => Proposal::Change {
+                details: format!("Move {name} to {}", to.name),
+                risk,
+            },
+        }
+    }
+
     /// One line, then the changes if there are some to show.
     pub fn describe(&self) -> Result<Vec<String>> {
         let name = &self.target.name;
@@ -251,6 +277,19 @@ fn replace(text: &str, old: &str, new: &str, is_everywhere: bool) -> Result<Stri
         _ => {}
     }
     Ok(text.replace(old, new))
+}
+
+/// What a client must not accept by itself as one more edit.
+pub fn risk(root: &Path, paths: &[&Path]) -> Option<String> {
+    let config = crate::config::paths::config_dir().canonicalize().ok();
+    // It can list the commands that then run without asking.
+    if let Some(config) = &config
+        && paths.iter().any(|v| v.starts_with(config))
+    {
+        return Some("It is the configuration of PenPen".to_string());
+    }
+    let is_dotfile = paths.iter().any(|v| dotfiles::is_blacklisted(root, v));
+    is_dotfile.then(|| "It is a dotfile".to_string())
 }
 
 /// Outside of a repository, Git tracks nothing.

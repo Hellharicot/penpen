@@ -23,7 +23,7 @@ PenPen writes your choices in `~/.config/penpen/clients.yaml` and `config.yaml`.
 
 ## Starting PenPen
 
-PenPen always answers in its REPL. What you give it on the command line sets it up:
+PenPen answers in its REPL, except [`penpen acp`](acp.md), which serves editors. What you give it on the command line sets it up:
 
 ```sh
 penpen                              # Open the REPL

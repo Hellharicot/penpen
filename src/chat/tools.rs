@@ -1,14 +1,14 @@
 //! Evaluates the tool calls a model asks for, and the socket that other modules
 //! plug their built-in tools into.
 use crate::chat::delegate::{DELEGATE, delegate};
-use crate::chat::{AppContext, Input};
+use crate::chat::{AppContext, Input, Proposal, Shown, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::Settings;
 use crate::function::{
     ToolCommand, Toolkit, WEB_FETCH, WEB_SEARCH, eval_web_fetch, eval_web_search, print_tool_call,
     run_tool_command, truncate_tool_output, web_search_title,
 };
-use crate::utils::AbortSignal;
+use crate::utils::{AbortSignal, wait_abort_signal};
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -84,8 +84,14 @@ async fn eval_calls(
             WEB_SEARCH => web_search_title(&context.settings.search.read()),
             name => name.to_string(),
         };
-        print_tool_call(&title, &call.arguments);
-        let mut output = match (refuse_invalid_arguments(&mut call), input) {
+        let refusal = refuse_invalid_arguments(&mut call);
+        match &context.editor {
+            Some(editor) => editor.show(Shown::ToolStarted(&call)),
+            None => print_tool_call(&title, &call.arguments),
+        }
+        let is_stopped = abort_signal.as_ref().is_some_and(|v| v.aborted());
+        let mut output = match (refusal, input) {
+            _ if is_stopped => json!({"error": "not run: the user interrupted"}),
             (Some(refusal), _) => refusal,
             (None, Some(input)) => eval_offered_call(input, &call, abort_signal.clone()).await,
             (None, None) => eval_tool_call(context, &call, abort_signal.clone()).await,
@@ -94,6 +100,9 @@ async fn eval_calls(
             output = json!("DONE");
         } else {
             is_all_null = false;
+        }
+        if let Some(editor) = &context.editor {
+            editor.show(Shown::ToolEnded(&output));
         }
         results.push(ToolResult::new(call, output));
     }
@@ -156,7 +165,7 @@ async fn eval_offered_call(
     let context = input.context();
     let is_own = context.tool_registry.read().functions.is_own(name);
     match is_own {
-        true => to_output(eval_external_tool(context, call)),
+        true => to_output(eval_external_tool(context, call, abort_signal).await),
         false => eval_tool_call(context, call, abort_signal).await,
     }
 }
@@ -180,17 +189,32 @@ async fn eval_tool_call(
     let result = match call.name.as_str() {
         WEB_SEARCH => {
             let settings = &context.settings;
-            eval_web_search(&settings.tools, &settings.search, &call.arguments).await
+            let search = eval_web_search(&settings.tools, &settings.search, &call.arguments);
+            unless_aborted(search, abort_signal).await
         }
         WEB_FETCH => {
             let settings = &context.settings;
-            eval_web_fetch(&settings.tools, &settings.files, &call.arguments).await
+            let fetch = eval_web_fetch(&settings.tools, &settings.files, &call.arguments);
+            unless_aborted(fetch, abort_signal).await
         }
         LOAD_TOOLKIT => Ok(load_toolkit(context, call)),
         DELEGATE => delegate(context, &call.arguments, abort_signal).await,
-        _ => eval_external_tool(context, call),
+        _ => eval_external_tool(context, call, abort_signal).await,
     };
     to_output(result)
+}
+
+async fn unless_aborted(
+    work: impl Future<Output = Result<Value>>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let Some(signal) = abort_signal else {
+        return work.await;
+    };
+    tokio::select! {
+        result = work => result,
+        _ = wait_abort_signal(&signal) => bail!("The user interrupted"),
+    }
 }
 
 fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
@@ -201,7 +225,11 @@ fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
     }
 }
 
-fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
+async fn eval_external_tool(
+    context: &AppContext,
+    call: &ToolCall,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
     let call_name = &call.name;
     if !context.tool_registry.read().functions.contains(call_name) {
         bail!("Unexpected call: {call_name} {}", call.arguments);
@@ -221,7 +249,22 @@ fn eval_external_tool(context: &AppContext, call: &ToolCall) -> Result<Value> {
     let mut command = ToolCommand::new(call_name);
     command.args.push(arguments.to_string());
 
-    let run = run_tool_command(command)?;
+    let run = match &context.editor {
+        None => run_tool_command(command)?,
+        Some(editor) => {
+            let proposal = Proposal::Tool {
+                name: call_name.clone(),
+                arguments,
+            };
+            if let Some(refusal) = ask_editor(editor, proposal, abort_signal.as_ref()).await {
+                return Ok(refusal);
+            }
+            // Where no one can type: it runs apart, and the turn can stop it.
+            let signal = abort_signal.unwrap_or_else(crate::utils::create_abort_signal);
+            command.unattended = Some((context.project()?, signal));
+            tokio::task::spawn_blocking(move || run_tool_command(command)).await??
+        }
+    };
     let output = run
         .output
         .map(|v| truncate_tool_output(v, &context.settings.tools));

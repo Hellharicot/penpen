@@ -78,9 +78,13 @@ impl Conversation {
 
     /// With its model and reasoning, or else the current ones.
     pub fn retrieve_agent(&self, name: &str) -> Result<Role> {
-        let Some(text) = agent_text(name) else {
+        let Some(mut text) = agent_text(name) else {
             bail!("Unknown agent `{name}`");
         };
+        if let Some(workdir) = &self.workdir {
+            // Before `Role::new`, which would put the folder of the process.
+            text = text.replace("{{__cwd__}}", &workdir.display().to_string());
+        }
         let mut agent = Role::new(name, &text);
         let current_model = self.current_model().clone();
         let mut model = match agent.model_id() {

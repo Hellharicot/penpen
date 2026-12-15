@@ -89,13 +89,14 @@ pub fn describe_code_tools(functions: &mut Vec<FunctionDeclaration>, settings: &
 
 pub async fn eval_code_tool(
     settings: &Settings,
+    root: &Path,
     name: &str,
     arguments: &Value,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
     let max_chars = settings.tools.read().max_tool_output_chars;
     let (name, arguments) = (name.to_string(), arguments.clone());
-    let output = with_reader(settings, abort_signal, move |reader| {
+    let output = with_reader(settings, root, abort_signal, move |reader| {
         reader.eval(&name, &arguments)
     })
     .await?;
@@ -105,11 +106,12 @@ pub async fn eval_code_tool(
 /// What `rename_symbol` would change, for the user to accept.
 pub async fn prepare_rename(
     settings: &Settings,
+    root: &Path,
     arguments: &Value,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Rename> {
     let arguments = arguments.clone();
-    with_reader(settings, abort_signal, move |reader| {
+    with_reader(settings, root, abort_signal, move |reader| {
         reader.prepare_rename(&arguments)
     })
     .await
@@ -117,6 +119,7 @@ pub async fn prepare_rename(
 
 async fn with_reader<T: Send + 'static>(
     settings: &Settings,
+    root: &Path,
     abort_signal: Option<AbortSignal>,
     work: impl FnOnce(&mut CodeReader) -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -130,7 +133,7 @@ async fn with_reader<T: Send + 'static>(
             "No language server is listed in `code.language_servers` (config.yaml): use `run_read`"
         );
     }
-    let root = std::env::current_dir().context("Unable to read current directory")?;
+    let root = root.to_path_buf();
     run_cancellable(abort_signal, move |cancelled| {
         let limit = Limit {
             deadline: Instant::now() + timeout,
