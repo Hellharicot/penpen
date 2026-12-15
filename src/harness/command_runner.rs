@@ -25,7 +25,11 @@ pub enum Job {
     /// Checked: run without a shell.
     Plan(Plan),
     /// Approved by the user: run as written, by their shell.
-    Approved { line: String, cwd: PathBuf },
+    Approved {
+        line: String,
+        cwd: PathBuf,
+        env: Vec<(String, String)>,
+    },
 }
 
 /// Stops the command when the caller stops waiting for it, for whatever reason.
@@ -83,7 +87,7 @@ fn run_blocking(
     let (output, output_done) = collect_output(reader, max_chars);
     let (plan, is_approved) = match job {
         Job::Plan(plan) => (plan, false),
-        Job::Approved { line, cwd } => (shell_plan(line, cwd), true),
+        Job::Approved { line, cwd, env } => (shell_plan(line, cwd, env), true),
     };
     let mut runner = Runner {
         plan: &plan,
@@ -118,7 +122,7 @@ fn run_blocking(
     Ok(result)
 }
 
-fn shell_plan(line: String, cwd: PathBuf) -> Plan {
+fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
     let step = Step {
         argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
         stdout: Stream::Out,
@@ -129,6 +133,7 @@ fn shell_plan(line: String, cwd: PathBuf) -> Plan {
     };
     Plan {
         cwd,
+        env,
         pipelines: vec![Pipeline {
             joint: Joint::Always,
             is_negated: false,
@@ -248,6 +253,7 @@ impl Runner<'_> {
             command
                 .args(&argv[1..])
                 .current_dir(&self.plan.cwd)
+                .envs(self.plan.env.iter().map(|(name, value)| (name, value)))
                 .stdin(std::mem::replace(&mut input, next_input))
                 .stdout(stdio(step.stdout)?)
                 .stderr(stdio(step.stderr)?);
@@ -515,6 +521,7 @@ mod tests {
         let job = Job::Approved {
             line: line.into(),
             cwd: std::env::temp_dir(),
+            env: vec![],
         };
         let approved = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
         // SAFETY: as above.
@@ -616,6 +623,7 @@ mod tests {
         let job = Job::Approved {
             line: "echo $((1 + 2))".into(),
             cwd: std::env::temp_dir(),
+            env: vec![],
         };
         let result = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
         assert_eq!(result["output"], "3\n");

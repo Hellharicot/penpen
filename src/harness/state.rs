@@ -145,6 +145,9 @@ pub struct BlackboardState {
     /// Last phase started by a command. Only moves the deduced phase forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_phase: Option<String>,
+    /// The harness saw `%tester%` run tests in this review. Its conversation is not kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tester_ran_tests: bool,
     /// See `current_repo_fingerprint`. Missing from sessions of older versions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_fingerprint: Option<String>,
@@ -175,6 +178,15 @@ pub fn pilot_files(phase: &str) -> &'static [&'static str] {
         "review" => &["review.md"],
         _ => &[],
     }
+}
+
+pub fn set_tester_ran_tests(dir: &Path, has_run: bool) -> Result<()> {
+    let mut state = load_state(dir)?;
+    if state.tester_ran_tests == has_run {
+        return Ok(());
+    }
+    state.tester_ran_tests = has_run;
+    save_state(dir, &state)
 }
 
 pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, String> {

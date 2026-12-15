@@ -4,10 +4,11 @@ use crate::chat::session::Session;
 use crate::chat::{Conversation, DevMode, TokenUsage};
 use crate::harness::pilot_session::phase_session_name;
 use crate::harness::state::pilot_phase;
+use crate::harness::tester::TesterCopy;
 
 use std::any::Any;
 use std::collections::HashMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Debug, Clone, Default)]
 pub struct DevState {
@@ -23,6 +24,8 @@ pub struct DevState {
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
 
+    /// Only during the turn of `%tester%`.
+    pub tester_copy: Option<Arc<TesterCopy>>,
     /// The pilot that `pilot_session` belongs to.
     pub pilot_session_owner: Option<String>,
     /// Sessions of the sub-agents of the current phase, by role, and by task for those that

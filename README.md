@@ -279,7 +279,7 @@ In CODE mode, agents work on the `penpen` branch, and each task is a commit. You
 | `commit` | Each task, once its success command passes and before it is committed. This is the default. |
 | `merge` | The whole branch, at the end of the review. |
 
-Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself. The tests that `%tester%` adds in the review are asked about in the same way.
+Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
 Whatever the level, you are always asked before:
 
@@ -322,7 +322,11 @@ When `%dev%` finds that the outline misses something, it stops and says what. Th
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
-In the review, `%tester%` may only change tests: PenPen refuses its other changes, and undoes those of its commands. What it finds goes to `%reviewer%`, who can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass, run as you listed them. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
+In the review, `%tester%` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text, and can ask for changes. The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
+
+The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete.
+
+ Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### Language Servers
 

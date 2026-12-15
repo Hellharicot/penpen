@@ -18,6 +18,7 @@ use crate::harness::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
 use crate::harness::outline::{close_if_already_done, describe_request, is_outlined};
 use crate::harness::routing::{is_aborted, is_caller_asked};
+use crate::harness::tester::TesterTurn;
 use crate::render::render_stream;
 use crate::utils::icons::{NEXT, OK, WARNING};
 use crate::utils::{AbortSignal, ensure_newline_if_needed, wait_abort_signal};
@@ -624,7 +625,11 @@ pub async fn eval_delegate_tool(
     }
     let user_message = build_delegate_user_message(tool, arguments)?;
     let (session_name, persistent) = session_name(role, arguments);
-    run_delegate(
+    let tester = match tool {
+        "ask_tester" => Some(TesterTurn::start(config)?),
+        _ => None,
+    };
+    let mut output = run_delegate(
         config,
         tool,
         role,
@@ -633,8 +638,11 @@ pub async fn eval_delegate_tool(
         &user_message,
         abort_signal,
     )
-    .await
-    .map(Some)
+    .await?;
+    if let Some(tester) = &tester {
+        tester.report(&mut output)?;
+    }
+    Ok(Some(output))
 }
 
 /// Here rather than up to the lead, so that no task starts without its scope. Returns why

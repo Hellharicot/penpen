@@ -1,7 +1,8 @@
 //! The tools that change the files of the project. Each change is checked before anything is
 //! written: it stays in the project, out of Git's own files, and off links.
 use crate::harness::project::is_private;
-use crate::harness::test_scope::{is_test_change, is_test_file};
+use crate::harness::snapshot::Snapshot;
+use crate::harness::test_scope::adds_tests;
 use crate::utils::git_command;
 
 use anyhow::{Context, Result, bail};
@@ -91,16 +92,14 @@ impl Edit {
         })
     }
 
-    /// Whether it only changes tests, as `%tester%` may.
-    pub fn is_test(&self) -> bool {
-        match &self.action {
-            Action::Write { before, after } => {
-                let before = before.as_deref().unwrap_or_default();
-                is_test_change(&self.target.name, before, after)
-            }
-            Action::Move { to } => is_test_file(&self.target.name) && is_test_file(&to.name),
-            Action::Delete => is_test_file(&self.target.name),
-        }
+    /// Whether it only adds tests to the original, as `%tester%` may. It can then change what
+    /// it added.
+    pub fn adds_tests(&self, original: &Snapshot) -> Result<bool> {
+        let name = &self.target.name;
+        Ok(match &self.action {
+            Action::Write { after, .. } => adds_tests(name, original.read(name)?.as_deref(), after),
+            Action::Move { .. } | Action::Delete => false,
+        })
     }
 
     /// Why only the user can allow it, if so: Git could not undo it.
@@ -436,8 +435,20 @@ mod tests {
     }
 
     #[test]
-    fn tests_are_told_from_the_rest() {
+    fn the_tester_can_change_what_it_added_and_nothing_else() {
         let dir = project("tests");
+        let git = |args: &[&str]| crate::harness::snapshot::git_in(&dir, args, None).unwrap();
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "init",
+        ]);
+        let original = crate::harness::snapshot::Snapshot::of_commit(&dir, "HEAD").unwrap();
         let code = "fn a() {}\nfn b() {}\n";
         let tests = "\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {}\n}\n";
         for (path, content, expected) in [
@@ -448,10 +459,17 @@ mod tests {
         ] {
             let arguments = json!({"path": path, "content": content});
             let edit = Edit::prepare(&dir, "write_file", &arguments).unwrap();
-            assert_eq!(edit.is_test(), expected, "{path}: {content}");
+            let found = edit.adds_tests(&original).unwrap();
+            assert_eq!(found, expected, "{path}: {content}");
         }
+        fs::create_dir_all(dir.join("tests")).unwrap();
+        fs::write(dir.join("tests/mine.rs"), "first try").unwrap();
+        let arguments = json!({"path": "tests/mine.rs", "content": "second try"});
+        let edit = Edit::prepare(&dir, "write_file", &arguments).unwrap();
+        assert!(edit.adds_tests(&original).unwrap(), "it is its own");
         let paths = json!({"from": "src/a.rs", "to": "tests/a.rs"});
-        assert!(!Edit::prepare(&dir, "move_file", &paths).unwrap().is_test());
+        let edit = Edit::prepare(&dir, "move_file", &paths).unwrap();
+        assert!(!edit.adds_tests(&original).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 }

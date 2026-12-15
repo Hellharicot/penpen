@@ -152,6 +152,11 @@ pub fn sandbox_dir() -> PathBuf {
     cache_dir().join("sandbox")
 }
 
+/// The copies in which `%tester%` works, and what it builds. Can be deleted.
+pub fn tester_dir() -> PathBuf {
+    cache_dir().join("tester")
+}
+
 fn cache_dir() -> PathBuf {
     match env::var(get_env_name("cache_dir")) {
         Ok(value) => PathBuf::from(value),

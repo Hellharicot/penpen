@@ -1,14 +1,10 @@
 //! Tasks from their outline to their commit, with a scripted model.
-use crate::chat::session::Session;
 use crate::chat::{AppContext, eval_tool_calls};
-use crate::client::{
-    Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
-};
+use crate::client::ToolCall;
 use crate::config::settings::Approval;
 use crate::harness::backlog::{all_tasks_done, save_backlog};
 use crate::harness::close::current_review_verdict;
 use crate::harness::dev_state::dev_state_mut;
-use crate::harness::pilot_session::save_subagent_session;
 use crate::harness::project_harness_dir;
 use crate::harness::repl::run_tasks;
 use crate::harness::state::Verdict;
@@ -47,6 +43,8 @@ fn tasks_follow_their_outline() {
     );
     let _ = fs::remove_dir_all(&base);
 }
+
+const TESTER_STEPS: usize = 3;
 
 /// One answer of the model: the files it changes first, then the tool it calls, if any.
 struct Step {
@@ -130,6 +128,26 @@ fn script() -> Vec<Step> {
         step("outliner", "written", &[], None),
         step("dev", "right", &[("b.txt", "later")], done("T-3")),
         step("dev", "committed", &[], None),
+        // The review: what the tester writes is never on the branch.
+        step(
+            "tester",
+            "try T-3",
+            &[],
+            Some((
+                "write_file",
+                json!({"path": "tests/extra.txt", "content": "later"}),
+            )),
+        ),
+        step(
+            "tester",
+            "written: tests/extra.txt",
+            &[],
+            Some((
+                "run_oracle",
+                json!({"command": "git grep --untracked later tests/extra.txt"}),
+            )),
+        ),
+        step("tester", "exit_code", &[], None),
     ]
 }
 
@@ -176,10 +194,10 @@ async fn in_its_own_process() {
     config.conversation.write().code_model = Some("fake:model".into());
 
     let result = run_tasks(&config, create_abort_signal()).await;
-    let problems = problems.lock().unwrap().clone();
-    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    let found = problems.lock().unwrap().clone();
+    assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());
-    assert_eq!(steps_left.lock().unwrap().len(), 0);
+    assert_eq!(steps_left.lock().unwrap().len(), TESTER_STEPS);
 
     let (_, log, _) = git(&["log", "--format=%s", "--name-only", "main"]).unwrap();
     let log: Vec<&str> = log.lines().filter(|v| !v.is_empty()).collect();
@@ -188,6 +206,9 @@ async fn in_its_own_process() {
     assert_eq!(log[2..6], first, "{log:?}");
 
     check_approval(&config, &dir).await;
+    let found = problems.lock().unwrap().clone();
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    assert_eq!(steps_left.lock().unwrap().len(), 0);
 }
 
 /// The branch is approved once the tester has run tests, and all the listed ones pass.
@@ -206,17 +227,22 @@ async fn check_approval(config: &AppContext, dir: &Path) {
     let (is_approved, error) = approve(&[passing]).await;
     assert!(!is_approved && error.contains("the tester"), "{error}");
 
-    let ran = ToolResult::new(
-        call("run_oracle", json!({"command": passing})),
-        json!({"exit_code": 0}),
+    config.settings.harness.write().test_commands = vec!["git grep".into()];
+    let calls = vec![call("ask_tester", json!({"question": "try T-3"}))];
+    let report = eval_tool_calls(config, calls, None)
+        .await
+        .unwrap()
+        .remove(0)
+        .output;
+    assert!(report["error"].is_null(), "{report}");
+    assert!(
+        report["tests_added"]
+            .to_string()
+            .contains("tests/extra.txt"),
+        "{report}"
     );
-    let ran = MessageContentToolCalls::new(vec![ran], String::new());
-    let mut tester = Session::default();
-    tester.push_message(Message::new(
-        MessageRole::Assistant,
-        MessageContent::ToolCalls(ran),
-    ));
-    save_subagent_session(dir, "review", "tester", &tester).unwrap();
+    assert_eq!(report["tests_run"][0]["exit_code"], 0, "{report}");
+    assert!(!Path::new("tests/extra.txt").exists(), "thrown away");
     let (is_approved, error) = approve(&[passing, "git grep nowhere a.txt"]).await;
     assert!(!is_approved && error.contains("nowhere"), "{error}");
     let (is_approved, error) = approve(&[passing]).await;
@@ -287,6 +313,7 @@ fn play(step: Step, body: &Value) -> Result<Value, String> {
     let agent = match (has_tool("write_outline"), has_tool("report_task")) {
         (true, false) => "outliner",
         (false, true) => "dev",
+        (false, false) if has_tool("escalate_user") && has_tool("run_oracle") => "tester",
         _ => "another agent",
     };
     let messages = body["messages"].as_array().unwrap();

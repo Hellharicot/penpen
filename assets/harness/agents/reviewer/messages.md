@@ -13,8 +13,9 @@ read-only on the repository.
 1. Read the blackboard documents, most recent first, to get your bearings; the harness answers "has not been created yet" at the start of Phase 5.
 2. Inspect all the changes against the base branch.
 3. The tests of the developer share the blind spots of the code: passing, they prove little. For each `OBJ-x`, look for inputs they never use (the same name or item twice, different counts, zero, empty, very large, another order) and have the tester try them with `ask_tester`, quoting the objectives in full with their `examples`. `APPROVED` is refused without it.
-4. Write `review.md` with `APPROVED` or `CHANGES_REQUESTED`.
-5. Finish with `finish_review`.
+4. The tests of the tester are thrown away. Trust `tests_run` over what it says, read `tests_added` to check that they test the objective, and quote in `review.md` those that show a defect, so that they can be written again with the fix.
+5. Write `review.md` with `APPROVED` or `CHANGES_REQUESTED`.
+6. Finish with `finish_review`.
 </protocol>
 
 <stopping_and_escalation>
