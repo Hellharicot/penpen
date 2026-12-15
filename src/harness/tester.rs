@@ -7,6 +7,7 @@ use crate::chat::AppContext;
 use crate::config::paths::tester_dir;
 use crate::function::truncate_tool_output_with;
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::lsp::real_path;
 use crate::harness::project::project_root;
 use crate::harness::snapshot::{Snapshot, git_in};
 use crate::utils::ui::say;
@@ -85,7 +86,8 @@ impl TesterCopy {
         let branch = Snapshot::take(project)?;
         // Not `git archive`: its `export-ignore` often leaves the tests out.
         let index = temp_file("-tester-index-", "");
-        let prefix = format!("--prefix={}/", root.display());
+        // Git adds names with `/`, which the `\\?\` paths of Windows do not take.
+        let prefix = format!("--prefix={}/", real_path(root)?.display());
         let exported = git_in(project, &["read-tree", &branch.tree], Some(&index))
             .and_then(|_| git_in(project, &["checkout-index", "-a", &prefix], Some(&index)));
         let _ = fs::remove_file(&index);

@@ -136,6 +136,8 @@ mod tests {
             repo.git(&["init", "-q"]);
             repo.git(&["config", "user.email", "t@example.com"]);
             repo.git(&["config", "user.name", "T"]);
+            // Git for Windows would put CRLF in what it restores.
+            repo.git(&["config", "core.autocrlf", "false"]);
             repo
         }
 

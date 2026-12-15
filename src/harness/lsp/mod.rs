@@ -7,7 +7,8 @@ mod symbols;
 
 use self::client::Limit;
 pub use self::rename::Rename;
-use self::server::{Direction, LanguageServer, Place, git_files, real_path};
+pub use self::server::real_path;
+use self::server::{Direction, LanguageServer, Place, git_files};
 use self::symbols::{Query, Symbol};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, LanguageServerConfig, Settings};

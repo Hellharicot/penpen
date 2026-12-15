@@ -301,10 +301,9 @@ fn diff_base_for_current_phase() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Decision, HarnessSettings, Settings, decide, get_git_diff_in, git_in, json, verify_branch,
-        verify_task,
-    };
+    use super::{Decision, HarnessSettings, decide, get_git_diff_in, git_in};
+    #[cfg(unix)]
+    use super::{Settings, json, verify_branch, verify_task};
     use std::fs;
     use std::path::PathBuf;
 
