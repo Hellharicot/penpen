@@ -16,6 +16,7 @@ mod session;
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
+use crate::utils::ui::show;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -164,7 +165,7 @@ pub async fn run_repl_command(
     if flow == Flow::Exit {
         return Ok(true);
     }
-    println!();
+    show!();
     Ok(false)
 }
 

@@ -189,10 +189,6 @@ pub fn error_text(input: &str) -> String {
     style::paint(style::Role::Error, input)
 }
 
-pub fn warning_text(input: &str) -> String {
-    style::paint(style::Role::Warning, input)
-}
-
 pub fn color_text(input: &str, role: style::Role) -> String {
     style::paint(role, input)
 }
@@ -211,10 +207,6 @@ pub fn ensure_newline_if_needed() -> &'static str {
         Ok((col, _)) => newline_prefix_for_col(col),
         Err(_) => "",
     }
-}
-
-pub fn tool_call_text(input: &str) -> String {
-    dimmed_text(input)
 }
 
 pub fn multiline_text(input: &str) -> String {

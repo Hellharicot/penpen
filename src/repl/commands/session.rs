@@ -3,7 +3,7 @@ use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
 use crate::chat::{Conversation, Kind, TEMP_SESSION_NAME};
 use crate::utils::abortable_run_with_spinner;
-use crate::utils::icons::OK;
+use crate::utils::ui::{say, show};
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
@@ -45,21 +45,21 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let compress = Conversation::compress_session(&call.config);
         abortable_run_with_spinner(compress, "Compressing", call.abort_signal.clone()).await?;
-        println!("{OK} Successfully compressed the session.");
+        say!(Done, "Successfully compressed the session.");
         Ok(Flow::Continue)
     })
 }
 
 pub fn show(call: &Invocation) -> Result<Flow> {
     let info = call.config.conversation.read().session_info()?;
-    println!("{info}");
+    show!("{info}");
     Ok(Flow::Continue)
 }
 
 /// `:stats`: tokens, cache hit rate, cost, and rounds of the current mode.
 pub fn stats(call: &Invocation) -> Result<Flow> {
     let output = call.config.conversation.read().usage_stats()?;
-    print!("{output}");
+    show!("{}", output.trim_end());
     Ok(Flow::Continue)
 }
 

@@ -2,7 +2,7 @@
 use super::menu::choose_model;
 use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::Conversation;
-use crate::utils::dimmed_text;
+use crate::utils::ui::{say, show};
 
 use anyhow::{Result, bail};
 
@@ -11,7 +11,7 @@ pub fn unknown_command() -> Result<Flow> {
 }
 
 pub fn help(_call: &Invocation) -> Result<Flow> {
-    println!("{}", dimmed_text("command         shortcut  what it does"));
+    say!(Dim, "command         shortcut  what it does");
     for command in REPL_COMMANDS.iter() {
         let name = match command.name.split_once(' ') {
             // The actions are under their thing: `:role`, then `edit`.
@@ -21,9 +21,9 @@ pub fn help(_call: &Invocation) -> Result<Flow> {
             None => command.name.to_string(),
         };
         let shortcut = command.shortcut;
-        println!("{name:<15} {shortcut:<9} {}", command.description);
+        show!("{name:<15} {shortcut:<9} {}", command.description);
     }
-    println!(
+    show!(
         r###"
 :role, :session, :agent, :model and :phase alone show a list to choose from.
 
@@ -37,7 +37,7 @@ Press Ctrl+C to cancel the response, Ctrl+D to exit the REPL."###,
 /// What is used has its own: `:role show`.
 pub fn info(call: &Invocation) -> Result<Flow> {
     let output = call.config.conversation.read().sysinfo()?;
-    print!("{output}");
+    show!("{}", output.trim_end());
     Ok(Flow::Continue)
 }
 
@@ -72,7 +72,7 @@ pub fn set(call: &Invocation) -> Result<Flow> {
         Some(args) => Conversation::update(&call.config, args)?,
         None => {
             for (key, value) in call.config.conversation.read().settable() {
-                println!("{key:<24}{value}");
+                show!("{key:<24}{value}");
             }
         }
     }

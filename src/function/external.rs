@@ -1,6 +1,6 @@
 //! Runs a tool as an external process.
 use crate::config::paths;
-use crate::utils::{IS_STDOUT_TERMINAL, dimmed_text, run_command, temp_file};
+use crate::utils::{IS_STDOUT_TERMINAL, run_command, temp_file};
 
 use anyhow::{Context, Result, anyhow};
 
@@ -91,7 +91,7 @@ pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
     #[cfg(not(windows))]
     let cmd_name = resolve_cmd_path(&cmd_name, &bin_dirs);
     if *IS_STDOUT_TERMINAL {
-        println!("{}", dimmed_text(&prompt));
+        crate::utils::ui::note(crate::utils::ui::Kind::Dim, &prompt);
     }
     let exit_code = run_command(&cmd_name, &cmd_args, Some(envs))
         .map_err(|err| anyhow!("Unable to run {cmd_name}, {err}"))?;

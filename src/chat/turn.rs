@@ -3,7 +3,7 @@
 use crate::chat::{Input, Request, RoleLike, check_invalid_streak, eval_input_calls};
 use crate::client::{ChatCompletionsOutput, Client, SseHandler, ToolResult};
 use crate::render::{print_markdown, render_stream};
-use crate::utils::icons::WARNING;
+use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, abortable_run_with_spinner, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
@@ -81,7 +81,7 @@ async fn evaluate(
     abort_signal: AbortSignal,
 ) -> Result<(String, Vec<ToolResult>)> {
     if output.is_cut {
-        eprintln!("{WARNING} {ANSWER_CUT}");
+        say!(Warning, "{ANSWER_CUT}");
     }
     let results = eval_input_calls(input, output.tool_calls, abort_signal).await?;
     check_invalid_streak(input.earlier_results(), &results)?;
@@ -113,12 +113,12 @@ pub async fn call_chat_completions_streaming(
 
     if let Err(err) = send_ret {
         if !output.text.is_empty() {
-            println!();
+            show!();
         }
         return Err(err);
     }
     if !output.text.is_empty() && !output.text.ends_with('\n') {
-        println!();
+        show!();
     }
     evaluate(input, output, abort_signal).await
 }

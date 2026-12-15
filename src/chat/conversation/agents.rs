@@ -5,11 +5,9 @@ use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::Model;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::edit_file;
-use crate::utils::icons::OK;
+use crate::utils::ui::{self, say};
 
 use anyhow::{Result, anyhow, bail};
-use inquire::validator::Validation;
-use inquire::{Confirm, Text};
 
 /// The agent that `--prompt` makes, until `:agent save` names it.
 pub const TEMP_AGENT_NAME: &str = "%%";
@@ -108,10 +106,7 @@ impl Conversation {
     }
 
     pub fn new_agent(&mut self, name: &str) -> Result<()> {
-        let create = Confirm::new("Create a new agent?")
-            .with_default(true)
-            .prompt()?;
-        if !create {
+        if ui::confirm("Create a new agent?", true) != Some(true) {
             bail!("No agent");
         }
         self.upsert_agent(name)
@@ -145,7 +140,7 @@ impl Conversation {
         let editor = self.settings.repl.read().editor()?;
         edit_file(&editor, &path)?;
         if self.working_mode.is_repl() {
-            println!("{OK} Saved the agent to '{}'.", path.display());
+            say!(Done, "Saved the agent to '{}'.", path.display());
         }
         Ok(())
     }
@@ -156,20 +151,13 @@ impl Conversation {
         };
         let mut name = name.unwrap_or(agent.name()).to_string();
         if name == TEMP_AGENT_NAME {
-            name = Text::new("Agent name:")
-                .with_validator(|input: &str| {
-                    let input = input.trim();
-                    if input.is_empty() {
-                        Ok(Validation::Invalid("This name is required".into()))
-                    } else if input.contains('%') || input.contains(['/', '\\']) {
-                        Ok(Validation::Invalid(
-                            "Use letters, digits, `-` or `_`".into(),
-                        ))
-                    } else {
-                        Ok(Validation::Valid)
-                    }
-                })
-                .prompt()?;
+            let answer = ui::ask_valid("Agent name:", |input| {
+                match input.contains('%') || input.contains(['/', '\\']) {
+                    true => Err("Use letters, digits, `-` or `_`".to_string()),
+                    false => Ok(()),
+                }
+            });
+            name = answer.ok_or_else(|| anyhow!("The agent was not saved"))?;
         }
         let path = paths::agent_file(&name);
         let is_repl = self.working_mode.is_repl();

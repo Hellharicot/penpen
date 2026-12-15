@@ -2,10 +2,9 @@
 //! the file of the user that replaces it brings it back.
 use crate::chat::{AppContext, Conversation, list_user_agents};
 use crate::config::paths;
-use crate::utils::icons::OK;
+use crate::utils::ui::{self, say, show};
 
 use anyhow::{Context, Result, bail};
-use inquire::{Confirm, MultiSelect};
 
 use std::fs::remove_file;
 use std::path::PathBuf;
@@ -35,8 +34,8 @@ impl Conversation {
             None if names.is_empty() => bail!("No {} to delete", kind.name()),
             None => {
                 let title = format!("Which {} to delete?", kind.name());
-                let chosen = MultiSelect::new(&title, names).prompt_skippable()?;
-                chosen.unwrap_or_default()
+                let chosen = ui::choose_many(&title, &names).unwrap_or_default();
+                chosen.into_iter().map(|i| names[i].clone()).collect()
             }
         };
         if chosen.is_empty() {
@@ -55,20 +54,16 @@ impl Conversation {
                 .collect()
         };
         for path in &paths {
-            println!("  {}", path.display());
+            show!("  {}", path.display());
         }
-        if Confirm::new("Delete these files?")
-            .with_default(false)
-            .prompt_skippable()?
-            != Some(true)
-        {
-            println!("Nothing was deleted.");
+        if ui::confirm("Delete these files?", false) != Some(true) {
+            show!("Nothing was deleted.");
             return Ok(());
         }
         for path in &paths {
             remove_file(path).with_context(|| format!("Failed to delete '{}'", path.display()))?;
         }
-        println!("{OK} Deleted {}.", chosen.join(", "));
+        say!(Done, "Deleted {}.", chosen.join(", "));
         Ok(())
     }
 

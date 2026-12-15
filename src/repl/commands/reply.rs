@@ -6,6 +6,7 @@ use crate::chat::{
 };
 use crate::render::render_error;
 use crate::repl::parse::split_args_text;
+use crate::utils::ui::show;
 use crate::utils::{AbortSignal, confirm, set_text};
 
 use anyhow::{Context, Result, bail};
@@ -65,7 +66,7 @@ pub fn file(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let (files, text) = split_args_text(args, cfg!(windows));
         Attachments::attach(config, files, call.abort_signal.clone()).await?;
         match text.trim() {
-            "" => println!("It goes with your next message."),
+            "" => show!("It goes with your next message."),
             text => send_message(config, call.abort_signal.clone(), text).await?,
         }
         Ok(Flow::Continue)
@@ -74,7 +75,7 @@ pub fn file(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 fn show_attachments(config: &AppContext) -> Result<Flow> {
     let Some(attachments) = config.conversation.read().attachments.clone() else {
-        println!(
+        show!(
             r#"Usage: :file <file|dir|url|`command`|loader:resource|%%>... [-- <text>...]
 
 :file src/ Cargo.toml                            Goes with your next message
@@ -85,9 +86,9 @@ fn show_attachments(config: &AppContext) -> Result<Flow> {
         );
         return Ok(Flow::Continue);
     };
-    println!("Goes with your next message:");
+    show!("Goes with your next message:");
     for source in attachments.sources() {
-        println!("  {source}");
+        show!("  {source}");
     }
     if confirm("Detach it?", false) == Some(true) {
         config.conversation.write().attachments = None;

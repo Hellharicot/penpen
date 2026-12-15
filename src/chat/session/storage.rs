@@ -5,11 +5,9 @@ use crate::chat::role::RoleLike;
 use crate::chat::{Conversation, TEMP_SESSION_NAME};
 use crate::client::Model;
 use crate::config::ensure_parent_exists;
-use crate::utils::icons::OK;
+use crate::utils::ui::{self, say};
 
 use anyhow::{Context, Result, bail};
-use inquire::validator::Validation;
-use inquire::{Confirm, Text};
 use serde_json::json;
 
 use std::fs::{read_to_string, write};
@@ -117,23 +115,18 @@ impl Session {
                 if !is_repl {
                     return Ok(());
                 }
-                let ans = Confirm::new("Save session?").with_default(false).prompt()?;
-                if !ans {
+                if ui::confirm("Save session?", false) != Some(true) {
                     return Ok(());
                 }
                 if session_name == TEMP_SESSION_NAME {
-                    session_name = Text::new("Session name:")
-                        .with_validator(|input: &str| {
-                            let input = input.trim();
-                            if input.is_empty() {
-                                Ok(Validation::Invalid("This name is required".into()))
-                            } else if input == TEMP_SESSION_NAME {
-                                Ok(Validation::Invalid("This name is reserved".into()))
-                            } else {
-                                Ok(Validation::Valid)
-                            }
-                        })
-                        .prompt()?;
+                    let name = ui::ask_valid("Session name:", |input| match input {
+                        TEMP_SESSION_NAME => Err("This name is reserved".to_string()),
+                        _ => Ok(()),
+                    });
+                    let Some(name) = name else {
+                        return Ok(());
+                    };
+                    session_name = name;
                 }
             } else if save_session == Some(true) && session_name == TEMP_SESSION_NAME {
                 session_dir = session_dir.join("_");
@@ -165,7 +158,7 @@ impl Session {
         })?;
 
         if is_repl {
-            println!("{OK} Saved the session to '{}'.", session_path.display());
+            say!(Done, "Saved the session to '{}'.", session_path.display());
         }
 
         if self.name() != session_name {

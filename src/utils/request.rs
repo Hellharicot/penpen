@@ -1,4 +1,4 @@
-use super::{base64_encode, get_patch_extension, run_loader_command, temp_file, warning_text};
+use super::{base64_encode, get_patch_extension, run_loader_command, temp_file};
 use crate::utils::html_to_md::html_to_md;
 
 use anyhow::{Result, bail};
@@ -109,7 +109,7 @@ pub async fn read_response(
                     save_file.write_all(&chunk).await?;
                 }
                 let contents = if size == 0 {
-                    println!("{}", warning_text(&format!("No content at '{path}'")));
+                    super::ui::note(super::ui::Kind::Warning, &format!("No content at '{path}'"));
                     String::new()
                 } else {
                     run_loader_command(&save_path, &extension, loader_command)?

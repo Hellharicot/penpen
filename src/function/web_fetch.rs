@@ -2,7 +2,7 @@
 //! whoever can reach them.
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{FileSettings, Shared, ToolSettings};
-use crate::utils::{dimmed_text, read_response};
+use crate::utils::read_response;
 
 use anyhow::{Context, Result, bail};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
@@ -46,7 +46,7 @@ pub async fn eval_web_fetch(
     };
     let url = check_url(url)?;
     // The line that shows the call cuts long ones.
-    println!("{}", dimmed_text(&format!("GET {url}")));
+    crate::utils::ui::note(crate::utils::ui::Kind::Dim, &format!("GET {url}"));
     let client = Client::builder()
         .timeout(TIMEOUT)
         .user_agent(USER_AGENT)
