@@ -7,9 +7,12 @@ use super::command_runner::{self, Job};
 use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
+use crate::harness::reading_git::reading_git;
+#[cfg(test)]
+use crate::utils::git_command;
 use crate::utils::icons::WORKING;
 use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, dimmed_text, git_command};
+use crate::utils::{AbortSignal, dimmed_text};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -83,7 +86,8 @@ pub async fn run_success_command(
     abort_signal: Option<AbortSignal>,
 ) -> Result<Option<Value>> {
     let line = task.success_command();
-    let plan = CommandPolicy::new(&settings.harness.read(), project).and_then(|v| v.check(line));
+    let plan = CommandPolicy::new(&settings.harness.read(), project)
+        .and_then(|v| v.with_dotfiles().check(line));
     let Ok(plan) = plan else {
         return Ok(None);
     };
@@ -121,7 +125,7 @@ pub async fn verify_branch(
     let lines = settings.harness.read().test_commands.clone();
     for line in lines {
         let plan = CommandPolicy::new(&settings.harness.read(), project)
-            .and_then(|v| v.check(&line))
+            .and_then(|v| v.with_dotfiles().check(&line))
             .map_err(|reason| anyhow!("Unable to check the branch with `{line}`: {reason}"))?;
         let signal = abort_signal.clone();
         let result = run_check(settings, "the branch", &line, plan, signal).await?;
@@ -223,11 +227,15 @@ pub fn get_git_diff_in(
     }
     let diff = |options: &[&str]| -> Result<String> {
         let args = [&["diff"][..], options, &[base][..], &paths[..]].concat();
-        let (ok, stdout, stderr) = git_in(cwd, &args)?;
-        if !ok {
+        // The review sees all that changed, dotfiles included.
+        let output = reading_git(cwd, &args, false)?
+            .output()
+            .context("Unable to run `git`")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
             bail!("`git diff {base}` failed: {}", stderr.trim());
         }
-        Ok(stdout)
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
     let whole = diff(&[])?;
     let lines: Vec<&str> = whole.split_inclusive('\n').collect();
@@ -271,6 +279,7 @@ pub fn get_git_diff_in(
     Ok(output)
 }
 
+#[cfg(test)]
 fn git_in(cwd: &Path, args: &[&str]) -> Result<(bool, String, String)> {
     let output = git_command()
         .args(args)

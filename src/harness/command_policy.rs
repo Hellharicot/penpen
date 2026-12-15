@@ -4,6 +4,7 @@
 //! listed, here or in the user's config. The result is a [`Plan`]: programs and their
 //! exact arguments, run without a shell, so nothing can read the line differently.
 use crate::config::settings::HarnessSettings;
+use crate::harness::dotfiles;
 use crate::harness::project::is_private;
 
 use std::iter::Peekable;
@@ -14,6 +15,9 @@ use std::str::Chars;
 pub const TRY_LISTED: &str = " Try again with the commands listed in the tool description.";
 
 const MAX_GLOB_MATCHES: usize = 5000;
+
+/// They give the names of files, not what is in them.
+const ONLY_NAMES: [&str; 3] = ["find", "ls", "test"];
 
 /// Nothing here can write a file or run another program, whatever the arguments.
 const HARMLESS: [&str; 13] = [
@@ -109,13 +113,14 @@ const GIT_HISTORY: Options = Options {
     ],
 };
 
+/// Not `-v`: the diff it shows runs text conversions, which `git status` cannot turn off.
 #[rustfmt::skip]
 const GIT_STATUS: Options = Options {
-    short: "bsvz",
+    short: "bsz",
     short_with_value: "u",
     long: &[
         "ahead-behind", "branch", "ignored", "long", "no-renames", "porcelain", "short",
-        "show-stash", "untracked-files", "verbose",
+        "show-stash", "untracked-files",
     ],
 };
 
@@ -197,6 +202,10 @@ pub struct Step {
     pub stderr: Stream,
     /// From the user's `test_commands`: its exit code is the result of the line.
     pub is_oracle: bool,
+    /// Git that runs without asking, so only to read: see `reading_git`.
+    pub is_reading_git: bool,
+    /// An agent reads with it: see `dotfiles`.
+    pub hides_dotfiles: bool,
 }
 
 /// How a pipeline depends on what ran before it.
@@ -241,6 +250,7 @@ type Reason = String;
 
 pub struct CommandPolicy {
     root: PathBuf,
+    hides_dotfiles: bool,
     read: Vec<Vec<String>>,
     oracle: Vec<Vec<String>>,
     max_command_length: usize,
@@ -248,14 +258,25 @@ pub struct CommandPolicy {
 
 impl CommandPolicy {
     pub fn new(settings: &HarnessSettings, project: &Path) -> Result<Self, Reason> {
+        let root = project
+            .canonicalize()
+            .map_err(|err| format!("the project folder is unreadable: {err}"))?;
         Ok(Self {
-            root: project
-                .canonicalize()
-                .map_err(|err| format!("the project folder is unreadable: {err}"))?,
+            hides_dotfiles: true,
+            root,
             read: parse_entries("read_commands", &settings.read_commands)?,
             oracle: parse_entries("test_commands", &settings.test_commands)?,
             max_command_length: settings.max_command_length,
         })
+    }
+
+    /// For what PenPen checks by itself, such as the success command of a task: they are a
+    /// part of the work.
+    pub fn with_dotfiles(self) -> Self {
+        Self {
+            hides_dotfiles: false,
+            ..self
+        }
     }
 
     pub fn check(&self, line: &str) -> Result<Plan, Reason> {
@@ -280,7 +301,11 @@ impl CommandPolicy {
                 if argv[0].contains('/') {
                     argv[0] = cwd.join(&argv[0]).to_string_lossy().into_owned();
                 }
+                let is_reading_git =
+                    !is_oracle && argv[0] == "git" && check_git(&argv[1..]).is_ok();
                 steps.push(Step {
+                    hides_dotfiles: self.hides_dotfiles && !is_oracle,
+                    is_reading_git,
                     argv,
                     stdout: command.stdout,
                     stderr: command.stderr,
@@ -331,6 +356,9 @@ impl CommandPolicy {
         if self.is_private(&path) {
             return Err(format!("`{folder}` belongs to PenPen"));
         }
+        if self.hides_dotfiles && dotfiles::is_blacklisted(&self.root, &path) {
+            return Err(format!("`{folder}` {}", dotfiles::REFUSED));
+        }
         raw[0].joint = Joint::Always;
         Ok(path)
     }
@@ -343,9 +371,13 @@ impl CommandPolicy {
             same_program && entries.iter().any(|entry| argv.starts_with(entry))
         };
         if is_listed(&self.read) {
+            self.check_dotfiles(argv, cwd)?;
             return Ok(false);
         }
-        match self.check_built_in(argv, cwd) {
+        let checked = self
+            .check_built_in(argv, cwd)
+            .and_then(|()| self.check_dotfiles(argv, cwd));
+        match checked {
             Ok(()) => Ok(false),
             Err(_) if is_listed(&self.oracle) => Ok(true),
             Err(reason) => Err(reason),
@@ -383,17 +415,33 @@ impl CommandPolicy {
         Ok(())
     }
 
+    fn check_dotfiles(&self, argv: &[String], cwd: &Path) -> Result<(), Reason> {
+        let (program, args) = (argv[0].as_str(), &argv[1..]);
+        if !self.hides_dotfiles || IGNORES_PATHS.contains(&program) || ONLY_NAMES.contains(&program)
+        {
+            return Ok(());
+        }
+        for arg in args {
+            let is_left_out = program == "grep"
+                && (arg.starts_with("--exclude=") || arg.starts_with("--exclude-dir="));
+            if is_left_out {
+                continue;
+            }
+            let is_named = candidates(arg).into_iter().any(|candidate| {
+                cwd.join(candidate)
+                    .canonicalize()
+                    .is_ok_and(|v| dotfiles::is_blacklisted(&self.root, &v))
+            });
+            if is_named || program == "git" && dotfiles::is_named_to_git(arg) {
+                return Err(format!("`{arg}` {}", dotfiles::REFUSED));
+            }
+        }
+        Ok(())
+    }
+
     /// Text that names no existing file is fine: it may be a pattern, such as `/api`.
     fn check_path(&self, arg: &str, cwd: &Path) -> Result<(), Reason> {
-        let mut candidates = vec![arg];
-        if let Some((_, value)) = arg.split_once('=') {
-            candidates.push(value);
-        }
-        if arg.starts_with('-') && !arg.starts_with("--") {
-            // The value of `-f` in `-nf../file` can start anywhere.
-            candidates.extend(arg.char_indices().skip(2).map(|(i, _)| &arg[i..]));
-        }
-        for candidate in candidates {
+        for candidate in candidates(arg) {
             if let Ok(path) = cwd.join(candidate).canonicalize() {
                 if !path.starts_with(&self.root) {
                     return Err(format!("`{candidate}` is outside the project"));
@@ -411,6 +459,19 @@ impl CommandPolicy {
     fn is_private(&self, path: &Path) -> bool {
         path.strip_prefix(&self.root).is_ok_and(is_private)
     }
+}
+
+/// What can be a path in an argument.
+fn candidates(arg: &str) -> Vec<&str> {
+    let mut candidates = vec![arg];
+    if let Some((_, value)) = arg.split_once('=') {
+        candidates.push(value);
+    }
+    if arg.starts_with('-') && !arg.starts_with("--") {
+        // The value of `-f` in `-nf../file` can start anywhere.
+        candidates.extend(arg.char_indices().skip(2).map(|(i, _)| &arg[i..]));
+    }
+    candidates
 }
 
 impl Options {
@@ -1008,6 +1069,9 @@ mod tests {
             "git diff --output=out.txt",
             "git diff --outp=out.txt",
             "git log --ext-diff",
+            "git status -v",
+            "git status -sbv",
+            "git status --verbose",
             // Outside the project.
             "cat ../secret",
             "cat src/../../secret",
@@ -1052,6 +1116,64 @@ mod tests {
         ] {
             assert_eq!(project.argv(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn dotfiles_are_not_read_without_asking() {
+        let project = Project::new("dotfiles");
+        let root = project.dir.join("project");
+        for folder in [".git", ".config/app", "src/.cache"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for file in [".env", ".config/app/keys", "src/.cache/data"] {
+            fs::write(root.join(file), "secret").unwrap();
+        }
+        for line in [
+            "cat .env",
+            "cat ./.env",
+            "cat src/../.env",
+            "cat .e*",
+            "head -n1 .config/app/keys",
+            "wc --files0-from=.env",
+            "grep -f.env a.txt",
+            "grep secret .env",
+            "rg secret src/.cache",
+            "jq . .env",
+            "cd .config && cat app/keys",
+            "git show HEAD:.env",
+            "git show HEAD:./src/.cache/data",
+            "git diff -- .env",
+            "git blame .deleted",
+            "cargo test && cat .env",
+        ] {
+            let reason = project.policy.check(line).expect_err(line);
+            assert!(reason.contains("dotfile"), "{line}: {reason}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".env"), root.join("plain")).unwrap();
+            assert!(project.policy.check("cat plain").is_err());
+        }
+        for line in [
+            "cat a.txt",
+            "ls -la",
+            "ls .config",
+            "find . -name .env",
+            "test -f .env",
+            "grep -r fn . --exclude-dir=.git",
+            "rg fn .",
+            "git log ..main",
+        ] {
+            project.plan(line);
+        }
+        let settings = HarnessSettings::default();
+        // A project that is in a dotfolder reads as any other.
+        let inner = CommandPolicy::new(&settings, &root.join(".config/app")).unwrap();
+        assert!(inner.check("cat keys").is_ok());
+        let checks = CommandPolicy::new(&settings, &root)
+            .unwrap()
+            .with_dotfiles();
+        assert!(checks.check("grep secret .env").is_ok());
     }
 
     #[test]

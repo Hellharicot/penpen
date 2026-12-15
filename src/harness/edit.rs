@@ -264,6 +264,10 @@ pub fn is_ignored(root: &Path, path: &Path) -> bool {
 /// The second text does not go through a file, as it may be a secret.
 pub fn diff(before: &Path, after: &str) -> Result<Vec<String>> {
     let mut child = git_command()
+        // Outside of the project: its filters would run, before the user is asked.
+        .current_dir(std::env::temp_dir())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
         .args(["diff", "--no-index", "--no-color", "--no-ext-diff"])
         .args(["--no-textconv", "--text", "--"])
         .arg(before)
@@ -315,6 +319,35 @@ mod tests {
     fn apply(dir: &Path, tool: &str, arguments: Value) -> Result<String, String> {
         let edit = Edit::prepare(dir, tool, &arguments).map_err(|v| format!("{v:#}"))?;
         edit.apply().map_err(|v| format!("{v:#}"))
+    }
+
+    #[test]
+    fn showing_a_change_runs_no_program_of_the_project() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = project("preview");
+        let program = dir.join("filter.sh");
+        let ran = dir.join("ran");
+        let script = format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display());
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(dir.join(".gitattributes"), "* filter=x\n").unwrap();
+        for key in ["filter.x.clean", "core.fsmonitor"] {
+            let status = git_command()
+                .args(["config", key])
+                .arg(&program)
+                .current_dir(&dir)
+                .status();
+            assert!(status.unwrap().success());
+        }
+        let previous = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&dir).unwrap();
+        let arguments = json!({"path": "src/a.rs", "old_text": "fn a", "new_text": "fn c"});
+        let edit = Edit::prepare(&dir, "edit_file", &arguments).unwrap();
+        let shown = edit.describe().unwrap().join("\n");
+        let _ = edit.danger();
+        std::env::set_current_dir(previous).unwrap();
+        assert!(shown.contains("+fn c() {}"), "{shown}");
+        assert!(!ran.exists());
     }
 
     #[test]

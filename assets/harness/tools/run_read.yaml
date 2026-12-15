@@ -6,6 +6,8 @@ description: >-
   &&, || and ;, and a line can start with `cd <folder> &&`. Output can only be redirected
   to /dev/null or with 2>&1. Variables, $(...), other redirections and paths outside the
   project are refused; the error says why, so correct the command rather than retrying it.
+  Dotfiles, such as .env or what is in .github, are left out of searches and diffs, and are
+  not read.
   The result has the exit code of each command.
 parameters:
   type: object

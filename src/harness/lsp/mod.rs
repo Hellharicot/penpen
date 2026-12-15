@@ -14,6 +14,7 @@ use crate::client::FunctionDeclaration;
 use crate::config::settings::{HarnessSettings, LanguageServerConfig, Settings};
 use crate::function::truncate_tool_output_with;
 use crate::harness::command_runner::run_cancellable;
+use crate::harness::dotfiles;
 use crate::utils::AbortSignal;
 
 use anyhow::{Context, Result, bail};
@@ -252,6 +253,9 @@ impl<'a> CodeReader<'a> {
         if !path.starts_with(&self.root) {
             bail!("`{file}` is outside the project");
         }
+        if dotfiles::is_blacklisted(&self.root, &path) {
+            bail!("`{file}` {}", dotfiles::REFUSED);
+        }
         if !path.is_file() {
             bail!("`{file}` is not a file");
         }
@@ -368,8 +372,12 @@ impl<'a> CodeReader<'a> {
         args.extend(patterns.iter().map(String::as_str));
         let files = git_files(&self.root, &args)?;
         // Not through a link to a file outside the project.
-        let is_inside = |v: &PathBuf| real_path(v).is_ok_and(|v| v.starts_with(&self.root));
-        Ok(files.into_iter().filter(is_inside).collect())
+        let can_be_read = |v: &PathBuf| {
+            real_path(v).is_ok_and(|v| {
+                v.starts_with(&self.root) && !dotfiles::is_blacklisted(&self.root, &v)
+            })
+        };
+        Ok(files.into_iter().filter(can_be_read).collect())
     }
 
     fn describe_absence(&self, symbol: &str, found: &Found) -> String {
@@ -467,7 +475,8 @@ impl<'a> CodeReader<'a> {
                 "`{command}` cannot list calls. All uses instead:\n\n{references}"
             ));
         }
-        let (calls, outside) = server.calls(file, &definition.symbol, direction, limit)?;
+        let (mut calls, outside) = server.calls(file, &definition.symbol, direction, limit)?;
+        calls.retain(|v| !dotfiles::is_blacklisted(&self.root, &v.file));
         let mut output = self.describe(definition, &read_lines(file)?);
         let _ = writeln!(
             output,
@@ -503,7 +512,9 @@ impl<'a> CodeReader<'a> {
     fn find_references(&mut self, definition: &Definition) -> Result<String> {
         let limit = self.limit;
         let server = self.server_for(&definition.file)?;
-        let (places, outside) = server.references(&definition.file, &definition.symbol, limit)?;
+        let (mut places, outside) =
+            server.references(&definition.file, &definition.symbol, limit)?;
+        places.retain(|v| !dotfiles::is_blacklisted(&self.root, &v.file));
         let mut output = self.describe(definition, &read_lines(&definition.file)?);
 
         let count = places.len();

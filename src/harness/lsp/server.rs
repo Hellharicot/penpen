@@ -4,7 +4,7 @@ use super::client::{Client, Limit};
 use super::symbols::{Symbol, parse_symbols};
 use crate::config::settings::LanguageServerConfig;
 use crate::harness::command_policy::parse_entries;
-use crate::utils::git_command;
+use crate::harness::reading_git::reading_git;
 use crate::utils::icons::WORKING;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -385,9 +385,7 @@ fn read_stamps(root: &Path) -> Result<Stamps> {
 
 /// Runs a Git command that lists files with `-z`.
 pub fn git_files(root: &Path, args: &[&str]) -> Result<Vec<PathBuf>> {
-    let output = git_command()
-        .args(args)
-        .current_dir(root)
+    let output = reading_git(root, args, false)?
         .output()
         .context("Unable to run `git`")?;
     // `git grep` fails without a message when it finds nothing.
