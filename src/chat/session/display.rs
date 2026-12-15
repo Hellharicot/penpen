@@ -130,10 +130,11 @@ mod tests {
     use super::*;
     use crate::client::Message;
     use crate::render::RenderOptions;
+    use crate::utils::style::Palette;
 
     fn render_session(session: &Session) -> String {
-        let mut render = MarkdownRender::init(RenderOptions::new(None, None, false, false))
-            .expect("failed to init MarkdownRender");
+        let options = RenderOptions::new(Palette::default(), None, false, false);
+        let mut render = MarkdownRender::init(options).expect("failed to init MarkdownRender");
         session.render(&mut render).expect("render failed")
     }
 

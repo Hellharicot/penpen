@@ -23,10 +23,12 @@ impl Conversation {
     }
 
     pub fn init(working_mode: WorkingMode, info_flag: bool) -> Result<Self> {
-        let mut config = Self::from_parts(load_settings(true)?);
+        let mut config = Self::from_parts(load_settings()?);
         check_clients(&config.settings.providers.read())?;
         config.working_mode = working_mode;
         config.info_flag = info_flag;
+        crate::utils::mascot::set_mascot(config.settings.display.read().mascot);
+        crate::utils::style::set_palette(config.settings.display.read().palette.clone());
 
         let setup = |config: &mut Self| -> Result<()> {
             let wrap = config.settings.display.read().wrap.clone();

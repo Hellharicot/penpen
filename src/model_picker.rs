@@ -70,7 +70,7 @@ pub async fn choose_models() -> Result<()> {
     if !*IS_STDOUT_TERMINAL {
         bail!("Choosing models needs a terminal");
     }
-    let (settings, _) = load_settings(false)?;
+    let (settings, _) = load_settings()?;
     check_clients(&settings.providers.read())?;
     let listed = settings.providers.read().clients.clone();
     let names: Vec<_> = listed.iter().map(|v| v.name().to_string()).collect();
@@ -119,7 +119,7 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
         choose_endpoint(&mut candidate.entry)?;
     }
     let entries: Vec<_> = candidates.iter().map(|v| v.entry.clone()).collect();
-    let (settings, _) = load_settings(false)?;
+    let (settings, _) = load_settings()?;
     let user_agent = settings.providers.read().user_agent.clone();
     let sync = sync_models(&entries, user_agent.as_deref());
     let results = abortable_run_with_spinner(sync, "Listing models", create_abort_signal()).await?;

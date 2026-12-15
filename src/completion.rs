@@ -20,7 +20,7 @@ fn matching(names: Vec<String>, typed: &OsStr) -> Vec<CompletionCandidate> {
 
 pub fn models(typed: &OsStr) -> Vec<CompletionCandidate> {
     // Without asking the terminal for its colors.
-    let Ok((settings, _)) = load_settings(false) else {
+    let Ok((settings, _)) = load_settings() else {
         return vec![];
     };
     let models = list_models(&settings.providers.read());

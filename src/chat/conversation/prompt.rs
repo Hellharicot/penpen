@@ -1,31 +1,93 @@
+//! The status line above the input: the fields that `repl.status` lists, in the colors of the
+//! palette. It becomes the status bar of the terminal UI.
 use super::usage::{cache_hit_rate, format_cost};
 use crate::chat::{Conversation, RoleLike};
 use crate::client::Model;
-use crate::utils::{current_branch, render_prompt};
+use crate::config::settings::StatusSegment;
+use crate::utils::style::{Color, Role, Style, paint, paint_with};
+use crate::utils::{current_branch, mascot};
 
 use std::collections::HashMap;
 
-pub(in crate::chat) const LEFT_PROMPT: &str = "{?mode.code [CODE{?code_pilot /{code_pilot}}] }{color.green}{?session {session}{?agent /}}{agent}{color.cyan}{?session )}{!session >}{color.reset} ";
-
-pub(in crate::chat) const RIGHT_PROMPT: &str = "{color.purple}{?mode.chat {?session {?consume_tokens {consume_tokens}({cache_hit_rate} cached, {consume_percent}%)}{!consume_tokens {consume_tokens}}}}{?mode.code {consume_tokens} tok ({cache_hit_rate} cached) ${consume_cost}}{color.reset}";
-
 impl Conversation {
+    /// The status, then the line where the user types.
     pub fn render_prompt_left(&self) -> String {
-        let variables = self.generate_prompt_context();
-        let repl = self.settings.repl.read();
-        render_prompt(
-            repl.left_prompt.as_deref().unwrap_or(LEFT_PROMPT),
-            &variables,
-        )
+        let segments = self.status_segments();
+        match self.settings.repl.read().status_style.as_str() {
+            "blocks" => blocks(&segments),
+            _ => plain(&segments),
+        }
     }
 
     pub fn render_prompt_right(&self) -> String {
+        String::new()
+    }
+
+    /// The `plain` status, without the input line.
+    #[cfg(test)]
+    pub fn render_status(&self) -> String {
+        let status = plain(&self.status_segments());
+        status
+            .rsplit_once('\n')
+            .map_or(status.clone(), |v| v.0.to_string())
+    }
+
+    /// Each segment of `repl.status`, with the text of its fields that have a value.
+    fn status_segments(&self) -> Vec<(String, StatusSegment)> {
         let variables = self.generate_prompt_context();
-        let repl = self.settings.repl.read();
-        render_prompt(
-            repl.right_prompt.as_deref().unwrap_or(RIGHT_PROMPT),
-            &variables,
-        )
+        let get = |name: &str| variables.get(name).filter(|v| !v.is_empty()).cloned();
+        let value = |field: &str| -> Option<String> {
+            match field {
+                "penpen" => Some(mascot::head()),
+                "mode" => Some(match get("mode.code") {
+                    Some(_) => match get("code_pilot") {
+                        Some(pilot) => format!("CODE {pilot}"),
+                        None => "CODE".to_string(),
+                    },
+                    None => "CHAT".to_string(),
+                }),
+                "model" => get("model"),
+                "reasoning" => get("reasoning").filter(|v| v != "none"),
+                "agent" => get("agent"),
+                "session" => get("session"),
+                "branch" => get("code_branch"),
+                "tokens" => get("consume_tokens")
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .filter(|v| *v > 0)
+                    .map(|v| format!("{} tok", short_number(v))),
+                "context" => get("consume_percent")
+                    .filter(|v| v != "0")
+                    .map(|v| format!("{v}% context")),
+                "cached" => get("cache_hit_rate")
+                    .filter(|v| v != "0%")
+                    .map(|v| format!("{v} cached")),
+                "cost" => get("consume_cost").map(|v| format!("${v}")),
+                _ => None,
+            }
+        };
+        let segments = self.settings.repl.read().status.clone();
+        let mut out = vec![];
+        for segment in segments {
+            let mut text = String::new();
+            let mut previous: Option<&str> = None;
+            for field in &segment.fields {
+                let Some(part) = value(field).filter(|v| !v.is_empty()) else {
+                    continue;
+                };
+                // The penguin goes with what follows it, as a face.
+                match previous {
+                    None => {}
+                    Some("penpen") => text.push(' '),
+                    Some(_) => text.push_str(" │ "),
+                }
+                text.push_str(&part);
+                previous = Some(field);
+            }
+            if !text.is_empty() {
+                out.push((text, segment));
+            }
+        }
+        out
     }
 
     pub(in crate::chat) fn generate_prompt_context(&self) -> HashMap<&str, String> {
@@ -156,50 +218,85 @@ impl Conversation {
             output.insert("thinking", String::new());
         }
 
-        if self.settings.display.read().highlight {
-            output.insert("color.reset", "\u{1b}[0m".to_string());
-            output.insert("color.black", "\u{1b}[38;2;26;27;38m".to_string());
-            output.insert("color.dark_gray", "\u{1b}[90m".to_string());
-            output.insert("color.red", "\u{1b}[31m".to_string());
-            output.insert("color.light_red", "\u{1b}[91m".to_string());
-            output.insert("color.green", "\u{1b}[32m".to_string());
-            output.insert("color.light_green", "\u{1b}[92m".to_string());
-            output.insert("color.yellow", "\u{1b}[33m".to_string());
-            output.insert("color.light_yellow", "\u{1b}[93m".to_string());
-            output.insert("color.blue", "\u{1b}[34m".to_string());
-            output.insert("color.light_blue", "\u{1b}[94m".to_string());
-            output.insert("color.purple", "\u{1b}[35m".to_string());
-            output.insert("color.light_purple", "\u{1b}[95m".to_string());
-            output.insert("color.magenta", "\u{1b}[35m".to_string());
-            output.insert("color.light_magenta", "\u{1b}[95m".to_string());
-            output.insert("color.cyan", "\u{1b}[36m".to_string());
-            output.insert("color.light_cyan", "\u{1b}[96m".to_string());
-            output.insert("color.white", "\u{1b}[37m".to_string());
-            output.insert("color.light_gray", "\u{1b}[97m".to_string());
-            output.insert("background-color.reset", "\u{1b}[49m".to_string());
-            output.insert(
-                "background-color.black",
-                "\u{1b}[48;2;26;27;38m".to_string(),
-            );
-            output.insert("background-color.dark_gray", "\u{1b}[100m".to_string());
-            output.insert("background-color.red", "\u{1b}[41m".to_string());
-            output.insert("background-color.light_red", "\u{1b}[101m".to_string());
-            output.insert("background-color.green", "\u{1b}[42m".to_string());
-            output.insert("background-color.light_green", "\u{1b}[102m".to_string());
-            output.insert("background-color.yellow", "\u{1b}[43m".to_string());
-            output.insert("background-color.light_yellow", "\u{1b}[103m".to_string());
-            output.insert("background-color.blue", "\u{1b}[44m".to_string());
-            output.insert("background-color.light_blue", "\u{1b}[104m".to_string());
-            output.insert("background-color.purple", "\u{1b}[45m".to_string());
-            output.insert("background-color.light_purple", "\u{1b}[105m".to_string());
-            output.insert("background-color.magenta", "\u{1b}[45m".to_string());
-            output.insert("background-color.light_magenta", "\u{1b}[105m".to_string());
-            output.insert("background-color.cyan", "\u{1b}[46m".to_string());
-            output.insert("background-color.light_cyan", "\u{1b}[106m".to_string());
-            output.insert("background-color.white", "\u{1b}[47m".to_string());
-            output.insert("background-color.light_gray", "\u{1b}[107m".to_string());
-        }
-
         output
     }
+}
+
+/// `12345` as `12.3k`.
+fn short_number(value: u64) -> String {
+    match value {
+        0..1_000 => value.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", value as f64 / 1e3),
+        _ => format!("{:.1}M", value as f64 / 1e6),
+    }
+}
+
+/// The segments on one line, without backgrounds: each in the color of its background, or
+/// of its text. Then the input on the next line.
+fn plain(segments: &[(String, StatusSegment)]) -> String {
+    let parts = segments.iter().map(|(text, segment)| {
+        let style = Style {
+            color: segment.background().or(segment.text()),
+            ..Style::default()
+        };
+        paint_with(style, text)
+    });
+    let status = parts.collect::<Vec<_>>().join(&paint(Role::Dim, " · "));
+    let input = paint(Role::ListMarker, "❯ ");
+    match status.is_empty() {
+        true => input,
+        false => format!("{status}\n{input}"),
+    }
+}
+
+/// `╭─░▒▓ CHAT ▓▒░ ( o > model │ agent ▓▒░ 12k tok`, then `╰─❯ ` for the input. The segments
+/// with a background stand on blocks; the others follow as text.
+fn blocks(segments: &[(String, StatusSegment)]) -> String {
+    let (on_blocks, after): (Vec<_>, Vec<_>) =
+        segments.iter().partition(|v| v.1.background().is_some());
+    let link = on_blocks.first().and_then(|v| v.1.background());
+    let linked = |text: &str| {
+        let style = Style {
+            color: link,
+            ..Style::role(Role::Dim)
+        };
+        paint_with(style, text)
+    };
+    let mut line = linked("╭─");
+    let mut previous: Option<Color> = None;
+    for (text, segment) in &on_blocks {
+        let bg = segment.background();
+        let colored = |color: Option<Color>, bg: Option<Color>, bold: bool| Style {
+            color,
+            bg,
+            bold,
+            ..Style::default()
+        };
+        line += &match previous {
+            None => paint_with(colored(bg, None, false), "░▒▓"),
+            Some(before) => paint_with(colored(Some(before), bg, false), "▓▒░"),
+        };
+        line += &paint_with(
+            colored(segment.text(), bg, previous.is_none()),
+            &format!(" {text} "),
+        );
+        previous = bg;
+    }
+    if let Some(last) = previous {
+        line += &paint_with(
+            Style {
+                color: Some(last),
+                ..Style::default()
+            },
+            "▓▒░",
+        );
+    }
+    for (text, segment) in &after {
+        let style = Style {
+            color: segment.text(),
+            ..Style::role(Role::Dim)
+        };
+        line += &paint_with(style, &format!(" {text}"));
+    }
+    format!("{line}\n{}", linked("╰─❯ "))
 }

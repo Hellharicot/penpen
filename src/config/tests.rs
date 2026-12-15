@@ -23,14 +23,14 @@ start: { session: temp, agent: short }
 repl:
   keybindings: vi
   editor: vim
-  left_prompt: left
-  right_prompt: right
+  status:
+    - { fields: [penpen, mode], background: '#b4befe', text: black }
+    - fields: [model, cost]
   highlight: false
   show_thinking: false
-  theme: light
-  tool_color: Cyan
   wrap: "80"
   wrap_code: true
+colors: { reply: { list_marker: '#7aa2f7' } }
 tools: { enabled: false, use: fs, max_output_chars: 8, keep_last_turns: 3 }
 history:
   save: true
@@ -66,13 +66,18 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     let repl = settings.repl.read();
     assert_eq!(repl.keybindings, "vi");
     assert_eq!(repl.editor.as_deref(), Some("vim"));
-    assert_eq!(repl.left_prompt.as_deref(), Some("left"));
-    assert_eq!(repl.right_prompt.as_deref(), Some("right"));
+    assert_eq!(repl.status.len(), 2);
+    assert_eq!(repl.status[0].fields, ["penpen", "mode"]);
+    assert_eq!(
+        repl.status[0].background(),
+        Some(crate::utils::style::Color::Rgb(0xb4, 0xbe, 0xfe))
+    );
+    assert_eq!(repl.status[1].background(), None);
 
     let display = settings.display.read();
     assert!(!display.highlight && !display.show_thinking && display.wrap_code);
-    assert_eq!(display.theme.as_deref(), Some("light"));
-    assert_eq!(display.tool_color.as_deref(), Some("Cyan"));
+    let accent = display.palette.color(crate::utils::style::Role::ListMarker);
+    assert_eq!(accent, crate::utils::style::Color::Rgb(0x7a, 0xa2, 0xf7));
     assert_eq!(display.wrap.as_deref(), Some("80"));
 
     let tools = settings.tools.read();
@@ -155,9 +160,6 @@ fn examples_are_valid() {
     let default = load("");
     let text = |settings: &Settings| {
         let settings = settings.clone();
-        // What the example shows is not the default, but what it looks like.
-        settings.repl.write().left_prompt = None;
-        settings.repl.write().right_prompt = None;
         // In no given order.
         let loaders = std::mem::take(&mut settings.files.write().loaders);
         assert_eq!(loaders.len(), 2);

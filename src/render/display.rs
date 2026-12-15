@@ -1,58 +1,20 @@
-use crate::config::paths;
 use crate::config::settings::DisplaySettings;
 use crate::render::{MarkdownRender, RenderOptions};
-use crate::utils::{IS_STDOUT_TERMINAL, decode_bin, strip_think_tag};
+use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, strip_think_tag};
 
-use anyhow::{Context, Result};
-use syntect::highlighting::ThemeSet;
+use anyhow::Result;
 
 use std::borrow::Cow;
-use std::env;
 
-/// Monokai Extended
-const DARK_THEME: &[u8] = include_bytes!("../../assets/monokai-extended.theme.bin");
-
-const LIGHT_THEME: &[u8] = include_bytes!("../../assets/monokai-extended-light.theme.bin");
-
+/// Colors only in a terminal, with `highlight`, and without `NO_COLOR`.
 pub fn render_options(settings: &DisplaySettings) -> Result<RenderOptions> {
-    let theme = if settings.highlight {
-        let theme_mode = if settings.light_theme() {
-            "light"
-        } else {
-            "dark"
-        };
-        let theme_filename = format!("{theme_mode}.tmTheme");
-        let theme_path = paths::local_path(&theme_filename);
-        if theme_path.exists() {
-            let theme = ThemeSet::get_theme(&theme_path)
-                .with_context(|| format!("Invalid theme at '{}'", theme_path.display()))?;
-            Some(theme)
-        } else {
-            let theme = if settings.light_theme() {
-                decode_bin(LIGHT_THEME).context("Invalid builtin light theme")?
-            } else {
-                decode_bin(DARK_THEME).context("Invalid builtin dark theme")?
-            };
-            Some(theme)
-        }
-    } else {
-        None
+    let wrap = match *IS_STDOUT_TERMINAL {
+        true => settings.wrap.clone(),
+        false => None,
     };
-    let wrap = if *IS_STDOUT_TERMINAL {
-        settings.wrap.clone()
-    } else {
-        None
-    };
-    let truecolor = matches!(
-        env::var("COLORTERM").as_ref().map(|v| v.as_str()),
-        Ok("truecolor")
-    );
-    Ok(RenderOptions::new(
-        theme,
-        wrap,
-        settings.wrap_code,
-        truecolor,
-    ))
+    let color = settings.highlight && *IS_STDOUT_TERMINAL && !*NO_COLOR;
+    let palette = settings.palette.clone();
+    Ok(RenderOptions::new(palette, wrap, settings.wrap_code, color))
 }
 
 pub fn print_markdown(settings: &DisplaySettings, text: &str) -> Result<()> {

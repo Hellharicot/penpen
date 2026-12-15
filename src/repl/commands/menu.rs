@@ -3,7 +3,7 @@ use crate::chat::{ModelChoice, ModelStatus};
 use crate::utils::icons::{AVAILABLE, CURRENT, IMAGES, REASONING, TOOLS};
 use crate::utils::{dimmed_text, fuzzy_filter};
 
-use anstyle::{AnsiColor, Color, Style};
+use crate::utils::style::{Role, Style, paint_with};
 use anyhow::{Result, bail};
 use inquire::Select;
 
@@ -46,11 +46,14 @@ impl Display for MenuItem {
         let Self { choice, width } = self;
         let (mark, style) = match choice.status {
             ModelStatus::Current => {
-                let green = Color::Ansi(AnsiColor::Green);
-                (CURRENT, Style::new().bold().fg_color(Some(green)))
+                let style = Style {
+                    bold: true,
+                    ..Style::role(Role::Success)
+                };
+                (CURRENT, style)
             }
-            ModelStatus::Active => (AVAILABLE, Style::new()),
-            ModelStatus::Available => (' ', Style::new().dimmed()),
+            ModelStatus::Active => (AVAILABLE, Style::default()),
+            ModelStatus::Available => (' ', Style::role(Role::Dim)),
         };
         let Choice {
             name,
@@ -59,10 +62,8 @@ impl Display for MenuItem {
             ..
         } = choice;
         let gap = if icons.is_empty() { "" } else { "  " };
-        write!(
-            f,
-            "{style}{mark} {icons}{gap}{name:<width$} {description}{style:#}"
-        )
+        let text = format!("{mark} {icons}{gap}{name:<width$} {description}");
+        write!(f, "{}", paint_with(style, &text))
     }
 }
 

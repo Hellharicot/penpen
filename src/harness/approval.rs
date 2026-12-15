@@ -7,7 +7,7 @@ use crate::utils::{
     IS_STDIN_TERMINAL, color_text, dimmed_text, ensure_newline_if_needed, select_menu,
 };
 
-use anstyle::{AnsiColor, Color};
+use crate::utils::style::Role;
 use anyhow::Result;
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
@@ -176,9 +176,9 @@ pub fn print_diff(diff: &[String], max_lines: usize) {
     for line in diff.iter().take(max_lines) {
         let line = printable(line);
         let color = match line.chars().next() {
-            Some('+') => AnsiColor::Green,
-            Some('-') => AnsiColor::Red,
-            Some('d') => AnsiColor::Yellow,
+            Some('+') => Role::Success,
+            Some('-') => Role::Error,
+            Some('d') => Role::Warning,
             Some('@') => {
                 println!("{}", dimmed_text(&line));
                 continue;
@@ -188,7 +188,7 @@ pub fn print_diff(diff: &[String], max_lines: usize) {
                 continue;
             }
         };
-        println!("{}", color_text(&line, Color::Ansi(color)));
+        println!("{}", color_text(&line, color));
     }
     if diff.len() > max_lines {
         let hidden = format!("… {} more lines", diff.len() - max_lines);

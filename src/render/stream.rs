@@ -1,6 +1,6 @@
 use super::{MarkdownRender, SseEvent};
 
-use crate::utils::{AbortSignal, poll_abort_signal, spawn_spinner};
+use crate::utils::{AbortSignal, dimmed_text, mascot, poll_abort_signal, spawn_spinner};
 
 use anyhow::Result;
 use crossterm::{
@@ -9,7 +9,7 @@ use crossterm::{
 };
 use std::{
     io::{self, Stdout, Write, stdout},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use textwrap::core::display_width;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -64,6 +64,9 @@ pub async fn raw_stream(
     Ok(())
 }
 
+/// Each complete line is rendered once. The line still arriving is shown as it is, then
+/// replaced by its rendering: the rows it took are known from its width, so the terminal is
+/// never asked where its cursor is.
 async fn markdown_stream_inner(
     mut rx: UnboundedReceiver<SseEvent>,
     render: &mut MarkdownRender,
@@ -71,94 +74,102 @@ async fn markdown_stream_inner(
     writer: &mut Stdout,
 ) -> Result<()> {
     let mut buffer = String::new();
-    let mut buffer_rows = 1;
-
-    let columns = terminal::size()?.0;
-
+    let mut shown_rows: u16 = 0;
+    let columns = terminal::size()?.0.max(1);
     let mut spinner = Some(spawn_spinner("Generating"));
+    // PenPen follows the reply while it arrives, and blinks now and then.
+    let started = Instant::now();
+    let face = || match mascot::is_shown() {
+        true => mascot::face(started.elapsed()),
+        false => String::new(),
+    };
+    let mut shown_face = String::new();
 
     'outer: loop {
         if abort_signal.aborted() {
             break;
         }
-        for reply_event in gather_events(&mut rx).await {
+        let events = gather_events(&mut rx).await;
+        if events.is_empty() && spinner.is_none() && face() != shown_face {
+            // Only its eye changed.
+            erase(writer, shown_rows)?;
+            shown_face = face();
+            shown_rows = print_arriving(writer, &buffer, &shown_face, columns)?;
+            writer.flush()?;
+        }
+        for reply_event in events {
             if let Some(spinner) = spinner.take() {
                 spinner.stop();
             }
-
-            match reply_event {
-                SseEvent::Text(mut text) => {
-                    // tab width hacking
-                    text = text.replace('\t', "    ");
-
-                    let mut attempts = 0;
-                    let (col, mut row) = loop {
-                        match cursor::position() {
-                            Ok(pos) => break pos,
-                            Err(_) if attempts < 3 => attempts += 1,
-                            Err(e) => return Err(e.into()),
-                        }
-                    };
-
-                    // Fix unexpected duplicate lines on kitty, see https://github.com/hellharicot/penpen/issues/105
-                    if col == 0 && row > 0 && display_width(&buffer) == columns as usize {
-                        row -= 1;
-                    }
-
-                    if row + 1 >= buffer_rows {
-                        queue!(writer, cursor::MoveTo(0, row + 1 - buffer_rows),)?;
-                    } else {
-                        let scroll_rows = buffer_rows - row - 1;
-                        queue!(
-                            writer,
-                            terminal::ScrollUp(scroll_rows),
-                            cursor::MoveTo(0, 0),
-                        )?;
-                    }
-
-                    // No guarantee that text returned by render will not be re-layouted, so it is better to clear it.
-                    queue!(writer, terminal::Clear(terminal::ClearType::FromCursorDown))?;
-
-                    if text.contains('\n') {
-                        let text = format!("{buffer}{text}");
-                        let (head, tail) = split_line_tail(&text);
-                        let output = render.render(head);
-                        print_block(writer, &output, columns)?;
-                        buffer = tail.to_string();
-                    } else {
-                        buffer = format!("{buffer}{text}");
-                    }
-
-                    let output = render.render_line(&buffer);
-                    if output.contains('\n') {
-                        let (head, tail) = split_line_tail(&output);
-                        buffer_rows = print_block(writer, head, columns)?;
-                        queue!(writer, style::Print(&tail),)?;
-
-                        // No guarantee the buffer width of the buffer will not exceed the number of columns.
-                        // So we calculate the number of rows needed, rather than setting it directly to 1.
-                        buffer_rows += need_rows(tail, columns);
-                    } else {
-                        queue!(writer, style::Print(&output))?;
-                        buffer_rows = need_rows(&output, columns);
-                    }
-
-                    writer.flush()?;
-                }
-                SseEvent::Done => {
-                    break 'outer;
+            let is_done = matches!(reply_event, SseEvent::Done);
+            if let SseEvent::Text(text) = reply_event {
+                buffer.push_str(&text);
+            }
+            erase(writer, shown_rows)?;
+            while let Some(end) = buffer.find('\n') {
+                let line: String = buffer.drain(..=end).collect();
+                for rendered in render.render_line(line.trim_end_matches(['\n', '\r'])) {
+                    queue!(writer, style::Print(raw_lines(&rendered)))?;
                 }
             }
+            if is_done {
+                if !buffer.is_empty() {
+                    for rendered in render.render_line(&buffer) {
+                        queue!(writer, style::Print(raw_lines(&rendered)))?;
+                    }
+                }
+                for rendered in render.flush() {
+                    queue!(writer, style::Print(raw_lines(&rendered)))?;
+                }
+                writer.flush()?;
+                shown_rows = 0;
+                break 'outer;
+            }
+            shown_face = face();
+            shown_rows = print_arriving(writer, &buffer, &shown_face, columns)?;
+            writer.flush()?;
         }
-
         if poll_abort_signal(abort_signal)? {
             break;
         }
     }
-
     if let Some(spinner) = spinner.take() {
         spinner.stop();
     }
+    if shown_rows > 0 {
+        // Stopped: what arrived stays, without PenPen.
+        erase(writer, shown_rows)?;
+        queue!(writer, style::Print(&buffer))?;
+        writer.flush()?;
+    }
+    Ok(())
+}
+
+/// The line still arriving, as it is, with PenPen after it. Returns the rows it takes.
+fn print_arriving(writer: &mut Stdout, buffer: &str, face: &str, columns: u16) -> Result<u16> {
+    let face = match (face.is_empty(), buffer.is_empty()) {
+        (true, _) => String::new(),
+        (false, true) => face.to_string(),
+        (false, false) => format!(" {face}"),
+    };
+    queue!(
+        writer,
+        style::Print(buffer),
+        style::Print(dimmed_text(&face))
+    )?;
+    Ok(need_rows(&format!("{buffer}{face}"), columns))
+}
+
+/// Removes the line that was still arriving.
+fn erase(writer: &mut Stdout, rows: u16) -> Result<()> {
+    if rows == 0 {
+        return Ok(());
+    }
+    queue!(writer, cursor::MoveToColumn(0))?;
+    if rows > 1 {
+        queue!(writer, cursor::MoveUp(rows - 1))?;
+    }
+    queue!(writer, terminal::Clear(terminal::ClearType::FromCursorDown))?;
     Ok(())
 }
 
@@ -189,29 +200,27 @@ async fn gather_events(rx: &mut UnboundedReceiver<SseEvent>) -> Vec<SseEvent> {
     events
 }
 
-fn print_block(writer: &mut Stdout, text: &str, columns: u16) -> Result<u16> {
-    let mut num = 0;
-    for line in text.split('\n') {
-        queue!(
-            writer,
-            style::Print(line),
-            style::Print("\n"),
-            cursor::MoveLeft(columns),
-        )?;
-        num += 1;
-    }
-    Ok(num)
-}
-
-fn split_line_tail(text: &str) -> (&str, &str) {
-    if let Some((head, tail)) = text.rsplit_once('\n') {
-        (head, tail)
-    } else {
-        ("", text)
-    }
-}
-
+/// The rows that `text` takes on the screen: none when it is empty.
 fn need_rows(text: &str, columns: u16) -> u16 {
-    let buffer_width = display_width(text).max(1) as u16;
-    buffer_width.div_ceil(columns)
+    let width = display_width(text) as u16;
+    width.div_ceil(columns).max(u16::from(!text.is_empty()))
+}
+
+/// In raw mode, a new line also goes back to the first column.
+fn raw_lines(text: &str) -> String {
+    format!("{}\r\n", text.replace('\n', "\r\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{need_rows, raw_lines};
+
+    #[test]
+    fn the_line_still_arriving_takes_the_rows_of_its_width() {
+        assert_eq!(need_rows("", 80), 0);
+        assert_eq!(need_rows("abc", 80), 1);
+        assert_eq!(need_rows(&"x".repeat(80), 80), 1);
+        assert_eq!(need_rows(&"x".repeat(81), 80), 2);
+        assert_eq!(raw_lines("a\nb"), "a\r\nb\r\n");
+    }
 }

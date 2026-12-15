@@ -50,7 +50,8 @@ In the REPL, `:model` lists them all: the current one in green, the active ones,
 | --- | --- |
 | `models` | The models to chat with, for CODE mode, and to compress sessions |
 | `start` | The session and agent the REPL starts with |
-| `repl` | Keybindings, editor, wrapping, highlighting, theme, prompts |
+| `repl` | Keybindings, editor, wrapping, the status line, the penguin |
+| `colors` | Colors of your own for some roles; the others are those of your terminal |
 | `tools` | Whether tools are on, which ones outside of agents, and their limits |
 | `history` | What is kept of conversations, and when sessions are compressed |
 | `files` | The programs that read PDF, Word and other files |

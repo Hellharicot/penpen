@@ -1,4 +1,4 @@
-use crate::config::settings::{DisplaySettings, Shared, ToolSettings};
+use crate::config::settings::{Shared, ToolSettings};
 use crate::utils::icons::TOOLS;
 use crate::utils::{ensure_newline_if_needed, tool_call_text};
 
@@ -36,15 +36,9 @@ fn describe_tool_call(name: &str, args: &serde_json::Value) -> String {
     format!("  {TOOLS} {name} {preview}")
 }
 
-pub fn print_tool_call(display: &Shared<DisplaySettings>, name: &str, args: &serde_json::Value) {
+pub fn print_tool_call(name: &str, args: &serde_json::Value) {
     print!("{}", ensure_newline_if_needed());
-    println!(
-        "{}",
-        tool_call_text(
-            &describe_tool_call(name, args),
-            display.read().tool_color.as_deref()
-        )
-    );
+    println!("{}", tool_call_text(&describe_tool_call(name, args)));
     // `cursor::position()` is unreliable when stdout is buffered or not a TTY, so the
     // next block could stick to this line: always leave a blank one.
     let _ = std::io::stdout().flush();

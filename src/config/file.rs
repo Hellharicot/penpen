@@ -5,25 +5,20 @@ use crate::config::paths;
 use crate::config::settings::{
     DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings, ModelDefaults,
     ProviderSettings, ReplSettings, RunFlags, SessionSettings, Settings, StartSettings,
-    ToolSettings,
+    StatusSegment, ToolSettings,
 };
-use crate::utils::{IS_STDOUT_TERMINAL, NO_COLOR, get_env_name};
+use crate::utils::style::{ColorsConfig, Palette};
+use crate::utils::{NO_COLOR, get_env_name};
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
-use terminal_colorsaurus::{ColorScheme, QueryOptions, color_scheme};
 
 use std::env;
 use std::fs::read_to_string;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
-
-/// Terminal dark/light theme detected once at startup via OSC color queries.
-/// Reused by hot reloads so the background watcher never talks to the terminal
-/// while `reedline` owns stdin/stdout.
-static DETECTED_TERMINAL_THEME: OnceLock<Option<&'static str>> = OnceLock::new();
+use std::sync::Arc;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -44,6 +39,9 @@ pub(crate) struct ConfigFile {
     code: HarnessSettings,
     #[serde(deserialize_with = "nullable")]
     requests: RequestsGroup,
+    /// A role, and its color. The others are those of the terminal.
+    #[serde(deserialize_with = "nullable")]
+    colors: ColorsConfig,
 }
 
 /// The groups of the file: their settings can be set by `PENPEN_{GROUP}_{SETTING}`.
@@ -56,14 +54,13 @@ const GROUPS: [&str; 8] = [
 struct ReplGroup {
     keybindings: String,
     editor: Option<String>,
-    left_prompt: Option<String>,
-    right_prompt: Option<String>,
+    status: Vec<StatusSegment>,
+    status_style: String,
     highlight: bool,
     show_thinking: bool,
-    theme: Option<String>,
-    tool_color: Option<String>,
     wrap: Option<String>,
     wrap_code: bool,
+    mascot: bool,
 }
 
 impl Default for ReplGroup {
@@ -73,14 +70,13 @@ impl Default for ReplGroup {
         Self {
             keybindings: repl.keybindings,
             editor: repl.editor,
-            left_prompt: repl.left_prompt,
-            right_prompt: repl.right_prompt,
+            status: repl.status,
+            status_style: repl.status_style,
             highlight: display.highlight,
             show_thinking: display.show_thinking,
-            theme: display.theme,
-            tool_color: display.tool_color,
             wrap: display.wrap,
             wrap_code: display.wrap_code,
+            mascot: display.mascot,
         }
     }
 }
@@ -109,11 +105,8 @@ fn shared<T>(part: T) -> Arc<RwLock<T>> {
 }
 
 /// The settings of `config.yaml` and `clients.yaml`. Both can be missing.
-pub(crate) fn load_settings(asks_terminal: bool) -> Result<(Settings, ModelDefaults)> {
-    let mut file = ConfigFile::load(&paths::config_file())?;
-    if asks_terminal {
-        file.detect_terminal_theme();
-    }
+pub(crate) fn load_settings() -> Result<(Settings, ModelDefaults)> {
+    let file = ConfigFile::load(&paths::config_file())?;
     let clients = ClientsFile::load(&paths::clients_file())?;
     Ok(file.into_parts(clients))
 }
@@ -152,12 +145,8 @@ impl ConfigFile {
         if *NO_COLOR {
             file.repl.highlight = false;
         }
-        if file.repl.highlight
-            && file.repl.theme.is_none()
-            && let Some(Some(theme)) = DETECTED_TERMINAL_THEME.get()
-        {
-            file.repl.theme = Some((*theme).into());
-        }
+        Palette::from_config(&file.colors).context("Invalid `colors` in config.yaml")?;
+        ReplSettings::check_status(&file.repl.status, &file.repl.status_style)?;
         for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
             let loaders = file.files.loaders.entry(extension.to_string());
             loaders.or_insert_with(|| command.to_string());
@@ -167,26 +156,6 @@ impl ConfigFile {
             file.requests.user_agent = Some(format!("{name}/{}", env!("CARGO_PKG_VERSION")));
         }
         Ok(file)
-    }
-
-    /// Probes the terminal once to infer a dark/light theme when none is set.
-    ///
-    /// Must only be called before an interactive line editor (`reedline`) takes
-    /// over stdin/stdout: sending OSC color queries from a background reload
-    /// races with `reedline` reading the terminal and leaks the response into
-    /// the input buffer.
-    pub(crate) fn detect_terminal_theme(&mut self) {
-        if self.repl.highlight && self.repl.theme.is_none() && *IS_STDOUT_TERMINAL {
-            let detected = *DETECTED_TERMINAL_THEME.get_or_init(|| {
-                color_scheme(QueryOptions::default())
-                    .ok()
-                    .map(|scheme| match scheme {
-                        ColorScheme::Dark => "dark",
-                        ColorScheme::Light => "light",
-                    })
-            });
-            self.repl.theme = detected.map(Into::into);
-        }
     }
 
     /// Distributes the groups into the parts of the settings.
@@ -201,16 +170,16 @@ impl ConfigFile {
             display: shared(DisplaySettings {
                 highlight: self.repl.highlight,
                 show_thinking: self.repl.show_thinking,
-                theme: self.repl.theme,
-                tool_color: self.repl.tool_color,
+                palette: Palette::from_config(&self.colors).unwrap_or_default(),
                 wrap: self.repl.wrap,
                 wrap_code: self.repl.wrap_code,
+                mascot: self.repl.mascot,
             }),
             repl: shared(ReplSettings {
                 keybindings: self.repl.keybindings,
                 editor: self.repl.editor,
-                left_prompt: self.repl.left_prompt,
-                right_prompt: self.repl.right_prompt,
+                status: self.repl.status,
+                status_style: self.repl.status_style,
             }),
             sessions: shared(SessionSettings {
                 compress_model: models.compress.clone(),
