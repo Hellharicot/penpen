@@ -77,7 +77,9 @@ Then run `penpen`: it asks for a provider, its key and your models. Icons need a
 | [Configuration](docs/configuration.md) | Providers and models, `config.yaml`, environment variables |
 | [Privacy](docs/privacy.md) | What PenPen keeps, what providers get, and what to ask them |
 | [Why PenPen Is European](docs/why-european.md) | The choices behind the defaults |
-| [Decisions](docs/adr/) | Why CODE mode is built as it is |
+| [Decisions](docs/adr/) | Why CODE mode and the terminal UI are built as they are |
+| [Architecture](docs/architecture.md) | How the code is organized, and the rules it keeps |
+| [Contributing](CONTRIBUTING.md) | Building, testing, commits, and checklists for adding a provider, a setting or a tool |
 
 [config.example.yaml](config.example.yaml) and [clients.example.yaml](clients.example.yaml) describe every setting.
 
