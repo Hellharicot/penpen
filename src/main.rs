@@ -27,10 +27,9 @@ use crate::config::load_env_file;
 use crate::config::log_config;
 use crate::render::render_error;
 use crate::repl::Repl;
-use crate::utils::icons::WARNING;
 use crate::utils::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
-    get_env_name, warning_text,
+    get_env_name,
 };
 
 use crate::harness::tools::HarnessTools;
@@ -61,7 +60,7 @@ async fn main() -> Result<()> {
         if cli.code {
             bail!("{CODE_NEEDS_TERMINAL}");
         }
-        eprintln!("{}", warning_text(&format!("{WARNING} {CANNOT_ASK}")));
+        crate::utils::ui::note(crate::utils::ui::Kind::Warning, CANNOT_ASK);
     }
     setup_logger()?;
     if cli.sync_models {
@@ -72,13 +71,13 @@ async fn main() -> Result<()> {
     if !legacy.is_empty() {
         let dir = crate::config::paths::config_dir();
         let title = format!(
-            "{WARNING} PenPen no longer reads these files of '{}', made before roles and agents \
-             became one Markdown file each (see docs/chat.md):",
+            "PenPen no longer reads these files of '{}', made before roles and agents became \
+             one Markdown file each (see docs/chat.md):",
             dir.display()
         );
-        eprintln!("{}", warning_text(&title));
+        crate::utils::ui::note(crate::utils::ui::Kind::Warning, &title);
         for found in legacy {
-            eprintln!("  {found}");
+            crate::utils::ui::text(&format!("  {found}"));
         }
     }
     let working_mode = match cli.code {

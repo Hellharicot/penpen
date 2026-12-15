@@ -1,11 +1,11 @@
 //! What goes with a message besides its text: files, directories, URLs, the output of
 //! commands, and the last reply.
 use crate::chat::AppContext;
+use crate::utils::ui::say;
 use crate::utils::{
     AbortSignal, InputFile, MEDIA_URL_EXTENSION, SHELL, abortable_run_with_spinner, base64_encode,
-    dimmed_text, estimate_token_length, fetch_with_loaders, get_patch_extension,
-    is_loader_protocol, is_url, list_input_files, load_file, load_protocol_path, resolve_home_dir,
-    sha256,
+    estimate_token_length, fetch_with_loaders, get_patch_extension, is_loader_protocol, is_url,
+    list_input_files, load_file, load_protocol_path, resolve_home_dir, sha256,
 };
 
 use anyhow::{Context, Result, bail};
@@ -46,7 +46,7 @@ impl Attachments {
     ) -> Result<Self> {
         let loading = Self::load(config, sources);
         let loaded = abortable_run_with_spinner(loading, "Loading files", abort_signal).await?;
-        println!("{}", dimmed_text(&loaded.summary()));
+        say!(Dim, "{}", loaded.summary());
         Ok(loaded)
     }
 

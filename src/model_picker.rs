@@ -9,18 +9,14 @@ use crate::config::clients_edit::{Change, edit_clients, model_options};
 use crate::config::file::load_settings;
 use crate::config::providers::{ModelData, ProviderEntry};
 use crate::config::{ensure_parent_exists, paths};
-use crate::utils::icons::{FAILED, OK, PRIVACY, WARNING};
-use crate::utils::{
-    IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal, dimmed_text, warning_text,
-};
+use crate::utils::icons::PRIVACY;
+use crate::utils::ui::{self, say, show};
+use crate::utils::{IS_STDOUT_TERMINAL, abortable_run_with_spinner, create_abort_signal};
 
 use anyhow::{Context, Result, bail};
-use inquire::{Confirm, MultiSelect, Select, Text};
 
 use std::fmt::{Display, Formatter};
 use std::fs;
-
-const PAGE_SIZE: usize = 15;
 
 /// A client whose models can be asked for.
 pub struct Candidate {
@@ -93,20 +89,20 @@ pub async fn choose_models() -> Result<()> {
         );
     }
     let default: Vec<_> = (0..names.len()).collect();
-    let chosen = MultiSelect::new(
-        "Which providers may PenPen ask for their models?",
-        candidates,
-    )
-    .with_default(&default)
-    .with_page_size(PAGE_SIZE)
-    .prompt_skippable()?;
-    match chosen {
-        Some(chosen) if !chosen.is_empty() => activate_models(chosen).await.map(|_| ()),
-        _ => {
-            println!("Nothing was asked.");
-            Ok(())
-        }
+    let labels: Vec<String> = candidates.iter().map(|v| v.to_string()).collect();
+    let title = "Which providers may PenPen ask for their models?";
+    let chosen = ui::choose_many_from(title, &labels, &default, "");
+    let mut candidates: Vec<Option<Candidate>> = candidates.into_iter().map(Some).collect();
+    let chosen: Vec<Candidate> = chosen
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| candidates[i].take())
+        .collect();
+    if chosen.is_empty() {
+        show!("Nothing was asked.");
+        return Ok(());
     }
+    activate_models(chosen).await.map(|_| ())
 }
 
 /// Asks these clients for their models, then the user for the active ones. Returns whether
@@ -114,7 +110,7 @@ pub async fn choose_models() -> Result<()> {
 pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     for candidate in candidates.iter_mut().filter(|v| !v.is_listed) {
         if let Some(note) = privacy_note(&candidate.entry.kind) {
-            println!("{PRIVACY} {note} More in the README, under Privacy.\n");
+            show!("{PRIVACY} {note} More in the README, under Privacy.\n");
         }
         choose_endpoint(&mut candidate.entry)?;
     }
@@ -133,11 +129,11 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     for (candidate, (name, result)) in candidates.iter().zip(results) {
         let models = match result {
             Ok(models) => {
-                println!("{OK} {name}: {} models", models.len());
+                say!(Done, "{name}: {} models", models.len());
                 list_available_models(&candidate.entry, &models)
             }
             Err(err) => {
-                println!("{FAILED} {name}: {err:#}");
+                say!(Failed, "{name}: {err:#}");
                 if candidate.is_listed {
                     continue;
                 }
@@ -151,7 +147,7 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     }
     let changes = confirm_losses(&content, changes)?;
     if changes.is_empty() {
-        println!("'{}' is unchanged.", path.display());
+        show!("'{}' is unchanged.", path.display());
         return Ok(false);
     }
     save(&content, &changes)
@@ -163,20 +159,26 @@ fn choose_endpoint(entry: &mut ProviderEntry) -> Result<()> {
         return Ok(());
     }
     let question = format!("Which endpoint of {}?", entry.name());
-    let name = Select::new(&question, names.clone())
-        .with_help_message("The address PenPen contacts. Where the provider works is in its terms")
-        .prompt()?;
-    if name != names[0] {
-        entry.settings.insert("endpoint".into(), name.into());
+    say!(
+        Dim,
+        "The address PenPen contacts. Where the provider works is in its terms"
+    );
+    let options: Vec<String> = names.iter().map(|v| v.to_string()).collect();
+    let Some(index) = ui::choose(&question, &options) else {
+        return Ok(());
+    };
+    if index != 0 {
+        entry
+            .settings
+            .insert("endpoint".into(), names[index].into());
     }
     Ok(())
 }
 
 /// For a server that does not list its models.
 fn ask_model_names(client: &str) -> Result<Vec<ModelData>> {
-    let names = Text::new(&format!("Models of {client}:"))
-        .with_help_message("Separated by commas, e.g. llama3.3,qwen2.5")
-        .prompt()?;
+    say!(Dim, "Separated by commas, e.g. llama3.3,qwen2.5");
+    let names = ui::edit_text(&format!("Models of {client}:"), "").unwrap_or_default();
     let names = names.split(',').map(|v| v.trim()).filter(|v| !v.is_empty());
     Ok(names.map(ModelData::new).collect())
 }
@@ -200,16 +202,13 @@ fn select_models(entry: &ProviderEntry, models: &[ModelData]) -> Result<Option<V
     let items = active
         .into_iter()
         .chain(others.into_iter().map(ModelItem::new));
-    let selected = MultiSelect::new(
-        &format!("Active models of {}:", entry.name()),
-        items.collect(),
-    )
-    .with_default(&default)
-    .with_page_size(PAGE_SIZE)
-    .with_help_message("space to choose, type to filter, enter to accept, esc to skip")
-    .with_formatter(&|items| format!("{} active", items.len()))
-    .prompt_skippable()?;
-    Ok(selected.map(|v| v.into_iter().map(|v| v.name).collect()))
+    let items: Vec<ModelItem> = items.collect();
+    let labels: Vec<String> = items.iter().map(|v| v.to_string()).collect();
+    let title = format!("Active models of {}:", entry.name());
+    let help = "space to choose, type to filter, enter to accept, esc to skip";
+    let selected = ui::choose_many_from(&title, &labels, &default, help);
+    let names = selected.map(|v| v.into_iter().map(|i| items[i].name.clone()).collect());
+    Ok(names)
 }
 
 fn changes_of(candidate: &Candidate, selected: &[String]) -> Vec<Change> {
@@ -251,18 +250,16 @@ fn confirm_losses(content: &str, changes: Vec<Change>) -> Result<Vec<Change>> {
         return Ok(changes);
     }
     let count = lost.len();
-    println!(
-        "{}",
-        warning_text(&format!(
-            "{WARNING} {count} of the models you turned off have your own settings. They would be deleted:"
-        ))
+    say!(
+        Warning,
+        "{count} of the models you turned off have your own settings. They would be deleted:"
     );
-    println!("{}\n", dimmed_text(&lost.join("\n")));
-    let is_agreed = Confirm::new("Delete them?")
-        .with_default(false)
-        .with_help_message("No keeps these models active, and applies your other changes")
-        .prompt()?;
-    if is_agreed {
+    say!(Dim, "{}\n", lost.join("\n"));
+    say!(
+        Dim,
+        "No keeps these models active, and applies your other changes"
+    );
+    if ui::confirm("Delete them?", false) == Some(true) {
         return Ok(changes);
     }
     let kept = changes.into_iter().filter(|v| options_of(v).is_none());
@@ -271,12 +268,12 @@ fn confirm_losses(content: &str, changes: Vec<Change>) -> Result<Vec<Change>> {
 
 fn save(content: &str, changes: &[Change]) -> Result<bool> {
     let path = paths::clients_file();
-    println!("Changes to '{}':", path.display());
+    show!("Changes to '{}':", path.display());
     for change in changes {
         match change {
-            Change::AddClient(client, _) => println!("  + {client}"),
-            Change::AddModel { client, model } => println!("  + {client}:{model}"),
-            Change::RemoveModel { client, model } => println!("  - {client}:{model}"),
+            Change::AddClient(client, _) => show!("  + {client}"),
+            Change::AddModel { client, model } => show!("  + {client}:{model}"),
+            Change::RemoveModel { client, model } => show!("  - {client}:{model}"),
         }
     }
     let edited = edit_clients(content, changes).with_context(|| {
@@ -286,12 +283,12 @@ fn save(content: &str, changes: &[Change]) -> Result<bool> {
         )
     })?;
     ClientsFile::parse(&edited)?;
-    if !Confirm::new("Save them?").with_default(true).prompt()? {
+    if ui::confirm("Save them?", true) != Some(true) {
         return Ok(false);
     }
     ensure_parent_exists(&path)?;
     fs::write(&path, edited).with_context(|| format!("Failed to write '{}'", path.display()))?;
-    println!("{OK} Saved.");
+    say!(Done, "Saved.");
     Ok(true)
 }
 

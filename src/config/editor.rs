@@ -22,10 +22,11 @@ impl ReplSettings {
     /// One that is reloaded when it changes.
     fn edit(&self, path: &Path) -> Result<()> {
         edit_file(&self.editor()?, path)?;
-        println!(
-            "NOTE: Changes to '{}' are reloaded automatically.",
-            path.display(),
+        let note = format!(
+            "Changes to '{}' are reloaded automatically.",
+            path.display()
         );
+        crate::utils::ui::note(crate::utils::ui::Kind::Dim, &note);
         Ok(())
     }
 

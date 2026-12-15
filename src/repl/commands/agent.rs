@@ -6,6 +6,7 @@ use super::{Flow, Invocation};
 use crate::chat::{
     AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
 };
+use crate::utils::ui::show;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -73,7 +74,7 @@ fn choose_agent(call: &Invocation) -> Result<Option<String>> {
 
 pub fn show(call: &Invocation) -> Result<Flow> {
     let info = call.config.conversation.read().agent_info()?;
-    print!("{info}");
+    show!("{}", info.trim_end());
     Ok(Flow::Continue)
 }
 

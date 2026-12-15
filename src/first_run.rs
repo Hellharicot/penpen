@@ -7,10 +7,9 @@ use crate::config::providers::ProviderEntry;
 use crate::config::{ensure_parent_exists, paths};
 use crate::model_picker::{Candidate, activate_models, choose_models};
 use crate::utils::IS_STDOUT_TERMINAL;
-use crate::utils::icons::OK;
+use crate::utils::ui::{self, say, show};
 
 use anyhow::{Context, Result, bail};
-use inquire::{Password, PasswordDisplayMode, Select, Text, required};
 
 pub async fn ensure_clients() -> Result<()> {
     if !*IS_STDOUT_TERMINAL {
@@ -21,7 +20,7 @@ pub async fn ensure_clients() -> Result<()> {
     if !settings.providers.read().clients.is_empty() {
         return Ok(());
     }
-    println!("Welcome to PenPen. First, choose your models.\n");
+    show!("Welcome to PenPen. First, choose your models.\n");
     if providers_with_key().is_empty() {
         let candidate = Candidate {
             entry: ask_client()?,
@@ -35,9 +34,16 @@ pub async fn ensure_clients() -> Result<()> {
 }
 
 fn ask_client() -> Result<ProviderEntry> {
-    let kind = Select::new("API provider:", list_client_types())
-        .with_help_message("For another server with OpenAI's API, see clients.example.yaml")
-        .prompt()?;
+    say!(
+        Dim,
+        "For another server with OpenAI's API, see clients.example.yaml"
+    );
+    let kinds = list_client_types();
+    let options: Vec<String> = kinds.iter().map(|v| v.to_string()).collect();
+    let Some(index) = ui::choose("API provider:", &options) else {
+        bail!("No provider chosen");
+    };
+    let kind = kinds[index];
     let mut entry = ProviderEntry::named(kind);
     let prompts = setup_prompts(kind).iter();
     for prompt in prompts.filter(|v| v.key != API_KEY) {
@@ -45,27 +51,24 @@ fn ask_client() -> Result<ProviderEntry> {
         entry.settings.insert(prompt.key.into(), value.into());
     }
     let variable = entry.env_name(API_KEY);
-    let key = Password::new("API key:")
-        .with_display_mode(PasswordDisplayMode::Masked)
-        .without_confirmation()
-        .with_help_message(&format!(
-            "Saved as {variable} in '{}'. Leave empty if there is none",
-            paths::env_file().display()
-        ))
-        .prompt()?;
+    let help = format!(
+        "Saved as {variable} in '{}'. Leave empty if there is none",
+        paths::env_file().display()
+    );
+    let key = ui::secret("API key:", &help).unwrap_or_default();
     if !key.trim().is_empty() {
         save_env_variable(&variable, key.trim())?;
     }
     Ok(entry)
 }
 
+/// Required: cancelling stops the setup.
 fn ask(label: &str, help: Option<&str>) -> Result<String> {
-    let label = format!("{label}:");
-    let mut text = Text::new(&label).with_validator(required!("This field is required"));
     if let Some(help) = help {
-        text = text.with_help_message(help);
+        say!(Dim, "{help}");
     }
-    Ok(text.prompt()?)
+    let answer = ui::edit_text(&format!("{label}:"), "");
+    answer.with_context(|| format!("`{label}` is required"))
 }
 
 /// Writes it in a new `config.yaml`. One that exists already is for the user to change.
@@ -84,7 +87,10 @@ fn choose_chat_model() -> Result<()> {
     if path.exists() {
         return Ok(());
     }
-    let model = Select::new("Which one to chat with, by default?", active).prompt()?;
+    let Some(index) = ui::choose("Which one to chat with, by default?", &active) else {
+        bail!("No model chosen");
+    };
+    let model = active[index].clone();
     ensure_parent_exists(&path)?;
     let config = format!(
         "# All the settings: https://github.com/hellharicot/penpen/blob/main/config.example.yaml\n\
@@ -93,6 +99,6 @@ fn choose_chat_model() -> Result<()> {
     );
     std::fs::write(&path, config)
         .with_context(|| format!("Failed to write '{}'", path.display()))?;
-    println!("{OK} Saved '{}'.\n", path.display());
+    say!(Done, "Saved '{}'.\n", path.display());
     Ok(())
 }

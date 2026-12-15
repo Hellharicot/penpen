@@ -342,24 +342,31 @@ fn chat_does_not_name_the_harness() {
     }
 }
 
-/// The harness says what happens and asks its questions through `utils::ui` (ADR 0002): a
-/// terminal UI can then replace the REPL without touching it.
+/// PenPen says what happens and asks its questions through `utils::ui` (ADR 0002), so that a
+/// terminal UI can replace the REPL without touching the logic. Only the terminal's own
+/// output prints: the UI itself, the drawings of the mascot, the rendering of replies, and
+/// the plain answers of `--info` and the `--list-*` options, which are meant to be piped.
 #[test]
-fn the_harness_never_prints_nor_prompts_itself() {
+fn only_the_terminal_prints_or_prompts() {
+    let terminal = ["utils/ui.rs", "utils/mascot.rs", "render/", "main.rs"];
     let mut files = Vec::new();
-    rust_files(&src_dir().join("harness"), &mut files);
+    rust_files(&src_dir(), &mut files);
     let forbidden = ["println!", "print!(", "eprintln!", "eprint!(", "inquire::"];
     let mut offenders = vec![];
     for file in &files {
+        let relative = file
+            .strip_prefix(src_dir())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let is_test_file = relative.ends_with("tests.rs") || relative.ends_with("_tests.rs");
+        if is_test_file || terminal.iter().any(|v| relative.starts_with(v)) {
+            continue;
+        }
         let code = production_code(&fs::read_to_string(file).unwrap());
         for (number, line) in code.lines().enumerate() {
             if forbidden.iter().any(|v| line.contains(v)) {
-                offenders.push(format!(
-                    "{}:{}: {}",
-                    file.display(),
-                    number + 1,
-                    line.trim()
-                ));
+                offenders.push(format!("{relative}:{}: {}", number + 1, line.trim()));
             }
         }
     }

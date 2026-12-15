@@ -7,7 +7,8 @@ use crate::harness;
 use crate::harness::dev_state::dev_state;
 use crate::harness::state::{Phase, Status};
 use crate::render::render_error;
-use crate::utils::icons::{NEXT, OK, WARNING};
+use crate::utils::icons::WARNING;
+use crate::utils::ui::{self, say, show};
 use crate::utils::{AbortSignal, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL};
 
 use anyhow::{Result, bail};
@@ -25,16 +26,18 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
         let pilot = phase.pilot();
         if pilot.is_empty() {
-            println!(
-                "{OK} CODE mode active. {} — no active pilot.",
+            say!(
+                Done,
+                "CODE mode active. {} — no active pilot.",
                 phase.as_str()
             );
             return Ok(Flow::Continue);
         }
         let kickoff_phase = kickoff_name(phase);
         if phase != Phase::Phase1Spec {
-            println!(
-                "{OK} CODE mode active. Resuming {} — pilot {}.",
+            say!(
+                Done,
+                "CODE mode active. Resuming {} — pilot {}.",
                 phase.as_str(),
                 pilot
             );
@@ -46,7 +49,10 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             if harness::backlog::all_tasks_done(&dir)? {
                 harness::repl::maybe_prompt_next_phase(config, abort_signal).await?;
             } else {
-                println!("{NEXT} `:phase exec` to run the remaining tasks, or talk to {pilot}.");
+                say!(
+                    Next,
+                    "`:phase exec` to run the remaining tasks, or talk to {pilot}."
+                );
             }
             return Ok(Flow::Continue);
         }
@@ -65,8 +71,9 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.conversation.write().apply_start()?;
-    println!(
-        "{OK} Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
+    say!(
+        Done,
+        "Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
         usage.input_tokens as f64 / 1000.0,
         usage.output_tokens as f64 / 1000.0,
         usage.cost_usd
@@ -169,7 +176,7 @@ fn check_plan() -> Result<()> {
         bail!("`:phase plan` cancelled — run `:phase audit` first.");
     }
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
-    println!("{OK} Audit skipped.");
+    say!(Done, "Audit skipped.");
     Ok(())
 }
 
@@ -240,7 +247,6 @@ pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 /// Archives keep every conversation of a run, as long as the user does not delete them.
 pub fn delete_archives(call: &Invocation) -> Result<Flow> {
-    use inquire::{Confirm, MultiSelect};
     let archives = harness::archive::list_archives()?;
     let chosen: Vec<_> = match call.args() {
         Some(name) => match archives.iter().find(|v| v.name == name) {
@@ -254,35 +260,28 @@ pub fn delete_archives(call: &Invocation) -> Result<Flow> {
                 .iter()
                 .map(|v| format!("{}  {}", v.name, v.description()))
                 .collect();
-            let picked = MultiSelect::new("Which archived runs to delete?", labels.clone())
-                .prompt_skippable()?
-                .unwrap_or_default();
-            let is_picked = |i: &usize| picked.contains(&labels[*i]);
-            (0..archives.len())
-                .filter(is_picked)
-                .map(|i| &archives[i])
-                .collect()
+            let picked = ui::choose_many("Which archived runs to delete?", &labels);
+            let picked = picked.unwrap_or_default().into_iter();
+            picked.map(|i| &archives[i]).collect()
         }
     };
     if chosen.is_empty() {
         return Ok(Flow::Continue);
     }
     for archive in &chosen {
-        println!("  {}", archive.path.display());
+        show!("  {}", archive.path.display());
     }
     let question = "Delete these runs, with their specs, plans and conversations?";
     let confirmed = match *IS_STDIN_TERMINAL {
-        true => Confirm::new(question)
-            .with_default(false)
-            .prompt_skippable()?,
+        true => ui::confirm(question, false),
         false => None,
     };
     if confirmed != Some(true) {
-        println!("Nothing was deleted.");
+        show!("Nothing was deleted.");
         return Ok(Flow::Continue);
     }
     harness::archive::delete_archives(&chosen)?;
-    println!("{OK} {} archived run(s) deleted.", chosen.len());
+    say!(Done, "{} archived run(s) deleted.", chosen.len());
     Ok(Flow::Continue)
 }
 

@@ -3,8 +3,8 @@
 use crate::chat::input::Input;
 use crate::client::{Message, MessageContent, MessageRole, Model};
 use crate::config::ensure_parent_exists;
-use crate::utils::icons::OK;
 use crate::utils::interpolate_variables;
+use crate::utils::ui::say;
 
 use anyhow::{Context, Result};
 use fancy_regex::Regex;
@@ -139,7 +139,7 @@ impl Role {
             format!("Failed to write agent {} to {}", self.name, path.display())
         })?;
         if is_repl {
-            println!("{OK} Saved the agent to '{}'.", path.display());
+            say!(Done, "Saved the agent to '{}'.", path.display());
         }
         if name != self.name {
             self.name = name.to_string();

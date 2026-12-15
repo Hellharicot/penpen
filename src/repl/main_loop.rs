@@ -6,7 +6,8 @@ use crate::chat::{AppContext, Input};
 use crate::config::paths;
 use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::render::render_error;
-use crate::utils::{AbortSignal, create_abort_signal, dimmed_text};
+use crate::utils::ui::{say, show};
+use crate::utils::{AbortSignal, create_abort_signal};
 
 use anyhow::Result;
 use reedline::{Reedline, Signal};
@@ -48,11 +49,11 @@ impl Repl {
 
         if let Some(text) = first_message {
             let input = Input::from_str(&self.config, &text, None);
-            println!("{}", dimmed_text(&format!(">> {}", input.summary())));
+            say!(Dim, ">> {}", input.summary());
             if let Err(err) = send_message(&self.config, self.abort_signal.clone(), &text).await {
                 render_error(err);
             }
-            println!();
+            show!();
         }
 
         loop {
@@ -73,7 +74,7 @@ impl Repl {
                         }
                         Err(err) => {
                             render_error(err);
-                            println!()
+                            show!()
                         }
                     }
                 }
@@ -81,12 +82,12 @@ impl Repl {
                     // The signal is shared with the running call, tool or sub-agent.
                     if self.config.conversation.read().working_mode.is_dev() {
                         crate::harness::routing::trigger_global_abort(&self.abort_signal);
-                        println!(
+                        show!(
                             "(Interrupted — harness execution cancelled, REPL active. Ctrl+D to quit)\n"
                         );
                     } else {
                         self.abort_signal.set_ctrlc();
-                        println!("(To exit, press Ctrl+D or enter \":exit\")\n");
+                        show!("(To exit, press Ctrl+D or enter \":exit\")\n");
                     }
                 }
                 Ok(Signal::CtrlD) => {

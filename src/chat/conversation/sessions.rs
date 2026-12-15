@@ -10,7 +10,6 @@ use crate::utils::icons::WORKING;
 use crate::utils::{edit_file, get_env_name, list_file_names, strip_think_tag};
 
 use anyhow::{Context, Result, bail};
-use inquire::Confirm;
 use log::warn;
 
 use std::env;
@@ -197,11 +196,8 @@ impl Conversation {
             }) = &self.last_message
             && (*continuous && !output.is_empty())
         {
-            let ans =
-                Confirm::new("Start a session that incorporates the last question and answer?")
-                    .with_default(false)
-                    .prompt()?;
-            if ans {
+            let question = "Start a session that incorporates the last question and answer?";
+            if crate::utils::ui::confirm(question, false) == Some(true) {
                 session.add_message(input, output)?;
             }
         }
@@ -391,7 +387,8 @@ impl Conversation {
             return;
         }
         let text = format!("{WORKING} Compressing the session.");
-        print!("\n{}\n", crate::utils::dimmed_text(&text));
+        crate::utils::ui::show!();
+        crate::utils::ui::note(crate::utils::ui::Kind::Dim, &text);
         tokio::spawn(async move {
             if let Err(err) = Conversation::compress_session(&config).await {
                 warn!("Failed to compress the session: {err}");

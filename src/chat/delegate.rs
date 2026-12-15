@@ -7,7 +7,8 @@ use crate::chat::{
 };
 use crate::client::FunctionDeclaration;
 use crate::function::{ToolRegistry, truncate_tool_output};
-use crate::utils::{AbortSignal, create_abort_signal, dimmed_text, strip_think_tag};
+use crate::utils::ui::say;
+use crate::utils::{AbortSignal, create_abort_signal, strip_think_tag};
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
@@ -71,7 +72,7 @@ pub fn delegate<'a>(
         let callee = fresh_context(context);
         callee.conversation.write().use_agent(name)?;
         let answer = run(context, &callee, task, signal).await;
-        println!("{}", dimmed_text(&format!("← {name}")));
+        say!(Dim, "← {name}");
         let answer = truncate_tool_output(answer?, &context.settings.tools);
         Ok(json!({"agent": name, "answer": answer}))
     })

@@ -6,7 +6,7 @@
 use super::icons::{FAILED, NEXT, OK, PAUSED, WARNING};
 use super::style::{Role, paint};
 
-use inquire::{Confirm, InquireError, Select, Text};
+use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
 
 use std::sync::{LazyLock, RwLock};
 
@@ -33,6 +33,30 @@ pub enum Message {
     Text(String),
     /// Starts a part, such as a review that is finished.
     Heading(String),
+    /// How PenPen feels about what happened, with what to say. `fallback` stands for it
+    /// when the mascot is off.
+    Mood {
+        eye: super::mascot::Eye,
+        fallback: char,
+        text: String,
+    },
+    /// When PenPen starts.
+    Hello(Vec<String>),
+}
+
+/// A long list to choose from, which the user filters by typing.
+#[derive(Debug, Clone, Default)]
+pub struct Pick {
+    pub title: String,
+    /// As shown, with their colors and descriptions.
+    pub items: Vec<String>,
+    /// What typing filters on, and what is shown once chosen: one per item.
+    pub names: Vec<String>,
+    /// A line above the items, aligned with them.
+    pub header: Option<String>,
+    pub help: String,
+    /// Where the cursor starts.
+    pub start: usize,
 }
 
 /// Everything PenPen shows and asks goes through it.
@@ -40,6 +64,19 @@ pub trait Ui {
     fn show(&self, message: Message);
     /// The index of the option chosen, or `None` when the user cancels.
     fn choose(&self, title: &str, options: &[String]) -> Option<usize>;
+    /// The indexes of the options chosen, none or several, starting from `chosen`: `None`
+    /// when the user cancels.
+    fn choose_many(
+        &self,
+        title: &str,
+        options: &[String],
+        chosen: &[usize],
+        help: &str,
+    ) -> Option<Vec<usize>>;
+    /// A secret, such as a key, which is not shown as it is typed: `None` when cancelled.
+    fn secret(&self, prompt: &str, help: &str) -> Option<String>;
+    /// The index of the item chosen in a long list: `None` when the user cancels.
+    fn pick(&self, pick: &Pick) -> Option<usize>;
     /// `None` when the user cancels.
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool>;
     /// A text to change, starting from `initial`: `None` when cancelled or empty.
@@ -70,6 +107,10 @@ fn with<T>(f: impl FnOnce(&dyn Ui) -> T) -> T {
     f(ui.as_ref())
 }
 
+pub fn show_message(message: Message) {
+    with(|ui| ui.show(message));
+}
+
 pub fn note(kind: Kind, text: &str) {
     with(|ui| ui.show(Message::Note(kind, text.to_string())));
 }
@@ -90,12 +131,45 @@ pub fn choose(title: &str, options: &[String]) -> Option<usize> {
     with(|ui| ui.choose(title, options))
 }
 
+pub fn choose_many(title: &str, options: &[String]) -> Option<Vec<usize>> {
+    with(|ui| ui.choose_many(title, options, &[], ""))
+}
+
+/// As `choose_many`, with the options already chosen, and a help line.
+pub fn choose_many_from(
+    title: &str,
+    options: &[String],
+    chosen: &[usize],
+    help: &str,
+) -> Option<Vec<usize>> {
+    with(|ui| ui.choose_many(title, options, chosen, help))
+}
+
+pub fn secret(prompt: &str, help: &str) -> Option<String> {
+    with(|ui| ui.secret(prompt, help))
+}
+
+pub fn pick(pick: &Pick) -> Option<usize> {
+    with(|ui| ui.pick(pick))
+}
+
 pub fn confirm(prompt: &str, default_yes: bool) -> Option<bool> {
     with(|ui| ui.confirm(prompt, default_yes))
 }
 
 pub fn edit_text(prompt: &str, initial: &str) -> Option<String> {
     with(|ui| ui.edit_text(prompt, initial))
+}
+
+/// Asks again, with a warning, while `check` refuses the answer. `None` when cancelled.
+pub fn ask_valid(prompt: &str, check: impl Fn(&str) -> Result<(), String>) -> Option<String> {
+    loop {
+        let answer = edit_text(prompt, "")?;
+        match check(&answer) {
+            Ok(()) => return Some(answer),
+            Err(why) => note(Kind::Warning, &why),
+        }
+    }
 }
 
 pub fn answer(prompt: &str) -> Option<String> {
@@ -140,6 +214,12 @@ impl Ui for Terminal {
             }
             Message::Text(text) => println!("{text}"),
             Message::Heading(title) => println!("\n───── {title} ─────"),
+            Message::Mood {
+                eye,
+                fallback,
+                text,
+            } => super::mascot::draw_mood(eye, fallback, &text),
+            Message::Hello(lines) => super::mascot::draw_hello(&lines),
         }
     }
 
@@ -172,6 +252,66 @@ impl Ui for Terminal {
         }
     }
 
+    fn choose_many(
+        &self,
+        title: &str,
+        options: &[String],
+        chosen: &[usize],
+        help: &str,
+    ) -> Option<Vec<usize>> {
+        let items: Vec<PickItem> = (0..options.len())
+            .map(|index| PickItem {
+                index,
+                texts: options,
+            })
+            .collect();
+        let mut select = MultiSelect::new(title, items)
+            .with_default(chosen)
+            .with_page_size(15);
+        if !help.is_empty() {
+            select = select.with_help_message(help);
+        }
+        let picked = select.prompt_skippable().ok()??;
+        Some(picked.into_iter().map(|v| v.index).collect())
+    }
+
+    fn secret(&self, prompt: &str, help: &str) -> Option<String> {
+        let mut password = Password::new(prompt)
+            .with_display_mode(PasswordDisplayMode::Masked)
+            .without_confirmation();
+        if !help.is_empty() {
+            password = password.with_help_message(help);
+        }
+        password.prompt().ok()
+    }
+
+    fn pick(&self, pick: &Pick) -> Option<usize> {
+        if let Some(header) = &pick.header {
+            println!("{}", paint(Role::Dim, header));
+        }
+        let items: Vec<PickItem> = (0..pick.items.len())
+            .map(|index| PickItem {
+                index,
+                texts: &pick.items,
+            })
+            .collect();
+        // On the name alone, as the items have colors and descriptions. All alike, so they
+        // stay in order.
+        let matches = |typed: &str, item: &PickItem, _: &str, _: usize| {
+            let name = pick.names[item.index].as_str();
+            (!super::fuzzy_filter(vec![name], |v| v, typed).is_empty()).then_some(0)
+        };
+        let chosen = Select::new(&pick.title, items)
+            .with_help_message(&pick.help)
+            .with_page_size(15)
+            .with_starting_cursor(pick.start)
+            .with_scorer(&matches)
+            .with_formatter(&|item| pick.names[item.value.index].clone())
+            .prompt_skippable()
+            .ok()??;
+        Some(chosen.index)
+    }
+
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
         match Confirm::new(prompt).with_default(default_yes).prompt() {
             Ok(value) => Some(value),
@@ -198,6 +338,18 @@ impl Ui for Terminal {
 
     fn start_line(&self) {
         print!("{}", super::ensure_newline_if_needed());
+    }
+}
+
+/// An item of a list, as inquire shows it: it keeps its index.
+struct PickItem<'a> {
+    index: usize,
+    texts: &'a [String],
+}
+
+impl std::fmt::Display for PickItem<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.texts[self.index])
     }
 }
 
@@ -230,6 +382,31 @@ pub mod recorder {
         fn choose(&self, _title: &str, options: &[String]) -> Option<usize> {
             let answer = self.next()?;
             options.iter().position(|v| v.contains(&answer))
+        }
+
+        fn secret(&self, _prompt: &str, _help: &str) -> Option<String> {
+            self.next()
+        }
+
+        fn choose_many(
+            &self,
+            _title: &str,
+            options: &[String],
+            _chosen: &[usize],
+            _help: &str,
+        ) -> Option<Vec<usize>> {
+            let answer = self.next()?;
+            let wanted: Vec<&str> = answer.split(',').map(str::trim).collect();
+            let found = options
+                .iter()
+                .enumerate()
+                .filter(|(_, v)| wanted.iter().any(|w| v.contains(w)));
+            Some(found.map(|v| v.0).collect())
+        }
+
+        fn pick(&self, pick: &super::Pick) -> Option<usize> {
+            let answer = self.next()?;
+            pick.names.iter().position(|v| *v == answer)
         }
 
         fn confirm(&self, _prompt: &str, _default_yes: bool) -> Option<bool> {

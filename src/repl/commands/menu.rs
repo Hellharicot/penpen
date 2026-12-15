@@ -1,15 +1,13 @@
 //! Choosing in a list: what is used now, then what can be.
 use crate::chat::{ModelChoice, ModelStatus};
 use crate::utils::icons::{AVAILABLE, CURRENT, IMAGES, REASONING, TOOLS};
-use crate::utils::{dimmed_text, fuzzy_filter};
+use crate::utils::ui::{self, Pick};
 
 use crate::utils::style::{Role, Style, paint_with};
 use anyhow::{Result, bail};
-use inquire::Select;
 
 use std::fmt::{Display, Formatter};
 
-const PAGE_SIZE: usize = 15;
 /// A few names are very long: they go over the next column.
 const MAX_NAME_WIDTH: usize = 50;
 
@@ -108,28 +106,22 @@ fn show(
     let width = width.unwrap_or_default().min(MAX_NAME_WIDTH);
     let icons = choices.first().map_or(0, |v| v.icons.chars().count());
     let indent = if icons > 0 { icons + 2 } else { 0 };
-    if let Some(header) = header {
-        // Aligned with the items, which start with a cursor and a mark.
+    // Aligned with the items, which start with a cursor and a mark.
+    let header = header.map(|header| {
         let name = title.trim_end_matches(':').to_lowercase();
-        println!(
-            "{}",
-            dimmed_text(&format!("    {:indent$}{name:<width$} {header}", ""))
-        );
-    }
-    let items = choices.into_iter();
-    let items = items.map(|choice| MenuItem { choice, width }).collect();
-    // On the name alone, as the items have colors and descriptions.
-    let matches = |typed: &str, item: &MenuItem, _: &str, _: usize| {
-        let is_match = !fuzzy_filter(vec![item.choice.name.as_str()], |v| v, typed).is_empty();
-        // All alike, so they stay in order.
-        is_match.then_some(0)
+        format!("    {:indent$}{name:<width$} {header}", "")
+    });
+    let names: Vec<String> = choices.iter().map(|v| v.name.clone()).collect();
+    let items = choices
+        .into_iter()
+        .map(|choice| MenuItem { choice, width }.to_string());
+    let pick = Pick {
+        title: title.to_string(),
+        items: items.collect(),
+        names: names.clone(),
+        header,
+        help: help.to_string(),
+        start: current.unwrap_or_default(),
     };
-    let choice = Select::new(title, items)
-        .with_help_message(help)
-        .with_page_size(PAGE_SIZE)
-        .with_starting_cursor(current.unwrap_or_default())
-        .with_scorer(&matches)
-        .with_formatter(&|item| item.value.choice.name.clone())
-        .prompt_skippable()?;
-    Ok(choice.map(|v| v.choice.name))
+    Ok(ui::pick(&pick).map(|index| names[index].clone()))
 }
