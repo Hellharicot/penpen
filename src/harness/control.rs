@@ -550,8 +550,7 @@ impl UserPrompter for ReplPrompter {
             crate::harness::approval::tell_refused("the question was not answered");
             bail!("user prompt unavailable: stdin is not a terminal (fail-closed refusal)");
         }
-        use inquire::Text;
-        Text::new(question).prompt().map_err(|e| anyhow::anyhow!(e))
+        crate::utils::ui::answer(question).context("the question could not be asked")
     }
 }
 

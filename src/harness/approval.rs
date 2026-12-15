@@ -2,10 +2,9 @@
 use crate::config::settings::{Approval, Settings};
 use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::snapshot::Snapshot;
-use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE, WARNING};
-use crate::utils::{
-    IS_STDIN_TERMINAL, color_text, dimmed_text, ensure_newline_if_needed, select_menu,
-};
+use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
+use crate::utils::ui::{say, show};
+use crate::utils::{IS_STDIN_TERMINAL, color_text, select_menu};
 
 use crate::utils::style::Role;
 use anyhow::Result;
@@ -65,7 +64,10 @@ pub async fn ask_edit(diff: &[String]) -> Option<Value> {
 
 /// The user must not find out later that the answer was no.
 pub fn tell_refused(what: &str) {
-    println!("{WARNING} Refused, as there is no terminal to ask you: {what}.");
+    say!(
+        Warning,
+        "Refused, as there is no terminal to ask you: {what}."
+    );
 }
 
 pub async fn ask_comment() -> Value {
@@ -97,11 +99,15 @@ pub async fn ask_commit(
         return Ok(Decision::Commit { is_changed: false });
     }
     if !*IS_STDIN_TERMINAL {
-        println!("{WARNING} Not committed, as there is no terminal to ask on: {message}");
+        say!(
+            Warning,
+            "Not committed, as there is no terminal to ask on: {message}"
+        );
         return Ok(Decision::Stop);
     }
-    print!("{}", ensure_newline_if_needed());
-    println!("\n───── Ready to commit ─────\n{}", printable(message));
+    crate::utils::ui::start_line();
+    crate::utils::ui::heading("Ready to commit");
+    show!("{}", printable(message));
     print_files(&before, &after)?;
     let mut choices = vec![
         // First, as it does nothing: Enter picks it.
@@ -161,18 +167,18 @@ pub fn print_files(before: &Snapshot, after: &Snapshot) -> Result<()> {
     for file in files.iter().take(MAX_LISTED_FILES) {
         let name = printable(&file.name);
         match file.lines {
-            Some((added, removed)) => println!("  {name:<width$}  +{added} −{removed}"),
-            None => println!("  {name:<width$}  not text"),
+            Some((added, removed)) => show!("  {name:<width$}  +{added} −{removed}"),
+            None => show!("  {name:<width$}  not text"),
         }
     }
     if files.len() > MAX_LISTED_FILES {
-        println!("  … {} more files", files.len() - MAX_LISTED_FILES);
+        show!("  … {} more files", files.len() - MAX_LISTED_FILES);
     }
     Ok(())
 }
 
 pub fn print_diff(diff: &[String], max_lines: usize) {
-    print!("{}", ensure_newline_if_needed());
+    crate::utils::ui::start_line();
     for line in diff.iter().take(max_lines) {
         let line = printable(line);
         let color = match line.chars().next() {
@@ -180,19 +186,19 @@ pub fn print_diff(diff: &[String], max_lines: usize) {
             Some('-') => Role::Error,
             Some('d') => Role::Warning,
             Some('@') => {
-                println!("{}", dimmed_text(&line));
+                say!(Dim, "{}", line);
                 continue;
             }
             _ => {
-                println!("{line}");
+                show!("{line}");
                 continue;
             }
         };
-        println!("{}", color_text(&line, color));
+        show!("{}", color_text(&line, color));
     }
     if diff.len() > max_lines {
         let hidden = format!("… {} more lines", diff.len() - max_lines);
-        println!("{}", dimmed_text(&hidden));
+        say!(Dim, "{}", hidden);
     }
 }
 

@@ -47,7 +47,7 @@ use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::state::{read_state_file, update_state_typed};
 use crate::utils::current_branch;
 use crate::utils::git;
-use crate::utils::icons::{OK, WARNING};
+use crate::utils::ui::{say, show};
 use crate::utils::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, confirm, select_menu};
 
 use anyhow::{Context, Result, bail};
@@ -349,12 +349,12 @@ fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Res
     match choice {
         Some(0) => {
             let archive = archive_session(harness_dir, &timestamp())?;
-            println!("{OK} Session archived in `{}`.", archive.display());
+            say!(Done, "Session archived in `{}`.", archive.display());
             Ok(Some(()))
         }
         Some(1) => {
             delete_session(harness_dir)?;
-            println!("{OK} Session deleted.");
+            say!(Done, "Session deleted.");
             Ok(Some(()))
         }
         _ => Ok(None),
@@ -460,7 +460,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             )? {
                 Some(()) => {}
                 None => {
-                    println!("Back to CHAT mode.");
+                    show!("Back to CHAT mode.");
                     return Ok(BootstrapOutcome::BackToChat);
                 }
             }
@@ -480,18 +480,19 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 );
                 if choice == Some(0) {
                     resume_changed_repo(&harness_dir)?;
-                    println!("{OK} Resuming the harness for project `{project}`.");
+                    say!(Done, "Resuming the harness for project `{project}`.");
                     return Ok(BootstrapOutcome::Resumed);
                 }
                 let choice = choice.map(|v| v - 1);
                 if apply_orphan_session_choice(&harness_dir, choice)?.is_none() {
-                    println!("Back to CHAT mode.");
+                    show!("Back to CHAT mode.");
                     return Ok(BootstrapOutcome::BackToChat);
                 }
             } else {
                 ensure_git_integrity(&harness_dir)?;
-                println!(
-                    "{OK} Resuming the harness for project `{project}` (specs.yaml already exists)."
+                say!(
+                    Done,
+                    "Resuming the harness for project `{project}` (specs.yaml already exists)."
                 );
                 return Ok(BootstrapOutcome::Resumed);
             }
@@ -507,7 +508,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     ) {
         Some(true) => {}
         _ => {
-            println!("Back to CHAT mode.");
+            show!("Back to CHAT mode.");
             return Ok(BootstrapOutcome::BackToChat);
         }
     }
@@ -527,7 +528,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 ])?;
             }
             _ => {
-                println!("Back to CHAT mode.");
+                show!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
@@ -541,7 +542,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 git(&["commit", "-m", "chore: wip before penpen"])?;
             }
             _ => {
-                println!("Back to CHAT mode.");
+                show!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
@@ -574,13 +575,13 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                         create_penpen(&base_branch)?;
                     }
                     _ => {
-                        println!("Back to CHAT mode.");
+                        show!("Back to CHAT mode.");
                         return Ok(BootstrapOutcome::BackToChat);
                     }
                 }
             }
             _ => {
-                println!("Back to CHAT mode.");
+                show!("Back to CHAT mode.");
                 return Ok(BootstrapOutcome::BackToChat);
             }
         }
@@ -591,13 +592,17 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     if ensure_gitignore(&repo_root()?)? {
         git(&["add", "-A"])?;
         git(&["commit", "-m", "chore: add .gitignore"])?;
-        println!("{OK} `.gitignore` created, so that build files are not committed.");
+        say!(
+            Done,
+            "`.gitignore` created, so that build files are not committed."
+        );
     }
     init_blackboard(&harness_dir, &base_branch)?;
     let fingerprint = current_repo_fingerprint(&harness_dir)?;
     crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
-    println!(
-        "{OK} Blackboard initialized in `{}`.",
+    say!(
+        Done,
+        "Blackboard initialized in `{}`.",
         harness_dir.display()
     );
     Ok(BootstrapOutcome::Initialized)
@@ -687,10 +692,11 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
             if phase == crate::harness::state::Phase::Phase1Spec {
-                println!("{OK} CODE mode active. Phase 1 (Spec) started.");
+                say!(Done, "CODE mode active. Phase 1 (Spec) started.");
             } else {
-                println!(
-                    "{OK} CODE mode active. Resuming phase {} — pilot {}.",
+                say!(
+                    Done,
+                    "CODE mode active. Resuming phase {} — pilot {}.",
                     phase.as_str(),
                     phase.pilot()
                 );
@@ -711,8 +717,9 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
                 .unwrap_or(crate::harness::state::Phase::Phase1Spec);
             set_dev_pilot(config, phase.pilot());
             load_pilot_agent_override(config, phase.pilot());
-            println!(
-                "{OK} CODE mode active. Resuming phase {} — pilot {}.",
+            say!(
+                Done,
+                "CODE mode active. Resuming phase {} — pilot {}.",
                 phase.as_str(),
                 phase.pilot()
             );
@@ -842,7 +849,10 @@ fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Resu
             Some(true) => crate::harness::state::record_checksum(dir, &file)?,
             Some(false) => {
                 crate::harness::state::unlock_file(dir, &file)?;
-                println!("{WARNING} `{file}` is unlocked: its phase has to be validated again.");
+                say!(
+                    Warning,
+                    "`{file}` is unlocked: its phase has to be validated again."
+                );
                 is_intact = false;
             }
             None => bail!(
@@ -1012,7 +1022,11 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     checkout_penpen()?;
     if dir.join("specs.yaml").exists() {
         let archived = archive_session(&dir, &timestamp())?;
-        println!("{OK} Current session archived in `{}`.", archived.display());
+        say!(
+            Done,
+            "Current session archived in `{}`.",
+            archived.display()
+        );
     } else if dir.exists() {
         // Leftovers would mix with the archive.
         set_aside(&dir, &timestamp())?;
@@ -1049,8 +1063,9 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     restore_usage(config, &dir);
     let phase = crate::harness::state::current_phase(&dir)?;
     set_dev_pilot(config, phase.pilot());
-    println!(
-        "{OK} Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
+    say!(
+        Done,
+        "Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
         archive.name,
         phase.as_str(),
         phase.pilot()

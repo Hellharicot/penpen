@@ -34,11 +34,9 @@ use crate::harness::tester::{TesterCopy, current_copy};
 use crate::harness::{
     BranchGuard, CommitType, angular_commit_message, project_harness_dir, repo_root,
 };
-use crate::utils::icons::{ACCEPT, COMMENT, FAILED, NEXT, PAUSED, REFUSE, WARNING};
-use crate::utils::{
-    AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, ensure_newline_if_needed,
-    select_menu,
-};
+use crate::utils::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
+use crate::utils::ui::{say, show};
+use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, select_menu};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -117,7 +115,7 @@ impl NativeTools for HarnessTools {
         // The backlogger may have written before it failed.
         let has_written = output.get("error").is_none() || call.name == "dispatch_backlogger";
         if has_written && let Err(err) = record_seen(context, call) {
-            println!("{WARNING} {err:#}");
+            say!(Warning, "{err:#}");
         }
         Some(output)
     }
@@ -301,14 +299,14 @@ fn is_question(call: &ToolCall) -> bool {
 fn print_intervention_banner(context: &AppContext, message: &str) {
     let speaker = speaker(context);
     if crate::utils::mascot::is_shown() {
-        println!();
+        show!();
         let eye = crate::utils::mascot::Eye::Surprised;
         crate::utils::mascot::say(eye, ' ', &format!("{speaker} {message}"));
         return;
     }
-    println!("\n───── INTERVENTION REQUIRED ─────");
-    println!("{speaker} {message}");
-    println!("────────────────────────────────");
+    show!("\n───── INTERVENTION REQUIRED ─────");
+    show!("{speaker} {message}");
+    show!("────────────────────────────────");
 }
 
 /// Fail-closed: with an active pilot, a harness tool must be in that role's cap.
@@ -426,8 +424,9 @@ async fn check_report(
     let task = read_task(&project_harness_dir()?, str_argument(call, "task_id"))?;
     if let Some(refusal) = check_scope(&task)? {
         let files = refusal["outside_outline"].to_string();
-        println!(
-            "{FAILED} {} changed files outside its outline: {files}",
+        say!(
+            Failed,
+            "{} changed files outside its outline: {files}",
             task.id
         );
         log_tool_event(context, "outside_outline", call, &files);
@@ -448,7 +447,7 @@ async fn check_report(
     match ask_commit(&context.settings, &repo_root()?, &message, true).await? {
         CommitDecision::Commit { is_changed: false } => Ok(None),
         CommitDecision::Commit { is_changed: true } => {
-            println!("{NEXT} You changed files: checking again.");
+            say!(Next, "You changed files: checking again.");
             let refusal = verify_task(settings, &project, &task, abort_signal).await?;
             Ok(refusal.map(|mut refusal| {
                 refusal["user"] = "The user also changed files: keep their changes.".into();
@@ -566,14 +565,14 @@ async fn delegate(
         return to_output(result);
     }
     let pilot = current_pilot(context).unwrap_or_default();
-    print!("{}", ensure_newline_if_needed());
+    crate::utils::ui::start_line();
     // Only those that work on a task keep a session.
     let is_kept = call.arguments["task_id"].is_string();
     let (kept, again) = match is_kept {
         true => ("its session is kept", "resumes its session"),
         false => ("nothing of it is kept", "starts over"),
     };
-    println!("{PAUSED} sub-agent interrupted ({}), {kept}.", call.name);
+    say!(Paused, "sub-agent interrupted ({}), {kept}.", call.name);
     let question = format!("Message for {pilot} (Enter to stop it too):");
     let message = spawn_blocking(move || ReplPrompter.prompt(&question)).await;
     let mut output = json!({
@@ -643,7 +642,7 @@ async fn eval_shell_command(
     };
     let problem = guard.map(|v| v.restore()).transpose()?.flatten();
     if let Some(problem) = &problem {
-        println!("{WARNING} {problem}.");
+        say!(Warning, "{problem}.");
     }
     let undone = match &copy {
         Some(copy) if call.name != "run_read" => Some(undo_changes(
@@ -654,7 +653,10 @@ async fn eval_shell_command(
     };
     let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
     if let Some(files) = &undone {
-        println!("{WARNING} %tester% may only add tests. Put back in its copy: {files}");
+        say!(
+            Warning,
+            "%tester% may only add tests. Put back in its copy: {files}"
+        );
         log_tool_event(context, "outside_tests", call, files);
     }
     let mut output = result?;
