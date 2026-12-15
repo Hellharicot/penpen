@@ -28,3 +28,4 @@ pub const MERGE: char = '\u{f419}';
 pub const READ: char = '\u{f02d}';
 pub const DELETE: char = '\u{f1f8}';
 pub const EDIT: char = '\u{f040}';
+pub const PRIVACY: char = '\u{f023}';

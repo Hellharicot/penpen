@@ -8,7 +8,7 @@
 
 llm:
   mistral:
-    endpoint: eu                  # global (default) or eu
+    endpoint: eu                  # eu (default, in the EU, 10% dearer) or global
     models:                       # A model listed here is active
       codestral-latest:           # Its limits and abilities are known from the provider
       mistral-large-latest:       # All that follows is optional
@@ -68,16 +68,18 @@ llm:
 
 # Where the `web_search` tool searches. Each provider has its key in the environment.
 # Their terms say where they process your searches, and they change. In December 2026:
-# - tavily: American. It has an `eu` endpoint, which its documentation does not describe
+# - tavily: owned by Nebius (Amsterdam) since 2026, run by an American company. It has an `eu`
+#   endpoint, which its documentation does not describe
 # - linkup: French, but its searches can be processed in the US, Canada or Asia, unless you have
 #   an enterprise contract
 # - staan: by Qwant and Ecosia, hosted in France, with an American service as a fallback
 search:
-  use: tavily                     # Or linkup, staan. Unset: the first one that has a key
+  use: staan                      # Or linkup, tavily. Unset: the first that has a key, in that order
   tavily:                         # TAVILY_API_KEY
     endpoint: global              # Or eu
   linkup:                         # LINKUP_API_KEY
     depth: fast                   # flash, fast or standard, when the model does not choose
     allow_deep: false             # Lets it choose `deep`, which costs ten times more
   staan:                          # STAAN_API_KEY
-    market: en-us                 # When the model does not choose: fr-fr, de-de...
+    market: en-us                 # The model chooses it from the language of its query; this is
+                                  # only for when it does not: fr-fr, de-de...

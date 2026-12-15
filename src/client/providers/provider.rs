@@ -318,6 +318,16 @@ mod tests {
     }
 
     #[test]
+    fn mistral_is_european_by_default_but_openai_only_when_asked() {
+        let base = |provider: &ApiKeyProvider| provider.api_base(&entry(&[])).unwrap();
+        assert_eq!(base(&MISTRAL), "https://api.eu.mistral.ai/v1");
+        let openai = &crate::client::providers::openai::OPENAI;
+        assert_eq!(base(openai), "https://api.openai.com/v1");
+        let names: Vec<_> = openai.endpoints().into_iter().map(|v| v.0).collect();
+        assert_eq!(names, ["global", "eu"]);
+    }
+
+    #[test]
     fn an_explicit_global_endpoint_still_resolves() {
         let base = MISTRAL.api_base(&entry(&[("endpoint", "global")])).unwrap();
         assert_eq!(base, "https://api.mistral.ai/v1");

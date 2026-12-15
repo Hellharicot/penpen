@@ -50,6 +50,15 @@ fn subfolders(dir: &Path) -> Vec<Archive> {
         .collect()
 }
 
+/// With their conversations, which are then gone for good.
+pub fn delete_archives(archives: &[&Archive]) -> Result<()> {
+    for archive in archives {
+        fs::remove_dir_all(&archive.path)
+            .with_context(|| format!("Unable to delete `{}`", archive.path.display()))?;
+    }
+    Ok(())
+}
+
 /// Moves the whole session of `project_dir` to its archives.
 pub fn archive_session(project_dir: &Path, timestamp: &str) -> Result<PathBuf> {
     if !project_dir.join(SPECS_FILE).exists() {
@@ -125,7 +134,9 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{archive_session, delete_session, list_archives_in, restore_session};
+    use super::{
+        archive_session, delete_archives, delete_session, list_archives_in, restore_session,
+    };
 
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -194,6 +205,13 @@ mod tests {
         );
         assert_eq!(archives[0].description(), "A title");
         assert!(list_archives_in(&root.join("unknown")).is_empty());
+
+        // Only those chosen, with all they hold.
+        delete_archives(&[&archives[0], &archives[2]]).unwrap();
+        let left = list_archives_in(&root);
+        let names: Vec<&str> = left.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["2026-01-02T00-00-00"]);
+        assert!(!archives[0].path.exists());
         let _ = fs::remove_dir_all(&root);
     }
 }

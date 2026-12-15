@@ -43,6 +43,28 @@ pub(crate) fn default_config_dir() -> PathBuf {
     env::temp_dir().join(format!("penpen-test-sandbox-{}", std::process::id()))
 }
 
+/// Makes the folder if needed, then lets only its owner in: what is inside is then private,
+/// whatever the mode of each file. On Windows, the profile folders already are.
+pub fn make_private(dir: &Path) -> Result<()> {
+    create_dir_all(dir).with_context(|| format!("Unable to create '{}'", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir)?.permissions().mode() & 0o777;
+        if mode != 0o700 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .with_context(|| format!("Unable to make '{}' private", dir.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Where PenPen keeps what it writes for the user: sessions, keys, logs, caches.
+pub fn make_own_folders_private() -> Result<()> {
+    make_private(&config_dir())?;
+    make_private(&cache_dir())
+}
+
 pub fn ensure_parent_exists(path: &Path) -> Result<()> {
     if path.exists() {
         return Ok(());
