@@ -128,8 +128,6 @@ fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
         stdout: Stream::Out,
         stderr: Stream::Err,
         is_oracle: false,
-        is_outside: true,
-        wrapper: vec![],
     };
     Plan {
         cwd,
@@ -238,11 +236,10 @@ impl Runner<'_> {
                     Stream::Null => Stdio::null(),
                 })
             };
-            let mut argv = [&step.wrapper[..], &step.argv[..]].concat();
-            skip_private_folder(&mut argv, step.wrapper.len() + 1, &step.argv);
+            let mut argv = step.argv.clone();
+            skip_private_folder(&mut argv, &step.argv);
             if step.argv[0] == "git" {
-                let at = step.wrapper.len() + 1;
-                argv.splice(at..at, SAFE_GIT.map(String::from));
+                argv.splice(1..1, SAFE_GIT.map(String::from));
             }
             let mut command = Command::new(&argv[0]);
             if !self.is_approved {
@@ -288,6 +285,10 @@ impl Runner<'_> {
             }
             thread::sleep(POLL_INTERVAL);
         }
+        // What tests leave running would hold its ports, and could write once they are checked.
+        if !self.stopped && self.plan.has_oracle() {
+            self.kill(&mut children);
+        }
         children
             .iter_mut()
             .map(|child| match child {
@@ -313,14 +314,13 @@ impl Runner<'_> {
 }
 
 /// What searches a whole folder would find the conversations of all the agents there.
-/// `at` is where the arguments of the program start.
-fn skip_private_folder(argv: &mut Vec<String>, at: usize, program: &[String]) {
+fn skip_private_folder(argv: &mut Vec<String>, program: &[String]) {
     match program[0].as_str() {
-        "grep" => argv.insert(at, format!("--exclude-dir={PRIVATE_FOLDER}")),
+        "grep" => argv.insert(1, format!("--exclude-dir={PRIVATE_FOLDER}")),
         "rg" => {
             // Last, as the last glob wins.
             let options = program.iter().position(|v| v == "--");
-            let end = options.map_or(argv.len(), |v| at + v - 1);
+            let end = options.unwrap_or(argv.len());
             argv.insert(end, format!("--glob=!{PRIVATE_FOLDER}"));
         }
         _ => {}

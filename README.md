@@ -252,22 +252,11 @@ PenPen also runs the success command of a task before accepting it as done, when
 
 Commands can be joined with `|`, `&&`, `||` and `;`: each one is checked, and if one is not allowed, none runs. `$(...)`, variables and writing to a file are never automatic. You are asked before any other command runs, and it then runs as you would run it.
 
-### The Sandbox
+### Isolation
 
-Tests run code that agents wrote, and that you may not have read yet. On Linux, with [Bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`) 0.5 or later, your `test_commands` run in a sandbox, and so does the Git that agents read with. It has no network, no API keys, and nothing of your home folder but toolchains such as `~/.cargo` and `~/.rustup`. Tests can write to the project, but not to `.git` nor to `.env` files.
+PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
 
-Tests that need the network, Docker, a variable of your shell or files of your home folder fail there. List them in `outside_sandbox` too, to run them as they are:
-
-```yaml
-code:
-  test_commands:
-    - cargo test
-    - npm run e2e
-  outside_sandbox:
-    - npm run e2e
-```
-
-These, your language servers, your Git hooks, and all your `test_commands` where there is no sandbox, can run the code of agents on your machine. List only what you would run yourself. Commands that you are not asked about, and language servers, do not get your API keys: neither the variables of the `.env` file of PenPen, nor those that end with `_API_KEY`.
+The rules above, and the copy in which `%tester%` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
 
 ## When You Check the Work
 
@@ -298,7 +287,7 @@ When an agent has finished its phase, PenPen asks before it goes on. `:next` goe
 
 The documents, approvals, agent conversations and archives of a project are in `.penpen/harness/`, at its root, so two projects with the same name never mix. Start CODE mode from that root. Each worktree has its own folder.
 
-`.penpen/` holds a `.gitignore` that ignores all of it, so your own `.gitignore` is left as it is and the folder is ignored on every branch. It goes away with `git clean -x`. The agents cannot edit it, read it with their commands, or find it when they search, and tests in the sandbox do not see it. PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
+`.penpen/` holds a `.gitignore` that ignores all of it, so your own `.gitignore` is left as it is and the folder is ignored on every branch. It goes away with `git clean -x`. The agents cannot edit it, read it with their commands, or find it when they search, but a program that your `test_commands` run could. PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
 
 ### The End of a Feature
 
