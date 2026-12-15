@@ -95,6 +95,7 @@ code:
   max_rounds: -1                  # Of each agent. -1: no limit, Ctrl+C stops it
   activity_log: true
   activity_log_max_lines: 50000
+  max_command_length: 500        # Longest command line agents may send, in characters
 
 # ---- Requests to the models ----
 requests:

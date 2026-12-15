@@ -31,6 +31,7 @@ struct LlmClient {
     organization_id: Option<String>,
     proxy: Option<String>,
     connect_timeout: Option<u64>,
+    read_timeout: Option<u64>,
     extensions: Map<String, Value>,
     params: Map<String, Value>,
     models: Option<IndexMap<String, Option<ModelOptions>>>,
@@ -145,6 +146,7 @@ impl LlmClient {
             extra: NetworkOptions {
                 proxy: self.proxy,
                 connect_timeout: self.connect_timeout,
+                read_timeout: self.read_timeout,
             },
             extensions: self.extensions,
             params: self.params,

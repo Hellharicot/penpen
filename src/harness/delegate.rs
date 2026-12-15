@@ -38,7 +38,7 @@ pub const DELEGATE_TOOLS: [&str; 5] = [
     "ask_explorer",
     "dispatch_backlogger",
     "ask_tester",
-    "ask_fixer",
+    "dispatch_fixer",
     "dispatch_dev",
 ];
 
@@ -47,7 +47,7 @@ fn delegate_role(tool: &str) -> Result<&'static str> {
         "ask_explorer" => Ok("explorer"),
         "dispatch_backlogger" => Ok("backlogger"),
         "ask_tester" => Ok("tester"),
-        "ask_fixer" => Ok("fixer"),
+        "dispatch_fixer" => Ok("fixer"),
         "dispatch_dev" => Ok("dev"),
         other => bail!("Not a delegation tool: {other}"),
     }
@@ -99,18 +99,23 @@ fn required_task_id(tool: &str, arguments: &Value) -> Result<String> {
 
 /// A task has sessions of its own: its attempts go on from each other, but the next task
 /// does not pay for them again.
-fn session_name(role: &str, arguments: &Value) -> String {
+fn session_name(role: &str, arguments: &Value) -> (String, bool) {
     match arguments["task_id"].as_str() {
-        Some(task_id) => format!("{role}-{task_id}"),
-        None => role.to_string(),
+        Some(task_id) => (format!("{role}-{task_id}"), true),
+        // No task: a throwaway session, never reloaded nor saved, so the context
+        // does not grow from one question to the next.
+        None => (format!("{role}-{}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()), false),
     }
 }
 
-/// The context of `dispatch_dev` and `ask_fixer` is built from `backlog.yaml`, never by
+/// The context of `dispatch_dev` and `dispatch_fixer` is built from `backlog.yaml`, never by
 /// the caller, who only gives a `task_id`. The other tools take a free `question`.
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
     match tool {
-        "dispatch_dev" | "ask_fixer" => {
+        "dispatch_dev" | "dispatch_fixer" => {
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;
             let task = validate_dispatch_task(&dir, &task_id)?;
@@ -140,6 +145,7 @@ pub fn run_subagent_session_with_abort<'a>(
     config: &'a AppContext,
     role: &'a str,
     session_name: &'a str,
+    persistent: bool,
     user_message: &'a str,
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
@@ -153,11 +159,13 @@ pub fn run_subagent_session_with_abort<'a>(
                 .and_then(crate::harness::pilot_session::phase_session_name)
                 .map(|s| s.to_string())
         });
-        let mut session = {
+        let mut session = if persistent {
             let cfg = config.conversation.read();
             dev_state(&cfg).subagent_sessions.get(session_name).cloned()
+        } else {
+            None
         };
-        if session.is_none() {
+        if persistent && session.is_none() {
             session = harness_dir
                 .as_ref()
                 .zip(phase_name.as_ref())
@@ -205,11 +213,13 @@ pub fn run_subagent_session_with_abort<'a>(
             }
             Err(e) => Err(e),
         };
-        dev_state_mut(&mut config.conversation.write())
-            .subagent_sessions
-            .insert(session_name.to_string(), session);
+        if persistent {
+            dev_state_mut(&mut config.conversation.write())
+                .subagent_sessions
+                .insert(session_name.to_string(), session);
+        }
         // Also after an error or an abort, so the history is not lost.
-        if let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
+        if persistent && let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref()) {
             let cfg = config.conversation.read();
             if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
                 let _ = crate::harness::pilot_session::save_subagent_session(
@@ -611,12 +621,13 @@ pub async fn eval_delegate_tool(
         }
     }
     let user_message = build_delegate_user_message(tool, arguments)?;
-    let session_name = session_name(role, arguments);
+    let (session_name, persistent) = session_name(role, arguments);
     run_delegate(
         config,
         tool,
         role,
         &session_name,
+        persistent,
         &user_message,
         abort_signal,
     )
@@ -658,7 +669,7 @@ async fn write_outline(
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_dev";
-        run_delegate(config, tool, "outliner", &session_name, &request, signal).await?;
+        run_delegate(config, tool, "outliner", &session_name, true, &request, signal).await?;
         print!("{}", ensure_newline_if_needed());
         task = validate_dispatch_task(dir, task_id)?;
         if is_outlined(&task) {
@@ -674,6 +685,7 @@ async fn run_delegate(
     tool: &str,
     role: &str,
     session_name: &str,
+    persistent: bool,
     user_message: &str,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
@@ -695,6 +707,7 @@ async fn run_delegate(
         config,
         role,
         session_name,
+        persistent,
         user_message,
         max_rounds,
         abort_signal.clone(),
