@@ -476,7 +476,7 @@ async fn find_help(
             println!("{NEXT} %fixer% looks for a fix");
             let path = dir.join("fix.md");
             let before = std::fs::read_to_string(&path).unwrap_or_default();
-            let reply = ask_fixer(config, &task.id, abort_signal).await?;
+            let reply = dispatch_fixer(config, &task.id, abort_signal).await?;
             let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
             let file = match is_new {
                 true => eval_blackboard_tool("read_fix", &json!({})),
@@ -554,7 +554,7 @@ async fn ask_user(
 
 /// The lead answers the questions of the fixer: it knows the specs, the backlog and what
 /// the user said.
-async fn ask_fixer(
+async fn dispatch_fixer(
     config: &AppContext,
     task_id: &str,
     abort_signal: &AbortSignal,
@@ -562,7 +562,7 @@ async fn ask_fixer(
     let mut args = json!({"task_id": task_id});
     for _ in 0..MAX_FIXER_QUESTIONS {
         let caller = Caller::listen();
-        let reply = ask_agent(config, "ask_fixer", &args, abort_signal).await?;
+        let reply = ask_agent(config, "dispatch_fixer", &args, abort_signal).await?;
         let Some(question) = caller.take_question() else {
             return Ok(reply);
         };
@@ -571,7 +571,7 @@ async fn ask_fixer(
             "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer on the \
              blackboard, with `ask_explorer`, or from the user with `escalate_user`. Your reply is \
              passed on to the fixer as is, so only write the answer, self-contained. Do not call \
-             `ask_fixer` or `dispatch_dev`: the harness goes on with the task. If its success \
+             `dispatch_fixer` or `dispatch_dev`: the harness goes on with the task. If its success \
              command is itself wrong, have it corrected with `dispatch_backlogger` first."
         );
         let signal = abort_signal.clone();
@@ -581,7 +581,7 @@ async fn ask_fixer(
         args["answer"] = answer.into();
     }
     // Nobody listens anymore: further questions go to the user.
-    ask_agent(config, "ask_fixer", &args, abort_signal).await
+    ask_agent(config, "dispatch_fixer", &args, abort_signal).await
 }
 
 /// Agents that cannot read the document get it with the reply.

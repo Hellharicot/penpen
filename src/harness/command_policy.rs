@@ -255,6 +255,7 @@ pub struct CommandPolicy {
     read: Vec<Vec<String>>,
     oracle: Vec<Vec<String>>,
     outside: Vec<Vec<String>>,
+    max_command_length: usize,
 }
 
 impl CommandPolicy {
@@ -266,10 +267,18 @@ impl CommandPolicy {
             read: parse_entries("read_commands", &settings.read_commands)?,
             oracle: parse_entries("test_commands", &settings.test_commands)?,
             outside: parse_entries("outside_sandbox", &settings.outside_sandbox)?,
+            max_command_length: settings.max_command_length,
         })
     }
 
     pub fn check(&self, line: &str) -> Result<Plan, Reason> {
+        let len = line.chars().count();
+        if len > self.max_command_length {
+            return Err(format!(
+                "the command is {len} characters, over the limit of {}. Split it into smaller commands.",
+                self.max_command_length
+            ).into());
+        }
         let mut raw = parse_line(line)?;
         let cwd = self.leading_cd(&mut raw)?;
         let mut pipelines = vec![];
@@ -374,7 +383,7 @@ impl CommandPolicy {
             }
             _ => {
                 return Err(format!(
-                    "`{program}` is not on the list of allowed commands"
+                    "`{program}` is not allowed here. Try again with the commands listed in the tool description."
                 ));
             }
         }
@@ -455,7 +464,7 @@ fn check_git(args: &[String]) -> Result<(), Reason> {
         "rev-parse" => GIT_REV_PARSE,
         _ => {
             return Err(format!(
-                "`git {subcommand}` is not on the list of allowed commands"
+                "`git {subcommand}` is not allowed here. Try again with the commands listed in the tool description."
             ));
         }
     };

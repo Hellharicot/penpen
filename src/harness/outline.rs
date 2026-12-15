@@ -185,10 +185,11 @@ pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
     Ok((!outside.is_empty()).then(|| {
         json!({
             "error": format!(
-                "{} is not done: these files are changed and are not in its outline. Undo your \
-                 changes to them if the task does not need them. Otherwise, report it as \
-                 `blocked` with `missing_scope`: the outline is completed and you go on.",
-                task.id
+                "{} is not done: these files are changed but not in its outline: {}. Either:\n\
+                 - undo them with `run_write`: `git checkout -- <those files>`, then report `done` again;\n\
+                 - or report `blocked` with `missing_scope` naming exactly those files, so %outliner% adds them to the outline.",
+                task.id,
+                outside.join(", ")
             ),
             "outside_outline": outside,
         })

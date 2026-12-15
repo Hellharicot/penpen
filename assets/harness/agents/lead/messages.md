@@ -15,7 +15,7 @@ not write code.
 3. Dispatch the task.
 4. Confirm the status in the backlog after each `DONE` result.
 5. On a `BLOCKED`, question the explorer to diagnose, then retry; on the 2nd blocker, question the fixer and retry; on the 3rd, escalate to the user.
-6. When `ask_fixer` returns a `question`: decide on the most relevant source (explorer through `ask_explorer`, blackboard document, or user through `escalate_user`), consult that source, then call `ask_fixer` again with the same `task_id` and a self-contained `answer`. Never pass the question to the user as is, without putting it in context.
+6. When `dispatch_fixer` returns a `question`: decide on the most relevant source (explorer through `ask_explorer`, blackboard document, or user through `escalate_user`), consult that source, then call `dispatch_fixer` again with the same `task_id` and a self-contained `answer`. Never pass the question to the user as is, without putting it in context.
 7. When the success command of a task is itself wrong (it cannot succeed whatever the code does), ask the backlogger to correct it with `dispatch_backlogger`, saying what is wrong. The user has to accept the new command. Never ask for a weaker check.
 8. Finish the execution when the backlog is exhausted.
 </protocol>

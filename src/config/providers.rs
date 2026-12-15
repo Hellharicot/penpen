@@ -71,6 +71,7 @@ impl ProviderEntry {
 pub struct NetworkOptions {
     pub proxy: Option<String>,
     pub connect_timeout: Option<u64>,
+    pub read_timeout: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

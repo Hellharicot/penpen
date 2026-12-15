@@ -27,6 +27,7 @@ pub const DEFAULT_COMPRESS_MERGE: bool = true;
 pub const DEFAULT_MAX_ROUNDS: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
+pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
 pub const DEFAULT_SYSTEM_PROMPT_DATE: bool = true;
 
 /// The chat model pinned on first run, when no user config sets one.
@@ -357,6 +358,8 @@ pub struct HarnessSettings {
     pub max_rounds: i64,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
+    /// Longest command line the harness accepts, in characters.
+    pub max_command_length: usize,
 }
 
 impl Default for HarnessSettings {
@@ -372,6 +375,7 @@ impl Default for HarnessSettings {
             max_rounds: DEFAULT_MAX_ROUNDS,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
+            max_command_length: DEFAULT_MAX_COMMAND_LENGTH,
         }
     }
 }

@@ -121,7 +121,7 @@ pub const HARNESS_TOOLS: [&str; 51] = [
     "ask_explorer",
     "dispatch_backlogger",
     "ask_tester",
-    "ask_fixer",
+    "dispatch_fixer",
     "dispatch_dev",
     "finish_specs",
     "finish_audit",
@@ -170,7 +170,7 @@ harness_asset!(TOOL_WRITE_FIX, "tools/write_fix.yaml");
 harness_asset!(TOOL_ASK_EXPLORER, "tools/ask_explorer.yaml");
 harness_asset!(TOOL_DISPATCH_BACKLOGGER, "tools/dispatch_backlogger.yaml");
 harness_asset!(TOOL_ASK_TESTER, "tools/ask_tester.yaml");
-harness_asset!(TOOL_ASK_FIXER, "tools/ask_fixer.yaml");
+harness_asset!(TOOL_DISPATCH_FIXER, "tools/dispatch_fixer.yaml");
 harness_asset!(TOOL_DISPATCH_DEV, "tools/dispatch_dev.yaml");
 harness_asset!(TOOL_FINISH_SPECS, "tools/finish_specs.yaml");
 harness_asset!(TOOL_FINISH_AUDIT, "tools/finish_audit.yaml");
@@ -228,7 +228,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "ask_explorer" => Some(TOOL_ASK_EXPLORER),
         "dispatch_backlogger" => Some(TOOL_DISPATCH_BACKLOGGER),
         "ask_tester" => Some(TOOL_ASK_TESTER),
-        "ask_fixer" => Some(TOOL_ASK_FIXER),
+        "dispatch_fixer" => Some(TOOL_DISPATCH_FIXER),
         "dispatch_dev" => Some(TOOL_DISPATCH_DEV),
         "finish_specs" => Some(TOOL_FINISH_SPECS),
         "finish_audit" => Some(TOOL_FINISH_AUDIT),
@@ -351,7 +351,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "dispatch_dev",
             "dispatch_backlogger",
             "ask_explorer",
-            "ask_fixer",
+            "dispatch_fixer",
             "escalate_user",
             "finish_execution",
             "update_task",
@@ -502,7 +502,7 @@ mod tests {
             ("ask_explorer", &["specifier", "auditor", "planner", "lead"]),
             ("dispatch_backlogger", &["planner", "lead"]),
             ("ask_tester", &["reviewer"]),
-            ("ask_fixer", &["lead"]),
+            ("dispatch_fixer", &["lead"]),
             ("dispatch_dev", &["lead"]),
             ("finish_audit", &["auditor"]),
             ("finish_execution", &["lead"]),
@@ -588,7 +588,7 @@ mod tests {
             "write_fix",
             "dispatch_backlogger",
             "ask_tester",
-            "ask_fixer",
+            "dispatch_fixer",
             "dispatch_dev",
         ] {
             assert!(
@@ -607,7 +607,7 @@ mod tests {
                 "ask_explorer",
                 "dispatch_backlogger",
                 "ask_tester",
-                "ask_fixer",
+                "dispatch_fixer",
                 "dispatch_dev",
             ] {
                 assert!(
@@ -619,7 +619,7 @@ mod tests {
         for t in [
             "dispatch_backlogger",
             "ask_tester",
-            "ask_fixer",
+            "dispatch_fixer",
             "dispatch_dev",
         ] {
             assert!(

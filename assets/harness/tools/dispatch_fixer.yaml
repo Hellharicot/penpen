@@ -1,4 +1,4 @@
-name: ask_fixer
+name: dispatch_fixer
 description: Delegates the diagnosis/fix of a T-x task blocked in Phase 4 to the %fixer% agent (temporary session) and returns its fix (fix.md). The task context is built automatically by the harness from backlog.yaml — provide only the task_id. If the result has a `question`, the fixer waits for you. Find the answer, then call this tool again with the same task_id and `answer`; its session resumes.
 parameters:
   type: object

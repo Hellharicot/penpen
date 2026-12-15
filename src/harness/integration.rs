@@ -471,7 +471,7 @@ mod tests {
             build_delegate_user_message("dispatch_dev", &serde_json::json!({"task_id": "T-99"}))
                 .unwrap_err();
         assert!(err.to_string().contains("T-99"), "got: {err}");
-        let err = build_delegate_user_message("ask_fixer", &serde_json::json!({"task_id": "T-3"}))
+        let err = build_delegate_user_message("dispatch_fixer", &serde_json::json!({"task_id": "T-3"}))
             .unwrap_err();
         assert!(err.to_string().contains("done"), "got: {err}");
         let err =
@@ -490,9 +490,9 @@ mod tests {
             "ctx fields: {msg}"
         );
         assert!(!msg.contains("instructions"), "no free-form field: {msg}");
-        let msg = build_delegate_user_message("ask_fixer", &serde_json::json!({"task_id": "T-2"}))
+        let msg = build_delegate_user_message("dispatch_fixer", &serde_json::json!({"task_id": "T-2"}))
             .unwrap();
-        assert!(msg.contains("T-2"), "ask_fixer same validation: {msg}");
+        assert!(msg.contains("T-2"), "dispatch_fixer same validation: {msg}");
 
         let _ = std::env::set_current_dir(cwd);
         match prev_harness {
