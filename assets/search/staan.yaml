@@ -13,10 +13,12 @@ parameters:
       description: From 1 to 10. 5 by default.
     offset:
       type: integer
-      description: Skips the first results, to see the next ones. 10, 20 or 30.
+      description: Skips the first results, to see the next ones. Only 10, 20 or 30.
     market:
       type: string
-      description: The language and country of the results, such as `fr-fr`, `en-us`, `en-gb` or `de-de`.
+      description: >-
+        The language and country of the results: fr-fr, de-de, en-us, en-gb, en-ca, en-au, en-fr,
+        en-ie, en-in, en-nz, en-sg or en-za.
     include_domains:
       type: array
       items: { type: string }
@@ -30,6 +32,6 @@ parameters:
       description: Reads the pages and gives their most relevant passages, from 1 to 10 for each, instead of excerpts. Better for precise questions, slower, and twice the price.
     full_content:
       type: boolean
-      description: Gives the whole pages instead of excerpts. Long, so ask for few results.
+      description: Gives the whole pages instead of excerpts, where they can be read. Long, so ask for few results. Twice the price.
   required:
     - query
