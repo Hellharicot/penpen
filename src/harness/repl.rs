@@ -117,6 +117,7 @@ async fn run_pilot_message(
     if !matches!(pilot, "%lead%" | "%reviewer%") {
         about("");
     }
+    log_new_increment(config)?;
     if !is_kickoff {
         note(
             config,
@@ -483,6 +484,26 @@ async fn run_phase4_loop_from(
     }
 }
 
+/// The lock of an increment, once, with the deliverables it made stale.
+fn log_new_increment(config: &AppContext) -> Result<()> {
+    let dir = project_harness_dir()?;
+    let Some(increment) = crate::harness::increments::take_unlogged(&dir)? else {
+        return Ok(());
+    };
+    let runs = run::load_deliverable_runs(&dir)?;
+    let stale: Vec<&str> = runs
+        .iter()
+        .filter(|(_, v)| v.status == DeliverableStatus::Stale)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let mut detail = increment.describe();
+    if !stale.is_empty() {
+        detail += &format!(" Stale: {}.", stale.join(", "));
+    }
+    note(config, "increment_locked", &detail);
+    Ok(())
+}
+
 /// A step of the harness, in `activity.csv`, about the subject set last.
 fn note(config: &AppContext, event: &str, detail: &str) {
     crate::harness::activity::harness_event(&config.settings.harness, event, detail);
@@ -509,6 +530,8 @@ pub async fn run_deliverables(
         loop {
             let run = run::deliverable_run(&dir, id)?;
             let goes_on = match run.status {
+                // `next_deliverable` never gives one, as the planner plans it again.
+                DeliverableStatus::Stale => return Ok(false),
                 DeliverableStatus::Planned => {
                     let base = head_commit();
                     run::start_deliverable(&dir, id, &base)?;
@@ -632,18 +655,46 @@ async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool>
 /// What the reviewer is given about the deliverable under review.
 fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
     let deliverables = load_deliverables(dir)?;
-    let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
+    let Some(deliverable) = deliverables.iter().find(|d| d.id == id).cloned() else {
         bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
     };
     let objectives = crate::harness::increments::specs_for(dir, &deliverable.increment)?;
     let objectives = objectives.objectives;
     let run = run::deliverable_run(dir, id)?;
-    Ok(lead::Subject::review(
-        &deliverable,
-        &load_backlog(dir)?,
-        &objectives,
-        &run,
-    ))
+    let mut subject = lead::Subject::review(&deliverable, &load_backlog(dir)?, &objectives, &run);
+    subject.context += &describe_removals(dir, &deliverable, &deliverables)?;
+    Ok(subject)
+}
+
+/// What a deliverable that removes objectives takes out: the objective as it was, and the
+/// commits of the deliverable that built it, which stay as they are.
+fn describe_removals(
+    dir: &Path,
+    deliverable: &Deliverable,
+    deliverables: &[Deliverable],
+) -> Result<String> {
+    let mut text = String::new();
+    for objective in &deliverable.removes {
+        let built = deliverables
+            .iter()
+            .find(|d| d.id != deliverable.id && d.covers.contains(objective));
+        let Some(built) = built else {
+            continue;
+        };
+        let specs = crate::harness::increments::specs_for(dir, &built.increment)?;
+        let found = specs.objectives.iter().find(|v| v.id == *objective);
+        let what = found.map_or(String::new(), |v| {
+            format!(": given {}, when {}, then {}", v.given, v.when, v.then)
+        });
+        let built_run = run::deliverable_run(dir, &built.id)?;
+        text += &format!(
+            "\n## It removes {objective}\n\n{objective} was{what}. {} built it, in commits `{}` \
+             to `{}`. Check that what they added for it is gone, and that nothing else \
+             depended on it.\n",
+            built.id, built_run.base, built_run.head
+        );
+    }
+    Ok(text)
 }
 
 /// A turn of `%reviewer%` on the deliverable. Returns whether to go on: not while it waits

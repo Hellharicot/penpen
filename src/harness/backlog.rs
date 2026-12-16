@@ -35,6 +35,10 @@ pub struct Deliverable {
     /// `OBJ-x` objectives of `specs.yaml` that it delivers.
     #[serde(default)]
     pub covers: Vec<String>,
+    /// Objectives that its increment removed from the specs, while an earlier deliverable
+    /// had delivered them: it takes their behavior out, and never changes that deliverable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removes: Vec<String>,
     /// Deliverables that must be finished before it starts.
     #[serde(default)]
     pub depends_on: Vec<String>,
@@ -352,6 +356,7 @@ pub struct DeliverableChange {
     pub acceptance: Option<String>,
     pub commit_type: Option<String>,
     pub scope: Option<String>,
+    pub removes: Option<Vec<String>>,
 }
 
 pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Result<()> {
@@ -380,6 +385,19 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     if let Some(scope) = change.scope {
         deliverable.scope = scope.trim().to_string();
     }
+    if let Some(removes) = change.removes {
+        deliverable.removes = removes;
+    }
+    // Planned again: from the increment being designed.
+    let status = run::deliverable_run(dir, id)?.status;
+    if matches!(
+        status,
+        DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) {
+        let increment = crate::harness::increments::current(dir)?;
+        deliverable.increment = increment.map(|v| v.id).unwrap_or_default();
+        run::refresh(dir, id)?;
+    }
     let mut event = None;
     let acceptance = change.acceptance.map(|v| v.trim().to_string());
     if let Some(acceptance) = acceptance.filter(|v| !v.is_empty() && *v != deliverable.acceptance) {
@@ -401,7 +419,10 @@ pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
     let mut deliverables = load_deliverables(dir)?;
     let deliverable = deliverable_mut(&mut deliverables, id)?.clone();
     let status = run::deliverable_run(dir, id)?.status;
-    if status != DeliverableStatus::Planned {
+    if !matches!(
+        status,
+        DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) {
         bail!(
             "Deliverable `{id}` locked: it is {}, removal forbidden",
             status.as_str()
@@ -578,7 +599,7 @@ pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<St
         if deliverable.acceptance_command().is_empty() {
             errors.push(format!("{id} has no `acceptance` command"));
         }
-        if deliverable.covers.is_empty() {
+        if deliverable.covers.is_empty() && deliverable.removes.is_empty() {
             errors.push(format!("{id} covers no objective"));
         }
         for dep in &deliverable.depends_on {
@@ -597,7 +618,7 @@ pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<St
             let outside: Vec<&str> = task
                 .covers
                 .iter()
-                .filter(|v| !deliverable.covers.contains(v))
+                .filter(|v| !deliverable.covers.contains(v) && !deliverable.removes.contains(v))
                 .map(String::as_str)
                 .collect();
             if !outside.is_empty() {
@@ -608,7 +629,7 @@ pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<St
                 ));
             }
         }
-        for objective in &deliverable.covers {
+        for objective in deliverable.covers.iter().chain(&deliverable.removes) {
             let is_covered = deliverable
                 .tasks
                 .iter()
@@ -627,6 +648,82 @@ pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<St
         }
     }
     errors
+}
+
+/// What keeps the plan of `increment` from being locked: each objective it adds or changes is
+/// planned from it, as older deliverables were planned from older specs, and each one it
+/// removes that a started deliverable delivered is taken out by one of its deliverables.
+pub fn check_increment(
+    deliverables: &[Deliverable],
+    increment: &crate::harness::increments::Increment,
+    runs: &BTreeMap<String, DeliverableRun>,
+) -> Vec<String> {
+    let status = |d: &Deliverable| runs.get(&d.id).map(|v| v.status).unwrap_or_default();
+    let mut errors = vec![];
+    for deliverable in deliverables
+        .iter()
+        .filter(|d| status(d) == DeliverableStatus::Stale)
+    {
+        errors.push(format!(
+            "{} is stale, as {} changed some of its objectives: plan it again with \
+             `update_deliverable`, or remove it",
+            deliverable.id, increment.id
+        ));
+    }
+    let of_it: Vec<&Deliverable> = deliverables
+        .iter()
+        .filter(|d| d.increment == increment.id)
+        .collect();
+    for objective in increment.added.iter().chain(&increment.changed) {
+        if !of_it.iter().any(|d| d.covers.contains(objective)) {
+            errors.push(format!(
+                "{objective} is new or changed in {}, and no deliverable planned from it \
+                 covers it",
+                increment.id
+            ));
+        }
+    }
+    let started = |d: &&Deliverable| {
+        !matches!(
+            status(d),
+            DeliverableStatus::Planned | DeliverableStatus::Stale
+        )
+    };
+    for objective in &increment.removed {
+        let delivered = deliverables
+            .iter()
+            .filter(started)
+            .any(|d| d.covers.contains(objective));
+        if delivered && !of_it.iter().any(|d| d.removes.contains(objective)) {
+            errors.push(format!(
+                "{objective} was removed in {}, but a deliverable already built it: add a \
+                 deliverable that `removes` it",
+                increment.id
+            ));
+        }
+    }
+    errors
+}
+
+/// The planned deliverables whose objectives `increment` changed or removed.
+pub fn outdated_by(
+    deliverables: &[Deliverable],
+    increment: &crate::harness::increments::Increment,
+    runs: &BTreeMap<String, DeliverableRun>,
+) -> Vec<String> {
+    let touched = |d: &&Deliverable| {
+        let changed = increment.changed.iter().chain(&increment.removed);
+        changed.into_iter().any(|v| d.covers.contains(v))
+    };
+    let planned = |d: &&Deliverable| {
+        runs.get(&d.id).map(|v| v.status).unwrap_or_default() == DeliverableStatus::Planned
+    };
+    deliverables
+        .iter()
+        .filter(planned)
+        .filter(touched)
+        .map(|d| d.id.clone())
+        .collect()
 }
 
 /// A deliverable that ends up depending on itself, as `D-1 -> D-2 -> D-1`.

@@ -13,7 +13,7 @@ parameters:
       type: array
       items:
         type: string
-      description: OBJ-x objectives of specs.yaml that it delivers in full (e.g. [OBJ-1, OBJ-3]).
+      description: OBJ-x objectives of specs.yaml that it delivers in full (e.g. [OBJ-1, OBJ-3]). A deliverable covers objectives, removes some, or both.
     depends_on:
       type: array
       items:
@@ -29,7 +29,11 @@ parameters:
     scope:
       type: string
       description: The part of the code it changes, in one word, for its commit, as in feat(cart). From the components of the architecture. Leave it out when it changes several parts.
+    removes:
+      type: array
+      items:
+        type: string
+      description: OBJ-x that this increment removed from the specs while an earlier deliverable had built them. This deliverable takes their behavior out; the earlier one is never changed.
   required:
     - title
-    - covers
     - acceptance
