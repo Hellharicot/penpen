@@ -145,7 +145,7 @@ impl Conversation {
         {
             std::fs::write(&path, text)?;
         }
-        let editor = self.settings.repl.read().editor()?;
+        let editor = self.settings.tui.read().editor()?;
         edit_file(&editor, &path)?;
         if self.working_mode.is_repl() {
             say!(Done, "Saved the agent to '{}'.", path.display());

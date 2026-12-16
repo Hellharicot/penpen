@@ -107,7 +107,7 @@ impl Conversation {
             ),
             ("stream", self.settings.run.read().stream.to_string()),
             ("save", self.settings.sessions.read().save.to_string()),
-            ("keybindings", self.settings.repl.read().keybindings.clone()),
+            ("keybindings", self.settings.tui.read().keybindings.clone()),
             ("wrap", wrap),
             (
                 "wrap_code",

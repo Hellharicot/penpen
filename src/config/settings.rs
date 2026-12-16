@@ -59,7 +59,7 @@ impl Default for ModelDefaults {
     }
 }
 
-/// What the REPL starts with.
+/// What the TUI starts with.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct StartSettings {
@@ -179,7 +179,11 @@ pub struct DisplaySettings {
     pub wrap_code: bool,
     /// The penguin, which walks while a model works and reacts to what happens.
     pub mascot: bool,
+    /// Percentage chance (0..=100) that PenPen speaks a comic-style quip on reactions.
+    pub mascot_speech_chance: u8,
 }
+
+pub const DEFAULT_MASCOT_SPEECH_CHANCE: u8 = 5;
 
 impl Default for DisplaySettings {
     fn default() -> Self {
@@ -190,6 +194,7 @@ impl Default for DisplaySettings {
             wrap: Some("auto".into()),
             wrap_code: false,
             mascot: true,
+            mascot_speech_chance: DEFAULT_MASCOT_SPEECH_CHANCE,
         }
     }
 }
@@ -243,7 +248,7 @@ impl StatusSegment {
 
 /// The line editor and the status line above it.
 #[derive(Debug, Clone)]
-pub struct ReplSettings {
+pub struct TuiSettings {
     pub keybindings: String,
     pub editor: Option<String>,
     pub status: Vec<StatusSegment>,
@@ -251,7 +256,7 @@ pub struct ReplSettings {
     pub status_style: String,
 }
 
-impl Default for ReplSettings {
+impl Default for TuiSettings {
     fn default() -> Self {
         Self {
             keybindings: "emacs".into(),
@@ -270,22 +275,22 @@ impl Default for ReplSettings {
     }
 }
 
-impl ReplSettings {
+impl TuiSettings {
     pub fn check_status(segments: &[StatusSegment], style: &str) -> Result<()> {
         if !["blocks", "plain"].contains(&style) {
-            bail!("`repl.status_style` is `{style}`: use `blocks` or `plain`");
+            bail!("`tui.status_style` is `{style}`: use `blocks` or `plain`");
         }
         for segment in segments {
             for field in &segment.fields {
                 if !STATUS_FIELDS.contains(&field.as_str()) {
                     bail!(
-                        "`repl.status` has `{field}`, which is not a field: use {}",
+                        "`tui.status` has `{field}`, which is not a field: use {}",
                         STATUS_FIELDS.join(", ")
                     );
                 }
             }
             for color in [&segment.background, &segment.text].into_iter().flatten() {
-                Color::parse(color).map_err(|e| anyhow::anyhow!("`repl.status`: {e}"))?;
+                Color::parse(color).map_err(|e| anyhow::anyhow!("`tui.status`: {e}"))?;
             }
         }
         Ok(())
@@ -572,7 +577,7 @@ impl Default for RunFlags {
 pub struct Settings {
     pub providers: Shared<ProviderSettings>,
     pub display: Shared<DisplaySettings>,
-    pub repl: Shared<ReplSettings>,
+    pub tui: Shared<TuiSettings>,
     pub sessions: Shared<SessionSettings>,
     pub files: Shared<FileSettings>,
     pub tools: Shared<ToolSettings>,

@@ -14,6 +14,8 @@ pub(crate) const ENV_FILE_NAME: &str = ".env";
 
 pub(crate) const MESSAGES_FILE_NAME: &str = "messages.md";
 
+pub(crate) const HISTORY_FILE_NAME: &str = "history.txt";
+
 pub(crate) const SESSIONS_DIR_NAME: &str = "sessions";
 
 pub(crate) const TOOLS_DIR_NAME: &str = "tools";
@@ -100,6 +102,11 @@ pub fn config_file() -> PathBuf {
 
 pub fn clients_file() -> PathBuf {
     local_path(CLIENTS_FILE_NAME)
+}
+
+/// Persistent input history for the interactive TUI.
+pub fn history_file() -> PathBuf {
+    local_path(HISTORY_FILE_NAME)
 }
 
 pub fn env_file() -> PathBuf {

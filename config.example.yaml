@@ -2,7 +2,7 @@
 # Every setting here has its default value: yours only needs what you change.
 # The services PenPen uses are in `clients.yaml`, see `clients.example.yaml`.
 #
-# Each setting can also be given by an environment variable: PENPEN_REPL_KEYBINDINGS=vi
+# Each setting can also be given by an environment variable: PENPEN_TUI_KEYBINDINGS=vi
 # An unknown setting is an error. Changes are reloaded while PenPen runs.
 
 # ---- Which model does what, as `client:model` ----
@@ -16,8 +16,8 @@ start:
   session: null                   # A session, or `temp` for one that has no name yet
   agent: null                     # An agent, such as coder. Unset: none, only the model
 
-# ---- The terminal ----
-repl:
+# ---- The TUI ----
+tui:
   keybindings: emacs              # Or vi
   editor: null                    # Unset: $VISUAL or $EDITOR
   wrap: auto                      # At the width of the terminal, at most a width such as 100, or no
@@ -25,6 +25,7 @@ repl:
   highlight: true                 # Colors in the answers
   show_thinking: true             # What the model thinks before it answers
   mascot: true                    # PenPen: it follows replies as they arrive, and reacts
+  mascot_speech_chance: 5         # % chance (0-100) PenPen says a comic-style quip on reactions
   # The status line above the input: segments, in this order. Each has fields, and the colors
   # of its background and its text. A segment without background is plain text, after the
   # others. The fields: penpen (the mascot: its eye shows how the last message went),
@@ -65,6 +66,13 @@ colors:
     # success: green              # Work done, lines added to a file
     # warning: yellow             # Warnings
     # error: red                  # Errors, lines removed from a file
+  ui:                             # TUI chrome, user messages, and code boxes
+    # border: default             # Pane and window borders (white / terminal foreground)
+    # accent: default             # Active tabs, headings, and highlights
+    # user_bar: default           # Left accent bar of user messages
+    # user_bg: bright_black       # Background of user messages
+    # user_text: bright_white     # Text of user messages
+    # code_bg: auto               # Auto-shaded from terminal via OSC 11 (or black / '#111116' / default)
 
 # ---- Tools the model can use ----
 tools:

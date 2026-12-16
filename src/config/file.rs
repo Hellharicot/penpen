@@ -3,14 +3,14 @@
 use crate::config::clients::{ClientsFile, nullable, parse_yaml};
 use crate::config::paths;
 use crate::config::settings::{
-    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings, ModelDefaults,
-    ProviderSettings, ReplSettings, RunFlags, SessionSettings, Settings, StartSettings,
-    StatusSegment, ToolSettings,
+    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings,
+    ModelDefaults, ProviderSettings, TuiSettings, RunFlags, SessionSettings, Settings,
+    StartSettings, StatusSegment, ToolSettings,
 };
 use crate::utils::style::{ColorsConfig, Palette};
 use crate::utils::{NO_COLOR, get_env_name};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
@@ -28,7 +28,7 @@ pub(crate) struct ConfigFile {
     #[serde(deserialize_with = "nullable")]
     start: StartSettings,
     #[serde(deserialize_with = "nullable")]
-    repl: ReplGroup,
+    tui: TuiGroup,
     #[serde(deserialize_with = "nullable")]
     tools: ToolSettings,
     #[serde(deserialize_with = "nullable")]
@@ -46,12 +46,12 @@ pub(crate) struct ConfigFile {
 
 /// The groups of the file: their settings can be set by `PENPEN_{GROUP}_{SETTING}`.
 const GROUPS: [&str; 8] = [
-    "models", "start", "repl", "tools", "history", "files", "code", "requests",
+    "models", "start", "tui", "tools", "history", "files", "code", "requests",
 ];
 
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct ReplGroup {
+struct TuiGroup {
     keybindings: String,
     editor: Option<String>,
     status: Vec<StatusSegment>,
@@ -61,22 +61,24 @@ struct ReplGroup {
     wrap: Option<String>,
     wrap_code: bool,
     mascot: bool,
+    mascot_speech_chance: u8,
 }
 
-impl Default for ReplGroup {
+impl Default for TuiGroup {
     fn default() -> Self {
-        let repl = ReplSettings::default();
+        let tui = TuiSettings::default();
         let display = DisplaySettings::default();
         Self {
-            keybindings: repl.keybindings,
-            editor: repl.editor,
-            status: repl.status,
-            status_style: repl.status_style,
+            keybindings: tui.keybindings,
+            editor: tui.editor,
+            status: tui.status,
+            status_style: tui.status_style,
             highlight: display.highlight,
             show_thinking: display.show_thinking,
             wrap: display.wrap,
             wrap_code: display.wrap_code,
             mascot: display.mascot,
+            mascot_speech_chance: display.mascot_speech_chance,
         }
     }
 }
@@ -143,10 +145,13 @@ impl ConfigFile {
             file = serde_yaml_ng::from_value(config).context("Invalid environment variable")?;
         }
         if *NO_COLOR {
-            file.repl.highlight = false;
+            file.tui.highlight = false;
         }
         Palette::from_config(&file.colors).context("Invalid `colors` in config.yaml")?;
-        ReplSettings::check_status(&file.repl.status, &file.repl.status_style)?;
+        TuiSettings::check_status(&file.tui.status, &file.tui.status_style)?;
+        if file.tui.mascot_speech_chance > 100 {
+            bail!("`tui.mascot_speech_chance` must be between 0 and 100");
+        }
         file.code.limits.check()?;
         for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
             let loaders = file.files.loaders.entry(extension.to_string());
@@ -169,18 +174,19 @@ impl ConfigFile {
                 user_agent: self.requests.user_agent,
             }),
             display: shared(DisplaySettings {
-                highlight: self.repl.highlight,
-                show_thinking: self.repl.show_thinking,
+                highlight: self.tui.highlight,
+                show_thinking: self.tui.show_thinking,
                 palette: Palette::from_config(&self.colors).unwrap_or_default(),
-                wrap: self.repl.wrap,
-                wrap_code: self.repl.wrap_code,
-                mascot: self.repl.mascot,
+                wrap: self.tui.wrap,
+                wrap_code: self.tui.wrap_code,
+                mascot: self.tui.mascot,
+                mascot_speech_chance: self.tui.mascot_speech_chance,
             }),
-            repl: shared(ReplSettings {
-                keybindings: self.repl.keybindings,
-                editor: self.repl.editor,
-                status: self.repl.status,
-                status_style: self.repl.status_style,
+            tui: shared(TuiSettings {
+                keybindings: self.tui.keybindings,
+                editor: self.tui.editor,
+                status: self.tui.status,
+                status_style: self.tui.status_style,
             }),
             sessions: shared(SessionSettings {
                 compress_model: models.compress.clone(),

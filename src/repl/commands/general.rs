@@ -1,4 +1,4 @@
-//! Help, information, model and settings, and leaving the REPL.
+//! Help, information, model and settings, and leaving the TUI.
 use super::menu::choose_model;
 use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::Conversation;
@@ -42,12 +42,12 @@ pub fn info(call: &Invocation) -> Result<Flow> {
 }
 
 pub fn config(call: &Invocation) -> Result<Flow> {
-    call.config.settings.repl.read().edit_config()?;
+    call.config.settings.tui.read().edit_config()?;
     Ok(Flow::Continue)
 }
 
 pub fn clients(call: &Invocation) -> Result<Flow> {
-    call.config.settings.repl.read().edit_clients()?;
+    call.config.settings.tui.read().edit_clients()?;
     Ok(Flow::Continue)
 }
 

@@ -6,7 +6,7 @@ use clap_complete::engine::ArgValueCompleter;
 use std::io::IsTerminal;
 use std::io::{Read, stdin};
 
-/// Opens the REPL, set up by the options. Only the options that show or update
+/// Opens the TUI, set up by the options. Only the options that show or update
 /// something, such as `--info`, print it and exit instead.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -70,7 +70,7 @@ pub enum Command {
 }
 
 impl Cli {
-    /// Whether to print something and exit, without opening the REPL.
+    /// Whether to print something and exit, without opening the TUI.
     pub fn is_query(&self) -> bool {
         self.info || self.sync_models || self.list_models || self.list_sessions || self.list_agents
     }

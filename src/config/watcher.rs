@@ -74,7 +74,7 @@ impl Drop for ConfigWatcher {
 /// Reloads the files into `settings`, keeping the old values when one is invalid.
 pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
     // Never asks the terminal for its theme: this runs in a background thread while
-    // `reedline` reads stdin, and would get the answer. The one found at startup is kept.
+    // the TUI reads stdin, and would get the answer. The one found at startup is kept.
     let loaded = ConfigFile::load(&files.config)
         .and_then(|config| Ok(config.into_parts(ClientsFile::load(&files.clients)?)));
     match loaded {
@@ -83,7 +83,7 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.display.write() = new_settings.display.read().clone();
             crate::utils::mascot::set_mascot(new_settings.display.read().mascot);
             crate::utils::style::set_palette(new_settings.display.read().palette.clone());
-            *settings.repl.write() = new_settings.repl.read().clone();
+            *settings.tui.write() = new_settings.tui.read().clone();
             *settings.sessions.write() = new_settings.sessions.read().clone();
             *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
@@ -95,6 +95,12 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
         }
         Err(err) => {
             log::warn!("Ignoring an invalid config: {err:#}. Keeping the previous one.");
+            if crate::utils::ui::is_tui() {
+                crate::utils::ui::say!(
+                    Warning,
+                    "Config reload failed (keeping previous settings): {err:#}"
+                );
+            }
         }
     }
 }

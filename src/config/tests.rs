@@ -20,7 +20,7 @@ fn groups_are_distributed_to_their_parts() {
         r#"
 models: { chat: a:chat, code: a:code, compress: a:mini }
 start: { session: temp, agent: short }
-repl:
+tui:
   keybindings: vi
   editor: vim
   status:
@@ -63,16 +63,16 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(start.session.as_deref(), Some("temp"));
     assert_eq!(start.agent.as_deref(), Some("short"));
 
-    let repl = settings.repl.read();
-    assert_eq!(repl.keybindings, "vi");
-    assert_eq!(repl.editor.as_deref(), Some("vim"));
-    assert_eq!(repl.status.len(), 2);
-    assert_eq!(repl.status[0].fields, ["penpen", "mode"]);
+    let tui = settings.tui.read();
+    assert_eq!(tui.keybindings, "vi");
+    assert_eq!(tui.editor.as_deref(), Some("vim"));
+    assert_eq!(tui.status.len(), 2);
+    assert_eq!(tui.status[0].fields, ["penpen", "mode"]);
     assert_eq!(
-        repl.status[0].background(),
+        tui.status[0].background(),
         Some(crate::utils::style::Color::Rgb(0xb4, 0xbe, 0xfe))
     );
-    assert_eq!(repl.status[1].background(), None);
+    assert_eq!(tui.status[1].background(), None);
 
     let display = settings.display.read();
     assert!(!display.highlight && !display.show_thinking && display.wrap_code);
@@ -119,7 +119,8 @@ fn unknown_settings_are_errors_that_say_where() {
     for (config, name) in [
         ("chat_model: a:b\n", "chat_model"),
         ("models: { chat: a:b }\nclients: []\n", "clients"),
-        ("repl:\n  light_theme: false\n", "light_theme"),
+        ("tui:\n  light_theme: false\n", "light_theme"),
+        ("repl:\n  keybindings: vi\n", "repl"),
         ("tools:\n  keep: 3\n", "keep"),
     ] {
         let error = format!("{:#}", ConfigFile::parse(config).unwrap_err());
@@ -325,7 +326,7 @@ models:
   chat: ""
   code: null
 start: {}
-repl: {}
+tui: {}
 tools: { enabled: false, use: none }
 history: { save: false }
 files: {}
