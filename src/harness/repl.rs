@@ -2,7 +2,7 @@
 //! closing menu.
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
-use crate::config::settings::Approval;
+use crate::config::settings::AskBefore;
 use crate::function::truncate_tool_output_with;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
@@ -40,12 +40,6 @@ use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
 use std::path::Path;
-
-/// So that two agents cannot go on asking each other.
-const MAX_FIXER_QUESTIONS: usize = 3;
-
-/// After this many failed attempts on a task, the user decides, whatever the lead chose.
-const MAX_ROUTED_FAILURES: usize = 2;
 
 /// `None` at the end of the pipeline: activating a pilot would reopen its phase, and the
 /// closing menu would never be offered.
@@ -404,6 +398,7 @@ pub async fn run_tasks(
             bail!("interrupted (CTRL+C)");
         }
         say!(Next, "task {}: {}", task.id, task.title);
+        attempts::use_limits(&config.settings.harness_limits());
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
@@ -533,7 +528,7 @@ async fn commit_task(
     task: &BacklogTask,
     commit_type: CommitType,
 ) -> Result<bool> {
-    if config.settings.harness.read().approval != Approval::Merge {
+    if config.settings.harness.read().ask_before != AskBefore::Merge {
         let message = angular_commit_message(commit_type, &task.id, &task.title);
         let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
         if !matches!(decision, Decision::Commit { .. }) {
@@ -568,7 +563,9 @@ async fn choose_route(
     failures: usize,
     abort_signal: &AbortSignal,
 ) -> Result<Route> {
-    let is_last = failures > MAX_ROUTED_FAILURES;
+    // On the last failed attempt, the user decides, whatever the lead chose.
+    let task_failures = config.settings.harness_limits().task_failures;
+    let is_last = failures >= task_failures;
     let choice = match is_last {
         true => format!(
             "This was attempt {failures}: the user decides now. Call `route_task` with `user`, \
@@ -576,8 +573,8 @@ async fn choose_route(
              they have to decide."
         ),
         false => format!(
-            "Choose who goes on with it, with `route_task`. After attempt \
-             {MAX_ROUTED_FAILURES}, the user decides."
+            "Choose who goes on with it, with `route_task`. On attempt {task_failures}, \
+             the user decides."
         ),
     };
     let message = format!("{} failed (attempt {failures}). {choice}", task.id);
@@ -593,7 +590,7 @@ async fn choose_route(
         },
         Some(route) => route,
         None => {
-            let next = lead::Next::by_default(failures);
+            let next = lead::Next::by_default(failures, task_failures);
             say!(Warning, "%lead% chose no one: `{}` goes on.", next.as_str());
             Route {
                 next,
@@ -742,7 +739,8 @@ async fn dispatch_fixer(
 ) -> Result<String> {
     let task_id = &task.id;
     let mut args = json!({"task_id": task_id, "focus": focus});
-    for _ in 0..MAX_FIXER_QUESTIONS {
+    // So that two agents cannot go on asking each other.
+    for _ in 0..config.settings.harness_limits().fixer_questions {
         let caller = Caller::listen();
         let reply = ask_agent(config, "dispatch_fixer", &args, abort_signal).await?;
         let Some(question) = caller.take_question() else {
@@ -972,7 +970,7 @@ pub fn phase_completion_blocker_with_pilot(
                 .unwrap_or(Status::Draft);
             let arch = crate::harness::control::architecture_approved(dir).unwrap_or(false);
             let has_tasks = dir.join("backlog.yaml").exists()
-                && !crate::harness::backlog::load_backlog_no_migrate(dir)
+                && !crate::harness::backlog::load_backlog(dir)
                     .map(|t| t.is_empty())
                     .unwrap_or(true);
             let spec_locked = spec_state(dir)?.status == Some(Status::Locked);
@@ -1207,7 +1205,7 @@ mod tests {
         d
     }
 
-    /// With an explicit state.yaml, as a missing one would trigger the legacy migration.
+    /// Writes `state.yaml` as given.
     fn seed_state(dir: &std::path::Path, yaml: &str) {
         std::fs::write(dir.join("state.yaml"), yaml).unwrap();
     }

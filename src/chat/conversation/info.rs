@@ -121,7 +121,7 @@ impl Conversation {
                 "show_thinking",
                 self.settings.display.read().show_thinking.to_string(),
             ),
-            ("approval", self.settings.approval().name().to_string()),
+            ("ask_before", self.settings.ask_before().name().to_string()),
             ("config_file", display_path(&paths::config_file())),
             ("clients_file", display_path(&paths::clients_file())),
             (

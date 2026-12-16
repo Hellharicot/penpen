@@ -1,7 +1,7 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, list_agents, list_user_agents};
 use crate::client::is_debug;
-use crate::config::settings::Approval;
+use crate::config::settings::AskBefore;
 use crate::function::search_providers_with_key;
 use crate::utils::fuzzy_filter;
 
@@ -106,7 +106,7 @@ impl Conversation {
                 }
                 "highlight" => complete_bool(self.settings.display.read().highlight),
                 "show_thinking" => complete_bool(self.settings.display.read().show_thinking),
-                "approval" => Approval::NAMES.iter().map(|v| v.0.to_string()).collect(),
+                "ask_before" => AskBefore::NAMES.iter().map(|v| v.0.to_string()).collect(),
                 // Any value is accepted: the Mistral API validates it.
                 "reasoning" => vec![],
                 _ => vec![],

@@ -2,7 +2,9 @@
 //! dispatch of every harness tool.
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-use crate::config::settings::{Approval, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, Settings};
+use crate::config::settings::{
+    AskBefore, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, Settings,
+};
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
 use crate::harness::approval::{
@@ -232,10 +234,10 @@ fn is_code_mode(context: &AppContext) -> bool {
 }
 
 /// A chat has no commit of its own, nor a merge, for the user to check later.
-fn approval(context: &AppContext) -> Approval {
+fn approval(context: &AppContext) -> AskBefore {
     match is_code_mode(context) {
-        true => context.settings.harness.read().approval,
-        false => Approval::Edit,
+        true => context.settings.harness.read().ask_before,
+        false => AskBefore::Edit,
     }
 }
 
@@ -440,7 +442,7 @@ async fn check_report(
     let project = std::env::current_dir().context("Unable to read current directory")?;
     let settings = &context.settings;
     let refusal = verify_task(settings, &project, &task, abort_signal.clone()).await?;
-    if refusal.is_some() || approval(context) == Approval::Merge {
+    if refusal.is_some() || approval(context) == AskBefore::Merge {
         return Ok(refusal);
     }
     let title = match str_argument(call, "title").trim() {
@@ -519,7 +521,7 @@ async fn ask_change(
     diff: &[String],
     danger: Option<String>,
 ) -> Option<Value> {
-    if danger.is_none() && approval(context) != Approval::Edit {
+    if danger.is_none() && approval(context) != AskBefore::Edit {
         print_diff(diff, MAX_DIFF_LINES);
         return None;
     }
@@ -793,7 +795,7 @@ mod tests {
     };
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::client::ToolCall;
-    use crate::config::settings::{Approval, HarnessSettings, Settings};
+    use crate::config::settings::{AskBefore, HarnessSettings, Settings};
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
@@ -868,8 +870,8 @@ mod tests {
     async fn other_commands_always_need_the_user() {
         let config = test_config();
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
-        for approval in [Approval::Edit, Approval::Commit, Approval::Merge] {
-            config.settings.harness.write().approval = approval;
+        for approval in [AskBefore::Edit, AskBefore::Commit, AskBefore::Merge] {
+            config.settings.harness.write().ask_before = approval;
             for tool in ["run_write", "run_oracle"] {
                 let line = "echo x | tee /tmp/penpen-teeT > /dev/null && echo done &";
                 let calls = vec![call(tool, json!({"command": line}))];
@@ -884,7 +886,7 @@ mod tests {
         in_repository("explained", |dir| {
             std::fs::write(dir.join("a.rs"), "one();\none();\n").unwrap();
             let config = test_config();
-            config.settings.harness.write().approval = Approval::Merge;
+            config.settings.harness.write().ask_before = AskBefore::Merge;
             dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let error = |tool: &str, args: Value| {
@@ -1147,10 +1149,10 @@ mod tests {
             std::fs::write(dir.join(".gitignore"), ".env\n").unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
-            let write = |pilot: Option<&str>, approval: Approval, path: &str| {
+            let write = |pilot: Option<&str>, approval: AskBefore, path: &str| {
                 dev_state_mut(&mut config.conversation.write()).pilot =
                     pilot.map(|v| v.to_string());
-                config.settings.harness.write().approval = approval;
+                config.settings.harness.write().ask_before = approval;
                 let _ = std::fs::remove_file(dir.join(path));
                 let calls = vec![call("write_file", json!({"path": path, "content": "x"}))];
                 let results = runtime.block_on(eval_tool_calls(&config, calls, None));
@@ -1159,16 +1161,16 @@ mod tests {
             };
             // Tests have no terminal, so what asks is refused.
             for (pilot, approval, path, expected) in [
-                (Some("%dev%"), Approval::Edit, "a.rs", false),
-                (Some("%dev%"), Approval::Commit, "a.rs", true),
-                (Some("%dev%"), Approval::Merge, "a.rs", true),
-                (Some("%dev%"), Approval::Merge, ".env", false),
+                (Some("%dev%"), AskBefore::Edit, "a.rs", false),
+                (Some("%dev%"), AskBefore::Commit, "a.rs", true),
+                (Some("%dev%"), AskBefore::Merge, "a.rs", true),
+                (Some("%dev%"), AskBefore::Merge, ".env", false),
                 // Without its copy, it changes nothing, not even tests.
-                (Some("%tester%"), Approval::Merge, "a.rs", false),
-                (Some("%tester%"), Approval::Commit, "tests/a.rs", false),
-                (Some("%reviewer%"), Approval::Merge, "a.rs", false),
+                (Some("%tester%"), AskBefore::Merge, "a.rs", false),
+                (Some("%tester%"), AskBefore::Commit, "tests/a.rs", false),
+                (Some("%reviewer%"), AskBefore::Merge, "a.rs", false),
                 // A chat.
-                (None, Approval::Merge, "a.rs", false),
+                (None, AskBefore::Merge, "a.rs", false),
             ] {
                 let (is_written, output) = write(pilot, approval, path);
                 assert_eq!(

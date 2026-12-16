@@ -175,6 +175,7 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
     }
 }
 
+#[cfg(test)]
 pub const BLACKBOARD_FILES: [&str; 6] = [
     "specs.yaml",
     "audit.md",
@@ -217,7 +218,7 @@ pub fn current_pilot_checksums(dir: &Path, phase: &str) -> HashMap<String, Strin
 
 pub fn state_key(file: &str) -> Option<&'static str> {
     match file {
-        "specs.md" | "specs.yaml" => Some("specs"),
+        "specs.yaml" => Some("specs"),
         "audit.md" => Some("audit"),
         "review.md" => Some("review"),
         "fix.md" => Some("fix"),
@@ -260,32 +261,12 @@ pub fn state_path(dir: &Path) -> std::path::PathBuf {
 
 pub fn load_state(dir: &Path) -> Result<BlackboardState> {
     let path = state_path(dir);
-    if path.exists() {
-        let text = read_to_string(&path)
-            .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        let mut state: BlackboardState = serde_yaml_ng::from_str(&text)
-            .with_context(|| format!("Malformed `{}`", path.display()))?;
-        migrate_legacy_header(dir, &mut state)?;
-        migrate_legacy_plan(dir, &mut state)?;
-        crate::harness::specs::migrate_legacy_specs_md(dir)?;
-        Ok(state)
-    } else {
-        let mut state = BlackboardState::default();
-        let legacy_specs = dir.join("specs.md");
-        if legacy_specs.exists()
-            && let Ok(text) = read_to_string(&legacy_specs)
-            && let Some((pairs, _)) = split_legacy_header(&text)
-        {
-            apply_legacy_pairs(&mut state, "specs.md", &pairs);
-        }
-        migrate_legacy_header(dir, &mut state)?;
-        migrate_legacy_plan(dir, &mut state)?;
-        crate::harness::specs::migrate_legacy_specs_md(dir)?;
-        if state != BlackboardState::default() || dir.join("specs.yaml").exists() {
-            save_state(dir, &state)?;
-        }
-        Ok(state)
+    if !path.exists() {
+        return Ok(BlackboardState::default());
     }
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    serde_yaml_ng::from_str(&text).with_context(|| format!("Malformed `{}`", path.display()))
 }
 
 pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
@@ -310,142 +291,6 @@ pub fn set_repo_fingerprint(dir: &Path, fingerprint: &str) -> Result<()> {
 
 pub fn repo_fingerprint(dir: &Path) -> Option<String> {
     load_state(dir).ok()?.repo_fingerprint
-}
-
-fn split_legacy_header(text: &str) -> Option<(Vec<(String, String)>, String)> {
-    let trimmed = text.trim_start_matches('\u{feff}');
-    let rest = trimmed.strip_prefix("---")?;
-    let rest = rest
-        .strip_prefix('\n')
-        .or_else(|| rest.strip_prefix("\r\n"))?;
-    let end = rest.find("\n---")?;
-    let head = &rest[..end];
-    let body = rest[end + 4..].to_string();
-    let mut pairs = Vec::new();
-    for line in head.lines() {
-        let line = line.trim_end_matches('\r');
-        if line.trim().is_empty() {
-            continue;
-        }
-        let (k, v) = line.split_once(':')?;
-        let key = k.trim();
-        let value = v.split('#').next().unwrap_or("").trim();
-        pairs.push((key.to_string(), value.to_string()));
-    }
-    Some((pairs, body))
-}
-
-fn apply_legacy_pairs(state: &mut BlackboardState, file: &str, pairs: &[(String, String)]) {
-    let key = match state_key(file) {
-        Some(k) => k,
-        None => return,
-    };
-    let get = |pairs: &[(String, String)], k: &str| {
-        pairs.iter().find(|(pk, _)| pk == k).map(|(_, v)| v.clone())
-    };
-    match key {
-        "specs" => {
-            let s = state.specs.get_or_insert_with(SpecState::default);
-            if s.status.is_none()
-                && let Some(v) = get(pairs, "status")
-            {
-                s.status = Status::parse(&v).ok();
-            }
-            if s.base_branch.is_none()
-                && let Some(v) = get(pairs, "base_branch")
-            {
-                s.base_branch = Some(v);
-            }
-        }
-        "audit" => {
-            let a = state.audit.get_or_insert_with(AuditState::default);
-            if a.verdict.is_none()
-                && let Some(v) = get(pairs, "verdict")
-            {
-                a.verdict = Verdict::parse(&v).ok();
-            }
-            if a.gate.is_none()
-                && let Some(v) = get(pairs, "gate")
-            {
-                a.gate = Gate::parse(&v).ok();
-            }
-        }
-        _ => {
-            let s = match key {
-                "review" => state.review.get_or_insert_with(SimpleState::default),
-                "exploration" => state.exploration.get_or_insert_with(SimpleState::default),
-                "fix" => state.fix.get_or_insert_with(SimpleState::default),
-                "architecture" => state.architecture.get_or_insert_with(SimpleState::default),
-                "execution" => state.execution.get_or_insert_with(SimpleState::default),
-                _ => return,
-            };
-            if s.status.is_none()
-                && let Some(v) = get(pairs, "status")
-            {
-                s.status = Status::parse(&v).ok();
-            }
-            if s.verdict.is_none()
-                && let Some(v) = get(pairs, "verdict")
-            {
-                s.verdict = Verdict::parse(&v).ok();
-            }
-        }
-    }
-}
-
-pub fn migrate_legacy_header(dir: &Path, state: &mut BlackboardState) -> Result<()> {
-    let mut changed = false;
-    for file in BLACKBOARD_FILES {
-        let path = dir.join(file);
-        if !path.exists() {
-            continue;
-        }
-        if file == "specs.md" {
-            continue;
-        }
-        let text = read_to_string(&path)
-            .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        if let Some((pairs, body)) = split_legacy_header(&text) {
-            let before = state.clone();
-            apply_legacy_pairs(state, file, &pairs);
-            if *state != before {
-                changed = true;
-            }
-            let new_body = body.trim_start_matches('\n').to_string();
-            if new_body != text {
-                write(&path, new_body)
-                    .with_context(|| format!("Unable to write `{}`", path.display()))?;
-            }
-        }
-    }
-    if changed {
-        save_state(dir, state)?;
-    }
-    Ok(())
-}
-
-pub const LEGACY_PLAN_ARCHIVE: &str = "plan.md.pre-migration";
-
-pub fn migrate_legacy_plan(dir: &Path, state: &mut BlackboardState) -> Result<()> {
-    let plan_path = dir.join("plan.md");
-    if !plan_path.exists() {
-        return Ok(());
-    }
-    let archive = dir.join(LEGACY_PLAN_ARCHIVE);
-    std::fs::rename(&plan_path, &archive).with_context(|| {
-        format!(
-            "Unable to archive `{}` -> `{}`",
-            plan_path.display(),
-            archive.display()
-        )
-    })?;
-    // The old `plan` key has no field here, so saving drops it.
-    state.backlog = Some(SimpleState {
-        status: None,
-        verdict: Some(Verdict::Pending),
-    });
-    save_state(dir, state)?;
-    Ok(())
 }
 
 pub fn spec_state(dir: &Path) -> Result<SpecState> {
@@ -816,8 +661,8 @@ mod tests {
     use super::{
         AuditSnapshot, AuditState, BlackboardState, Gate, Phase, PlanSnapshot, ReviewSnapshot,
         SpecSnapshot, SpecState, Status, Verdict, changed_files, create_dir_all, current_phase,
-        current_phase_with_pilot, deduce_phase, load_state, read_to_string, save_state, spec_state,
-        state_path, unlock_file, write, write_blackboard_file,
+        current_phase_with_pilot, deduce_phase, load_state, save_state, spec_state, unlock_file,
+        write_blackboard_file,
     };
     use std::env;
     use std::path::PathBuf;
@@ -831,72 +676,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         create_dir_all(&d).unwrap();
         d
-    }
-
-    #[test]
-    fn migration_moves_legacy_header_to_state_yaml() {
-        let dir = tmp_dir("mig");
-        write(
-            dir.join("specs.md"),
-            "---\nstatus: LOCKED\nbase_branch: main\n---\n\n# Spec\n\nbody\n",
-        )
-        .unwrap();
-        write(
-            dir.join("audit.md"),
-            "---\nverdict: GO\ngate: APPROVED\n---\n# Audit\n",
-        )
-        .unwrap();
-        let state = load_state(&dir).unwrap();
-        assert_eq!(state.specs.as_ref().unwrap().status, Some(Status::Locked));
-        assert_eq!(
-            state.specs.as_ref().unwrap().base_branch.as_deref(),
-            Some("main")
-        );
-        assert_eq!(state.audit.as_ref().unwrap().verdict, Some(Verdict::Go));
-        assert!(!dir.join("specs.md").exists(), "specs.md archived");
-        assert!(
-            dir.join(crate::harness::specs::LEGACY_SPECS_MD_ARCHIVE)
-                .exists()
-        );
-        assert!(dir.join("specs.yaml").exists());
-        let audit = read_to_string(dir.join("audit.md")).unwrap();
-        assert!(
-            !audit.contains("---"),
-            "state removed from audit.md: {audit}"
-        );
-        assert!(audit.contains("# Audit"));
-        assert!(
-            state_path(&dir).exists(),
-            "state.yaml created by the migration"
-        );
-        let state2 = load_state(&dir).unwrap();
-        assert_eq!(state, state2);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn migration_does_not_overwrite_existing_state_keys() {
-        let dir = tmp_dir("mig2");
-        let mut state = BlackboardState::default();
-        state.specs = Some(SpecState {
-            status: Some(Status::Locked),
-            base_branch: Some("dev".into()),
-        });
-        save_state(&dir, &state).unwrap();
-        write(
-            dir.join("specs.md"),
-            "---\nstatus: DRAFT\nbase_branch: main\n---\n# Spec\n",
-        )
-        .unwrap();
-        let loaded = load_state(&dir).unwrap();
-        assert_eq!(loaded.specs.as_ref().unwrap().status, Some(Status::Locked));
-        assert_eq!(
-            loaded.specs.as_ref().unwrap().base_branch.as_deref(),
-            Some("dev")
-        );
-        assert!(!dir.join("specs.md").exists());
-        assert!(dir.join("specs.yaml").exists());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn spec(status: Status) -> SpecSnapshot {

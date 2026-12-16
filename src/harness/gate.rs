@@ -1,6 +1,6 @@
 //! The question at the end of a phase, with what the phase wrote for the user to read.
 use crate::config::settings::Settings;
-use crate::harness::backlog::load_backlog_no_migrate;
+use crate::harness::backlog::load_backlog;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, changed_files, record_checksum};
 use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
@@ -114,7 +114,7 @@ pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
 fn check_document(dir: &Path, file: &str) -> Result<()> {
     match file {
         "specs.yaml" => read_specs(dir).map(|_| ()),
-        "backlog.yaml" => load_backlog_no_migrate(dir).map(|_| ()),
+        "backlog.yaml" => load_backlog(dir).map(|_| ()),
         _ => Ok(()),
     }
     .with_context(|| format!("`{file}` has a mistake: open it again to fix it"))

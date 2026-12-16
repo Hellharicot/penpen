@@ -95,18 +95,6 @@ pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
     Ok(backlog.tasks)
 }
 
-pub fn load_backlog_no_migrate(dir: &Path) -> Result<Vec<BacklogTask>> {
-    let path = backlog_path(dir);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text =
-        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let backlog: Backlog = serde_yaml_ng::from_str(&text)
-        .with_context(|| format!("Malformed `{}`", path.display()))?;
-    Ok(backlog.tasks)
-}
-
 pub fn save_backlog(dir: &Path, tasks: &[BacklogTask]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let backlog = Backlog {
@@ -275,7 +263,7 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
     if task_id.trim().is_empty() {
         bail!("a non-empty `task_id` is required for delegation");
     }
-    let tasks = load_backlog_no_migrate(dir)?;
+    let tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
         bail!("Task `{task_id}` not found in `backlog.yaml`");
     };

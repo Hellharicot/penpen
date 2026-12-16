@@ -88,7 +88,7 @@ An agent that lists others in `delegates` gets the `delegate` tool. The agent it
 
 - `temperature`, `top_p`, `max_output_tokens`: sampling
 - `stream`, `save`, `save_session`, `highlight`, `show_thinking`, `debug`, `use_tools`, `function_calling`: on or off
-- `approval`: `edit`, `commit` or `merge`, when you check the work of CODE mode
+- `ask_before`: `edit`, `commit` or `merge`, when you check the work of CODE mode
 - `compress_threshold`: when a session is compressed
 - `search`: the search API, such as `staan`
 - `reasoning`: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. The provider decides which efforts a model accepts.

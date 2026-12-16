@@ -96,26 +96,6 @@ pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
     Ok(true)
 }
 
-pub const LEGACY_SPECS_MD_ARCHIVE: &str = "specs.md.pre-migration";
-
-/// Old projects had a free-form `specs.md`: it is set aside, and the specs start empty.
-pub fn migrate_legacy_specs_md(dir: &Path) -> Result<()> {
-    let legacy = dir.join("specs.md");
-    if !legacy.exists() || specs_path(dir).exists() {
-        return Ok(());
-    }
-    let archive = dir.join(LEGACY_SPECS_MD_ARCHIVE);
-    std::fs::rename(&legacy, &archive).with_context(|| {
-        format!(
-            "Unable to archive `{}` -> `{}`",
-            legacy.display(),
-            archive.display()
-        )
-    })?;
-    ensure_specs_file(dir)?;
-    Ok(())
-}
-
 pub fn add_spec(
     dir: &Path,
     title: &str,
