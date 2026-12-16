@@ -26,6 +26,10 @@ pub const MAX_COVERS_PER_TASK: usize = 5;
 pub struct Deliverable {
     pub id: String,
     pub title: String,
+    /// The increment it is planned from: its build reads the specs and the architecture
+    /// of that one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub increment: String,
     #[serde(default)]
     pub description: String,
     /// `OBJ-x` objectives of `specs.yaml` that it delivers.
@@ -320,9 +324,11 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
             .as_str()
             .to_string(),
     };
+    let increment = crate::harness::increments::current(dir)?;
     let deliverable = Deliverable {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
+        increment: increment.map(|v| v.id).unwrap_or_default(),
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;

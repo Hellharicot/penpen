@@ -20,6 +20,7 @@ pub mod edit;
 pub mod folders;
 pub mod gate;
 pub mod inbox;
+pub mod increments;
 pub mod integration;
 pub mod lead;
 pub mod lsp;

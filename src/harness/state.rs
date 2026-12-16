@@ -394,7 +394,12 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
             }
         }
     }
-    save_state(dir, &state)
+    save_state(dir, &state)?;
+    // The increment follows the locks of the design.
+    for (k, v) in updates {
+        crate::harness::increments::on_lock(dir, file, k, v)?;
+    }
+    Ok(())
 }
 
 /// Reads `state.yaml` directly: `load_state` would run the migration, and strip a

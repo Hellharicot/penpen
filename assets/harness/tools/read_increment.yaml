@@ -1,0 +1,10 @@
+name: read_increment
+description: >-
+  Reads the increment being designed, the last locked version of the specs, and what changed
+  since the one before it (the objectives added, changed and removed). The first increment
+  has every objective added. Work on what changed, as what did not change was designed,
+  audited and built before.
+parameters:
+  type: object
+  properties: {}
+  required: []
