@@ -1,9 +1,12 @@
 name: read_execution
 description: >-
-  Reads execution.md from the harness blackboard: the summary that the lead wrote at the end
-  of Phase 4 (Exec), with what each task changed, what failed, who helped, and what the user
-  decided.
+  Reads the summary that the lead wrote once a deliverable was built: what each of its tasks
+  changed, what failed, who helped, how its acceptance went, and what the user decided.
+  Without `deliverable`, lists the deliverables and which ones have a summary.
 parameters:
   type: object
-  properties: {}
+  properties:
+    deliverable:
+      type: string
+      description: Id of the deliverable whose summary to read (e.g. D-1).
   required: []

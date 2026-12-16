@@ -1,15 +1,16 @@
 name: finish_execution
 description: >-
-  Writes your summary of the execution to execution.md, once all the tasks of the backlog are
-  done; fails while some are still pending. The reviewer reads it before judging the branch.
-  It merges nothing, as the user decides that after the review (Phase 5).
+  Writes your summary of the deliverable that is being built, once all its tasks are closed
+  and its acceptance is settled; fails while some are still pending. The reviewer reads it
+  before judging. It merges nothing, as the user decides that after the review.
 parameters:
   type: object
   properties:
     summary:
       type: string
       description: >-
-        Markdown, starting with `# Execution`: for each task what it changed and, if it failed,
-        why, who helped and how it ended; then what stays fragile or unverified.
+        Markdown, starting with `# Execution of D-x`: for each task what it changed and, if it
+        failed, why, who helped and how it ended; how the acceptance command went; then what
+        stays fragile or unverified.
   required:
     - summary

@@ -48,6 +48,6 @@ does not settle to the lead through `request_info` rather than speculating.
 `fix.md` contains: the proven root cause, the minimal fix file by file, and the
 oracle that reproduces the defect.
 In your final answer, do not copy the content of `fix.md`: just say that the
-diagnosis is finished and that the details are in `blackboard/fix.md`, and give
+diagnosis is finished and that the details are in `fix.md`, and give
 a one-paragraph summary.
 </output_contract>

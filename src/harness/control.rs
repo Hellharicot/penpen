@@ -96,13 +96,12 @@ pub fn eval_control_tool_in(
         }
         "finish_execution" => {
             let summary = arguments["summary"].as_str().unwrap_or_default();
-            let transitions = finish_execution(dir, summary)?;
-            log_phase_transition(tool, "execution finished");
+            let file = finish_execution(dir, summary)?;
+            log_phase_transition(tool, &format!("{file} written"));
             Ok(json!({
                 "tool": tool,
-                "file": EXECUTION_FILE,
-                "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
-                "next": "End your turn with one sentence: the user is then asked to start the review.",
+                "file": file,
+                "next": "End your turn with one sentence: the harness goes on with the next deliverable, or offers the review.",
             }))
         }
         "route_task" => {
@@ -368,34 +367,44 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     Ok(Vec::new())
 }
 
-/// Written by the lead at the end of the execution, for the review.
-pub const EXECUTION_FILE: &str = "execution.md";
-
-pub fn finish_execution(dir: &Path, summary: &str) -> Result<Vec<Phase>> {
+/// Written by the lead once the deliverable that is building has passed its acceptance,
+/// or the user accepted it. Returns the file it went to.
+pub fn finish_execution(dir: &Path, summary: &str) -> Result<String> {
     if summary.trim().is_empty() {
-        bail!("`summary` is empty: write the summary of the execution, for the reviewer");
+        bail!("`summary` is empty: write the summary of the deliverable, for the reviewer");
     }
+    let Some(id) = crate::harness::run::building_deliverable(dir)? else {
+        bail!("`finish_execution` rejected: no deliverable is being built");
+    };
     let tasks = crate::harness::backlog::load_backlog(dir)?;
     let pending: Vec<&str> = tasks
         .iter()
-        .filter(|t| !t.status().is_closed())
+        .filter(|t| t.deliverable == id && !t.status().is_closed())
         .map(|t| t.id.as_str())
         .collect();
     if !pending.is_empty() {
         bail!(
-            "`finish_execution` rejected: unchecked tasks remaining in `backlog.yaml`: {}",
+            "`finish_execution` rejected: tasks of {id} still to finish: {}",
             pending.join(", ")
         );
     }
-    crate::harness::state::write_body(dir, EXECUTION_FILE, summary)?;
-    update_state_typed(dir, EXECUTION_FILE, &[("status", "APPROVED")])?;
-    Ok(Vec::new())
+    let file = crate::harness::folders::execution_file(&id);
+    std::fs::create_dir_all(dir.join(crate::harness::folders::deliverable_folder(&id)))?;
+    crate::harness::state::write_body(dir, &file, summary)?;
+    Ok(file)
 }
 
-/// Set by the lead with its summary, it lets the review start.
+/// Each deliverable is built or accepted, with its summary: the review can start.
 pub fn execution_approved(dir: &Path) -> Result<bool> {
-    let state = crate::harness::state::simple_state(dir, EXECUTION_FILE)?;
-    Ok(state.status == Some(crate::harness::state::Status::Approved))
+    if !crate::harness::backlog::all_deliverables_finished(dir)? {
+        return Ok(false);
+    }
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let has_summary = |id: &str| {
+        dir.join(crate::harness::folders::execution_file(id))
+            .exists()
+    };
+    Ok(deliverables.iter().all(|d| has_summary(&d.id)))
 }
 
 pub fn is_valid_task_id(task_id: &str) -> bool {
@@ -640,8 +649,11 @@ mod tests {
         let dir = temp_dir("exec-pending");
         phase4_blackboard(&dir);
         let err = finish_execution(&dir, "summary").unwrap_err();
+        assert!(err.to_string().contains("no deliverable"), "got: {err}");
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
+        let err = finish_execution(&dir, "summary").unwrap_err();
         assert!(err.to_string().contains("T-1"), "got: {err}");
-        assert!(!dir.join(super::EXECUTION_FILE).exists());
+        assert!(!dir.join("deliverables").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 
