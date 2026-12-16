@@ -386,6 +386,13 @@ async fn subagent_stream_once(
     Ok(handler.into_output())
 }
 
+async fn wait_optional_abort(abort_signal: &Option<AbortSignal>) {
+    match abort_signal {
+        Some(signal) => wait_abort_signal(signal).await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Streams when the global `stream` flag is on. Transient errors are retried.
 async fn subagent_chat_completions(
     client: &dyn crate::client::Client,
@@ -398,17 +405,25 @@ async fn subagent_chat_completions(
     loop {
         attempt += 1;
         let result = if !data.stream {
-            client
-                .chat_completions(data.clone())
-                .await
-                .context("Failed to call chat-completions api")
-                .context("Sub-agent chat-completions call failed")
+            tokio::select! {
+                biased;
+                _ = wait_optional_abort(&abort_signal) => {
+                    bail!("Sub-agent interrupted (CTRL+C)");
+                }
+                res = client.chat_completions(data.clone()) => {
+                    res.context("Failed to call chat-completions api")
+                        .context("Sub-agent chat-completions call failed")
+                }
+            }
         } else {
             subagent_stream_once(client, config, data.clone(), abort_signal.clone()).await
         };
         match result {
             Ok(output) => return Ok(output),
             Err(e) => {
+                if abort_signal.as_ref().is_some_and(is_aborted) {
+                    return Err(e);
+                }
                 if attempt < LLM_MAX_ATTEMPTS && is_transient_llm_error(&e) {
                     let backoff = LLM_RETRY_BACKOFF_MS[(attempt - 1) as usize];
                     crate::harness::activity::log_event(
@@ -425,7 +440,13 @@ async fn subagent_chat_completions(
                         0,
                         0.0,
                     );
-                    tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
+                    tokio::select! {
+                        biased;
+                        _ = wait_optional_abort(&abort_signal) => {
+                            bail!("Sub-agent interrupted (CTRL+C)");
+                        }
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(backoff)) => {}
+                    }
                     continue;
                 }
                 return Err(e);
@@ -531,6 +552,9 @@ pub(crate) async fn run_subagent_session_inner(
         let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
             biased;
+            _ = wait_optional_abort(&abort_signal) => {
+                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+            }
             _ = tokio::signal::ctrl_c(), if is_design => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
@@ -594,6 +618,10 @@ pub(crate) async fn run_subagent_session_inner(
             .iter()
             .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name) || is_code_tool(&v.name));
         let results = tokio::select! {
+            biased;
+            _ = wait_optional_abort(&abort_signal), if !handles_ctrl_c => {
+                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+            }
             _ = tokio::signal::ctrl_c(), if is_design && !handles_ctrl_c => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
