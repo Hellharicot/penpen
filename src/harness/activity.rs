@@ -30,15 +30,18 @@ pub const WITHOUT_PRICE: &str = ", no price";
 
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
-/// What the rows logged from now on are about, such as `D-2/T-5`.
-static SUBJECT: Mutex<String> = Mutex::new(String::new());
+/// What the rows logged from now on are about, such as `D-2/T-5`, for each lane: the build
+/// works on a task while the user talks to the design.
+static SUBJECT: Mutex<[String; 2]> = Mutex::new([String::new(), String::new()]);
 
 pub fn set_subject(subject: &str) {
-    *SUBJECT.lock().unwrap_or_else(|v| v.into_inner()) = subject.to_string();
+    let lane = crate::harness::lane::current().index();
+    SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane] = subject.to_string();
 }
 
 pub fn current_subject() -> String {
-    SUBJECT.lock().unwrap_or_else(|v| v.into_inner()).clone()
+    let lane = crate::harness::lane::current().index();
+    SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane].clone()
 }
 
 pub fn csv_escape(field: &str) -> String {
