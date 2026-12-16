@@ -46,7 +46,7 @@ fn prompt_chat_shows_billed_totals_like_stats() {
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("15"));
     let segment: crate::config::settings::StatusSegment =
         serde_yaml_ng::from_str("fields: [tokens, cached, context]").unwrap();
-    config.settings.repl.write().status = vec![segment];
+    config.settings.tui.write().status = vec![segment];
     let status = crate::utils::style::strip_ansi(&config.render_status());
     assert_eq!(status, "1.2k tok │ 40% cached │ 15% context", "{status}");
 }

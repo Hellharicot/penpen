@@ -1,4 +1,4 @@
-//! The status line above the input: the fields that `repl.status` lists, in the colors of the
+//! The status line above the input: the fields that `tui.status` lists, in the colors of the
 //! palette. It becomes the status bar of the terminal UI.
 use super::usage::{cache_hit_rate, format_cost};
 use crate::chat::{Conversation, RoleLike};
@@ -13,7 +13,7 @@ impl Conversation {
     /// The status, then the line where the user types.
     pub fn render_prompt_left(&self) -> String {
         let segments = self.status_segments();
-        match self.settings.repl.read().status_style.as_str() {
+        match self.settings.tui.read().status_style.as_str() {
             "blocks" => blocks(&segments),
             _ => plain(&segments),
         }
@@ -32,7 +32,7 @@ impl Conversation {
             .map_or(status.clone(), |v| v.0.to_string())
     }
 
-    /// Each segment of `repl.status`, with the text of its fields that have a value.
+    /// Each segment of `tui.status`, with the text of its fields that have a value.
     fn status_segments(&self) -> Vec<(String, StatusSegment)> {
         let variables = self.generate_prompt_context();
         let get = |name: &str| variables.get(name).filter(|v| !v.is_empty()).cloned();
@@ -65,7 +65,7 @@ impl Conversation {
                 _ => None,
             }
         };
-        let segments = self.settings.repl.read().status.clone();
+        let segments = self.settings.tui.read().status.clone();
         let mut out = vec![];
         for segment in segments {
             let mut text = String::new();

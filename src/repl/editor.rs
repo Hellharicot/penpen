@@ -47,7 +47,7 @@ pub fn create_editor(config: &AppContext) -> Result<Reedline> {
     crate::harness::build::set_printer(printer.sender());
     editor = editor.with_external_printer(printer);
 
-    if let Ok(cmd) = config.settings.repl.read().editor() {
+    if let Ok(cmd) = config.settings.tui.read().editor() {
         let temp_file = temp_file("-repl-", ".md");
         let command = process::Command::new(cmd);
         editor = editor.with_buffer_editor(command, temp_file);
@@ -83,7 +83,7 @@ fn extra_keybindings(keybindings: &mut Keybindings) {
 }
 
 fn create_edit_mode(config: &AppContext) -> Box<dyn EditMode> {
-    let edit_mode: Box<dyn EditMode> = if config.settings.repl.read().keybindings == "vi" {
+    let edit_mode: Box<dyn EditMode> = if config.settings.tui.read().keybindings == "vi" {
         let mut insert_keybindings = default_vi_insert_keybindings();
         extra_keybindings(&mut insert_keybindings);
         Box::new(Vi::new(

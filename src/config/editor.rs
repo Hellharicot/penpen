@@ -1,5 +1,5 @@
 use crate::config::paths;
-use crate::config::settings::ReplSettings;
+use crate::config::settings::TuiSettings;
 use crate::utils::edit_file;
 
 use anyhow::{Result, anyhow};
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 static EDITOR: OnceLock<Option<String>> = OnceLock::new();
 
-impl ReplSettings {
+impl TuiSettings {
     pub fn edit_config(&self) -> Result<()> {
         self.edit(&paths::config_file())
     }

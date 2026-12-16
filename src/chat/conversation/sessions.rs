@@ -361,7 +361,7 @@ impl Conversation {
         };
         let session_path = self.session_file(&name);
         self.save_session(Some(&name))?;
-        let editor = self.settings.repl.read().editor()?;
+        let editor = self.settings.tui.read().editor()?;
         edit_file(&editor, &session_path).with_context(|| {
             format!(
                 "Failed to edit '{}' with '{editor}'",

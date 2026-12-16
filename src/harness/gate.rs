@@ -99,7 +99,7 @@ pub fn read_label(file: &str) -> String {
 
 /// In the editor of the user, who can also change it. Its errors are shown: the menu goes on.
 pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
-    let editor = settings.repl.read().editor();
+    let editor = settings.tui.read().editor();
     let path = dir.join(file);
     let open = async || -> Result<()> {
         // What was changed before is not the doing of the user now.
@@ -154,7 +154,7 @@ mod tests {
         .unwrap();
         fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
         let settings = Settings::default();
-        settings.repl.write().editor = Some(editor.display().to_string());
+        settings.tui.write().editor = Some(editor.display().to_string());
         fs::write(dir.join("next"), "objectives: []\n# mine\n").unwrap();
         open_document(&settings, &dir, "specs.yaml").await;
         let text = fs::read_to_string(dir.join("specs.yaml")).unwrap();
