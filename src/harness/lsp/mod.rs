@@ -40,11 +40,13 @@ const MAX_LISTED: usize = 20;
 const MAX_REFERENCES_WITH_CODE: usize = 60;
 const MAX_LINE_CHARS: usize = 160;
 
-/// Those of the running agent, which stop with its session: they can take gigabytes.
-static SERVERS: Mutex<Vec<LanguageServer>> = Mutex::new(vec![]);
+/// Those of the running agent of each lane, which stop with its session: they can take
+/// gigabytes. An agent of the design that ends does not stop those of the build.
+static SERVERS: [Mutex<Vec<LanguageServer>>; 2] = [Mutex::new(vec![]), Mutex::new(vec![])];
 
 fn running_servers() -> MutexGuard<'static, Vec<LanguageServer>> {
-    SERVERS.lock().unwrap_or_else(|err| err.into_inner())
+    let lane = crate::harness::lane::current().index();
+    SERVERS[lane].lock().unwrap_or_else(|err| err.into_inner())
 }
 
 pub fn is_code_tool(name: &str) -> bool {

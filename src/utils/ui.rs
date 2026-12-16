@@ -85,6 +85,11 @@ pub trait Ui {
     fn answer(&self, prompt: &str) -> Option<String>;
     /// What follows starts on a line of its own, such as after a reply that streamed.
     fn start_line(&self) {}
+    /// Whether a reply is shown as it streams: not for the build, which runs beside the
+    /// design.
+    fn shows_streams(&self) -> bool {
+        true
+    }
 }
 
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
@@ -121,6 +126,10 @@ pub fn text(text: &str) {
 
 pub fn start_line() {
     with(|ui| ui.start_line());
+}
+
+pub fn shows_streams() -> bool {
+    with(|ui| ui.shows_streams())
 }
 
 pub fn heading(title: &str) {
