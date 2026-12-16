@@ -1,5 +1,5 @@
 //! What the user is shown, and asked, before an agent's work is kept.
-use crate::config::settings::{Approval, Settings};
+use crate::config::settings::{AskBefore, Settings};
 use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::snapshot::Snapshot;
 use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
@@ -135,7 +135,7 @@ pub async fn ask_commit(
             }
             Some(choice @ (Choice::Commit | Choice::CommitAll)) => {
                 if matches!(choice, Choice::CommitAll) {
-                    settings.harness.write().approval = Approval::Merge;
+                    settings.harness.write().ask_before = AskBefore::Merge;
                 }
                 let is_changed = Snapshot::take(repo)?.tree != after.tree;
                 return Ok(Decision::Commit { is_changed });

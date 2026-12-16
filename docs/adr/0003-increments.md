@@ -154,7 +154,7 @@ code:
     review_rounds: 2     # new
 ```
 
-The defaults are the current values. A value below 1 is refused, except `fixer_questions: 0`, which means the fixer never asks. Hard-coded numbers that bound agents should generally be settings with a default. There is no release yet, so renaming `approval` needs no migration.
+The defaults are the current values. A value below 1 is refused: with `fixer_questions: 0`, the fixer's questions would go straight to the user, which only pilots talk to. Hard-coded numbers that bound agents should generally be settings with a default. There is no release yet, so renaming `approval` needs no migration.
 
 ### 8. The agents
 

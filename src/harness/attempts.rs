@@ -1,5 +1,7 @@
 //! What was tried on each task of Phase 4: why it failed, and the advice for the next
 //! attempt. In RAM only: a new phase starts from nothing.
+use crate::config::settings::HarnessLimits;
+
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
@@ -11,9 +13,6 @@ struct Attempt {
     advice: Option<String>,
 }
 
-/// How often a task can have its outline completed. After that, the attempt failed.
-const MAX_SCOPE_GAPS: usize = 2;
-
 #[derive(Debug, Default)]
 struct ScopeGaps {
     count: usize,
@@ -21,10 +20,22 @@ struct ScopeGaps {
     open: Option<String>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Attempts {
     failures: HashMap<String, Vec<Attempt>>,
     gaps: HashMap<String, ScopeGaps>,
+    /// How often a task can have its outline completed. After that, the attempt failed.
+    outline_gaps: usize,
+}
+
+impl Default for Attempts {
+    fn default() -> Self {
+        Self {
+            failures: HashMap::new(),
+            gaps: HashMap::new(),
+            outline_gaps: HarnessLimits::default().outline_gaps,
+        }
+    }
 }
 
 impl Attempts {
@@ -60,8 +71,9 @@ impl Attempts {
     }
 
     fn report_gap(&mut self, task_id: &str, missing: &str) -> bool {
+        let limit = self.outline_gaps;
         let gaps = self.gaps.entry(task_id.to_string()).or_default();
-        if gaps.count >= MAX_SCOPE_GAPS {
+        if gaps.count >= limit {
             return false;
         }
         gaps.count += 1;
@@ -89,6 +101,11 @@ impl Attempts {
 
 fn attempts() -> MutexGuard<'static, Attempts> {
     ATTEMPTS.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+/// Read again before each task, so a changed `config.yaml` applies to the next one.
+pub fn use_limits(limits: &HarnessLimits) {
+    attempts().outline_gaps = limits.outline_gaps;
 }
 
 pub fn failure_count(task_id: &str) -> usize {

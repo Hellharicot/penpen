@@ -46,13 +46,13 @@ When the specs are finished, the menu also offers to skip the audit. It is recor
 
 ## Checking the Work
 
-Each task is a commit on the `penpen` branch. You choose when you check, with `code.approval` in `config.yaml`, or `:set approval merge` until you leave:
+Each task is a commit on the `penpen` branch. You choose when you check, with `code.ask_before` in `config.yaml`, or `:set ask_before merge` until you leave:
 
-| `approval` | You check |
-| ---------- | --------- |
-| `edit`     | Each change, before it is written. Then as with `commit`. |
-| `commit`   | Each task, once its success command passes and before it is committed. This is the default. |
-| `merge`    | The whole branch, at the end of the review. |
+| `ask_before` | You check |
+| ------------ | --------- |
+| `edit`       | Each change, before it is written. Then as with `commit`. |
+| `commit`     | Each task, once its success command passes and before it is committed. This is the default. |
+| `merge`      | The whole branch, at the end of the review. |
 
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
@@ -67,7 +67,7 @@ Whatever the level, you are always asked before:
 
 Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `%dev%` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
 
-When `%dev%` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task, then it counts as a failed attempt.
+When `%dev%` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task (`code.limits.outline_gaps`), then it counts as a failed attempt.
 
 When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
 
@@ -82,7 +82,7 @@ After each failed attempt, `%lead%` chooses who goes on:
 - `%fixer%`, when the cause has to be found with commands;
 - you, when only you can decide.
 
-After the third failure, you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice.
+After the third failure (`code.limits.task_failures`), you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice.
 
 Once all the tasks are done, `%lead%` writes `execution.md`: what each task changed, what failed, who helped, what you accepted without its check, and what stays fragile. `%reviewer%` reads it first.
 

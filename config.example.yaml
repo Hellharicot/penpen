@@ -91,9 +91,15 @@ files:
 
 # ---- CODE mode ----
 code:
-  # When you check the work: `edit` for each change, `commit` for each task before it is
-  # committed, `merge` for the whole branch at the end. See also `:set approval`.
-  approval: commit
+  # When PenPen asks you to check the work: before each `edit`, before each `commit` of a
+  # task, or only before the `merge` of the whole branch. See also `:set ask_before`.
+  ask_before: commit
+  # How long agents try before you decide. Each one is 1 or more.
+  limits:
+    task_failures: 3              # Failed attempts on a task: the last one goes to you
+    outline_gaps: 2               # Times the outline of a task can be completed
+    fixer_questions: 3            # Questions the fixer asks the lead in one attempt, then you
+    review_rounds: 2              # Reviews that reject the same deliverable
   # The commands also apply to the `read` and `shell` toolkits, outside of CODE mode.
   # Agents can read your project without asking (ls, cat, rg, git log...). Anything else
   # needs your approval, unless you list it here. Each entry is the start of a command:

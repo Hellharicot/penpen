@@ -375,7 +375,7 @@ pub struct LanguageServerConfig {
 /// When the user checks the work of the agents of CODE mode. Each one includes the next.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Approval {
+pub enum AskBefore {
     /// Each change of a file, before it is made.
     Edit,
     /// Each task, before it is committed.
@@ -385,7 +385,7 @@ pub enum Approval {
     Merge,
 }
 
-impl Approval {
+impl AskBefore {
     pub const NAMES: [(&str, Self); 3] = [
         ("edit", Self::Edit),
         ("commit", Self::Commit),
@@ -400,15 +400,61 @@ impl Approval {
 
 impl Settings {
     /// For the code that knows nothing else of CODE mode.
-    pub fn approval(&self) -> Approval {
-        self.harness.read().approval
+    pub fn ask_before(&self) -> AskBefore {
+        self.harness.read().ask_before
     }
 
-    pub fn set_approval(&self, name: &str) -> Result<()> {
-        let Some((_, approval)) = Approval::NAMES.iter().find(|(v, _)| *v == name) else {
-            bail!("`approval` is `edit`, `commit` or `merge`");
+    pub fn set_ask_before(&self, name: &str) -> Result<()> {
+        let Some((_, ask_before)) = AskBefore::NAMES.iter().find(|(v, _)| *v == name) else {
+            bail!("`ask_before` is `edit`, `commit` or `merge`");
         };
-        self.harness.write().approval = *approval;
+        self.harness.write().ask_before = *ask_before;
+        Ok(())
+    }
+
+    /// For the code that knows nothing else of CODE mode.
+    pub fn harness_limits(&self) -> HarnessLimits {
+        self.harness.read().limits
+    }
+}
+
+/// How long agents try before the user is asked. Rust enforces them, never a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HarnessLimits {
+    /// Failed attempts on a task. The last one goes to the user, whoever the lead chose.
+    pub task_failures: usize,
+    /// Times the outline of a task can be completed. After that, a gap is a failure.
+    pub outline_gaps: usize,
+    /// Questions of the fixer the lead answers in one attempt. Then they go to the user.
+    pub fixer_questions: usize,
+    /// Reviews that reject the same deliverable before the user decides.
+    pub review_rounds: usize,
+}
+
+impl Default for HarnessLimits {
+    fn default() -> Self {
+        Self {
+            task_failures: 3,
+            outline_gaps: 2,
+            fixer_questions: 3,
+            review_rounds: 2,
+        }
+    }
+}
+
+impl HarnessLimits {
+    pub fn check(&self) -> Result<()> {
+        for (name, value) in [
+            ("task_failures", self.task_failures),
+            ("outline_gaps", self.outline_gaps),
+            ("fixer_questions", self.fixer_questions),
+            ("review_rounds", self.review_rounds),
+        ] {
+            if value == 0 {
+                bail!("`code.limits.{name}` must be 1 or more");
+            }
+        }
         Ok(())
     }
 }
@@ -417,7 +463,8 @@ impl Settings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
-    pub approval: Approval,
+    pub ask_before: AskBefore,
+    pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
     pub read_commands: Vec<String>,
@@ -437,7 +484,8 @@ pub struct HarnessSettings {
 impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
-            approval: Approval::default(),
+            ask_before: AskBefore::default(),
+            limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,

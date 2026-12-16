@@ -23,7 +23,7 @@ pub(super) const SETTABLE: [&str; 18] = [
     "save",
     "highlight",
     "show_thinking",
-    "approval",
+    "ask_before",
 ];
 
 impl Conversation {
@@ -107,7 +107,7 @@ impl Conversation {
                 let value = token.parse().with_context(|| "Invalid value")?;
                 config.settings.display.write().show_thinking = value;
             }
-            "approval" => config.settings.set_approval(token)?,
+            "ask_before" => config.settings.set_ask_before(token)?,
             "reasoning" => {
                 config.conversation.write().set_reasoning(value);
             }
@@ -165,13 +165,13 @@ mod tests {
     }
 
     #[test]
-    fn set_approval_takes_one_of_the_levels() {
+    fn set_ask_before_takes_one_of_the_levels() {
         let global = AppContext::default();
-        assert_eq!(global.settings.approval().name(), "commit");
-        Conversation::update(&global, "approval merge").unwrap();
-        assert_eq!(global.settings.approval().name(), "merge");
-        assert!(Conversation::update(&global, "approval never").is_err());
-        assert_eq!(global.settings.approval().name(), "merge");
+        assert_eq!(global.settings.ask_before().name(), "commit");
+        Conversation::update(&global, "ask_before merge").unwrap();
+        assert_eq!(global.settings.ask_before().name(), "merge");
+        assert!(Conversation::update(&global, "ask_before never").is_err());
+        assert_eq!(global.settings.ask_before().name(), "merge");
     }
 
     #[test]

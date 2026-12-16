@@ -55,7 +55,7 @@ In the REPL, `:model` lists them all: the current one in green, the active ones,
 | `tools` | Whether tools are on, which ones outside of agents, and their limits |
 | `history` | What is kept of conversations, and when sessions are compressed |
 | `files` | The programs that read PDF, Word and other files |
-| `code` | CODE mode: approval, the commands you trust, language servers, limits |
+| `code` | CODE mode: when you are asked, the commands you trust, language servers, how long agents try |
 | `requests` | Streaming, whether the model gets the date, the user agent |
 
 [config.example.yaml](../config.example.yaml) describes each setting.

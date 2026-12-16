@@ -59,11 +59,12 @@ impl Next {
     }
 
     /// When the lead chose no one: the explorer, then the fixer, then the user.
-    pub fn by_default(failures: usize) -> Self {
+    /// The fixer comes just before the user, and the explorer before it.
+    pub fn by_default(failures: usize, task_failures: usize) -> Self {
         match failures {
-            0 | 1 => Self::Explorer,
-            2 => Self::Fixer,
-            _ => Self::User,
+            v if v >= task_failures => Self::User,
+            v if v + 1 == task_failures => Self::Fixer,
+            _ => Self::Explorer,
         }
     }
 
@@ -310,6 +311,19 @@ mod tests {
     use crate::harness::backlog::BacklogTask;
 
     use serde_json::json;
+
+    #[test]
+    fn by_default_the_fixer_comes_just_before_the_user() {
+        use super::Next;
+        let routes = |limit| {
+            (1..=limit)
+                .map(|v| Next::by_default(v, limit))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(routes(3), [Next::Explorer, Next::Fixer, Next::User]);
+        assert_eq!(routes(1), [Next::User]);
+        assert_eq!(routes(4)[..2], [Next::Explorer, Next::Explorer]);
+    }
 
     #[test]
     fn each_task_has_its_memory() {

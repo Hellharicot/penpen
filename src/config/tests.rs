@@ -359,3 +359,19 @@ fn what_penpen_keeps_is_for_its_owner_only() {
     assert_eq!(mode(&old), 0o700);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn limits_are_one_or_more() {
+    let code = load("code:\n  limits:\n    task_failures: 5\n").0;
+    let limits = code.harness_limits();
+    assert_eq!((limits.task_failures, limits.outline_gaps), (5, 2));
+    for name in [
+        "task_failures",
+        "outline_gaps",
+        "fixer_questions",
+        "review_rounds",
+    ] {
+        let err = ConfigFile::parse(&format!("code:\n  limits:\n    {name}: 0\n")).unwrap_err();
+        assert!(err.to_string().contains(name), "{err}");
+    }
+}

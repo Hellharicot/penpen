@@ -147,6 +147,7 @@ impl ConfigFile {
         }
         Palette::from_config(&file.colors).context("Invalid `colors` in config.yaml")?;
         ReplSettings::check_status(&file.repl.status, &file.repl.status_style)?;
+        file.code.limits.check()?;
         for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
             let loaders = file.files.loaders.entry(extension.to_string());
             loaders.or_insert_with(|| command.to_string());
