@@ -33,7 +33,11 @@ pub fn set_printer(sender: SyncSender<String>) {
 /// One line above the line the user types. Dropped when no REPL reads lines, or when too
 /// many wait: the log has them all.
 pub fn step(text: &str) {
-    let line = format!("  build │ {}", text.lines().next().unwrap_or_default());
+    let summary = text.lines().next().unwrap_or_default();
+    if crate::utils::ui::step(summary) {
+        return;
+    }
+    let line = format!("  build │ {summary}");
     match PRINTER.lock().as_ref() {
         Some(printer) => {
             let _ = printer.try_send(line);
@@ -56,7 +60,9 @@ where
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(false);
     }
-    crate::utils::ui::set_ui(Box::new(LaneUi));
+    if !crate::utils::ui::is_tui() {
+        crate::utils::ui::set_ui(Box::new(LaneUi));
+    }
     let signal = create_abort_signal();
     *SIGNAL.lock() = Some(signal.clone());
     let started = lane::spawn_build(config, move |build| async move {
@@ -78,7 +84,8 @@ pub fn stop() -> bool {
     if let Some(signal) = SIGNAL.lock().as_ref() {
         signal.set_ctrlc();
     }
-    // Wake any question blocked waiting for `:answer` so the build can exit cleanly.
+    // Wake any question blocked waiting for `:answer` or in the TUI approval queue.
+    crate::utils::ui::cancel_build_prompts();
     CHANGED.notify_all();
     true
 }
@@ -166,6 +173,10 @@ pub fn turn(title: &str) -> Option<Turn> {
     if is_stopped() {
         return None;
     }
+    // Under the TUI, Build output goes to its own circuit buffer and prompts queue in the TUI.
+    if crate::utils::ui::is_tui() {
+        return Some(Turn { id: None });
+    }
     let mut queue = QUEUE.lock();
     let id = queue.next;
     queue.next += 1;
@@ -187,6 +198,9 @@ pub fn turn(title: &str) -> Option<Turn> {
 pub async fn turn_async(title: &str) -> Option<Turn> {
     if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
         return Some(Turn { id: None });
+    }
+    if crate::utils::ui::is_tui() {
+        return (!is_stopped()).then_some(Turn { id: None });
     }
     let title = title.to_string();
     tokio::task::spawn_blocking(move || turn(&title))

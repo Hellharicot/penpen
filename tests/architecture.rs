@@ -58,6 +58,8 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("repl", "harness"),
     ("repl", "render"),
     ("repl", "utils"),
+    ("tui", "harness"),
+    ("tui", "utils"),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

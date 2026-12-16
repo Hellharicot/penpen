@@ -1,0 +1,407 @@
+//! Sync/async bridge between PenPen's `Ui` trait and the Ratatui event loop.
+use super::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
+use crate::harness::lane;
+use crate::utils::style::Line;
+use crate::utils::ui::{Message, Pick, Terminal, Ui};
+
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use std::sync::mpsc::{SyncSender, sync_channel};
+
+/// Sender side of the TUI channel. Cheap to clone and safe to use from sync or async code.
+#[derive(Clone, Debug)]
+pub struct TuiHandle {
+    tx: UnboundedSender<TuiEvent>,
+}
+
+impl TuiHandle {
+    pub fn channel() -> (Self, UnboundedReceiver<TuiEvent>) {
+        let (tx, rx) = unbounded_channel();
+        (Self { tx }, rx)
+    }
+
+    pub fn send(&self, event: TuiEvent) {
+        let _ = self.tx.send(event);
+    }
+
+    pub fn show(&self, circuit: CircuitId, message: Message) {
+        self.send(TuiEvent::Show { circuit, message });
+    }
+
+    pub fn styled_lines(&self, circuit: CircuitId, lines: Vec<Line>) {
+        self.send(TuiEvent::StyledLines { circuit, lines });
+    }
+
+    pub fn stream_start(&self, circuit: CircuitId) {
+        self.send(TuiEvent::StreamStart { circuit });
+    }
+
+    pub fn stream_chunk(&self, circuit: CircuitId, chunk: StreamChunk) {
+        self.send(TuiEvent::StreamChunk { circuit, chunk });
+    }
+
+    pub fn stream_end(&self, circuit: CircuitId) {
+        self.send(TuiEvent::StreamEnd { circuit });
+    }
+
+    pub fn set_spinner(&self, circuit: CircuitId, message: Option<String>) {
+        self.send(TuiEvent::Spinner { circuit, message });
+    }
+
+    pub fn step(&self, circuit: CircuitId, text: impl Into<String>) {
+        self.send(TuiEvent::Step {
+            circuit,
+            text: text.into(),
+        });
+    }
+
+    pub fn start_line(&self, circuit: CircuitId) {
+        self.send(TuiEvent::StartLine { circuit });
+    }
+
+    pub fn error(&self, circuit: CircuitId, text: impl Into<String>) {
+        self.send(TuiEvent::Error {
+            circuit,
+            text: text.into(),
+        });
+    }
+
+    pub fn cancel_prompts(&self, circuit: CircuitId) {
+        self.send(TuiEvent::CancelPrompts { circuit });
+    }
+
+    /// Sends a synchronous prompt request and waits for the TUI modal's reply.
+    fn ask<T>(
+        &self,
+        circuit: CircuitId,
+        make: impl FnOnce(SyncSender<Option<T>>) -> PromptRequest,
+    ) -> Option<T> {
+        let (reply_tx, reply_rx) = sync_channel(1);
+        let request = make(reply_tx);
+        if self.tx.send(TuiEvent::Prompt { circuit, request }).is_err() {
+            return None;
+        }
+        reply_rx.recv().ok().flatten()
+    }
+
+    /// Suspends the TUI alternate screen while `work` runs (e.g. an external editor),
+    /// always signaling resume even if `work` errors or panics.
+    pub fn suspend_for<T>(&self, work: impl FnOnce() -> T) -> T {
+        let (ready_tx, ready_rx) = sync_channel(1);
+        let (resume_tx, resume_rx) = sync_channel(1);
+        if self
+            .tx
+            .send(TuiEvent::Suspend {
+                ready: ready_tx,
+                resume: resume_rx,
+            })
+            .is_err()
+        {
+            return work();
+        }
+        let _ = ready_rx.recv();
+        let _resume = ResumeOnDrop(Some(resume_tx));
+        work()
+    }
+}
+
+struct ResumeOnDrop(Option<SyncSender<()>>);
+
+impl Drop for ResumeOnDrop {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+pub fn current_circuit() -> CircuitId {
+    CircuitId::from(lane::current())
+}
+
+/// `Ui` implementation that routes all messages, streams, spinners, editor handoffs and
+/// prompts to the Ratatui event loop, tagging each event with the calling thread's circuit.
+#[derive(Clone, Debug)]
+pub struct TuiUi {
+    handle: TuiHandle,
+}
+
+impl TuiUi {
+    pub fn new(handle: TuiHandle) -> Self {
+        Self { handle }
+    }
+}
+
+impl Ui for TuiUi {
+    fn show(&self, message: Message) {
+        self.handle.show(current_circuit(), message);
+    }
+
+    fn choose(&self, title: &str, options: &[String]) -> Option<usize> {
+        if options.is_empty() {
+            return None;
+        }
+        self.handle.ask(current_circuit(), |reply| PromptRequest::Choose {
+            title: title.to_string(),
+            options: options.to_vec(),
+            reply,
+        })
+    }
+
+    fn choose_many(
+        &self,
+        title: &str,
+        options: &[String],
+        chosen: &[usize],
+        help: &str,
+    ) -> Option<Vec<usize>> {
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::ChooseMany {
+                title: title.to_string(),
+                options: options.to_vec(),
+                chosen: chosen.to_vec(),
+                help: help.to_string(),
+                reply,
+            })
+    }
+
+    fn secret(&self, prompt: &str, help: &str) -> Option<String> {
+        self.handle.ask(current_circuit(), |reply| PromptRequest::Secret {
+            prompt: prompt.to_string(),
+            help: help.to_string(),
+            reply,
+        })
+    }
+
+    fn pick(&self, pick: &Pick) -> Option<usize> {
+        self.handle.ask(current_circuit(), |reply| PromptRequest::Pick {
+            pick: pick.clone(),
+            reply,
+        })
+    }
+
+    fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
+        self.handle.ask(current_circuit(), |reply| PromptRequest::Confirm {
+            prompt: prompt.to_string(),
+            default_yes,
+            reply,
+        })
+    }
+
+    fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
+        let text = self.handle.ask(current_circuit(), |reply| PromptRequest::EditText {
+            prompt: prompt.to_string(),
+            initial: initial.to_string(),
+            reply,
+        })?;
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    }
+
+    fn answer(&self, prompt: &str) -> Option<String> {
+        self.handle.ask(current_circuit(), |reply| PromptRequest::Answer {
+            prompt: prompt.to_string(),
+            reply,
+        })
+    }
+
+    fn start_line(&self) {
+        self.handle.start_line(current_circuit());
+    }
+
+    /// Both Design and Build stream into their own circuit buffers in TUI mode.
+    fn shows_streams(&self) -> bool {
+        true
+    }
+
+    fn is_tui(&self) -> bool {
+        true
+    }
+
+    fn styled_lines(&self, lines: &[Line]) -> bool {
+        self.handle.styled_lines(current_circuit(), lines.to_vec());
+        true
+    }
+
+    fn stream_start(&self) {
+        self.handle.stream_start(current_circuit());
+    }
+
+    fn stream_thinking(&self, text: &str) {
+        self.handle
+            .stream_chunk(current_circuit(), StreamChunk::Thinking(text.to_string()));
+    }
+
+    fn stream_text(&self, text: &str) {
+        self.handle
+            .stream_chunk(current_circuit(), StreamChunk::Text(text.to_string()));
+    }
+
+    fn stream_end(&self) {
+        self.handle
+            .stream_chunk(current_circuit(), StreamChunk::Done);
+        self.handle.stream_end(current_circuit());
+    }
+
+    fn error(&self, text: &str) -> bool {
+        self.handle.error(current_circuit(), text);
+        true
+    }
+
+    fn spinner(&self, message: Option<&str>) -> bool {
+        self.handle
+            .set_spinner(current_circuit(), message.map(str::to_string));
+        true
+    }
+
+    fn step(&self, text: &str) -> bool {
+        self.handle.step(CircuitId::Build, text);
+        true
+    }
+
+    fn cancel_build_prompts(&self) {
+        self.handle.cancel_prompts(CircuitId::Build);
+    }
+
+    fn suspend_external(&self, work: &mut dyn FnMut()) {
+        self.handle.suspend_for(work);
+    }
+}
+
+/// Restores the plain `Terminal` UI when dropped so shutdown never leaves a dead TUI sender.
+pub struct ActiveGuard;
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        crate::utils::ui::set_ui(Box::new(Terminal));
+    }
+}
+
+/// Installs `TuiUi` as the process UI and returns the channel + restoration guard.
+pub fn activate() -> (TuiHandle, UnboundedReceiver<TuiEvent>, ActiveGuard) {
+    let (handle, rx) = TuiHandle::channel();
+    crate::utils::ui::set_ui(Box::new(TuiUi::new(handle.clone())));
+    (handle, rx, ActiveGuard)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{TuiHandle, TuiUi};
+    use crate::chat::AppContext;
+    use crate::tui::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
+    use crate::utils::ui::{Kind, Message, Ui};
+
+    #[test]
+    fn tui_ui_routes_messages_and_prompts_with_circuit_tag() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        assert!(ui.is_tui());
+
+        ui.show(Message::Note(Kind::Done, "ready".into()));
+        match rx.try_recv().unwrap() {
+            TuiEvent::Show { circuit, message } => {
+                assert_eq!(circuit, CircuitId::Design);
+                assert_eq!(message, Message::Note(Kind::Done, "ready".into()));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let ui_clone = ui.clone();
+        let waiter = std::thread::spawn(move || ui_clone.confirm("Commit?", true));
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Prompt {
+                circuit,
+                request: PromptRequest::Confirm { prompt, default_yes, reply },
+            } => {
+                assert_eq!(circuit, CircuitId::Design);
+                assert_eq!(prompt, "Commit?");
+                assert!(default_yes);
+                reply.send(Some(true)).unwrap();
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert_eq!(waiter.join().unwrap(), Some(true));
+    }
+
+    #[test]
+    fn tui_ui_tags_build_lane_events_as_build_circuit() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let thread =
+            crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
+                assert!(ui.shows_streams());
+                ui.show(Message::Text("from build".into()));
+                ui.stream_thinking("pondering");
+                let picked = tokio::task::spawn_blocking(move || {
+                    ui.choose("Run oracle?", &["Refuse".into(), "Allow".into()])
+                })
+                .await
+                .unwrap();
+                assert_eq!(picked, Some(1));
+            })
+            .unwrap();
+
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Show { circuit, message } => {
+                assert_eq!(circuit, CircuitId::Build);
+                assert_eq!(message, Message::Text("from build".into()));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::StreamChunk { circuit, chunk } => {
+                assert_eq!(circuit, CircuitId::Build);
+                assert_eq!(chunk, StreamChunk::Thinking("pondering".into()));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Prompt {
+                circuit,
+                request: PromptRequest::Choose { reply, .. },
+            } => {
+                assert_eq!(circuit, CircuitId::Build);
+                reply.send(Some(1)).unwrap();
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn cancelled_prompt_unblocks_caller_with_none() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let waiter = std::thread::spawn(move || ui.choose("Pick?", &["a".into(), "b".into()]));
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Prompt { request, .. } => request.cancel(),
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert_eq!(waiter.join().unwrap(), None);
+    }
+
+    #[test]
+    fn suspend_for_hands_off_and_resumes_even_on_panic() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let responder = std::thread::spawn(move || {
+            let mut resumed = 0;
+            for _ in 0..2 {
+                if let Some(TuiEvent::Suspend { ready, resume }) = rx.blocking_recv() {
+                    ready.send(()).unwrap();
+                    resume.recv().unwrap();
+                    resumed += 1;
+                }
+            }
+            resumed
+        });
+
+        let value = handle.suspend_for(|| 42);
+        assert_eq!(value, 42);
+
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            handle.suspend_for(|| panic!("editor failed"));
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(responder.join().unwrap(), 2);
+    }
+}
