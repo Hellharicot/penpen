@@ -137,6 +137,9 @@ fn commands() -> Vec<ReplCommand> {
         c(":phase plan", "3. Plan the tasks", True(S::DEV), Async(dev::phase)),
         c(":phase exec", "4. Do the tasks, or go on with them", True(S::DEV), Async(dev::phase)),
         c(":phase review", "5. Review the work", True(S::DEV), Async(dev::phase)),
+        c(":answer", "Answer what the build asks", True(S::DEV), Async(dev::answer)),
+        c(":stop", "Stop the build", True(S::DEV), Plain(dev::stop)),
+        c(":resume", "Start the build again from where it was", True(S::DEV), Plain(dev::resume)),
         c(":archive delete", "Delete archived runs of this project", always, Plain(dev::delete_archives)),
         c(":exit", "Leave PenPen", always, Plain(general::exit)).shortcut(":q"),
         c(":wq", "Save the session, then leave PenPen", TrueFalse(session, S::DEV), Plain(session::save_and_exit)).shortcut(":wq"),
@@ -340,7 +343,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 18, "few enough to know them all");
+        assert_eq!(count, 21, "few enough to know them all");
     }
 
     #[test]

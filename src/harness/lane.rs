@@ -21,7 +21,6 @@ pub enum Lane {
     #[default]
     Design,
     /// The deliverables, built and reviewed one at a time.
-    #[allow(dead_code, reason = "the background build starts it")]
     Build,
 }
 
@@ -43,14 +42,12 @@ pub fn current() -> Lane {
     LANE.with(Cell::get)
 }
 
-#[allow(dead_code, reason = "the background build starts it")]
 fn mark(lane: Lane) {
     LANE.with(|v| v.set(lane));
 }
 
 /// What the build works with: the same settings, tools and blackboard, and a copy of the
 /// conversation of its own.
-#[allow(dead_code, reason = "the background build starts it")]
 pub fn build_context(config: &AppContext) -> AppContext {
     let conversation = config.conversation.read().clone();
     AppContext {
@@ -61,7 +58,6 @@ pub fn build_context(config: &AppContext) -> AppContext {
 
 /// Runs `work` with a copy of `config`, on a thread of its own whose runtime marks every
 /// one of its threads as the build, those that wait for the user included.
-#[allow(dead_code, reason = "the background build starts it")]
 pub fn spawn_build<F, Fut>(config: &AppContext, work: F) -> Result<JoinHandle<()>>
 where
     F: FnOnce(AppContext) -> Fut + Send + 'static,

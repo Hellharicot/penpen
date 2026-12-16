@@ -9,6 +9,7 @@ pub mod assets;
 pub mod attempts;
 pub mod backlog;
 pub mod blackboard;
+pub mod build;
 pub mod close;
 pub mod command_policy;
 pub mod command_runner;

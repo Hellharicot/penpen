@@ -16,7 +16,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 
 - **Messages:** `:file`, `:retry`, `:copy`
 - **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:stats`, `:exit`
-- **CODE mode:** `:code`, `:chat`, `:next`, `:archive delete`
+- **CODE mode:** `:code`, `:chat`, `:next`, `:answer`, `:stop`, `:resume`, `:archive delete`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 
 ## Files and Other Inputs

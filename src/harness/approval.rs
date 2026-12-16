@@ -36,6 +36,7 @@ pub enum Decision {
 /// Returns the refusal, if any. Only an explicit yes allows it: without a terminal, or if the
 /// menu is cancelled, the answer is no.
 pub async fn ask_edit(diff: &[String]) -> Option<Value> {
+    let _turn = crate::harness::build::turn("A change to files");
     print_diff(diff, MAX_DIFF_LINES);
     if !*IS_STDIN_TERMINAL {
         tell_refused("the change was not written");
@@ -112,6 +113,7 @@ pub async fn ask_commit(
         );
         return Ok(Decision::Stop);
     }
+    let _turn = crate::harness::build::turn(&format!("Commit {message}?"));
     crate::utils::ui::start_line();
     crate::utils::ui::heading("Ready to commit");
     show!("{}", printable(message));

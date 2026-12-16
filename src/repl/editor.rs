@@ -42,6 +42,10 @@ pub fn create_editor(config: &AppContext) -> Result<Reedline> {
         .use_bracketed_paste(true)
         .with_validator(Box::new(ReplValidator))
         .with_ansi_colors(true);
+    // What the build does in the background, printed above the line being typed.
+    let printer = reedline::ExternalPrinter::<String>::new(200);
+    crate::harness::build::set_printer(printer.sender());
+    editor = editor.with_external_printer(printer);
 
     if let Ok(cmd) = config.settings.repl.read().editor() {
         let temp_file = temp_file("-repl-", ".md");

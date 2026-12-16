@@ -125,6 +125,15 @@ async fn run_pilot_message(
             &format!("to {pilot}: {}", preview_text(message)),
         );
     }
+    // The build asks through `:answer`, while the user talks to the design.
+    if crate::harness::build::is_running() && matches!(pilot, "%lead%" | "%reviewer%") {
+        say!(
+            Next,
+            "The build runs in the background: `:answer` answers its questions, and `:stop` \
+             stops it."
+        );
+        return Ok(());
+    }
     // During the review of a deliverable, the reviewer has the user's answer.
     if pilot == "%lead%" {
         let dir = project_harness_dir()?;
@@ -134,7 +143,7 @@ async fn run_pilot_message(
             let reviewed = reviewed.await;
             crate::harness::record_repo_state();
             return match reviewed {
-                Ok(true) => run_phase4_loop(config, abort_signal).await,
+                Ok(true) => start_build(config, None),
                 Ok(false) => Ok(()),
                 Err(_) if is_aborted(&abort_signal) => {
                     say!(Paused, "%reviewer% interrupted — type a message to go on.");
@@ -158,14 +167,14 @@ async fn run_pilot_message(
     }
     // Also after the user stopped the task: it is the one way to start it again.
     if let Some(route) = lead::take_route() {
-        return resume_phase4_loop(config, abort_signal, route).await;
+        return start_build(config, Some(route));
     }
     // The final review asked for corrections: they are built at once.
     if pilot == "%reviewer%"
         && let Some(id) = correct_final_review(config, &project_harness_dir()?).await?
     {
         say!(Next, "{id} corrects what the final review found");
-        return run_phase4_loop(config, abort_signal).await;
+        return start_build(config, None);
     }
     maybe_prompt_next_phase(config, abort_signal).await
 }
@@ -435,53 +444,98 @@ async fn run_pilot_turn(
     Ok(Some(text))
 }
 
-/// Builds the deliverables one after the other, then offers to start the review. A task,
-/// or an acceptance, that failed is tried again with the help that the lead chooses.
-pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    run_phase4_loop_from(config, abort_signal, None).await
-}
-
-/// Starts with what the lead chose for the task, or the acceptance, in progress.
-async fn resume_phase4_loop(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    route: Route,
-) -> Result<()> {
-    run_phase4_loop_from(config, abort_signal, Some(route)).await
-}
-
-#[async_recursion::async_recursion]
-async fn run_phase4_loop_from(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    route: Option<Route>,
-) -> Result<()> {
-    let result = run_deliverables(config, abort_signal.clone(), route).await;
-    crate::harness::record_repo_state();
-    match result {
-        Ok(false) => Ok(()),
-        Ok(true) => {
-            if merges_each(config) {
-                // Each deliverable had its review and its merge: there is no final review.
-                let dir = project_harness_dir()?;
-                let approved = [("verdict", "APPROVED")];
-                crate::harness::state::update_state_typed(&dir, "review.md", &approved)?;
-                note(
-                    config,
-                    "feature_merged",
-                    "each deliverable was reviewed and merged",
-                );
-            }
-            crate::harness::routing::set_next_prompted(false);
-            maybe_prompt_next_phase(config, abort_signal).await
-        }
-        Err(_) if is_aborted(&abort_signal) => {
-            crate::utils::ui::start_line();
-            say!(Paused, "Phase 4 interrupted — `:phase exec` to go on.");
-            Ok(())
-        }
-        Err(err) => Err(err),
+/// Starts the build in the background, where it builds and reviews the deliverables one
+/// after the other while the user talks to the design. `route` is what the lead chose for
+/// the task, or the acceptance, in progress: it goes there first.
+pub fn start_build(config: &AppContext, route: Option<Route>) -> Result<()> {
+    let started = crate::harness::build::start(config, move |build, signal| async move {
+        build_lane(&build, signal, route).await;
+    })?;
+    match started {
+        true => say!(
+            Next,
+            "The build runs in the background: its steps show here, `:answer` answers its \
+             questions, and `:stop` stops it."
+        ),
+        false => say!(Dim, "The build runs already."),
     }
+    Ok(())
+}
+
+/// The build, until each deliverable is reviewed, the user stops it, or it fails. When the
+/// user stops a task, they say how the lead goes on, and it goes on from there.
+async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: Option<Route>) {
+    use crate::harness::build::{step, take_stopped_on};
+    loop {
+        let result = run_deliverables(config, abort_signal.clone(), route.take()).await;
+        crate::harness::record_repo_state();
+        match result {
+            Ok(true) => {
+                if let Err(err) = finish_deliverables(config) {
+                    step(&format!("failed: {err:#}"));
+                }
+                return step("each deliverable is reviewed — `:next` goes on");
+            }
+            Err(_) if is_aborted(&abort_signal) => {
+                return step("stopped — `:resume` goes on");
+            }
+            Err(err) => return step(&format!("failed: {err:#} — `:resume` tries again")),
+            Ok(false) => {
+                let Some(id) = take_stopped_on() else {
+                    return step("waits — `:resume` goes on");
+                };
+                match ask_lead_how(config, &abort_signal, &id).await {
+                    Ok(Some(chosen)) => route = Some(chosen),
+                    // The lead chose no one: it goes on as it was.
+                    Ok(None) => {}
+                    Err(_) => return step(&format!("stopped on {id} — `:resume` goes on")),
+                }
+            }
+        }
+    }
+}
+
+/// Each deliverable is reviewed. With `merge_after: deliverable`, each one was merged too,
+/// so there is no final review.
+fn finish_deliverables(config: &AppContext) -> Result<()> {
+    if merges_each(config) {
+        let dir = project_harness_dir()?;
+        let approved = [("verdict", "APPROVED")];
+        crate::harness::state::update_state_typed(&dir, "review.md", &approved)?;
+        note(
+            config,
+            "feature_merged",
+            "each deliverable was reviewed and merged",
+        );
+    }
+    crate::harness::routing::set_next_prompted(false);
+    Ok(())
+}
+
+/// The user stopped the work on `id`: what they say goes to the lead, who chooses who goes
+/// on. An error when they say nothing: the build stays stopped.
+async fn ask_lead_how(
+    config: &AppContext,
+    abort_signal: &AbortSignal,
+    id: &str,
+) -> Result<Option<Route>> {
+    let question = format!("How should %lead% go on with {id}? (empty: stay stopped)");
+    let answer = spawn_blocking(move || edit_text(&question, "")).await?;
+    let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
+        bail!("stopped");
+    };
+    let dir = project_harness_dir()?;
+    lead::tell(
+        &dir,
+        id,
+        &format!("The user says how to go on:\n\n{answer}"),
+    );
+    let subject = lead::current_subject(&dir)?;
+    let message =
+        format!("{answer}\n\nChoose who goes on with `route_task`, from what the user says.");
+    let signal = abort_signal.clone();
+    run_pilot_turn(config, signal, "%lead%", subject.as_ref(), &message, false).await?;
+    Ok(lead::take_route())
 }
 
 /// The lock of an increment, once, with the deliverables it made stale.
@@ -727,14 +781,37 @@ async fn run_reviewer_turn(
     message: &str,
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
-    crate::harness::set_dev_pilot(config, "%reviewer%");
-    let signal = abort_signal.clone();
-    let reply = run_pilot_turn(config, signal, "%reviewer%", Some(subject), message, false).await;
-    crate::harness::set_dev_pilot(config, "%lead%");
-    if reply?.is_none() {
-        bail!("interrupted (CTRL+C)");
-    }
     let id = &subject.id;
+    let mut message = message.to_string();
+    loop {
+        crate::harness::set_dev_pilot(config, "%reviewer%");
+        let signal = abort_signal.clone();
+        let reply =
+            run_pilot_turn(config, signal, "%reviewer%", Some(subject), &message, false).await;
+        crate::harness::set_dev_pilot(config, "%lead%");
+        let Some(reply) = reply? else {
+            bail!("interrupted (CTRL+C)");
+        };
+        let is_waiting = run::deliverable_run(dir, id)?.status == DeliverableStatus::Reviewing;
+        if !is_waiting || crate::harness::lane::current() != crate::harness::lane::Lane::Build {
+            break;
+        }
+        // In the background, its question waits for `:answer`.
+        note(
+            config,
+            "review_waiting",
+            "no verdict: the reviewer asks the user",
+        );
+        let question = format!(
+            "%reviewer% asks, on {id}:\n\n{}\n\nYour answer:",
+            reply.trim()
+        );
+        let answer = spawn_blocking(move || edit_text(&question, "")).await?;
+        let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
+            break;
+        };
+        message = answer;
+    }
     match run::deliverable_run(dir, id)?.status {
         DeliverableStatus::Reviewing => {
             note(
@@ -784,6 +861,7 @@ async fn correct_defects(
         .join("\n");
     let review_rounds = config.settings.harness_limits().review_rounds;
     if run.rejections >= review_rounds {
+        let _turn = crate::harness::build::turn(&format!("{id}: the reviews ask for changes"));
         note(
             config,
             "limit_reached",
@@ -822,6 +900,7 @@ async fn correct_defects(
                 return Ok(true);
             }
             _ => {
+                crate::harness::build::stopped_on(id);
                 say!(Paused, "Phase 4 stopped on {id} — `:phase exec` to go on.");
                 return Ok(false);
             }
@@ -1137,6 +1216,7 @@ async fn settle(
         }
         Next::Stop => {
             note(config, "user_decision", "stop");
+            crate::harness::build::stopped_on(&task.id);
             let event = format!("The user stopped the work on {} for now.", task.id);
             lead::tell(dir, &task.id, &event);
             // `:phase exec` starts again from the first attempt.
@@ -1415,6 +1495,7 @@ async fn ask_user_acceptance(
     subject: &lead::Subject,
 ) -> Result<Next> {
     let id = &subject.id;
+    let _turn = crate::harness::build::turn(&format!("{id} failed its acceptance"));
     show!("{}", attempts::describe_failures(id));
     let deliverables = load_deliverables(dir)?;
     let Some(deliverable) = deliverables.into_iter().find(|d| d.id == *id) else {
@@ -1475,6 +1556,7 @@ async fn ask_user_acceptance(
             let event = format!("The user stopped the work on {id} for now.");
             lead::tell(dir, id, &event);
             attempts::forget_task(id);
+            crate::harness::build::stopped_on(id);
             say!(
                 Paused,
                 "Phase 4 stopped on {id} — tell %lead% how to go on, or `:phase exec` to try \
@@ -1492,6 +1574,7 @@ async fn ask_user(
     task: &BacklogTask,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
+    let _turn = crate::harness::build::turn(&format!("{} failed", task.id));
     show!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
@@ -1675,6 +1758,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         bail!("The review has no verdict yet");
     }
     let history = config.settings.harness.read().history;
+    let _turn = crate::harness::build::turn("What to do with the feature");
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -2010,7 +2094,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     let start = crate::harness::phases::start_phase_pilot(next)?;
     crate::harness::set_dev_pilot(config, start.pilot);
     if next == "exec" {
-        run_phase4_loop(config, abort_signal.clone()).await?;
+        start_build(config, None)?;
     } else {
         start_pilot_session(config, abort_signal.clone(), start.pilot, start.kickoff).await?;
     }
