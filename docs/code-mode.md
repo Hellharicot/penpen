@@ -121,7 +121,7 @@ The copy has the files of the branch, committed or not, but neither what Git ign
 
 ### What the Final Review Finds
 
-The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `%backlogger%` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `%specifier%`.
+The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections: true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `%backlogger%` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `%specifier%`.
 
 After `code.limits.review_rounds` final reviews that asked for changes, there is no new deliverable: you decide, with the menu below.
 

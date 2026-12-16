@@ -96,6 +96,8 @@ code:
   ask_before: commit
   # Each deliverable is reviewed as soon as it is built. `true` asks you first.
   ask_before_review: false
+  # What the final review finds is corrected in a new deliverable. `true` asks you first.
+  ask_before_corrections: false
   # How long agents try before you decide. Each one is 1 or more.
   limits:
     task_failures: 3              # Failed attempts on a task: the last one goes to you

@@ -466,6 +466,8 @@ pub struct HarnessSettings {
     pub ask_before: AskBefore,
     /// Asks before the review of each deliverable, instead of starting it at once.
     pub ask_before_review: bool,
+    /// Asks before a deliverable corrects what the final review found.
+    pub ask_before_corrections: bool,
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -488,6 +490,7 @@ impl Default for HarnessSettings {
         Self {
             ask_before: AskBefore::default(),
             ask_before_review: false,
+            ask_before_corrections: false,
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],
