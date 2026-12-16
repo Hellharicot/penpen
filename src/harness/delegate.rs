@@ -374,7 +374,7 @@ async fn subagent_stream_once(
                 }
             }
         },
-        render_stream(rx, &config.settings.display, signal.clone()),
+        show_stream(rx, config, signal.clone()),
     );
     if handler.abort().aborted() {
         bail!("Sub-agent interrupted (CTRL+C)");
@@ -382,6 +382,20 @@ async fn subagent_stream_once(
     render_ret?;
     send_ret.context("Sub-agent chat-completions streaming call failed")?;
     Ok(handler.into_output())
+}
+
+/// The build runs while the user talks to the design: what its agents say is kept in their
+/// sessions and the log, not shown as it comes.
+async fn show_stream(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<crate::client::SseEvent>,
+    config: &AppContext,
+    signal: AbortSignal,
+) -> Result<()> {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        while rx.recv().await.is_some() {}
+        return Ok(());
+    }
+    render_stream(rx, &config.settings.display, signal).await
 }
 
 /// Streams when the global `stream` flag is on. Transient errors are retried.

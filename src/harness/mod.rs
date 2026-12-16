@@ -22,6 +22,7 @@ pub mod gate;
 pub mod inbox;
 pub mod increments;
 pub mod integration;
+pub mod lane;
 pub mod lead;
 pub mod lock;
 pub mod lsp;
