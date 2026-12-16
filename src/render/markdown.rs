@@ -301,6 +301,45 @@ impl MarkdownRender {
     }
 }
 
+/// Highlights a complete code block (in a single pass) into styled `Line`s using PenPen's palette roles.
+pub fn highlight_code_lines(lang: &str, lines: &[&str]) -> Vec<Line> {
+    let Some(syntax) = find_syntax(lang) else {
+        return lines
+            .iter()
+            .map(|l| Line::new(vec![Span::plain(l.replace('\t', "    "))]))
+            .collect();
+    };
+    let mut highlighter = HighlightLines::new(syntax, &CODE_THEME);
+    lines
+        .iter()
+        .map(|raw| {
+            let expanded = raw.replace('\t', "    ");
+            let text = format!("{expanded}\n");
+            let Ok(ranges) = highlighter.highlight_line(&text, &SYNTAX_SET) else {
+                return Line::new(vec![Span::plain(expanded)]);
+            };
+            let spans: Vec<Span> = ranges
+                .into_iter()
+                .map(|(style, s)| (style, s.trim_end_matches('\n')))
+                .filter(|(_, s)| !s.is_empty())
+                .map(|(style, s)| {
+                    let fg = style.foreground;
+                    let role = match fg.a {
+                        0 => Role::from_index(fg.r as usize),
+                        _ => Role::Text,
+                    };
+                    let st = Style {
+                        italic: style.font_style.contains(FontStyle::ITALIC),
+                        ..Style::role(role)
+                    };
+                    Span::new(s, st)
+                })
+                .collect();
+            Line::new(spans)
+        })
+        .collect()
+}
+
 fn dim(text: &str) -> Line {
     Line::new(vec![Span::new(text, Style::role(Role::Dim))])
 }

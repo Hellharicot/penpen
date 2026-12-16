@@ -9,7 +9,7 @@ use ratatui::text::{Line as RatLine, Span as RatSpan};
 /// 16-color terminal palette (matching SGR 30..37 / 90..97).
 pub fn to_ratatui_color(color: Color) -> RatColor {
     match color {
-        Color::Default => RatColor::Reset,
+        Color::Default | Color::Auto => RatColor::Reset,
         Color::Ansi(0) => RatColor::Black,
         Color::Ansi(1) => RatColor::Red,
         Color::Ansi(2) => RatColor::Green,

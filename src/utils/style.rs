@@ -13,6 +13,44 @@ use std::sync::{LazyLock, RwLock};
 /// The palette of the settings, for what prints outside of a reply: warnings, errors, the
 /// penguin. Set at startup, and when `config.yaml` changes.
 static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(Default::default);
+/// Auto-shaded code block background computed once from the terminal's OSC 11 background color.
+static DETECTED_CODE_BG: LazyLock<RwLock<Option<Color>>> = LazyLock::new(|| RwLock::new(None));
+
+/// Records the terminal's background RGB (from OSC 11) and computes a subtle shaded code_bg.
+pub fn set_detected_terminal_bg(rgb: (u8, u8, u8)) {
+    let (r, g, b) = shade_code_bg(rgb);
+    *DETECTED_CODE_BG.write().unwrap_or_else(|v| v.into_inner()) = Some(Color::Rgb(r, g, b));
+}
+
+/// Returns the auto-detected code block background if OSC 11 succeeded.
+pub fn detected_code_bg() -> Option<Color> {
+    *DETECTED_CODE_BG.read().unwrap_or_else(|v| v.into_inner())
+}
+
+/// Derives a subtle contrasting background for code blocks from the terminal's background RGB.
+/// Dark themes darken slightly (or lift slightly if already near pure black); light themes tint gray.
+pub fn shade_code_bg((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
+    let luma = (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000;
+    if luma < 24 {
+        (
+            r.saturating_add(16),
+            g.saturating_add(16),
+            b.saturating_add(20),
+        )
+    } else if luma < 128 {
+        (
+            (u32::from(r) * 74 / 100) as u8,
+            (u32::from(g) * 74 / 100) as u8,
+            (u32::from(b) * 74 / 100) as u8,
+        )
+    } else {
+        (
+            (u32::from(r) * 92 / 100) as u8,
+            (u32::from(g) * 92 / 100) as u8,
+            (u32::from(b) * 92 / 100) as u8,
+        )
+    }
+}
 
 pub fn set_palette(palette: Palette) {
     *PALETTE.write().unwrap_or_else(|v| v.into_inner()) = palette;
@@ -39,6 +77,8 @@ pub fn paint_with(style: Style, text: &str) -> String {
 pub enum Color {
     /// The default color of the terminal's text.
     Default,
+    /// Auto-detected from the terminal (e.g. OSC 11 shaded background for `code_bg`).
+    Auto,
     /// 0 to 15: black, red, green, yellow, blue, magenta, cyan, white, then their bright ones.
     Ansi(u8),
     Rgb(u8, u8, u8),
@@ -70,6 +110,9 @@ impl Color {
         if value == "default" {
             return Ok(Color::Default);
         }
+        if value == "auto" {
+            return Ok(Color::Auto);
+        }
         if let Some(index) = ANSI_NAMES.iter().position(|v| *v == value) {
             return Ok(Color::Ansi(index as u8));
         }
@@ -78,7 +121,7 @@ impl Color {
         match (hex.len(), channel(0), channel(2), channel(4)) {
             (6, Some(r), Some(g), Some(b)) => Ok(Color::Rgb(r, g, b)),
             _ => bail!(
-                "`{value}` is not a color: use `default`, a terminal color such as `blue` or \
+                "`{value}` is not a color: use `default`, `auto`, a terminal color such as `blue` or \
                  `bright_black`, or a hex value such as `#7aa2f7`"
             ),
         }
@@ -86,7 +129,7 @@ impl Color {
 
     fn fg_code(self) -> Option<String> {
         match self {
-            Color::Default => None,
+            Color::Default | Color::Auto => None,
             Color::Ansi(n) if n < 8 => Some(format!("{}", 30 + n)),
             Color::Ansi(n) => Some(format!("{}", 90 + n - 8)),
             Color::Rgb(r, g, b) => Some(format!("38;2;{r};{g};{b}")),
@@ -96,6 +139,7 @@ impl Color {
     fn bg_code(self) -> Option<String> {
         match self {
             Color::Default => None,
+            Color::Auto => detected_code_bg().unwrap_or(Color::Ansi(0)).bg_code(),
             Color::Ansi(n) if n < 8 => Some(format!("{}", 40 + n)),
             Color::Ansi(n) => Some(format!("{}", 100 + n - 8)),
             Color::Rgb(r, g, b) => Some(format!("48;2;{r};{g};{b}")),
@@ -122,10 +166,16 @@ pub enum Role {
     Success,
     Warning,
     Error,
+    UiBorder,
+    UiAccent,
+    UserBar,
+    UserBg,
+    UserText,
+    CodeBg,
 }
 
 /// Each role: its group and name in `colors`, its default color, and what it colors.
-pub const ROLES: [(Role, &str, &str, Color, &str); 16] = [
+pub const ROLES: [(Role, &str, &str, Color, &str); 22] = [
     (
         Role::Text,
         "reply",
@@ -226,6 +276,48 @@ pub const ROLES: [(Role, &str, &str, Color, &str); 16] = [
         Color::Ansi(1),
         "Errors, lines removed from a file",
     ),
+    (
+        Role::UiBorder,
+        "ui",
+        "border",
+        Color::Default,
+        "Pane and window borders",
+    ),
+    (
+        Role::UiAccent,
+        "ui",
+        "accent",
+        Color::Default,
+        "Active tabs, headings, and highlights",
+    ),
+    (
+        Role::UserBar,
+        "ui",
+        "user_bar",
+        Color::Default,
+        "Left accent bar of user messages",
+    ),
+    (
+        Role::UserBg,
+        "ui",
+        "user_bg",
+        Color::Ansi(8),
+        "Background of user messages",
+    ),
+    (
+        Role::UserText,
+        "ui",
+        "user_text",
+        Color::Ansi(15),
+        "Text of user messages",
+    ),
+    (
+        Role::CodeBg,
+        "ui",
+        "code_bg",
+        Color::Auto,
+        "Background of code blocks (auto via OSC 11, or color/hex)",
+    ),
 ];
 
 impl Role {
@@ -260,7 +352,7 @@ impl Palette {
         let mut palette = Self::default();
         for (group, entries) in colors {
             if !ROLES.iter().any(|v| v.1 == group) {
-                bail!("`colors.{group}` is not a group: use reply, code or notes");
+                bail!("`colors.{group}` is not a group: use reply, code, notes or ui");
             }
             for (key, value) in entries {
                 let found = ROLES.iter().position(|v| v.1 == group && v.2 == key);
@@ -280,7 +372,13 @@ impl Palette {
     }
 
     pub fn color(&self, role: Role) -> Color {
-        self.colors[role.index()]
+        match self.colors[role.index()] {
+            Color::Auto => match role {
+                Role::CodeBg => detected_code_bg().unwrap_or(Color::Ansi(0)),
+                _ => Color::Default,
+            },
+            other => other,
+        }
     }
 }
 
@@ -416,10 +514,15 @@ mod tests {
         assert!(error.to_string().contains("list_marker"), "{error}");
         let error = Palette::from_config(&group("status", "x", "blue")).unwrap_err();
         assert!(
-            error.to_string().contains("reply, code or notes"),
+            error.to_string().contains("reply, code, notes or ui"),
             "{error}"
         );
         assert!(Color::parse("#12345").is_err() && Color::parse("blu").is_err());
+        assert_eq!(palette.color(Role::UiBorder), Color::Default);
+        assert_eq!(palette.color(Role::UiAccent), Color::Default);
+        assert_eq!(palette.color(Role::UserBar), Color::Default);
+        let ui_mine = Palette::from_config(&group("ui", "user_bar", "#a6e3a1")).unwrap();
+        assert_eq!(ui_mine.color(Role::UserBar), Color::Rgb(0xa6, 0xe3, 0xa1));
     }
 
     #[test]
@@ -432,5 +535,19 @@ mod tests {
         let palette = Palette::default();
         assert_eq!(line.to_ansi(&palette, true), "a \x1b[3;31mb\x1b[0m");
         assert_eq!(line.to_ansi(&palette, false), "a b");
+    }
+
+    #[test]
+    fn code_bg_auto_parses_and_shades_dark_black_and_light_themes() {
+        assert_eq!(Color::parse("auto").unwrap(), Color::Auto);
+        // Dark theme (Catppuccin Mocha #1e1e2e) darkens slightly.
+        let (r, g, b) = super::shade_code_bg((30, 30, 46));
+        assert!(r < 30 && g < 30 && b < 46, "got ({r},{g},{b})");
+        // Pure black lifts slightly so code boxes stay distinct.
+        let (r0, g0, b0) = super::shade_code_bg((0, 0, 0));
+        assert!(r0 > 0 && g0 > 0 && b0 > 0, "got ({r0},{g0},{b0})");
+        // Light theme (#ffffff) tints subtly darker.
+        let (rl, gl, bl) = super::shade_code_bg((255, 255, 255));
+        assert!(rl < 255 && rl > 220 && gl == rl && bl == rl, "got ({rl},{gl},{bl})");
     }
 }
