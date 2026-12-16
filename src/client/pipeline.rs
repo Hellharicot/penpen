@@ -112,7 +112,7 @@ fn http_client(entry: &ProviderEntry, user_agent: Option<&str>) -> Result<Reqwes
         builder = builder.user_agent(user_agent);
     }
     let timeout = entry.extra.connect_timeout.unwrap_or(10);
-    let read_timeout = entry.extra.read_timeout.unwrap_or(60);
+    let read_timeout = entry.extra.read_timeout.unwrap_or(300);
     builder
         .connect_timeout(Duration::from_secs(timeout))
         .read_timeout(Duration::from_secs(read_timeout))
