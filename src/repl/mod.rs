@@ -1,14 +1,8 @@
-//! The interactive mode: a line editor, and the commands it runs.
+//! Interactive commands and completion used by the terminal UI and plain mode.
 
 mod commands;
 mod completer;
-mod completion_menu;
-mod editor;
-mod highlighter;
-mod main_loop;
 mod parse;
-mod prompt;
 
-pub use self::main_loop::Repl;
-
-use self::commands::{REPL_COMMANDS, ReplCommand};
+pub use self::commands::{REPL_COMMANDS, run_repl_command, send_message};
+pub use self::completer::{CompletionCandidate, complete_line};

@@ -17,33 +17,19 @@ use parking_lot::{Condvar, Mutex};
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::SyncSender;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
-static PRINTER: Mutex<Option<SyncSender<String>>> = Mutex::new(None);
 /// The task or deliverable whose work the user stopped: the lead asks how to go on.
 static STOPPED_ON: Mutex<Option<String>> = Mutex::new(None);
 
-/// Where the lines of the build go while the user types: the REPL gives it.
-pub fn set_printer(sender: SyncSender<String>) {
-    *PRINTER.lock() = Some(sender);
-}
-
-/// One line above the line the user types. Dropped when no REPL reads lines, or when too
-/// many wait: the log has them all.
+/// One line in the Build circuit of the TUI, or plain text outside it.
 pub fn step(text: &str) {
     let summary = text.lines().next().unwrap_or_default();
     if crate::utils::ui::step(summary) {
         return;
     }
-    let line = format!("  build │ {summary}");
-    match PRINTER.lock().as_ref() {
-        Some(printer) => {
-            let _ = printer.try_send(line);
-        }
-        None => Terminal.show(Message::Text(line)),
-    }
+    Terminal.show(Message::Text(format!("  build │ {summary}")));
 }
 
 pub fn is_running() -> bool {

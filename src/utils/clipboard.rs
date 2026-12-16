@@ -12,12 +12,14 @@ mod internal {
     pub fn set_text(text: &str) -> anyhow::Result<()> {
         let mut clipboard = CLIPBOARD.lock().unwrap();
         match clipboard.as_mut() {
-            Some(clipboard) => {
-                clipboard.set_text(text)?;
-                #[cfg(target_os = "linux")]
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                Ok(())
-            }
+            Some(clipboard) => match clipboard.set_text(text) {
+                Ok(()) => {
+                    #[cfg(target_os = "linux")]
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    Ok(())
+                }
+                Err(_) => set_text_osc52(text),
+            },
             None => set_text_osc52(text),
         }
     }

@@ -94,6 +94,11 @@ pub enum PromptRequest {
         prompt: String,
         reply: SyncSender<Option<String>>,
     },
+    Diff {
+        title: String,
+        lines: Vec<String>,
+        reply: SyncSender<Option<()>>,
+    },
 }
 
 impl PromptRequest {
@@ -105,6 +110,7 @@ impl PromptRequest {
             | Self::EditText { prompt, .. }
             | Self::Answer { prompt, .. } => prompt,
             Self::Pick { pick, .. } => &pick.title,
+            Self::Diff { title, .. } => title,
         }
     }
 
@@ -125,6 +131,9 @@ impl PromptRequest {
             Self::Confirm { reply, .. } => {
                 let _ = reply.send(None);
             }
+            Self::Diff { reply, .. } => {
+                let _ = reply.send(None);
+            }
         }
     }
 }
@@ -132,6 +141,16 @@ impl PromptRequest {
 /// Everything the business logic sends to the TUI event loop.
 #[derive(Debug)]
 pub enum TuiEvent {
+    /// A message typed or submitted by the user (or passed via CLI `first_message`).
+    UserMessage {
+        circuit: CircuitId,
+        text: String,
+    },
+    /// Marks a circuit as busy/idle (e.g. while a command or turn is running).
+    Busy {
+        circuit: CircuitId,
+        busy: bool,
+    },
     Show {
         circuit: CircuitId,
         message: Message,
@@ -175,6 +194,15 @@ pub enum TuiEvent {
     CancelPrompts {
         circuit: CircuitId,
     },
+    /// Sets or clears a non-blocking diff preview window for `circuit` (e.g. beside edit approval).
+    DiffPreview {
+        circuit: CircuitId,
+        preview: Option<(String, Vec<String>)>,
+    },
+    /// Opens the next queued Build prompt modal (triggered by `:answer`).
+    OpenBuildPrompt,
+    /// Signals the TUI event loop to exit cleanly and restore the terminal.
+    Shutdown,
     /// Temporarily hands the terminal back to an external interactive process (editor).
     Suspend {
         ready: SyncSender<()>,

@@ -66,8 +66,31 @@ impl TuiHandle {
         });
     }
 
+    pub fn user_message(&self, circuit: CircuitId, text: impl Into<String>) {
+        self.send(TuiEvent::UserMessage {
+            circuit,
+            text: text.into(),
+        });
+    }
+
+    pub fn set_busy(&self, circuit: CircuitId, busy: bool) {
+        self.send(TuiEvent::Busy { circuit, busy });
+    }
+
     pub fn cancel_prompts(&self, circuit: CircuitId) {
         self.send(TuiEvent::CancelPrompts { circuit });
+    }
+
+    pub fn set_diff_preview(&self, circuit: CircuitId, preview: Option<(String, Vec<String>)>) {
+        self.send(TuiEvent::DiffPreview { circuit, preview });
+    }
+
+    pub fn open_build_prompt(&self) {
+        self.send(TuiEvent::OpenBuildPrompt);
+    }
+
+    pub fn shutdown(&self) {
+        self.send(TuiEvent::Shutdown);
     }
 
     /// Sends a synchronous prompt request and waits for the TUI modal's reply.
@@ -265,6 +288,20 @@ impl Ui for TuiUi {
 
     fn suspend_external(&self, work: &mut dyn FnMut()) {
         self.handle.suspend_for(work);
+    }
+
+    fn show_diff(&self, title: &str, lines: &[String]) -> bool {
+        let _ = self.handle.ask(current_circuit(), |reply| PromptRequest::Diff {
+            title: title.to_string(),
+            lines: lines.to_vec(),
+            reply,
+        });
+        true
+    }
+
+    fn set_diff_preview(&self, preview: Option<(&str, &[String])>) {
+        let owned = preview.map(|(t, l)| (t.to_string(), l.to_vec()));
+        self.handle.set_diff_preview(current_circuit(), owned);
     }
 }
 

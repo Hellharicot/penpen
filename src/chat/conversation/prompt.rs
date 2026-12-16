@@ -4,23 +4,21 @@ use super::usage::{cache_hit_rate, format_cost};
 use crate::chat::{Conversation, RoleLike};
 use crate::client::Model;
 use crate::config::settings::StatusSegment;
+#[cfg(test)]
 use crate::utils::style::{Color, Role, Style, paint, paint_with};
 use crate::utils::{current_branch, mascot};
 
 use std::collections::HashMap;
 
 impl Conversation {
-    /// The status, then the line where the user types.
+    /// The status, then the line where the user types (kept for prompt-segment tests).
+    #[cfg(test)]
     pub fn render_prompt_left(&self) -> String {
         let segments = self.status_segments();
         match self.settings.tui.read().status_style.as_str() {
             "blocks" => blocks(&segments),
             _ => plain(&segments),
         }
-    }
-
-    pub fn render_prompt_right(&self) -> String {
-        String::new()
     }
 
     /// The `plain` status, without the input line.
@@ -33,7 +31,7 @@ impl Conversation {
     }
 
     /// Each segment of `tui.status`, with the text of its fields that have a value.
-    fn status_segments(&self) -> Vec<(String, StatusSegment)> {
+    pub fn status_segments(&self) -> Vec<(String, StatusSegment)> {
         let variables = self.generate_prompt_context();
         let get = |name: &str| variables.get(name).filter(|v| !v.is_empty()).cloned();
         let value = |field: &str| -> Option<String> {
@@ -235,6 +233,7 @@ fn short_number(value: u64) -> String {
 
 /// The segments on one line, without backgrounds: each in the color of its background, or
 /// of its text. Then the input on the next line.
+#[cfg(test)]
 fn plain(segments: &[(String, StatusSegment)]) -> String {
     let parts = segments.iter().map(|(text, segment)| {
         let style = Style {
@@ -253,6 +252,7 @@ fn plain(segments: &[(String, StatusSegment)]) -> String {
 
 /// `╭─░▒▓ CHAT ▓▒░ ( o > model │ agent ▓▒░ 12k tok`, then `╰─❯ ` for the input. The segments
 /// with a background stand on blocks; the others follow as text.
+#[cfg(test)]
 fn blocks(segments: &[(String, StatusSegment)]) -> String {
     let (on_blocks, after): (Vec<_>, Vec<_>) =
         segments.iter().partition(|v| v.1.background().is_some());
