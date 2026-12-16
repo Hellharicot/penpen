@@ -28,7 +28,7 @@ use crate::config::ensure_parent_exists;
 use crate::config::load_env_file;
 use crate::config::log_config;
 use crate::render::render_error;
-use crate::repl::Repl;
+use crate::chat::Input;
 use crate::utils::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
     get_env_name,
@@ -59,7 +59,7 @@ async fn main() -> Result<()> {
     }
     let is_query = cli.is_query();
     if !is_query && !*IS_STDOUT_TERMINAL {
-        bail!("PenPen answers in its REPL, which needs a terminal: its output cannot be redirected")
+        bail!("PenPen answers in its TUI, which needs a terminal: its output cannot be redirected")
     }
     let first_message = match is_query {
         true => None,
@@ -158,13 +158,22 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         }
     }
     config.conversation.write().apply_start()?;
-    if cli.code {
-        harness::enter_dev_mode(&config).await?;
-        if !config.conversation.read().working_mode.is_dev() && first_message.is_some() {
-            bail!("CODE mode was not started, so your message was not sent");
-        }
+    if *IS_STDIN_TERMINAL && *IS_STDOUT_TERMINAL {
+        return crate::tui::run(&config, cli.code, first_message).await;
     }
-    Repl::init(&config)?.run(first_message).await
+    if cli.code {
+        bail!("{CODE_NEEDS_TERMINAL}");
+    }
+    if let Some(text) = first_message {
+        let input = Input::from_str(&config, &text, None);
+        crate::utils::ui::say!(Dim, ">> {}", input.summary());
+        if let Err(err) = crate::repl::send_message(&config, create_abort_signal(), &text).await {
+            render_error(err);
+        }
+        crate::utils::ui::show!();
+    }
+    config.conversation.write().exit_session()?;
+    Ok(())
 }
 
 fn setup_logger() -> Result<()> {

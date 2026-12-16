@@ -32,12 +32,14 @@ pub fn session(call: &Invocation) -> Result<Flow> {
     };
     if let Some(name) = name {
         call.config.conversation.write().use_session(Some(&name))?;
+        say!(Done, "Session: {name}.");
     }
     Ok(Flow::Continue)
 }
 
 pub fn clear(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().empty_session()?;
+    say!(Done, "Session cleared.");
     Ok(Flow::Continue)
 }
 
@@ -83,6 +85,7 @@ pub fn save_and_exit(call: &Invocation) -> Result<Flow> {
 
 pub fn leave(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().exit_session()?;
+    say!(Done, "Left session.");
     Ok(Flow::Continue)
 }
 

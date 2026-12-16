@@ -33,18 +33,33 @@ pub enum Decision {
     Stop,
 }
 
+struct DiffPreviewGuard;
+
+impl Drop for DiffPreviewGuard {
+    fn drop(&mut self) {
+        crate::utils::ui::set_diff_preview(None);
+    }
+}
+
 /// Returns the refusal, if any. Only an explicit yes allows it: without a terminal, or if the
 /// menu is cancelled, the answer is no.
 pub async fn ask_edit(diff: &[String]) -> Option<Value> {
     let Some(_turn) = crate::harness::build::turn_async("A change to files").await else {
         return Some(json!({"error": REFUSED}));
     };
-    print_diff(diff, MAX_DIFF_LINES);
+    let is_tui = crate::utils::ui::is_tui();
+    let _preview_guard = if is_tui {
+        crate::utils::ui::set_diff_preview(Some(("Proposed change", diff)));
+        Some(DiffPreviewGuard)
+    } else {
+        print_diff(diff, MAX_DIFF_LINES);
+        None
+    };
     if !*IS_STDIN_TERMINAL {
         tell_refused("the change was not written");
         return Some(json!({"error": REFUSED, "reason": "there is no terminal to ask the user"}));
     }
-    let mut is_cut = diff.len() > MAX_DIFF_LINES;
+    let mut is_cut = is_tui || diff.len() > MAX_DIFF_LINES;
     loop {
         let mut options = vec![
             // First, as Enter picks it.
@@ -53,15 +68,28 @@ pub async fn ask_edit(diff: &[String]) -> Option<Value> {
             format!("{COMMENT} Refuse with a comment"),
         ];
         if is_cut {
-            options.push(format!("{DIFF} Show the whole diff"));
+            let label = if is_tui {
+                format!("{DIFF} Open diff window")
+            } else {
+                format!("{DIFF} Show the whole diff")
+            };
+            options.push(label);
         }
         let picked = spawn_blocking(|| select_menu("Write this change?", options)).await;
         match picked {
             Ok(Some(1)) => return None,
             Ok(Some(2)) => return Some(ask_comment().await),
             Ok(Some(3)) => {
-                print_diff(diff, usize::MAX);
-                is_cut = false;
+                let diff_owned = diff.to_vec();
+                let handled = spawn_blocking(move || {
+                    crate::utils::ui::show_diff("Proposed change", &diff_owned)
+                })
+                .await
+                .unwrap_or(false);
+                if !handled {
+                    print_diff(diff, usize::MAX);
+                    is_cut = false;
+                }
             }
             _ => return Some(json!({"error": REFUSED})),
         }
@@ -145,7 +173,17 @@ pub async fn ask_commit(
         match picked.map(|v| choices[v].0) {
             Some(Choice::ShowDiff) => {
                 let now = Snapshot::take(repo)?;
-                print_diff(&before.diff(&now)?, usize::MAX);
+                let diff = before.diff(&now)?;
+                let title = format!("Diff — {}", printable(message));
+                let diff_for_ui = diff.clone();
+                let handled = spawn_blocking(move || {
+                    crate::utils::ui::show_diff(&title, &diff_for_ui)
+                })
+                .await
+                .unwrap_or(false);
+                if !handled {
+                    print_diff(&diff, usize::MAX);
+                }
                 viewed = true;
             }
             Some(choice @ (Choice::Commit | Choice::CommitAll)) => {

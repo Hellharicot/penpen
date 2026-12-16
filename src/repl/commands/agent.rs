@@ -6,7 +6,7 @@ use super::{Flow, Invocation};
 use crate::chat::{
     AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
 };
-use crate::utils::ui::show;
+use crate::utils::ui::{say, show};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -48,7 +48,9 @@ fn switch(config: &AppContext, name: &str) -> Result<()> {
     if !Conversation::has_agent(name) {
         config.conversation.write().new_agent(name)?;
     }
-    config.conversation.write().use_agent(name)
+    config.conversation.write().use_agent(name)?;
+    say!(Done, "Agent: {name}.");
+    Ok(())
 }
 
 fn check_name(name: &str) -> Result<()> {
@@ -90,6 +92,7 @@ pub fn save(call: &Invocation) -> Result<Flow> {
 
 pub fn leave(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().exit_agent()?;
+    say!(Done, "Left agent.");
     Ok(Flow::Continue)
 }
 

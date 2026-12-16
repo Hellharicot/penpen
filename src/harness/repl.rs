@@ -459,7 +459,8 @@ async fn run_pilot_turn(
         let u = dev_state(&cfg).usage_snapshot();
         (u.input_tokens, u.cached_tokens, u.output_tokens, u.cost_usd)
     };
-    if let Ok((col, _)) = cursor::position()
+    if !crate::utils::ui::is_tui()
+        && let Ok((col, _)) = cursor::position()
         && col != 0
     {
         show!();
@@ -1951,7 +1952,16 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         }
         let action = match closing {
             Closing::ShowDiff => {
-                print_diff(&feature.before.diff(&feature.after)?, usize::MAX);
+                let diff = feature.before.diff(&feature.after)?;
+                let diff_for_ui = diff.clone();
+                let handled = spawn_blocking(move || {
+                    crate::utils::ui::show_diff("Feature diff", &diff_for_ui)
+                })
+                .await
+                .unwrap_or(false);
+                if !handled {
+                    print_diff(&diff, usize::MAX);
+                }
                 continue;
             }
             Closing::ReadReview => {

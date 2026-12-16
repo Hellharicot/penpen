@@ -1,0 +1,1186 @@
+//! Ratatui rendering for PenPen's multi-circuit TUI: tabs, split panes,
+//! full 4-line mascot to the left of the input box, completion popup, status bar, and modals.
+use super::app::{MascotPose, TuiApp};
+use super::event::CircuitId;
+use super::modal::render_diff_window;
+use super::style::to_ratatui_style;
+use crate::utils::icons::{AVAILABLE, CURRENT, WORKING};
+use crate::utils::mascot;
+use crate::config::settings::{AutoMode, StatusSegment};
+use crate::utils::style::{Color, Role, Style};
+
+use ratatui::Frame;
+use ratatui::layout::{Alignment, Constraint, Direction, Layout, Position, Rect};
+use ratatui::style::{Modifier, Style as RatStyle};
+use ratatui::text::{Line as RatLine, Span as RatSpan};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Clear, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState,
+};
+
+use unicode_width::UnicodeWidthStr;
+
+use std::time::Instant;
+
+pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
+    let area = frame.area();
+    let has_banner = app.active_modal.is_none() && app.first_queued_build_title().is_some();
+    let has_pending = app.pending_input.is_some();
+    let inline_prompt_h = app
+        .active_modal
+        .as_ref()
+        .filter(|m| m.is_inline())
+        .map(|m| m.desired_height(area.height));
+    let input_inner = app.input.desired_inner_height();
+    let bottom_h = inline_prompt_h
+        .unwrap_or(input_inner + 2)
+        .max(mascot::HEIGHT + 1);
+
+    let root = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(if has_banner { 1 } else { 0 }),
+            Constraint::Min(3),
+            Constraint::Length(if has_pending { 1 } else { 0 }),
+            Constraint::Length(bottom_h),
+            Constraint::Length(1),
+        ])
+        .split(area);
+
+    draw_tab_bar(frame, app, root[0]);
+    if has_banner {
+        draw_prompt_banner(frame, app, root[1]);
+    } else {
+        app.regions.prompt_banner = Rect::default();
+    }
+    let mascot_w = mascot_width(area.width);
+    let input_box_w = area.width.saturating_sub(mascot_w);
+    draw_main_panes(frame, app, root[2], input_box_w);
+
+    let has_overlay_modal = app.active_modal.as_ref().is_some_and(|m| !m.is_inline());
+    if !has_overlay_modal && app.diff_preview.is_some() {
+        draw_diff_preview_window(frame, app, root[2]);
+    } else {
+        app.regions.diff_window = Rect::default();
+        app.regions.diff_inner = Rect::default();
+    }
+
+    if has_pending {
+        draw_pending_input_bar(frame, app, root[3], mascot_w);
+    } else {
+        app.regions.pending_bar = Rect::default();
+    }
+    draw_input_row(frame, app, root[4]);
+    draw_metrics_bar(frame, app, root[5]);
+
+    if mascot_w > 0 && app.speech.is_some() {
+        draw_mascot_speech_bubble(frame, app, root[4], mascot_w);
+    }
+
+    if app.input.completion.is_some() && app.active_modal.is_none() {
+        draw_completion_popup(frame, app, root[4]);
+    }
+
+    let palette = app.status.palette.clone();
+    let color = app.status.color;
+    if let Some(modal) = &mut app.active_modal
+        && !modal.is_inline()
+    {
+        modal.render_overlay(frame, area, &palette, color);
+    }
+
+    snapshot_screen_grid(frame, app);
+    apply_selection_highlight(frame, app);
+}
+
+fn snapshot_screen_grid(frame: &mut Frame, app: &mut TuiApp) {
+    let buf = frame.buffer_mut();
+    let area = buf.area;
+    let total = (area.width as usize) * (area.height as usize);
+    if app.screen_grid.width != area.width || app.screen_grid.height != area.height {
+        app.screen_grid.width = area.width;
+        app.screen_grid.height = area.height;
+        app.screen_grid.cells.resize(total, String::new());
+    }
+    for row in 0..area.height {
+        for col in 0..area.width {
+            let idx = (row as usize) * (area.width as usize) + (col as usize);
+            let sym = buf[(area.x + col, area.y + row)].symbol();
+            let dst = &mut app.screen_grid.cells[idx];
+            if dst != sym {
+                dst.clear();
+                dst.push_str(sym);
+            }
+        }
+    }
+}
+
+fn apply_selection_highlight(frame: &mut Frame, app: &TuiApp) {
+    let Some(sel) = app.selection else {
+        return;
+    };
+    if !sel.active {
+        return;
+    }
+    let buf = frame.buffer_mut();
+    let area = buf.area;
+    let b = sel.bounds;
+    let y0 = b.y.max(area.y);
+    let y1 = (b.y + b.height).min(area.y + area.height);
+    let x0 = b.x.max(area.x);
+    let x1 = (b.x + b.width).min(area.x + area.width);
+    for row in y0..y1 {
+        for col in x0..x1 {
+            if sel.contains_cell(col, row) {
+                let cell = &mut buf[(col, row)];
+                let style = cell.style().add_modifier(Modifier::REVERSED);
+                cell.set_style(style);
+            }
+        }
+    }
+}
+
+fn draw_diff_preview_window(frame: &mut Frame, app: &mut TuiApp, pane_area: Rect) {
+    let palette = app.status.palette.clone();
+    let color = app.status.color;
+    let margin_x = if pane_area.width >= 30 { 2 } else { 0 };
+    let margin_y = if pane_area.height >= 12 { 1 } else { 0 };
+    let rect = Rect::new(
+        pane_area.x + margin_x,
+        pane_area.y + margin_y,
+        pane_area.width.saturating_sub(margin_x * 2).max(10.min(pane_area.width)),
+        pane_area.height.saturating_sub(margin_y * 2).max(5.min(pane_area.height)),
+    );
+    app.regions.diff_window = rect;
+    app.regions.diff_inner = if rect.width > 3 && rect.height > 2 {
+        Rect::new(
+            rect.x + 1,
+            rect.y + 1,
+            rect.width.saturating_sub(3),
+            rect.height.saturating_sub(2),
+        )
+    } else {
+        Rect::default()
+    };
+    if let Some(diff) = &mut app.diff_preview {
+        let footer = " PgUp/PgDn or wheel: scroll diff ";
+        let (page_h, _) = render_diff_window(
+            frame,
+            rect,
+            &diff.title,
+            &diff.lines,
+            &mut diff.scroll,
+            footer,
+            &palette,
+            color,
+        );
+        diff.last_page_h = page_h;
+    }
+}
+
+fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let accent = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::UiAccent)
+        },
+        palette,
+        color,
+    );
+    let warn = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::Warning)
+        },
+        palette,
+        color,
+    );
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let active_tab = accent.add_modifier(Modifier::REVERSED);
+
+    let design_label = tab_label(app, CircuitId::Design, "[1] Design");
+    let build_label = tab_label(app, CircuitId::Build, "[2] Build");
+    let split_label = if app.split {
+        " [Split:ON Alt+S] "
+    } else {
+        " [Split Alt+S] "
+    };
+    let think_label = if app.show_thinking {
+        " [Think:ON Alt+T] "
+    } else {
+        " [Think:OFF Alt+T] "
+    };
+    let tools_label = if app.fold_tools {
+        " [Tools:OFF Alt+Z] "
+    } else {
+        " [Tools:ON Alt+Z] "
+    };
+    let mouse_label = if app.mouse_enabled {
+        " [Mouse:ON] "
+    } else {
+        " [Mouse:OFF] "
+    };
+
+    let d_w = design_label.chars().count() as u16;
+    let b_w = build_label.chars().count() as u16;
+    let s_w = split_label.chars().count() as u16;
+    let t_w = think_label.chars().count() as u16;
+    let z_w = tools_label.chars().count() as u16;
+    let m_w = mouse_label.chars().count() as u16;
+
+    let mut x = area.x;
+    app.regions.tab_design = Rect::new(x, area.y, d_w.min(area.width), 1);
+    x = x.saturating_add(d_w + 1);
+    app.regions.tab_build = Rect::new(x, area.y, b_w.min(area.width.saturating_sub(x - area.x)), 1);
+
+    let right_total = s_w + t_w + z_w + m_w;
+    let right_start = area.x + area.width.saturating_sub(right_total);
+    app.regions.btn_split = Rect::new(right_start, area.y, s_w, 1);
+    app.regions.btn_think = Rect::new(right_start + s_w, area.y, t_w, 1);
+    app.regions.btn_tools = Rect::new(right_start + s_w + t_w, area.y, z_w, 1);
+    app.regions.btn_mouse = Rect::new(right_start + s_w + t_w + z_w, area.y, m_w, 1);
+
+    let design_style = if app.active == CircuitId::Design {
+        active_tab
+    } else {
+        dim
+    };
+    let build_pending = app.queued_prompt_count(CircuitId::Build) > 0;
+    let build_style = if app.active == CircuitId::Build {
+        active_tab
+    } else if build_pending {
+        warn
+    } else {
+        dim
+    };
+
+    let used_left = d_w + 1 + b_w;
+    let gap = area.width.saturating_sub(used_left + right_total) as usize;
+    let line = RatLine::from(vec![
+        RatSpan::styled(design_label, design_style),
+        RatSpan::raw(" "),
+        RatSpan::styled(build_label, build_style),
+        RatSpan::raw(" ".repeat(gap)),
+        RatSpan::styled(split_label, if app.split { accent } else { dim }),
+        RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }),
+        RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }),
+        RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }),
+    ]);
+    frame.render_widget(Paragraph::new(line), area);
+}
+
+fn tab_label(app: &TuiApp, circuit: CircuitId, base: &str) -> String {
+    let buf = app.buffer(circuit);
+    let icon = if buf.is_active() || (circuit == CircuitId::Build && app.status.build_running) {
+        WORKING
+    } else if app.active == circuit {
+        CURRENT
+    } else {
+        AVAILABLE
+    };
+    let prompts = app.queued_prompt_count(circuit);
+    let mut extra = String::new();
+    if prompts > 0 {
+        extra.push_str(&format!(" [{prompts}!]"));
+    } else if buf.unread > 0 {
+        extra.push_str(&format!(" ({})", buf.unread));
+    }
+    format!(" {base} {icon}{extra} ")
+}
+
+fn draw_prompt_banner(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    app.regions.prompt_banner = area;
+    let title = app
+        .first_queued_build_title()
+        .unwrap_or("Approval needed")
+        .lines()
+        .next()
+        .unwrap_or("Approval needed");
+    let style = to_ratatui_style(
+        Style {
+            bold: true,
+            color: Some(Color::Ansi(0)),
+            bg: Some(Color::Ansi(3)),
+            ..Style::default()
+        },
+        &app.status.palette,
+        app.status.color,
+    );
+    let text = format!(" ! Build asks: {title} — press Alt+A or click to answer ");
+    frame.render_widget(Paragraph::new(text).style(style), area);
+}
+
+fn mascot_width(total_width: u16) -> u16 {
+    if !mascot::is_shown() || total_width < 35 {
+        0
+    } else if total_width >= 66 {
+        21
+    } else {
+        14
+    }
+}
+
+fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w: u16) {
+    app.last_view_height = area.height.saturating_sub(2) as usize;
+    if app.split {
+        let panes = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(area);
+        app.regions.pane_primary = panes[0];
+        app.regions.pane_secondary = panes[1];
+        app.regions.pane_primary_inner =
+            draw_circuit_pane(frame, app, CircuitId::Design, panes[0], input_box_w);
+        app.regions.pane_secondary_inner =
+            draw_circuit_pane(frame, app, CircuitId::Build, panes[1], input_box_w);
+    } else {
+        app.regions.pane_primary = area;
+        app.regions.pane_secondary = Rect::default();
+        app.regions.pane_secondary_inner = Rect::default();
+        app.regions.pane_primary_inner =
+            draw_circuit_pane(frame, app, app.active, area, input_box_w);
+    }
+}
+
+fn draw_circuit_pane(
+    frame: &mut Frame,
+    app: &mut TuiApp,
+    circuit: CircuitId,
+    area: Rect,
+    input_box_w: u16,
+) -> Rect {
+    let palette = app.status.palette.clone();
+    let color = app.status.color;
+    let show_thinking = app.show_thinking;
+    let focused = app.active == circuit;
+
+    let border_style = if focused {
+        to_ratatui_style(Style::role(Role::UiBorder), &palette, color)
+    } else {
+        to_ratatui_style(Style::role(Role::Dim), &palette, color)
+    };
+    let dim = to_ratatui_style(Style::role(Role::Dim), &palette, color);
+
+    let inner_w = area.width.saturating_sub(3).max(10);
+    let inner_h = area.height.saturating_sub(2) as usize;
+    let target_user_w = input_box_w.saturating_sub(2);
+    let user_block_w = if target_user_w <= inner_w.saturating_sub(4) {
+        target_user_w.max(10.min(inner_w))
+    } else {
+        let fallback = ((inner_w as usize) * 4 / 5) as u16;
+        fallback
+            .min(inner_w.saturating_sub(4))
+            .max(10.min(inner_w))
+    };
+
+    let buf = app.buffer_mut(circuit);
+    let mut lines = buf.render_lines(inner_w, user_block_w, &palette, color, show_thinking);
+    if lines.is_empty() && circuit == CircuitId::Build {
+        lines.push(RatLine::from(RatSpan::styled(
+            "Build circuit is idle. In CODE mode, once a plan is approved, build output streams here.",
+            dim,
+        )));
+    }
+    if let Some((msg, since)) = &buf.spinner {
+        let elapsed_ms = since.elapsed().as_millis() as usize;
+        let dots = ".".repeat((elapsed_ms / 420) % 3 + 1);
+        if mascot::is_shown() {
+            lines.push(RatLine::from(RatSpan::styled(
+                format!("  {msg}{dots}"),
+                dim,
+            )));
+        } else {
+            const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            let glyph = FRAMES[(elapsed_ms / 80) % FRAMES.len()];
+            lines.push(RatLine::from(RatSpan::styled(
+                format!("{glyph} {msg}{dots}"),
+                border_style,
+            )));
+        }
+    }
+
+    let total = lines.len();
+    let max_scroll = total.saturating_sub(inner_h);
+    if buf.scroll_from_bottom > max_scroll {
+        buf.scroll_from_bottom = max_scroll;
+    }
+    let scroll_top = max_scroll.saturating_sub(buf.scroll_from_bottom);
+    buf.last_scroll_top = scroll_top;
+    let scrolled = buf.scroll_from_bottom;
+
+    let mut title = format!(" {} ", circuit.label());
+    if scrolled > 0 {
+        title.push_str(&format!("(↑{scrolled} lines · Alt+End bottom) "));
+    }
+
+    let block = Block::default()
+        .title(RatSpan::styled(title, border_style))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let visible: Vec<RatLine<'static>> = lines
+        .into_iter()
+        .skip(scroll_top)
+        .take(inner_h)
+        .collect();
+    frame.render_widget(Paragraph::new(visible), inner);
+
+    let selectable_w = if total > inner_h {
+        let mut sb_state = ScrollbarState::new(max_scroll).position(scroll_top);
+        let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None);
+        frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
+        inner.width.saturating_sub(1)
+    } else {
+        inner.width
+    };
+    Rect::new(inner.x, inner.y, selectable_w, inner.height)
+}
+
+fn draw_input_row(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    let mascot_w = mascot_width(area.width);
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(mascot_w), Constraint::Min(10)])
+        .split(area);
+
+    if mascot_w > 0 {
+        draw_mascot(frame, app, cols[0]);
+    }
+    let palette = app.status.palette.clone();
+    let color = app.status.color;
+    if let Some(modal) = &mut app.active_modal
+        && modal.is_inline()
+    {
+        modal.render_inline(frame, cols[1], &palette, color);
+    } else {
+        draw_input_box(frame, app, cols[1]);
+    }
+}
+
+fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, mascot_w: u16) {
+    let Some(pending) = app.pending_input.as_deref() else {
+        return;
+    };
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let warn = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::Warning)
+        },
+        palette,
+        color,
+    );
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let text_style = to_ratatui_style(Style::role(Role::Text), palette, color);
+
+    let single_line = pending.replace('\n', " ↵ ");
+    let bar_x = area.x + mascot_w;
+    let bar_w = area.width.saturating_sub(mascot_w);
+    let target = Rect::new(bar_x, area.y, bar_w, 1);
+    app.regions.pending_bar = target;
+
+    let hint = if app.pending_interrupt_requested {
+        " · interrupting..."
+    } else {
+        " · Enter: interrupt & send · Esc: edit"
+    };
+    let prefix = "⏳ Queued: ";
+    let reserved = prefix.chars().count() + hint.chars().count() + 4;
+    let avail = (bar_w as usize).saturating_sub(reserved).max(8);
+    let preview: String = if single_line.chars().count() > avail {
+        let mut s: String = single_line.chars().take(avail.saturating_sub(1)).collect();
+        s.push('…');
+        s
+    } else {
+        single_line
+    };
+
+    let line = RatLine::from(vec![
+        RatSpan::styled(prefix, warn),
+        RatSpan::styled(preview, text_style),
+        RatSpan::styled(hint, dim),
+    ]);
+    frame.render_widget(Paragraph::new(line), target);
+}
+
+fn draw_mascot(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    let pose = app.update_mascot_state(Instant::now());
+    let canvas_w = area.width.saturating_sub(1) as usize;
+    let (rows, airborne) = match pose {
+        MascotPose::Walking(elapsed, eye) => (mascot::walking_scene(canvas_w, elapsed, eye), false),
+        MascotPose::Asking(eye) => (mascot::asking_scene(canvas_w, eye), false),
+        MascotPose::Celebrate(elapsed) => mascot::celebrate_scene(canvas_w, elapsed),
+        MascotPose::Idle(elapsed) => (mascot::idle_scene(canvas_w, elapsed), false),
+        MascotPose::Still(eye) => (mascot::still_scene(canvas_w, eye), false),
+    };
+
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    // Keep PenPen's normal color while active or idling; only tint on special rest moods.
+    let body_role = match pose {
+        MascotPose::Walking(..)
+        | MascotPose::Asking(_)
+        | MascotPose::Celebrate(_)
+        | MascotPose::Idle(_) => Role::Text,
+        MascotPose::Still(_) => match mascot::mood() {
+            mascot::Eye::Happy => Role::Success,
+            mascot::Eye::Surprised => Role::Warning,
+            mascot::Eye::KnockedOut => Role::Error,
+            _ => Role::Text,
+        },
+    };
+    let body_style = to_ratatui_style(Style::role(body_role), palette, color);
+    let edge_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let bubble_role = match pose {
+        MascotPose::Asking(_) => Role::Warning,
+        _ => Role::UiAccent,
+    };
+    let dots_style = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(bubble_role)
+        },
+        palette,
+        color,
+    );
+
+    // Anchor PenPen at the bottom of the area so jumping lifts it 1 full row up.
+    let base_top = area.height.saturating_sub(mascot::HEIGHT);
+    let top_pad = if airborne {
+        base_top.saturating_sub(1)
+    } else {
+        base_top
+    };
+    let mut lines: Vec<RatLine<'static>> = (0..top_pad).map(|_| RatLine::default()).collect();
+    for row in rows {
+        let spans: Vec<RatSpan<'static>> = row
+            .into_iter()
+            .map(|(text, part)| match part {
+                mascot::MascotPart::Space => RatSpan::raw(text),
+                mascot::MascotPart::Body => RatSpan::styled(text, body_style),
+                mascot::MascotPart::BubbleEdge => RatSpan::styled(text, edge_style),
+                mascot::MascotPart::BubbleDots => RatSpan::styled(text, dots_style),
+            })
+            .collect();
+        lines.push(RatLine::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// Draws PenPen's streaming comic-book speech bubble centered above its head.
+fn draw_mascot_speech_bubble(frame: &mut Frame, app: &TuiApp, input_row: Rect, mascot_w: u16) {
+    let Some(speech) = &app.speech else {
+        return;
+    };
+    let now = Instant::now();
+    if speech.is_expired(now) {
+        return;
+    }
+    let full = frame.area();
+    let mascot_top = input_row
+        .y
+        .saturating_add(input_row.height.saturating_sub(mascot::HEIGHT));
+    let multi_line_input = mascot_top > input_row.y.saturating_add(1);
+    let max_box_w = if multi_line_input {
+        (mascot_w as usize).saturating_sub(1)
+    } else {
+        ((mascot_w as usize) + 8)
+            .min(full.width.saturating_sub(2) as usize)
+            .min(30)
+    };
+    if max_box_w < 10 {
+        return;
+    }
+
+    let canvas_w = mascot_w.saturating_sub(1) as usize;
+    let still_pad = canvas_w.saturating_sub(7) / 2;
+    let tail_screen_x = input_row.x as usize + still_pad + 2;
+
+    let visible = speech.visible_chars(now);
+    let (mut rows, box_w) = mascot::comic_bubble_lines(speech.text, visible, max_box_w, 1);
+    let bh = rows.len() as u16;
+    let bw = (box_w as u16).min(full.width.saturating_sub(1));
+    if bh < 4 || bw < 4 || mascot_top < bh.saturating_add(1) {
+        return;
+    }
+
+    let max_right = if multi_line_input {
+        input_row.x.saturating_add(mascot_w)
+    } else {
+        full.width
+    };
+    let min_x = input_row.x.saturating_add(1) as usize;
+    let max_x = (max_right as usize).saturating_sub(bw as usize).max(min_x);
+    let ideal_x = (tail_screen_x + 1).saturating_sub(bw as usize / 2);
+    let x = ideal_x.clamp(min_x, max_x) as u16;
+    let pointer_col = tail_screen_x
+        .saturating_sub(x as usize)
+        .clamp(1, (bw as usize).saturating_sub(3));
+
+    // Render the box and the `\/` tail separately so Clear never erases cells beside the tail
+    // (such as the top-left corner of the input box).
+    rows.pop();
+    let box_h = rows.len() as u16;
+    let y = mascot_top - bh;
+    let box_rect = Rect::new(x, y, bw, box_h);
+
+    frame.render_widget(Clear, box_rect);
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let border_style = to_ratatui_style(Style::role(Role::UiBorder), palette, color);
+    let text_style = to_ratatui_style(Style::role(Role::Text), palette, color);
+
+    let last_box_idx = rows.len().saturating_sub(1);
+    let lines: Vec<RatLine<'static>> = rows
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| {
+            if i == 0 || i == last_box_idx {
+                RatLine::from(RatSpan::styled(row, border_style))
+            } else {
+                // "│ " + content + " │"
+                let mut chars = row.chars();
+                let left: String = chars.by_ref().take(2).collect();
+                let rest: Vec<char> = chars.collect();
+                let split = rest.len().saturating_sub(2);
+                let body: String = rest[..split].iter().collect();
+                let right: String = rest[split..].iter().collect();
+                RatLine::from(vec![
+                    RatSpan::styled(left, border_style),
+                    RatSpan::styled(body, text_style),
+                    RatSpan::styled(right, border_style),
+                ])
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), box_rect);
+
+    let tail_y = y.saturating_add(box_h);
+    let tail_x = x.saturating_add(pointer_col as u16);
+    if tail_y < mascot_top && tail_y < full.height && tail_x.saturating_add(2) <= full.width {
+        let tail_rect = Rect::new(tail_x, tail_y, 2, 1);
+        frame.render_widget(Clear, tail_rect);
+        frame.render_widget(
+            Paragraph::new(RatLine::from(RatSpan::styled("\\/", border_style))),
+            tail_rect,
+        );
+    }
+}
+
+/// ANSI theme-friendly border/badge color for each auto-approval mode:
+/// Normal uses the configured UI border color (defaults to terminal foreground: white on dark
+/// themes, dark on light themes), reserving yellow (`Role::Warning`) for input prompts.
+fn auto_mode_color(mode: AutoMode, palette: &crate::utils::style::Palette) -> Color {
+    match mode {
+        AutoMode::Normal => palette.color(Role::UiBorder),
+        AutoMode::Test => Color::Ansi(4),
+        AutoMode::YesMan => Color::Ansi(5),
+        AutoMode::Yolo => Color::Ansi(1),
+    }
+}
+
+fn draw_input_box(frame: &mut Frame, app: &TuiApp, area: Rect) {
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let auto_color = auto_mode_color(app.status.auto_mode, palette);
+    let border_style = to_ratatui_style(
+        Style {
+            color: Some(auto_color),
+            ..Style::default()
+        },
+        palette,
+        color,
+    );
+    let auto_badge_style = to_ratatui_style(
+        Style {
+            bold: true,
+            color: Some(auto_color),
+            ..Style::default()
+        },
+        palette,
+        color,
+    );
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let warn = to_ratatui_style(Style::role(Role::Warning), palette, color);
+
+    let (context_segments, _) = split_status_segments(&app.status.segments);
+    let mut top_spans: Vec<RatSpan<'static>> = Vec::new();
+    let hide_inline_head = mascot::is_shown();
+    let status_spans = build_status_spans(
+        &context_segments,
+        &app.status.style,
+        palette,
+        color,
+        hide_inline_head,
+    );
+    if !status_spans.is_empty() {
+        top_spans.push(RatSpan::raw(" "));
+        top_spans.extend(status_spans);
+        top_spans.push(RatSpan::raw(" "));
+    }
+
+    let edit_badge_style = auto_badge_style;
+    let hint_text = if area.width >= 98 {
+        " · Shift+Tab: mode · Enter: send · Shift+Enter: newline · ^O: edit · Tab: :cmd "
+    } else if area.width >= 76 {
+        " · Shift+Tab: mode · Enter: send · ^O: edit · Tab: :cmd "
+    } else {
+        " · Enter: send · Tab: :cmd "
+    };
+    let bottom_title = RatLine::from(vec![
+        RatSpan::styled(format!(" {}", app.status.auto_mode.badge()), auto_badge_style),
+        RatSpan::styled(" · ", dim),
+        RatSpan::styled(app.input.mode_badge(), edit_badge_style),
+        RatSpan::styled(hint_text, dim),
+    ])
+    .right_aligned();
+
+    let mut block = Block::default()
+        .title_bottom(bottom_title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+    let top_status_w: usize = top_spans.iter().map(|sp| sp.content.width()).sum();
+    if let Some(notice) = app.active_notice() {
+        // Reserve room for corners (2), left status segments, and at least 1 border dash.
+        let avail = (area.width as usize).saturating_sub(2 + top_status_w + 1);
+        if avail >= 5 {
+            let fitted = truncate_display(notice, avail.saturating_sub(2));
+            block = block.title_top(
+                RatLine::from(RatSpan::styled(format!(" {fitted} "), warn)).right_aligned(),
+            );
+        }
+    }
+    if !top_spans.is_empty() {
+        block = block.title_top(RatLine::from(top_spans));
+    }
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let inner_h = inner.height as usize;
+    let scroll_row = app.input.row.saturating_sub(inner_h.saturating_sub(1));
+    let prompt_style = auto_badge_style;
+
+    let lines: Vec<RatLine<'static>> = if app.input.is_empty() {
+        vec![RatLine::from(vec![
+            RatSpan::styled("❯ ", prompt_style),
+            RatSpan::styled("Type a message or :help...", dim),
+        ])]
+    } else {
+        app.input
+            .lines
+            .iter()
+            .enumerate()
+            .skip(scroll_row)
+            .take(inner_h)
+            .map(|(i, text)| {
+                let prefix = if i == 0 { "❯ " } else { "  " };
+                RatLine::from(vec![
+                    RatSpan::styled(prefix, prompt_style),
+                    RatSpan::raw(text.clone()),
+                ])
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), inner);
+
+    if app.active_modal.is_none() && inner.width > 2 && inner.height > 0 {
+        let cur_x = (inner.x + 2 + app.input.cursor_visual_col()).min(inner.x + inner.width - 1);
+        let cur_y =
+            (inner.y + (app.input.row.saturating_sub(scroll_row)) as u16).min(inner.y + inner.height - 1);
+        frame.set_cursor_position(Position::new(cur_x, cur_y));
+    }
+}
+
+fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
+    let Some(popup) = &app.input.completion else {
+        return;
+    };
+    let h = (popup.items.len().min(8) as u16) + 2;
+    let w = input_row.width.min(64).max(24);
+    let x = input_row.x + mascot_width(input_row.width);
+    let y = input_row.y.saturating_sub(h);
+    let area = Rect::new(x, y, w.min(frame.area().width.saturating_sub(x)), h);
+    frame.render_widget(Clear, area);
+
+    let accent = to_ratatui_style(Style::role(Role::UiAccent), &app.status.palette, app.status.color);
+    let dim = to_ratatui_style(Style::role(Role::Dim), &app.status.palette, app.status.color);
+    let hl = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+
+    let block = Block::default()
+        .title(RatSpan::styled(" Commands (Tab / Enter) ", accent))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(accent);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let page_h = inner.height as usize;
+    let offset = popup.selected.saturating_sub(page_h.saturating_sub(1));
+    let name_col = popup
+        .items
+        .iter()
+        .map(|c| c.display.chars().count())
+        .max()
+        .unwrap_or(14)
+        .clamp(12, 28);
+    let lines: Vec<RatLine<'static>> = popup
+        .items
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(page_h)
+        .map(|(i, cand)| {
+            let style = if i == popup.selected { hl } else { RatStyle::default() };
+            let desc_style = if i == popup.selected { hl } else { dim };
+            let pad = name_col.saturating_sub(cand.display.chars().count());
+            let mut spans = vec![RatSpan::styled(
+                format!(" {}{} ", cand.display, " ".repeat(pad)),
+                style,
+            )];
+            if !cand.description.is_empty() {
+                spans.push(RatSpan::styled(cand.description.clone(), desc_style));
+            }
+            RatLine::from(spans)
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn truncate_display(text: &str, max_cells: usize) -> String {
+    if text.width() <= max_cells {
+        return text.to_string();
+    }
+    if max_cells == 0 {
+        return String::new();
+    }
+    if max_cells == 1 {
+        return "…".to_string();
+    }
+    let limit = max_cells - 1;
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + w > limit {
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out.push('…');
+    out
+}
+
+const METRIC_FIELDS: &[&str] = &["tokens", "context", "cached", "cost"];
+
+fn is_metric_segment(segment: &StatusSegment) -> bool {
+    !segment.fields.is_empty()
+        && segment
+            .fields
+            .iter()
+            .all(|f| METRIC_FIELDS.contains(&f.as_str()))
+}
+
+fn split_status_segments(
+    segments: &[(String, StatusSegment)],
+) -> (Vec<(String, StatusSegment)>, Vec<(String, StatusSegment)>) {
+    let mut context = Vec::new();
+    let mut metrics = Vec::new();
+    for (text, seg) in segments {
+        if is_metric_segment(seg) {
+            metrics.push((text.clone(), seg.clone()));
+        } else {
+            context.push((text.clone(), seg.clone()));
+        }
+    }
+    (context, metrics)
+}
+
+fn strip_inline_mascot_head(text: &str) -> String {
+    let head = mascot::head();
+    if let Some(rest) = text.strip_prefix(&head) {
+        let trimmed = rest.trim_start();
+        trimmed
+            .strip_prefix("│ ")
+            .unwrap_or(trimmed)
+            .to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+fn build_status_spans(
+    segments: &[(String, StatusSegment)],
+    style_name: &str,
+    palette: &crate::utils::style::Palette,
+    color: bool,
+    hide_inline_head: bool,
+) -> Vec<RatSpan<'static>> {
+    let mut spans: Vec<RatSpan<'static>> = Vec::new();
+    let cleaned: Vec<(String, &StatusSegment)> = segments
+        .iter()
+        .filter_map(|(text, seg)| {
+            let t = if hide_inline_head {
+                strip_inline_mascot_head(text)
+            } else {
+                text.clone()
+            };
+            (!t.is_empty()).then_some((t, seg))
+        })
+        .collect();
+
+    if style_name == "blocks" {
+        let (on_blocks, after): (Vec<_>, Vec<_>) =
+            cleaned.iter().partition(|v| v.1.background().is_some());
+        let mut previous: Option<Color> = None;
+        for (text, segment) in &on_blocks {
+            let bg = segment.background();
+            let edge_style = match previous {
+                None => to_ratatui_style(Style { color: bg, ..Style::default() }, palette, color),
+                Some(before) => to_ratatui_style(
+                    Style {
+                        color: Some(before),
+                        bg,
+                        ..Style::default()
+                    },
+                    palette,
+                    color,
+                ),
+            };
+            let edge = if previous.is_none() { "░▒▓" } else { "▓▒░" };
+            spans.push(RatSpan::styled(edge, edge_style));
+            let body_style = to_ratatui_style(
+                Style {
+                    color: segment.text(),
+                    bg,
+                    bold: previous.is_none(),
+                    ..Style::default()
+                },
+                palette,
+                color,
+            );
+            spans.push(RatSpan::styled(format!(" {text} "), body_style));
+            previous = bg;
+        }
+        if let Some(last) = previous {
+            spans.push(RatSpan::styled(
+                "▓▒░",
+                to_ratatui_style(
+                    Style {
+                        color: Some(last),
+                        ..Style::default()
+                    },
+                    palette,
+                    color,
+                ),
+            ));
+        }
+        for (text, segment) in &after {
+            let st = to_ratatui_style(
+                Style {
+                    color: segment.text(),
+                    ..Style::role(Role::Dim)
+                },
+                palette,
+                color,
+            );
+            spans.push(RatSpan::styled(format!(" {text}"), st));
+        }
+    } else {
+        let sep = to_ratatui_style(Style::role(Role::Dim), palette, color);
+        for (i, (text, segment)) in cleaned.iter().enumerate() {
+            if i > 0 {
+                spans.push(RatSpan::styled(" · ", sep));
+            }
+            let st = to_ratatui_style(
+                Style {
+                    color: segment.background().or(segment.text()),
+                    ..Style::default()
+                },
+                palette,
+                color,
+            );
+            spans.push(RatSpan::styled(text.clone(), st));
+        }
+    }
+    spans
+}
+
+fn draw_metrics_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let (_, metric_segments) = split_status_segments(&app.status.segments);
+    let mut spans = build_status_spans(&metric_segments, &app.status.style, palette, color, false);
+    if !spans.is_empty() {
+        spans.push(RatSpan::raw(" "));
+    }
+    frame.render_widget(
+        Paragraph::new(RatLine::from(spans)).alignment(Alignment::Right),
+        area,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw;
+    use crate::tui::app::TuiApp;
+    use crate::tui::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
+    use crate::tui::input::EditStyle;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use std::sync::mpsc::sync_channel;
+
+    #[test]
+    fn renders_single_split_and_modal_layouts_without_panicking() {
+        let mut app = TuiApp::new(EditStyle::Vi, true, true);
+        app.apply_event(TuiEvent::UserMessage {
+            circuit: CircuitId::Design,
+            text: "Hello PenPen".into(),
+        });
+        app.apply_event(TuiEvent::StreamStart {
+            circuit: CircuitId::Design,
+        });
+        app.apply_event(TuiEvent::StreamChunk {
+            circuit: CircuitId::Design,
+            chunk: StreamChunk::Thinking("pondering...".into()),
+        });
+        app.apply_event(TuiEvent::StreamChunk {
+            circuit: CircuitId::Design,
+            chunk: StreamChunk::Text("Hi there!".into()),
+        });
+        app.apply_event(TuiEvent::StreamEnd {
+            circuit: CircuitId::Design,
+        });
+        let (tx, _rx) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Confirm {
+                prompt: "Commit T-1?".into(),
+                default_yes: true,
+                reply: tx,
+            },
+        });
+
+        for (w, h, split) in [(100, 30, false), (100, 30, true), (40, 12, false)] {
+            app.split = split;
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            term.draw(|f| draw(f, &mut app)).unwrap();
+        }
+        app.apply_event(TuiEvent::Spinner {
+            circuit: CircuitId::Design,
+            message: Some("Generating".into()),
+        });
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        app.open_next_prompt(Some(CircuitId::Build));
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        // Diff preview window alongside inline choice menu
+        app.apply_event(TuiEvent::DiffPreview {
+            circuit: CircuitId::Build,
+            preview: Some((
+                "Proposed change".into(),
+                vec!["diff src/main.rs".into(), "-old".into(), "+new".into()],
+            )),
+        });
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        // Full interactive Diff modal window
+        let (tx_d, _rx_d) = sync_channel(1);
+        app.active_modal = None;
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Design,
+            request: PromptRequest::Diff {
+                title: "Feature diff".into(),
+                lines: vec!["@@ -1,2 +1,2 @@".into(), "-a".into(), "+b".into()],
+                reply: tx_d,
+            },
+        });
+        let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+    }
+    #[test]
+    fn renders_auto_mode_badge_left_of_vi_badge_and_colors_input_border() {
+        use crate::config::settings::AutoMode;
+        use ratatui::style::Color as RatColor;
+
+        let mut app = TuiApp::new(EditStyle::Vi, true, true);
+        app.input.vi_mode = crate::tui::input::ViMode::Normal;
+
+        for (mode, expected_badge, expected_fg) in [
+            (AutoMode::Normal, "NORMAL", RatColor::Reset),
+            (AutoMode::Test, "YES TEST", RatColor::Blue),
+            (AutoMode::YesMan, "YES MAN", RatColor::Magenta),
+            (AutoMode::Yolo, "YOLO", RatColor::Red),
+        ] {
+            app.status.auto_mode = mode;
+            let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
+            term.draw(|f| draw(f, &mut app)).unwrap();
+            let buf = term.backend().buffer();
+            let bottom_border_y = 22u16; // row above the 1-line metrics bar
+            let row_text: String = (0..110)
+                .map(|x| buf[(x, bottom_border_y)].symbol())
+                .collect();
+            let badge_pos = row_text.find(expected_badge).unwrap_or_else(|| {
+                panic!("missing {expected_badge} in {row_text:?}")
+            });
+            let vi_pos = row_text.find("VI:NOR").unwrap_or_else(|| {
+                panic!("missing VI:NOR in {row_text:?}")
+            });
+            assert!(
+                badge_pos < vi_pos,
+                "{expected_badge} must be to the left of VI:NOR in {row_text:?}"
+            );
+            // Input box top-right corner cell carries the border color.
+            let corner_fg = buf[(109, 18)].fg;
+            assert_eq!(corner_fg, expected_fg, "mode={mode:?}");
+            // VI badge shares the active auto-mode color for visual consistency.
+            let vi_col = row_text[..vi_pos].chars().count() as u16;
+            assert_eq!(buf[(vi_col, bottom_border_y)].fg, expected_fg, "VI badge mode={mode:?}");
+            // Main response pane border defaults to white/Reset (not forced blue).
+            assert_eq!(buf[(0, 1)].fg, RatColor::Reset);
+        }
+    }
+
+    #[test]
+    fn mode_notice_stays_right_of_status_bar_without_overlapping() {
+        use crate::config::settings::StatusSegment;
+
+        let mut app = TuiApp::new(EditStyle::Vi, true, true);
+        app.status.style = "plain".into();
+        app.status.segments = vec![(
+            "CHAT | mistral-large | main-session".into(),
+            StatusSegment {
+                fields: vec!["mode".into(), "model".into(), "session".into()],
+                background: None,
+                text: None,
+            },
+        )];
+        app.set_notice("YES MAN — a very long mode description that must not overlap status");
+
+        let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let top_border_y = 14u16;
+        let row_text: String = (0..80)
+            .map(|x| buf[(x, top_border_y)].symbol())
+            .collect();
+        assert!(
+            row_text.contains("CHAT | mistral-large | main-session"),
+            "status bar was overwritten by notice: {row_text:?}"
+        );
+    }
+
+}

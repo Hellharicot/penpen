@@ -46,6 +46,7 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("main", "harness"),
     ("main", "render"),
     ("main", "repl"),
+    ("main", "tui"),
     ("main", "utils"),
     ("model_picker", "client"),
     ("model_picker", "config"),
@@ -58,7 +59,11 @@ const ALLOWED_EDGES: &[(&str, &str)] = &[
     ("repl", "harness"),
     ("repl", "render"),
     ("repl", "utils"),
+    ("tui", "chat"),
+    ("tui", "config"),
     ("tui", "harness"),
+    ("tui", "render"),
+    ("tui", "repl"),
     ("tui", "utils"),
 ];
 
@@ -209,9 +214,7 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         "config/",
         "function/",
         "render/",
-        "repl/prompt.rs",
         "repl/completer.rs",
-        "repl/highlighter.rs",
         "harness/activity.rs",
         "harness/oracle.rs",
     ];

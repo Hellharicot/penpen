@@ -1,138 +1,187 @@
-use super::completion_menu::with_header;
 use super::parse::{last_word, quote_word};
-use super::{REPL_COMMANDS, ReplCommand};
-use crate::chat::{Conversation, ModelChoice, ModelStatus, StateFlags};
-use crate::config::settings::Shared;
+use super::REPL_COMMANDS;
+use crate::chat::{Conversation, ModelChoice, ModelStatus};
 use crate::utils::{complete_path, fuzzy_filter};
-
-use reedline::{Color, Completer, CompletionResult, Span, Suggestion};
 
 use std::collections::HashMap;
 
-impl Completer for ReplCompleter {
-    fn complete(&mut self, line: &str, pos: usize) -> CompletionResult {
-        let mut suggestions = vec![];
-        let line = &line[0..pos];
-        let mut parts = split_line(line);
-        if parts.is_empty() {
-            return CompletionResult::fresh(suggestions);
-        }
-        if parts[0].0 == r#":::"# {
-            parts.remove(0);
-        }
+/// One completion candidate for interactive editors (used by the Ratatui TUI).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionCandidate {
+    /// Text shown in the completion menu.
+    pub display: String,
+    /// Value inserted into the input buffer.
+    pub value: String,
+    /// Optional short explanation shown next to `display`.
+    pub description: String,
+    /// Byte span in the input line to replace.
+    pub span_start: usize,
+    pub span_end: usize,
+    /// Append a trailing space after inserting `value` when it does not end with one.
+    pub append_whitespace: bool,
+}
 
-        let parts_len = parts.len();
-        if parts_len == 0 {
-            return CompletionResult::fresh(suggestions);
-        }
-        let (cmd, cmd_start) = parts[0];
+/// Computes full REPL completions (commands, subcommands, `:set` keys/values, `:model`,
+/// `:file` paths, `:session`, `:agent`, `:@agent`, `:auto`) at byte offset `pos` in `line`.
+pub fn complete_line(
+    conversation: &Conversation,
+    line: &str,
+    pos: usize,
+) -> Vec<CompletionCandidate> {
+    let pos = pos.min(line.len());
+    let line = &line[..pos];
+    let mut parts = split_line(line);
+    if parts.is_empty() {
+        return vec![];
+    }
+    if parts[0].0 == r#":::"# {
+        parts.remove(0);
+    }
+    if parts.is_empty() {
+        return vec![];
+    }
+    let (cmd, cmd_start) = parts[0];
+    if !cmd.starts_with(':') {
+        return vec![];
+    }
 
-        if !cmd.starts_with(':') {
-            return CompletionResult::fresh(suggestions);
-        }
-
-        if let Some(agent_prefix) = cmd.strip_prefix(":@") {
-            let agents = crate::chat::list_agents()
-                .into_iter()
-                .filter(|name| name.starts_with(agent_prefix))
-                .map(|name| (format!(":@{name} "), ""))
-                .collect::<Vec<_>>();
-            let span = Span::new(cmd_start, pos);
-            suggestions.extend(
-                agents
-                    .into_iter()
-                    .map(|(value, description)| create_suggestion(&value, description, span)),
-            );
-            return CompletionResult::fresh(suggestions);
-        }
-
-        if cmd == ":file" && parts_len > 1 {
-            let start = parts[1].1;
-            return CompletionResult::fresh(complete_files(&line[start..], start, pos));
-        }
-
-        let state = self.conversation.read().state();
-
-        let command_filter = parts
-            .iter()
-            .take(2)
-            .map(|(v, _)| *v)
-            .collect::<Vec<&str>>()
-            .join(" ");
-        let commands: Vec<_> = self
-            .commands
-            .iter()
-            .filter(|cmd| {
-                // The actions come once their thing is typed.
-                let is_shown = parts_len > 1 || !cmd.name.contains(' ');
-                cmd.is_valid(state)
-                    && is_shown
-                    && (command_filter.len() == 1 || cmd.name.starts_with(&command_filter[..2]))
+    if let Some(agent_prefix) = cmd.strip_prefix(":@") {
+        return crate::chat::list_agents()
+            .into_iter()
+            .filter(|name| name.starts_with(agent_prefix))
+            .map(|name| {
+                let value = format!(":@{name} ");
+                CompletionCandidate {
+                    display: format!(":@{name}"),
+                    value,
+                    description: String::new(),
+                    span_start: cmd_start,
+                    span_end: pos,
+                    append_whitespace: false,
+                }
             })
             .collect();
-        let commands = fuzzy_filter(commands, |v| v.name, &command_filter);
-
-        if parts_len > 1 {
-            let span = Span::new(parts[parts_len - 1].1, pos);
-            let args_line = &line[parts[1].1..];
-            let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
-            if args.len() == 1 {
-                suggestions.extend(self.complete_actions(cmd, args[0], state, span));
-            }
-            if cmd == ":model" && args.len() == 1 {
-                let choices = self.conversation.read().model_choices();
-                suggestions.extend(complete_models(choices, args[0], span));
-            }
-            let values = self
-                .conversation
-                .read()
-                .repl_complete(cmd, &args, args_line);
-            suggestions.extend(values.iter().map(|(value, description)| {
-                let description = description.as_deref().unwrap_or_default();
-                create_suggestion(value, description, span)
-            }))
-        }
-
-        if suggestions.is_empty() {
-            let span = Span::new(cmd_start, pos);
-            suggestions.extend(commands.iter().map(|cmd| {
-                let name = cmd.name;
-                let description = cmd.description;
-                let has_group = self.groups.get(name).map(|v| *v > 1).unwrap_or_default();
-                let name = if has_group {
-                    name.to_string()
-                } else {
-                    format!("{name} ")
-                };
-                create_suggestion(&name, description, span)
-            }))
-        }
-        CompletionResult::fresh(suggestions)
     }
+
+    if cmd == ":file" && parts.len() > 1 {
+        let start = parts[1].1;
+        return complete_files(&line[start..], start, pos);
+    }
+
+    let state = conversation.state();
+    let mut groups: HashMap<&'static str, usize> = HashMap::new();
+    for c in REPL_COMMANDS.iter() {
+        *groups.entry(c.name).or_insert(0) += 1;
+    }
+
+    let command_filter = parts
+        .iter()
+        .take(2)
+        .map(|(v, _)| *v)
+        .collect::<Vec<&str>>()
+        .join(" ");
+    let commands: Vec<_> = REPL_COMMANDS
+        .iter()
+        .filter(|c| {
+            let is_shown = parts.len() > 1 || !c.name.contains(' ');
+            c.is_valid(state)
+                && is_shown
+                && (command_filter.len() == 1 || c.name.starts_with(&command_filter[..2]))
+        })
+        .collect();
+    let commands = fuzzy_filter(commands, |v| v.name, &command_filter);
+
+    let mut out = Vec::new();
+    if parts.len() > 1 {
+        let span_start = parts[parts.len() - 1].1;
+        let args_line = &line[parts[1].1..];
+        let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
+        if args.len() == 1 {
+            for command in REPL_COMMANDS.iter() {
+                if let Some(action) = command.name.strip_prefix(cmd).and_then(|s| s.strip_prefix(' '))
+                    && action.starts_with(args[0])
+                    && command.is_valid(state)
+                {
+                    out.push(CompletionCandidate {
+                        display: action.to_string(),
+                        value: action.to_string(),
+                        description: command.description.to_string(),
+                        span_start,
+                        span_end: pos,
+                        append_whitespace: false,
+                    });
+                }
+            }
+        }
+        if cmd == ":model" && args.len() == 1 {
+            let choices = conversation.model_choices();
+            out.extend(complete_models(choices, args[0], span_start, pos));
+        }
+        let values = conversation.repl_complete(cmd, &args, args_line);
+        out.extend(values.into_iter().map(|(value, description)| {
+            let display = value.trim_end().to_string();
+            CompletionCandidate {
+                display,
+                value,
+                description: description.unwrap_or_default(),
+                span_start,
+                span_end: pos,
+                append_whitespace: false,
+            }
+        }));
+    }
+
+    if out.is_empty() {
+        out.extend(commands.into_iter().map(|c| {
+            let has_group = groups.get(c.name).copied().unwrap_or_default() > 1;
+            let value = if has_group {
+                c.name.to_string()
+            } else {
+                format!("{} ", c.name)
+            };
+            CompletionCandidate {
+                display: c.name.to_string(),
+                value,
+                description: c.description.to_string(),
+                span_start: cmd_start,
+                span_end: pos,
+                append_whitespace: false,
+            }
+        }));
+    }
+    out
 }
 
 /// The files for the word at the end of `args`, which start at `offset` in the line.
-fn complete_files(args: &str, offset: usize, pos: usize) -> Vec<Suggestion> {
+fn complete_files(args: &str, offset: usize, pos: usize) -> Vec<CompletionCandidate> {
     let Some((start, typed)) = last_word(args) else {
         return vec![];
     };
-    let span = Span::new(offset + start, pos);
-    let suggestions = complete_path(&typed).into_iter().filter_map(|found| {
-        let is_dir = found.is_dir();
-        Some(Suggestion {
-            display_override: Some(found.name),
-            style: is_dir.then(|| Color::Blue.bold()),
-            // A directory goes on with what is in it.
-            append_whitespace: !is_dir,
-            ..create_suggestion(&quote_word(&found.path)?, "", span)
+    complete_path(&typed)
+        .into_iter()
+        .filter_map(|found| {
+            let is_dir = found.is_dir();
+            let value = quote_word(&found.path)?;
+            Some(CompletionCandidate {
+                display: found.name,
+                value,
+                description: String::new(),
+                span_start: offset + start,
+                span_end: pos,
+                // A directory goes on with what is in it.
+                append_whitespace: !is_dir,
+            })
         })
-    });
-    suggestions.collect()
+        .collect()
 }
 
-/// In color: the current one, then the active ones, then the others.
-fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Suggestion> {
-    let header = ModelChoice::header();
+/// Sorted by status: the current one, then the active ones, then the others.
+fn complete_models(
+    choices: Vec<ModelChoice>,
+    typed: &str,
+    span_start: usize,
+    span_end: usize,
+) -> Vec<CompletionCandidate> {
     let mut choices = fuzzy_filter(choices, |v| v.id.as_str(), typed);
     // Keeps the best matches first within each kind.
     choices.sort_by_key(|v| match v.status {
@@ -140,92 +189,20 @@ fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Su
         ModelStatus::Active => 1,
         ModelStatus::Available => 2,
     });
-    let suggestions = choices.into_iter().map(|choice| {
-        let style = match choice.status {
-            ModelStatus::Current => Color::Green.bold(),
-            ModelStatus::Active => Color::Default.bold(),
-            ModelStatus::Available => Color::Default.dimmed(),
-        };
-        let icons = format!("{}  ", choice.icons);
-        let indent = icons.chars().count();
-        // Where the menu shows what was typed: it would not count the icons well.
-        let found = choice.id.to_lowercase().find(&typed.to_lowercase());
-        let matches = found.map_or(0..0, |v| v..v + typed.len());
-        let suggestion = Suggestion {
-            style: Some(style),
-            display_override: Some(format!("{icons}{}", choice.id)),
-            match_indices: Some(matches.map(|v| v + indent).collect()),
-            ..create_suggestion(&choice.id, &choice.description, span)
-        };
-        with_header(suggestion, &format!("{:indent$}model", ""), &header)
-    });
-    suggestions.collect()
-}
-
-pub struct ReplCompleter {
-    conversation: Shared<Conversation>,
-    commands: Vec<ReplCommand>,
-    groups: HashMap<&'static str, usize>,
-}
-
-impl ReplCompleter {
-    /// What can be done now, before the names of the things.
-    fn complete_actions(
-        &self,
-        cmd: &str,
-        typed: &str,
-        state: StateFlags,
-        span: Span,
-    ) -> Vec<Suggestion> {
-        let actions = self.commands.iter().filter_map(|command| {
-            let action = command.name.strip_prefix(cmd)?.strip_prefix(' ')?;
-            let is_match = action.starts_with(typed) && command.is_valid(state);
-            is_match.then(|| Suggestion {
-                style: Some(Color::Cyan.normal()),
-                ..create_suggestion(action, command.description, span)
-            })
-        });
-        actions.collect()
-    }
-
-    pub fn new(conversation: &Shared<Conversation>) -> Self {
-        let mut groups = HashMap::new();
-
-        let commands: Vec<ReplCommand> = REPL_COMMANDS.to_vec();
-
-        for cmd in REPL_COMMANDS.iter() {
-            let name = cmd.name;
-            if let Some(count) = groups.get(name) {
-                groups.insert(name, count + 1);
-            } else {
-                groups.insert(name, 1);
+    choices
+        .into_iter()
+        .map(|choice| {
+            let display = format!("{}  {}", choice.icons, choice.id);
+            CompletionCandidate {
+                display,
+                value: choice.id,
+                description: choice.description,
+                span_start,
+                span_end,
+                append_whitespace: false,
             }
-        }
-
-        Self {
-            conversation: conversation.clone(),
-            commands,
-            groups,
-        }
-    }
-}
-
-fn create_suggestion(value: &str, description: &str, span: Span) -> Suggestion {
-    let description = if description.is_empty() {
-        None
-    } else {
-        Some(description.to_string())
-    };
-    Suggestion {
-        value: value.to_string(),
-        display_override: None,
-        description,
-        style: None,
-        extra: None,
-        span,
-        append_whitespace: false,
-        match_indices: None,
-    }
+        })
+        .collect()
 }
 
 fn split_line(line: &str) -> Vec<(&str, usize)> {
@@ -254,8 +231,6 @@ mod tests {
     use super::{complete_files, complete_models, split_line};
     use crate::chat::{ModelChoice, ModelStatus};
 
-    use reedline::Span;
-
     #[test]
     fn models_are_sorted_by_status_then_match() {
         let choice = |id: &str, status| ModelChoice {
@@ -271,17 +246,13 @@ mod tests {
             choice("b:active", ModelStatus::Active),
         ];
         let names = |typed: &str| -> Vec<String> {
-            let found = complete_models(choices.clone(), typed, Span::new(0, 0));
+            let found = complete_models(choices.clone(), typed, 0, 0);
             found.into_iter().map(|v| v.value).collect()
         };
         assert_eq!(names("a:"), ["a:now", "a:active", "a:other"]);
         assert_eq!(names("b"), ["b:active"]);
-        let found = complete_models(choices.clone(), "now", Span::new(0, 0));
-        let shown = found[0].display_value();
-        assert_eq!(shown, "\u{f06e}      a:now");
-        let matches = found[0].match_indices.as_ref().unwrap().iter();
-        let matches: String = matches.filter_map(|v| shown.chars().nth(*v)).collect();
-        assert_eq!(matches, "now");
+        let found = complete_models(choices.clone(), "now", 0, 0);
+        assert_eq!(found[0].display, "\u{f06e}      a:now");
     }
 
     #[test]
@@ -309,10 +280,10 @@ mod tests {
         // Tests run at the root of the crate.
         let found = |args: &str| {
             let found = complete_files(args, 6, 6 + args.len());
-            let found = found
+            found
                 .into_iter()
-                .map(|v| (v.value, v.span.start, v.append_whitespace));
-            found.collect::<Vec<_>>()
+                .map(|v| (v.value, v.span_start, v.append_whitespace))
+                .collect::<Vec<_>>()
         };
         assert_eq!(found("Cargo.to"), [("Cargo.toml".to_string(), 6, true)]);
         assert_eq!(found("Cargo.toml sr"), [("src/".to_string(), 17, false)]);

@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 homepage = "https://github.com/hellharicot/penpen"
 repository = "https://github.com/hellharicot/penpen"
 categories = ["command-line-utilities"]
-keywords = ["llm", "cli", "ai", "repl", "chatgpt", "claude", "mistral", "gemini"]
+keywords = ["llm", "cli", "ai", "tui", "chatgpt", "claude", "mistral", "gemini"]
 
 [dependencies]
 anyhow = "1.0.69"
@@ -18,8 +18,6 @@ clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
 dirs = "6.0.0"
 futures-util = "0.3.29"
 inquire = "0.7.0"
-reedline = { version = "0.53", features = ["external_printer"] }
-nu-ansi-term = "0.50"
 serde = { version = "1.0.152", features = ["derive"] }
 serde_json = { version = "1.0.93", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
@@ -30,7 +28,6 @@ postcard = { version = "1", features = ["alloc"] }
 parking_lot = "0.12.1"
 fancy-regex = "0.14.0"
 base64 = "0.22.0"
-anstyle = "1"
 async-trait = "0.1.74"
 textwrap = "0.16.0"
 reqwest-eventsource = "0.6.0"

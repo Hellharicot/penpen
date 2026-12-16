@@ -28,9 +28,16 @@ pub fn help(_call: &Invocation) -> Result<Flow> {
         r###"
 :role, :session, :agent, :model and :phase alone show a list to choose from.
 
-Type ::: to start multi-line editing, type ::: to finish it.
-Press Ctrl+O to open an editor for editing the input buffer.
-Press Ctrl+C to cancel the response, Ctrl+D to exit the REPL."###,
+In the TUI:
+  Shift+Tab        cycle auto-approval mode (configured via tui.auto_modes)
+  Shift+Enter      insert a newline
+  Ctrl+O           open the input buffer in $EDITOR
+  Alt+1 / Alt+2    switch between Design and Build circuits (Alt+S for split)
+  Alt+T / Ctrl+T   toggle reasoning blocks
+  Alt+Z            fold / unfold tool call details
+  Alt+A            answer a pending Build prompt
+  Click & drag     select text directly and auto-copy to clipboard (Alt+M toggles mouse)
+  Ctrl+C / Ctrl+D  cancel current turn or clear input / exit PenPen"###,
     );
     Ok(Flow::Continue)
 }
@@ -63,6 +70,7 @@ pub fn model(call: &Invocation) -> Result<Flow> {
     };
     if let Some(name) = name {
         call.config.conversation.write().set_model(&name)?;
+        say!(Done, "Model set to {name}.");
     }
     Ok(Flow::Continue)
 }
@@ -70,7 +78,17 @@ pub fn model(call: &Invocation) -> Result<Flow> {
 /// `:set <key> <value>`, or `:set` alone for what can be set.
 pub fn set(call: &Invocation) -> Result<Flow> {
     match call.args() {
-        Some(args) => Conversation::update(&call.config, args)?,
+        Some(args) => {
+            Conversation::update(&call.config, args)?;
+            if let Some((key, value)) = args.split_once(' ') {
+                let value = value.trim();
+                if value == "null" {
+                    say!(Done, "Unset {key}.");
+                } else {
+                    say!(Done, "Set {key} = {value}.");
+                }
+            }
+        }
         None => {
             for (key, value) in call.config.conversation.read().settable() {
                 show!("{key:<24}{value}");

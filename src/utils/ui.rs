@@ -3,7 +3,7 @@
 //! terminal UI of ADR 0002 implements the same trait later.
 //!
 //! The macros mirror `println!`: `say!(Done, "task {} done.", id)`, `show!("  {}", line)`.
-use super::icons::{FAILED, NEXT, OK, PAUSED, WARNING};
+use super::icons::{FAILED, NEXT, OK, PAUSED, TOOLS, WARNING};
 use super::style::{Role, paint};
 
 use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
@@ -42,6 +42,11 @@ pub enum Message {
     },
     /// When PenPen starts.
     Hello(Vec<String>),
+    /// A tool invocation: tool name on the first line, command/parameters indented below.
+    ToolCall {
+        name: String,
+        detail: String,
+    },
 }
 
 /// A long list to choose from, which the user filters by typing.
@@ -121,6 +126,13 @@ pub trait Ui {
     fn suspend_external(&self, work: &mut dyn FnMut()) {
         work();
     }
+    /// Opens a scrollable diff viewer window (blocking until the user closes it).
+    /// Returns `true` when handled by the UI; when `false`, the caller prints inline.
+    fn show_diff(&self, _title: &str, _lines: &[String]) -> bool {
+        false
+    }
+    /// Sets or clears a non-blocking diff preview window (e.g. beside an edit approval menu).
+    fn set_diff_preview(&self, _preview: Option<(&str, &[String])>) {}
 }
 
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
@@ -149,6 +161,15 @@ pub fn show_message(message: Message) {
 
 pub fn note(kind: Kind, text: &str) {
     with(|ui| ui.show(Message::Note(kind, text.to_string())));
+}
+
+pub fn tool_call(name: &str, detail: &str) {
+    with(|ui| {
+        ui.show(Message::ToolCall {
+            name: name.to_string(),
+            detail: detail.to_string(),
+        })
+    });
 }
 
 pub fn text(text: &str) {
@@ -270,6 +291,14 @@ pub fn answer(prompt: &str) -> Option<String> {
     with(|ui| ui.answer(prompt))
 }
 
+pub fn show_diff(title: &str, lines: &[String]) -> bool {
+    with(|ui| ui.show_diff(title, lines))
+}
+
+pub fn set_diff_preview(preview: Option<(&str, &[String])>) {
+    with(|ui| ui.set_diff_preview(preview));
+}
+
 /// `say!(Done, "task {} done.", id)`: a note of that kind.
 macro_rules! say {
     ($kind:ident, $($arg:tt)*) => {
@@ -314,6 +343,14 @@ impl Ui for Terminal {
                 text,
             } => super::mascot::draw_mood(eye, fallback, &text),
             Message::Hello(lines) => super::mascot::draw_hello(&lines),
+            Message::ToolCall { name, detail } => {
+                println!("{}", paint(Role::Dim, &format!("{TOOLS} {name}")));
+                if !detail.is_empty() {
+                    for line in detail.split('\n') {
+                        println!("{}", paint(Role::Dim, &format!("  │ {line}")));
+                    }
+                }
+            }
         }
     }
 
