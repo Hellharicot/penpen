@@ -29,6 +29,9 @@ impl SpinnerInner {
     const DATA: [&'static str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
     fn step(&mut self) -> Result<()> {
+        if super::ui::is_tui() {
+            return Ok(());
+        }
         if !*IS_STDOUT_TERMINAL || self.message.is_empty() {
             return Ok(());
         }
@@ -68,6 +71,12 @@ impl SpinnerInner {
     }
 
     fn set_message(&mut self, message: String) -> Result<()> {
+        if super::ui::is_tui() {
+            self.message = message.clone();
+            let text = (!message.is_empty()).then_some(message.as_str());
+            super::ui::spinner(text);
+            return Ok(());
+        }
         self.clear_message()?;
         if !message.is_empty() {
             self.message = format!(" {message}");
@@ -76,6 +85,13 @@ impl SpinnerInner {
     }
 
     fn clear_message(&mut self) -> Result<()> {
+        if super::ui::is_tui() {
+            if !self.message.is_empty() {
+                self.message.clear();
+                super::ui::spinner(None);
+            }
+            return Ok(());
+        }
         if !*IS_STDOUT_TERMINAL || self.message.is_empty() {
             return Ok(());
         }

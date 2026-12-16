@@ -69,6 +69,10 @@ pub async fn wait_abort_signal(abort_signal: &AbortSignal) {
 }
 
 pub fn poll_abort_signal(abort_signal: &AbortSignal) -> Result<bool> {
+    // Under the TUI, the event loop owns stdin; polling crossterm here would steal keys.
+    if super::ui::is_tui() {
+        return Ok(abort_signal.aborted());
+    }
     if crossterm::event::poll(Duration::from_millis(25))?
         && let Event::Key(key) = event::read()?
     {

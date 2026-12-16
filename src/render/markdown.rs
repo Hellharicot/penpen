@@ -162,6 +162,44 @@ impl MarkdownRender {
         table.iter().map(|v| self.print(v, false)).collect()
     }
 
+    /// A whole text rendered as structured styled lines (ready for Ratatui).
+    pub fn render_styled(&mut self, text: &str) -> Vec<Line> {
+        let mut out: Vec<Line> = text
+            .split('\n')
+            .flat_map(|v| self.render_styled_line(v))
+            .collect();
+        out.extend(self.flush_styled());
+        out
+    }
+
+    /// One complete line rendered as wrapped styled lines.
+    pub fn render_styled_line(&mut self, line: &str) -> Vec<Line> {
+        let is_code = self.in_code;
+        let lines = self.lines(line);
+        lines
+            .iter()
+            .flat_map(|v| self.wrap_styled(v, is_code))
+            .collect()
+    }
+
+    /// Any buffered table lines at the end of a stream, as styled lines.
+    pub fn flush_styled(&mut self) -> Vec<Line> {
+        let table = self.take_table();
+        table
+            .iter()
+            .flat_map(|v| self.wrap_styled(v, false))
+            .collect()
+    }
+
+    fn wrap_styled(&self, line: &Line, is_code: bool) -> Vec<Line> {
+        match self.wrap_width {
+            Some(width) if !is_code || self.options.wrap_code => {
+                wrap_line(line, &hang_of(line), width)
+            }
+            _ => vec![line.clone()],
+        }
+    }
+
     /// Wrapped at the width, with the next lines under the text of the first: after the
     /// marker of an item, or the bar of a quote.
     fn print(&self, line: &Line, is_code: bool) -> String {
@@ -691,5 +729,17 @@ mod overflow_tests {
         assert!(out.lines().all(|v| v.width() <= 40), "{out}");
         assert!(out.lines().count() > 4, "the long cell wraps: {out}");
         assert!(out.contains("researcher"), "{out}");
+    }
+
+    #[test]
+    fn styled_rendering_exposes_structured_lines_with_roles() {
+        use crate::utils::style::Role;
+        let options = RenderOptions::new(Palette::default(), None, false, true);
+        let mut renderer = MarkdownRender::init(options).unwrap();
+        let lines = renderer.render_styled("# Title\n\nSome `code` and **bold**");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].spans.iter().any(|s| s.style.role == Some(Role::Heading)));
+        assert!(lines[2].spans.iter().any(|s| s.style.role == Some(Role::InlineCode)));
+        assert!(lines[2].spans.iter().any(|s| s.style.bold));
     }
 }

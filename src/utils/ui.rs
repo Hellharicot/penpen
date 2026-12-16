@@ -90,6 +90,37 @@ pub trait Ui {
     fn shows_streams(&self) -> bool {
         true
     }
+    /// Whether a full-screen TUI currently owns the terminal (stdin/stdout/alternate screen).
+    fn is_tui(&self) -> bool {
+        false
+    }
+    /// Shows pre-styled lines (e.g. rendered Markdown). Returns `true` when handled by the UI.
+    fn styled_lines(&self, _lines: &[super::style::Line]) -> bool {
+        false
+    }
+    /// Streaming hooks used by full-screen UIs (keeps reasoning separate from answer text).
+    fn stream_start(&self) {}
+    fn stream_thinking(&self, _text: &str) {}
+    fn stream_text(&self, _text: &str) {}
+    fn stream_end(&self) {}
+    /// Shows a formatted error. Returns `true` when handled by the UI.
+    fn error(&self, _text: &str) -> bool {
+        false
+    }
+    /// Updates or clears the activity indicator (`None` stops it). Returns `true` when handled.
+    fn spinner(&self, _message: Option<&str>) -> bool {
+        false
+    }
+    /// Records a concise build step. Returns `true` when handled by the UI.
+    fn step(&self, _text: &str) -> bool {
+        false
+    }
+    /// Cancels any queued build prompts (e.g. on `:stop`).
+    fn cancel_build_prompts(&self) {}
+    /// Temporarily leaves full-screen mode around an external interactive command (editor).
+    fn suspend_external(&self, work: &mut dyn FnMut()) {
+        work();
+    }
 }
 
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
@@ -130,6 +161,60 @@ pub fn start_line() {
 
 pub fn shows_streams() -> bool {
     with(|ui| ui.shows_streams())
+}
+
+pub fn is_tui() -> bool {
+    with(|ui| ui.is_tui())
+}
+
+pub fn styled_lines(lines: &[super::style::Line]) -> bool {
+    with(|ui| ui.styled_lines(lines))
+}
+
+pub fn stream_start() {
+    with(|ui| ui.stream_start());
+}
+
+pub fn stream_thinking(text: &str) {
+    with(|ui| ui.stream_thinking(text));
+}
+
+pub fn stream_text(text: &str) {
+    with(|ui| ui.stream_text(text));
+}
+
+pub fn stream_end() {
+    with(|ui| ui.stream_end());
+}
+
+pub fn error(text: &str) -> bool {
+    with(|ui| ui.error(text))
+}
+
+pub fn spinner(message: Option<&str>) -> bool {
+    with(|ui| ui.spinner(message))
+}
+
+pub fn step(text: &str) -> bool {
+    with(|ui| ui.step(text))
+}
+
+pub fn cancel_build_prompts() {
+    with(|ui| ui.cancel_build_prompts());
+}
+
+pub fn suspend_external<T>(work: impl FnOnce() -> T) -> T {
+    let mut work = Some(work);
+    let mut result = None;
+    with(|ui| {
+        let mut run = || {
+            if let Some(f) = work.take() {
+                result = Some(f());
+            }
+        };
+        ui.suspend_external(&mut run);
+    });
+    result.expect("suspend_external must invoke work")
 }
 
 pub fn heading(title: &str) {

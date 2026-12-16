@@ -18,6 +18,12 @@ pub fn set_palette(palette: Palette) {
     *PALETTE.write().unwrap_or_else(|v| v.into_inner()) = palette;
 }
 
+/// A copy of the active palette, for Ratatui widgets to resolve roles into colors.
+#[allow(dead_code)]
+pub fn palette_snapshot() -> Palette {
+    PALETTE.read().unwrap_or_else(|v| v.into_inner()).clone()
+}
+
 /// `text` in the color of `role`, unless `NO_COLOR` is set.
 pub fn paint(role: Role, text: &str) -> String {
     paint_with(Style::role(role), text)

@@ -77,11 +77,13 @@ pub fn run_command<T: AsRef<OsStr>>(
     args: &[T],
     envs: Option<HashMap<String, String>>,
 ) -> Result<i32> {
-    let status = Command::new(cmd)
-        .args(args.iter())
-        .envs(envs.unwrap_or_default())
-        .status()?;
-    Ok(status.code().unwrap_or_default())
+    super::ui::suspend_external(|| {
+        let status = Command::new(cmd)
+            .args(args.iter())
+            .envs(envs.unwrap_or_default())
+            .status()?;
+        Ok(status.code().unwrap_or_default())
+    })
 }
 
 /// Gives the command its own session, which has no terminal. A process group is not enough:
@@ -268,7 +270,9 @@ pub fn edit_file(editor: &str, path: &Path) -> Result<()> {
         );
         super::ui::note(super::ui::Kind::Warning, &warning);
     }
-    let mut child = Command::new(editor).arg(path).spawn()?;
-    child.wait()?;
-    Ok(())
+    super::ui::suspend_external(|| {
+        let mut child = Command::new(editor).arg(path).spawn()?;
+        child.wait()?;
+        Ok(())
+    })
 }

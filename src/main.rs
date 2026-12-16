@@ -12,6 +12,7 @@ mod harness;
 mod model_picker;
 mod render;
 mod repl;
+mod tui;
 mod utils;
 
 use crate::chat::AppContext;
