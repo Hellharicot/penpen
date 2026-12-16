@@ -25,5 +25,12 @@ parameters:
     acceptance:
       type: string
       description: New acceptance command, when the current one is wrong. It must check as much as before.
+    type:
+      type: string
+      enum: [feat, fix, refactor, perf, test, docs, chore]
+      description: The Conventional Commits type of its commit. feat when the user gets something new, fix when it corrects what they had.
+    scope:
+      type: string
+      description: The part of the code it changes, in one word, for its commit, as in feat(cart). From the components of the architecture. Leave it out when it changes several parts.
   required:
     - deliverable

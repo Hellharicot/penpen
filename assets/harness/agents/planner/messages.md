@@ -34,7 +34,8 @@ work into deliverables (`add_deliverable`, `update_deliverable`,
 5. Cut the work into deliverables with `add_deliverable`. A deliverable is a slice that the user could try and a reviewer could judge on its own:
    - it delivers whole `OBJ-x` (`covers`), and every `OBJ-x` belongs to a deliverable;
    - its `acceptance` command succeeds only when all its objectives work, such as the tests of those objectives;
-   - it is built after the deliverables it needs (`depends_on`), never in a circle. Its tasks depend only on each other.
+   - it is built after the deliverables it needs (`depends_on`), never in a circle. Its tasks depend only on each other;
+   - it becomes one commit on the user's branch, in Conventional Commits: its `title` is the description, its `type` says what it is (`feat` for something new to the user, `fix` for a correction), and its `scope` names the part of the code it changes, in one word, from the components of your architecture. Leave the scope out when it changes several parts.
    Prefer a few deliverables that each make sense to the user over many small ones. A small feature is one deliverable. An `ALREADY_IMPLEMENTED` `OBJ-x` still belongs to a deliverable, with a task whose success command proves it: the harness closes that task without changing the code.
 6. Delegate the tasks of each deliverable to the backlogger (`dispatch_backlogger`), one deliverable per call, with the part of the design it builds, what already exists, and how you see it split.
 7. Finish with `finish_backlog`. It refuses the plan while an `OBJ-x` has no deliverable, a deliverable has no task, no `acceptance` command, or an objective that none of its tasks covers, or a task depends on another deliverable. Fix what it lists, yourself or through the backlogger.
