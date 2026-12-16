@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 28] = [
+pub const BLACKBOARD_TOOLS: [&str; 29] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -37,6 +37,7 @@ pub const BLACKBOARD_TOOLS: [&str; 28] = [
     "read_execution",
     "read_inbox",
     "resolve_gap",
+    "read_increment",
 ];
 
 pub fn is_blackboard_tool(name: &str) -> bool {
@@ -51,6 +52,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_fix" | "write_fix" => bail!("fix tools handled separately"),
         "read_execution" => bail!("read_execution handled separately"),
         "read_inbox" | "resolve_gap" => bail!("inbox tools handled separately"),
+        "read_increment" => bail!("read_increment handled separately"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
         "read_task" | "update_task" | "remove_task" | "note_task" | "add_deliverable"
@@ -104,6 +106,19 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     }
     if tool == "read_execution" {
         return eval_read_execution_in(dir, arguments);
+    }
+    if tool == "read_increment" {
+        let Some(increment) = crate::harness::increments::current(dir)? else {
+            return Ok(json!({"missing": "No increment yet: the specs were never locked."}));
+        };
+        return Ok(json!({
+            "increment": increment.id,
+            "previous": increment.previous,
+            "added": increment.added,
+            "changed": increment.changed,
+            "removed": increment.removed,
+            "summary": increment.describe(),
+        }));
     }
     if matches!(tool, "read_inbox" | "resolve_gap") {
         return eval_inbox_tool_in(dir, tool, arguments);

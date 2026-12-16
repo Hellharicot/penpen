@@ -95,7 +95,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 59] = [
+pub const HARNESS_TOOLS: [&str; 60] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -117,6 +117,7 @@ pub const HARNESS_TOOLS: [&str; 59] = [
     "remove_deliverable",
     "read_inbox",
     "resolve_gap",
+    "read_increment",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -196,6 +197,7 @@ harness_asset!(TOOL_UPDATE_DELIVERABLE, "tools/update_deliverable.yaml");
 harness_asset!(TOOL_REMOVE_DELIVERABLE, "tools/remove_deliverable.yaml");
 harness_asset!(TOOL_READ_INBOX, "tools/read_inbox.yaml");
 harness_asset!(TOOL_RESOLVE_GAP, "tools/resolve_gap.yaml");
+harness_asset!(TOOL_READ_INCREMENT, "tools/read_increment.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
@@ -240,6 +242,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "remove_deliverable" => Some(TOOL_REMOVE_DELIVERABLE),
         "read_inbox" => Some(TOOL_READ_INBOX),
         "resolve_gap" => Some(TOOL_RESOLVE_GAP),
+        "read_increment" => Some(TOOL_READ_INCREMENT),
         "write_audit" => Some(TOOL_WRITE_AUDIT),
         "write_review" => Some(TOOL_WRITE_REVIEW),
         "write_exploration" => Some(TOOL_WRITE_EXPLORATION),
@@ -317,6 +320,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "ask_explorer",
         ],
         "auditor" => &[
+            "read_increment",
             "read_spec",
             "read_specs",
             "read_audit",
@@ -347,6 +351,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "write_outline",
         ],
         "planner" => &[
+            "read_increment",
             "read_spec",
             "read_specs",
             "read_exploration",
@@ -550,6 +555,7 @@ mod tests {
             ("remove_deliverable", &["planner"]),
             ("read_inbox", &["specifier"]),
             ("resolve_gap", &["specifier"]),
+            ("read_increment", &["auditor", "planner"]),
             ("write_audit", &["auditor"]),
             ("write_review", &["reviewer"]),
             ("write_exploration", &["explorer"]),

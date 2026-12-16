@@ -1,0 +1,269 @@
+//! Increments: each locked version of the design. Locking the specs takes a snapshot of
+//! them in `increments/I-n/`, with what changed since the increment before. The audit and
+//! the architecture are added to it once approved. A deliverable is planned from one, and
+//! its build reads that one, while the specs may already be drafted further.
+//!
+//! An increment is a version of the whole design, not only of what changed: the diff says
+//! what changed. Only the harness writes here.
+use crate::harness::specs::{SPECS_FILE, SpecObjective, SpecsYaml, load_specs_yaml};
+use crate::harness::yaml_text::to_spaced_yaml;
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fs::{copy, create_dir_all, read_dir, read_to_string, write};
+use std::path::{Path, PathBuf};
+
+pub const INCREMENTS_DIR: &str = "increments";
+const INCREMENT_FILE: &str = "increment.yaml";
+
+/// What an increment is, and what changed since the one before.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Increment {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub previous: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<String>,
+    /// Its deliverables are planned, and the backlog approved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub planned: bool,
+}
+
+impl Increment {
+    pub fn is_first(&self) -> bool {
+        self.previous.is_empty()
+    }
+
+    /// For the agents that design it: what changed, in one line each.
+    pub fn describe(&self) -> String {
+        if self.is_first() {
+            return format!(
+                "{} is the first increment: every objective is new.",
+                self.id
+            );
+        }
+        let list = |ids: &[String]| match ids.is_empty() {
+            true => "none".to_string(),
+            false => ids.join(", "),
+        };
+        format!(
+            "{} follows {}. Added: {}. Changed: {}. Removed: {}.",
+            self.id,
+            self.previous,
+            list(&self.added),
+            list(&self.changed),
+            list(&self.removed)
+        )
+    }
+}
+
+pub fn increment_folder(dir: &Path, id: &str) -> PathBuf {
+    dir.join(INCREMENTS_DIR).join(id)
+}
+
+fn number(id: &str) -> u64 {
+    id.strip_prefix("I-")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
+/// Every increment, the first first.
+pub fn load_increments(dir: &Path) -> Result<Vec<Increment>> {
+    let root = dir.join(INCREMENTS_DIR);
+    let Ok(entries) = read_dir(&root) else {
+        return Ok(vec![]);
+    };
+    let mut increments = vec![];
+    for entry in entries.flatten() {
+        let path = entry.path().join(INCREMENT_FILE);
+        if !path.is_file() {
+            continue;
+        }
+        let text = read_to_string(&path)
+            .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        let increment: Increment = serde_yaml_ng::from_str(&text)
+            .with_context(|| format!("Malformed `{}`", path.display()))?;
+        increments.push(increment);
+    }
+    increments.sort_by_key(|v| number(&v.id));
+    Ok(increments)
+}
+
+/// The last one locked.
+pub fn current(dir: &Path) -> Result<Option<Increment>> {
+    Ok(load_increments(dir)?.pop())
+}
+
+/// The specs as `id` locked them.
+pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
+    load_specs_yaml(&increment_folder(dir, id))
+}
+
+fn save(dir: &Path, increment: &Increment) -> Result<()> {
+    let folder = increment_folder(dir, &increment.id);
+    create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;
+    let path = folder.join(INCREMENT_FILE);
+    let text = to_spaced_yaml(increment, INCREMENT_FILE)?;
+    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))
+}
+
+/// What changed between two versions of the specs, by objective.
+fn diff(
+    before: &[SpecObjective],
+    after: &[SpecObjective],
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let find = |list: &[SpecObjective], id: &str| list.iter().find(|v| v.id == id).cloned();
+    let mut added = vec![];
+    let mut changed = vec![];
+    for objective in after {
+        match find(before, &objective.id) {
+            None => added.push(objective.id.clone()),
+            Some(old) if old != *objective => changed.push(objective.id.clone()),
+            Some(_) => {}
+        }
+    }
+    let removed = before
+        .iter()
+        .filter(|v| find(after, &v.id).is_none())
+        .map(|v| v.id.clone())
+        .collect();
+    (added, changed, removed)
+}
+
+/// The increment of the specs as they are now: the current one when they did not change
+/// since, or else a new one. Returns its id.
+pub fn lock(dir: &Path) -> Result<Option<String>> {
+    if !dir.join(SPECS_FILE).exists() {
+        return Ok(None);
+    }
+    let specs = load_specs_yaml(dir)?;
+    let last = current(dir)?;
+    let before = match &last {
+        Some(last) => specs_of(dir, &last.id)?.objectives,
+        None => vec![],
+    };
+    if let Some(last) = &last
+        && before == specs.objectives
+    {
+        return Ok(Some(last.id.clone()));
+    }
+    let (added, changed, removed) = diff(&before, &specs.objectives);
+    let id = format!("I-{}", last.as_ref().map_or(0, |v| number(&v.id)) + 1);
+    let increment = Increment {
+        id: id.clone(),
+        previous: last.map(|v| v.id).unwrap_or_default(),
+        added,
+        changed,
+        removed,
+        planned: false,
+    };
+    save(dir, &increment)?;
+    let folder = increment_folder(dir, &id);
+    copy(dir.join(SPECS_FILE), folder.join(SPECS_FILE)).context("Unable to keep the specs")?;
+    Ok(Some(id))
+}
+
+/// Keeps `file` of the blackboard with the current increment, once approved.
+pub fn keep(dir: &Path, file: &str) -> Result<()> {
+    let (Some(increment), true) = (current(dir)?, dir.join(file).is_file()) else {
+        return Ok(());
+    };
+    let folder = increment_folder(dir, &increment.id);
+    copy(dir.join(file), folder.join(file))
+        .with_context(|| format!("Unable to keep `{file}` with {}", increment.id))?;
+    Ok(())
+}
+
+pub fn mark_planned(dir: &Path) -> Result<()> {
+    let Some(mut increment) = current(dir)? else {
+        return Ok(());
+    };
+    if !increment.planned {
+        increment.planned = true;
+        save(dir, &increment)?;
+    }
+    Ok(())
+}
+
+/// Called whenever a lock of `state.yaml` changes: the increment follows the design.
+pub fn on_lock(dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
+    match (file, key, value) {
+        ("specs.yaml", "status", "LOCKED") => lock(dir).map(|_| ()),
+        ("audit.md", "gate", "APPROVED") => keep(dir, "audit.md"),
+        ("architecture.md", "status", "APPROVED") => keep(dir, "architecture.md"),
+        ("backlog.yaml", "status", "APPROVED") => mark_planned(dir),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{current, lock, on_lock, specs_of};
+    use crate::harness::specs::{add_spec, remove_spec, update_spec};
+
+    #[test]
+    fn each_lock_of_changed_specs_makes_an_increment() {
+        let dir = std::env::temp_dir().join(format!("penpen-increments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for title in ["one", "two", "three"] {
+            add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
+        }
+        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-1"));
+        let first = current(&dir).unwrap().unwrap();
+        assert!(first.is_first() && first.added.len() == 3, "{first:?}");
+        // Nothing changed: the same increment.
+        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-1"));
+
+        update_spec(
+            &dir,
+            "OBJ-2",
+            Some("two, again"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        remove_spec(&dir, "OBJ-3").unwrap();
+        add_spec(&dir, "four", "g", "w", "t", &[], &[]).unwrap();
+        on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+        let second = current(&dir).unwrap().unwrap();
+        assert_eq!(second.id, "I-2");
+        assert_eq!(second.previous, "I-1");
+        assert_eq!(
+            (second.added.clone(), second.changed.clone()),
+            (vec!["OBJ-4".to_string()], vec!["OBJ-2".to_string()])
+        );
+        assert_eq!(second.removed, ["OBJ-3"]);
+        assert!(
+            second.describe().contains("Removed: OBJ-3."),
+            "{}",
+            second.describe()
+        );
+        // The first keeps the specs as it locked them.
+        assert_eq!(specs_of(&dir, "I-1").unwrap().objectives.len(), 3);
+
+        std::fs::write(dir.join("architecture.md"), "# design").unwrap();
+        on_lock(&dir, "architecture.md", "status", "APPROVED").unwrap();
+        assert!(dir.join("increments/I-2/architecture.md").exists());
+        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        assert!(current(&dir).unwrap().unwrap().planned);
+        // A deliverable is planned from the current one.
+        let deliverable = crate::harness::backlog::Deliverable {
+            title: "d".into(),
+            covers: vec!["OBJ-4".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        };
+        crate::harness::backlog::add_deliverable(&dir, deliverable).unwrap();
+        let deliverables = crate::harness::backlog::load_deliverables(&dir).unwrap();
+        assert_eq!(deliverables[0].increment, "I-2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
