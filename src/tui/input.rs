@@ -50,6 +50,20 @@ pub struct CompletionPopup {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisualLine {
+    /// Index of the logical line in `InputBox::lines`.
+    pub logical_row: usize,
+    /// Starting character index (0-based) within `lines[logical_row]`.
+    pub char_start: usize,
+    /// Exclusive ending character index within `lines[logical_row]`.
+    pub char_end: usize,
+    /// Display text for this visual line (tabs expanded to 4 spaces).
+    pub text: String,
+    /// Total display width in terminal cells.
+    pub width: usize,
+}
+
 #[derive(Debug, Clone)]
 pub struct InputBox {
     pub lines: Vec<String>,
@@ -66,6 +80,10 @@ pub struct InputBox {
     draft: Vec<String>,
     undo: Vec<(Vec<String>, usize, usize)>,
     pub completion: Option<CompletionPopup>,
+    /// Last rendered text wrap width (in display cells); `0` falls back to logical lines.
+    wrap_width: usize,
+    /// Top visual row currently scrolled into view inside the input box.
+    pub scroll_top: usize,
 }
 
 impl InputBox {
@@ -83,6 +101,8 @@ impl InputBox {
             draft: Vec::new(),
             undo: Vec::new(),
             completion: None,
+            wrap_width: 0,
+            scroll_top: 0,
         }
     }
 
@@ -124,6 +144,7 @@ impl InputBox {
         self.history_pos = None;
         self.completion = None;
         self.pending_d = false;
+        self.scroll_top = 0;
         if self.style == EditStyle::Vi {
             self.vi_mode = ViMode::Insert;
         }
@@ -142,9 +163,62 @@ impl InputBox {
         }
     }
 
-    /// Number of visible rows desired inside the input box (clamped to 2..=8).
+    /// Updates the wrap width (in display cells) used for visual Up/Down navigation.
+    pub fn set_wrap_width(&mut self, width: usize) {
+        self.wrap_width = width;
+    }
+
+    /// Returns all logical lines soft-wrapped to `max_width` display cells.
+    pub fn visual_lines(&self, max_width: usize) -> Vec<VisualLine> {
+        let mut out = Vec::new();
+        for (logical_row, line) in self.lines.iter().enumerate() {
+            out.extend(wrap_logical_line(logical_row, line, max_width));
+        }
+        out
+    }
+
+    /// Maps the current cursor `(self.row, self.col)` into `(visual_row, visual_col)` within `vlines`.
+    pub fn cursor_visual_pos(&self, vlines: &[VisualLine]) -> (usize, usize) {
+        for (vi, vl) in vlines.iter().enumerate() {
+            if vl.logical_row != self.row {
+                continue;
+            }
+            let is_last_of_logical = vlines
+                .get(vi + 1)
+                .is_none_or(|next| next.logical_row != vl.logical_row);
+            let in_range = if is_last_of_logical {
+                self.col >= vl.char_start && self.col <= vl.char_end
+            } else {
+                self.col >= vl.char_start && self.col < vl.char_end
+            };
+            if in_range {
+                let offset = self.col - vl.char_start;
+                let vcol: usize = self.lines[self.row]
+                    .chars()
+                    .skip(vl.char_start)
+                    .take(offset)
+                    .map(char_display_width)
+                    .sum();
+                return (vi, vcol);
+            }
+        }
+        (0, 0)
+    }
+
+    /// Number of visible rows desired inside the input box (clamped to 3..=8),
+    /// accounting for soft-wrapped visual lines when `max_width > 0`.
+    pub fn desired_inner_height_for(&self, max_width: usize) -> u16 {
+        let count = if max_width == 0 {
+            self.lines.len()
+        } else {
+            self.visual_lines(max_width).len()
+        };
+        (count as u16).clamp(3, 8)
+    }
+
+    /// Number of visible rows desired inside the input box (clamped to 3..=8).
     pub fn desired_inner_height(&self) -> u16 {
-        (self.lines.len() as u16).clamp(3, 8)
+        self.desired_inner_height_for(self.wrap_width)
     }
 
     /// Visual column (in terminal cells) of the cursor on `lines[row]`.
@@ -152,7 +226,7 @@ impl InputBox {
         self.lines[self.row]
             .chars()
             .take(self.col)
-            .map(|c| c.width().unwrap_or(0))
+            .map(char_display_width)
             .sum::<usize>() as u16
     }
 
@@ -657,7 +731,46 @@ impl InputBox {
         self.col = i;
     }
 
+    fn move_to_visual_line(&mut self, vlines: &[VisualLine], target_vi: usize, target_vcol: usize) {
+        let target = &vlines[target_vi];
+        let is_last_of_logical = vlines
+            .get(target_vi + 1)
+            .is_none_or(|next| next.logical_row != target.logical_row);
+        let max_col = if is_last_of_logical {
+            target.char_end
+        } else {
+            target.char_end.saturating_sub(1).max(target.char_start)
+        };
+        let mut acc_w = 0usize;
+        let mut chosen = target.char_start;
+        for (offset, ch) in self.lines[target.logical_row]
+            .chars()
+            .skip(target.char_start)
+            .take(max_col.saturating_sub(target.char_start))
+            .enumerate()
+        {
+            let cw = char_display_width(ch);
+            if acc_w + cw > target_vcol {
+                break;
+            }
+            acc_w += cw;
+            chosen = target.char_start + offset + 1;
+        }
+        self.row = target.logical_row;
+        self.col = chosen.min(max_col);
+    }
+
     fn move_up_or_history(&mut self) {
+        if self.wrap_width > 0 {
+            let vlines = self.visual_lines(self.wrap_width);
+            let (vi, vcol) = self.cursor_visual_pos(&vlines);
+            if vi > 0 {
+                self.move_to_visual_line(&vlines, vi - 1, vcol);
+                return;
+            }
+            self.history_prev();
+            return;
+        }
         if self.row > 0 {
             self.row -= 1;
             self.col = self.col.min(self.line_len(self.row));
@@ -667,6 +780,16 @@ impl InputBox {
     }
 
     fn move_down_or_history(&mut self) {
+        if self.wrap_width > 0 {
+            let vlines = self.visual_lines(self.wrap_width);
+            let (vi, vcol) = self.cursor_visual_pos(&vlines);
+            if vi + 1 < vlines.len() {
+                self.move_to_visual_line(&vlines, vi + 1, vcol);
+                return;
+            }
+            self.history_next();
+            return;
+        }
         if self.row + 1 < self.lines.len() {
             self.row += 1;
             self.col = self.col.min(self.line_len(self.row));
@@ -720,6 +843,94 @@ impl InputBox {
         self.row = self.lines.len() - 1;
         self.col = self.line_len(self.row);
     }
+}
+
+fn char_display_width(c: char) -> usize {
+    if c == '\t' {
+        4
+    } else {
+        c.width().unwrap_or(0)
+    }
+}
+
+fn wrap_logical_line(logical_row: usize, line: &str, max_width: usize) -> Vec<VisualLine> {
+    let max_w = max_width.max(1);
+    let chars: Vec<(char, usize)> = line
+        .chars()
+        .map(|c| (c, char_display_width(c)))
+        .collect();
+    if chars.is_empty() {
+        return vec![VisualLine {
+            logical_row,
+            char_start: 0,
+            char_end: 0,
+            text: String::new(),
+            width: 0,
+        }];
+    }
+
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < chars.len() {
+        let mut i = start;
+        let mut w = 0usize;
+        let mut seen_non_ws = false;
+        let mut last_break: Option<(usize, usize)> = None;
+        let mut end = chars.len();
+        let mut line_w = 0usize;
+
+        while i < chars.len() {
+            let (ch, cw) = chars[i];
+            if w + cw > max_w {
+                if i == start {
+                    // Single wide character wider than max_w: emit it to guarantee progress.
+                    end = start + 1;
+                    line_w = cw;
+                } else if !ch.is_whitespace()
+                    && let Some((brk_idx, brk_w)) = last_break
+                    && brk_idx > start
+                {
+                    end = brk_idx;
+                    line_w = brk_w;
+                } else {
+                    end = i;
+                    line_w = w;
+                }
+                break;
+            }
+            w += cw;
+            if ch.is_whitespace() {
+                if seen_non_ws {
+                    last_break = Some((i + 1, w));
+                }
+            } else {
+                seen_non_ws = true;
+            }
+            i += 1;
+            if i == chars.len() {
+                end = chars.len();
+                line_w = w;
+            }
+        }
+
+        let mut text = String::new();
+        for &(ch, _) in &chars[start..end] {
+            if ch == '\t' {
+                text.push_str("    ");
+            } else {
+                text.push(ch);
+            }
+        }
+        out.push(VisualLine {
+            logical_row,
+            char_start: start,
+            char_end: end,
+            text,
+            width: line_w,
+        });
+        start = end;
+    }
+    out
 }
 
 fn load_history_file(path: &Path) -> Vec<String> {
@@ -890,5 +1101,71 @@ mod tests {
         assert_eq!(second.text(), "line one\nline two");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn wraps_long_lines_at_words_and_hard_breaks_long_tokens() {
+        let mut input = InputBox::new(EditStyle::Emacs);
+        input.load_text("hello world again");
+        let vlines = input.visual_lines(10);
+        let texts: Vec<&str> = vlines.iter().map(|v| v.text.as_str()).collect();
+        assert_eq!(texts, vec!["hello ", "world ", "again"]);
+        assert_eq!(input.cursor_visual_pos(&vlines), (2, 5));
+
+        // Cursor at boundary char_start of second wrapped segment displays at (1, 0).
+        input.col = 6;
+        assert_eq!(input.cursor_visual_pos(&vlines), (1, 0));
+
+        // Long unbroken word falls back to character wrapping.
+        input.load_text("abcdefghijklmno");
+        let vlines = input.visual_lines(10);
+        let texts: Vec<&str> = vlines.iter().map(|v| v.text.as_str()).collect();
+        assert_eq!(texts, vec!["abcdefghij", "klmno"]);
+        assert_eq!(input.cursor_visual_pos(&vlines), (1, 5));
+
+        // Accented French text and wide emoji wrap by display cell width.
+        input.load_text("écrire très longtemps");
+        let vlines = input.visual_lines(12);
+        let texts: Vec<&str> = vlines.iter().map(|v| v.text.as_str()).collect();
+        assert_eq!(texts, vec!["écrire très ", "longtemps"]);
+        assert_eq!(input.cursor_visual_pos(&vlines), (1, 9));
+    }
+
+    #[test]
+    fn up_and_down_navigate_visual_lines_before_history() {
+        let mut input = InputBox::new(EditStyle::Emacs);
+        input.paste("older entry");
+        assert_eq!(
+            input.handle_key(key(KeyCode::Enter), StateFlags::empty()),
+            InputAction::Submit("older entry".into())
+        );
+
+        input.set_wrap_width(10);
+        input.load_text("hello world again");
+        // Starts at end of visual line 2 ("again", col 17 -> vrow 2, vcol 5).
+        let vlines = input.visual_lines(10);
+        assert_eq!(input.cursor_visual_pos(&vlines), (2, 5));
+
+        // Up moves to visual line 1 ("world "), not history.
+        input.handle_key(key(KeyCode::Up), StateFlags::empty());
+        assert_eq!(input.text(), "hello world again");
+        let (vr, _) = input.cursor_visual_pos(&vlines);
+        assert_eq!(vr, 1);
+
+        // Up again moves to visual line 0 ("hello ").
+        input.handle_key(key(KeyCode::Up), StateFlags::empty());
+        assert_eq!(input.text(), "hello world again");
+        let (vr, _) = input.cursor_visual_pos(&vlines);
+        assert_eq!(vr, 0);
+
+        // Down returns to visual line 1.
+        input.handle_key(key(KeyCode::Down), StateFlags::empty());
+        let (vr, _) = input.cursor_visual_pos(&vlines);
+        assert_eq!(vr, 1);
+
+        // Back to visual line 0, then one more Up recalls history.
+        input.handle_key(key(KeyCode::Up), StateFlags::empty());
+        input.handle_key(key(KeyCode::Up), StateFlags::empty());
+        assert_eq!(input.text(), "older entry");
     }
 }

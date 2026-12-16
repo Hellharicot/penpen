@@ -688,7 +688,8 @@ impl ActiveModal {
                     frame.render_stateful_widget(
                         Scrollbar::new(ScrollbarOrientation::VerticalRight)
                             .begin_symbol(None)
-                            .end_symbol(None),
+                            .end_symbol(None)
+                            .track_symbol(None),
                         chunks[1],
                         &mut sb,
                     );
@@ -1010,7 +1011,8 @@ pub fn render_diff_window(
         frame.render_stateful_widget(
             Scrollbar::new(ScrollbarOrientation::VerticalRight)
                 .begin_symbol(None)
-                .end_symbol(None),
+                .end_symbol(None)
+                .track_symbol(None),
             inner,
             &mut sb_state,
         );

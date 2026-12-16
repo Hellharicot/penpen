@@ -21,8 +21,19 @@ use unicode_width::UnicodeWidthStr;
 
 use std::time::Instant;
 
+/// Available text cell width inside the input box (excluding borders, `"❯ "` prefix,
+/// and 1 trailing cell reserved for end-of-line cursor / vertical scrollbar).
+fn input_text_width(input_box_w: u16) -> usize {
+    input_box_w.saturating_sub(5).max(1) as usize
+}
+
 pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     let area = frame.area();
+    let mascot_w = mascot_width(area.width);
+    let input_box_w = area.width.saturating_sub(mascot_w);
+    let wrap_w = input_text_width(input_box_w);
+    app.input.set_wrap_width(wrap_w);
+
     let has_banner = app.active_modal.is_none() && app.first_queued_build_title().is_some();
     let has_pending = app.pending_input.is_some();
     let inline_prompt_h = app
@@ -30,7 +41,7 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
         .as_ref()
         .filter(|m| m.is_inline())
         .map(|m| m.desired_height(area.height));
-    let input_inner = app.input.desired_inner_height();
+    let input_inner = app.input.desired_inner_height_for(wrap_w);
     let bottom_h = inline_prompt_h
         .unwrap_or(input_inner + 2)
         .max(mascot::HEIGHT + 1);
@@ -53,8 +64,6 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     } else {
         app.regions.prompt_banner = Rect::default();
     }
-    let mascot_w = mascot_width(area.width);
-    let input_box_w = area.width.saturating_sub(mascot_w);
     draw_main_panes(frame, app, root[2], input_box_w);
 
     let has_overlay_modal = app.active_modal.as_ref().is_some_and(|m| !m.is_inline());
@@ -434,7 +443,8 @@ fn draw_circuit_pane(
         let mut sb_state = ScrollbarState::new(max_scroll).position(scroll_top);
         let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(None)
-            .end_symbol(None);
+            .end_symbol(None)
+            .track_symbol(None);
         frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
         inner.width.saturating_sub(1)
     } else {
@@ -687,7 +697,7 @@ fn auto_mode_color(mode: AutoMode, palette: &crate::utils::style::Palette) -> Co
     }
 }
 
-fn draw_input_box(frame: &mut Frame, app: &TuiApp, area: Rect) {
+fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let palette = &app.status.palette;
     let color = app.status.color;
     let auto_color = auto_mode_color(app.status.auto_mode, palette);
@@ -766,36 +776,64 @@ fn draw_input_box(frame: &mut Frame, app: &TuiApp, area: Rect) {
     frame.render_widget(block, area);
 
     let inner_h = inner.height as usize;
-    let scroll_row = app.input.row.saturating_sub(inner_h.saturating_sub(1));
+    let wrap_w = inner.width.saturating_sub(3).max(1) as usize;
+    app.input.set_wrap_width(wrap_w);
     let prompt_style = auto_badge_style;
 
-    let lines: Vec<RatLine<'static>> = if app.input.is_empty() {
-        vec![RatLine::from(vec![
+    let (lines, cur_vrow, cur_vcol, total_vlines) = if app.input.is_empty() {
+        app.input.scroll_top = 0;
+        let placeholder = vec![RatLine::from(vec![
             RatSpan::styled("❯ ", prompt_style),
             RatSpan::styled("Type a message or :help...", dim),
-        ])]
+        ])];
+        (placeholder, 0usize, 0usize, 1usize)
     } else {
-        app.input
-            .lines
-            .iter()
+        let vlines = app.input.visual_lines(wrap_w);
+        let total = vlines.len();
+        let (cv_row, cv_col) = app.input.cursor_visual_pos(&vlines);
+
+        if cv_row < app.input.scroll_top {
+            app.input.scroll_top = cv_row;
+        } else if inner_h > 0 && cv_row >= app.input.scroll_top + inner_h {
+            app.input.scroll_top = cv_row + 1 - inner_h;
+        }
+        let max_scroll = total.saturating_sub(inner_h);
+        if app.input.scroll_top > max_scroll {
+            app.input.scroll_top = max_scroll;
+        }
+        let scroll_top = app.input.scroll_top;
+
+        let visible: Vec<RatLine<'static>> = vlines
+            .into_iter()
             .enumerate()
-            .skip(scroll_row)
+            .skip(scroll_top)
             .take(inner_h)
-            .map(|(i, text)| {
-                let prefix = if i == 0 { "❯ " } else { "  " };
+            .map(|(vi, vl)| {
+                let prefix = if vi == 0 { "❯ " } else { "  " };
                 RatLine::from(vec![
                     RatSpan::styled(prefix, prompt_style),
-                    RatSpan::raw(text.clone()),
+                    RatSpan::raw(vl.text),
                 ])
             })
-            .collect()
+            .collect();
+        (visible, cv_row, cv_col, total)
     };
     frame.render_widget(Paragraph::new(lines), inner);
 
+    if total_vlines > inner_h && inner_h > 0 {
+        let max_scroll = total_vlines.saturating_sub(inner_h);
+        let mut sb_state = ScrollbarState::new(max_scroll).position(app.input.scroll_top);
+        let scrollbar = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(None)
+            .end_symbol(None)
+            .track_symbol(None);
+        frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
+    }
+
     if app.active_modal.is_none() && inner.width > 2 && inner.height > 0 {
-        let cur_x = (inner.x + 2 + app.input.cursor_visual_col()).min(inner.x + inner.width - 1);
-        let cur_y =
-            (inner.y + (app.input.row.saturating_sub(scroll_row)) as u16).min(inner.y + inner.height - 1);
+        let cur_x = (inner.x + 2 + cur_vcol as u16).min(inner.x + inner.width - 1);
+        let cur_y = (inner.y + cur_vrow.saturating_sub(app.input.scroll_top) as u16)
+            .min(inner.y + inner.height - 1);
         frame.set_cursor_position(Position::new(cur_x, cur_y));
     }
 }
@@ -1181,6 +1219,122 @@ mod tests {
             row_text.contains("CHAT | mistral-large | main-session"),
             "status bar was overwritten by notice: {row_text:?}"
         );
+    }
+
+    #[test]
+    fn scrollbar_renders_only_thumb_without_track() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let body = (0..60)
+            .map(|i| format!("line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.apply_event(TuiEvent::StreamStart {
+            circuit: CircuitId::Design,
+        });
+        app.apply_event(TuiEvent::StreamChunk {
+            circuit: CircuitId::Design,
+            chunk: StreamChunk::Text(body),
+        });
+        app.apply_event(TuiEvent::StreamEnd {
+            circuit: CircuitId::Design,
+        });
+
+        let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+
+        // Main pane inner area sits inside the 1-cell border; scrollbar is at the rightmost inner column.
+        let pane = app.regions.pane_primary;
+        let sb_x = pane.x + pane.width - 2;
+        let sb_cells: Vec<&str> = ((pane.y + 1)..(pane.y + pane.height - 1))
+            .map(|y| buf[(sb_x, y)].symbol())
+            .collect();
+
+        assert!(
+            sb_cells.iter().any(|s| *s == "█"),
+            "expected thumb block in scrollbar column, got: {sb_cells:?}"
+        );
+        assert!(
+            !sb_cells.iter().any(|s| matches!(*s, "│" | "↑" | "↓")),
+            "scrollbar must not draw track or arrow symbols: {sb_cells:?}"
+        );
+    }
+
+    #[test]
+    fn input_box_soft_wraps_long_text_and_tracks_cursor() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let long_msg = "Bonjour PenPen, ceci est une très longue phrase sans retour à la ligne qui doit revenir à la ligne automatiquement quand elle touche le bord droit de la zone de saisie";
+        app.input.load_text(long_msg);
+
+        let mut term = Terminal::new(TestBackend::new(70, 24)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        let cursor = term.get_cursor_position().unwrap();
+        let buf = term.backend().buffer();
+
+        // Collect rendered input rows (between the top and bottom borders of the input box).
+        let rendered: String = (0..24)
+            .map(|y| {
+                (0..70)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(
+            rendered.contains("Bonjour PenPen"),
+            "missing start of wrapped input in:\n{rendered}"
+        );
+        assert!(
+            rendered.contains("zone de saisie"),
+            "missing tail of wrapped input (clipped overflow!) in:\n{rendered}"
+        );
+
+        // Locate the row displaying the prompt "❯ " and verify the cursor moved to a wrapped row below it.
+        let prompt_y = (0..24u16)
+            .find(|&y| {
+                let row: String = (0..70).map(|x| buf[(x, y)].symbol()).collect();
+                row.contains("❯ Bonjour")
+            })
+            .expect("prompt line not found");
+        assert!(
+            cursor.y > prompt_y,
+            "cursor should wrap onto a lower visual row: prompt_y={prompt_y}, cursor={cursor:?}"
+        );
+        assert!(
+            cursor.x < 69,
+            "cursor must stay inside the right border: cursor={cursor:?}"
+        );
+    }
+
+    #[test]
+    fn input_box_scrolls_vertically_when_wrapped_lines_exceed_max_height() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let mut huge = String::new();
+        for i in 0..40 {
+            huge.push_str(&format!("segment{i:02} "));
+        }
+        huge.push_str("FIN_VISIBLE");
+        app.input.load_text(&huge);
+
+        let mut term = Terminal::new(TestBackend::new(60, 24)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+
+        let rendered: String = (0..24)
+            .map(|y| {
+                (0..60)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            rendered.contains("FIN_VISIBLE"),
+            "tail of deeply wrapped input must stay scrolled into view:\n{rendered}"
+        );
+        assert!(app.input.scroll_top > 0, "expected input box to scroll down");
     }
 
 }
