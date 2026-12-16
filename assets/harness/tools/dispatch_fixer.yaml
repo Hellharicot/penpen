@@ -1,19 +1,22 @@
 name: dispatch_fixer
 description: >-
-  Run by the harness when the lead routes a failed T-x task to the %fixer% agent: returns its
-  fix (fix.md). The task context is built from backlog.yaml. If the result has a `question`,
-  the fixer waits: the lead answers it, then the harness calls this tool again with `answer`.
+  Run by the harness when the lead routes a failed T-x task, or a deliverable whose
+  acceptance command fails, to the %fixer% agent: returns its fix (fix.md). The context is
+  built from backlog.yaml. If the result has a `question`, the fixer waits: the lead answers
+  it, then the harness calls this tool again with `answer`.
 parameters:
   type: object
   properties:
     task_id:
       type: string
-      description: Identifier of the task concerned (e.g. T-1) in backlog.yaml. Must exist and be pending/blocked, with all its dependencies done.
+      description: Identifier of the task concerned (e.g. T-1) in backlog.yaml. Must exist and be pending, with all its dependencies done. Omit it for a deliverable.
+    deliverable:
+      type: string
+      description: Identifier of the deliverable whose acceptance command fails (e.g. D-1). Omit it for a task.
     focus:
       type: string
       description: What the lead asks the fixer to look at first.
     answer:
       type: string
       description: Self-contained answer to the question the fixer just asked. Omit it otherwise.
-  required:
-    - task_id
+  required: []

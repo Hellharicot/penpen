@@ -2,11 +2,11 @@
 use crate::chat::{AppContext, eval_tool_calls};
 use crate::client::ToolCall;
 use crate::config::settings::AskBefore;
-use crate::harness::backlog::{all_tasks_done, save_tasks};
+use crate::harness::backlog::{DeliverableChange, all_tasks_done, save_tasks, update_deliverable};
 use crate::harness::close::current_review_verdict;
 use crate::harness::dev_state::dev_state_mut;
 use crate::harness::project_harness_dir;
-use crate::harness::repl::run_tasks;
+use crate::harness::repl::run_deliverables;
 use crate::harness::state::Verdict;
 use crate::harness::tools::HarnessTools;
 use crate::utils::{create_abort_signal, git};
@@ -185,6 +185,11 @@ async fn in_its_own_process() {
     ]);
     let tasks: Vec<_> = serde_json::from_value(tasks).unwrap();
     save_tasks(&dir, &tasks).unwrap();
+    let acceptance = DeliverableChange {
+        acceptance: Some("git grep later b.txt".into()),
+        ..Default::default()
+    };
+    update_deliverable(&dir, "D-1", acceptance).unwrap();
 
     let problems = Arc::new(Mutex::new(vec![]));
     let steps_left = Arc::new(Mutex::new(script()));
@@ -200,10 +205,16 @@ async fn in_its_own_process() {
     .unwrap();
     config.conversation.write().code_model = Some("fake:model".into());
 
-    let result = run_tasks(&config, create_abort_signal(), None).await;
+    let result = run_deliverables(&config, create_abort_signal(), None).await;
     let found = problems.lock().unwrap().clone();
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());
+    let built = crate::harness::run::deliverable_run(&dir, "D-1").unwrap();
+    assert_eq!(built.status, crate::harness::run::DeliverableStatus::Built);
+    assert!(
+        !built.base.is_empty() && built.base != built.head,
+        "{built:?}"
+    );
     assert_eq!(steps_left.lock().unwrap().len(), TESTER_STEPS);
 
     let (_, log, _) = git(&["log", "--format=%s", "--name-only", "main"]).unwrap();

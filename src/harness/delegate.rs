@@ -122,6 +122,30 @@ fn session_name(role: &str, arguments: &Value) -> (String, bool) {
 /// the caller, who only gives a `task_id`. The other tools take a free `question`.
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
     match tool {
+        "dispatch_fixer" if arguments["deliverable"].is_string() => {
+            let id = arguments["deliverable"].as_str().unwrap_or_default().trim();
+            if let Some(answer) = arguments["answer"]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+            {
+                return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
+            }
+            let dir = crate::harness::project_harness_dir()?;
+            let tasks = crate::harness::backlog::load_backlog(&dir)?;
+            let deliverables = crate::harness::backlog::load_deliverables(&dir)?;
+            let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
+                bail!("Deliverable `{id}` not found in `backlog.yaml`");
+            };
+            let subject = crate::harness::lead::Subject::acceptance(deliverable, &tasks);
+            let mut message = subject.context + &crate::harness::attempts::describe_failures(id);
+            if let Some(focus) = arguments["focus"].as_str().filter(|v| !v.trim().is_empty()) {
+                message += &format!(
+                    "\n## What the lead asks you to look at first\n\n{}\n",
+                    focus.trim()
+                );
+            }
+            Ok(message)
+        }
         "dispatch_dev" | "dispatch_fixer" => {
             let task_id = required_task_id(tool, arguments)?;
             let dir = crate::harness::project_harness_dir()?;

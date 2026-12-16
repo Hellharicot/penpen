@@ -1,7 +1,7 @@
 //! The tools that run commands. `run_read` and `run_oracle` run those that
 //! `command_policy` accepts; the user decides for `run_write`, and for `run_oracle` when a
 //! command is not listed. Also `get_git_diff`.
-use super::backlog::BacklogTask;
+use super::backlog::{BacklogTask, Deliverable};
 use super::command_policy::{CommandPolicy, Plan, TRY_LISTED};
 use super::command_runner::{self, Job};
 use crate::client::FunctionDeclaration;
@@ -12,7 +12,7 @@ use crate::harness::reading_git::reading_git;
 use crate::utils::git_command;
 use crate::utils::icons::WORKING;
 use crate::utils::ui::{say, show};
-use crate::utils::{AbortSignal, dimmed_text};
+use crate::utils::{AbortSignal, confirm, dimmed_text};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -94,6 +94,53 @@ pub async fn run_success_command(
     run_check(settings, &task.id, line, plan, abort_signal)
         .await
         .map(Some)
+}
+
+/// Runs the acceptance command of a deliverable. One that the user did not list is run
+/// only if they accept it, as for `run_oracle`. A refused or declined command fails, with
+/// why in `output`.
+pub async fn run_acceptance_command(
+    settings: &Settings,
+    project: &Path,
+    deliverable: &Deliverable,
+    abort_signal: Option<AbortSignal>,
+) -> Result<Value> {
+    let line = deliverable.acceptance_command();
+    let what = format!("{} as a whole", deliverable.id);
+    let decision = decide(&settings.harness.read(), project, "run_oracle", line);
+    match decision {
+        Decision::Run(plan) => run_check(settings, &what, line, plan, abort_signal).await,
+        Decision::Refuse(reason) => {
+            say!(Failed, "`{line}` cannot run: {reason}.");
+            Ok(json!({"exit_code": null, "output": format!("Not run: {reason}")}))
+        }
+        Decision::Ask(reason) => {
+            let question = format!(
+                "Run the acceptance command of {}: `{line}`? ({reason})",
+                deliverable.id
+            );
+            let answer = tokio::task::spawn_blocking(move || confirm(&question, true)).await;
+            if !matches!(answer, Ok(Some(true))) {
+                let output = "Not run: the user declined it.";
+                return Ok(json!({"exit_code": null, "output": output}));
+            }
+            show!(
+                "{}",
+                dimmed_text(&format!("  {WORKING} checking {what}: {line}"))
+            );
+            let job = Job::Approved {
+                line: line.to_string(),
+                cwd: project.to_path_buf(),
+                env: vec![],
+            };
+            let result = run_command(settings, job, None, abort_signal).await?;
+            match result["exit_code"] == 0 {
+                true => say!(Done, "`{line}` passes."),
+                false => say!(Failed, "`{line}` fails."),
+            }
+            Ok(result)
+        }
+    }
 }
 
 async fn run_check(

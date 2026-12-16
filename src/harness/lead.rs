@@ -1,5 +1,6 @@
-//! `%lead%` has one conversation for each task, kept until the phase changes: it remembers
-//! why the developer was blocked and what the helpers answered.
+//! `%lead%` has one conversation for each task, and one for the acceptance of each
+//! deliverable, kept until the phase changes: it remembers why the developer was blocked,
+//! why the acceptance command failed, and what the helpers answered.
 //!
 //! What happens while it is not talking waits next to that conversation, and comes with its
 //! next message: hearing of it costs no request, and is never lost to a restart.
@@ -8,7 +9,10 @@
 //! harness then runs that choice, within its limits.
 use crate::chat::session::Session;
 use crate::function::truncate_tool_output_with;
-use crate::harness::backlog::{BacklogTask, build_task_context, load_backlog, next_pending_task};
+use crate::harness::backlog::{
+    BacklogTask, Deliverable, build_task_context, describe_deliverable, load_backlog,
+    load_deliverables, next_pending_task, next_task_in,
+};
 use crate::harness::pilot_session::{
     load_subagent_session, save_subagent_session, subagent_session_path,
 };
@@ -35,7 +39,45 @@ fn history_path(dir: &Path, task_id: &str) -> PathBuf {
     subagent_session_path(dir, PHASE, &format!("{}.history", session_name(task_id)))
 }
 
-/// Who goes on with a task that failed.
+/// What a conversation of the lead is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubjectKind {
+    /// A task, which the developer builds.
+    Task,
+    /// The acceptance command of a deliverable whose tasks are all closed.
+    Acceptance,
+}
+
+/// A task, or the acceptance of a deliverable: what failed, and who goes on with it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    pub id: String,
+    pub kind: SubjectKind,
+    /// What the lead and the helpers are given about it.
+    pub context: String,
+}
+
+impl Subject {
+    pub fn task(task: &BacklogTask) -> Self {
+        Self {
+            id: task.id.clone(),
+            kind: SubjectKind::Task,
+            context: build_task_context(task),
+        }
+    }
+
+    pub fn acceptance(deliverable: &Deliverable, tasks: &[BacklogTask]) -> Self {
+        let context = describe_deliverable(deliverable, tasks)
+            + "\nAll its tasks are closed: its acceptance command checks it as a whole.\n";
+        Self {
+            id: deliverable.id.clone(),
+            kind: SubjectKind::Acceptance,
+            context,
+        }
+    }
+}
+
+/// Who goes on with a task, or an acceptance, that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     /// `%dev%` again, with the advice of the lead.
@@ -101,7 +143,7 @@ pub fn choose(dir: &Path, next: &str, instructions: &str) -> Result<Route> {
             next.as_str()
         );
     }
-    let Some(task) = current_task(dir)? else {
+    let Some(subject) = current_subject(dir)? else {
         bail!("No task is in progress: there is nothing to route");
     };
     let chosen = Route {
@@ -110,7 +152,7 @@ pub fn choose(dir: &Path, next: &str, instructions: &str) -> Result<Route> {
     };
     *route() = Some(chosen.clone());
     let event = format!("%lead% chose `{}`:\n\n{instructions}", next.as_str());
-    remember(dir, &task.id, &event);
+    remember(dir, &subject.id, &event);
     Ok(chosen)
 }
 
@@ -119,13 +161,30 @@ pub fn take_route() -> Option<Route> {
     route().take()
 }
 
-/// The one to run next or, when none can, the first that is not done.
-pub fn current_task(dir: &Path) -> Result<Option<BacklogTask>> {
-    if let Some(task) = next_pending_task(dir)? {
-        return Ok(Some(task));
+/// What the lead talks about: in the deliverable that is building, the next task or, once
+/// all are closed, its acceptance. Otherwise the next task, or the first that is not done.
+pub fn current_subject(dir: &Path) -> Result<Option<Subject>> {
+    let tasks = load_backlog(dir)?;
+    if let Some(id) = crate::harness::run::building_deliverable(dir)? {
+        if let Some(task) = next_task_in(dir, Some(&id))? {
+            return Ok(Some(Subject::task(&task)));
+        }
+        let open = tasks
+            .iter()
+            .find(|t| t.deliverable == id && !t.status().is_closed());
+        if let Some(task) = open {
+            return Ok(Some(Subject::task(task)));
+        }
+        let deliverables = load_deliverables(dir)?;
+        if let Some(deliverable) = deliverables.iter().find(|d| d.id == id) {
+            return Ok(Some(Subject::acceptance(deliverable, &tasks)));
+        }
     }
-    let mut tasks = load_backlog(dir)?.into_iter();
-    Ok(tasks.find(|v| !v.status().is_closed()))
+    if let Some(task) = next_pending_task(dir)? {
+        return Ok(Some(Subject::task(&task)));
+    }
+    let open = tasks.iter().find(|v| !v.status().is_closed());
+    Ok(open.map(Subject::task))
 }
 
 pub fn load_session(dir: &Path, task_id: &str) -> Option<Session> {
@@ -180,19 +239,19 @@ pub fn history(dir: &Path, task_id: &str) -> Result<Vec<String>> {
 /// Its next message, and how many events are in it.
 pub fn build_message(
     dir: &Path,
-    task: &BacklogTask,
+    subject: &Subject,
     is_new: bool,
     message: &str,
 ) -> Result<(String, usize)> {
-    let events = unread(dir, &task.id)?;
+    let events = unread(dir, &subject.id)?;
     let mut parts = vec![];
     if is_new {
-        parts.push(build_task_context(task).trim_end().to_string());
+        parts.push(subject.context.trim_end().to_string());
     }
     if !events.is_empty() {
         parts.push(format!(
             "## What happened on {}, in order\n\n{}",
-            task.id,
+            subject.id,
             events.join("\n\n---\n\n")
         ));
     }
@@ -301,7 +360,7 @@ pub fn plain_summary(dir: &Path, commits: &[String]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_message, forget, load_session, save_session, tell};
+    use super::{Subject, build_message, forget, load_session, save_session, tell};
     use crate::chat::session::Session;
     use crate::harness::backlog::BacklogTask;
     use crate::harness::backlog::PlannedTask;
@@ -322,6 +381,35 @@ mod tests {
     }
 
     #[test]
+    fn once_its_tasks_are_closed_the_lead_talks_about_the_acceptance() {
+        use super::{SubjectKind, current_subject};
+        use crate::harness::backlog::{mark_task_done, planned, save_tasks};
+        use crate::harness::run;
+        let dir = std::env::temp_dir().join(format!("penpen-subject-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        save_tasks(&dir, &[planned("T-1", "a", &[])]).unwrap();
+        let subject = current_subject(&dir).unwrap().unwrap();
+        assert_eq!(
+            (subject.id.as_str(), subject.kind),
+            ("T-1", SubjectKind::Task)
+        );
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+        mark_task_done(&dir, "T-1").unwrap();
+        let subject = current_subject(&dir).unwrap().unwrap();
+        assert_eq!(
+            (subject.id.as_str(), subject.kind),
+            ("D-1", SubjectKind::Acceptance)
+        );
+        assert!(
+            subject.context.contains("acceptance command"),
+            "{}",
+            subject.context
+        );
+        assert!(subject.context.contains("T-1 (done"), "{}", subject.context);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn each_task_has_its_memory() {
         let dir = std::env::temp_dir().join(format!("penpen-lead-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -331,7 +419,7 @@ mod tests {
         };
         tell(&dir, "T-1", "blocked: first");
         tell(&dir, "T-1", "blocked: second");
-        let (text, read) = build_message(&dir, &task("T-1"), true, "why?").unwrap();
+        let (text, read) = build_message(&dir, &Subject::task(&task("T-1")), true, "why?").unwrap();
         assert_eq!(read, 2);
         assert!(
             text.contains("## Task T-1") && text.ends_with("why?"),
@@ -345,17 +433,24 @@ mod tests {
         // Told while it was talking.
         tell(&dir, "T-1", "blocked: third");
         save_session(&dir, "T-1", &Session::default(), read).unwrap();
-        let (text, read) = build_message(&dir, &task("T-1"), false, "and?").unwrap();
+        let (text, read) =
+            build_message(&dir, &Subject::task(&task("T-1")), false, "and?").unwrap();
         assert_eq!(read, 1);
         assert!(text.contains("third") && !text.contains("second"), "{text}");
 
-        let (text, read) = build_message(&dir, &task("T-2"), false, "hello").unwrap();
+        let (text, read) =
+            build_message(&dir, &Subject::task(&task("T-2")), false, "hello").unwrap();
         assert_eq!((text.as_str(), read), ("hello", 0));
         assert!(load_session(&dir, "T-2").is_none());
 
         forget(&dir, "T-1");
         assert!(load_session(&dir, "T-1").is_none());
-        assert_eq!(build_message(&dir, &task("T-1"), false, "x").unwrap().1, 0);
+        assert_eq!(
+            build_message(&dir, &Subject::task(&task("T-1")), false, "x")
+                .unwrap()
+                .1,
+            0
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

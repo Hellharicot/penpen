@@ -2,14 +2,14 @@
 //! and every write also records its checksum in `state.yaml`, which `changed_files`
 //! compares. What happens to each task is in `run.yaml`, which only the harness writes.
 
-use crate::harness::run::{self, TaskRun, TaskStatus};
+use crate::harness::run::{self, DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
 use crate::harness::seen::write_document;
 use crate::harness::state::record_checksum;
 use crate::harness::yaml_text::to_spaced_yaml;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{create_dir_all, read_to_string};
 use std::ops::Deref;
 use std::path::Path;
@@ -174,16 +174,21 @@ pub fn all_tasks_done(dir: &Path) -> Result<bool> {
     Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status().is_closed()))
 }
 
+/// Built or accepted, each one.
+pub fn all_deliverables_finished(dir: &Path) -> Result<bool> {
+    let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
+    let is_finished = |d: &Deliverable| runs.get(&d.id).is_some_and(|v| v.status.is_finished());
+    Ok(!deliverables.is_empty() && deliverables.iter().all(is_finished))
+}
+
 fn is_closed(id: &str, tasks: &[BacklogTask]) -> bool {
     tasks.iter().any(|o| o.id == id && o.status().is_closed())
 }
 
-/// The deliverables, among `ids`, that still have a task to finish.
-fn unfinished_deliverables<'a>(ids: &'a [String], tasks: &[BacklogTask]) -> Vec<&'a str> {
-    let is_finished = |id: &String| {
-        let mut of_it = tasks.iter().filter(|t| t.deliverable == *id).peekable();
-        of_it.peek().is_some() && of_it.all(|t| t.status().is_closed())
-    };
+/// The deliverables, among `ids`, that are neither built nor accepted.
+fn unfinished<'a>(ids: &'a [String], runs: &BTreeMap<String, DeliverableRun>) -> Vec<&'a str> {
+    let is_finished = |id: &&String| runs.get(*id).is_some_and(|v| v.status.is_finished());
     ids.iter()
         .filter(|id| !is_finished(id))
         .map(String::as_str)
@@ -195,6 +200,7 @@ fn waits_for(
     task: &BacklogTask,
     tasks: &[BacklogTask],
     deliverables: &[Deliverable],
+    runs: &BTreeMap<String, DeliverableRun>,
 ) -> Vec<String> {
     let mut waits: Vec<String> = task
         .depends_on
@@ -203,29 +209,56 @@ fn waits_for(
         .cloned()
         .collect();
     if let Some(deliverable) = deliverables.iter().find(|d| d.id == task.deliverable) {
-        let earlier = unfinished_deliverables(&deliverable.depends_on, tasks);
+        let earlier = unfinished(&deliverable.depends_on, runs);
         waits.extend(earlier.into_iter().map(String::from));
     }
     waits
 }
 
-pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
+/// The deliverable to build: the one that is building, or else the first one planned
+/// whose deliverables are finished.
+pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
+    let runs = run::load_deliverable_runs(dir)?;
+    let status = |d: &Deliverable| runs.get(&d.id).map(|v| v.status).unwrap_or_default();
     let deliverables = load_deliverables(dir)?;
+    if let Some(building) = deliverables
+        .iter()
+        .find(|d| status(d) == DeliverableStatus::Building)
+    {
+        return Ok(Some(building.clone()));
+    }
+    let ready = deliverables.iter().find(|d| {
+        status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, &runs).is_empty()
+    });
+    Ok(ready.cloned())
+}
+
+/// The next task to run, in `deliverable` when given.
+pub fn next_task_in(dir: &Path, deliverable: Option<&str>) -> Result<Option<BacklogTask>> {
+    let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
     let tasks = load_backlog(dir)?;
     let next = tasks.iter().find(|t| {
-        t.status() == TaskStatus::Pending && waits_for(t, &tasks, &deliverables).is_empty()
+        deliverable.is_none_or(|id| t.deliverable == id)
+            && t.status() == TaskStatus::Pending
+            && waits_for(t, &tasks, &deliverables, &runs).is_empty()
     });
     Ok(next.cloned())
+}
+
+pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
+    next_task_in(dir, None)
 }
 
 /// What each task that cannot start waits for.
 pub fn waiting_tasks(dir: &Path) -> Result<Vec<(String, Vec<String>)>> {
     let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
     let tasks = load_backlog(dir)?;
     let waiting = tasks
         .iter()
         .filter(|t| !t.status().is_closed())
-        .map(|t| (t.id.clone(), waits_for(t, &tasks, &deliverables)));
+        .map(|t| (t.id.clone(), waits_for(t, &tasks, &deliverables, &runs)));
     Ok(waiting.collect())
 }
 
@@ -309,16 +342,33 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     if let Some(depends_on) = change.depends_on {
         deliverable.depends_on = depends_on;
     }
-    if let Some(acceptance) = change.acceptance.filter(|v| !v.trim().is_empty()) {
-        deliverable.acceptance = acceptance.trim().to_string();
+    let mut event = None;
+    let acceptance = change.acceptance.map(|v| v.trim().to_string());
+    if let Some(acceptance) = acceptance.filter(|v| !v.is_empty() && *v != deliverable.acceptance) {
+        event = Some(format!(
+            "acceptance `{}` -> `{acceptance}`",
+            deliverable.acceptance
+        ));
+        deliverable.acceptance = acceptance;
     }
-    save_deliverables(dir, &deliverables)
+    save_deliverables(dir, &deliverables)?;
+    match event {
+        Some(event) => run::record_deliverable(dir, id, &event),
+        None => Ok(()),
+    }
 }
 
 /// Refused once one of its tasks is closed, or while another deliverable depends on it.
 pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
     let mut deliverables = load_deliverables(dir)?;
     let deliverable = deliverable_mut(&mut deliverables, id)?.clone();
+    let status = run::deliverable_run(dir, id)?.status;
+    if status != DeliverableStatus::Planned {
+        bail!(
+            "Deliverable `{id}` locked: it is {}, removal forbidden",
+            status.as_str()
+        );
+    }
     let tasks = load_backlog(dir)?;
     if let Some(task) = tasks
         .iter()
@@ -345,7 +395,7 @@ pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
         run::forget(dir, &task.id)?;
         crate::harness::lead::forget(dir, &task.id);
     }
-    Ok(())
+    run::forget_deliverable(dir, id)
 }
 
 fn check_task_dependencies(
@@ -378,6 +428,13 @@ pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<S
         .iter()
         .flat_map(|d| d.tasks.iter().map(|t| t.id.clone()));
     let id = next_id("T-", all_ids.collect::<Vec<_>>().into_iter());
+    let status = run::deliverable_run(dir, deliverable_id)?.status;
+    if status.is_finished() {
+        bail!(
+            "Deliverable `{deliverable_id}` is {}: it takes no more task",
+            status.as_str()
+        );
+    }
     let deliverable = deliverable_mut(&mut deliverables, deliverable_id)?;
     check_task_dependencies(deliverable, &id, &task.depends_on)?;
     deliverable.tasks.push(PlannedTask {
@@ -579,6 +636,7 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
         bail!("a non-empty `task_id` is required for delegation");
     }
     let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
     let tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
         bail!("Task `{task_id}` not found in `backlog.yaml`");
@@ -589,7 +647,7 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
             task.status().as_str()
         );
     }
-    let unresolved = waits_for(task, &tasks, &deliverables);
+    let unresolved = waits_for(task, &tasks, &deliverables, &runs);
     if !unresolved.is_empty() {
         bail!(
             "Task `{task_id}` not dispatchable: unresolved dependencies ({})",
@@ -727,12 +785,12 @@ pub fn planned(id: &str, title: &str, depends_on: &[&str]) -> PlannedTask {
 #[cfg(test)]
 mod tests {
     use super::{
-        Deliverable, PlannedTask, accept_task, add_deliverable, add_task, all_tasks_done,
-        build_task_context, check_plan, load_backlog, load_deliverables, mark_task_done,
-        next_pending_task, planned, remove_deliverable, remove_task, seed_backlog,
-        validate_dispatch_task,
+        Deliverable, PlannedTask, accept_task, add_deliverable, add_task,
+        all_deliverables_finished, all_tasks_done, build_task_context, check_plan, load_backlog,
+        load_deliverables, mark_task_done, next_deliverable, next_pending_task, planned,
+        remove_deliverable, remove_task, seed_backlog, validate_dispatch_task,
     };
-    use crate::harness::run::TaskStatus;
+    use crate::harness::run::{self, DeliverableStatus, TaskStatus};
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -863,10 +921,20 @@ mod tests {
         assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-2");
         let err = validate_dispatch_task(&dir, "T-1").unwrap_err();
         assert!(err.to_string().contains("D-1"), "{err}");
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
         mark_task_done(&dir, "T-2").unwrap();
+        // Its tasks are closed, but its acceptance has not passed yet.
+        assert!(next_pending_task(&dir).unwrap().is_none());
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+        assert!(remove_deliverable(&dir, "D-1").is_err());
+        run::finish_deliverable(&dir, "D-1", DeliverableStatus::Built, "head").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
         assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-1");
+        assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
         let tasks = load_backlog(&dir).unwrap();
         assert_eq!(tasks[0].deliverable, "D-1");
+        assert!(!all_deliverables_finished(&dir).unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 
