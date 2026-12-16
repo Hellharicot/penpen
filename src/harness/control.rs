@@ -364,20 +364,42 @@ pub fn finish_final_review(
         "next": "End your turn with a one-paragraph summary: the user is then asked what to do.",
     });
     if verdict == "CHANGES_REQUESTED" && !defects.is_empty() && rejections < review_rounds {
-        let id = add_corrections(dir, defects)?;
-        crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
-        crate::harness::state::set_active_phase(dir, "exec")?;
-        crate::harness::routing::set_next_prompted(false);
-        outcome["corrections"] = id.clone().into();
-        outcome["next"] = format!(
-            "End your turn with a one-paragraph summary: {id} corrects the defects, then the \
-             final review comes again."
-        )
-        .into();
+        // Made into a deliverable once the turn ends, as the user may want to choose.
+        let pending: Vec<(String, String)> = defects
+            .iter()
+            .map(|v| (v.objective.clone(), v.finding.clone()))
+            .collect();
+        crate::harness::run::set_final_defects(dir, &pending)?;
+        outcome["corrections"] = "pending".into();
+        outcome["next"] = "End your turn with a one-paragraph summary: a deliverable then \
+                           corrects the defects, and the final review comes again."
+            .into();
         return Ok(outcome);
     }
     finish_review(dir, verdict)?;
     Ok(outcome)
+}
+
+/// After the final review: makes its defects into a deliverable and starts it, or, when
+/// `make` is false, leaves the verdict to the user. Returns the deliverable, if any.
+pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
+    let pending = crate::harness::run::take_final_defects(dir)?;
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    if !make {
+        finish_review(dir, "CHANGES_REQUESTED")?;
+        return Ok(None);
+    }
+    let defects: Vec<Defect> = pending
+        .into_iter()
+        .map(|(objective, finding)| Defect { objective, finding })
+        .collect();
+    let id = add_corrections(dir, &defects)?;
+    crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+    crate::harness::state::set_active_phase(dir, "exec")?;
+    crate::harness::routing::set_next_prompted(false);
+    Ok(Some(id))
 }
 
 /// Adds the deliverable that corrects what the final review found, and starts it.
@@ -907,7 +929,7 @@ mod tests {
 
     #[test]
     fn the_final_review_has_its_defects_corrected_in_a_new_deliverable() {
-        use super::{Defect, finish_final_review};
+        use super::{Defect, finish_final_review, settle_final_defects};
         use crate::harness::backlog::{Deliverable, add_deliverable, load_deliverables};
         use crate::harness::run::{self, DeliverableStatus};
         let dir = temp_dir("final-review");
@@ -935,7 +957,12 @@ mod tests {
 
         let defects = [defect("OBJ-2"), defect("OBJ-1")];
         let out = finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &gaps, 2).unwrap();
-        assert_eq!(out["corrections"], "D-4", "{out}");
+        assert_eq!(out["corrections"], "pending", "{out}");
+        assert_eq!(
+            settle_final_defects(&dir, true).unwrap().as_deref(),
+            Some("D-4")
+        );
+        assert_eq!(settle_final_defects(&dir, true).unwrap(), None);
         let added = load_deliverables(&dir).unwrap().pop().unwrap();
         assert_eq!(added.covers, ["OBJ-1", "OBJ-2"]);
         assert_eq!(added.acceptance, "cargo test a && cargo test b");
@@ -948,6 +975,17 @@ mod tests {
             review.verdict,
             Some(crate::harness::state::Verdict::Pending)
         );
+
+        // The user can decline it, then decides in the closing menu.
+        finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &[], 2).unwrap();
+        assert_eq!(settle_final_defects(&dir, false).unwrap(), None);
+        let review = crate::harness::state::simple_state(&dir, "review.md").unwrap();
+        assert_eq!(
+            review.verdict,
+            Some(crate::harness::state::Verdict::ChangesRequested)
+        );
+        crate::harness::state::update_state_typed(&dir, "review.md", &[("verdict", "PENDING")])
+            .unwrap();
 
         // Once `review_rounds` is reached, the user decides.
         let out = finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &[], 1).unwrap();

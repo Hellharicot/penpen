@@ -116,6 +116,10 @@ struct Run {
     /// Final reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     final_rejections: usize,
+    /// What the last final review found, until a corrective deliverable is made of it or
+    /// the user declines one. Each is `(objective, finding)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    final_defects: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     deliverables: BTreeMap<String, DeliverableRun>,
     #[serde(default)]
@@ -297,6 +301,22 @@ pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -
 
 pub fn final_rejections(dir: &Path) -> Result<usize> {
     Ok(load(dir)?.final_rejections)
+}
+
+pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()> {
+    let mut run = load(dir)?;
+    run.final_defects = defects.to_vec();
+    save(dir, &run)
+}
+
+/// Forgets them too.
+pub fn take_final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
+    let mut run = load(dir)?;
+    let defects = std::mem::take(&mut run.final_defects);
+    if !defects.is_empty() {
+        save(dir, &run)?;
+    }
+    Ok(defects)
 }
 
 /// Once corrective tasks are asked for.

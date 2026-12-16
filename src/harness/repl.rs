@@ -161,12 +161,45 @@ async fn run_pilot_message(
     }
     // The final review asked for corrections: they are built at once.
     if pilot == "%reviewer%"
-        && let Some(id) = run::building_deliverable(&project_harness_dir()?)?
+        && let Some(id) = correct_final_review(config, &project_harness_dir()?).await?
     {
         say!(Next, "{id} corrects what the final review found");
         return run_phase4_loop(config, abort_signal).await;
     }
     maybe_prompt_next_phase(config, abort_signal).await
+}
+
+/// Makes what the final review found into a deliverable, unless the user, when asked,
+/// declines: the closing menu then lets them decide. Returns the deliverable, if any.
+async fn correct_final_review(config: &AppContext, dir: &Path) -> Result<Option<String>> {
+    let pending = run::take_final_defects(dir)?;
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    run::set_final_defects(dir, &pending)?;
+    let mut make = true;
+    if config.settings.harness.read().ask_before_corrections {
+        for (objective, finding) in &pending {
+            show!("  {objective}: {finding}");
+        }
+        let question = "The final review found these defects. Correct them in a new deliverable?";
+        let answer = spawn_blocking(move || confirm(question, true)).await?;
+        make = answer == Some(true);
+        let choice = match make {
+            true => "corrective deliverable",
+            false => "no corrective deliverable",
+        };
+        note(config, "user_decision", choice);
+    }
+    let id = crate::harness::control::settle_final_defects(dir, make)?;
+    if let Some(id) = &id {
+        note(
+            config,
+            "corrections_added",
+            &format!("{id}, {} defect(s)", pending.len()),
+        );
+    }
+    Ok(id)
 }
 
 /// Returns the reply of the pilot, or `None` if the user interrupted it. `subject` is what
