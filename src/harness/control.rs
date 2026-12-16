@@ -80,6 +80,29 @@ pub fn eval_control_tool_in(
                 .ok_or_else(|| {
                     anyhow::anyhow!("Missing required parameter `verdict` for finish_review")
                 })?;
+            if let Some(id) = crate::harness::run::reviewing_deliverable(dir)? {
+                let list = |key: &str| -> Vec<String> {
+                    let items = arguments[key].as_array().into_iter().flatten();
+                    items.filter_map(|v| v.as_str().map(String::from)).collect()
+                };
+                let defects: Vec<Defect> = arguments["defects"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|v| Defect {
+                        objective: v["objective"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string(),
+                        finding: v["finding"].as_str().unwrap_or_default().trim().to_string(),
+                    })
+                    .collect();
+                let gaps = list("spec_gaps");
+                let outcome = finish_deliverable_review(dir, &id, verdict, &defects, &gaps)?;
+                log_phase_transition(tool, &format!("{id} verdict={verdict}"));
+                return Ok(outcome);
+            }
             let transitions = finish_review(dir, verdict)?;
             log_phase_transition(tool, &format!("verdict={verdict}"));
             Ok(
@@ -287,6 +310,78 @@ pub fn finish_review(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     update_state_typed(dir, "review.md", &[("verdict", verdict)])?;
     crate::harness::routing::set_next_prompted(false);
     Ok(Vec::new())
+}
+
+/// What a review found against an objective of the deliverable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Defect {
+    pub objective: String,
+    pub finding: String,
+}
+
+/// The verdict on the deliverable under review. A defect is stated against one of its
+/// objectives: what no objective states is a spec gap, which goes to the inbox and does not
+/// block it.
+pub fn finish_deliverable_review(
+    dir: &Path,
+    id: &str,
+    verdict: &str,
+    defects: &[Defect],
+    gaps: &[String],
+) -> Result<Value> {
+    use serde_json::json;
+    validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
+        bail!("Deliverable `{id}` not found in `backlog.yaml`");
+    };
+    for defect in defects {
+        if defect.finding.is_empty() {
+            bail!("A defect has no `finding`: say what is wrong, with the input and the result");
+        }
+        if !deliverable.covers.contains(&defect.objective) {
+            bail!(
+                "`{}` is not an objective of {id} (it covers {}). A finding that none of them \
+                 states is a spec gap: put it in `spec_gaps`",
+                defect.objective,
+                deliverable.covers.join(", ")
+            );
+        }
+    }
+    match (verdict, defects.is_empty()) {
+        ("APPROVED", false) => {
+            bail!("`APPROVED` with defects: give `CHANGES_REQUESTED`, or leave them out")
+        }
+        ("CHANGES_REQUESTED", true) => bail!(
+            "`CHANGES_REQUESTED` without defects: list each one against its objective in \
+             `defects`. Spec gaps alone do not block the deliverable"
+        ),
+        _ => {}
+    }
+    if !crate::harness::state::load_state(dir)?.tester_ran_tests {
+        bail!(
+            "no verdict yet: the tester has run no test in this review. Ask it with \
+             `ask_tester` to try what the existing tests do not, objective by objective"
+        );
+    }
+    let gap_ids = crate::harness::inbox::add_gaps(dir, id, gaps)?;
+    let defects: Vec<String> = defects
+        .iter()
+        .map(|v| format!("{}: {}", v.objective, v.finding))
+        .collect();
+    match verdict {
+        "APPROVED" => crate::harness::run::approve_deliverable(dir, id)?,
+        _ => {
+            crate::harness::run::reopen_deliverable(dir, id, &defects)?;
+        }
+    }
+    Ok(json!({
+        "tool": "finish_review",
+        "deliverable": id,
+        "verdict": verdict,
+        "spec_gaps": gap_ids,
+        "next": "End your turn with a one-paragraph summary: the harness goes on.",
+    }))
 }
 
 /// Set by the planner, it unlocks `add_task`. Requires a non-empty `architecture.md`.
@@ -654,6 +749,48 @@ mod tests {
         let err = finish_execution(&dir, "summary").unwrap_err();
         assert!(err.to_string().contains("T-1"), "got: {err}");
         assert!(!dir.join("deliverables").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_deliverable_review_sorts_defects_from_spec_gaps() {
+        use super::{Defect, finish_deliverable_review};
+        use crate::harness::backlog::{PlannedTask, planned, save_tasks};
+        use crate::harness::run::{self, DeliverableStatus};
+        let dir = temp_dir("deliverable-review");
+        let task = PlannedTask {
+            covers: vec!["OBJ-1".into()],
+            ..planned("T-1", "t", &[])
+        };
+        save_tasks(&dir, &[task]).unwrap();
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+        run::finish_deliverable(&dir, "D-1", false, "head").unwrap();
+        run::start_review(&dir, "D-1").unwrap();
+        let defect = |objective: &str| Defect {
+            objective: objective.into(),
+            finding: "an empty cart gives 1".into(),
+        };
+        let review = |verdict, defects: &[Defect]| {
+            let gaps = ["two equal prices".to_string()];
+            finish_deliverable_review(&dir, "D-1", verdict, defects, &gaps)
+        };
+        let err = review("CHANGES_REQUESTED", &[defect("OBJ-7")]).unwrap_err();
+        assert!(err.to_string().contains("spec gap"), "{err}");
+        let err = review("APPROVED", &[defect("OBJ-1")]).unwrap_err();
+        assert!(err.to_string().contains("with defects"), "{err}");
+        let err = review("CHANGES_REQUESTED", &[]).unwrap_err();
+        assert!(err.to_string().contains("without defects"), "{err}");
+        let err = review("CHANGES_REQUESTED", &[defect("OBJ-1")]).unwrap_err();
+        assert!(err.to_string().contains("tester"), "{err}");
+        assert!(crate::harness::inbox::load_gaps(&dir).unwrap().is_empty());
+
+        crate::harness::state::set_tester_ran_tests(&dir, true).unwrap();
+        let out = review("CHANGES_REQUESTED", &[defect("OBJ-1")]).unwrap();
+        assert_eq!(out["spec_gaps"], serde_json::json!(["G-1"]));
+        let reopened = run::deliverable_run(&dir, "D-1").unwrap();
+        assert_eq!(reopened.status, DeliverableStatus::Building);
+        assert_eq!(reopened.rejections, 1);
+        assert_eq!(reopened.defects, ["OBJ-1: an empty cart gives 1"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

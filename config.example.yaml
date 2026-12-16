@@ -94,6 +94,8 @@ code:
   # When PenPen asks you to check the work: before each `edit`, before each `commit` of a
   # task, or only before the `merge` of the whole branch. See also `:set ask_before`.
   ask_before: commit
+  # Each deliverable is reviewed as soon as it is built. `true` asks you first.
+  ask_before_review: false
   # How long agents try before you decide. Each one is 1 or more.
   limits:
     task_failures: 3              # Failed attempts on a task: the last one goes to you

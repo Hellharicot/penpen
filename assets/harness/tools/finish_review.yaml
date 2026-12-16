@@ -1,9 +1,11 @@
 name: finish_review
 description: >-
-  Gives the review verdict. APPROVED is refused until the tester has run tests in
-  this review (ask_tester). It then runs all the test commands that the user listed, and is
-  refused if one fails: no need to run them before. The user is then asked what to do: merge, go back to
-  Phase 1 with the review, or abandon.
+  Gives the review verdict. APPROVED is refused until the tester has run tests in this review
+  (ask_tester). For the review of a deliverable, list each defect against one of its
+  objectives in `defects`: CHANGES_REQUESTED reopens it with corrective tasks. What no objective
+  states goes to `spec_gaps`, for the specifier: it does not block the deliverable. For the
+  final review of the branch, APPROVED then runs all the test commands that the user listed,
+  and is refused if one fails; the user is then asked what to do with the feature.
 parameters:
   type: object
   properties:
@@ -12,6 +14,26 @@ parameters:
       enum:
         - APPROVED
         - CHANGES_REQUESTED
-      description: Final verdict of the review.
+      description: Verdict of the review.
+    defects:
+      type: array
+      description: For the review of a deliverable. Each thing that one of its objectives states and the code does not do.
+      items:
+        type: object
+        properties:
+          objective:
+            type: string
+            description: The OBJ-x of the deliverable that it breaks.
+          finding:
+            type: string
+            description: What is wrong, with the input, the expected result and the one found, and the test that shows it.
+        required:
+          - objective
+          - finding
+    spec_gaps:
+      type: array
+      items:
+        type: string
+      description: For the review of a deliverable. What you found that no objective states, such as a case nobody decided, each self-contained.
   required:
     - verdict

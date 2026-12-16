@@ -2,7 +2,7 @@
 //! `execution.md`, `fix.md` and the explorations of its tasks. Nothing is stacked: an agent
 //! of the build reads only those of the deliverable that is building, and the others stay
 //! for reference. Outside of a deliverable, the working documents are at the root.
-use crate::harness::run::building_deliverable;
+use crate::harness::run::{building_deliverable, reviewing_deliverable};
 
 use std::path::{Path, PathBuf};
 
@@ -18,9 +18,16 @@ pub fn execution_file(id: &str) -> String {
     format!("{}/execution.md", deliverable_folder(id))
 }
 
-/// `name` in the folder of the deliverable that is building, or at the root.
+/// What the reviewer wrote on the deliverable, round after round.
+pub fn review_file(id: &str) -> String {
+    format!("{}/review.md", deliverable_folder(id))
+}
+
+/// `name` in the folder of the deliverable that is building or under review, or at the root.
 pub fn working_file(dir: &Path, name: &str) -> String {
-    match building_deliverable(dir).ok().flatten() {
+    let active = building_deliverable(dir).ok().flatten();
+    let active = active.or_else(|| reviewing_deliverable(dir).ok().flatten());
+    match active {
         Some(id) => format!("{}/{name}", deliverable_folder(&id)),
         None => name.to_string(),
     }

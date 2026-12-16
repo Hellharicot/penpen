@@ -95,7 +95,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 57] = [
+pub const HARNESS_TOOLS: [&str; 59] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -115,6 +115,8 @@ pub const HARNESS_TOOLS: [&str; 57] = [
     "add_deliverable",
     "update_deliverable",
     "remove_deliverable",
+    "read_inbox",
+    "resolve_gap",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -192,6 +194,8 @@ harness_asset!(TOOL_NOTE_TASK, "tools/note_task.yaml");
 harness_asset!(TOOL_ADD_DELIVERABLE, "tools/add_deliverable.yaml");
 harness_asset!(TOOL_UPDATE_DELIVERABLE, "tools/update_deliverable.yaml");
 harness_asset!(TOOL_REMOVE_DELIVERABLE, "tools/remove_deliverable.yaml");
+harness_asset!(TOOL_READ_INBOX, "tools/read_inbox.yaml");
+harness_asset!(TOOL_RESOLVE_GAP, "tools/resolve_gap.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
@@ -234,6 +238,8 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "add_deliverable" => Some(TOOL_ADD_DELIVERABLE),
         "update_deliverable" => Some(TOOL_UPDATE_DELIVERABLE),
         "remove_deliverable" => Some(TOOL_REMOVE_DELIVERABLE),
+        "read_inbox" => Some(TOOL_READ_INBOX),
+        "resolve_gap" => Some(TOOL_RESOLVE_GAP),
         "write_audit" => Some(TOOL_WRITE_AUDIT),
         "write_review" => Some(TOOL_WRITE_REVIEW),
         "write_exploration" => Some(TOOL_WRITE_EXPLORATION),
@@ -306,6 +312,8 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_tasks",
             "read_execution",
             "read_exploration",
+            "read_inbox",
+            "resolve_gap",
             "ask_explorer",
         ],
         "auditor" => &[
@@ -540,6 +548,8 @@ mod tests {
             ("add_deliverable", &["planner"]),
             ("update_deliverable", &["planner"]),
             ("remove_deliverable", &["planner"]),
+            ("read_inbox", &["specifier"]),
+            ("resolve_gap", &["specifier"]),
             ("write_audit", &["auditor"]),
             ("write_review", &["reviewer"]),
             ("write_exploration", &["explorer"]),

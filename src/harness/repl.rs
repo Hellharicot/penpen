@@ -113,6 +113,25 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
+    // During the review of a deliverable, the reviewer has the user's answer.
+    if pilot == "%lead%" {
+        let dir = project_harness_dir()?;
+        if let Some(id) = run::reviewing_deliverable(&dir)? {
+            let subject = review_subject(&dir, &id)?;
+            let reviewed = run_reviewer_turn(config, &dir, &subject, message, &abort_signal);
+            let reviewed = reviewed.await;
+            crate::harness::record_repo_state();
+            return match reviewed {
+                Ok(true) => run_phase4_loop(config, abort_signal).await,
+                Ok(false) => Ok(()),
+                Err(_) if is_aborted(&abort_signal) => {
+                    say!(Paused, "%reviewer% interrupted — type a message to go on.");
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            };
+        }
+    }
     let subject = match pilot {
         "%lead%" => lead::current_subject(&project_harness_dir()?)?,
         _ => None,
@@ -182,6 +201,9 @@ async fn run_pilot_turn(
             .as_ref()
             .filter(|_| !phase_name.is_empty())
             .and_then(|dir| match subject {
+                Some(subject) if subject.kind == lead::SubjectKind::Review => {
+                    lead::load_review_session(dir, &subject.id)
+                }
                 Some(subject) => lead::load_session(dir, &subject.id),
                 None => load_pilot_session(dir, phase_name),
             });
@@ -234,8 +256,16 @@ async fn run_pilot_turn(
             }
         }
         let mut read_events = 0;
-        if let (Some(dir), Some(subject)) = (harness_dir.as_ref(), subject) {
-            (message, read_events) = lead::build_message(dir, subject, !is_resumed, &message)?;
+        match (harness_dir.as_ref(), subject) {
+            (_, Some(subject)) if subject.kind == lead::SubjectKind::Review => {
+                if !is_resumed {
+                    message = format!("{}\n\n## Message\n\n{message}", subject.context.trim_end());
+                }
+            }
+            (Some(dir), Some(subject)) => {
+                (message, read_events) = lead::build_message(dir, subject, !is_resumed, &message)?;
+            }
+            _ => {}
         }
         let user_msg = Message::new(MessageRole::User, MessageContent::Text(message));
         let mut session = dev_state_mut(&mut config.conversation.write())
@@ -275,6 +305,11 @@ async fn run_pilot_turn(
         ) && !phase_name.is_empty()
         {
             match subject {
+                Some(subject) if subject.kind == lead::SubjectKind::Review => {
+                    if let Err(err) = lead::save_review_session(dir, &subject.id, session) {
+                        say!(Warning, "%reviewer% will forget this turn: {err:#}");
+                    }
+                }
                 Some(subject) => {
                     if let Err(err) = lead::save_session(dir, &subject.id, session, read_events) {
                         say!(Warning, "%lead% will forget this turn: {err:#}");
@@ -397,12 +432,27 @@ pub async fn run_deliverables(
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
-        if run::deliverable_run(&dir, id)?.status == DeliverableStatus::Planned {
-            run::start_deliverable(&dir, id, &head_commit())?;
-        }
         say!(Next, "deliverable {id}: {}", deliverable.title);
-        if !build_deliverable(config, &dir, id, &mut route, &abort_signal).await? {
-            return Ok(false);
+        loop {
+            let run = run::deliverable_run(&dir, id)?;
+            let goes_on = match run.status {
+                DeliverableStatus::Planned => {
+                    run::start_deliverable(&dir, id, &head_commit())?;
+                    true
+                }
+                DeliverableStatus::Building => {
+                    correct_defects(config, &dir, id, &run, &abort_signal).await?
+                        && build_deliverable(config, &dir, id, &mut route, &abort_signal).await?
+                }
+                DeliverableStatus::Built => start_review(config, &dir, id).await?,
+                DeliverableStatus::Reviewing => {
+                    review_deliverable(config, &dir, id, &abort_signal).await?
+                }
+                DeliverableStatus::Reviewed => break,
+            };
+            if !goes_on {
+                return Ok(false);
+            }
         }
     }
     if all_deliverables_finished(&dir)? {
@@ -413,6 +463,175 @@ pub async fn run_deliverables(
         show!("  {task} waits for {}", waits.join(", "));
     }
     Ok(false)
+}
+
+/// Starts its review, or asks first when the user wants to. Returns whether to go on.
+async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
+    if config.settings.harness.read().ask_before_review {
+        let question = format!("{id} is built. Review it now?");
+        let answer = spawn_blocking(move || confirm(&question, true)).await?;
+        if answer != Some(true) {
+            say!(
+                Paused,
+                "{id} waits for its review — `:phase exec` to go on."
+            );
+            return Ok(false);
+        }
+    }
+    run::start_review(dir, id)?;
+    // Each review has its own tests, and its own conversation.
+    crate::harness::state::set_tester_ran_tests(dir, false)?;
+    lead::forget_review(dir, id);
+    Ok(true)
+}
+
+/// What the reviewer is given about the deliverable under review.
+fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
+    let deliverables = load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
+        bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+    };
+    let objectives = read_specs(dir)?;
+    let run = run::deliverable_run(dir, id)?;
+    Ok(lead::Subject::review(
+        &deliverable,
+        &load_backlog(dir)?,
+        &objectives,
+        &run,
+    ))
+}
+
+/// A turn of `%reviewer%` on the deliverable. Returns whether to go on: not while it waits
+/// for an answer of the user.
+async fn review_deliverable(
+    config: &AppContext,
+    dir: &Path,
+    id: &str,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    let subject = review_subject(dir, id)?;
+    say!(Next, "%reviewer% reviews {id}");
+    let message = format!(
+        "Review the deliverable {id}, from the context above. Have the tester try what its \
+         tests never vary, objective by objective. Sort each finding with one test: can it be \
+         stated against one of its objectives? Then it is a defect. Otherwise it is a spec gap, \
+         for the specifier, and it does not block {id}. Write your review with \
+         `write_review`, then give the verdict with `finish_review`: `APPROVED`, or \
+         `CHANGES_REQUESTED` with the `defects`, and the `spec_gaps` either way."
+    );
+    let reviewed = run_reviewer_turn(config, dir, &subject, &message, abort_signal).await?;
+    Ok(reviewed)
+}
+
+/// Returns whether the deliverable left its review: approved, or reopened.
+async fn run_reviewer_turn(
+    config: &AppContext,
+    dir: &Path,
+    subject: &lead::Subject,
+    message: &str,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    crate::harness::set_dev_pilot(config, "%reviewer%");
+    let signal = abort_signal.clone();
+    let reply = run_pilot_turn(config, signal, "%reviewer%", Some(subject), message, false).await;
+    crate::harness::set_dev_pilot(config, "%lead%");
+    if reply?.is_none() {
+        bail!("interrupted (CTRL+C)");
+    }
+    let id = &subject.id;
+    match run::deliverable_run(dir, id)?.status {
+        DeliverableStatus::Reviewing => {
+            say!(
+                Paused,
+                "%reviewer% waits for you on {id}: type your answer."
+            );
+            Ok(false)
+        }
+        DeliverableStatus::Reviewed => {
+            mascot::say(Eye::Happy, OK, &format!("deliverable {id} reviewed."));
+            Ok(true)
+        }
+        _ => {
+            say!(Next, "the review of {id} asks for changes.");
+            Ok(true)
+        }
+    }
+}
+
+/// After a review that asked for changes, the backlogger writes corrective tasks, which the
+/// user accepts. After `review_rounds` such reviews, the user decides. Returns whether to
+/// go on.
+async fn correct_defects(
+    config: &AppContext,
+    dir: &Path,
+    id: &str,
+    run: &run::DeliverableRun,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    if run.defects.is_empty() {
+        return Ok(true);
+    }
+    let defects = run
+        .defects
+        .iter()
+        .map(|v| format!("- {v}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let review_rounds = config.settings.harness_limits().review_rounds;
+    if run.rejections >= review_rounds {
+        show!("{defects}");
+        let title = format!(
+            "{} reviews of {id} asked for changes. What do you want to do?",
+            run.rejections
+        );
+        let review = crate::harness::folders::review_file(id);
+        let options = vec![
+            format!("{COMMENT} Have corrective tasks written once more"),
+            format!("{OK} Accept the deliverable as it is"),
+            format!("{PAUSED} Stop here"),
+            read_label(&review),
+        ];
+        let picked = loop {
+            let (title, options) = (title.clone(), options.clone());
+            match spawn_blocking(move || select_menu(&title, options)).await? {
+                Some(3) => open_document(&config.settings, dir, &review).await,
+                picked => break picked,
+            }
+        };
+        match picked {
+            Some(0) => {}
+            Some(1) => {
+                run::accept_after_review(dir, id)?;
+                mascot::say(Eye::Happy, OK, &format!("deliverable {id} accepted."));
+                return Ok(true);
+            }
+            _ => {
+                say!(Paused, "Phase 4 stopped on {id} — `:phase exec` to go on.");
+                return Ok(false);
+            }
+        }
+    }
+    say!(Next, "%backlogger% writes corrective tasks for {id}");
+    let question = format!(
+        "The review of {id} found these defects, each against one of its objectives:\n\n\
+         {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
+         command that fails until it is fixed. The review that found them is in its folder, \
+         and the code of {id} is already there: change only what the defects need."
+    );
+    let args = json!({"deliverable": id, "question": question});
+    ask_agent(config, "dispatch_backlogger", &args, abort_signal).await?;
+    run::clear_defects(dir, id)?;
+    lead::tell(
+        dir,
+        id,
+        &format!("The review asked for changes:\n\n{defects}"),
+    );
+    // Its summary is written again, with the corrective tasks.
+    let summary = dir.join(execution_file(id));
+    if summary.exists() {
+        std::fs::remove_file(&summary)?;
+    }
+    Ok(true)
 }
 
 /// Its tasks, then its acceptance command, until it passes or the user decides. Returns
@@ -452,9 +671,8 @@ async fn build_deliverable(
         let result =
             run_acceptance_command(&config.settings, &project, &deliverable, signal).await?;
         if result["exit_code"] == 0 {
-            let outcome = DeliverableStatus::Built;
-            summarize_deliverable(config, dir, &subject, outcome, abort_signal).await?;
-            finish_deliverable(dir, id, outcome)?;
+            summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
+            finish_deliverable(dir, id, false)?;
             mascot::say(Eye::Happy, OK, &format!("deliverable {id} built."));
             return Ok(true);
         }
@@ -523,9 +741,8 @@ async fn settle_acceptance(
             Next::AskUser => match ask_user_acceptance(config, dir, subject).await? {
                 Next::Retry => return Ok(Acceptance::Again),
                 Next::Accept => {
-                    let outcome = DeliverableStatus::Accepted;
-                    summarize_deliverable(config, dir, subject, outcome, abort_signal).await?;
-                    finish_deliverable(dir, &subject.id, outcome)?;
+                    summarize_deliverable(config, dir, subject, true, abort_signal).await?;
+                    finish_deliverable(dir, &subject.id, true)?;
                     mascot::say(
                         Eye::Happy,
                         OK,
@@ -542,8 +759,9 @@ async fn settle_acceptance(
     }
 }
 
-fn finish_deliverable(dir: &Path, id: &str, status: DeliverableStatus) -> Result<()> {
-    run::finish_deliverable(dir, id, status, &head_commit())?;
+/// Built, or accepted by the user: its review comes next.
+fn finish_deliverable(dir: &Path, id: &str, accepted: bool) -> Result<()> {
+    run::finish_deliverable(dir, id, accepted, &head_commit())?;
     attempts::forget_task(id);
     Ok(())
 }
@@ -685,7 +903,7 @@ async fn summarize_deliverable(
     config: &AppContext,
     dir: &Path,
     subject: &lead::Subject,
-    outcome: DeliverableStatus,
+    accepted: bool,
     abort_signal: &AbortSignal,
 ) -> Result<()> {
     let id = &subject.id;
@@ -708,7 +926,7 @@ async fn summarize_deliverable(
         Warning,
         "%lead% wrote no summary: `{file}` only has the facts."
     );
-    let plain = lead::plain_summary(dir, id, outcome, &commits)?;
+    let plain = lead::plain_summary(dir, id, accepted, &commits)?;
     crate::harness::control::finish_execution(dir, &plain).map(|_| ())
 }
 
@@ -782,6 +1000,7 @@ async fn choose_route(
     };
     let id = &subject.id;
     let message = match subject.kind {
+        lead::SubjectKind::Review => unreachable!("only the lead chooses who goes on"),
         lead::SubjectKind::Task => format!("{id} failed (attempt {failures}). {choice}"),
         lead::SubjectKind::Acceptance => format!(
             "All the tasks of {id} are closed, but its acceptance command failed (attempt \
@@ -831,6 +1050,7 @@ async fn follow_route(
                     say!(Next, "%dev% tries again, with the advice of %lead%")
                 }
                 lead::SubjectKind::Acceptance => say!(Next, "{id} is checked again"),
+                lead::SubjectKind::Review => unreachable!("only the lead chooses who goes on"),
             }
             ("%lead%", focus.to_string())
         }
@@ -844,6 +1064,7 @@ async fn follow_route(
                 false => focus,
             };
             let what = match subject.kind {
+                lead::SubjectKind::Review => unreachable!("only the lead chooses who goes on"),
                 lead::SubjectKind::Task => "The task below failed.",
                 lead::SubjectKind::Acceptance => {
                     "The acceptance command of the deliverable below failed."
@@ -1034,6 +1255,7 @@ async fn dispatch_fixer(
 ) -> Result<String> {
     let id = &subject.id;
     let mut args = match subject.kind {
+        lead::SubjectKind::Review => unreachable!("only the lead calls the fixer"),
         lead::SubjectKind::Task => json!({"task_id": id, "focus": focus}),
         lead::SubjectKind::Acceptance => json!({"deliverable": id, "focus": focus}),
     };
@@ -1664,8 +1886,7 @@ mod tests {
         crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::control::finish_execution(&dir, "# Execution").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        let built = crate::harness::run::DeliverableStatus::Built;
-        crate::harness::run::finish_deliverable(&dir, "D-1", built, "head").unwrap();
+        crate::harness::run::build_and_approve(&dir, "D-1").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1688,8 +1909,7 @@ mod tests {
         .unwrap();
         crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::control::finish_execution(&dir, "# Execution").unwrap();
-        let built = crate::harness::run::DeliverableStatus::Built;
-        crate::harness::run::finish_deliverable(&dir, "D-1", built, "head").unwrap();
+        crate::harness::run::build_and_approve(&dir, "D-1").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         crate::harness::state::update_state_typed(&dir, "review.md", &[("verdict", "APPROVED")])
             .unwrap();

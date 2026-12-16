@@ -145,6 +145,8 @@ The two moments the user controls are named after when they happen:
 
 They combine. With `ask_before: merge` and `merge_after: deliverable`, the user confirms each merge.
 
+The review of a deliverable starts as soon as it is built. `code.ask_before_review: true` asks the user first.
+
 **The limits become settings.** This amends principle 6 of ADR 0001: Rust still owns the limits and enforces them, and no prompt does. Only their values move to the user.
 
 ```yaml

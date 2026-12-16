@@ -340,8 +340,17 @@ fn git_in(cwd: &Path, args: &[&str]) -> Result<(bool, String, String)> {
 }
 
 /// `HEAD` while tasks are running; the base branch for the final review.
+/// During the review of a deliverable, what changed since it started. During the final
+/// review, what changed since the base branch.
 fn diff_base_for_current_phase() -> String {
     use crate::harness::state::{Phase, current_phase, spec_state};
+    if let Ok(dir) = crate::harness::project_harness_dir()
+        && let Ok(Some(id)) = crate::harness::run::reviewing_deliverable(&dir)
+        && let Ok(run) = crate::harness::run::deliverable_run(&dir, &id)
+        && !run.base.is_empty()
+    {
+        return run.base;
+    }
     let base = crate::harness::project_harness_dir()
         .ok()
         .and_then(|dir| spec_state(&dir).ok())

@@ -58,10 +58,12 @@ pub enum DeliverableStatus {
     Planned,
     /// Its tasks are being built, or its acceptance command checked.
     Building,
-    /// Its acceptance command passed.
+    /// Its acceptance passed, or the user accepted it: it waits for its review.
     Built,
-    /// The user accepted it without its acceptance command.
-    Accepted,
+    /// The reviewer judges it.
+    Reviewing,
+    /// The review approved it, or the user accepted it after the last round.
+    Reviewed,
 }
 
 impl DeliverableStatus {
@@ -70,13 +72,14 @@ impl DeliverableStatus {
             Self::Planned => "planned",
             Self::Building => "building",
             Self::Built => "built",
-            Self::Accepted => "accepted",
+            Self::Reviewing => "reviewing",
+            Self::Reviewed => "reviewed",
         }
     }
 
-    /// Built or accepted: what depends on it can start.
+    /// Reviewed: what depends on it can start.
     pub fn is_finished(self) -> bool {
-        matches!(self, Self::Built | Self::Accepted)
+        self == Self::Reviewed
     }
 }
 
@@ -84,15 +87,28 @@ impl DeliverableStatus {
 pub struct DeliverableRun {
     #[serde(default)]
     pub status: DeliverableStatus,
+    /// The user accepted it without its acceptance command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accepted: bool,
     /// The commit it started from: its changes are `base..head`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base: String,
-    /// The last commit of its changes, once finished.
+    /// The last commit of its changes, once built.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub head: String,
+    /// Reviews that asked for changes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rejections: usize,
+    /// What the last review found, until corrective tasks are asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defects: Vec<String>,
     /// Changes of status and of acceptance command, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<String>,
+}
+
+fn is_zero(v: &usize) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -193,30 +209,94 @@ pub fn start_deliverable(dir: &Path, id: &str, base: &str) -> Result<()> {
     save(dir, &run)
 }
 
-/// Built or accepted, with the commit its changes end on.
-pub fn finish_deliverable(
+fn set_deliverable_status(
     dir: &Path,
     id: &str,
-    status: DeliverableStatus,
-    head: &str,
+    from: DeliverableStatus,
+    to: DeliverableStatus,
+    change: impl FnOnce(&mut DeliverableRun),
 ) -> Result<()> {
-    if !status.is_finished() {
-        bail!("Deliverable `{id}` cannot finish as {}", status.as_str());
-    }
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
-    if deliverable.status != DeliverableStatus::Building {
+    if deliverable.status != from {
         bail!(
-            "Deliverable `{id}` is {}: only one that is building can finish",
-            deliverable.status.as_str()
+            "Deliverable `{id}` is {}: only one that is {} can become {}",
+            deliverable.status.as_str(),
+            from.as_str(),
+            to.as_str()
         );
     }
-    deliverable.status = status;
-    deliverable.head = head.to_string();
+    deliverable.status = to;
+    change(deliverable);
     deliverable
         .history
-        .push(format!("status -> {}", status.as_str()));
+        .push(format!("status -> {}", to.as_str()));
     save(dir, &run)
+}
+
+/// Its acceptance passed or, when `accepted`, the user accepted it without it. `head` is the
+/// commit its changes end on.
+pub fn finish_deliverable(dir: &Path, id: &str, accepted: bool, head: &str) -> Result<()> {
+    set_deliverable_status(
+        dir,
+        id,
+        DeliverableStatus::Building,
+        DeliverableStatus::Built,
+        |v| {
+            v.accepted |= accepted;
+            v.head = head.to_string();
+        },
+    )
+}
+
+pub fn start_review(dir: &Path, id: &str) -> Result<()> {
+    let (from, to) = (DeliverableStatus::Built, DeliverableStatus::Reviewing);
+    set_deliverable_status(dir, id, from, to, |_| {})
+}
+
+/// Approved: what depends on it can start.
+pub fn approve_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let (from, to) = (DeliverableStatus::Reviewing, DeliverableStatus::Reviewed);
+    set_deliverable_status(dir, id, from, to, |_| {})
+}
+
+/// The review asked for changes: it is built again, with corrective tasks for `defects`,
+/// from where it was. Returns how many reviews asked for changes so far.
+pub fn reopen_deliverable(dir: &Path, id: &str, defects: &[String]) -> Result<usize> {
+    let (from, to) = (DeliverableStatus::Reviewing, DeliverableStatus::Building);
+    set_deliverable_status(dir, id, from, to, |v| {
+        v.rejections += 1;
+        v.defects = defects.to_vec();
+    })?;
+    Ok(deliverable_run(dir, id)?.rejections)
+}
+
+/// Built, then reviewed and approved, as the harness would have done it.
+#[cfg(test)]
+pub fn build_and_approve(dir: &Path, id: &str) -> Result<()> {
+    finish_deliverable(dir, id, false, "head")?;
+    start_review(dir, id)?;
+    approve_deliverable(dir, id)
+}
+
+/// Once corrective tasks are asked for.
+pub fn clear_defects(dir: &Path, id: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    if deliverable.defects.is_empty() {
+        return Ok(());
+    }
+    deliverable.defects.clear();
+    save(dir, &run)
+}
+
+/// After the last round, the user accepts it as it is.
+pub fn accept_after_review(dir: &Path, id: &str) -> Result<()> {
+    let (from, to) = (DeliverableStatus::Building, DeliverableStatus::Reviewed);
+    set_deliverable_status(dir, id, from, to, |v| {
+        v.accepted = true;
+        v.defects.clear();
+    })
 }
 
 pub fn record_deliverable(dir: &Path, id: &str, event: &str) -> Result<()> {
@@ -228,11 +308,18 @@ pub fn record_deliverable(dir: &Path, id: &str, event: &str) -> Result<()> {
 
 /// The deliverable that is building, if any. There is at most one.
 pub fn building_deliverable(dir: &Path) -> Result<Option<String>> {
+    deliverable_in(dir, DeliverableStatus::Building)
+}
+
+/// The deliverable under review, if any. There is at most one.
+pub fn reviewing_deliverable(dir: &Path) -> Result<Option<String>> {
+    deliverable_in(dir, DeliverableStatus::Reviewing)
+}
+
+fn deliverable_in(dir: &Path, status: DeliverableStatus) -> Result<Option<String>> {
     let deliverables = load(dir)?.deliverables;
-    let mut building = deliverables
-        .into_iter()
-        .filter(|(_, v)| v.status == DeliverableStatus::Building);
-    Ok(building.next().map(|(id, _)| id))
+    let mut found = deliverables.into_iter().filter(|(_, v)| v.status == status);
+    Ok(found.next().map(|(id, _)| id))
 }
 
 /// When the deliverable leaves the plan.
