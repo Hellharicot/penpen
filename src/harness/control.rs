@@ -203,44 +203,27 @@ pub fn eval_control_tool_in(
             )
         }
         "add_task" => {
-            let title = arguments
-                .get("title")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `title` for add_task")
-                })?;
-            let description = arguments
-                .get("description")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let oracle = arguments
-                .get("oracle")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let notes = arguments
-                .get("notes")
-                .and_then(|v| v.as_str())
-                .unwrap_or("");
-            let depends_on: Vec<String> = arguments
-                .get("depends_on")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let covers: Vec<String> = arguments
-                .get("covers")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let id = add_task(dir, title, description, oracle, &depends_on, &covers, notes)?;
-            Ok(json!({"tool": tool, "task_id": id, "covers": covers}))
+            let text = |key: &str| arguments[key].as_str().unwrap_or_default().to_string();
+            let list = |key: &str| -> Vec<String> {
+                let items = arguments[key].as_array().into_iter().flatten();
+                items.filter_map(|v| v.as_str().map(String::from)).collect()
+            };
+            let deliverable = text("deliverable");
+            if deliverable.trim().is_empty() {
+                bail!("Missing required parameter `deliverable` for add_task");
+            }
+            let task = crate::harness::backlog::PlannedTask {
+                title: text("title"),
+                description: text("description"),
+                oracle: text("oracle"),
+                depends_on: list("depends_on"),
+                covers: list("covers"),
+                notes: text("notes"),
+                ..Default::default()
+            };
+            let covers = task.covers.clone();
+            let id = add_task(dir, &deliverable, task)?;
+            Ok(json!({"tool": tool, "task_id": id, "deliverable": deliverable, "covers": covers}))
         }
         "finish_backlog" => {
             let notes = arguments
@@ -281,7 +264,10 @@ fn validate_verdict(verdict: &str, allowed: &[&str], tool: &str) -> Result<()> {
 
 /// Locks nothing: the user does.
 pub fn finish_specs(dir: &Path) -> Result<()> {
-    if specs_yaml_objectives(dir)?.is_empty() {
+    if crate::harness::specs::load_specs_yaml(dir)?
+        .objectives
+        .is_empty()
+    {
         bail!("`finish_specs` rejected: `specs.yaml` has no objective yet");
     }
     crate::harness::routing::set_specs_finished(true);
@@ -329,19 +315,15 @@ pub fn architecture_approved(dir: &Path) -> Result<bool> {
 /// Requires `architecture: APPROVED`.
 pub fn add_task(
     dir: &Path,
-    title: &str,
-    description: &str,
-    oracle: &str,
-    depends_on: &[String],
-    covers: &[String],
-    notes: &str,
+    deliverable: &str,
+    task: crate::harness::backlog::PlannedTask,
 ) -> Result<String> {
     if !architecture_approved(dir)? {
         bail!(
             "`add_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
         );
     }
-    crate::harness::backlog::add_task(dir, title, description, oracle, depends_on, covers, notes)
+    crate::harness::backlog::add_task(dir, deliverable, task)
 }
 
 #[cfg(test)]
@@ -350,34 +332,11 @@ pub fn backlog_approved(dir: &Path) -> Result<bool> {
     Ok(state.status == Some(Status::Approved))
 }
 
-fn specs_yaml_objectives(dir: &Path) -> Result<Vec<crate::harness::specs::SpecObjective>> {
-    let specs = crate::harness::specs::load_specs_yaml(dir)?;
-    Ok(specs.objectives)
-}
-
-/// A task covering more objectives is a catch-all, and does not count as coverage.
-const MAX_COVERS_PER_TASK: usize = 5;
-
-/// The objectives that no valid task covers, sorted.
-fn specs_coverage_errors(
-    tasks: &[crate::harness::backlog::BacklogTask],
-    objectives: &[crate::harness::specs::SpecObjective],
-) -> Vec<String> {
-    let mut errors: Vec<String> = objectives
-        .iter()
-        .filter(|obj| {
-            !tasks
-                .iter()
-                .any(|t| t.covers.contains(&obj.id) && t.covers.len() <= MAX_COVERS_PER_TASK)
-        })
-        .map(|obj| obj.id.clone())
-        .collect();
-    errors.sort();
-    errors
-}
-
 /// Requires `specs: LOCKED`, `gate: APPROVED` (the audit verdict is not enough),
-/// `architecture: APPROVED`, and tasks covering every objective of `specs.yaml`.
+/// `architecture: APPROVED`, and a plan that [`check_plan`] accepts: deliverables covering
+/// every objective of `specs.yaml`, each with tasks covering its own.
+///
+/// [`check_plan`]: crate::harness::backlog::check_plan
 pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     let spec = crate::harness::state::spec_state(dir)?;
     if spec.status != Some(Status::Locked) {
@@ -394,21 +353,15 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
             "`finish_backlog` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
         );
     }
-    let tasks = crate::harness::backlog::load_backlog(dir)?;
-    if tasks.is_empty() {
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
+    let errors = crate::harness::backlog::check_plan(&deliverables, &objectives);
+    if !errors.is_empty() {
         bail!(
-            "`finish_backlog` locked: `backlog.yaml` is empty — add at least one task via `add_task`"
+            "`finish_backlog` rejected, the plan in `backlog.yaml` is not complete:\n- {}",
+            errors.join("\n- ")
         );
-    }
-    let objectives = specs_yaml_objectives(dir)?;
-    if !objectives.is_empty() {
-        let errors = specs_coverage_errors(&tasks, &objectives);
-        if !errors.is_empty() {
-            bail!(
-                "`finish_backlog` rejected: `specs.yaml` objectives not covered by the `covers` field of any task in `backlog.yaml`: {}",
-                errors.join(", ")
-            );
-        }
     }
     update_state_typed(dir, "backlog.yaml", &[("status", "APPROVED")])?;
     crate::harness::routing::set_next_prompted(false);
@@ -640,7 +593,7 @@ mod tests {
             "# Architecture\n",
         )
         .unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             dir,
             &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
@@ -798,7 +751,7 @@ mod tests {
             },
         )
         .unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             dir,
             &[
                 crate::harness::backlog::PlannedTask {
@@ -890,7 +843,7 @@ mod tests {
             },
         )
         .unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             &dir,
             &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
@@ -911,7 +864,7 @@ mod tests {
             );
         }
         assert!(
-            err.to_string().contains("not covered"),
+            err.to_string().contains("no task of D-1 covers"),
             "expected a clear message: {err}"
         );
         assert!(!backlog_approved(&dir).unwrap());

@@ -10,7 +10,7 @@ parameters:
       type: array
       items:
         type: string
-      description: New list of prerequisite task ids (replaces the existing one).
+      description: New list of prerequisite task ids, all of the same deliverable (replaces the existing one).
     covers:
       type: array
       items:

@@ -1,0 +1,28 @@
+name: add_deliverable
+description: Adds a deliverable to the backlog (backlog.yaml) with an automatic D-N id. A deliverable is a slice of the feature that can be tested and reviewed on its own. The backlogger then adds its tasks. Locked until architecture.md is APPROVED (finish_architecture). Reserved for %planner%.
+parameters:
+  type: object
+  properties:
+    title:
+      type: string
+      description: Short title of what the user gets with it.
+    description:
+      type: string
+      description: What it delivers, the components it changes, and its boundaries with the other deliverables.
+    covers:
+      type: array
+      items:
+        type: string
+      description: OBJ-x objectives of specs.yaml that it delivers in full (e.g. [OBJ-1, OBJ-3]).
+    depends_on:
+      type: array
+      items:
+        type: string
+      description: Ids of the deliverables that must be finished before it starts (e.g. [D-1]).
+    acceptance:
+      type: string
+      description: Command that succeeds (exit code 0) only when the whole deliverable works, such as the tests of its objectives, e.g. cargo test cart::. Only the command, without any other text, as the harness runs it. Only write a command whose syntax you are sure of, as it cannot be tried before the code exists.
+  required:
+    - title
+    - covers
+    - acceptance

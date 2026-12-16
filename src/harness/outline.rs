@@ -237,7 +237,7 @@ mod tests {
     use super::{changes_outside, describe_request, eval_write_outline, is_outlined};
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::attempts;
-    use crate::harness::backlog::{BacklogTask, build_task_context, read_task, save_backlog};
+    use crate::harness::backlog::{BacklogTask, build_task_context, read_task, save_tasks};
     use crate::utils::git;
 
     use serde_json::json;
@@ -267,7 +267,7 @@ mod tests {
             git(&["config", "user.name", "Test"]).unwrap();
             project.commit();
             let task = json!({"id": task_id, "title": "t"});
-            save_backlog(&project.base, &[serde_json::from_value(task).unwrap()]).unwrap();
+            save_tasks(&project.base, &[serde_json::from_value(task).unwrap()]).unwrap();
             project
         }
 

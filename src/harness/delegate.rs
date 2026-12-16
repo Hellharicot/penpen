@@ -142,6 +142,26 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
             }
             Ok(message)
         }
+        "dispatch_backlogger" => {
+            let question = arguments["question"].as_str().unwrap_or_default().trim();
+            if question.is_empty() {
+                bail!("Missing required parameter `question` for {tool}");
+            }
+            let id = arguments["deliverable"].as_str().unwrap_or_default().trim();
+            if id.is_empty() {
+                bail!("Missing required parameter `deliverable` for {tool}");
+            }
+            let dir = crate::harness::project_harness_dir()?;
+            let tasks = crate::harness::backlog::load_backlog(&dir)?;
+            let deliverables = crate::harness::backlog::load_deliverables(&dir)?;
+            let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
+                bail!(
+                    "Deliverable `{id}` not found in `backlog.yaml`: add it with `add_deliverable`"
+                );
+            };
+            let context = crate::harness::backlog::describe_deliverable(deliverable, &tasks);
+            Ok(format!("{context}\n## Request\n\n{question}\n"))
+        }
         _ => {
             let question = arguments
                 .get("question")

@@ -8,7 +8,7 @@ use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, pr
 use crate::harness::attempts;
 use crate::harness::backlog::{
     BacklogTask, accept_task, all_tasks_done, build_task_context, change_success_command,
-    load_backlog, next_pending_task, read_task,
+    next_pending_task, read_task, waiting_tasks,
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
@@ -451,10 +451,8 @@ pub async fn run_tasks(
         return Ok(true);
     }
     say!(Warning, "No task can start:");
-    for task in load_backlog(&dir)? {
-        if !task.status().is_closed() {
-            show!("  {} waits for {}", task.id, task.depends_on.join(", "));
-        }
+    for (task, waits) in waiting_tasks(&dir)? {
+        show!("  {task} waits for {}", waits.join(", "));
     }
     Ok(false)
 }
@@ -1333,7 +1331,7 @@ mod tests {
             &dir,
             "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: APPROVED\n",
         );
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             &dir,
             &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
@@ -1411,7 +1409,7 @@ mod tests {
             "# Archi\n",
         )
         .unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             &dir,
             &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),

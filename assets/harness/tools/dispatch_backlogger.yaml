@@ -1,10 +1,14 @@
 name: dispatch_backlogger
-description: "Asks the %backlogger% agent to write the tasks of backlog.yaml from `architecture.md`, or to correct one, such as a wrong success command."
+description: "Asks the %backlogger% agent to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
 parameters:
   type: object
   properties:
+    deliverable:
+      type: string
+      description: Id of the deliverable to work on (e.g. D-1).
     question:
       type: string
-      description: Context to pass to %backlogger% (delta to cover and OBJ-x already covered, or the task to correct, what is wrong and why).
+      description: What to do in that deliverable (the delta to cover and how it splits, or the task to correct, what is wrong and why).
   required:
+    - deliverable
     - question

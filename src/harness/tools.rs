@@ -351,22 +351,66 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
     match call.name.as_str() {
         "add_task" => {
             let title = str_argument(call, "title");
-            Some(format!("add a task: {title}\n  success command: {oracle}"))
+            let deliverable = str_argument(call, "deliverable");
+            Some(format!(
+                "add a task to {deliverable}: {title}\n  success command: {oracle}"
+            ))
         }
         "remove_task" => Some(format!("remove {id}")),
         "update_task" => {
             let task = read_task(dir, id).ok()?;
-            let mut changes = vec![];
-            if !oracle.is_empty() && oracle != task.oracle {
-                changes.push(format!(
+            (!oracle.is_empty() && oracle != task.oracle).then(|| {
+                format!(
                     "change the success command of {id}\n  from: {}\n  to:   {oracle}",
                     task.oracle
-                ));
-            }
-            (!changes.is_empty()).then(|| changes.join("\n"))
+                )
+            })
         }
+        "add_deliverable" => {
+            let title = str_argument(call, "title");
+            let acceptance = str_argument(call, "acceptance").trim();
+            Some(format!(
+                "add a deliverable: {title}\n  acceptance command: {acceptance}"
+            ))
+        }
+        "remove_deliverable" => {
+            let id = str_argument(call, "deliverable");
+            Some(format!("remove {id} and its tasks"))
+        }
+        "update_deliverable" => describe_deliverable_change(dir, call),
         _ => None,
     }
+}
+
+/// A new acceptance command, or fewer objectives, could make it easier to accept.
+fn describe_deliverable_change(dir: &Path, call: &ToolCall) -> Option<String> {
+    let id = str_argument(call, "deliverable");
+    let deliverables = crate::harness::backlog::load_deliverables(dir).ok()?;
+    let deliverable = deliverables.iter().find(|d| d.id == id)?;
+    let mut changes = vec![];
+    let acceptance = str_argument(call, "acceptance").trim();
+    if !acceptance.is_empty() && acceptance != deliverable.acceptance {
+        changes.push(format!(
+            "change the acceptance command of {id}\n  from: {}\n  to:   {acceptance}",
+            deliverable.acceptance
+        ));
+    }
+    let covers = call.arguments["covers"].as_array().map(|v| {
+        let ids = v.iter().filter_map(|v| v.as_str());
+        ids.map(String::from).collect::<Vec<_>>()
+    });
+    if let Some(covers) = covers {
+        let dropped: Vec<&str> = deliverable
+            .covers
+            .iter()
+            .filter(|v| !covers.contains(v))
+            .map(String::as_str)
+            .collect();
+        if !dropped.is_empty() {
+            changes.push(format!("stop covering {} in {id}", dropped.join(", ")));
+        }
+    }
+    (!changes.is_empty()).then(|| changes.join("\n"))
 }
 
 async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
@@ -984,7 +1028,11 @@ mod tests {
             assert!(read["skipped"].is_string(), "{read}");
 
             update_state_typed(&dir, "architecture.md", &[("status", "APPROVED")]).unwrap();
-            let task = json!({"title": "t", "description": "d", "oracle": "true"});
+            let deliverable = json!({"title": "all", "covers": ["OBJ-1"], "acceptance": "true"});
+            let added = run("%planner%", "add_deliverable", deliverable);
+            assert_eq!(added["deliverable"], "D-1", "{added}");
+            let task =
+                json!({"deliverable": "D-1", "title": "t", "oracle": "true", "covers": ["OBJ-1"]});
             assert!(run("%backlogger%", "add_task", task)["error"].is_null());
             let finished = run("%planner%", "finish_backlog", json!({}));
             assert!(finished["error"].is_null(), "{finished}");
@@ -1032,14 +1080,14 @@ mod tests {
 
     #[test]
     fn the_lead_routes_the_task_and_sums_up_the_execution() {
-        use crate::harness::backlog::{PlannedTask, mark_task_done, save_backlog};
+        use crate::harness::backlog::{PlannedTask, mark_task_done, save_tasks};
         use crate::harness::lead;
         in_repository("lead-route", |_| {
             let dir = crate::harness::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             let task = json!({"id": "T-1", "title": "t", "oracle": "true"});
             let task: PlannedTask = serde_json::from_value(task).unwrap();
-            save_backlog(&dir, &[task]).unwrap();
+            save_tasks(&dir, &[task]).unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let run = |pilot: &str, tool: &str, arguments: Value| {
@@ -1448,7 +1496,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let task = json!({"id": "T-1", "title": "t", "oracle": "cargo test a b"});
         let tasks = [serde_json::from_value(task).unwrap()];
-        crate::harness::backlog::save_backlog(&dir, &tasks).unwrap();
+        crate::harness::backlog::save_tasks(&dir, &tasks).unwrap();
         let change = |tool, mut args: Value| {
             args["task_id"] = "T-1".into();
             describe_backlog_change(&dir, &call(tool, args))

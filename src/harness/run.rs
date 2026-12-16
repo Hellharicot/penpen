@@ -72,7 +72,7 @@ fn load(dir: &Path) -> Result<Run> {
 
 fn save(dir: &Path, run: &Run) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let text = serde_yaml_ng::to_string(run).context("Unable to serialize `run.yaml`")?;
+    let text = crate::harness::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
     let path = run_path(dir);
     write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))
 }

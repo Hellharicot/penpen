@@ -99,7 +99,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 54] = [
+pub const HARNESS_TOOLS: [&str; 57] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -116,6 +116,9 @@ pub const HARNESS_TOOLS: [&str; 54] = [
     "update_task",
     "remove_task",
     "note_task",
+    "add_deliverable",
+    "update_deliverable",
+    "remove_deliverable",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -190,6 +193,9 @@ harness_asset!(TOOL_ADD_TASK, "tools/add_task.yaml");
 harness_asset!(TOOL_UPDATE_TASK, "tools/update_task.yaml");
 harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
 harness_asset!(TOOL_NOTE_TASK, "tools/note_task.yaml");
+harness_asset!(TOOL_ADD_DELIVERABLE, "tools/add_deliverable.yaml");
+harness_asset!(TOOL_UPDATE_DELIVERABLE, "tools/update_deliverable.yaml");
+harness_asset!(TOOL_REMOVE_DELIVERABLE, "tools/remove_deliverable.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
@@ -229,6 +235,9 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "update_task" => Some(TOOL_UPDATE_TASK),
         "remove_task" => Some(TOOL_REMOVE_TASK),
         "note_task" => Some(TOOL_NOTE_TASK),
+        "add_deliverable" => Some(TOOL_ADD_DELIVERABLE),
+        "update_deliverable" => Some(TOOL_UPDATE_DELIVERABLE),
+        "remove_deliverable" => Some(TOOL_REMOVE_DELIVERABLE),
         "write_audit" => Some(TOOL_WRITE_AUDIT),
         "write_review" => Some(TOOL_WRITE_REVIEW),
         "write_exploration" => Some(TOOL_WRITE_EXPLORATION),
@@ -341,6 +350,9 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_tasks",
             "read_task",
             "write_architecture",
+            "add_deliverable",
+            "update_deliverable",
+            "remove_deliverable",
             "ask_explorer",
             "dispatch_backlogger",
             "finish_architecture",
@@ -529,6 +541,9 @@ mod tests {
             ("update_task", &["backlogger"]),
             ("remove_task", &["backlogger"]),
             ("note_task", &["lead"]),
+            ("add_deliverable", &["planner"]),
+            ("update_deliverable", &["planner"]),
+            ("remove_deliverable", &["planner"]),
             ("write_audit", &["auditor"]),
             ("write_review", &["reviewer"]),
             ("write_exploration", &["explorer"]),

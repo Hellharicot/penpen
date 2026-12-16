@@ -39,6 +39,7 @@ pub mod state;
 pub mod test_scope;
 pub mod tester;
 pub mod tools;
+pub mod yaml_text;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
@@ -799,7 +800,7 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, have the breakdown into `T-x` tasks produced in `backlog.yaml` (via `dispatch_backlogger` + `add_task`, `covers` field mandatory) and validate its coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `backlog: APPROVED` + `architecture: APPROVED` + non-empty backlog + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` to move to Phase 4)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan to move to Phase 4)."
         }
         "exec" => {
             "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."

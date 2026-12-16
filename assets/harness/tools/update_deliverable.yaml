@@ -1,0 +1,29 @@
+name: update_deliverable
+description: Changes a deliverable of backlog.yaml. Only the given fields change. Once the backlog is approved, the user has to accept a new acceptance command.
+parameters:
+  type: object
+  properties:
+    deliverable:
+      type: string
+      description: Deliverable identifier (e.g. D-1).
+    title:
+      type: string
+      description: New title.
+    description:
+      type: string
+      description: New description.
+    covers:
+      type: array
+      items:
+        type: string
+      description: New list of covered OBJ-x objectives (replaces the existing one).
+    depends_on:
+      type: array
+      items:
+        type: string
+      description: New list of prerequisite deliverable ids (replaces the existing one).
+    acceptance:
+      type: string
+      description: New acceptance command, when the current one is wrong. It must check as much as before.
+  required:
+    - deliverable

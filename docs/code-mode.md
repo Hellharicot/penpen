@@ -22,7 +22,7 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 | --- | --- | --- | --- |
 | 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
 | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
-| 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the tasks |
+| 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
 | 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%` | the code, one commit per task, and `execution.md` |
 | 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the branch does what the specs say |
 
@@ -30,9 +30,9 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 
 **Audit.** A critical check of the specs against the real code. When the specs are finished, you can have them audited, or skip to the plan.
 
-**Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. `%backlogger%` breaks that design into small tasks, each with a success command, and `%planner%` checks that they cover every objective.
+**Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `%backlogger%` breaks each deliverable into small tasks, each with a success command. `%planner%` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
 
-**Exec.** The tasks run one at a time, in order. See [Each Task](#each-task).
+**Exec.** The tasks run one at a time, deliverable after deliverable. See [Each Task](#each-task).
 
 **Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
 
@@ -60,7 +60,7 @@ Whatever the level, you are always asked before:
 
 - a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file;
 - a command that you did not list (see [Commands Agents Can Run](tools.md#commands-agents-can-run));
-- a change to an approved backlog: a task added or removed, or a success command changed;
+- a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable;
 - the merge.
 
 ## Each Task
