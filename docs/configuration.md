@@ -31,13 +31,13 @@ PenPen speaks the own API of each provider: Mistral, OpenAI, Azure OpenAI, Anthr
 
 Where a provider then processes your data, and how long it keeps it, is in its terms: see [Privacy](privacy.md).
 
-A second client of the same provider, with its own key, a proxy or timeouts: see [clients.example.yaml](../clients.example.yaml).
+A second client of the same provider, with its own key, a proxy or per-client timeouts (`connect_timeout`, default 10s; `read_timeout`, default 300s between streaming chunks — raise it if a reasoning model pauses longer): see [clients.example.yaml](../clients.example.yaml).
 
 ## Choosing Models
 
 `penpen --sync-models` finds the providers you have a key for, asks those you agree to for their models, and lets you choose the active ones. It then shows the changes to `clients.yaml`, keeps your comments, and warns you before it deletes a model you had given settings to. Run it again whenever you want the new models.
 
-In the REPL, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
+In the TUI, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
 
 - What you leave out about a model comes from its API, then from the list bundled with PenPen. Few APIs give their prices: set `price` for exact costs.
 - `shared`, in the output column, means that a model has one limit for what it reads and writes together, as Mistral's do.
@@ -49,9 +49,9 @@ In the REPL, `:model` lists them all: the current one in green, the active ones,
 | Section | What it sets |
 | --- | --- |
 | `models` | The models to chat with, for CODE mode, and to compress sessions |
-| `start` | The session and agent the REPL starts with |
-| `repl` | Keybindings, editor, wrapping, the status line, the penguin |
-| `colors` | Colors of your own for some roles; the others are those of your terminal |
+| `start` | The session and agent the TUI starts with |
+| `tui` | Keybindings, editor, wrapping, status bar, auto-approval modes (`auto_modes`), mascot & `mascot_speech_chance` |
+| `colors` | Custom colors for `reply`, `code`, `notes`, and `ui` (including `ui.code_bg: auto` via OSC 11) |
 | `tools` | Whether tools are on, which ones outside of agents, and their limits |
 | `history` | What is kept of conversations, and when sessions are compressed |
 | `files` | The programs that read PDF, Word and other files |
@@ -62,7 +62,7 @@ In the REPL, `:model` lists them all: the current one in green, the active ones,
 
 ## Environment Variables
 
-Each setting of `config.yaml` can also be given by an environment variable, such as `PENPEN_REPL_KEYBINDINGS=vi`. Others move what PenPen reads and writes:
+Each setting of `config.yaml` can also be given by an environment variable, such as `PENPEN_TUI_KEYBINDINGS=vi`. Others move what PenPen reads and writes:
 
 | Variable | What it changes |
 | --- | --- |

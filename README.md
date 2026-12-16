@@ -9,7 +9,7 @@
 
 [![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
 
-PenPen is a CLI for LLMs with two modes: CHAT, a REPL where models and agents
+PenPen is a CLI for LLMs with two modes: CHAT, a TUI where models and agents
 answer, use tools and work on your files; and CODE, a pipeline of agents that
 specifies, plans, builds and reviews a feature, one commit at a time.
 
@@ -43,11 +43,11 @@ the terminal.
 It says hello when PenPen starts, and sits in the status line above your input.
 While a reply arrives, it follows the text and blinks now and then. Its eye
 shows how things went: `^` when work is done, `@` when you are asked something,
-`x` after an error. `repl.mascot: false` sends it home.
+`x` after an error. `tui.mascot: false` sends it home.
 
 ## Two Ways to Work
 
-**CHAT mode** is a REPL. Ask a question, attach files, URLs or the output of a
+**CHAT mode** is an interactive TUI. Ask a question, attach files, URLs or the output of a
 command, and talk with the model alone or with an agent. An agent is a model
 with a system prompt and, if you give them, tools and other agents to call.
 PenPen comes with `coder`, which changes your code and runs your tests,
@@ -107,7 +107,7 @@ Then run `penpen`: it asks for a provider, its key and your models. Icons need a
 | Page                                           | What is in it                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
 | [Getting Started](docs/getting-started.md)     | Install, the first run, the command line, shell completion                            |
-| [Chat](docs/chat.md)                           | The REPL, its commands, files, agents, sessions, costs                                |
+| [Chat](docs/chat.md)                           | The TUI, its commands, files, agents, sessions, costs                                 |
 | [PenPen in Your Editor](docs/acp.md)           | `penpen acp`, CodeCompanion, approvals                                                |
 | [Tools](docs/tools.md)                         | Toolkits, web search, the commands agents can run, language servers                   |
 | [CODE Mode](docs/code-mode.md)                 | The phases, checking the work, tasks, the review, the end of a feature                |

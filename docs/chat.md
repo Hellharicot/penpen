@@ -1,8 +1,8 @@
 # Chatting with PenPen
 
-In CHAT mode, PenPen is a REPL: you talk with a model, or with an agent, which can use tools on your machine when you allow them. It suits questions and small tasks. For a whole feature, see [CODE Mode](code-mode.md).
+In CHAT mode, PenPen runs in a full-screen terminal UI: you talk with a model, or with an agent, which can use tools on your machine when you allow them. It suits questions and small tasks. For a whole feature, see [CODE Mode](code-mode.md).
 
-The REPL completes commands, paths and models with Tab, takes several lines, and has emacs or vi keybindings (`repl.keybindings` in `config.yaml`).
+The input box completes commands, paths and models with Tab, persists input history in `~/.config/penpen/history.txt`, grows across multiple lines (`Shift+Enter`), opens in `$EDITOR` (`Ctrl+O`), and supports emacs or vi keybindings (`tui.keybindings` in `config.yaml`).
 
 ## Commands
 
@@ -15,13 +15,29 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review`                     |
 
 - **Messages:** `:file`, `:retry`, `:copy`
-- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:stats`, `:exit`
+- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:auto`, `:stats`, `:exit`
 - **CODE mode:** `:code`, `:chat`, `:next`, `:answer`, `:stop`, `:resume`, `:archive delete`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 
+### Keyboard and Mouse Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Shift+Tab` | Cycle session auto-approval mode (`normal` → `test` → `yes_man`, configurable via `tui.auto_modes`) |
+| `Shift+Enter` | Insert a newline in the input box |
+| `Ctrl+O` | Open the current draft in `$VISUAL` / `$EDITOR` / `tui.editor` |
+| `Alt+1` / `Alt+2` | Switch between Design and Build circuits |
+| `Alt+S` | Toggle side-by-side split view |
+| `Alt+T` / `Ctrl+T` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
+| `Alt+Z` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
+| `Alt+A` | Open the next pending Build prompt |
+| `Alt+M` | Toggle mouse capture (for native terminal selection) |
+| Click & drag | Select text directly in panes or diffs and copy automatically (clipboard + OSC 52 fallback) |
+| `Ctrl+C` / `Ctrl+D` | Abort current reply or clear input / exit PenPen |
+
 ## Files and Other Inputs
 
-| Input             | On the command line         | In the REPL                      |
+| Input             | On the command line         | In the TUI                      |
 | ----------------- | --------------------------- | -------------------------------- |
 | Local files       | `-f image.png -f data.txt`  | `:file image.png data.txt`       |
 | Local directories | `-f dir/`                   | `:file dir/`                     |
@@ -55,7 +71,7 @@ PenPen comes with three:
 | `researcher` | Searches the web, and answers with its sources | `web` |
 | `reviewer` | Reviews a change or a part of the code, and reports bugs and risks without changing anything | reading, tests, `code` without renaming |
 
-Start one with `penpen -a coder`, or `:agent coder` in the REPL. `:agent coder fix the failing test` sends one message to it, without switching. `:agent` alone lists them, and `:agent leave` goes back to the model alone.
+Start one with `penpen -a coder`, or `:agent coder` in the TUI. `:agent coder fix the failing test` sends one message to it, without switching. `:agent` alone lists them, and `:agent leave` goes back to the model alone.
 
 ### Your Own Agents
 
@@ -104,9 +120,9 @@ Cached tokens are a part of the input. The cost says when it is estimated, or mi
 
 ## Look and Status
 
-PenPen renders the Markdown of replies: headings, *italics*, **bold**, ~~strikethrough~~, `code`, links, lists, quotes, tables, and code blocks highlighted in their language. Long lines wrap at the width of the terminal, under the text of their item or quote, and a table too wide narrows its columns and wraps its cells. Code keeps its lines, so that it can be copied, unless `repl.wrap_code` is set. `repl.wrap` takes a width, or `no`, and `repl.highlight: false` keeps the layout without colors.
+PenPen renders the Markdown of replies: headings, *italics*, **bold**, ~~strikethrough~~, `code`, links, lists, quotes, tables, and code blocks highlighted in their language. Long lines wrap at the width of the terminal, under the text of their item or quote, and a table too wide narrows its columns and wraps its cells. Code keeps its lines, so that it can be copied, unless `tui.wrap_code` is set. `tui.wrap` takes a width, or `no`, and `tui.highlight: false` keeps the layout without colors.
 
-It uses the 16 colors of your terminal, so it takes the look of your terminal's theme, whatever it is. To change one, set it in the `colors` section of `config.yaml`, in the group of where it shows: `reply` for the Markdown of replies, `code` for code blocks, `notes` for what PenPen says around them. [config.example.yaml](../config.example.yaml) lists every entry with what it colors. A color is a terminal color such as `bright_blue`, or a hex value such as `'#7aa2f7'`. `NO_COLOR` turns colors off.
+It uses the 16 colors of your terminal, so it takes the look of your terminal's theme, whatever it is. To change one, set it in the `colors` section of `config.yaml`, in the group of where it shows: `reply` for the Markdown of replies, `code` for code blocks, `notes` for what PenPen says around them, and `ui` for TUI borders, user message bubbles, and code block backgrounds (`code_bg` defaults to `auto`, derived via OSC 11 from your terminal background). [config.example.yaml](../config.example.yaml) lists every entry with what it colors. A color is `default`, `auto`, a terminal color such as `bright_blue`, or a hex value such as `'#7aa2f7'`. `NO_COLOR` turns colors off.
 
 ```yaml
 colors:
@@ -116,10 +132,10 @@ colors:
     comment: bright_black         # // Comments
 ```
 
-Above the input, a status line shows the segments of `repl.status`, in order. Each segment has its fields, and the colors of its background and text:
+Above the input, a status line shows the segments of `tui.status`, in order. Each segment has its fields, and the colors of its background and text:
 
 ```yaml
-repl:
+tui:
   status:
     - fields: [mode]
       background: blue
@@ -130,7 +146,7 @@ repl:
     - fields: [tokens, cost]      # No background: plain text, after the others
 ```
 
-The fields are `penpen`, `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached` and `cost`. With `repl.status_style: blocks`, the default, the segments stand on blocks, and lines link them to the input:
+The fields are `penpen`, `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached` and `cost`. With `tui.status_style: blocks`, the default, the segments stand on blocks, and lines link them to the input:
 
 ```
 ╭─░▒▓ CHAT ▓▒░ ( o > mistral-small-latest │ coder │ work ▓▒░ 12.4k tok · $0.003
@@ -139,4 +155,4 @@ The fields are `penpen`, `mode`, `model`, `reasoning`, `agent`, `session`, `bran
 
 `plain` puts them on one line, each in the color of its background.
 
-`penpen` is the mascot, a penguin's head. Its eye shows how the last message went until you send the next one: `^` when a task is done, `@` when you are asked something, `x` after an error. While a reply arrives, PenPen follows it, blinking now and then, and leaves once it is complete. It says hello when PenPen starts. `repl.mascot: false` turns it off.
+`penpen` is the mascot, living next to the input box. Its eye shows how the last turn went (`^` done, `@` waiting for you, `x` error), it paces with a thought bubble while a model works, hops in celebration when a reply finishes, sips steaming coffee or dozes off (`(zZz)`) when you stay idle, and occasionally pops a comic-book speech bubble above its head (`tui.mascot_speech_chance`, 0–100, default 5). `tui.mascot: false` turns it off.
