@@ -119,6 +119,12 @@ The review of a deliverable gives no verdict before `%tester%` has run tests. Th
 
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
+### What the Final Review Finds
+
+The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `%backlogger%` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `%specifier%`.
+
+After `code.limits.review_rounds` final reviews that asked for changes, there is no new deliverable: you decide, with the menu below.
+
 ## The End of a Feature
 
 Once the review is finished, you see the commits and files of the branch, and choose:
@@ -143,6 +149,22 @@ The documents, approvals, agent conversations and archives of a project are in `
 - PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
 
 Each run that is merged or abandoned, and each one that a `:reload` replaces, is archived there with its conversations. `:reload` goes back to one, and `:archive delete` deletes them.
+
+## Reading What Happened
+
+Each run keeps an activity log, `activity.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. `code.activity_log` turns it off, and `code.activity_log_max_lines` bounds it.
+
+| Column | What it holds |
+| --- | --- |
+| `timestamp`, `phase` | When, and in which phase |
+| `subject` | What the row is about: the deliverable, and the task within it, such as `D-2/T-5` |
+| `role` | The agent, or `harness` for the steps of PenPen itself |
+| `event`, `tool`, `detail` | What happened |
+| `model`, tokens, `cost_usd` | For the calls to a model |
+
+The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
+
+`run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable.
 
 ## Overriding the Agents
 

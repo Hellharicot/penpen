@@ -113,6 +113,13 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
+    if !is_kickoff {
+        note(
+            config,
+            "user_message",
+            &format!("to {pilot}: {}", preview_text(message)),
+        );
+    }
     // During the review of a deliverable, the reviewer has the user's answer.
     if pilot == "%lead%" {
         let dir = project_harness_dir()?;
@@ -147,6 +154,13 @@ async fn run_pilot_message(
     // Also after the user stopped the task: it is the one way to start it again.
     if let Some(route) = lead::take_route() {
         return resume_phase4_loop(config, abort_signal, route).await;
+    }
+    // The final review asked for corrections: they are built at once.
+    if pilot == "%reviewer%"
+        && let Some(id) = run::building_deliverable(&project_harness_dir()?)?
+    {
+        say!(Next, "{id} corrects what the final review found");
+        return run_phase4_loop(config, abort_signal).await;
     }
     maybe_prompt_next_phase(config, abort_signal).await
 }
@@ -421,6 +435,16 @@ async fn run_phase4_loop_from(
     }
 }
 
+/// A step of the harness, in `activity.csv`, about the subject set last.
+fn note(config: &AppContext, event: &str, detail: &str) {
+    crate::harness::activity::harness_event(&config.settings.harness, event, detail);
+}
+
+/// What the rows logged from now on are about, such as `D-2/T-5`.
+fn about(subject: &str) {
+    crate::harness::activity::set_subject(subject);
+}
+
 /// Returns whether all the deliverables are finished. `route` is what the lead chose for
 /// the task, or the acceptance, in progress: it goes there first.
 pub async fn run_deliverables(
@@ -432,12 +456,20 @@ pub async fn run_deliverables(
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
+        about(id);
         say!(Next, "deliverable {id}: {}", deliverable.title);
         loop {
             let run = run::deliverable_run(&dir, id)?;
             let goes_on = match run.status {
                 DeliverableStatus::Planned => {
-                    run::start_deliverable(&dir, id, &head_commit())?;
+                    let base = head_commit();
+                    run::start_deliverable(&dir, id, &base)?;
+                    let covers = deliverable.covers.join(" ");
+                    note(
+                        config,
+                        "deliverable_start",
+                        &format!("covers {covers}, base {base}"),
+                    );
                     true
                 }
                 DeliverableStatus::Building => {
@@ -455,7 +487,9 @@ pub async fn run_deliverables(
             }
         }
     }
+    about("");
     if all_deliverables_finished(&dir)? {
+        note(config, "deliverables_finished", "");
         return Ok(true);
     }
     say!(Warning, "No task can start:");
@@ -471,6 +505,7 @@ async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool>
         let question = format!("{id} is built. Review it now?");
         let answer = spawn_blocking(move || confirm(&question, true)).await?;
         if answer != Some(true) {
+            note(config, "user_decision", "review later");
             say!(
                 Paused,
                 "{id} waits for its review — `:phase exec` to go on."
@@ -479,6 +514,8 @@ async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool>
         }
     }
     run::start_review(dir, id)?;
+    let round = run::deliverable_run(dir, id)?.rejections + 1;
+    note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.
     crate::harness::state::set_tester_ran_tests(dir, false)?;
     lead::forget_review(dir, id);
@@ -541,6 +578,11 @@ async fn run_reviewer_turn(
     let id = &subject.id;
     match run::deliverable_run(dir, id)?.status {
         DeliverableStatus::Reviewing => {
+            note(
+                config,
+                "review_waiting",
+                "no verdict: the reviewer waits for the user",
+            );
             say!(
                 Paused,
                 "%reviewer% waits for you on {id}: type your answer."
@@ -548,10 +590,14 @@ async fn run_reviewer_turn(
             Ok(false)
         }
         DeliverableStatus::Reviewed => {
+            note(config, "review_approved", "");
             mascot::say(Eye::Happy, OK, &format!("deliverable {id} reviewed."));
             Ok(true)
         }
         _ => {
+            let run = run::deliverable_run(dir, id)?;
+            let detail = format!("rejection {}: {}", run.rejections, run.defects.join(" | "));
+            note(config, "review_changes", &detail);
             say!(Next, "the review of {id} asks for changes.");
             Ok(true)
         }
@@ -579,6 +625,11 @@ async fn correct_defects(
         .join("\n");
     let review_rounds = config.settings.harness_limits().review_rounds;
     if run.rejections >= review_rounds {
+        note(
+            config,
+            "limit_reached",
+            &format!("review_rounds {review_rounds}"),
+        );
         show!("{defects}");
         let title = format!(
             "{} reviews of {id} asked for changes. What do you want to do?",
@@ -598,6 +649,12 @@ async fn correct_defects(
                 picked => break picked,
             }
         };
+        let choice = match picked {
+            Some(0) => "corrective tasks once more",
+            Some(1) => "accept as it is",
+            _ => "stop",
+        };
+        note(config, "user_decision", choice);
         match picked {
             Some(0) => {}
             Some(1) => {
@@ -619,7 +676,16 @@ async fn correct_defects(
          and the code of {id} is already there: change only what the defects need."
     );
     let args = json!({"deliverable": id, "question": question});
+    let count = |dir: &Path| -> Result<usize> {
+        Ok(load_backlog(dir)?
+            .iter()
+            .filter(|t| t.deliverable == id)
+            .count())
+    };
+    let before = count(dir)?;
     ask_agent(config, "dispatch_backlogger", &args, abort_signal).await?;
+    let added = count(dir)?.saturating_sub(before);
+    note(config, "corrective_tasks", &format!("{added} added"));
     run::clear_defects(dir, id)?;
     lead::tell(
         dir,
@@ -668,20 +734,33 @@ async fn build_deliverable(
         }
         let project = std::env::current_dir()?;
         let signal = Some(abort_signal.clone());
+        about(id);
         let result =
             run_acceptance_command(&config.settings, &project, &deliverable, signal).await?;
+        let command = deliverable.acceptance_command();
+        let exit = result["exit_code"].to_string();
+        note(
+            config,
+            "acceptance_run",
+            &format!("`{command}` exit {exit}"),
+        );
         if result["exit_code"] == 0 {
             summarize_deliverable(config, dir, &subject, false, abort_signal).await?;
             finish_deliverable(dir, id, false)?;
+            note(
+                config,
+                "deliverable_built",
+                &format!("head {}", head_commit()),
+            );
             mascot::say(Eye::Happy, OK, &format!("deliverable {id} built."));
             return Ok(true);
         }
         let max_chars = config.settings.tools.read().max_tool_output_chars;
         let output = result["output"].as_str().unwrap_or_default();
         let output = truncate_tool_output_with(output.trim().to_string(), max_chars);
-        let command = deliverable.acceptance_command();
         let failure = format!("The acceptance command `{command}` fails:\n\n{output}");
         let failures = attempts::record_failure(id, &failure);
+        note(config, "acceptance_failed", &format!("attempt {failures}"));
         lead::tell(dir, id, &failure);
         say!(
             Failed,
@@ -722,6 +801,7 @@ async fn settle_acceptance(
         let is_repeated = consulted.contains(&chosen.next);
         let next = match chosen.next {
             lead::Next::Explorer | lead::Next::Fixer if is_repeated => {
+                note(config, "helper_repeated", chosen.next.as_str());
                 say!(
                     Warning,
                     "%{}% already answered: the user decides.",
@@ -743,6 +823,11 @@ async fn settle_acceptance(
                 Next::Accept => {
                     summarize_deliverable(config, dir, subject, true, abort_signal).await?;
                     finish_deliverable(dir, &subject.id, true)?;
+                    note(
+                        config,
+                        "deliverable_built",
+                        "accepted by the user, without its check",
+                    );
                     mascot::say(
                         Eye::Happy,
                         OK,
@@ -781,6 +866,7 @@ pub async fn run_tasks(
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
         }
+        about(&format!("{}/{}", task.deliverable, task.id));
         say!(Next, "task {}: {}", task.id, task.title);
         attempts::use_limits(&config.settings.harness_limits());
         if current_task.as_deref() != Some(task.id.as_str()) {
@@ -811,11 +897,17 @@ pub async fn run_tasks(
                 return Ok(false);
             }
             attempts::forget_task(&task.id);
+            note(
+                config,
+                "task_done",
+                &format!("{} attempt(s) failed before", failures_before),
+            );
             mascot::say(Eye::Happy, OK, &format!("task {} done.", task.id));
             continue;
         }
         let is_new_failure = attempts::failure_count(&task.id) > failures_before;
-        if !is_new_failure && attempts::scope_gap(&task.id).is_some() {
+        if !is_new_failure && let Some(gap) = attempts::scope_gap(&task.id) {
+            note(config, "outline_gap", &gap);
             say!(Next, "the outline of {} misses something.", task.id);
             continue;
         }
@@ -824,6 +916,7 @@ pub async fn run_tasks(
             lead::tell(&dir, &task.id, &format!("%dev% failed. {unreported}"));
         }
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
+        note(config, "task_failed", &format!("attempt {failures}"));
         say!(Failed, "task {} failed (attempt {failures}).", task.id);
         let subject = lead::Subject::task(&task);
         let route = choose_route(config, &subject, failures, &abort_signal).await?;
@@ -878,10 +971,12 @@ async fn settle(
             }
             accept_task(dir, &task.id)?;
             attempts::forget_task(&task.id);
+            note(config, "task_accepted", "by the user, without its check");
             mascot::say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
             Ok(true)
         }
         Next::Stop => {
+            note(config, "user_decision", "stop");
             let event = format!("The user stopped the work on {} for now.", task.id);
             lead::tell(dir, &task.id, &event);
             // `:phase exec` starts again from the first attempt.
@@ -920,8 +1015,10 @@ async fn summarize_deliverable(
     let signal = abort_signal.clone();
     run_pilot_turn(config, signal, "%lead%", Some(subject), &request, false).await?;
     if dir.join(&file).exists() {
+        note(config, "summary_written", &file);
         return Ok(());
     }
+    note(config, "summary_plain", "the lead wrote none");
     say!(
         Warning,
         "%lead% wrote no summary: `{file}` only has the facts."
@@ -1015,21 +1112,45 @@ async fn choose_route(
     else {
         bail!("interrupted (CTRL+C)");
     };
-    Ok(match lead::take_route() {
-        Some(route) if is_last => Route {
-            next: lead::Next::User,
-            ..route
-        },
+    let route = match lead::take_route() {
+        Some(route) if is_last => {
+            note(
+                config,
+                "limit_reached",
+                &format!("task_failures {task_failures}"),
+            );
+            Route {
+                next: lead::Next::User,
+                ..route
+            }
+        }
         Some(route) => route,
         None => {
             let next = lead::Next::by_default(failures, task_failures);
+            note(config, "route_default", next.as_str());
             say!(Warning, "%lead% chose no one: `{}` goes on.", next.as_str());
             Route {
                 next,
                 instructions: String::new(),
             }
         }
-    })
+    };
+    let detail = format!(
+        "{}: {}",
+        route.next.as_str(),
+        preview_text(&route.instructions)
+    );
+    note(config, "route_chosen", &detail);
+    Ok(route)
+}
+
+/// The start of `text`, on one line, for the log.
+fn preview_text(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(160) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
 }
 
 /// Gets advice for the next attempt, or leaves the decision to the user.
@@ -1101,6 +1222,11 @@ async fn follow_route(
         }
     };
     if route.next != lead::Next::Retry {
+        note(
+            config,
+            "helper_answered",
+            &format!("{from}: {}", preview_text(&advice)),
+        );
         // Whole, whereas the developer gets it cut.
         let event = format!("After failed attempt {failures}, {from} answered:\n\n{advice}");
         lead::tell(dir, id, &event);
@@ -1142,6 +1268,14 @@ async fn ask_user_acceptance(
             picked => break picked,
         }
     };
+    let choices = [
+        "tell the lead",
+        "change the acceptance command",
+        "accept",
+        "stop",
+    ];
+    let choice = picked.and_then(|v| choices.get(v)).unwrap_or(&"stop");
+    note(config, "user_decision", choice);
     match picked {
         Some(0) => {
             let question = format!("How should %lead% go on with {id}?");
@@ -1208,6 +1342,14 @@ async fn ask_user(
             picked => break picked,
         }
     };
+    let choices = [
+        "advise the developer",
+        "change the success command",
+        "accept",
+        "stop",
+    ];
+    let choice = picked.and_then(|v| choices.get(v)).unwrap_or(&"stop");
+    note(config, "user_decision", choice);
     match picked {
         Some(0) => {
             let question = format!("How should %dev% go on with {}?", task.id);
