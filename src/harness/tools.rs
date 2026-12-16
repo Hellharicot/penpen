@@ -359,13 +359,37 @@ fn refuse_scope(context: &AppContext, call: &ToolCall) -> Option<Value> {
 }
 
 /// What an agent wants to change in an approved backlog, when it could make a task easier
-/// to finish than what the user accepted.
+/// to finish than what the user accepted. Once the build took a plan, the backlog is a draft
+/// again for the next increment, but what the build started stays approved.
 fn backlog_change(call: &ToolCall) -> Option<String> {
     let dir = project_harness_dir().ok()?;
     let backlog = simple_state(&dir, "backlog.yaml").ok()?;
-    (backlog.status == Some(Status::Approved))
+    let approved = backlog.status == Some(Status::Approved) || touches_started(&dir, call);
+    approved
         .then(|| describe_backlog_change(&dir, call))
         .flatten()
+}
+
+/// Whether `call` changes a deliverable that the build started, or one of its tasks.
+fn touches_started(dir: &Path, call: &ToolCall) -> bool {
+    use crate::harness::run::DeliverableStatus;
+    let deliverable = match call.name.as_str() {
+        "add_task" | "update_deliverable" | "remove_deliverable" => {
+            str_argument(call, "deliverable").to_string()
+        }
+        "update_task" | "remove_task" => match read_task(dir, str_argument(call, "task_id")) {
+            Ok(task) => task.deliverable.clone(),
+            Err(_) => return false,
+        },
+        _ => return false,
+    };
+    let runs = crate::harness::run::load_deliverable_runs(dir).unwrap_or_default();
+    runs.get(&deliverable).is_some_and(|v| {
+        !matches!(
+            v.status,
+            DeliverableStatus::Planned | DeliverableStatus::Stale
+        )
+    })
 }
 
 fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {

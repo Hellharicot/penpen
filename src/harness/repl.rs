@@ -113,6 +113,22 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
+    // What the build left to the design: a feature closed, or sent back to the specs.
+    let mut pilot = pilot.to_string();
+    let mut message = message.to_string();
+    if crate::harness::build::take_new_feature() {
+        crate::harness::routing::purge_ram(config)?;
+        crate::harness::start_afresh(config);
+        pilot = "%specifier%".to_string();
+        crate::harness::set_dev_pilot(config, &pilot);
+    }
+    let left = crate::harness::build::take_for_design();
+    if !left.is_empty() {
+        pilot = "%specifier%".to_string();
+        crate::harness::set_dev_pilot(config, &pilot);
+        message = format!("{}\n\n## The user says\n\n{message}", left.join("\n\n"));
+    }
+    let (pilot, message) = (pilot.as_str(), message.as_str());
     // Only the build has a deliverable or a task to be about.
     if !matches!(pilot, "%lead%" | "%reviewer%") {
         about("");
@@ -414,7 +430,7 @@ async fn run_pilot_turn(
     }
     let (text, ..) = result?;
     // The session may have moved to another phase: the prompt shows its pilot. After
-    // `finish_backlog` it stays `%planner%`, as Phase 4 only starts on request.
+    // `finish_backlog` it stays `%planner%` until the build takes the plan.
     if let Ok(dir) = project_harness_dir()
         && let Ok(phase) = crate::harness::state::current_phase(&dir)
         && let Some(pilot) = pilot_after_phase_sync(phase)
@@ -470,12 +486,12 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
         let result = run_deliverables(config, abort_signal.clone(), route.take()).await;
         crate::harness::record_repo_state();
         match result {
-            Ok(true) => {
-                if let Err(err) = finish_deliverables(config) {
-                    step(&format!("failed: {err:#}"));
-                }
-                return step("each deliverable is reviewed — `:next` goes on");
-            }
+            Ok(true) => match finish_feature(config, &abort_signal).await {
+                Ok(true) => continue,
+                Ok(false) => return,
+                Err(_) if is_aborted(&abort_signal) => return step("stopped — `:resume` goes on"),
+                Err(err) => return step(&format!("failed: {err:#} — `:resume` tries again")),
+            },
             Err(_) if is_aborted(&abort_signal) => {
                 return step("stopped — `:resume` goes on");
             }
@@ -492,6 +508,90 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                 }
             }
         }
+    }
+}
+
+/// The plan is approved: the build starts on it in the background, and the design goes back
+/// to the specs, for the next increment.
+pub fn begin_build(config: &AppContext) -> Result<()> {
+    let dir = project_harness_dir()?;
+    let increment = crate::harness::increments::current(&dir)?;
+    let increment = increment.map(|v| v.id).unwrap_or_default();
+    // The planner is done: its conversation goes.
+    crate::harness::routing::purge_ram(config)?;
+    crate::harness::open_next_increment(&dir)?;
+    crate::harness::routing::set_next_prompted(false);
+    crate::harness::set_dev_pilot(config, "%specifier%");
+    say!(
+        Done,
+        "The plan of {increment} is approved, and the build starts on it. The specs are yours \
+         again, for the next increment."
+    );
+    start_build(config, None)
+}
+
+/// What an approved plan left to build goes on in the background, such as after a restart.
+pub fn resume_build_if_needed(config: &AppContext) -> Result<()> {
+    let dir = project_harness_dir()?;
+    if crate::harness::build::is_running() || next_deliverable(&dir)?.is_none() {
+        return Ok(());
+    }
+    start_build(config, None)
+}
+
+/// Each deliverable is reviewed: the final review of the branch, then the closing menu, as
+/// questions of the build. Returns whether there is more to build, as the final review asked
+/// for corrections.
+async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Result<bool> {
+    let dir = project_harness_dir()?;
+    if merges_each(config) {
+        finish_deliverables(config)?;
+    } else if current_review_verdict(&dir)? == Verdict::Pending {
+        if !final_review(config, &dir, abort_signal).await? {
+            crate::harness::build::step("the final review waits — `:resume` goes on");
+            return Ok(false);
+        }
+        if let Some(id) = correct_final_review(config, &dir).await? {
+            say!(Next, "{id} corrects what the final review found");
+            return Ok(true);
+        }
+    }
+    close_pipeline_menu(config, abort_signal.clone()).await?;
+    Ok(false)
+}
+
+/// The final review of the whole branch, in the build: its questions wait for `:answer`.
+/// Returns whether it gave its verdict.
+async fn final_review(config: &AppContext, dir: &Path, abort_signal: &AbortSignal) -> Result<bool> {
+    crate::harness::ensure_blackboard_file(dir, "review.md")?;
+    crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+    crate::harness::state::set_tester_ran_tests(dir, false)?;
+    about("");
+    note(config, "final_review_start", "");
+    say!(Next, "%reviewer% reviews the whole branch");
+    let mut message = crate::harness::phase_kickoff("review").to_string();
+    if crate::harness::increments::current(dir)?.is_some_and(|v| !v.planned) {
+        message += " A newer increment is being designed meanwhile: review what was built.";
+    }
+    loop {
+        crate::harness::set_dev_pilot(config, "%reviewer%");
+        let signal = abort_signal.clone();
+        let reply = run_pilot_turn(config, signal, "%reviewer%", None, &message, false).await?;
+        let Some(reply) = reply else {
+            bail!("interrupted (CTRL+C)");
+        };
+        if current_review_verdict(dir)? != Verdict::Pending {
+            return Ok(true);
+        }
+        let question = format!(
+            "%reviewer% asks, in the final review:\n\n{}\n\nYour answer:",
+            reply.trim()
+        );
+        let answer = spawn_blocking(move || edit_text(&question, "")).await?;
+        let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
+            return Ok(false);
+        };
+        message = answer;
     }
 }
 
@@ -676,7 +776,7 @@ async fn merge_reviewed(
             say!(Warning, "{err:#}");
             say!(
                 Paused,
-                "{id} is reviewed, not merged — `:phase exec` to try again."
+                "{id} is reviewed, not merged — `:resume` tries again."
             );
             Ok(false)
         }
@@ -690,10 +790,7 @@ async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool>
         let answer = spawn_blocking(move || confirm(&question, true)).await?;
         if answer != Some(true) {
             note(config, "user_decision", "review later");
-            say!(
-                Paused,
-                "{id} waits for its review — `:phase exec` to go on."
-            );
+            say!(Paused, "{id} waits for its review — `:resume` goes on.");
             return Ok(false);
         }
     }
@@ -901,7 +998,7 @@ async fn correct_defects(
             }
             _ => {
                 crate::harness::build::stopped_on(id);
-                say!(Paused, "Phase 4 stopped on {id} — `:phase exec` to go on.");
+                say!(Paused, "stopped on {id} — `:resume` goes on.");
                 return Ok(false);
             }
         }
@@ -1219,12 +1316,12 @@ async fn settle(
             crate::harness::build::stopped_on(&task.id);
             let event = format!("The user stopped the work on {} for now.", task.id);
             lead::tell(dir, &task.id, &event);
-            // `:phase exec` starts again from the first attempt.
+            // `:resume` starts again from the first attempt.
             attempts::forget_task(&task.id);
             say!(
                 Paused,
-                "Phase 4 stopped on {} — tell %lead% how to go on, or `:phase exec` to \
-                 try again.",
+                "stopped on {} — `:answer` tells %lead% how to go on, or `:resume` tries \
+                 again",
                 task.id
             );
             Ok(false)
@@ -1292,11 +1389,7 @@ async fn commit_task(
         let message = conventional_subject(commit_type, &scope, &task.title);
         let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
         if !matches!(decision, Decision::Commit { .. }) {
-            say!(
-                Paused,
-                "{} is not committed — `:phase exec` to go on.",
-                task.id
-            );
+            say!(Paused, "{} is not committed — `:resume` goes on.", task.id);
             return Ok(false);
         }
         crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
@@ -1559,8 +1652,8 @@ async fn ask_user_acceptance(
             crate::harness::build::stopped_on(id);
             say!(
                 Paused,
-                "Phase 4 stopped on {id} — tell %lead% how to go on, or `:phase exec` to try \
-                 again."
+                "stopped on {id} — `:answer` tells %lead% how to go on, or `:resume` tries \
+                 again"
             );
             Ok(Next::Stop)
         }
@@ -1876,6 +1969,14 @@ async fn ask_for_changes() -> Option<String> {
 
 /// With an empty blackboard: nothing is left of the previous one.
 async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        crate::harness::build::request_new_feature();
+        say!(
+            Next,
+            "The feature is closed: a new one starts with your next message."
+        );
+        return Ok(());
+    }
     crate::harness::routing::purge_ram(config)?;
     crate::harness::routing::set_next_prompted(false);
     crate::harness::start_afresh(config);
@@ -1971,7 +2072,7 @@ pub fn phase_completion_blocker_with_pilot(
             } else if !crate::harness::control::execution_approved(dir)? {
                 Ok(Some(
                     "Phase 4 not finished: each deliverable must be built or accepted, with the \
-                     summary of %lead% — `:phase exec` goes on"
+                     summary of %lead% — `:resume` goes on"
                         .to_string(),
                 ))
             } else {
@@ -2015,6 +2116,14 @@ async fn restart_from_specs(
          and the review (`read_review`), then update the specs with the user. Keep the objectives \
          that still hold."
     );
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        crate::harness::build::tell_design(&message);
+        say!(
+            Next,
+            "Back to the specs: %specifier% has it with your next message."
+        );
+        return Ok(());
+    }
     run_pilot_message(config, abort_signal, start.pilot, &message, false).await
 }
 
@@ -2071,6 +2180,19 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
         say!(Failed, "`:next` blocked — {missing}");
         return Ok(());
     }
+    // The specs did not change since an increment that is planned: nothing to design.
+    if phase == Phase::Phase1Spec
+        && let Some(increment) = crate::harness::increments::current(&dir)?
+        && increment.planned
+    {
+        crate::harness::state::update_state_typed(&dir, "specs.yaml", &[("status", "DRAFT")])?;
+        say!(
+            Paused,
+            "The specs are those of {}, which is planned: change them first.",
+            increment.id
+        );
+        return Ok(());
+    }
     let next = match phase {
         Phase::Phase1Spec if answer == Answer::SkipAudit => {
             let skipped = [("gate", "SKIPPED")];
@@ -2080,8 +2202,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
         }
         Phase::Phase1Spec => "audit",
         Phase::Phase2Audit => "plan",
-        Phase::Phase3Plan => "exec",
-        Phase::Phase4Exec => "review",
+        Phase::Phase3Plan | Phase::Phase4Exec => return begin_build(config),
         Phase::Phase5Review | Phase::EndOfPipeline => {
             close_pipeline_menu(config, abort_signal).await?;
             return Ok(());
@@ -2093,12 +2214,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     crate::harness::routing::set_next_prompted(false);
     let start = crate::harness::phases::start_phase_pilot(next)?;
     crate::harness::set_dev_pilot(config, start.pilot);
-    if next == "exec" {
-        start_build(config, None)?;
-    } else {
-        start_pilot_session(config, abort_signal.clone(), start.pilot, start.kickoff).await?;
-    }
-    Ok(())
+    start_pilot_session(config, abort_signal.clone(), start.pilot, start.kickoff).await
 }
 
 /// Asks only once, until the phase changes.
@@ -2123,10 +2239,11 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
         None if phase_completion_blocker_with_pilot(&dir, dev_pilot.as_deref())?.is_some() => {
             return Ok(());
         }
-        None if phase == Phase::Phase3Plan => {
-            "The plan is finished. Move to Phase 4 (Exec), and start the tasks?"
+        // An approved plan is built at once, while the design goes on.
+        None if matches!(phase, Phase::Phase3Plan | Phase::Phase4Exec) => {
+            set_next_prompted(true);
+            return begin_build(config);
         }
-        None if phase == Phase::Phase4Exec => "All the tasks are done. Start the review (Phase 5)?",
         None => "Move to the next phase?",
     };
     set_next_prompted(true);

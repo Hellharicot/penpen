@@ -14,17 +14,17 @@ penpen -c        # or :code in the REPL
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
-What you type goes to the pilot of the current phase, shown in the prompt. `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode has two lanes. **The design** is the one you talk to: what you type goes to its pilot, shown in the prompt. **The build** runs in the background once a plan is approved, and waits for you with `:answer` when it needs you. `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
-| Phase | Pilot | Helped by | It writes |
-| --- | --- | --- | --- |
-| 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
-| 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
-| 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
-| 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary per deliverable |
-| 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the whole branch does what the specs say. Each deliverable has had its own review in Phase 4 |
+| Lane | Phase | Pilot | Helped by | It writes |
+| --- | --- | --- | --- | --- |
+| Design | 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
+| Design | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
+| Design | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
+| Build | Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary and a review per deliverable |
+| Build | Review | `%reviewer%` | `%tester%` | `review.md`: whether the whole branch does what the specs say |
 
 **Specs.** A discussion: `%specifier%` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
 
@@ -32,9 +32,9 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 
 **Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `%backlogger%` breaks each deliverable into small tasks, each with a success command. `%planner%` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
 
-**Exec.** The deliverables are built one at a time, in the background: their tasks one by one, then their acceptance command. You go on with the specs meanwhile. See [The Build in the Background](#the-build-in-the-background) and [Each Deliverable](#each-deliverable).
+**Exec.** As soon as you approve a plan, its deliverables are built one at a time, in the background: their tasks one by one, then their acceptance command. The design goes back to the specs, for the next increment, and the build takes only what an approved plan has. See [The Build in the Background](#the-build-in-the-background) and [Each Deliverable](#each-deliverable).
 
-**Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
+**Review.** Once every deliverable is reviewed, the build reviews the whole branch by itself: `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. Its questions wait for `:answer`. See [The Review](#the-review).
 
 ### Changing the Specs: Increments
 
@@ -49,7 +49,7 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 ### Between the Phases
 
-When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice.
+When an agent of the design has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice: `specs`, `audit` or `plan`. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
 The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
@@ -121,6 +121,8 @@ Once the plan is approved, the build starts in the background: you keep talking 
 - `:answer` hands the terminal over to the build for its first question, as a whole: a commit with its diff, a task that failed, a review that waits for you. Then it is yours again.
 - `:stop` stops the build where it is, and `:resume` starts it again from there.
 - When you stop a task, the build asks you how `%lead%` should go on: answer with `:answer`, or leave it empty to keep it stopped.
+- When PenPen starts again, a plan left half built goes on in the background by itself.
+- While the planner of the next increment works, a change to a deliverable that the build has started, or to one of its tasks, needs your approval, as it did once its plan was approved.
 
 The rest of what the agents of the build say is in the activity log, and in their conversations.
 
@@ -188,15 +190,15 @@ After `code.limits.review_rounds` final reviews that asked for changes, there is
 
 ## The End of a Feature
 
-Once the review is finished, you see the commits and files of the branch, and choose:
+Once the review is finished, the build waits for you (`:answer`): you see the commits and files of the branch, and choose. If the design is working on a newer increment meanwhile, the question says so.
 
 | Choice | What happens | Then |
 | --- | --- | --- |
 | Show the diff, open `review.md` | Nothing changes | The same menu |
-| Merge into your branch | The run is archived, and the work branch starts again from your branch | The specs of a new feature |
-| Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say | The specs of this feature |
-| Abandon | The work branch is deleted, once you confirm, and starts again from your branch | The specs of a new feature |
-| Decide later | Nothing changes | `:next` shows the menu again |
+| Merge into your branch | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
+| Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say, with your next message | The specs of this feature |
+| Abandon | The work branch is deleted, once you confirm, and starts again from your branch | A new feature, with your next message |
+| Decide later | Nothing changes | `:resume` shows the menu again |
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.
 

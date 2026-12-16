@@ -397,8 +397,6 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
         .collect();
     let id = add_corrections(dir, &defects)?;
     crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
-    crate::harness::state::set_active_phase(dir, "exec")?;
-    crate::harness::routing::set_next_prompted(false);
     Ok(Some(id))
 }
 
@@ -450,6 +448,10 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         ),
         covers,
         acceptance: commands.join(" && "),
+        // What the build built: the design may be planning a newer increment meanwhile.
+        increment: crate::harness::increments::last_planned(dir)?
+            .map(|v| v.id)
+            .unwrap_or_default(),
         ..Default::default()
     };
     let id = add_deliverable(dir, deliverable)?;

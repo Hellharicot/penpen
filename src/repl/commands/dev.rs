@@ -5,9 +5,8 @@ use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness;
 use crate::harness::dev_state::dev_state;
-use crate::harness::state::{Phase, Status};
+use crate::harness::state::Phase;
 use crate::render::render_error;
-use crate::utils::icons::WARNING;
 use crate::utils::ui::{self, say, show};
 use crate::utils::{AbortSignal, IS_STDIN_TERMINAL};
 
@@ -45,16 +44,10 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         harness::set_dev_pilot(config, pilot);
         let kickoff = harness::phase_kickoff(kickoff_phase);
         let abort_signal = call.abort_signal.clone();
+        // What a plan approved left to build goes on in the background.
+        harness::repl::resume_build_if_needed(config)?;
         if phase == Phase::Phase4Exec {
-            if harness::backlog::all_tasks_done(&dir)? {
-                harness::repl::maybe_prompt_next_phase(config, abort_signal).await?;
-            } else {
-                say!(
-                    Next,
-                    "`:phase exec` to run the remaining tasks, or talk to {pilot}."
-                );
-            }
-            return Ok(Flow::Continue);
+            return harness::repl::begin_build(config).map(|_| Flow::Continue);
         }
         harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
         Ok(Flow::Continue)
@@ -105,18 +98,17 @@ pub fn choose_phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
+/// The design has the phases; the build runs by itself.
 fn kickoff_name(phase: Phase) -> &'static str {
     match phase {
-        Phase::Phase1Spec | Phase::EndOfPipeline => "specs",
         Phase::Phase2Audit => "audit",
         Phase::Phase3Plan => "plan",
-        Phase::Phase4Exec => "exec",
-        Phase::Phase5Review => "review",
+        _ => "specs",
     }
 }
 
-/// `:phase specs`, `:phase audit`, `:phase plan`, `:phase exec` and `:phase review`: checks that the phase can
-/// start, then starts its pilot.
+/// `:phase specs`, `:phase audit` and `:phase plan`: checks that the phase of the design can
+/// start, then starts its pilot. The build runs by itself, from `:stop` to `:resume`.
 pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let config = &call.config;
@@ -125,34 +117,17 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         match phase {
             "specs" => check_specs()?,
             "plan" => check_plan()?,
-            "exec" => check_exec()?,
-            "review" => check_review()?,
             _ => {}
-        }
-        if phase == "exec" && is_execution_started()? {
-            harness::repl::start_build(config, None)?;
-            return Ok(Flow::Continue);
         }
         harness::apply_phase_command(phase)?;
         // Each phase starts from the blackboard alone.
         harness::routing::purge_ram(config)?;
         let start = harness::phases::start_phase_pilot(phase)?;
         harness::set_dev_pilot(config, start.pilot);
-        if phase == "exec" {
-            harness::repl::start_build(config, None)?;
-        } else {
-            let (pilot, kickoff) = (start.pilot, start.kickoff);
-            harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
-        }
+        let (pilot, kickoff) = (start.pilot, start.kickoff);
+        harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
         Ok(Flow::Continue)
     })
-}
-
-/// `:phase exec` then goes on with the sessions of the interrupted agents.
-fn is_execution_started() -> Result<bool> {
-    let dir = harness::project_harness_dir()?;
-    Ok(harness::check_blackboard(&dir)?
-        && harness::state::current_phase(&dir)? == Phase::Phase4Exec)
 }
 
 fn check_specs() -> Result<()> {
@@ -178,53 +153,6 @@ fn check_plan() -> Result<()> {
     harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
     say!(Done, "Audit skipped.");
     Ok(())
-}
-
-fn check_exec() -> Result<()> {
-    let dir = harness::project_harness_dir()?;
-    if !dir.join("specs.yaml").exists() {
-        bail!(
-            "{WARNING} Phase 4 requires `specs.yaml` + `backlog.yaml` — no `specs.yaml` found. Run `%specifier%` first (`:phase specs`)."
-        );
-    }
-    if !dir.join("backlog.yaml").exists() {
-        bail!("{WARNING} `backlog.yaml` missing — run `%planner%` first (`:phase plan`).");
-    }
-    let backlog_status = backlog_status(&dir)?;
-    if backlog_status != Status::Approved {
-        bail!(
-            "{WARNING} `backlog.yaml` not APPROVED (status: {}) — finish Phase 3 with `:phase plan`.",
-            backlog_status.as_str()
-        );
-    }
-    Ok(())
-}
-
-fn check_review() -> Result<()> {
-    let dir = harness::project_harness_dir()?;
-    if !dir.join("backlog.yaml").exists() {
-        bail!(
-            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` missing. Run `%planner%` first (`:phase plan`)."
-        );
-    }
-    let backlog_status = backlog_status(&dir)?;
-    if backlog_status != Status::Approved {
-        bail!(
-            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — `backlog.yaml` status: {}.",
-            backlog_status.as_str()
-        );
-    }
-    if !harness::backlog::all_tasks_done(&dir)? {
-        bail!(
-            "{WARNING} Phase 5 requires an APPROVED backlog and all tasks done — some tasks in `backlog.yaml` are still pending. Run `:phase exec` first."
-        );
-    }
-    Ok(())
-}
-
-fn backlog_status(dir: &std::path::Path) -> Result<Status> {
-    let state = harness::state::simple_state(dir, "backlog.yaml")?;
-    Ok(state.status.unwrap_or(Status::Draft))
 }
 
 pub fn next(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
@@ -315,7 +243,10 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
         say!(Done, "The build runs already.");
         return Ok(Flow::Continue);
     }
-    check_exec()?;
+    let dir = harness::project_harness_dir()?;
+    if harness::increments::last_planned(&dir)?.is_none() {
+        bail!("Nothing to build yet: the build starts once a plan is approved.");
+    }
     harness::repl::start_build(&call.config, None)?;
     Ok(Flow::Continue)
 }
