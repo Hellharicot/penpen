@@ -165,10 +165,8 @@ mod tests {
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        crate::harness::ensure_blackboard_file(&bb, "fix.md").unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
         crate::harness::state::set_active_phase(&bb, "exec").unwrap();
-        assert!(bb.join("fix.md").exists());
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
         let tasks_before = crate::harness::backlog::load_backlog(&bb).unwrap();
@@ -205,8 +203,9 @@ mod tests {
             "Angular commit expected: {log}"
         );
 
-        let transitions = finish_execution(&bb, "# Execution").unwrap();
-        assert!(transitions.is_empty());
+        crate::harness::run::start_deliverable(&bb, "D-1", "base").unwrap();
+        let file = finish_execution(&bb, "# Execution").unwrap();
+        assert_eq!(file, "deliverables/D-1/execution.md");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
         crate::harness::ensure_blackboard_file(&bb, "review.md").unwrap();

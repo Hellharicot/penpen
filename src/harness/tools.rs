@@ -1112,31 +1112,46 @@ mod tests {
                 assert!(error.contains("not a tool of"), "{delegation}: {error}");
             }
 
-            let summary = json!({"summary": "# Execution\n\nT-1 was hard."});
+            use crate::harness::run::{self, DeliverableStatus};
+            let summary = json!({"summary": "# Execution of D-1\n\nT-1 was hard."});
+            run::start_deliverable(&dir, "D-1", "base").unwrap();
             let early = run("%lead%", "finish_execution", summary.clone())["error"].to_string();
             assert!(early.contains("T-1"), "{early}");
-            let none = run("%reviewer%", "read_execution", json!({}));
+            let none = run(
+                "%reviewer%",
+                "read_execution",
+                json!({"deliverable": "D-1"}),
+            );
             assert!(none["missing"].is_string(), "{none}");
             mark_task_done(&dir, "T-1").unwrap();
-            assert!(!crate::harness::control::execution_approved(&dir).unwrap());
             let done = run("%lead%", "finish_execution", summary);
-            assert!(done["error"].is_null(), "{done}");
-            assert!(crate::harness::control::execution_approved(&dir).unwrap());
-            // Entering the execution again calls for a new summary.
-            crate::harness::apply_phase_command("exec").unwrap();
+            assert_eq!(done["file"], "deliverables/D-1/execution.md", "{done}");
             assert!(!crate::harness::control::execution_approved(&dir).unwrap());
-            let read = run("%specifier%", "read_execution", json!({}));
+            run::finish_deliverable(&dir, "D-1", DeliverableStatus::Built, "head").unwrap();
+            assert!(crate::harness::control::execution_approved(&dir).unwrap());
+            // Entering the execution again keeps what is finished.
+            crate::harness::apply_phase_command("exec").unwrap();
+            assert!(crate::harness::control::execution_approved(&dir).unwrap());
+            let listed = run("%specifier%", "read_execution", json!({}));
+            assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
+            let read = run(
+                "%specifier%",
+                "read_execution",
+                json!({"deliverable": "D-1"}),
+            );
             assert!(read["content"].as_str().unwrap().contains("T-1 was hard."));
 
             let commits = ["feat(T-1): t".to_string()];
-            let request = lead::build_summary_request(&dir, &commits, 10_000).unwrap();
+            let request = lead::build_summary_request(&dir, "D-1", &commits, 10_000).unwrap();
             assert!(request.contains("look at the parser"), "{request}");
             assert!(request.contains("feat(T-1): t"), "{request}");
-            let plain = lead::plain_summary(&dir, &commits).unwrap();
+            let accepted = DeliverableStatus::Accepted;
+            let plain = lead::plain_summary(&dir, "D-1", accepted, &commits).unwrap();
             assert!(
                 plain.contains("T-1 (done, failed at least once)"),
                 "{plain}"
             );
+            assert!(plain.contains("accepted by the user"), "{plain}");
             let _ = std::fs::remove_dir_all(dir);
         });
     }

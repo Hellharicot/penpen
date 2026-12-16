@@ -30,7 +30,6 @@ fn written_by(tool: &str) -> Option<&'static str> {
         | "update_deliverable"
         | "remove_deliverable" => Some("backlog.yaml"),
         "write_review" => Some("review.md"),
-        "finish_execution" => Some("execution.md"),
         _ => None,
     }
 }
@@ -43,7 +42,6 @@ fn read_by(tool: &str) -> Option<&'static str> {
         "read_architecture" => Some("architecture.md"),
         "read_tasks" => Some("backlog.yaml"),
         "read_review" => Some("review.md"),
-        "read_execution" => Some("execution.md"),
         _ => None,
     }
 }

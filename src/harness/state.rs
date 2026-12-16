@@ -143,14 +143,9 @@ pub struct BlackboardState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exploration: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fix: Option<SimpleState>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backlog: Option<SimpleState>,
-    /// Approved by the lead, as the architecture is by the planner.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution: Option<SimpleState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checksums: Option<HashMap<String, String>>,
     /// As of the pilot's last run: if nothing changed since, it is not run again.
@@ -176,21 +171,13 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
 }
 
 #[cfg(test)]
-pub const BLACKBOARD_FILES: [&str; 6] = [
-    "specs.yaml",
-    "audit.md",
-    "review.md",
-    "fix.md",
-    "architecture.md",
-    "execution.md",
-];
+pub const BLACKBOARD_FILES: [&str; 4] = ["specs.yaml", "audit.md", "review.md", "architecture.md"];
 
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
         "specs" => &["specs.yaml"],
         "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md", "specs.yaml"],
-        "exec" => &["fix.md"],
         "review" => &["review.md"],
         _ => &[],
     }
@@ -221,10 +208,8 @@ pub fn state_key(file: &str) -> Option<&'static str> {
         "specs.yaml" => Some("specs"),
         "audit.md" => Some("audit"),
         "review.md" => Some("review"),
-        "fix.md" => Some("fix"),
         "architecture.md" => Some("architecture"),
         "backlog.yaml" => Some("backlog"),
-        "execution.md" => Some("execution"),
         _ => None,
     }
 }
@@ -234,10 +219,8 @@ pub fn default_state(file: &str) -> Option<&'static str> {
     match file {
         "audit.md" => Some("verdict: PENDING\ngate: PENDING"),
         "review.md" => Some("verdict: PENDING"),
-        "fix.md" => Some("status: DRAFT"),
         "architecture.md" => Some("status: DRAFT"),
         "backlog.yaml" => Some("status: DRAFT"),
-        "execution.md" => Some("status: DRAFT"),
         _ => None,
     }
 }
@@ -248,8 +231,6 @@ pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
         "audit.md" => Some("Phase 2 (Audit)"),
         "backlog.yaml" => Some("Phase 3 (Plan)"),
         "architecture.md" => Some("Phase 3 (Plan)"),
-        "fix.md" => Some("Phase 4 (Exec)"),
-        "execution.md" => Some("Phase 4 (Exec)"),
         "review.md" => Some("Phase 5 (Review)"),
         _ => None,
     }
@@ -307,10 +288,8 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
     let state = load_state(dir)?;
     let s = match state_key(file) {
         Some("review") => state.review,
-        Some("fix") => state.fix,
         Some("architecture") => state.architecture,
         Some("backlog") => state.backlog,
-        Some("execution") => state.execution,
         _ => bail!("Not a blackboard file: {file}"),
     };
     Ok(s.unwrap_or_default())
@@ -318,7 +297,7 @@ pub fn simple_state(dir: &Path, file: &str) -> Result<SimpleState> {
 
 fn default_simple(file: &str) -> SimpleState {
     match file {
-        "fix.md" | "architecture.md" | "execution.md" => SimpleState {
+        "architecture.md" => SimpleState {
             status: Some(Status::Draft),
             verdict: None,
         },
@@ -358,10 +337,8 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
             let s = match k {
                 "review" => &state.review,
                 "exploration" => &state.exploration,
-                "fix" => &state.fix,
                 "architecture" => &state.architecture,
                 "backlog" => &state.backlog,
-                "execution" => &state.execution,
                 _ => &None,
             };
             if let Some(s) = s {
@@ -406,10 +383,8 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
             let slot = match key {
                 "review" => &mut state.review,
                 "exploration" => &mut state.exploration,
-                "fix" => &mut state.fix,
                 "architecture" => &mut state.architecture,
                 "backlog" => &mut state.backlog,
-                "execution" => &mut state.execution,
                 _ => bail!("Not a blackboard file: {file}"),
             };
             let s = slot.get_or_insert_with(SimpleState::default);

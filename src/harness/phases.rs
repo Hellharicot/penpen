@@ -31,7 +31,6 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
         let files: &[&str] = match phase {
             "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
-            "exec" => &["fix.md", "execution.md"],
             "review" => &["review.md"],
             _ => &[],
         };

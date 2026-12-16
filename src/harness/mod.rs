@@ -17,6 +17,7 @@ pub mod delegate;
 pub mod dev_state;
 mod dotfiles;
 pub mod edit;
+pub mod folders;
 pub mod gate;
 pub mod integration;
 pub mod lead;
@@ -889,7 +890,8 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         "specs" => &[],
         "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md"],
-        "exec" => &["fix.md", "execution.md"],
+        // Each deliverable has its own, made as it is built.
+        "exec" => &[],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
@@ -948,10 +950,9 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
             update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
         }
-        "exec" => {
-            // `check_exec` already requires an APPROVED backlog. The summary is of these tasks.
-            update(&dir.join("execution.md"), &[("status", "DRAFT")])?;
-        }
+        // `check_exec` already requires an APPROVED backlog. A finished deliverable keeps
+        // its summary.
+        "exec" => {}
         "review" => {
             update(&specs, &[("status", "LOCKED")])?;
             update(&dir.join("review.md"), &[("verdict", "PENDING")])?;
@@ -1116,7 +1117,7 @@ mod tests {
             "specs" => &[],
             "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
-            "exec" => &["fix.md"],
+            "exec" => &[],
             "review" => &["review.md"],
             other => bail!("Unknown phase command `:{other}`"),
         };
@@ -1221,7 +1222,6 @@ mod tests {
             0,
             "explorations/ emptied on phase transition"
         );
-        assert!(dir.join("fix.md").exists(), "fix.md created in Phase 4");
 
         apply_phase_command_in(&dir, "review").unwrap();
         assert!(

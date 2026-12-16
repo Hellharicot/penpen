@@ -166,7 +166,6 @@ mod tests {
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
-        write_blackboard_file(dir, "fix.md", "status: DRAFT", "# Fix\n").unwrap();
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> (bool, String) {

@@ -1,6 +1,7 @@
 //! The question at the end of a phase, with what the phase wrote for the user to read.
 use crate::config::settings::Settings;
 use crate::harness::backlog::load_backlog;
+use crate::harness::folders::execution_file;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, changed_files, record_checksum};
 use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
@@ -41,16 +42,22 @@ pub fn documents(phase: Phase) -> &'static [&'static str] {
         Phase::Phase1Spec => &["specs.yaml"],
         Phase::Phase2Audit => &["audit.md"],
         Phase::Phase3Plan => &["architecture.md", "backlog.yaml"],
-        // Also what each task has become.
-        Phase::Phase4Exec => &["execution.md", "backlog.yaml"],
+        // With the summary of each deliverable, from its folder.
+        Phase::Phase4Exec => &["backlog.yaml"],
         Phase::Phase5Review | Phase::EndOfPipeline => &["review.md"],
     }
 }
 
 /// Those of the phase that are there.
-pub fn existing_documents(dir: &Path, phase: Phase) -> Vec<&'static str> {
-    let files = documents(phase).iter().copied();
-    files.filter(|v| dir.join(v).is_file()).collect()
+pub fn existing_documents(dir: &Path, phase: Phase) -> Vec<String> {
+    let mut files: Vec<String> = documents(phase).iter().map(|v| v.to_string()).collect();
+    if phase == Phase::Phase4Exec {
+        let deliverables = crate::harness::backlog::load_deliverables(dir).unwrap_or_default();
+        let summaries = deliverables.iter().map(|d| execution_file(&d.id));
+        files.extend(summaries);
+    }
+    files.retain(|v| dir.join(v).is_file());
+    files
 }
 
 /// Reading comes first, as Enter picks it: it decides nothing.

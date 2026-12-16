@@ -23,7 +23,7 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 | 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
 | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
 | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
-| 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%` | the code, one commit per task, and `execution.md` |
+| 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary per deliverable |
 | 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the branch does what the specs say |
 
 **Specs.** A discussion: `%specifier%` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
@@ -32,7 +32,7 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 
 **Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `%backlogger%` breaks each deliverable into small tasks, each with a success command. `%planner%` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
 
-**Exec.** The tasks run one at a time, deliverable after deliverable. See [Each Task](#each-task).
+**Exec.** The deliverables are built one at a time: their tasks one by one, then their acceptance command. See [Each Deliverable](#each-deliverable).
 
 **Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
 
@@ -63,6 +63,20 @@ Whatever the level, you are always asked before:
 - a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable;
 - the merge.
 
+## Each Deliverable
+
+A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. If you did not list that command, you are asked before it runs.
+
+When the acceptance command passes, the deliverable is built. When it fails, no developer works on it: `%lead%` gets the output in a conversation of its own for the deliverable, and chooses who goes on:
+
+- `%explorer%` or `%fixer%`, to find the cause: they answer `%lead%`, which then chooses again;
+- `%backlogger%`, to add corrective tasks to the deliverable, which you accept. They are built, then the acceptance command runs again;
+- you, when only you can decide.
+
+Each failure counts as a failed attempt (`code.limits.task_failures`). After the last one, you decide: tell `%lead%` how to go on, change the acceptance command, accept the deliverable without it, or stop.
+
+Once a deliverable is built or accepted, `%lead%` writes its summary: what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `%reviewer%` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
+
 ## Each Task
 
 Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `%dev%` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
@@ -73,7 +87,7 @@ When `%outliner%` finds that an earlier task already did the work, PenPen runs t
 
 ### When a Task Fails
 
-`%lead%` has one conversation for each task, which keeps each report of `%dev%`, the answers of the helpers and your decisions, also after a restart. When you type a message during the tasks, it goes there.
+`%lead%` has one conversation for each task, which keeps each report of `%dev%`, the answers of the helpers and your decisions, also after a restart. When you type a message during the tasks, it goes to the conversation of the task in progress, or of the deliverable once its tasks are closed.
 
 After each failed attempt, `%lead%` chooses who goes on:
 
@@ -83,8 +97,6 @@ After each failed attempt, `%lead%` chooses who goes on:
 - you, when only you can decide.
 
 After the third failure (`code.limits.task_failures`), you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice.
-
-Once all the tasks are done, `%lead%` writes `execution.md`: what each task changed, what failed, who helped, what you accepted without its check, and what stays fragile. `%reviewer%` reads it first.
 
 ## The Review
 

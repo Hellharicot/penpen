@@ -300,18 +300,26 @@ fn write_events(path: &Path, events: &[String]) -> Result<()> {
     fs::write(path, text).with_context(|| format!("Unable to write `{}`", path.display()))
 }
 
-/// The last turn of the lead in the execution: from what happened on each task, a summary
-/// for the review. `commits` are oldest first.
-pub fn build_summary_request(dir: &Path, commits: &[String], max_chars: usize) -> Result<String> {
-    let mut text = String::from(
-        "All the tasks are done. Write the summary of the execution with `finish_execution`. \
-         The reviewer reads it before judging the branch, and so does the user. For each task, \
-         say what it changed and, if it failed, why, who helped, and how it ended: fixed, \
-         success command changed, or accepted by the user without its check. Then list what \
-         stays fragile or unverified. Write only facts from below or from the blackboard, \
-         without judging the code yourself.\n\n## Tasks\n\n",
+/// The last turn of the lead on a deliverable: from what happened on each of its tasks and
+/// on its acceptance, a summary for the review. `commits` are its own, oldest first.
+pub fn build_summary_request(
+    dir: &Path,
+    deliverable: &str,
+    commits: &[String],
+    max_chars: usize,
+) -> Result<String> {
+    let mut text = format!(
+        "{deliverable} is finished. Write its summary with `finish_execution`. The reviewer \
+         reads it before judging the deliverable, and so does the user. For each task, say \
+         what it changed and, if it failed, why, who helped, and how it ended: fixed, success \
+         command changed, or accepted by the user without its check. Say how its acceptance \
+         command went. Then list what stays fragile or unverified. Write only facts from \
+         below or from the blackboard, without judging the code yourself.\n\n## Tasks\n\n"
     );
-    let tasks = load_backlog(dir)?;
+    let tasks: Vec<BacklogTask> = load_backlog(dir)?
+        .into_iter()
+        .filter(|t| t.deliverable == deliverable)
+        .collect();
     for task in &tasks {
         text += &format!(
             "- {} ({}): {}\n",
@@ -323,24 +331,39 @@ pub fn build_summary_request(dir: &Path, commits: &[String], max_chars: usize) -
     if !commits.is_empty() {
         text += &format!("\n## Commits, oldest first\n\n{}\n", commits.join("\n"));
     }
-    for task in &tasks {
-        let events = history(dir, &task.id)?;
+    let ids = tasks.iter().map(|t| t.id.as_str()).chain([deliverable]);
+    for id in ids {
+        let events = history(dir, id)?;
         if events.is_empty() {
             continue;
         }
         let events = truncate_tool_output_with(events.join("\n\n---\n\n"), max_chars);
-        text += &format!("\n## What happened on {}\n\n{events}\n", task.id);
+        text += &format!("\n## What happened on {id}\n\n{events}\n");
     }
     Ok(text)
 }
 
 /// Stands for the summary when the lead wrote none: the facts, without the story.
-pub fn plain_summary(dir: &Path, commits: &[String]) -> Result<String> {
-    let mut text = String::from(
-        "# Execution\n\nThe lead wrote no summary: here are the facts the harness knows.\n\n\
-         ## Tasks\n\n",
+pub fn plain_summary(
+    dir: &Path,
+    deliverable: &str,
+    status: crate::harness::run::DeliverableStatus,
+    commits: &[String],
+) -> Result<String> {
+    let mut text = format!(
+        "# Execution of {deliverable}\n\nThe lead wrote no summary: here are the facts the \
+         harness knows.\n\n{deliverable} is {}.\n\n## Tasks\n\n",
+        match status {
+            crate::harness::run::DeliverableStatus::Accepted => {
+                "accepted by the user without its acceptance command"
+            }
+            _ => "built: its acceptance command passed",
+        }
     );
     for task in load_backlog(dir)? {
+        if task.deliverable != deliverable {
+            continue;
+        }
         let story = match history(dir, &task.id)?.is_empty() {
             true => "",
             false => ", failed at least once",

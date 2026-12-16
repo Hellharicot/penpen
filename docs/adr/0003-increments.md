@@ -116,6 +116,8 @@ planned ──► building ──► built ──► reviewing ──► reviewe
    └─────────── a new increment adds tasks or deliverables
 ```
 
+A deliverable whose acceptance command keeps failing can also be `accepted` by the user without it, after `task_failures` failures. It then goes on like a built one, and its summary says so.
+
 **The review is per deliverable.** The reviewer reads the objectives of the pinned increment, the deliverable's `execution.md`, and its diff (`base..head`). The tester works as today, in a throwaway copy. The reviewer sorts each finding with one test: can it be stated against an existing `OBJ-x`?
 
 - **Yes: a defect.** The specs do not change. The backlogger turns the defect into corrective tasks on that deliverable, and the user approves them, as for any change to an approved backlog. The deliverable is built again, and reviewed again. `base` stays, `head` moves on.

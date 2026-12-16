@@ -46,8 +46,8 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_audit" | "write_audit" => Ok("audit.md"),
         "read_review" | "write_review" => Ok("review.md"),
         "read_exploration" | "write_exploration" => bail!("exploration tools handled separately"),
-        "read_fix" | "write_fix" => Ok("fix.md"),
-        "read_execution" => Ok(crate::harness::control::EXECUTION_FILE),
+        "read_fix" | "write_fix" => bail!("fix tools handled separately"),
+        "read_execution" => bail!("read_execution handled separately"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
         "read_task" | "update_task" | "remove_task" | "note_task" | "add_deliverable"
@@ -96,6 +96,12 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     if matches!(tool, "read_exploration" | "write_exploration") {
         return eval_exploration_tool_in(dir, tool, arguments);
     }
+    if matches!(tool, "read_fix" | "write_fix") {
+        return eval_fix_tool_in(dir, tool, arguments);
+    }
+    if tool == "read_execution" {
+        return eval_read_execution_in(dir, arguments);
+    }
     if tool == "write_outline" {
         let project = std::env::current_dir().context("Unable to read current directory")?;
         return crate::harness::outline::eval_write_outline(dir, &project, arguments);
@@ -111,12 +117,6 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         return Ok(json!({
             "file": file,
             "skipped": "The user skipped the audit: these specs have none. Go on with the other documents.",
-        }));
-    }
-    if tool == "read_execution" && !path.exists() {
-        return Ok(json!({
-            "file": file,
-            "missing": "The lead writes it at the end of Phase 4 (Exec): there is none yet. Go on with the other documents.",
         }));
     }
     if tool.starts_with("read_") {
@@ -372,10 +372,66 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
     }
 }
 
+/// `fix.md` of the deliverable that is building.
+fn eval_fix_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    let file = crate::harness::folders::fix_file(dir);
+    let path = dir.join(&file);
+    if tool == "read_fix" {
+        if !path.exists() {
+            return Ok(json!({"file": file, "missing": "No fix has been written yet."}));
+        }
+        let content = read_to_string(&path)
+            .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        return Ok(json!({"file": file, "content": content}));
+    }
+    let body = arguments["body"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Unable to create `{}`", parent.display()))?;
+    }
+    write_body(dir, &file, body).with_context(|| format!("Unable to write `{file}`"))?;
+    Ok(json!({"file": file, "status": "written"}))
+}
+
+/// The summary of one deliverable, or which ones have one.
+fn eval_read_execution_in(dir: &std::path::Path, arguments: &Value) -> Result<Value> {
+    use crate::harness::folders::execution_file;
+    let id = arguments["deliverable"].as_str().unwrap_or_default().trim();
+    if !id.is_empty() {
+        let file = execution_file(id);
+        let path = dir.join(&file);
+        if !path.exists() {
+            return Ok(json!({
+                "file": file,
+                "missing": format!("The lead writes it once {id} is built: there is none yet. Go on with the other documents."),
+            }));
+        }
+        let content = read_to_string(&path)
+            .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        return Ok(json!({"file": file, "content": content}));
+    }
+    let runs = crate::harness::run::load_deliverable_runs(dir)?;
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let listed: Vec<Value> = deliverables
+        .iter()
+        .map(|d| {
+            let status = runs.get(&d.id).map(|v| v.status).unwrap_or_default();
+            let written = dir.join(execution_file(&d.id)).exists();
+            json!({"deliverable": d.id, "title": d.title, "status": status.as_str(), "summary": written})
+        })
+        .collect();
+    Ok(json!({
+        "deliverables": listed,
+        "next": "Each deliverable has its own summary: call `read_execution` with its `deliverable`.",
+    }))
+}
+
 /// Without `name`, a write creates the next `explorations-N.md` and a read returns them
 /// all. With `name`, both target that single file.
 fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
-    let explorations = dir.join("explorations");
+    let explorations = crate::harness::folders::explorations_dir(dir);
     let name = arguments
         .get("name")
         .and_then(|v| v.as_str())
@@ -459,7 +515,7 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
 
 /// Called whenever the phase or the active task changes.
 pub fn clear_explorations(dir: &std::path::Path) {
-    let explorations = dir.join("explorations");
+    let explorations = crate::harness::folders::explorations_dir(dir);
     let Ok(entries) = std::fs::read_dir(&explorations) else {
         return;
     };

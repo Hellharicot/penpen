@@ -15,9 +15,10 @@ use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
     CloseAction, CloseOutcome, Feature, apply_close_action, current_review_verdict,
 };
-use crate::harness::control::{EXECUTION_FILE, ReplPrompter, UserPrompter};
+use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
+use crate::harness::folders::{execution_file, fix_file};
 use crate::harness::gate::{Answer, ask_gate, open_document, read_label};
 use crate::harness::lead::{self, Route};
 use crate::harness::oracle::{run_acceptance_command, run_success_command};
@@ -373,7 +374,6 @@ async fn run_phase4_loop_from(
     match result {
         Ok(false) => Ok(()),
         Ok(true) => {
-            summarize_execution(config, abort_signal.clone()).await?;
             crate::harness::routing::set_next_prompted(false);
             maybe_prompt_next_phase(config, abort_signal).await
         }
@@ -452,7 +452,9 @@ async fn build_deliverable(
         let result =
             run_acceptance_command(&config.settings, &project, &deliverable, signal).await?;
         if result["exit_code"] == 0 {
-            finish_deliverable(dir, id, DeliverableStatus::Built)?;
+            let outcome = DeliverableStatus::Built;
+            summarize_deliverable(config, dir, &subject, outcome, abort_signal).await?;
+            finish_deliverable(dir, id, outcome)?;
             mascot::say(Eye::Happy, OK, &format!("deliverable {id} built."));
             return Ok(true);
         }
@@ -521,7 +523,9 @@ async fn settle_acceptance(
             Next::AskUser => match ask_user_acceptance(config, dir, subject).await? {
                 Next::Retry => return Ok(Acceptance::Again),
                 Next::Accept => {
-                    finish_deliverable(dir, &subject.id, DeliverableStatus::Accepted)?;
+                    let outcome = DeliverableStatus::Accepted;
+                    summarize_deliverable(config, dir, subject, outcome, abort_signal).await?;
+                    finish_deliverable(dir, &subject.id, outcome)?;
                     mascot::say(
                         Eye::Happy,
                         OK,
@@ -675,27 +679,49 @@ async fn settle(
     }
 }
 
-/// The lead writes, for the review, what happened during the execution.
-async fn summarize_execution(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    let dir = project_harness_dir()?;
-    if crate::harness::control::execution_approved(&dir)? {
+/// The lead writes, for the review, what happened on the deliverable. It is still building:
+/// `outcome` is how it ends.
+async fn summarize_deliverable(
+    config: &AppContext,
+    dir: &Path,
+    subject: &lead::Subject,
+    outcome: DeliverableStatus,
+    abort_signal: &AbortSignal,
+) -> Result<()> {
+    let id = &subject.id;
+    let file = execution_file(id);
+    if dir.join(&file).exists() {
         return Ok(());
     }
-    let commits = Feature::read(&dir).map(|v| v.commits).unwrap_or_default();
+    let base = run::deliverable_run(dir, id)?.base;
+    let commits = commits_since(&base);
     let max_chars = config.settings.tools.read().max_tool_output_chars;
-    let request = lead::build_summary_request(&dir, &commits, max_chars)?;
-    say!(Next, "%lead% sums up the execution");
+    let request = lead::build_summary_request(dir, id, &commits, max_chars)?;
+    say!(Next, "%lead% sums up {id}");
     // Interrupted, it may still have written it.
-    run_pilot_turn(config, abort_signal, "%lead%", None, &request, false).await?;
-    if crate::harness::control::execution_approved(&dir)? {
+    let signal = abort_signal.clone();
+    run_pilot_turn(config, signal, "%lead%", Some(subject), &request, false).await?;
+    if dir.join(&file).exists() {
         return Ok(());
     }
     say!(
         Warning,
-        "%lead% wrote no summary: `{EXECUTION_FILE}` only has the facts."
+        "%lead% wrote no summary: `{file}` only has the facts."
     );
-    let plain = lead::plain_summary(&dir, &commits)?;
-    crate::harness::control::finish_execution(&dir, &plain).map(|_| ())
+    let plain = lead::plain_summary(dir, id, outcome, &commits)?;
+    crate::harness::control::finish_execution(dir, &plain).map(|_| ())
+}
+
+/// The subjects of the commits after `base`, oldest first.
+fn commits_since(base: &str) -> Vec<String> {
+    if base.is_empty() {
+        return vec![];
+    }
+    let range = format!("{base}..HEAD");
+    match crate::utils::git(&["log", "--reverse", "--no-merges", "--format=%s", &range]) {
+        Ok((true, out, _)) => out.lines().map(String::from).collect(),
+        _ => vec![],
+    }
 }
 
 /// Returns whether to go on: the user may want to check first.
@@ -836,7 +862,7 @@ async fn follow_route(
         }
         lead::Next::Fixer => {
             say!(Next, "%fixer% looks for a fix");
-            let path = dir.join("fix.md");
+            let path = dir.join(fix_file(dir));
             let before = std::fs::read_to_string(&path).unwrap_or_default();
             let reply = dispatch_fixer(config, subject, focus, abort_signal).await?;
             let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
@@ -886,12 +912,12 @@ async fn ask_user_acceptance(
         ),
         format!("{OK} Accept the deliverable as built"),
         format!("{PAUSED} Stop here"),
-        read_label("fix.md"),
+        read_label(&fix_file(dir)),
     ];
     let picked = loop {
         let (title, options) = (title.clone(), options.clone());
         match spawn_blocking(move || select_menu(&title, options)).await? {
-            Some(4) => open_document(&config.settings, dir, "fix.md").await,
+            Some(4) => open_document(&config.settings, dir, &fix_file(dir)).await,
             picked => break picked,
         }
     };
@@ -952,12 +978,12 @@ async fn ask_user(
         format!("{OK} Accept the task as done"),
         format!("{PAUSED} Stop here"),
         // What %fixer% found.
-        read_label("fix.md"),
+        read_label(&fix_file(dir)),
     ];
     let picked = loop {
         let (title, options) = (title.clone(), options.clone());
         match spawn_blocking(move || select_menu(&title, options)).await? {
-            Some(4) => open_document(&config.settings, dir, "fix.md").await,
+            Some(4) => open_document(&config.settings, dir, &fix_file(dir)).await,
             picked => break picked,
         }
     };
@@ -1279,8 +1305,8 @@ pub fn phase_completion_blocker_with_pilot(
                 ))
             } else if !crate::harness::control::execution_approved(dir)? {
                 Ok(Some(
-                    "Phase 4 not finished: `execution: APPROVED` (finish_execution) — \
-                     `:phase exec` has %lead% write its summary"
+                    "Phase 4 not finished: each deliverable must be built or accepted, with the \
+                     summary of %lead% — `:phase exec` goes on"
                         .to_string(),
                 ))
             } else {
@@ -1634,8 +1660,12 @@ mod tests {
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         crate::harness::state::set_active_phase(&dir, "exec").unwrap();
         let summary = phase_completion_blocker(&dir).unwrap().unwrap();
-        assert!(summary.contains("execution: APPROVED"), "{summary}");
+        assert!(summary.contains("each deliverable"), "{summary}");
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::control::finish_execution(&dir, "# Execution").unwrap();
+        assert!(phase_completion_blocker(&dir).unwrap().is_some());
+        let built = crate::harness::run::DeliverableStatus::Built;
+        crate::harness::run::finish_deliverable(&dir, "D-1", built, "head").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1656,7 +1686,10 @@ mod tests {
             )],
         )
         .unwrap();
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::control::finish_execution(&dir, "# Execution").unwrap();
+        let built = crate::harness::run::DeliverableStatus::Built;
+        crate::harness::run::finish_deliverable(&dir, "D-1", built, "head").unwrap();
         assert!(phase_completion_blocker(&dir).unwrap().is_none());
         crate::harness::state::update_state_typed(&dir, "review.md", &[("verdict", "APPROVED")])
             .unwrap();

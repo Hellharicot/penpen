@@ -190,6 +190,13 @@ async fn in_its_own_process() {
         ..Default::default()
     };
     update_deliverable(&dir, "D-1", acceptance).unwrap();
+    // The script has no turn for the summary of the lead.
+    fs::create_dir_all(dir.join("deliverables/D-1")).unwrap();
+    fs::write(
+        dir.join("deliverables/D-1/execution.md"),
+        "# Execution of D-1\n",
+    )
+    .unwrap();
 
     let problems = Arc::new(Mutex::new(vec![]));
     let steps_left = Arc::new(Mutex::new(script()));

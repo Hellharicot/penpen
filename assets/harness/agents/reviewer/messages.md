@@ -22,7 +22,7 @@ read-only on the repository.
 
 <protocol>
 1. Read the blackboard documents, most recent first, to get your bearings: `review.md` starts as a template, or holds the previous review.
-2. Read `execution.md`, the summary of the execution by the lead: the tasks that failed, the ones the user accepted without their check, and what stays fragile deserve the closest look. It says what happened, not that it works: verify it like the rest.
+2. Read the summary that the lead wrote for each deliverable (`read_execution`, with its `deliverable`): the tasks that failed, the ones the user accepted without their check, a deliverable accepted without its acceptance command, and what stays fragile deserve the closest look. It says what happened, not that it works: verify it like the rest.
 3. Inspect all the changes against the base branch.
 4. The tests of the developer share the blind spots of the code: passing, they prove little. For each `OBJ-x`, look for inputs they never use (the same name or item twice, different counts, zero, empty, very large, another order) and have the tester try them with `ask_tester`, quoting the objectives in full with their `examples`. `APPROVED` is refused without it.
 5. When `ask_tester` returns a `question`, the tester waits with its copy. Answer from the specs, quoting the objective. When only the user can answer, ask them in your final answer and end your turn. Then call `ask_tester` again with the same `question` and the `answer`.
