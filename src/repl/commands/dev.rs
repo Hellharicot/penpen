@@ -130,7 +130,7 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             _ => {}
         }
         if phase == "exec" && is_execution_started()? {
-            harness::repl::run_phase4_loop(config, abort_signal).await?;
+            harness::repl::start_build(config, None)?;
             return Ok(Flow::Continue);
         }
         harness::apply_phase_command(phase)?;
@@ -139,7 +139,7 @@ pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         let start = harness::phases::start_phase_pilot(phase)?;
         harness::set_dev_pilot(config, start.pilot);
         if phase == "exec" {
-            harness::repl::run_phase4_loop(config, abort_signal).await?;
+            harness::repl::start_build(config, None)?;
         } else {
             let (pilot, kickoff) = (start.pilot, start.kickoff);
             harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
@@ -284,4 +284,38 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
     if let Err(err) = routed.await {
         render_error(err);
     }
+}
+
+/// Hands the terminal over to the build for its first question, until it is answered.
+pub fn answer(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+    Box::pin(async move {
+        let waiting = harness::build::waiting();
+        if waiting.is_empty() {
+            say!(Done, "The build asks nothing.");
+            return Ok(Flow::Continue);
+        }
+        if waiting.len() > 1 {
+            say!(Dim, "{} questions wait: the first one now.", waiting.len());
+        }
+        tokio::task::spawn_blocking(harness::build::answer).await?;
+        Ok(Flow::Continue)
+    })
+}
+
+pub fn stop(_call: &Invocation) -> Result<Flow> {
+    match harness::build::stop() {
+        true => say!(Paused, "The build stops where it is — `:resume` goes on."),
+        false => say!(Done, "The build is not running."),
+    }
+    Ok(Flow::Continue)
+}
+
+pub fn resume(call: &Invocation) -> Result<Flow> {
+    if harness::build::is_running() {
+        say!(Done, "The build runs already.");
+        return Ok(Flow::Continue);
+    }
+    check_exec()?;
+    harness::repl::start_build(&call.config, None)?;
+    Ok(Flow::Continue)
 }

@@ -1,0 +1,285 @@
+//! The build lane in the background, while the user talks to the design.
+//!
+//! - What it does shows as one line per step, above the line the user types.
+//! - What it asks waits in a queue: `:answer` hands the terminal over to it for one whole
+//!   question, such as a commit to approve with its diff, then takes it back.
+//! - `:stop` stops it, and `:resume` starts it again from where it was.
+//!
+//! The rest of what it shows is dropped from the screen: it is in the log and in the
+//! sessions of its agents.
+use crate::chat::AppContext;
+use crate::harness::lane::{self, Lane};
+use crate::utils::ui::{Message, Pick, Terminal, Ui};
+use crate::utils::{AbortSignal, create_abort_signal};
+
+use anyhow::Result;
+use parking_lot::{Condvar, Mutex};
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::SyncSender;
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+static SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
+static PRINTER: Mutex<Option<SyncSender<String>>> = Mutex::new(None);
+/// The task or deliverable whose work the user stopped: the lead asks how to go on.
+static STOPPED_ON: Mutex<Option<String>> = Mutex::new(None);
+
+/// Where the lines of the build go while the user types: the REPL gives it.
+pub fn set_printer(sender: SyncSender<String>) {
+    *PRINTER.lock() = Some(sender);
+}
+
+/// One line above the line the user types. Dropped when no REPL reads lines, or when too
+/// many wait: the log has them all.
+pub fn step(text: &str) {
+    let line = format!("  build │ {}", text.lines().next().unwrap_or_default());
+    match PRINTER.lock().as_ref() {
+        Some(printer) => {
+            let _ = printer.try_send(line);
+        }
+        None => Terminal.show(Message::Text(line)),
+    }
+}
+
+pub fn is_running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
+
+/// Starts the build in the background with `work`, unless it runs already. Returns whether
+/// it started.
+pub fn start<F, Fut>(config: &AppContext, work: F) -> Result<bool>
+where
+    F: FnOnce(AppContext, AbortSignal) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()>,
+{
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Ok(false);
+    }
+    crate::utils::ui::set_ui(Box::new(LaneUi));
+    let signal = create_abort_signal();
+    *SIGNAL.lock() = Some(signal.clone());
+    let started = lane::spawn_build(config, move |build| async move {
+        work(build, signal).await;
+        RUNNING.store(false, Ordering::SeqCst);
+    });
+    if let Err(err) = started {
+        RUNNING.store(false, Ordering::SeqCst);
+        return Err(err);
+    }
+    Ok(true)
+}
+
+/// As CTRL+C did when the build ran in front: it stops where it is. Returns whether it ran.
+pub fn stop() -> bool {
+    if !is_running() {
+        return false;
+    }
+    if let Some(signal) = SIGNAL.lock().as_ref() {
+        signal.set_ctrlc();
+    }
+    true
+}
+
+/// The user stopped the work on `id`: the build asks them how the lead goes on.
+pub fn stopped_on(id: &str) {
+    *STOPPED_ON.lock() = Some(id.to_string());
+}
+
+pub fn take_stopped_on() -> Option<String> {
+    STOPPED_ON.lock().take()
+}
+
+/// The questions of the build, and who has the terminal.
+#[derive(Default)]
+struct Queue {
+    waiting: VecDeque<(u64, String)>,
+    /// The question whose turn it is: the user answers it.
+    granted: Option<u64>,
+    next: u64,
+}
+
+static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+    waiting: VecDeque::new(),
+    granted: None,
+    next: 1,
+});
+static CHANGED: Condvar = Condvar::new();
+/// The build has the terminal, for one whole question.
+static HANDED: AtomicBool = AtomicBool::new(false);
+
+/// The terminal, for one whole question of the build: released when dropped.
+pub struct Turn {
+    id: Option<u64>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let Some(id) = self.id else {
+            return;
+        };
+        let mut queue = QUEUE.lock();
+        if queue.granted == Some(id) {
+            queue.granted = None;
+            HANDED.store(false, Ordering::SeqCst);
+        }
+        queue.waiting.retain(|(v, _)| *v != id);
+        CHANGED.notify_all();
+    }
+}
+
+/// In the build, waits until the user gives it the terminal with `:answer`. Anywhere else,
+/// or while the build has it already, it is there at once.
+pub fn turn(title: &str) -> Turn {
+    if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
+        return Turn { id: None };
+    }
+    let mut queue = QUEUE.lock();
+    let id = queue.next;
+    queue.next += 1;
+    queue.waiting.push_back((id, title.to_string()));
+    drop(queue);
+    step(&format!("waits for you: {} — `:answer`", first_line(title)));
+    let mut queue = QUEUE.lock();
+    while queue.granted != Some(id) {
+        CHANGED.wait(&mut queue);
+    }
+    Turn { id: Some(id) }
+}
+
+fn first_line(text: &str) -> &str {
+    text.lines()
+        .find(|v| !v.trim().is_empty())
+        .unwrap_or_default()
+        .trim()
+}
+
+/// What the build waits for, the first first.
+pub fn waiting() -> Vec<String> {
+    QUEUE
+        .lock()
+        .waiting
+        .iter()
+        .map(|(_, v)| first_line(v).to_string())
+        .collect()
+}
+
+/// Gives the terminal to the first question of the build, and waits until it is answered.
+/// Returns `false` when nothing waits.
+pub fn answer() -> bool {
+    let mut queue = QUEUE.lock();
+    let Some((id, _)) = queue.waiting.front().cloned() else {
+        return false;
+    };
+    queue.granted = Some(id);
+    HANDED.store(true, Ordering::SeqCst);
+    CHANGED.notify_all();
+    while queue.granted == Some(id) {
+        CHANGED.wait(&mut queue);
+    }
+    true
+}
+
+/// The build shows nothing but its steps, and asks only once it has the terminal.
+fn is_quiet() -> bool {
+    lane::current() == Lane::Build && !HANDED.load(Ordering::SeqCst)
+}
+
+/// The UI of the whole process once the build can run: as the terminal, except for the
+/// build, which shows only its steps and asks only through `turn`.
+pub struct LaneUi;
+
+impl Ui for LaneUi {
+    /// The build says one line per step: what happens next, what went well or wrong. Its
+    /// details, lists and diffs stay in the log.
+    fn show(&self, message: Message) {
+        if !is_quiet() {
+            return Terminal.show(message);
+        }
+        use crate::utils::ui::Kind;
+        match message {
+            Message::Note(Kind::Next | Kind::Paused | Kind::Warning | Kind::Failed, text) => {
+                step(&text)
+            }
+            Message::Mood { text, .. } => step(&text),
+            _ => {}
+        }
+    }
+
+    fn choose(&self, title: &str, options: &[String]) -> Option<usize> {
+        let _turn = turn(title);
+        Terminal.choose(title, options)
+    }
+
+    fn choose_many(
+        &self,
+        title: &str,
+        options: &[String],
+        chosen: &[usize],
+        help: &str,
+    ) -> Option<Vec<usize>> {
+        let _turn = turn(title);
+        Terminal.choose_many(title, options, chosen, help)
+    }
+
+    fn secret(&self, prompt: &str, help: &str) -> Option<String> {
+        let _turn = turn(prompt);
+        Terminal.secret(prompt, help)
+    }
+
+    fn pick(&self, pick: &Pick) -> Option<usize> {
+        let _turn = turn(&pick.title);
+        Terminal.pick(pick)
+    }
+
+    fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
+        let _turn = turn(prompt);
+        Terminal.confirm(prompt, default_yes)
+    }
+
+    fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
+        let _turn = turn(prompt);
+        Terminal.edit_text(prompt, initial)
+    }
+
+    fn answer(&self, prompt: &str) -> Option<String> {
+        let _turn = turn(prompt);
+        Terminal.answer(prompt)
+    }
+
+    fn start_line(&self) {
+        if !is_quiet() {
+            Terminal.start_line();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{answer, turn, waiting};
+    use crate::chat::AppContext;
+
+    #[test]
+    fn a_question_of_the_build_waits_for_answer() {
+        assert!(!answer(), "nothing waits");
+        // In the design, the terminal is there at once.
+        drop(turn("not queued"));
+        assert!(waiting().is_empty());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle =
+            crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
+                let turn = turn("Commit T-3?\nwith its diff");
+                sender.send(super::is_quiet()).unwrap();
+                drop(turn);
+            })
+            .unwrap();
+        while waiting().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(waiting(), ["Commit T-3?"]);
+        assert!(answer());
+        handle.join().unwrap();
+        assert!(!receiver.recv().unwrap(), "it has the terminal");
+        assert!(waiting().is_empty());
+    }
+}

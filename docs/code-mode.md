@@ -32,7 +32,7 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 
 **Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `%backlogger%` breaks each deliverable into small tasks, each with a success command. `%planner%` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
 
-**Exec.** The deliverables are built one at a time: their tasks one by one, then their acceptance command. See [Each Deliverable](#each-deliverable).
+**Exec.** The deliverables are built one at a time, in the background: their tasks one by one, then their acceptance command. You go on with the specs meanwhile. See [The Build in the Background](#the-build-in-the-background) and [Each Deliverable](#each-deliverable).
 
 **Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
 
@@ -107,6 +107,22 @@ Whatever the level, you are always asked before:
 - a command that you did not list (see [Commands Agents Can Run](tools.md#commands-agents-can-run));
 - a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable;
 - the merge.
+
+## The Build in the Background
+
+Once the plan is approved, the build starts in the background: you keep talking to the design, such as to `%specifier%` about the next increment. What the build does shows as one line per step, above the line you type:
+
+```
+  build │ deliverable D-1: Cart totals
+  build │ task T-1 done.
+  build │ waits for you: Commit feat(cart): totals with discounts? — `:answer`
+```
+
+- `:answer` hands the terminal over to the build for its first question, as a whole: a commit with its diff, a task that failed, a review that waits for you. Then it is yours again.
+- `:stop` stops the build where it is, and `:resume` starts it again from there.
+- When you stop a task, the build asks you how `%lead%` should go on: answer with `:answer`, or leave it empty to keep it stopped.
+
+The rest of what the agents of the build say is in the activity log, and in their conversations.
 
 ## Each Deliverable
 
