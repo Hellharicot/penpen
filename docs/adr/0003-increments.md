@@ -1,6 +1,6 @@
 # ADR 0003: Increments and deliverables
 
-- **Status:** Proposed
+- **Status:** Accepted for steps 1 and 2, which are built. Step 3 is proposed.
 - **Date:** 2026-12-16
 - **Scope:** `src/harness/`, `assets/harness/`, `code` settings in `config.yaml`
 - **Amends:** [ADR 0001](0001-harness.md), principles 4, 5, 6 and 8, the pipeline, and both open questions
@@ -35,8 +35,11 @@ deliverables:
     title: Cart totals
     increment: I-3
     covers: [OBJ-1, OBJ-3]
+    removes: []                 # objectives removed after an earlier deliverable built them
     depends_on: [D-1]
     acceptance: cargo test cart::
+    type: feat                  # its commit, see ADR 0004
+    scope: cart
     tasks:
       - id: T-4
         title: …
@@ -64,14 +67,15 @@ Every document an agent reads describes exactly one version, the one its lane wo
   audit.md                live: the audit of the increment being designed (auditor)
   architecture.md         live: the current design (planner)
   backlog.yaml            the plan: deliverables and their tasks (planner, backlogger)
-  inbox.yaml              spec gaps found in review (reviewer → specifier)
+  inbox.yaml              Rust only: spec gaps found in review (reviewer → specifier)
   explorations/           the design lane's explorations
   review.md               the final review, with `merge_after: feature` only
   state.yaml              Rust only: locks and checksums of the live documents
   run.yaml                Rust only: status of each deliverable and task, outlines,
-                          attempts, base and head commits, review rounds
-  increments/I-3/         frozen on lock: specs.yaml, audit.md, architecture.md,
-                          increment.yaml (the diff from I-2, gate, plan status)
+                          base and head commits, review rounds, what the user approved
+  activity.csv            Rust only: each call, tool and step, with its deliverable and task
+  increments/I-3/         frozen on lock: specs.yaml, then audit.md and architecture.md
+                          once approved, increment.yaml (the diff from I-2, planned)
   deliverables/D-2/       execution.md, review.md, fix.md, explorations/
 ```
 
@@ -81,42 +85,49 @@ The plan and the run are split. Agents write `backlog.yaml`, and only Rust write
 
 Agents never open blackboard files directly. They use its tools, so Rust decides which version each read returns:
 
-| Agent | `read_specs`, `read_audit`, `read_architecture` return | Its working documents |
+| Agent | `read_specs` and `read_architecture` return | Its working documents |
 |---|---|---|
 | specifier | the live specs | `specs.yaml`, `inbox.yaml` |
-| auditor, planner, backlogger | the snapshot of the increment they design, and its diff | `audit.md`, `architecture.md`, `backlog.yaml` |
+| auditor, planner, backlogger | the specs of the increment they design, and its diff with `read_increment`. The architecture is the live one, which the planner writes | `audit.md`, `architecture.md`, `backlog.yaml` |
 | outliner, dev, lead, explorer, fixer | the snapshot of the deliverable's increment | `deliverables/D-n/` of the current deliverable only |
 | reviewer, tester | the snapshot of the deliverable's increment | `deliverables/D-n/review.md` |
-| reviewer, final review | the newest increment the branch was built from | `review.md` |
+| reviewer, final review | the last increment planned | `review.md` |
 
-Read tools also hide finished work. `read_tasks` shows the planner the other deliverables as one line each (title, `covers`, status), never their finished tasks. The code is the source of truth for what was built.
+The agent is the current pilot, which is also set for each sub-agent while it runs. A read says which increment it comes from, and falls back to the live document when the snapshot has none, as after a skipped audit. Rust reads the same versions when it briefs the reviewer, checks the plan and describes a commit.
+
+`read_tasks` gives the plan with the status of each task. Whether it should hide the finished tasks of other deliverables is left to real runs: see the open questions.
 
 ### 4. Freezing work in progress
 
 Rust enforces these rules, and refuses anything else (fail-closed):
 
-- A deliverable that is `building` or `reviewing` is read-only for the planner and the backlogger.
+- A deliverable that has started cannot be removed. It takes new tasks only while `building`, when the lead has the backlogger correct a failed acceptance or a review asks for changes.
 - The build lane reads the specs at the deliverable's increment. An objective edited mid-build is never seen half-changed.
-- When a new increment changes, adds or removes an objective, Rust compares it with the increment each deliverable pinned:
-  - a deliverable still `planned` whose objectives changed becomes `stale`, and the planner re-plans it in place;
-  - a deliverable already `built` or later never runs again. The new increment adds corrective tasks to it, or a new deliverable;
+- When a new increment changes or removes an objective, Rust compares it with what each deliverable covers. **The past is never planned again:**
+  - a deliverable still `planned` whose objectives changed becomes `stale`. The planner plans it again, which pins it to the new increment, or removes it;
+  - a deliverable that has started never runs again. An objective it covered that changed is covered by a new deliverable of the new increment;
+  - an objective removed after a deliverable built it is taken out by a new deliverable that lists it in `removes`, with a task whose success command proves the behavior is gone. Its reviewer gets the objective as it was, and the commits that built it. The deliverable that built it stays as it is;
   - a deliverable that depends on a stale one is not ready.
-- The working tree belongs to the build lane while it builds. The design lane only reads code. The planner records the commit it planned a deliverable against. When files of a deliverable's footprint change after it, the deliverable is marked for a short re-plan. The outliner's check just before each task remains the last guard.
+- `finish_backlog` refuses a plan with a stale deliverable, an objective added or changed that no deliverable of the increment covers, or a built objective removed by none.
+- The working tree belongs to the build lane while it builds. The design lane only reads code. With two lanes (step 3), the planner will record the commit it planned a deliverable against, and a deliverable whose files changed after it will be planned again. The outliner's check just before each task remains the last guard.
 
 ### 5. The life of a deliverable
 
 ```
 planned ──► building ──► built ──► reviewing ──► reviewed ──► [merged]
-   ▲ │                                 │
-   │ └─► stale: re-planned in place    ├─ defect: stated against an OBJ-x
-   │                                   │    → corrective tasks (backlogger, user approves)
-   │                                   │    → building, up to `review_rounds`, then the user decides
-   │                                   └─ spec gap: no OBJ-x states it
-   │                                        → inbox.yaml → the specifier → a next increment
-   └─────────── a new increment adds tasks or deliverables
+   ▲ │         ▲                       │
+   │ │         └── defect: stated against an OBJ-x
+   │ │              → corrective tasks (backlogger, user approves)
+   │ │              → building again, up to `review_rounds`, then the user decides
+   │ │             spec gap: no OBJ-x states it
+   │ │              → inbox.yaml → the specifier → a next increment
+   │ └─► stale: planned again, or removed
+   └──── a new increment adds deliverables
 ```
 
-A deliverable whose acceptance command keeps failing can also be `accepted` by the user without it, after `task_failures` failures. It then goes on like a built one, and its summary says so.
+A deliverable whose acceptance command keeps failing can be accepted by the user without it, after `task_failures` failures. It is then built, reviewed like any other, and its summary and commit say so. After `review_rounds` rejections, the user can also accept it as it is: it is then reviewed, and its commit says the review rejected it.
+
+When the acceptance command fails, no developer works on the deliverable: the lead has its own conversation for it, and chooses the explorer or the fixer, who answer it once each, corrective tasks from the backlogger, or the user.
 
 **The review is per deliverable.** The reviewer reads the objectives of the pinned increment, the deliverable's `execution.md`, and its diff (`base..head`). The tester works as today, in a throwaway copy. The reviewer sorts each finding with one test: can it be stated against an existing `OBJ-x`?
 
@@ -125,14 +136,14 @@ A deliverable whose acceptance command keeps failing can also be `accepted` by t
 
 The verdict on a deliverable depends only on its defects. After `review_rounds` rejections of the same deliverable, the loop stops and the user decides: accept, give advice, or stop.
 
-**The final review** looks at the whole branch, once every deliverable is reviewed. It exists because narrow reviews miss what spans several deliverables. It only runs with `merge_after: feature`, and it requires `test_commands` to pass on the branch, as today. Its defects go to the deliverable that introduced them. When no single deliverable did, they go to a new corrective deliverable. `review_rounds` limits it too.
+**The final review** looks at the whole branch, once every deliverable is reviewed. It exists because narrow reviews miss what spans several deliverables. It only runs with `merge_after: feature`, and it requires `test_commands` to pass on the branch, as today. Its defects are corrected in a new deliverable, as a reviewed one never runs again: it covers their objectives, is a `fix`, and is accepted by the acceptance commands of the deliverables that cover them already. The backlogger writes its tasks from the defects. It is built and reviewed, then the final review comes again. `review_rounds` limits it too, then the user decides in the closing menu. `code.ask_before_corrections: true` asks the user before the corrective deliverable is made.
 
 ### 6. Git
 
-The builds are sequential, so a single work branch is enough, `penpen/<the user's branch>`. A deliverable is the range of commits `base..head`, recorded in `run.yaml`. No branch per deliverable.
+The builds are sequential, so a single work branch is enough, `penpen/<the user's branch>`. A deliverable is the range of commits `base..head`, recorded in `run.yaml`. No branch per deliverable. What the user's branch gets, and how commits are named and signed, is [ADR 0004](0004-git.md).
 
-- **`merge_after: feature`:** deliverables pile up on the work branch. The final review comes before the closing menu, then the feature is merged as today.
-- **`merge_after: deliverable`:** the review of each deliverable is also its integration check: `test_commands` must pass. Then it reaches the user's branch, and the work goes on on the work branch. There is no final review, and the feature ends with its last deliverable.
+- **`merge_after: feature`:** deliverables pile up on the work branch. The final review comes before the closing menu, then the feature reaches the user's branch.
+- **`merge_after: deliverable`:** the review of each deliverable is also its integration check: `test_commands` must pass. Then it reaches the user's branch, and the work goes on on the work branch. There is no final review. When the user declines a merge, the next one carries it. The feature ends with its last deliverable, and a shorter closing menu: close it, add to it from the specs, or decide later.
 
 ### 7. Settings
 
@@ -145,7 +156,7 @@ The two moments the user controls are named after when they happen:
 
 They combine. With `ask_before: merge` and `merge_after: deliverable`, the user confirms each merge.
 
-The review of a deliverable starts as soon as it is built. `code.ask_before_review: true` asks the user first.
+The review of a deliverable starts as soon as it is built. `code.ask_before_review: true` asks the user first, as `code.ask_before_corrections: true` does before a deliverable corrects the final review. The settings of commits are in ADR 0004.
 
 **The limits become settings.** This amends principle 6 of ADR 0001: Rust still owns the limits and enforces them, and no prompt does. Only their values move to the user.
 
@@ -164,11 +175,13 @@ The defaults are the current values. A value below 1 is refused: with `fixer_que
 
 No new agent. Each one keeps its mission. Some get wider inputs:
 
-- **Planner:** designs the increment from its diff, updates `architecture.md`, and cuts the deliverables. Cutting them is design work, so it stays within its mission. It checks coverage at two levels: every objective of the increment is covered by a deliverable, either a new one or a built one whose objectives did not change, and each deliverable's tasks cover its objectives. It locks with `finish_backlog` as today.
+- **Planner:** designs the increment from its diff (`read_increment`), updates `architecture.md`, and cuts the deliverables, with the type and scope of their commits. Cutting them is design work, so it stays within its mission. It plans stale deliverables again and never the past. `finish_backlog` checks coverage at two levels, every objective by a deliverable and every objective of a deliverable by one of its tasks, and the rules of section 4.
+- **Auditor:** audits the objectives the increment added or changed, with the others as context.
 - **Backlogger:** breaks one deliverable at a time into tasks, and turns review defects into corrective tasks.
-- **Lead:** unchanged for each task. It writes `execution.md` for each deliverable. Its conversation for a task lasts until the deliverable is reviewed, as a defect can bring the task back.
-- **Reviewer:** reviews each deliverable and sorts findings into defects and spec gaps. With `merge_after: feature`, it also writes the final review.
-- **Specifier:** also reads `inbox.yaml`, and discusses each gap with the user.
+- **Lead:** unchanged for each task. It routes a failed acceptance as it routes a failed task, and writes `execution.md` for each deliverable. Its notes for later attempts go to `run.yaml` with `note_task`, and it changes the plan only through the backlogger.
+- **Fixer:** diagnoses a deliverable whose acceptance fails as well as a task.
+- **Reviewer:** reviews each deliverable and sorts findings into defects and spec gaps, then writes the final review with `merge_after: feature`. Its user asks it questions while it reviews.
+- **Specifier:** also reads `inbox.yaml`, discusses each gap with the user and resolves it, and tells the user when a change touches what is already built.
 
 ### 9. Running the lanes
 
@@ -181,14 +194,18 @@ No new agent. Each one keeps its mission. Some get wider inputs:
 
 **The build lane never prints or prompts.** Its approvals and escalations become pending requests. The lane waits on them while the design lane goes on. This depends on the UI layer of [ADR 0002](0002-tui.md) (foundation 1): an interface that sends events and asks questions. How the user sees and switches between the lanes is left to that work.
 
+**A helper follows its caller.** The explorer answers the specifier and the planner as well as the lead. With two lanes, the version it reads must be that of whoever called it, not of the deliverable being built.
+
 ## Rollout
 
 Each step is useful on its own:
 
-0. **The UI layer** of ADR 0002, harness first. A prerequisite for step 3, and useful before it.
-1. **Deliverables, still sequential.** Split `backlog.yaml` and `run.yaml`, per-deliverable folders, the review per deliverable with defects and spec gaps, `review_rounds`, `ask_before`, `merge_after`, and the limits as settings. A defect found in review no longer starts the pipeline over.
-2. **Increments.** Snapshots on lock, the diff, versioned reads, `stale`, partial re-planning, the inbox, the architecture updated from the previous one. A changed spec no longer starts the pipeline over.
-3. **Two lanes.** The engine, the background build lane, pending requests. The user refines the specs while the build runs.
+0. **The UI layer** of ADR 0002, harness first. A prerequisite for step 3, and useful before it. *To do.*
+1. **Deliverables, still sequential.** Split `backlog.yaml` and `run.yaml`, per-deliverable folders, the review per deliverable with defects and spec gaps, `review_rounds`, `ask_before`, `merge_after`, and the limits as settings. A defect found in review no longer starts the pipeline over. *Built.*
+2. **Increments.** Snapshots on lock, the diff, versioned reads, `stale`, partial re-planning, the inbox, the architecture updated from the previous one. A changed spec no longer starts the pipeline over. *Built.*
+3. **Two lanes.** The engine, the background build lane, pending requests, the footprint check, helpers that follow their caller. The user refines the specs while the build runs. *To do.*
+
+Each step logs what it does in `activity.csv`, with the deliverable and the task each row is about, so that real runs can be diagnosed.
 
 ## What changes in ADR 0001
 
@@ -213,6 +230,8 @@ Each step is useful on its own:
 ## Open questions
 
 - **The user's attention.** How escalations from the build lane show up without taking over a conversation, and how the user switches lanes. Left to the UI work of ADR 0002.
-- **Removed objectives.** When an increment removes an objective that a built deliverable covers, the planner plans the removal as corrective tasks. Whether the reviewer should check that the code is gone, and how, is open.
 - **The final review and a newer increment.** When every deliverable is reviewed but a newer increment is still being designed, the user chooses whether to wait for it. Whether PenPen should suggest a choice is open.
-- **Archives.** A feature now has several increments and deliverables. Archives are records of whole runs: `:reload` was removed, as a closed feature cannot be resumed.
+- **Hiding finished work.** `read_tasks` gives the whole plan. If real runs show the planner lost in the tasks of earlier deliverables, it should show them as one line each.
+- **Explorations.** They are still cleared at each new task, as ADR 0001 says, so a deliverable keeps only those of its last task. Whether to keep them all is left to real runs.
+
+Archives are records of whole runs, to read and diagnose: `:reload` was removed, as a closed feature could never be resumed.
