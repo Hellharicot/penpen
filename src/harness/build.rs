@@ -274,12 +274,28 @@ impl Ui for LaneUi {
             Terminal.start_line();
         }
     }
+
+    fn shows_streams(&self) -> bool {
+        !is_quiet()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{answer, turn, waiting};
     use crate::chat::AppContext;
+
+    #[tokio::test]
+    async fn a_reply_is_drained_until_done_while_its_sender_lives() {
+        use crate::client::SseEvent;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(SseEvent::Text("hello".into())).unwrap();
+        tx.send(SseEvent::Done).unwrap();
+        let drained = crate::render::drain_stream(rx);
+        let drained = tokio::time::timeout(std::time::Duration::from_secs(1), drained);
+        assert!(drained.await.is_ok(), "it waited for the sender to go");
+        drop(tx);
+    }
 
     #[test]
     fn a_question_of_the_build_waits_for_answer() {
