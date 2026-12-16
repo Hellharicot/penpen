@@ -131,6 +131,16 @@ impl Edit {
         reveals.then(|| "Git may start to track files that it ignores".to_string())
     }
 
+    /// Why this edit is sensitive (untracked/ignored, reveals ignored files, dotfile,
+    /// or inside PenPen's config directory) so non-YOLO auto-modes still ask the user.
+    pub fn sensitive_risk(&self) -> Option<String> {
+        let mut paths = vec![self.target.path.as_path()];
+        if let Action::Move { to } = &self.action {
+            paths.push(&to.path);
+        }
+        self.danger().or_else(|| risk(&self.root, &paths))
+    }
+
     /// For an editor to show and ask.
     pub fn proposal(&self) -> Proposal {
         let path = &self.target.path;

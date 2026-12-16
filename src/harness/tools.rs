@@ -3,7 +3,7 @@
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{
-    AskBefore, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, MergeAfter, Settings,
+    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, MergeAfter, Settings,
 };
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
@@ -24,7 +24,7 @@ use crate::harness::lsp::{
 };
 use crate::harness::oracle::{
     Decision, decide, describe_listed_commands, eval_git_diff, is_listed_check, is_oracle_tool,
-    run_command, verify_branch, verify_task,
+    names_branch, run_command, touches_git_branch, verify_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::routing::{Caller, ask_caller};
@@ -285,6 +285,26 @@ fn log_tool_event(context: &AppContext, event: &str, call: &ToolCall, detail: &s
     );
 }
 
+fn log_auto_approved(context: &AppContext, tool: &str, detail: &str, mode: AutoMode) {
+    if !is_code_mode(context) {
+        return;
+    }
+    let pilot = current_pilot(context).unwrap_or_default();
+    let entry = format!("{}: {}", mode.name(), detail);
+    log_event(
+        &context.settings.harness,
+        pilot.trim_matches('%'),
+        "auto_approved",
+        tool,
+        &entry,
+        "",
+        0,
+        0,
+        0,
+        0.0,
+    );
+}
+
 fn to_output(result: Result<Option<Value>>) -> Value {
     match result {
         Ok(output) => output.unwrap_or(Value::Null),
@@ -461,6 +481,13 @@ fn describe_deliverable_change(dir: &Path, call: &ToolCall) -> Option<String> {
 }
 
 async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
+    let mode = context.settings.auto_mode();
+    if mode.auto_approves_backlog() {
+        let detail = printable(change);
+        say!(Dim, "Auto-approved ({}): backlog change — {detail}", mode.badge());
+        log_auto_approved(context, "backlog", &detail, mode);
+        return true;
+    }
     if !*IS_STDIN_TERMINAL {
         tell_refused(&format!("not done: {}", printable(change)));
         return false;
@@ -545,6 +572,12 @@ async fn check_report(
     if refusal.is_some() || approval(context) == AskBefore::Merge {
         return Ok(refusal);
     }
+    let mode = context.settings.auto_mode();
+    if mode.auto_approves_commits() {
+        say!(Dim, "Auto-approved ({}): commit {}.", mode.badge(), task.id);
+        log_auto_approved(context, "commit", &task.id, mode);
+        return Ok(None);
+    }
     let title = match str_argument(call, "title").trim() {
         "" => &task.title,
         title => title,
@@ -598,7 +631,8 @@ async fn edit(
         None => {
             let diff = edit.describe()?;
             let danger = edit.danger();
-            ask_change(context, &diff, danger).await
+            let sensitive = edit.sensitive_risk();
+            ask_change(context, &diff, danger, sensitive).await
         }
     };
     if let Some(refusal) = refusal {
@@ -627,7 +661,31 @@ async fn ask_change(
     context: &AppContext,
     diff: &[String],
     danger: Option<String>,
+    sensitive: Option<String>,
 ) -> Option<Value> {
+    let mode = context.settings.auto_mode();
+    if mode.auto_approves_dangerous() {
+        print_diff(diff, MAX_DIFF_LINES);
+        if let Some(why) = &sensitive {
+            say!(
+                Warning,
+                "Auto-approved ({} — sensitive path): {}.",
+                mode.badge(),
+                printable(why)
+            );
+            log_auto_approved(context, "edit", why, mode);
+        } else {
+            say!(Dim, "Auto-approved ({}): file change.", mode.badge());
+            log_auto_approved(context, "edit", "file change", mode);
+        }
+        return None;
+    }
+    if mode.auto_approves_edits() && sensitive.is_none() {
+        print_diff(diff, MAX_DIFF_LINES);
+        say!(Dim, "Auto-approved ({}): file change.", mode.badge());
+        log_auto_approved(context, "edit", "file change", mode);
+        return None;
+    }
     if danger.is_none() && approval(context) != AskBefore::Edit {
         print_diff(diff, MAX_DIFF_LINES);
         return None;
@@ -662,7 +720,11 @@ async fn rename(
             };
             ask_editor(editor, proposal, abort_signal.as_ref()).await
         }
-        None => ask_change(context, &lines, danger).await,
+        None => {
+            let root = project.canonicalize()?;
+            let sensitive = danger.clone().or_else(|| risk(&root, &rename.files()));
+            ask_change(context, &lines, danger, sensitive).await
+        }
     };
     if let Some(refusal) = refusal {
         return Ok(refusal);
@@ -687,8 +749,17 @@ async fn delegate(
 ) -> Value {
     let signal = create_abort_signal();
     let caller = Caller::listen();
-    let result =
-        eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())).await;
+    let forward_abort = async {
+        if let Some(ref outer) = abort_signal {
+            crate::utils::wait_abort_signal(outer).await;
+            signal.set_ctrlc();
+        }
+        std::future::pending::<()>().await
+    };
+    let result = tokio::select! {
+        res = eval_delegate_tool(context, &call.name, &call.arguments, Some(signal.clone())) => res,
+        _ = forward_abort => unreachable!(),
+    };
     let question = caller.take_question();
     if let (Ok(Some(output)), Some(question)) = (&result, question) {
         return json!({
@@ -700,6 +771,9 @@ async fn delegate(
                 call.name
             ),
         });
+    }
+    if abort_signal.as_ref().is_some_and(|s| s.aborted()) {
+        return json!({"interrupted": "The user interrupted the turn."});
     }
     if result.is_ok() || !signal.aborted_ctrlc() {
         return to_output(result);
@@ -850,11 +924,6 @@ fn base_branch(context: &AppContext) -> Option<String> {
     spec_state(&project_harness_dir().ok()?).ok()?.base_branch
 }
 
-fn names_branch(line: &str, branch: &str) -> bool {
-    let is_separator = |c: char| !(c.is_alphanumeric() || "-_./".contains(c));
-    line.contains("git") && line.split(is_separator).any(|v| v == branch)
-}
-
 /// Returns the refusal, if any. Only an explicit yes allows the command: without a TTY,
 /// or if the menu is cancelled, the answer is no.
 async fn ask_authorization(
@@ -863,6 +932,33 @@ async fn ask_authorization(
     line: &str,
     reason: &str,
 ) -> Option<Value> {
+    let mode = context.settings.auto_mode();
+    let base = base_branch(context);
+    let touches_branch = touches_git_branch(line, base.as_deref());
+    if mode.auto_approves_dangerous() {
+        if touches_branch {
+            say!(
+                Warning,
+                "Auto-approved ({} — branch command): `{}`",
+                mode.badge(),
+                printable(line)
+            );
+        } else {
+            say!(Dim, "Auto-approved ({}): `{}`", mode.badge(), printable(line));
+        }
+        log_auto_approved(context, &call.name, &printable(line), mode);
+        return None;
+    }
+    let auto_allowed = !touches_branch
+        && match call.name.as_str() {
+            "run_oracle" => mode.auto_approves_tests(),
+            _ => mode.auto_approves_writes(),
+        };
+    if auto_allowed {
+        say!(Dim, "Auto-approved ({}): `{}`", mode.badge(), printable(line));
+        log_auto_approved(context, &call.name, &printable(line), mode);
+        return None;
+    }
     if !*IS_STDIN_TERMINAL {
         tell_refused(&format!("`{}` did not run", printable(line)));
         return Some(json!({"error": REFUSED, "reason": reason}));
@@ -871,9 +967,12 @@ async fn ask_authorization(
         return Some(json!({"error": REFUSED}));
     };
     let tool = call.name.clone();
-    let warning = base_branch(context)
+    let warning = base
         .filter(|v| names_branch(line, v))
         .map(|v| format!("\n{WARNING} It names `{v}`, your branch."))
+        .or_else(|| {
+            touches_branch.then(|| format!("\n{WARNING} It touches a git branch (not auto-approved)."))
+        })
         .unwrap_or_default();
     print_intervention_banner(
         context,
@@ -1680,4 +1779,60 @@ mod tests {
         let error = ask().await["error"].as_str().unwrap().to_string();
         assert!(error.contains("request_info"), "{error}");
     }
+    #[test]
+    fn auto_modes_enforce_test_yes_man_and_yolo_boundaries() {
+        use crate::config::settings::AutoMode;
+
+        in_repository("auto-modes", |dir| {
+            std::fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap();
+            std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+            let config = test_config();
+            config.settings.harness.write().ask_before = AskBefore::Edit;
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let run = |mode: AutoMode, tool: &str, args: Value| {
+                config.settings.set_auto_mode(mode);
+                let results = eval_tool_calls(&config, vec![call(tool, args)], None);
+                runtime.block_on(results).unwrap().remove(0).output
+            };
+
+            // Test mode: auto-approves unlisted run_oracle, still blocks run_write and git branch commands.
+            let ok_oracle = run(AutoMode::Test, "run_oracle", json!({"command": "sh -c 'echo ok'"}));
+            assert_eq!(ok_oracle["exit_code"], 0, "{ok_oracle}");
+            let denied_write = run(AutoMode::Test, "run_write", json!({"command": "sh -c 'echo w'"}));
+            assert!(denied_write["error"].is_string(), "{denied_write}");
+            let denied_branch = run(AutoMode::Test, "run_oracle", json!({"command": "git checkout -b nope"}));
+            assert!(denied_branch["error"].is_string(), "{denied_branch}");
+
+            // YesMan: auto-approves run_write and safe edits, still blocks sensitive dotfiles and branch commands.
+            let ok_write = run(AutoMode::YesMan, "run_write", json!({"command": "sh -c 'echo w'"}));
+            assert_eq!(ok_write["exit_code"], 0, "{ok_write}");
+            let ok_edit = run(
+                AutoMode::YesMan,
+                "write_file",
+                json!({"path": "a.rs", "content": "fn b() {}\n"}),
+            );
+            assert!(ok_edit["error"].is_null(), "{ok_edit}");
+            let denied_env = run(
+                AutoMode::YesMan,
+                "write_file",
+                json!({"path": ".env", "content": "SECRET=2\n"}),
+            );
+            assert!(denied_env["error"].is_string(), "{denied_env}");
+            let denied_branch_ym = run(
+                AutoMode::YesMan,
+                "run_write",
+                json!({"command": "git switch -c blocked"}),
+            );
+            assert!(denied_branch_ym["error"].is_string(), "{denied_branch_ym}");
+
+            // YOLO: auto-approves even sensitive paths on the agent side.
+            let yolo_env = run(
+                AutoMode::Yolo,
+                "write_file",
+                json!({"path": ".env", "content": "SECRET=3\n"}),
+            );
+            assert!(yolo_env["error"].is_null(), "{yolo_env}");
+        });
+    }
+
 }

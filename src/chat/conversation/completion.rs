@@ -1,5 +1,6 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, list_agents, list_user_agents};
+use crate::config::settings::AutoMode;
 use crate::utils::fuzzy_filter;
 
 use std::collections::HashSet;
@@ -35,12 +36,26 @@ impl Conversation {
                     }
                 }
                 ":agent" => map_completion_values(list_agents()),
+                ":auto" => AutoMode::ALL
+                    .iter()
+                    .map(|m| (m.name().to_string(), Some(m.description().to_string())))
+                    .collect(),
                 ":set" => {
                     let mut values = SETTABLE.to_vec();
                     values.sort_unstable();
                     values
                         .into_iter()
-                        .map(|v| (format!("{v} "), None))
+                        .map(|v| {
+                            let desc = match v {
+                                "temperature" => Some("sampling randomness (0.0..2.0 or null)"),
+                                "top_p" => Some("nucleus sampling (0.0..1.0 or null)"),
+                                "max_output_tokens" => Some("max tokens per reply (or null)"),
+                                "reasoning" => Some("reasoning effort (none, low, medium, high)"),
+                                "use_tools" => Some("enabled tools/toolkits (all or comma list)"),
+                                _ => None,
+                            };
+                            (format!("{v} "), desc.map(str::to_string))
+                        })
                         .collect()
                 }
                 _ => vec![],
@@ -72,8 +87,15 @@ impl Conversation {
                         .map(|v| format!("{prefix}{v}"))
                         .collect()
                 }
-                // Any value is accepted: the Mistral API validates it.
-                "reasoning" => vec![],
+                // Common reasoning levels; arbitrary provider values remain accepted.
+                "reasoning" => vec![
+                    "none".to_string(),
+                    "low".to_string(),
+                    "medium".to_string(),
+                    "high".to_string(),
+                    "null".to_string(),
+                ],
+                "temperature" | "top_p" => vec!["null".to_string()],
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();

@@ -105,6 +105,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":config", "Edit config.yaml: how PenPen behaves", always, Plain(general::config)),
         c(":clients", "Edit clients.yaml: your providers and models", always, Plain(general::clients)),
         c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
+        c(":auto", "Show or switch auto-approval mode (Shift+Tab)", always, Plain(general::auto)),
         c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
         // Messages
@@ -341,7 +342,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 21, "few enough to know them all");
+        assert_eq!(count, 22, "few enough to know them all");
     }
 
     #[test]
@@ -377,7 +378,7 @@ mod tests {
             assert!(is_valid(name, code) && !is_valid(name, chat), "{name}");
         }
         for name in [
-            ":help", ":info", ":config", ":model", ":stats", ":file", ":set", ":exit",
+            ":help", ":info", ":config", ":model", ":stats", ":file", ":set", ":auto", ":exit",
         ] {
             assert!(is_valid(name, code) && is_valid(name, chat), "{name}");
         }

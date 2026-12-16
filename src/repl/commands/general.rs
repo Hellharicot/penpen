@@ -2,6 +2,7 @@
 use super::menu::choose_model;
 use super::{Flow, Invocation, REPL_COMMANDS};
 use crate::chat::Conversation;
+use crate::config::settings::AutoMode;
 use crate::utils::ui::{say, show};
 
 use anyhow::{Result, bail};
@@ -73,6 +74,65 @@ pub fn set(call: &Invocation) -> Result<Flow> {
         None => {
             for (key, value) in call.config.conversation.read().settable() {
                 show!("{key:<24}{value}");
+            }
+        }
+    }
+    Ok(Flow::Continue)
+}
+
+
+/// `:auto [normal|test|yes_man|yolo|next]`: inspect or change session auto-approval mode.
+pub fn auto(call: &Invocation) -> Result<Flow> {
+    let settings = &call.config.settings;
+    match call.args().map(str::trim).filter(|v| !v.is_empty()) {
+        None => {
+            let current = settings.auto_mode();
+            let cycle = settings.tui.read().auto_modes.clone();
+            let cycle_str = cycle
+                .iter()
+                .map(|m| m.name())
+                .collect::<Vec<_>>()
+                .join(" → ");
+            show!("Auto-approval mode: {} ({})", current.badge(), current.description());
+            show!();
+            for mode in AutoMode::ALL {
+                let marker = if mode == current { "*" } else { " " };
+                let in_cycle = if cycle.contains(&mode) {
+                    ""
+                } else {
+                    " [not in Shift+Tab]"
+                };
+                show!(
+                    "  {marker} {:<10} {}{}",
+                    mode.name(),
+                    mode.description(),
+                    in_cycle
+                );
+            }
+            show!();
+            say!(Dim, "Shift+Tab cycle: {cycle_str} (configure via `tui.auto_modes`).");
+        }
+        Some(arg) => {
+            let mode = if arg.eq_ignore_ascii_case("next") || arg.eq_ignore_ascii_case("cycle") {
+                settings.cycle_auto_mode()
+            } else {
+                let parsed = AutoMode::parse(arg)?;
+                settings.set_auto_mode(parsed);
+                parsed
+            };
+            if mode == AutoMode::Yolo {
+                say!(
+                    Warning,
+                    "Auto-mode set to YOLO — {} (session only).",
+                    mode.description()
+                );
+            } else {
+                say!(
+                    Done,
+                    "Auto-mode set to {} — {} (session only).",
+                    mode.badge(),
+                    mode.description()
+                );
             }
         }
     }
