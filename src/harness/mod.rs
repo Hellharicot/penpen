@@ -46,9 +46,7 @@ pub mod yaml_text;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
-use crate::harness::archive::{
-    archive_session, delete_session, list_archives, restore_session, set_aside,
-};
+use crate::harness::archive::{archive_session, delete_session};
 use crate::harness::assets::blackboard_template;
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::state::{read_state_file, update_state_typed};
@@ -519,7 +517,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             let current = current_repo_fingerprint(&harness_dir)?;
             if crate::harness::state::repo_changed(saved.as_deref(), &current) {
                 let options = vec![
-                    "Resume it anyway, on the `penpen` branch".to_string(),
+                    "Resume it anyway, on its work branch".to_string(),
                     "Archive it and start from scratch".to_string(),
                     "Delete it and start from scratch".to_string(),
                     "Cancel".to_string(),
@@ -1014,131 +1012,13 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     Ok(())
 }
 
-/// The branch may have been made again since, for another feature.
-fn has_work_of(archive: &Path) -> Result<bool> {
-    let saved = crate::harness::state::repo_fingerprint(archive);
-    let Some(commit) = saved.as_deref().and_then(|v| v.split('|').nth(1)) else {
-        return Ok(true);
-    };
-    let parent = crate::harness::close::parent_branch(archive)?;
-    git_ok(&[
-        "merge-base",
-        "--is-ancestor",
-        commit,
-        &workbench_branch(&parent),
-    ])
-}
-
-pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<()> {
-    project::check_at_root()?;
-    let root = project::project_root()?;
-    project::check_private_folder(&root)?;
-    let dir = project_harness_dir()?;
-    let mut archives = list_archives()?;
-    if archives.is_empty() {
-        bail!("No archived session for this project.");
-    }
-    let index = match name {
-        Some(name) => archives.iter().position(|v| v.name == name),
-        None => {
-            let labels = archives
-                .iter()
-                .map(|v| format!("{}  {}", v.name, v.description()))
-                .collect();
-            match select_menu("Available archives:", labels) {
-                Some(i) => Some(i),
-                None => bail!("Reload cancelled."),
-            }
-        }
-    };
-    let Some(index) = index else {
-        bail!("Unknown archive `{}`.", name.unwrap_or_default());
-    };
-    let archive = archives.swap_remove(index);
-    // Before any change: a failed reload must leave everything as it was.
-    if is_git_dirty()? {
-        bail!("Dirty Git working tree: commit or stash before `:reload`.");
-    }
-    let parent = crate::harness::close::parent_branch(&archive.path)?;
-    let workbench = workbench_branch(&parent);
-    if !workbench_exists(&parent)? {
-        bail!(
-            "`{workbench}` no longer exists: the work of this archive is gone, so it cannot be resumed."
-        );
-    }
-    if !has_work_of(&archive.path)? {
-        bail!("The work of this archive is not in `{workbench}` anymore, so it cannot be resumed.");
-    }
-    if dir.join("specs.yaml").exists() {
-        let question = format!(
-            "A session is in progress. Archive it and reload `{}`?",
-            archive.name
-        );
-        if confirm(&question, true) != Some(true) {
-            bail!("Reload cancelled.");
-        }
-    }
-    checkout_workbench(&parent)?;
-    if dir.join("specs.yaml").exists() {
-        let archived = archive_session(&dir, &timestamp())?;
-        say!(
-            Done,
-            "Current session archived in `{}`.",
-            archived.display()
-        );
-    } else if dir.exists() {
-        // Leftovers would mix with the archive.
-        set_aside(&dir, &timestamp())?;
-    }
-    project::keep_out_of_git(&root)?;
-    create_dir_all(&dir)?;
-    crate::harness::routing::purge_ram(config)?;
-    restore_session(&archive.path, &dir)?;
-    record_repo_state();
-    crate::harness::activity::log_event(
-        &config.settings.harness,
-        "",
-        "reload",
-        "",
-        &format!("resumed from archive `{}`", archive.name),
-        "",
-        0,
-        0,
-        0,
-        0.0,
-    );
-    config
-        .conversation
-        .write()
-        .set_working_mode(WorkingMode::Dev)?;
-    clear_role_for_dev(config);
-    force_stream_in_dev(config);
-    {
-        // Those of the archive, which may be less.
-        let mut conversation = config.conversation.write();
-        dev_state_mut(&mut conversation).usage = Default::default();
-        conversation.forget_turn();
-    }
-    restore_usage(config, &dir);
-    let phase = crate::harness::state::current_phase(&dir)?;
-    set_dev_pilot(config, phase.pilot());
-    say!(
-        Done,
-        "Resumed from archive `{}` (branch `{workbench}`): {}, pilot {}.",
-        archive.name,
-        phase.as_str(),
-        phase.pilot()
-    );
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        AppContext, CWD_TEST_LOCK, Path, PathBuf, Result, WorkingMode, apply_orphan_session_choice,
-        bail, create_dir_all, current_repo_fingerprint, ensure_blackboard_file, init_blackboard,
-        project_harness_dir, read_state_file, reload_archive, rev_list_count_beyond,
-        sanitize_commit_subject, timestamp, update_state_typed, verify_git_integrity, write,
+        CWD_TEST_LOCK, Path, PathBuf, Result, apply_orphan_session_choice, bail, create_dir_all,
+        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, read_state_file,
+        rev_list_count_beyond, sanitize_commit_subject, timestamp, update_state_typed,
+        verify_git_integrity, write,
     };
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
@@ -1454,95 +1334,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // the guard must span the cwd change
-    async fn reload_archive_dirty_tree_aborts_before_any_mutation() {
-        let root = env::temp_dir().join(format!(
-            "penpen-reload-dirty-{}-{}",
-            std::process::id(),
-            timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        create_dir_all(&root).unwrap();
-
-        let repo = root.join("repo");
-        create_dir_all(&repo).unwrap();
-        let git_in = |args: &[&str]| {
-            run_command_with_output("git", args, None).unwrap();
-        };
-        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
-        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
-        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
-        write(repo.join("f.txt"), "a").unwrap();
-        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
-        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
-        write(repo.join("dirty.txt"), "uncommitted").unwrap();
-        assert!(is_git_dirty_in(&repo));
-
-        let dir = {
-            let _guard = CWD_TEST_LOCK.lock().unwrap();
-            let cwd = env::current_dir().unwrap();
-            env::set_current_dir(&repo).unwrap();
-            let dir = project_harness_dir().unwrap();
-            env::set_current_dir(cwd).unwrap();
-            dir
-        };
-        let archive = dir.join("archive").join("2024-01-01T00-00-00");
-        create_dir_all(&archive).unwrap();
-        for name in crate::harness::state::BLACKBOARD_FILES {
-            write(archive.join(name), "# x\n").unwrap();
-        }
-        write(
-            archive.join(crate::harness::backlog::BACKLOG_FILE),
-            "deliverables: []\n",
-        )
-        .unwrap();
-        write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
-        create_dir_all(&dir).unwrap();
-        write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
-        crate::harness::project::keep_out_of_git(&repo).unwrap();
-        assert!(
-            is_git_dirty_in(&repo),
-            "the change of the user is still seen"
-        );
-
-        let config: AppContext = AppContext::default();
-        config
-            .conversation
-            .write()
-            .set_working_mode(WorkingMode::Repl)
-            .unwrap();
-
-        let res = {
-            let _guard = CWD_TEST_LOCK.lock().unwrap();
-            let cwd = env::current_dir().unwrap();
-            env::set_current_dir(&repo).unwrap();
-            let res = reload_archive(&config, Some("2024-01-01T00-00-00")).await;
-            env::set_current_dir(cwd).unwrap();
-            res
-        };
-
-        let err = res.unwrap_err().to_string();
-        assert!(
-            err.contains("commit or stash before `:reload`"),
-            "expected dirty-tree error, got: {err}"
-        );
-        let copied = std::fs::read_to_string(dir.join("specs.yaml")).unwrap();
-        assert!(
-            copied.contains("objectives: []"),
-            "root specs.yaml must be untouched: {copied}"
-        );
-        let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
-        assert_eq!(archives, 1, "only the pre-existing archive must remain");
-        assert_eq!(
-            config.conversation.read().working_mode,
-            WorkingMode::Repl,
-            "working mode must be unchanged"
-        );
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     #[test]
     fn only_an_explicit_no_unlocks_a_changed_document() {
         use crate::harness::state::{Status, record_checksum, spec_state};
@@ -1625,16 +1416,6 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    fn is_git_dirty_in(repo: &Path) -> bool {
-        let (ok, stdout, _) = run_command_with_output(
-            "git",
-            &["-C", &repo.to_string_lossy(), "status", "--porcelain"],
-            None,
-        )
-        .unwrap();
-        ok && !stdout.trim().is_empty()
     }
 
     #[test]

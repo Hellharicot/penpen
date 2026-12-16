@@ -9,7 +9,7 @@ use crate::harness::state::{Phase, Status};
 use crate::render::render_error;
 use crate::utils::icons::WARNING;
 use crate::utils::ui::{self, say, show};
-use crate::utils::{AbortSignal, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL};
+use crate::utils::{AbortSignal, IS_STDIN_TERMINAL};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -230,17 +230,6 @@ fn backlog_status(dir: &std::path::Path) -> Result<Status> {
 pub fn next(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         harness::repl::next_phase(&call.config, call.abort_signal.clone()).await?;
-        Ok(Flow::Continue)
-    })
-}
-
-pub fn reload(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
-    Box::pin(async move {
-        // It starts CODE mode too.
-        if !*IS_STDIN_TERMINAL {
-            bail!("{CODE_NEEDS_TERMINAL}");
-        }
-        harness::reload_archive(&call.config, call.args()).await?;
         Ok(Flow::Continue)
     })
 }
