@@ -40,6 +40,8 @@ tui:
       text: bright_white
     - fields: [tokens, cost]
   status_style: blocks            # Segments on blocks, linked to the input. Or plain: one line
+  # Auto-approval modes cycled with Shift+Tab: normal, test, yes_man, yolo (`yolo` excluded by default)
+  auto_modes: [normal, test, yes_man]
 
 # ---- Colors ----
 # PenPen uses the 16 colors of your terminal, so it takes the look of its theme. To change

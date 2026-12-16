@@ -246,6 +246,120 @@ impl StatusSegment {
     }
 }
 
+/// Session-scoped approval automation mode, cycled with Shift+Tab or set via `:auto`.
+/// Never persisted across sessions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoMode {
+    /// Ask as configured (`code.ask_before` and tool policies).
+    #[default]
+    Normal,
+    /// Auto-approve test/oracle commands (still asks for edits, writes, commits, branch/merge).
+    #[serde(alias = "yes_test", alias = "yes-test", alias = "yestest")]
+    Test,
+    /// Auto-approve agent edits, commands, commits, and backlog changes — never merges,
+    /// sensitive paths, or git commands touching branches.
+    #[serde(alias = "yes-man", alias = "yesman")]
+    YesMan,
+    /// Auto-approve everything on the agent side.
+    Yolo,
+}
+
+impl AutoMode {
+    pub const ALL: [Self; 4] = [Self::Normal, Self::Test, Self::YesMan, Self::Yolo];
+    /// Default Shift+Tab cycle: YOLO is intentionally excluded unless configured.
+    pub const DEFAULT_CYCLE: [Self; 3] = [Self::Normal, Self::Test, Self::YesMan];
+
+    pub fn parse(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "normal" | "off" | "none" => Ok(Self::Normal),
+            "test" | "yes_test" | "yes-test" | "yestest" => Ok(Self::Test),
+            "yes_man" | "yes-man" | "yesman" | "yes" => Ok(Self::YesMan),
+            "yolo" => Ok(Self::Yolo),
+            other => bail!(
+                "Unknown auto mode `{other}`: use `normal`, `test`, `yes_man`, or `yolo`"
+            ),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Test => "test",
+            Self::YesMan => "yes_man",
+            Self::Yolo => "yolo",
+        }
+    }
+
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Normal => "NORMAL",
+            Self::Test => "YES TEST",
+            Self::YesMan => "YES MAN",
+            Self::Yolo => "YOLO",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Normal => "ask as configured",
+            Self::Test => "auto-approve test/oracle commands",
+            Self::YesMan => "auto-approve agent actions (except merge, branch commands, sensitive paths)",
+            Self::Yolo => "auto-approve EVERYTHING on the agent side",
+        }
+    }
+
+    pub fn short_description(self) -> &'static str {
+        match self {
+            Self::Normal => "ask as configured",
+            Self::Test => "auto-approve tests",
+            Self::YesMan => "auto edits/cmds (no merge/branch)",
+            Self::Yolo => "auto-approve everything",
+        }
+    }
+
+    /// Returns the next mode in `cycle`, wrapping around. If `self` is not in `cycle`
+    /// (for example `Yolo` set via `:auto yolo` when excluded from Shift+Tab), returns the
+    /// first mode in `cycle` (usually `Normal`).
+    pub fn next_in(self, cycle: &[Self]) -> Self {
+        if cycle.is_empty() {
+            return Self::Normal;
+        }
+        match cycle.iter().position(|&m| m == self) {
+            Some(idx) => cycle[(idx + 1) % cycle.len()],
+            None => cycle[0],
+        }
+    }
+
+    pub fn auto_approves_tests(self) -> bool {
+        matches!(self, Self::Test | Self::YesMan | Self::Yolo)
+    }
+
+    pub fn auto_approves_edits(self) -> bool {
+        matches!(self, Self::YesMan | Self::Yolo)
+    }
+
+    pub fn auto_approves_writes(self) -> bool {
+        matches!(self, Self::YesMan | Self::Yolo)
+    }
+
+    pub fn auto_approves_commits(self) -> bool {
+        matches!(self, Self::YesMan | Self::Yolo)
+    }
+
+    pub fn auto_approves_backlog(self) -> bool {
+        matches!(self, Self::YesMan | Self::Yolo)
+    }
+
+    pub fn auto_approves_dangerous(self) -> bool {
+        matches!(self, Self::Yolo)
+    }
+
+    pub fn auto_approves_branch_commands(self) -> bool {
+        matches!(self, Self::Yolo)
+    }
+}
+
 /// The line editor and the status line above it.
 #[derive(Debug, Clone)]
 pub struct TuiSettings {
@@ -254,6 +368,8 @@ pub struct TuiSettings {
     pub status: Vec<StatusSegment>,
     /// `blocks`, on colored backgrounds and linked to the input, or `plain`.
     pub status_style: String,
+    /// Auto-approval modes cycled with Shift+Tab (defaults to `[normal, test, yes_man]`).
+    pub auto_modes: Vec<AutoMode>,
 }
 
 impl Default for TuiSettings {
@@ -271,6 +387,7 @@ impl Default for TuiSettings {
                 StatusSegment::new(&["tokens", "cost"], None, None),
             ],
             status_style: "blocks".into(),
+            auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
         }
     }
 }
@@ -292,6 +409,15 @@ impl TuiSettings {
             for color in [&segment.background, &segment.text].into_iter().flatten() {
                 Color::parse(color).map_err(|e| anyhow::anyhow!("`tui.status`: {e}"))?;
             }
+        }
+        Ok(())
+    }
+
+    pub fn check_auto_modes(modes: &[AutoMode]) -> Result<()> {
+        if modes.is_empty() {
+            bail!(
+                "`tui.auto_modes` cannot be empty: list one or more of normal, test, yes_man, yolo"
+            );
         }
         Ok(())
     }
@@ -412,6 +538,24 @@ impl Settings {
     /// For the code that knows nothing else of CODE mode.
     pub fn harness_limits(&self) -> HarnessLimits {
         self.harness.read().limits
+    }
+
+    /// Session-scoped auto-approval mode (never persisted on disk).
+    pub fn auto_mode(&self) -> AutoMode {
+        self.run.read().auto_mode
+    }
+
+    /// Updates the session-scoped auto-approval mode.
+    pub fn set_auto_mode(&self, mode: AutoMode) {
+        self.run.write().auto_mode = mode;
+    }
+
+    /// Advances to the next mode in `tui.auto_modes`.
+    pub fn cycle_auto_mode(&self) -> AutoMode {
+        let cycle = self.tui.read().auto_modes.clone();
+        let mut run = self.run.write();
+        run.auto_mode = run.auto_mode.next_in(&cycle);
+        run.auto_mode
     }
 }
 
@@ -556,6 +700,8 @@ pub struct RunFlags {
     pub stream: bool,
     /// Injects the current date into the system prompt of every request.
     pub system_prompt_date: bool,
+    /// Session-scoped auto-approval mode (never loaded from or written to disk).
+    pub auto_mode: AutoMode,
     /// Answers with the messages instead of calling a provider.
     #[cfg(test)]
     pub echo: bool,
@@ -568,6 +714,7 @@ impl Default for RunFlags {
             echo: false,
             stream: true,
             system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
+            auto_mode: AutoMode::Normal,
         }
     }
 }

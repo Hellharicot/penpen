@@ -202,17 +202,31 @@ async fn correct_final_review(config: &AppContext, dir: &Path) -> Result<Option<
     run::set_final_defects(dir, &pending)?;
     let mut make = true;
     if config.settings.harness.read().ask_before_corrections {
-        for (objective, finding) in &pending {
-            show!("  {objective}: {finding}");
+        let mode = config.settings.auto_mode();
+        if mode.auto_approves_commits() {
+            say!(
+                Dim,
+                "Auto-approved ({}): create corrective deliverable.",
+                mode.badge()
+            );
+            note(
+                config,
+                "auto_approved",
+                &format!("{}: corrective deliverable", mode.name()),
+            );
+        } else {
+            for (objective, finding) in &pending {
+                show!("  {objective}: {finding}");
+            }
+            let question = "The final review found these defects. Correct them in a new deliverable?";
+            let answer = spawn_blocking(move || confirm(question, true)).await?;
+            make = answer == Some(true);
+            let choice = match make {
+                true => "corrective deliverable",
+                false => "no corrective deliverable",
+            };
+            note(config, "user_decision", choice);
         }
-        let question = "The final review found these defects. Correct them in a new deliverable?";
-        let answer = spawn_blocking(move || confirm(question, true)).await?;
-        make = answer == Some(true);
-        let choice = match make {
-            true => "corrective deliverable",
-            false => "no corrective deliverable",
-        };
-        note(config, "user_decision", choice);
     }
     let id = crate::harness::control::settle_final_defects(dir, make)?;
     if let Some(id) = &id {
@@ -757,7 +771,10 @@ async fn merge_reviewed(
 ) -> Result<bool> {
     let id = &deliverable.id;
     let parent = crate::harness::close::parent_branch(dir)?;
-    let asks = config.settings.harness.read().ask_before == AskBefore::Merge;
+    // Merges into the user's branch are never auto-approved; when task commits were
+    // auto-approved, ask before merging even if `ask_before` is not `merge`.
+    let asks = config.settings.harness.read().ask_before == AskBefore::Merge
+        || config.settings.auto_mode().auto_approves_commits();
     if asks {
         let question = format!("{id} is reviewed. Merge it into `{parent}`?");
         let answer = spawn_blocking(move || confirm(&question, true)).await?;
@@ -798,12 +815,22 @@ async fn merge_reviewed(
 /// Starts its review, or asks first when the user wants to. Returns whether to go on.
 async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     if config.settings.harness.read().ask_before_review {
-        let question = format!("{id} is built. Review it now?");
-        let answer = spawn_blocking(move || confirm(&question, true)).await?;
-        if answer != Some(true) {
-            note(config, "user_decision", "review later");
-            say!(Paused, "{id} waits for its review — `:resume` goes on.");
-            return Ok(false);
+        let mode = config.settings.auto_mode();
+        if mode.auto_approves_commits() {
+            say!(Dim, "Auto-approved ({}): start review for {id}.", mode.badge());
+            note(
+                config,
+                "auto_approved",
+                &format!("{}: start review {id}", mode.name()),
+            );
+        } else {
+            let question = format!("{id} is built. Review it now?");
+            let answer = spawn_blocking(move || confirm(&question, true)).await?;
+            if answer != Some(true) {
+                note(config, "user_decision", "review later");
+                say!(Paused, "{id} waits for its review — `:resume` goes on.");
+                return Ok(false);
+            }
         }
     }
     run::start_review(dir, id)?;
@@ -1399,16 +1426,26 @@ async fn commit_task(
     commit_type: CommitType,
 ) -> Result<bool> {
     let ask_before = config.settings.harness.read().ask_before;
+    let mode = config.settings.auto_mode();
     if ask_before != AskBefore::Merge {
-        let dir = project_harness_dir()?;
-        let scope = crate::harness::task_scope(&dir, task);
-        let message = conventional_subject(commit_type, &scope, &task.title);
-        let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
-        if !matches!(decision, Decision::Commit { .. }) {
-            say!(Paused, "{} is not committed — `:resume` goes on.", task.id);
-            return Ok(false);
+        if mode.auto_approves_commits() {
+            say!(Dim, "Auto-approved ({}): commit {}.", mode.badge(), task.id);
+            note(
+                config,
+                "auto_approved",
+                &format!("{}: commit {}", mode.name(), task.id),
+            );
+        } else {
+            let dir = project_harness_dir()?;
+            let scope = crate::harness::task_scope(&dir, task);
+            let message = conventional_subject(commit_type, &scope, &task.title);
+            let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
+            if !matches!(decision, Decision::Commit { .. }) {
+                say!(Paused, "{} is not committed — `:resume` goes on.", task.id);
+                return Ok(false);
+            }
+            crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
         }
-        crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
     }
     git_commit_task(
         &project_harness_dir()?,

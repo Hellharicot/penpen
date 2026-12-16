@@ -3,7 +3,7 @@
 use crate::config::clients::{ClientsFile, nullable, parse_yaml};
 use crate::config::paths;
 use crate::config::settings::{
-    DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings,
+    AutoMode, DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings,
     ModelDefaults, ProviderSettings, TuiSettings, RunFlags, SessionSettings, Settings,
     StartSettings, StatusSegment, ToolSettings,
 };
@@ -56,6 +56,7 @@ struct TuiGroup {
     editor: Option<String>,
     status: Vec<StatusSegment>,
     status_style: String,
+    auto_modes: Vec<AutoMode>,
     highlight: bool,
     show_thinking: bool,
     wrap: Option<String>,
@@ -73,6 +74,7 @@ impl Default for TuiGroup {
             editor: tui.editor,
             status: tui.status,
             status_style: tui.status_style,
+            auto_modes: tui.auto_modes,
             highlight: display.highlight,
             show_thinking: display.show_thinking,
             wrap: display.wrap,
@@ -149,9 +151,17 @@ impl ConfigFile {
         }
         Palette::from_config(&file.colors).context("Invalid `colors` in config.yaml")?;
         TuiSettings::check_status(&file.tui.status, &file.tui.status_style)?;
+        TuiSettings::check_auto_modes(&file.tui.auto_modes)?;
         if file.tui.mascot_speech_chance > 100 {
             bail!("`tui.mascot_speech_chance` must be between 0 and 100");
         }
+        let mut unique_modes = Vec::with_capacity(file.tui.auto_modes.len());
+        for mode in file.tui.auto_modes {
+            if !unique_modes.contains(&mode) {
+                unique_modes.push(mode);
+            }
+        }
+        file.tui.auto_modes = unique_modes;
         file.code.limits.check()?;
         for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
             let loaders = file.files.loaders.entry(extension.to_string());
@@ -187,6 +197,7 @@ impl ConfigFile {
                 editor: self.tui.editor,
                 status: self.tui.status,
                 status_style: self.tui.status_style,
+                auto_modes: self.tui.auto_modes,
             }),
             sessions: shared(SessionSettings {
                 compress_model: models.compress.clone(),
@@ -200,6 +211,7 @@ impl ConfigFile {
                 echo: false,
                 stream: self.requests.stream,
                 system_prompt_date: self.requests.date,
+                auto_mode: AutoMode::Normal,
             }),
             start: shared(self.start),
             search: shared(search),

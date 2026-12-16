@@ -88,7 +88,10 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
             *settings.harness.write() = new_settings.harness.read().clone();
-            *settings.run.write() = new_settings.run.read().clone();
+            let current_auto_mode = settings.run.read().auto_mode;
+            let mut next_run = new_settings.run.read().clone();
+            next_run.auto_mode = current_auto_mode;
+            *settings.run.write() = next_run;
             *settings.start.write() = new_settings.start.read().clone();
             *settings.search.write() = new_settings.search.read().clone();
             log::info!("Reloaded the config");
@@ -217,4 +220,21 @@ mod tests {
         }
         watcher.stop();
     }
+    #[test]
+    fn reload_preserves_session_auto_mode_and_updates_cycle() {
+        use crate::config::settings::AutoMode;
+
+        let (files, _guard) =
+            temp_config("tui:\n  auto_modes: [normal, test, yes_man, yolo]\n");
+        let settings = Settings::default();
+        settings.set_auto_mode(AutoMode::YesMan);
+
+        reload_config(&files, &settings);
+        assert_eq!(settings.auto_mode(), AutoMode::YesMan);
+        assert_eq!(
+            settings.tui.read().auto_modes,
+            vec![AutoMode::Normal, AutoMode::Test, AutoMode::YesMan, AutoMode::Yolo]
+        );
+    }
+
 }

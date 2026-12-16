@@ -115,14 +115,34 @@ pub async fn run_acceptance_command(
             Ok(json!({"exit_code": null, "output": format!("Not run: {reason}")}))
         }
         Decision::Ask(reason) => {
-            let question = format!(
-                "Run the acceptance command of {}: `{line}`? ({reason})",
-                deliverable.id
-            );
-            let answer = tokio::task::spawn_blocking(move || confirm(&question, true)).await;
-            if !matches!(answer, Ok(Some(true))) {
-                let output = "Not run: the user declined it.";
-                return Ok(json!({"exit_code": null, "output": output}));
+            let mode = settings.auto_mode();
+            let touches_branch = touches_git_branch(line, None);
+            let auto_allowed = mode.auto_approves_branch_commands()
+                || (mode.auto_approves_tests() && !touches_branch);
+            if auto_allowed {
+                if touches_branch {
+                    say!(
+                        Warning,
+                        "Auto-approved ({} — branch command): acceptance command `{line}`.",
+                        mode.badge()
+                    );
+                } else {
+                    say!(
+                        Dim,
+                        "Auto-approved ({}): acceptance command `{line}`.",
+                        mode.badge()
+                    );
+                }
+            } else {
+                let question = format!(
+                    "Run the acceptance command of {}: `{line}`? ({reason})",
+                    deliverable.id
+                );
+                let answer = tokio::task::spawn_blocking(move || confirm(&question, true)).await;
+                if !matches!(answer, Ok(Some(true))) {
+                    let output = "Not run: the user declined it.";
+                    return Ok(json!({"exit_code": null, "output": output}));
+                }
             }
             show!(
                 "{}",
@@ -368,6 +388,261 @@ fn diff_base_for_current_phase() -> String {
     }
 }
 
+/// True when `line` contains `git` and names `branch` as a distinct token.
+pub fn names_branch(line: &str, branch: &str) -> bool {
+    let is_separator = |c: char| !(c.is_alphanumeric() || "-_./".contains(c));
+    line.contains("git") && line.split(is_separator).any(|v| v == branch)
+}
+
+/// True when `line` explicitly touches a git branch (either naming `base_branch` in a git
+/// command, or invoking a branch-mutating git subcommand such as `checkout`, `switch`,
+/// `branch`, `merge`, `rebase`, `reset`, `push`, `pull`, `cherry-pick`, `revert`,
+/// `update-ref`, `symbolic-ref`, `worktree`, or mutating `tag`).
+pub fn touches_git_branch(line: &str, base_branch: Option<&str>) -> bool {
+    for segment in split_shell_segments(line) {
+        let tokens = tokenize_shell_words(&segment);
+        if segment_touches_git_branch(&tokens, base_branch) {
+            return true;
+        }
+    }
+    false
+}
+
+fn split_shell_segments(line: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            }
+            current.push(c);
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                current.push(c);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            current.push(c);
+            continue;
+        }
+        match c {
+            '\\' => {
+                current.push(c);
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            '\'' => {
+                in_single = true;
+                current.push(c);
+            }
+            '"' => {
+                in_double = true;
+                current.push(c);
+            }
+            ';' | '\n' => {
+                if !current.trim().is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            }
+            '&' | '|' => {
+                if chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                if !current.trim().is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+fn tokenize_shell_words(segment: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut chars = segment.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut has_word = false;
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        if in_double {
+            if c == '\\' {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            } else if c == '"' {
+                in_double = false;
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        match c {
+            '\\' => {
+                has_word = true;
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            '\'' => {
+                has_word = true;
+                in_single = true;
+            }
+            '"' => {
+                has_word = true;
+                in_double = true;
+            }
+            c if c.is_whitespace() => {
+                if has_word {
+                    words.push(std::mem::take(&mut current));
+                    has_word = false;
+                }
+            }
+            _ => {
+                has_word = true;
+                current.push(c);
+            }
+        }
+    }
+    if has_word {
+        words.push(current);
+    }
+    words
+}
+
+fn is_env_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !name.chars().next().unwrap().is_ascii_digit()
+}
+
+fn segment_touches_git_branch(tokens: &[String], base_branch: Option<&str>) -> bool {
+    let mut i = 0;
+    while i < tokens.len() {
+        if is_env_assignment(&tokens[i]) {
+            i += 1;
+            continue;
+        }
+        if matches!(tokens[i].as_str(), "env" | "command" | "exec" | "sudo") {
+            i += 1;
+            while i < tokens.len() && tokens[i].starts_with('-') {
+                i += 1;
+            }
+            continue;
+        }
+        break;
+    }
+    let Some(prog) = tokens.get(i) else {
+        return false;
+    };
+    let bin = prog.rsplit('/').next().unwrap_or(prog);
+    if bin != "git" {
+        return false;
+    }
+    i += 1;
+    // Skip git global options before the subcommand.
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        if tok == "--" {
+            i += 1;
+            break;
+        }
+        if matches!(
+            tok,
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env"
+        ) {
+            i += 2;
+            continue;
+        }
+        if tok.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let Some(sub) = tokens.get(i).map(String::as_str) else {
+        return false;
+    };
+    let rest = &tokens[i + 1..];
+    if let Some(branch) = base_branch
+        && !matches!(sub, "status" | "log" | "diff" | "show" | "blame" | "ls-files" | "ls-tree" | "rev-parse")
+        && rest.iter().any(|tok| {
+            tok == branch
+                || tok.rsplit_once(':').is_some_and(|(_, rhs)| rhs == branch)
+        })
+    {
+        return true;
+    }
+    match sub {
+        "checkout"
+        | "switch"
+        | "merge"
+        | "rebase"
+        | "reset"
+        | "push"
+        | "pull"
+        | "cherry-pick"
+        | "revert"
+        | "update-ref"
+        | "symbolic-ref"
+        | "worktree" => true,
+        "branch" => !is_readonly_git_branch(rest),
+        "tag" => !is_readonly_git_tag(rest),
+        _ => false,
+    }
+}
+
+fn is_readonly_git_branch(args: &[String]) -> bool {
+    for arg in args {
+        match arg.as_str() {
+            "-a" | "--all" | "-r" | "--remotes" | "-v" | "-vv" | "--verbose" | "-l" | "--list"
+            | "--show-current" | "--merged" | "--no-merged" => {}
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn is_readonly_git_tag(args: &[String]) -> bool {
+    if args.is_empty() {
+        return true;
+    }
+    args.iter()
+        .any(|a| matches!(a.as_str(), "-l" | "--list" | "-v" | "--verify"))
+        && !args
+            .iter()
+            .any(|a| matches!(a.as_str(), "-d" | "--delete" | "-f" | "--force" | "-a" | "-s"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Decision, HarnessSettings, decide, get_git_diff_in, git_in};
@@ -494,4 +769,43 @@ mod tests {
         assert!(get_git_diff_in(&dir, Some("/etc/passwd"), "HEAD", 1, 12_000).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
+    #[test]
+    fn touches_git_branch_detects_branch_mutations_and_allows_safe_commands() {
+        use super::touches_git_branch;
+
+        for cmd in [
+            "git checkout main",
+            "git switch -c feat",
+            "git branch new-branch",
+            "git branch -D old",
+            "git merge penpen",
+            "git rebase main",
+            "git reset --hard HEAD~1",
+            "git push origin main",
+            "git pull",
+            "git cherry-pick abc123",
+            "git update-ref refs/heads/main HEAD",
+            "git symbolic-ref HEAD refs/heads/main",
+            "cargo test && git push",
+            "FOO=1 git -C sub checkout dev",
+            "git tag v1.0",
+        ] {
+            assert!(touches_git_branch(cmd, Some("main")), "expected branch-touching: {cmd}");
+        }
+
+        for cmd in [
+            "cargo test",
+            "cargo clippy && cargo test",
+            "git status --short",
+            "git log --oneline -5",
+            "git diff HEAD",
+            "git branch",
+            "git branch -a --list",
+            "git tag -l",
+            r#"echo "git merge main""#,
+        ] {
+            assert!(!touches_git_branch(cmd, Some("main")), "expected safe: {cmd}");
+        }
+    }
+
 }
