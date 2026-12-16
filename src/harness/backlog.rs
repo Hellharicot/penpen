@@ -178,6 +178,7 @@ pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
 }
 
 pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     let path = backlog_path(dir);
     if path.exists() {
         return Ok(false);
@@ -316,6 +317,7 @@ fn check_deliverable_dependencies(
 /// Returns the id it gets. `deliverable.id` and `deliverable.tasks` are ignored: the
 /// backlogger adds the tasks.
 pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     if deliverable.title.trim().is_empty() {
         bail!("`add_deliverable` requires a non-empty `title`");
     }
@@ -360,6 +362,7 @@ pub struct DeliverableChange {
 }
 
 pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     let mut deliverables = load_deliverables(dir)?;
     if let Some(depends_on) = &change.depends_on {
         check_deliverable_dependencies(&deliverables, id, depends_on)?;
@@ -416,6 +419,7 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
 
 /// Refused once one of its tasks is closed, or while another deliverable depends on it.
 pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     let mut deliverables = load_deliverables(dir)?;
     let deliverable = deliverable_mut(&mut deliverables, id)?.clone();
     let status = run::deliverable_run(dir, id)?.status;
@@ -479,6 +483,7 @@ fn check_task_dependencies(
 
 /// Returns the id it gets, unique across deliverables. `task.id` is ignored.
 pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<String> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     if task.title.trim().is_empty() {
         bail!("`add_task` requires a non-empty `title`");
     }
@@ -530,6 +535,7 @@ pub fn update_task(
     notes: Option<&str>,
     oracle: Option<&str>,
 ) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     let mut deliverables = load_deliverables(dir)?;
     let (d, t) = locate(&deliverables, task_id)?;
     if let Some(depends_on) = depends_on {
@@ -561,6 +567,7 @@ pub fn update_task(
 
 /// Refused for a closed task, or one that another task depends on.
 pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
     let task = read_task(dir, task_id)?;
     if task.status().is_closed() {
         bail!(

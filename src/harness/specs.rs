@@ -88,6 +88,7 @@ pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
 }
 
 pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::SPECS);
     let path = specs_path(dir);
     if path.exists() {
         return Ok(false);
@@ -105,6 +106,7 @@ pub fn add_spec(
     examples: &[String],
     covers: &[String],
 ) -> Result<String> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::SPECS);
     let mut specs = load_specs_yaml(dir)?;
     let id = specs.allocate_id();
     specs.objectives.push(SpecObjective {
@@ -132,6 +134,7 @@ pub fn update_spec(
     examples: Option<&[String]>,
     covers: Option<&[String]>,
 ) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::SPECS);
     let mut specs = load_specs_yaml(dir)?;
     let obj = specs
         .objectives
@@ -161,6 +164,7 @@ pub fn update_spec(
 }
 
 pub fn remove_spec(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::SPECS);
     let mut specs = load_specs_yaml(dir)?;
     let before = specs.objectives.len();
     specs.objectives.retain(|o| o.id != id);
