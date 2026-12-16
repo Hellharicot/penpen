@@ -46,7 +46,7 @@ When the specs are finished, the menu also offers to skip the audit. It is recor
 
 ## Checking the Work
 
-Each task is a commit on the `penpen` branch. You choose when you check, with `code.ask_before` in `config.yaml`, or `:set ask_before merge` until you leave:
+Each task is a commit on the `penpen` branch. You choose when you check, with `code.ask_before` in `config.yaml` (`:config`):
 
 | `ask_before` | You check |
 | ------------ | --------- |

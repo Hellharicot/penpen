@@ -134,10 +134,6 @@ impl Functions {
         &self.declarations
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.declarations.is_empty()
-    }
-
     #[cfg(test)]
     pub fn add_for_test(&mut self, decl: FunctionDeclaration) {
         self.declarations.push(decl);

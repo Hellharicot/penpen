@@ -92,7 +92,7 @@ files:
 # ---- CODE mode ----
 code:
   # When PenPen asks you to check the work: before each `edit`, before each `commit` of a
-  # task, or only before the `merge` of the whole branch. See also `:set ask_before`.
+  # task, or only before each `merge` into your branch.
   ask_before: commit
   # When the work reaches your branch: after each `deliverable` once it is reviewed, or
   # after the whole `feature` and its final review. With `deliverable`, each review also

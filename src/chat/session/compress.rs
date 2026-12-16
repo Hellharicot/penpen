@@ -4,13 +4,6 @@ use crate::chat::conversation::SESSION_STATE_OPEN_TAG;
 use crate::client::{Message, MessageContent, MessageRole};
 
 impl Session {
-    pub fn set_compress_threshold(&mut self, value: Option<usize>) {
-        if self.compress_threshold != value {
-            self.compress_threshold = value;
-            self.dirty = true;
-        }
-    }
-
     pub fn need_compress(&self, global_compress_threshold: usize) -> bool {
         if self.compressing {
             return false;
