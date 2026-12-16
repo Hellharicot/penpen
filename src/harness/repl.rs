@@ -113,6 +113,10 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
+    // Only the build has a deliverable or a task to be about.
+    if !matches!(pilot, "%lead%" | "%reviewer%") {
+        about("");
+    }
     if !is_kickoff {
         note(
             config,
