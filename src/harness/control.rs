@@ -80,34 +80,32 @@ pub fn eval_control_tool_in(
                 .ok_or_else(|| {
                     anyhow::anyhow!("Missing required parameter `verdict` for finish_review")
                 })?;
+            let defects = defects_argument(arguments);
+            let gaps = list_argument(arguments, "spec_gaps");
             if let Some(id) = crate::harness::run::reviewing_deliverable(dir)? {
-                let list = |key: &str| -> Vec<String> {
-                    let items = arguments[key].as_array().into_iter().flatten();
-                    items.filter_map(|v| v.as_str().map(String::from)).collect()
-                };
-                let defects: Vec<Defect> = arguments["defects"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|v| Defect {
-                        objective: v["objective"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .trim()
-                            .to_string(),
-                        finding: v["finding"].as_str().unwrap_or_default().trim().to_string(),
-                    })
-                    .collect();
-                let gaps = list("spec_gaps");
                 let outcome = finish_deliverable_review(dir, &id, verdict, &defects, &gaps)?;
-                log_phase_transition(tool, &format!("{id} verdict={verdict}"));
+                let found: Vec<String> = defects
+                    .iter()
+                    .map(|v| format!("{}: {}", v.objective, v.finding))
+                    .collect();
+                let detail = format!(
+                    "{id} verdict={verdict}, defects [{}], spec gaps {}",
+                    found.join(" | "),
+                    outcome["spec_gaps"]
+                );
+                log_phase_transition(tool, &detail);
                 return Ok(outcome);
             }
-            let transitions = finish_review(dir, verdict)?;
-            log_phase_transition(tool, &format!("verdict={verdict}"));
-            Ok(
-                json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
-            )
+            let rounds = crate::harness::attempts::limits().review_rounds;
+            let outcome = finish_final_review(dir, verdict, &defects, &gaps, rounds)?;
+            let detail = format!(
+                "final verdict={verdict}, {} defect(s), spec gaps {}, corrections {}",
+                defects.len(),
+                outcome["spec_gaps"],
+                outcome["corrections"].as_str().unwrap_or("none")
+            );
+            log_phase_transition(tool, &detail);
+            Ok(outcome)
         }
         "finish_specs" => {
             finish_specs(dir)?;
@@ -310,6 +308,119 @@ pub fn finish_review(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     update_state_typed(dir, "review.md", &[("verdict", verdict)])?;
     crate::harness::routing::set_next_prompted(false);
     Ok(Vec::new())
+}
+
+fn list_argument(arguments: &Value, key: &str) -> Vec<String> {
+    let items = arguments[key].as_array().into_iter().flatten();
+    items.filter_map(|v| v.as_str().map(String::from)).collect()
+}
+
+fn defects_argument(arguments: &Value) -> Vec<Defect> {
+    let items = arguments["defects"].as_array().into_iter().flatten();
+    let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().trim().to_string();
+    items
+        .map(|v| Defect {
+            objective: text(v, "objective"),
+            finding: text(v, "finding"),
+        })
+        .collect()
+}
+
+/// The verdict on the whole branch. With defects, and while `review_rounds` allows it, a
+/// corrective deliverable is added: it covers their objectives, and is accepted by the
+/// acceptance commands of the deliverables that cover them already. Phase 4 then builds and
+/// reviews it, and the final review comes again. Otherwise the user decides.
+pub fn finish_final_review(
+    dir: &Path,
+    verdict: &str,
+    defects: &[Defect],
+    gaps: &[String],
+    review_rounds: usize,
+) -> Result<Value> {
+    use serde_json::json;
+    validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
+    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    for defect in defects {
+        if defect.finding.is_empty() {
+            bail!("A defect has no `finding`: say what is wrong, with the input and the result");
+        }
+        if !specs.objectives.iter().any(|v| v.id == defect.objective) {
+            bail!(
+                "`{}` is not an objective of the specs. A finding that none states is a spec \
+                 gap: put it in `spec_gaps`",
+                defect.objective
+            );
+        }
+    }
+    if verdict == "APPROVED" && !defects.is_empty() {
+        bail!("`APPROVED` with defects: give `CHANGES_REQUESTED`, or leave them out");
+    }
+    let gap_ids = crate::harness::inbox::add_gaps(dir, "the final review", gaps)?;
+    let rejections = crate::harness::run::final_rejections(dir)?;
+    let mut outcome = json!({
+        "tool": "finish_review",
+        "verdict": verdict,
+        "spec_gaps": gap_ids,
+        "next": "End your turn with a one-paragraph summary: the user is then asked what to do.",
+    });
+    if verdict == "CHANGES_REQUESTED" && !defects.is_empty() && rejections < review_rounds {
+        let id = add_corrections(dir, defects)?;
+        crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+        crate::harness::state::set_active_phase(dir, "exec")?;
+        crate::harness::routing::set_next_prompted(false);
+        outcome["corrections"] = id.clone().into();
+        outcome["next"] = format!(
+            "End your turn with a one-paragraph summary: {id} corrects the defects, then the \
+             final review comes again."
+        )
+        .into();
+        return Ok(outcome);
+    }
+    finish_review(dir, verdict)?;
+    Ok(outcome)
+}
+
+/// Adds the deliverable that corrects what the final review found, and starts it.
+fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
+    use crate::harness::backlog::{Deliverable, add_deliverable, load_deliverables};
+    let mut covers: Vec<String> = defects.iter().map(|v| v.objective.clone()).collect();
+    covers.sort();
+    covers.dedup();
+    let deliverables = load_deliverables(dir)?;
+    let mut commands: Vec<&str> = vec![];
+    let covering = deliverables
+        .iter()
+        .filter(|d| d.covers.iter().any(|v| covers.contains(v)));
+    for command in covering.map(|d| d.acceptance_command()) {
+        if !command.is_empty() && !commands.contains(&command) {
+            commands.push(command);
+        }
+    }
+    if commands.is_empty() {
+        bail!(
+            "No deliverable covers {}: there is no acceptance command to check them",
+            covers.join(", ")
+        );
+    }
+    let defects: Vec<String> = defects
+        .iter()
+        .map(|v| format!("{}: {}", v.objective, v.finding))
+        .collect();
+    let round = crate::harness::run::final_rejections(dir)? + 1;
+    let deliverable = Deliverable {
+        title: format!("Corrections from the final review (round {round})"),
+        description: format!(
+            "What the final review of the branch found:\n\n- {}",
+            defects.join("\n- ")
+        ),
+        covers,
+        acceptance: commands.join(" && "),
+        ..Default::default()
+    };
+    let id = add_deliverable(dir, deliverable)?;
+    let base = crate::harness::outline::head_commit();
+    crate::harness::run::start_corrections(dir, &id, &base, &defects)?;
+    Ok(id)
 }
 
 /// What a review found against an objective of the deliverable.
@@ -791,6 +902,62 @@ mod tests {
         assert_eq!(reopened.status, DeliverableStatus::Building);
         assert_eq!(reopened.rejections, 1);
         assert_eq!(reopened.defects, ["OBJ-1: an empty cart gives 1"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_final_review_has_its_defects_corrected_in_a_new_deliverable() {
+        use super::{Defect, finish_final_review};
+        use crate::harness::backlog::{Deliverable, add_deliverable, load_deliverables};
+        use crate::harness::run::{self, DeliverableStatus};
+        let dir = temp_dir("final-review");
+        phase4_blackboard(&dir);
+        let deliverable = |covers: &[&str], acceptance: &str| Deliverable {
+            title: "d".into(),
+            covers: covers.iter().map(|v| v.to_string()).collect(),
+            acceptance: acceptance.into(),
+            ..Default::default()
+        };
+        for title in ["one", "two"] {
+            crate::harness::specs::add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
+        }
+        // `phase4_blackboard` already has D-1, which covers nothing of these.
+        add_deliverable(&dir, deliverable(&["OBJ-1"], "cargo test a")).unwrap();
+        add_deliverable(&dir, deliverable(&["OBJ-1", "OBJ-2"], "cargo test b")).unwrap();
+        let defect = |objective: &str| Defect {
+            objective: objective.into(),
+            finding: "the total is off by one".into(),
+        };
+        let gaps = ["rounding".to_string()];
+        let err = finish_final_review(&dir, "CHANGES_REQUESTED", &[defect("OBJ-9")], &gaps, 2)
+            .unwrap_err();
+        assert!(err.to_string().contains("spec gap"), "{err}");
+
+        let defects = [defect("OBJ-2"), defect("OBJ-1")];
+        let out = finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &gaps, 2).unwrap();
+        assert_eq!(out["corrections"], "D-4", "{out}");
+        let added = load_deliverables(&dir).unwrap().pop().unwrap();
+        assert_eq!(added.covers, ["OBJ-1", "OBJ-2"]);
+        assert_eq!(added.acceptance, "cargo test a && cargo test b");
+        let started = run::deliverable_run(&dir, "D-4").unwrap();
+        assert_eq!(started.status, DeliverableStatus::Building);
+        assert_eq!(started.defects.len(), 2);
+        assert_eq!(run::final_rejections(&dir).unwrap(), 1);
+        let review = crate::harness::state::simple_state(&dir, "review.md").unwrap();
+        assert_eq!(
+            review.verdict,
+            Some(crate::harness::state::Verdict::Pending)
+        );
+
+        // Once `review_rounds` is reached, the user decides.
+        let out = finish_final_review(&dir, "CHANGES_REQUESTED", &defects, &[], 1).unwrap();
+        assert!(out["corrections"].is_null(), "{out}");
+        let review = crate::harness::state::simple_state(&dir, "review.md").unwrap();
+        assert_eq!(
+            review.verdict,
+            Some(crate::harness::state::Verdict::ChangesRequested)
+        );
+        assert_eq!(crate::harness::inbox::load_gaps(&dir).unwrap().len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

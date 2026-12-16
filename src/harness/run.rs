@@ -113,6 +113,9 @@ fn is_zero(v: &usize) -> bool {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Run {
+    /// Final reviews that asked for changes.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    final_rejections: usize,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     deliverables: BTreeMap<String, DeliverableRun>,
     #[serde(default)]
@@ -277,6 +280,23 @@ pub fn build_and_approve(dir: &Path, id: &str) -> Result<()> {
     finish_deliverable(dir, id, false, "head")?;
     start_review(dir, id)?;
     approve_deliverable(dir, id)
+}
+
+/// The corrective deliverable that a final review asked for: it starts building from
+/// `base`, with `defects` for the backlogger. Returns how many final reviews asked for
+/// changes so far.
+pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -> Result<usize> {
+    start_deliverable(dir, id, base)?;
+    let mut run = load(dir)?;
+    run.final_rejections += 1;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    deliverable.defects = defects.to_vec();
+    save(dir, &run)?;
+    Ok(run.final_rejections)
+}
+
+pub fn final_rejections(dir: &Path) -> Result<usize> {
+    Ok(load(dir)?.final_rejections)
 }
 
 /// Once corrective tasks are asked for.

@@ -20,22 +20,12 @@ struct ScopeGaps {
     open: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Attempts {
     failures: HashMap<String, Vec<Attempt>>,
     gaps: HashMap<String, ScopeGaps>,
-    /// How often a task can have its outline completed. After that, the attempt failed.
-    outline_gaps: usize,
-}
-
-impl Default for Attempts {
-    fn default() -> Self {
-        Self {
-            failures: HashMap::new(),
-            gaps: HashMap::new(),
-            outline_gaps: HarnessLimits::default().outline_gaps,
-        }
-    }
+    /// The limits in force, as `config.yaml` said when they were last read.
+    limits: HarnessLimits,
 }
 
 impl Attempts {
@@ -71,7 +61,7 @@ impl Attempts {
     }
 
     fn report_gap(&mut self, task_id: &str, missing: &str) -> bool {
-        let limit = self.outline_gaps;
+        let limit = self.limits.outline_gaps;
         let gaps = self.gaps.entry(task_id.to_string()).or_default();
         if gaps.count >= limit {
             return false;
@@ -105,7 +95,12 @@ fn attempts() -> MutexGuard<'static, Attempts> {
 
 /// Read again before each task, so a changed `config.yaml` applies to the next one.
 pub fn use_limits(limits: &HarnessLimits) {
-    attempts().outline_gaps = limits.outline_gaps;
+    attempts().limits = *limits;
+}
+
+/// For the code that has no settings at hand, such as the tools of the blackboard.
+pub fn limits() -> HarnessLimits {
+    attempts().limits
 }
 
 pub fn failure_count(task_id: &str) -> usize {

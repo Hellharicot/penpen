@@ -1,5 +1,10 @@
 //! Agent activity log: `activity.csv`, next to the blackboard. Archived with it and
 //! restored on `:reload`.
+//!
+//! Each row says what it is about in `subject`: the deliverable, and the task within it
+//! (`D-2/T-5`), as the harness set it before the agents ran. The rows of `harness` are
+//! the steps of the harness itself: a deliverable started, an acceptance failed, a review
+//! asked for changes, the user decided.
 use crate::chat::TokenUsage;
 use crate::config::settings::{HarnessSettings, Shared};
 
@@ -16,12 +21,26 @@ pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 
 pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
-pub const ACTIVITY_HEADER: &str = "timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
+pub const ACTIVITY_HEADER: &str = "timestamp,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
+
+/// The column of `event`, counted from 0.
+const EVENT_COLUMN: usize = 4;
 
 /// In the detail of a request whose model has no price.
 pub const WITHOUT_PRICE: &str = ", no price";
 
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
+
+/// What the rows logged from now on are about, such as `D-2/T-5`.
+static SUBJECT: Mutex<String> = Mutex::new(String::new());
+
+pub fn set_subject(subject: &str) {
+    *SUBJECT.lock().unwrap_or_else(|v| v.into_inner()) = subject.to_string();
+}
+
+pub fn current_subject() -> String {
+    SUBJECT.lock().unwrap_or_else(|v| v.into_inner()).clone()
+}
 
 pub fn csv_escape(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
@@ -35,6 +54,7 @@ pub fn csv_escape(field: &str) -> String {
 pub fn activity_row(
     timestamp: &str,
     phase: &str,
+    subject: &str,
     role: &str,
     event: &str,
     tool: &str,
@@ -46,7 +66,7 @@ pub fn activity_row(
     total_tokens: u64,
     cost_usd: f64,
 ) -> String {
-    let fields = [timestamp, phase, role, event, tool, detail, model];
+    let fields = [timestamp, phase, subject, role, event, tool, detail, model];
     let mut row = fields
         .iter()
         .map(|f| csv_escape(f))
@@ -107,6 +127,7 @@ pub fn append_activity(
     let row = activity_row(
         &ts,
         phase,
+        &current_subject(),
         role,
         event,
         tool,
@@ -150,7 +171,7 @@ pub fn total_usage(dir: &Path) -> TokenUsage {
         // By the column of the event, as a detail can quote another row.
         for line in text
             .lines()
-            .filter(|v| v.split(',').nth(3) == Some("llm_round"))
+            .filter(|v| v.split(',').nth(EVENT_COLUMN) == Some("llm_round"))
         {
             // From the end, as the detail may contain commas.
             let mut fields = line.rsplit(',');
@@ -222,6 +243,11 @@ pub fn log_event(
     );
 }
 
+/// A step of the harness, not of an agent.
+pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &str) {
+    log_event(harness, "harness", event, "", detail, "", 0, 0, 0, 0.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ACTIVITY_HEADER, activity_path, append_activity, csv_escape};
@@ -237,6 +263,34 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn each_row_says_what_it_is_about() {
+        let dir = temp_dir("subject");
+        super::set_subject("D-2/T-5");
+        append_activity(
+            &dir,
+            10,
+            "p",
+            "dev",
+            "tool_call",
+            "",
+            "",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0.0,
+        )
+        .unwrap();
+        super::set_subject("");
+        let text = fs::read_to_string(activity_path(&dir)).unwrap();
+        let row = text.lines().nth(1).unwrap();
+        assert_eq!(row.split(',').nth(2), Some("D-2/T-5"), "{row}");
+        assert_eq!(row.split(',').nth(super::EVENT_COLUMN), Some("tool_call"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -288,7 +342,7 @@ mod tests {
         assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
         assert_eq!((usage.requests, usage.has_unknown_cost), (2, false));
 
-        let quote = "p,dev,llm_round, read from the log";
+        let quote = "p,D-1,dev,llm_round, read from the log";
         log("tool_result", quote, 900, 90, 9, 9.0);
         log("llm_round", "round 2, no price", 1, 0, 1, 0.0);
         std::fs::rename(dir.join(super::ACTIVITY_FILE), dir.join("activity.csv.1")).unwrap();

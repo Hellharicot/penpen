@@ -165,6 +165,7 @@ async fn eval_tool(
         Err(err) => return Some(error_output(&err)),
     }
     if is_control_tool(&call.name) {
+        crate::harness::attempts::use_limits(&context.settings.harness_limits());
         return Some(match check_report(context, call, abort_signal).await {
             Ok(None) => eval_control(call),
             Ok(Some(refusal)) => refusal,
