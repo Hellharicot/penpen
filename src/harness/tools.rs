@@ -34,7 +34,7 @@ use crate::harness::state::{Status, load_state, set_tester_ran_tests, simple_sta
 use crate::harness::test_scope::undo_changes;
 use crate::harness::tester::{TesterCopy, current_copy};
 use crate::harness::{
-    BranchGuard, CommitType, angular_commit_message, project_harness_dir, repo_root,
+    BranchGuard, CommitType, conventional_subject, project_harness_dir, repo_root, task_scope,
 };
 use crate::utils::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
 use crate::utils::ui::{say, show};
@@ -169,6 +169,7 @@ async fn eval_tool(
     }
     if is_control_tool(&call.name) {
         crate::harness::attempts::use_limits(&context.settings.harness_limits());
+        crate::harness::stamp::use_settings(&context.settings.harness.read());
         return Some(match check_report(context, call, abort_signal).await {
             Ok(None) => eval_control(call),
             Ok(Some(refusal)) => refusal,
@@ -518,8 +519,17 @@ async fn check_report(
         title => title,
     };
     let commit_type = CommitType::parse(str_argument(call, "type"))?;
-    let message = angular_commit_message(commit_type, &task.id, title);
-    match ask_commit(&context.settings, &repo_root()?, &message, true).await? {
+    let dir = project_harness_dir()?;
+    let message = conventional_subject(commit_type, &task_scope(&dir, &task), title);
+    let decision = ask_commit(&context.settings, &repo_root()?, &message, true).await?;
+    if matches!(decision, CommitDecision::Commit { .. }) {
+        let approved = match approval(context) {
+            AskBefore::Edit => crate::harness::stamp::APPROVED_CHANGES,
+            _ => crate::harness::stamp::APPROVED_COMMIT,
+        };
+        crate::harness::run::set_human(&dir, &task.id, approved)?;
+    }
+    match decision {
         CommitDecision::Commit { is_changed: false } => Ok(None),
         CommitDecision::Commit { is_changed: true } => {
             say!(Next, "You changed files: checking again.");

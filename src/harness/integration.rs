@@ -200,7 +200,7 @@ mod tests {
         assert!(tasks.iter().all(|t| t.status() == TaskStatus::Done));
         let (_, log) = git_in(&repo, &["log", "--oneline", PENPEN_BRANCH]);
         assert!(
-            log.contains("test(T-2): Add unit tests for task T-2"),
+            log.contains("test: Add unit tests for task T-2"),
             "Angular commit expected: {log}"
         );
 
@@ -215,7 +215,14 @@ mod tests {
         assert_eq!(fm_val(&bb, "review.md", "verdict"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
 
-        let out = with_cwd(&repo, || apply_close_action(&bb, CloseAction::Merge)).unwrap();
+        let out = with_cwd(&repo, || {
+            apply_close_action(
+                &bb,
+                CloseAction::Merge,
+                crate::config::settings::History::Tasks,
+            )
+        })
+        .unwrap();
         match out {
             CloseOutcome::NewFeature { archive } => {
                 assert!(archive.starts_with(bb.join("archive")));

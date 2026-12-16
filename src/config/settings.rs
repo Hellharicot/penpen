@@ -421,6 +421,17 @@ pub enum MergeAfter {
     Feature,
 }
 
+/// What the branch of the user gets from the work branch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum History {
+    /// One commit for each deliverable, from its tasks.
+    #[default]
+    Deliverables,
+    /// The commit of each task, with a merge commit.
+    Tasks,
+}
+
 /// How long agents try before the user is asked. Rust enforces them, never a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -468,12 +479,15 @@ impl HarnessLimits {
 pub struct HarnessSettings {
     pub ask_before: AskBefore,
     pub merge_after: MergeAfter,
+    pub history: History,
     /// Asks before the review of each deliverable, instead of starting it at once.
     pub ask_before_review: bool,
     /// Asks before a deliverable corrects what the final review found.
     pub ask_before_corrections: bool,
     /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
     pub commit_scopes: Vec<String>,
+    /// Signs the commits with the penguin. Otherwise with plain trailers.
+    pub commit_mascot: bool,
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -496,9 +510,11 @@ impl Default for HarnessSettings {
         Self {
             ask_before: AskBefore::default(),
             merge_after: MergeAfter::default(),
+            history: History::default(),
             ask_before_review: false,
             ask_before_corrections: false,
             commit_scopes: vec![],
+            commit_mascot: true,
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],
