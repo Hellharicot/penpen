@@ -36,6 +36,17 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 
 **Review.** `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. See [The Review](#the-review).
 
+### Changing the Specs: Increments
+
+Each time you lock the specs, they become an increment: a version of the design, kept in `increments/I-1/`, `I-2/` and so on, with the audit and the architecture that were approved for it. Only what changed since the one before is designed and built again:
+
+- `%auditor%` audits the objectives added or changed, with the others as context.
+- `%planner%` updates the architecture for what changed, and plans deliverables for it. A planned deliverable whose objectives changed is planned again. One that has started is never planned again: new work brings it to the new version.
+- Removing an objective that a deliverable built is new work too: a deliverable that `removes` it, with a task that proves its behavior is gone. Its reviewer gets the objective as it was, and the commits that built it.
+- Each deliverable is built and reviewed against the increment it was planned from, whatever you change in the specs meanwhile.
+
+"Add to this feature", in the menu at the end, goes back to the specs this way: what was built stays, and the next increment builds on it.
+
 ### Between the Phases
 
 When an agent has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice.
