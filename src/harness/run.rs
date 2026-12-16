@@ -65,6 +65,8 @@ pub struct TaskRun {
 pub enum DeliverableStatus {
     #[default]
     Planned,
+    /// Planned, but an objective it covers changed since: the planner plans it again.
+    Stale,
     /// Its tasks are being built, or its acceptance command checked.
     Building,
     /// Its acceptance passed, or the user accepted it: it waits for its review.
@@ -79,6 +81,7 @@ impl DeliverableStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Planned => "planned",
+            Self::Stale => "stale",
             Self::Building => "building",
             Self::Built => "built",
             Self::Reviewing => "reviewing",
@@ -224,6 +227,32 @@ pub fn set_lead_notes(dir: &Path, task_id: &str, notes: &str) -> Result<()> {
     update(dir, task_id, |task| {
         task.lead_notes = notes.trim().to_string()
     })
+}
+
+/// A planned deliverable whose objectives changed in a new increment: it is planned again.
+pub fn mark_stale(dir: &Path, id: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    if deliverable.status != DeliverableStatus::Planned {
+        return Ok(());
+    }
+    deliverable.status = DeliverableStatus::Stale;
+    deliverable.history.push("status -> stale".to_string());
+    save(dir, &run)
+}
+
+/// Planned again, from the current increment.
+pub fn refresh(dir: &Path, id: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    let Some(deliverable) = run.deliverables.get_mut(id) else {
+        return Ok(());
+    };
+    if deliverable.status != DeliverableStatus::Stale {
+        return Ok(());
+    }
+    deliverable.status = DeliverableStatus::Planned;
+    deliverable.history.push("status -> planned".to_string());
+    save(dir, &run)
 }
 
 /// Every deliverable, by id. One the harness never started is missing, and is planned.

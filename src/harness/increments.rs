@@ -31,6 +31,9 @@ pub struct Increment {
     /// Its deliverables are planned, and the backlog approved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub planned: bool,
+    /// Its lock is in the activity log.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub logged: bool,
 }
 
 impl Increment {
@@ -184,11 +187,17 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
         added,
         changed,
         removed,
-        planned: false,
+        ..Default::default()
     };
     save(dir, &increment)?;
     let folder = increment_folder(dir, &id);
     copy(dir.join(SPECS_FILE), folder.join(SPECS_FILE)).context("Unable to keep the specs")?;
+    // Planned from older specs: planned again.
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let runs = crate::harness::run::load_deliverable_runs(dir)?;
+    for stale in crate::harness::backlog::outdated_by(&deliverables, &increment, &runs) {
+        crate::harness::run::mark_stale(dir, &stale)?;
+    }
     Ok(Some(id))
 }
 
@@ -201,6 +210,19 @@ pub fn keep(dir: &Path, file: &str) -> Result<()> {
     copy(dir.join(file), folder.join(file))
         .with_context(|| format!("Unable to keep `{file}` with {}", increment.id))?;
     Ok(())
+}
+
+/// The current increment, the first time it is asked for after its lock: to log it once.
+pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
+    let Some(mut increment) = current(dir)? else {
+        return Ok(None);
+    };
+    if increment.logged {
+        return Ok(None);
+    }
+    increment.logged = true;
+    save(dir, &increment)?;
+    Ok(Some(increment))
 }
 
 pub fn mark_planned(dir: &Path) -> Result<()> {
@@ -289,6 +311,131 @@ mod tests {
         crate::harness::backlog::add_deliverable(&dir, deliverable).unwrap();
         let deliverables = crate::harness::backlog::load_deliverables(&dir).unwrap();
         assert_eq!(deliverables[0].increment, "I-2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_increment_plans_again_what_it_changed_and_never_the_past() {
+        use crate::harness::backlog::{
+            Deliverable, DeliverableChange, PlannedTask, add_deliverable, add_task,
+            check_increment, load_deliverables, update_deliverable,
+        };
+        use crate::harness::run::{self, DeliverableStatus};
+        let dir = std::env::temp_dir().join(format!("penpen-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for title in ["one", "two", "three"] {
+            add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
+        }
+        lock(&dir).unwrap();
+        let deliverable = |covers: &[&str]| Deliverable {
+            title: "d".into(),
+            covers: covers.iter().map(|v| v.to_string()).collect(),
+            acceptance: "true".into(),
+            ..Default::default()
+        };
+        add_deliverable(&dir, deliverable(&["OBJ-1"])).unwrap();
+        add_deliverable(&dir, deliverable(&["OBJ-2"])).unwrap();
+        add_deliverable(&dir, deliverable(&["OBJ-3"])).unwrap();
+        // D-1 is built and reviewed; D-2 and D-3 are still planned.
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+        run::build_and_approve(&dir, "D-1").unwrap();
+
+        update_spec(
+            &dir,
+            "OBJ-1",
+            Some("one, again"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        update_spec(
+            &dir,
+            "OBJ-2",
+            Some("two, again"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        remove_spec(&dir, "OBJ-3").unwrap();
+        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-2"));
+        let runs = run::load_deliverable_runs(&dir).unwrap();
+        let status = |id: &str| runs.get(id).map(|v| v.status).unwrap_or_default();
+        assert_eq!(status("D-1"), DeliverableStatus::Reviewed, "never the past");
+        assert_eq!(status("D-2"), DeliverableStatus::Stale);
+        assert_eq!(status("D-3"), DeliverableStatus::Stale);
+
+        let increment = current(&dir).unwrap().unwrap();
+        let check = |dir: &std::path::Path| {
+            let deliverables = load_deliverables(dir).unwrap();
+            let runs = run::load_deliverable_runs(dir).unwrap();
+            check_increment(&deliverables, &increment, &runs)
+        };
+        let errors = check(&dir);
+        for expected in [
+            "D-2 is stale",
+            "D-3 is stale",
+            "OBJ-1 is new or changed",
+            "OBJ-2 is new or changed",
+        ] {
+            assert!(
+                errors.iter().any(|v| v.starts_with(expected)),
+                "{expected}: {errors:#?}"
+            );
+        }
+        // D-3 was never built: removing OBJ-3 needs no deliverable.
+        assert!(
+            !errors.iter().any(|v| v.starts_with("OBJ-3")),
+            "{errors:#?}"
+        );
+
+        update_deliverable(&dir, "D-2", DeliverableChange::default()).unwrap();
+        crate::harness::backlog::remove_deliverable(&dir, "D-3").unwrap();
+        add_deliverable(&dir, deliverable(&["OBJ-1"])).unwrap();
+        let errors = check(&dir);
+        assert!(errors.is_empty(), "{errors:#?}");
+        let deliverables = load_deliverables(&dir).unwrap();
+        assert_eq!(deliverables[0].increment, "I-1", "D-1 stays as it was");
+        assert_eq!(deliverables[1].increment, "I-2", "D-2 is planned again");
+
+        // Removing what D-1 built takes a deliverable of its own.
+        remove_spec(&dir, "OBJ-1").unwrap();
+        lock(&dir).unwrap();
+        let increment = current(&dir).unwrap().unwrap();
+        let deliverables = load_deliverables(&dir).unwrap();
+        let runs = run::load_deliverable_runs(&dir).unwrap();
+        let errors = check_increment(&deliverables, &increment, &runs);
+        assert!(
+            errors
+                .iter()
+                .any(|v| v.contains("add a deliverable that `removes` it")),
+            "{errors:#?}"
+        );
+        let removal = Deliverable {
+            removes: vec!["OBJ-1".into()],
+            ..deliverable(&[])
+        };
+        let id = add_deliverable(&dir, removal).unwrap();
+        let task = PlannedTask {
+            covers: vec!["OBJ-1".into()],
+            ..crate::harness::backlog::planned("", "take it out", &[])
+        };
+        add_task(&dir, &id, task).unwrap();
+        let deliverables = load_deliverables(&dir).unwrap();
+        let errors = check_increment(&deliverables, &increment, &runs);
+        assert!(
+            !errors.iter().any(|v| v.starts_with("OBJ-1")),
+            "{errors:#?}"
+        );
+        let objectives = ["OBJ-2".to_string(), "OBJ-4".to_string()];
+        let plan = crate::harness::backlog::check_plan(&deliverables, &objectives);
+        assert!(!plan.iter().any(|v| v.contains(&id)), "{plan:#?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

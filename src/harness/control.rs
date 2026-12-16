@@ -596,7 +596,15 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     let deliverables = crate::harness::backlog::load_deliverables(dir)?;
     let specs = crate::harness::increments::current_specs(dir)?;
     let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
-    let errors = crate::harness::backlog::check_plan(&deliverables, &objectives);
+    let mut errors = crate::harness::backlog::check_plan(&deliverables, &objectives);
+    if let Some(increment) = crate::harness::increments::current(dir)? {
+        let runs = crate::harness::run::load_deliverable_runs(dir)?;
+        errors.extend(crate::harness::backlog::check_increment(
+            &deliverables,
+            &increment,
+            &runs,
+        ));
+    }
     if !errors.is_empty() {
         bail!(
             "`finish_backlog` rejected, the plan in `backlog.yaml` is not complete:\n- {}",
