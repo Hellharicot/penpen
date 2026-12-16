@@ -179,7 +179,7 @@ The documents, approvals, agent conversations and archives of a project are in `
 - The agents cannot edit it, read it with their commands, or find it when they search, but a program that your `test_commands` run could.
 - PenPen refuses a `.penpen/` that Git tracks, as it would come with approvals of someone else.
 
-Each run that is merged or abandoned, and each one that a `:reload` replaces, is archived there with its conversations. When a feature is closed, the commits of its tasks that your branch does not have are kept with its archive, in `workbench.bundle`: never a branch or a tag of your repository, so never pushed, and deleted with the archive. `git fetch <archive>/workbench.bundle penpen/main:penpen-old` brings them back to look at them. `:reload` goes back to one, and `:archive delete` deletes them.
+Each run that is merged or abandoned is archived there, with its documents, its conversations and its activity log: a record of what happened, to read or to diagnose. When a feature is closed, the commits of its tasks that your branch does not have are kept with its archive, in `workbench.bundle`: never a branch or a tag of your repository, so never pushed, and deleted with the archive. `git fetch <archive>/workbench.bundle penpen/main:penpen-old` brings them back to look at them. `:archive delete` deletes them.
 
 ## Reading What Happened
 

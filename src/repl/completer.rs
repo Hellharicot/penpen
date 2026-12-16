@@ -83,13 +83,10 @@ impl Completer for ReplCompleter {
                 let choices = self.conversation.read().model_choices();
                 suggestions.extend(complete_models(choices, args[0], span));
             }
-            let values = match cmd {
-                ":reload" => complete_archives(&args),
-                _ => self
-                    .conversation
-                    .read()
-                    .repl_complete(cmd, &args, args_line),
-            };
+            let values = self
+                .conversation
+                .read()
+                .repl_complete(cmd, &args, args_line);
             suggestions.extend(values.iter().map(|(value, description)| {
                 let description = description.as_deref().unwrap_or_default();
                 create_suggestion(value, description, span)
@@ -163,18 +160,6 @@ fn complete_models(choices: Vec<ModelChoice>, typed: &str, span: Span) -> Vec<Su
         with_header(suggestion, &format!("{:indent$}model", ""), &header)
     });
     suggestions.collect()
-}
-
-fn complete_archives(args: &[&str]) -> Vec<(String, Option<String>)> {
-    let [filter] = args else {
-        return vec![];
-    };
-    let archives = crate::harness::archive::list_archives().unwrap_or_default();
-    let values = archives
-        .into_iter()
-        .map(|v| (v.name.clone(), Some(v.description())))
-        .collect();
-    fuzzy_filter(values, |v: &(String, Option<String>)| v.0.as_str(), filter)
 }
 
 pub struct ReplCompleter {

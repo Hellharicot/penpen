@@ -99,17 +99,6 @@ pub fn delete_session(project_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Copies an archive to `project_dir`, which must have no session.
-pub fn restore_session(archive: &Path, project_dir: &Path) -> Result<()> {
-    for path in session_entries(archive)? {
-        copy(
-            &path,
-            &project_dir.join(path.file_name().unwrap_or_default()),
-        )?;
-    }
-    Ok(())
-}
-
 fn session_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries =
         fs::read_dir(dir).with_context(|| format!("Unable to read `{}`", dir.display()))?;
@@ -119,24 +108,9 @@ fn session_entries(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn copy(from: &Path, to: &Path) -> Result<()> {
-    if from.is_dir() {
-        fs::create_dir_all(to).with_context(|| format!("Unable to create `{}`", to.display()))?;
-        for entry in fs::read_dir(from)? {
-            let entry = entry?;
-            copy(&entry.path(), &to.join(entry.file_name()))?;
-        }
-    } else {
-        fs::copy(from, to).with_context(|| format!("Unable to copy `{}`", from.display()))?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        archive_session, delete_archives, delete_session, list_archives_in, restore_session,
-    };
+    use super::{archive_session, delete_archives, delete_session, list_archives_in};
 
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -166,10 +140,10 @@ mod tests {
         assert!(!archive.join("archive").exists());
         assert!(archive_session(&dir, "2026-01-01T00-00-01").is_err());
 
-        restore_session(&archive, &dir).unwrap();
-        let session = fs::read_to_string(dir.join("pilot_sessions/exec/dev.yaml")).unwrap();
+        let session = fs::read_to_string(archive.join("pilot_sessions/exec/dev.yaml")).unwrap();
         assert_eq!(session, "messages");
         assert!(archive.join("specs.yaml").exists());
+        write(&dir.join("specs.yaml"), "objectives: []\n");
 
         delete_session(&dir).unwrap();
         assert!(!dir.join("specs.yaml").exists());

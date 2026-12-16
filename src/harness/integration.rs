@@ -302,7 +302,7 @@ mod tests {
         let _ = fs::remove_dir_all(&repo);
     }
 
-    use crate::harness::archive::{archive_session, restore_session};
+    use crate::harness::archive::archive_session;
     use crate::harness::delegate::build_delegate_user_message;
     use crate::harness::run::TaskStatus;
 
@@ -384,15 +384,6 @@ mod tests {
             "architecture.md moved out of the root"
         );
 
-        restore_session(&archive, &bb).unwrap();
-        assert!(bb.join("backlog.yaml").exists(), "backlog.yaml reloaded");
-        assert!(
-            bb.join("architecture.md").exists(),
-            "architecture.md reloaded"
-        );
-        let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
-        assert_eq!(tasks.len(), 1);
-        assert_eq!(tasks[0].id, "T-1");
         let _ = fs::remove_dir_all(&dir);
     }
 

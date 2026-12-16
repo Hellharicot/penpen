@@ -170,9 +170,6 @@ pub fn repo_changed(saved: Option<&str>, current: &str) -> bool {
     }
 }
 
-#[cfg(test)]
-pub const BLACKBOARD_FILES: [&str; 4] = ["specs.yaml", "audit.md", "review.md", "architecture.md"];
-
 pub fn pilot_files(phase: &str) -> &'static [&'static str] {
     match phase {
         "specs" => &["specs.yaml"],
