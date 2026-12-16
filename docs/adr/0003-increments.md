@@ -215,4 +215,4 @@ Each step is useful on its own:
 - **The user's attention.** How escalations from the build lane show up without taking over a conversation, and how the user switches lanes. Left to the UI work of ADR 0002.
 - **Removed objectives.** When an increment removes an objective that a built deliverable covers, the planner plans the removal as corrective tasks. Whether the reviewer should check that the code is gone, and how, is open.
 - **The final review and a newer increment.** When every deliverable is reviewed but a newer increment is still being designed, the user chooses whether to wait for it. Whether PenPen should suggest a choice is open.
-- **Archives.** A feature now has several increments and deliverables. `:reload` and `:archive` keep working on whole runs, and finer restores are not planned.
+- **Archives.** A feature now has several increments and deliverables. Archives are records of whole runs: `:reload` was removed, as a closed feature cannot be resumed.

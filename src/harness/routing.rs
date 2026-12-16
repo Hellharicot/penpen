@@ -113,7 +113,7 @@ pub fn is_aborted(abort_signal: &AbortSignal) -> bool {
 }
 
 /// Forgets everything but the blackboard, from which the work then resumes. Called on
-/// every phase change and on `:reload`.
+/// every phase change.
 pub fn purge_ram(config: &AppContext) -> Result<()> {
     config.conversation.write().exit_session()?;
     if let Ok(dir) = crate::harness::project_harness_dir()

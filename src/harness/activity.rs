@@ -1,5 +1,4 @@
-//! Agent activity log: `activity.csv`, next to the blackboard. Archived with it and
-//! restored on `:reload`.
+//! Agent activity log: `activity.csv`, next to the blackboard. Archived with it.
 //!
 //! Each row says what it is about in `subject`: the deliverable, and the task within it
 //! (`D-2/T-5`), as the harness set it before the agents ran. The rows of `harness` are
