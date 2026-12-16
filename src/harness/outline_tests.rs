@@ -2,7 +2,7 @@
 use crate::chat::{AppContext, eval_tool_calls};
 use crate::client::ToolCall;
 use crate::config::settings::AskBefore;
-use crate::harness::backlog::{all_tasks_done, save_backlog};
+use crate::harness::backlog::{all_tasks_done, save_tasks};
 use crate::harness::close::current_review_verdict;
 use crate::harness::dev_state::dev_state_mut;
 use crate::harness::project_harness_dir;
@@ -184,7 +184,7 @@ async fn in_its_own_process() {
         {"id": "T-3", "title": "t", "oracle": "git grep later b.txt"},
     ]);
     let tasks: Vec<_> = serde_json::from_value(tasks).unwrap();
-    save_backlog(&dir, &tasks).unwrap();
+    save_tasks(&dir, &tasks).unwrap();
 
     let problems = Arc::new(Mutex::new(vec![]));
     let steps_left = Arc::new(Mutex::new(script()));

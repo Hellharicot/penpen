@@ -1,8 +1,11 @@
 name: add_task
-description: Adds an atomic task to the backlog (backlog.yaml) with an automatic T-N id (max+1). Locked until architecture.md is APPROVED (finish_architecture). Reserved for %backlogger%.
+description: Adds an atomic task to a deliverable of the backlog (backlog.yaml), with an automatic T-N id unique across deliverables. Locked until architecture.md is APPROVED (finish_architecture). Reserved for %backlogger%.
 parameters:
   type: object
   properties:
+    deliverable:
+      type: string
+      description: Id of the deliverable the task belongs to (e.g. D-1).
     title:
       type: string
       description: Short imperative title of the task.
@@ -16,7 +19,7 @@ parameters:
       type: array
       items:
         type: string
-      description: Ids of the prerequisite tasks (e.g. [T-1]), all done before execution.
+      description: Ids of the prerequisite tasks (e.g. [T-1]), all of the same deliverable. An earlier deliverable is a dependency of the deliverable, not of its tasks.
     notes:
       type: string
       description: Free-form notes for the implementer.
@@ -24,6 +27,7 @@ parameters:
       type: array
       items:
         type: string
-      description: OBJ-x objectives of specs.yaml covered by this task (e.g. [OBJ-1, OBJ-2]).
+      description: OBJ-x objectives of its deliverable covered by this task (e.g. [OBJ-1, OBJ-2]).
   required:
+    - deliverable
     - title

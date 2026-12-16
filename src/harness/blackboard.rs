@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 23] = [
+pub const BLACKBOARD_TOOLS: [&str; 26] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -24,6 +24,9 @@ pub const BLACKBOARD_TOOLS: [&str; 23] = [
     "update_task",
     "remove_task",
     "note_task",
+    "add_deliverable",
+    "update_deliverable",
+    "remove_deliverable",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -47,7 +50,8 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_execution" => Ok(crate::harness::control::EXECUTION_FILE),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
-        "read_task" | "update_task" | "remove_task" | "note_task" => {
+        "read_task" | "update_task" | "remove_task" | "note_task" | "add_deliverable"
+        | "update_deliverable" | "remove_deliverable" => {
             bail!("task tool handled separately")
         }
         "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec" => {
@@ -79,7 +83,13 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     }
     if matches!(
         tool,
-        "read_task" | "update_task" | "remove_task" | "note_task"
+        "read_task"
+            | "update_task"
+            | "remove_task"
+            | "note_task"
+            | "add_deliverable"
+            | "update_deliverable"
+            | "remove_deliverable"
     ) {
         return eval_tasks_tool_in(dir, tool, arguments);
     }
@@ -264,6 +274,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             "title": t.title,
             "description": t.description,
             "oracle": t.oracle,
+            "deliverable": t.deliverable,
             "status": t.status().as_str(),
             "depends_on": t.depends_on,
             "covers": t.covers,
@@ -309,6 +320,44 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             let id = str_arg("task_id")?;
             hb::remove_task(dir, &id)?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "removed"}))
+        }
+        "add_deliverable" | "update_deliverable" | "remove_deliverable" => {
+            if !architecture_approved(dir)? {
+                bail!(
+                    "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                );
+            }
+            let file = hb::BACKLOG_FILE;
+            if tool == "add_deliverable" {
+                let deliverable = hb::Deliverable {
+                    title: opt_str_arg("title").unwrap_or_default(),
+                    description: opt_str_arg("description").unwrap_or_default(),
+                    covers: opt_vec_arg("covers").unwrap_or_default(),
+                    depends_on: opt_vec_arg("depends_on").unwrap_or_default(),
+                    acceptance: opt_str_arg("acceptance").unwrap_or_default(),
+                    ..Default::default()
+                };
+                let id = hb::add_deliverable(dir, deliverable)?;
+                return Ok(
+                    json!({"tool": tool, "file": file, "deliverable": id, "status": "added"}),
+                );
+            }
+            let id = str_arg("deliverable")?;
+            if tool == "remove_deliverable" {
+                hb::remove_deliverable(dir, &id)?;
+                return Ok(
+                    json!({"tool": tool, "file": file, "deliverable": id, "status": "removed"}),
+                );
+            }
+            let change = hb::DeliverableChange {
+                title: opt_str_arg("title"),
+                description: opt_str_arg("description"),
+                covers: opt_vec_arg("covers"),
+                depends_on: opt_vec_arg("depends_on"),
+                acceptance: opt_str_arg("acceptance"),
+            };
+            hb::update_deliverable(dir, &id, change)?;
+            Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "updated"}))
         }
         "note_task" => {
             let id = str_arg("task_id")?;

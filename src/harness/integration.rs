@@ -138,7 +138,7 @@ mod tests {
         write_body(&bb, "architecture.md", "# Architecture\n\nKey decisions.\n").unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             &bb,
             &[
                 crate::harness::backlog::PlannedTask {
@@ -274,7 +274,7 @@ mod tests {
         let bb = repo.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::save_tasks(
             &bb,
             &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
@@ -324,7 +324,8 @@ mod tests {
         init_blackboard(&bb, "main").unwrap();
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
-        let err = crate::harness::control::add_task(&bb, "t", "", "", &[], &[], "").unwrap_err();
+        let task = crate::harness::backlog::planned("", "t", &[]);
+        let err = crate::harness::control::add_task(&bb, "D-1", task).unwrap_err();
         assert!(
             err.to_string().contains("architecture: APPROVED"),
             "explicit error expected, got: {err}"
@@ -528,12 +529,19 @@ mod tests {
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
+        let deliverable = crate::harness::backlog::Deliverable {
+            title: "both objectives".into(),
+            covers: vec!["OBJ-1".into(), "OBJ-2".into()],
+            acceptance: "cargo test".into(),
+            ..Default::default()
+        };
+        crate::harness::backlog::add_deliverable(&bb, deliverable).unwrap();
         let mut prompter = MockPrompter;
         let v = eval_control_tool_in(
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "implement both objectives", "oracle": "cargo test green", "covers": ["OBJ-1", "OBJ-2"]}),
+            &serde_json::json!({"deliverable": "D-1", "title": "implement both objectives", "oracle": "cargo test green", "covers": ["OBJ-1", "OBJ-2"]}),
         ).unwrap();
         assert_eq!(v["task_id"], "T-1");
         assert_eq!(v["covers"], serde_json::json!(["OBJ-1", "OBJ-2"]));
@@ -564,12 +572,19 @@ mod tests {
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         finish_architecture(&bb).unwrap();
+        let deliverable = crate::harness::backlog::Deliverable {
+            title: "the covered one".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "cargo test".into(),
+            ..Default::default()
+        };
+        crate::harness::backlog::add_deliverable(&bb, deliverable).unwrap();
         let mut prompter = MockPrompter;
         eval_control_tool_in(
             &bb,
             &mut prompter,
             "add_task",
-            &serde_json::json!({"title": "partial task", "covers": ["OBJ-1"]}),
+            &serde_json::json!({"deliverable": "D-1", "title": "partial task", "covers": ["OBJ-1"]}),
         )
         .unwrap();
         let err = crate::harness::control::finish_backlog(&bb).unwrap_err();

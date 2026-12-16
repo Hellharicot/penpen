@@ -5,14 +5,47 @@
 use crate::harness::run::{self, TaskRun, TaskStatus};
 use crate::harness::seen::write_document;
 use crate::harness::state::record_checksum;
+use crate::harness::yaml_text::to_spaced_yaml;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs::{create_dir_all, read_to_string};
 use std::ops::Deref;
 use std::path::Path;
 
 pub const BACKLOG_FILE: &str = "backlog.yaml";
+
+/// A task covering more objectives is a catch-all, and does not count as coverage.
+pub const MAX_COVERS_PER_TASK: usize = 5;
+
+/// A slice of the feature that can be tested and reviewed on its own: the objectives it
+/// covers, the tasks that build them, and the command that accepts it as a whole.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Deliverable {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    /// `OBJ-x` objectives of `specs.yaml` that it delivers.
+    #[serde(default)]
+    pub covers: Vec<String>,
+    /// Deliverables that must be finished before it starts.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Succeeds (exit code 0) only when the whole deliverable works.
+    #[serde(default)]
+    pub acceptance: String,
+    #[serde(default)]
+    pub tasks: Vec<PlannedTask>,
+}
+
+impl Deliverable {
+    pub fn acceptance_command(&self) -> &str {
+        self.acceptance.trim().trim_matches('`').trim()
+    }
+}
 
 /// A task as the plan describes it. A field of the run, such as `status`, is refused: it
 /// would be ignored.
@@ -25,9 +58,10 @@ pub struct PlannedTask {
     pub description: String,
     #[serde(default)]
     pub oracle: String,
+    /// Tasks of the same deliverable only: a deliverable is built on its own.
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// `OBJ-x` objectives of `specs.yaml` covered by this task.
+    /// `OBJ-x` objectives of its deliverable that this task covers.
     #[serde(default)]
     pub covers: Vec<String>,
     /// From the backlogger, for whoever implements it.
@@ -42,11 +76,13 @@ impl PlannedTask {
 }
 
 /// A task of the plan with what happened to it, to read. Each part is written on its own:
-/// the plan with [`save_backlog`], the run with the functions of [`run`].
+/// the plan with the functions below, the run with those of [`run`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BacklogTask {
     pub plan: PlannedTask,
     pub run: TaskRun,
+    /// The id of its deliverable.
+    pub deliverable: String,
 }
 
 impl Deref for BacklogTask {
@@ -57,12 +93,12 @@ impl Deref for BacklogTask {
     }
 }
 
-/// A task the harness has not touched yet.
+/// A task the harness has not touched yet, outside of any deliverable.
 impl From<PlannedTask> for BacklogTask {
     fn from(plan: PlannedTask) -> Self {
         Self {
             plan,
-            run: TaskRun::default(),
+            ..Default::default()
         }
     }
 }
@@ -74,9 +110,10 @@ impl BacklogTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct Backlog {
     #[serde(default)]
-    tasks: Vec<PlannedTask>,
+    deliverables: Vec<Deliverable>,
 }
 
 pub fn backlog_path(dir: &Path) -> std::path::PathBuf {
@@ -84,7 +121,7 @@ pub fn backlog_path(dir: &Path) -> std::path::PathBuf {
 }
 
 /// The plan alone, to change it.
-pub fn load_plan(dir: &Path) -> Result<Vec<PlannedTask>> {
+pub fn load_deliverables(dir: &Path) -> Result<Vec<Deliverable>> {
     let path = backlog_path(dir);
     if !path.exists() {
         return Ok(Vec::new());
@@ -93,28 +130,33 @@ pub fn load_plan(dir: &Path) -> Result<Vec<PlannedTask>> {
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
     let backlog: Backlog = serde_yaml_ng::from_str(&text)
         .with_context(|| format!("Malformed `{}`", path.display()))?;
-    Ok(backlog.tasks)
+    Ok(backlog.deliverables)
 }
 
-/// The plan, in its order, with what happened to each task.
-pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
-    let mut runs = run::load_runs(dir)?;
-    let tasks = load_plan(dir)?.into_iter().map(|plan| BacklogTask {
-        run: runs.remove(&plan.id).unwrap_or_default(),
-        plan,
-    });
-    Ok(tasks.collect())
-}
-
-pub fn save_backlog(dir: &Path, tasks: &[PlannedTask]) -> Result<()> {
+pub fn save_deliverables(dir: &Path, deliverables: &[Deliverable]) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let backlog = Backlog {
-        tasks: tasks.to_vec(),
+        deliverables: deliverables.to_vec(),
     };
-    let text = serde_yaml_ng::to_string(&backlog).context("Unable to serialize `backlog.yaml`")?;
-    write_document(dir, BACKLOG_FILE, &text)?;
+    write_document(dir, BACKLOG_FILE, &to_spaced_yaml(&backlog, BACKLOG_FILE)?)?;
     record_checksum(dir, BACKLOG_FILE)?;
     Ok(())
+}
+
+/// Every task of the plan, deliverable after deliverable, with what happened to it.
+pub fn load_backlog(dir: &Path) -> Result<Vec<BacklogTask>> {
+    let mut runs = run::load_runs(dir)?;
+    let mut tasks = Vec::new();
+    for deliverable in load_deliverables(dir)? {
+        for plan in deliverable.tasks {
+            tasks.push(BacklogTask {
+                run: runs.remove(&plan.id).unwrap_or_default(),
+                plan,
+                deliverable: deliverable.id.clone(),
+            });
+        }
+    }
+    Ok(tasks)
 }
 
 pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
@@ -122,7 +164,7 @@ pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    save_backlog(dir, &[])?;
+    save_deliverables(dir, &[])?;
     Ok(true)
 }
 
@@ -132,54 +174,232 @@ pub fn all_tasks_done(dir: &Path) -> Result<bool> {
     Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status().is_closed()))
 }
 
-fn dependencies_closed(task: &PlannedTask, tasks: &[BacklogTask]) -> bool {
-    let is_closed = |dep: &String| tasks.iter().any(|o| o.id == *dep && o.status().is_closed());
-    task.depends_on.iter().all(is_closed)
+fn is_closed(id: &str, tasks: &[BacklogTask]) -> bool {
+    tasks.iter().any(|o| o.id == id && o.status().is_closed())
+}
+
+/// The deliverables, among `ids`, that still have a task to finish.
+fn unfinished_deliverables<'a>(ids: &'a [String], tasks: &[BacklogTask]) -> Vec<&'a str> {
+    let is_finished = |id: &String| {
+        let mut of_it = tasks.iter().filter(|t| t.deliverable == *id).peekable();
+        of_it.peek().is_some() && of_it.all(|t| t.status().is_closed())
+    };
+    ids.iter()
+        .filter(|id| !is_finished(id))
+        .map(String::as_str)
+        .collect()
+}
+
+/// What `task` still waits for: tasks of its deliverable, or earlier deliverables.
+fn waits_for(
+    task: &BacklogTask,
+    tasks: &[BacklogTask],
+    deliverables: &[Deliverable],
+) -> Vec<String> {
+    let mut waits: Vec<String> = task
+        .depends_on
+        .iter()
+        .filter(|dep| !is_closed(dep, tasks))
+        .cloned()
+        .collect();
+    if let Some(deliverable) = deliverables.iter().find(|d| d.id == task.deliverable) {
+        let earlier = unfinished_deliverables(&deliverable.depends_on, tasks);
+        waits.extend(earlier.into_iter().map(String::from));
+    }
+    waits
 }
 
 pub fn next_pending_task(dir: &Path) -> Result<Option<BacklogTask>> {
+    let deliverables = load_deliverables(dir)?;
     let tasks = load_backlog(dir)?;
-    let next = tasks
-        .iter()
-        .find(|t| t.status() == TaskStatus::Pending && dependencies_closed(t, &tasks));
+    let next = tasks.iter().find(|t| {
+        t.status() == TaskStatus::Pending && waits_for(t, &tasks, &deliverables).is_empty()
+    });
     Ok(next.cloned())
 }
 
-pub fn add_task(
-    dir: &Path,
-    title: &str,
-    description: &str,
-    oracle: &str,
+/// What each task that cannot start waits for.
+pub fn waiting_tasks(dir: &Path) -> Result<Vec<(String, Vec<String>)>> {
+    let deliverables = load_deliverables(dir)?;
+    let tasks = load_backlog(dir)?;
+    let waiting = tasks
+        .iter()
+        .filter(|t| !t.status().is_closed())
+        .map(|t| (t.id.clone(), waits_for(t, &tasks, &deliverables)));
+    Ok(waiting.collect())
+}
+
+fn next_id(prefix: &str, ids: impl Iterator<Item = String>) -> String {
+    let max = ids
+        .filter_map(|id| id.strip_prefix(prefix).and_then(|r| r.parse::<u64>().ok()))
+        .max()
+        .unwrap_or(0);
+    format!("{prefix}{}", max + 1)
+}
+
+fn deliverable_mut<'a>(
+    deliverables: &'a mut [Deliverable],
+    id: &str,
+) -> Result<&'a mut Deliverable> {
+    let found = deliverables.iter_mut().find(|d| d.id == id);
+    found.ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))
+}
+
+fn check_deliverable_dependencies(
+    deliverables: &[Deliverable],
+    id: &str,
     depends_on: &[String],
-    covers: &[String],
-    notes: &str,
-) -> Result<String> {
-    if title.trim().is_empty() {
+) -> Result<()> {
+    for dep in depends_on {
+        if dep == id {
+            bail!("Deliverable `{id}` cannot depend on itself");
+        }
+        if !deliverables.iter().any(|d| d.id == *dep) {
+            bail!("Deliverable `{dep}` not found in `backlog.yaml`");
+        }
+    }
+    Ok(())
+}
+
+/// Returns the id it gets. `deliverable.id` and `deliverable.tasks` are ignored: the
+/// backlogger adds the tasks.
+pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
+    if deliverable.title.trim().is_empty() {
+        bail!("`add_deliverable` requires a non-empty `title`");
+    }
+    if deliverable.acceptance_command().is_empty() {
+        bail!("`add_deliverable` requires an `acceptance` command");
+    }
+    let mut deliverables = load_deliverables(dir)?;
+    let id = next_id("D-", deliverables.iter().map(|d| d.id.clone()));
+    check_deliverable_dependencies(&deliverables, &id, &deliverable.depends_on)?;
+    deliverables.push(Deliverable {
+        id: id.clone(),
+        tasks: Vec::new(),
+        ..deliverable
+    });
+    save_deliverables(dir, &deliverables)?;
+    Ok(id)
+}
+
+#[derive(Debug, Default)]
+pub struct DeliverableChange {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub covers: Option<Vec<String>>,
+    pub depends_on: Option<Vec<String>>,
+    pub acceptance: Option<String>,
+}
+
+pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Result<()> {
+    let mut deliverables = load_deliverables(dir)?;
+    if let Some(depends_on) = &change.depends_on {
+        check_deliverable_dependencies(&deliverables, id, depends_on)?;
+    }
+    let deliverable = deliverable_mut(&mut deliverables, id)?;
+    if let Some(title) = change.title.filter(|v| !v.trim().is_empty()) {
+        deliverable.title = title;
+    }
+    if let Some(description) = change.description {
+        deliverable.description = description;
+    }
+    if let Some(covers) = change.covers {
+        deliverable.covers = covers;
+    }
+    if let Some(depends_on) = change.depends_on {
+        deliverable.depends_on = depends_on;
+    }
+    if let Some(acceptance) = change.acceptance.filter(|v| !v.trim().is_empty()) {
+        deliverable.acceptance = acceptance.trim().to_string();
+    }
+    save_deliverables(dir, &deliverables)
+}
+
+/// Refused once one of its tasks is closed, or while another deliverable depends on it.
+pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let mut deliverables = load_deliverables(dir)?;
+    let deliverable = deliverable_mut(&mut deliverables, id)?.clone();
+    let tasks = load_backlog(dir)?;
+    if let Some(task) = tasks
+        .iter()
+        .find(|t| t.deliverable == id && t.status().is_closed())
+    {
+        bail!(
+            "Deliverable `{id}` locked: its task `{}` is `{}`, removal forbidden",
+            task.id,
+            task.status().as_str()
+        );
+    }
+    if let Some(other) = deliverables
+        .iter()
+        .find(|d| d.depends_on.iter().any(|v| v == id))
+    {
+        bail!(
+            "Deliverable `{id}` referenced in the `depends_on` of `{}`, removal forbidden",
+            other.id
+        );
+    }
+    deliverables.retain(|d| d.id != id);
+    save_deliverables(dir, &deliverables)?;
+    for task in &deliverable.tasks {
+        run::forget(dir, &task.id)?;
+        crate::harness::lead::forget(dir, &task.id);
+    }
+    Ok(())
+}
+
+fn check_task_dependencies(
+    deliverable: &Deliverable,
+    task_id: &str,
+    depends_on: &[String],
+) -> Result<()> {
+    for dep in depends_on {
+        if dep == task_id {
+            bail!("Task `{task_id}` cannot depend on itself");
+        }
+        if !deliverable.tasks.iter().any(|t| t.id == *dep) {
+            bail!(
+                "Task `{dep}` is not a task of `{}`: a task depends only on tasks of its own \
+                 deliverable, and the deliverable on other deliverables",
+                deliverable.id
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Returns the id it gets, unique across deliverables. `task.id` is ignored.
+pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<String> {
+    if task.title.trim().is_empty() {
         bail!("`add_task` requires a non-empty `title`");
     }
-    let mut tasks = load_plan(dir)?;
-    let next = tasks
+    let mut deliverables = load_deliverables(dir)?;
+    let all_ids = deliverables
         .iter()
-        .filter_map(|t| t.id.strip_prefix("T-").and_then(|r| r.parse::<u64>().ok()))
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let id = format!("T-{next}");
-    tasks.push(PlannedTask {
+        .flat_map(|d| d.tasks.iter().map(|t| t.id.clone()));
+    let id = next_id("T-", all_ids.collect::<Vec<_>>().into_iter());
+    let deliverable = deliverable_mut(&mut deliverables, deliverable_id)?;
+    check_task_dependencies(deliverable, &id, &task.depends_on)?;
+    deliverable.tasks.push(PlannedTask {
         id: id.clone(),
-        title: title.to_string(),
-        description: description.to_string(),
-        oracle: oracle.to_string(),
-        depends_on: depends_on.to_vec(),
-        covers: covers.to_vec(),
-        notes: notes.to_string(),
+        ..task
     });
-    save_backlog(dir, &tasks)?;
+    save_deliverables(dir, &deliverables)?;
     Ok(id)
 }
 
 pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Result<()> {
     update_task(dir, task_id, None, None, None, Some(command))
+}
+
+/// The deliverable that holds the task, and its position there.
+fn locate(deliverables: &[Deliverable], task_id: &str) -> Result<(usize, usize)> {
+    for (d, deliverable) in deliverables.iter().enumerate() {
+        if let Some(t) = deliverable.tasks.iter().position(|t| t.id == task_id) {
+            return Ok((d, t));
+        }
+    }
+    bail!("Task `{task_id}` not found in `backlog.yaml`")
 }
 
 pub fn update_task(
@@ -190,12 +410,14 @@ pub fn update_task(
     notes: Option<&str>,
     oracle: Option<&str>,
 ) -> Result<()> {
-    let mut tasks = load_plan(dir)?;
-    let Some(task) = tasks.iter_mut().find(|t| t.id == task_id) else {
-        bail!("Task `{task_id}` not found in `backlog.yaml`");
-    };
-    if let Some(d) = depends_on {
-        task.depends_on = d.to_vec();
+    let mut deliverables = load_deliverables(dir)?;
+    let (d, t) = locate(&deliverables, task_id)?;
+    if let Some(depends_on) = depends_on {
+        check_task_dependencies(&deliverables[d], task_id, depends_on)?;
+    }
+    let task = &mut deliverables[d].tasks[t];
+    if let Some(depends_on) = depends_on {
+        task.depends_on = depends_on.to_vec();
     }
     if let Some(c) = covers {
         task.covers = c.to_vec();
@@ -210,7 +432,7 @@ pub fn update_task(
         event = Some(format!("oracle `{}` -> `{}`", task.oracle, o.trim()));
         task.oracle = o.trim().to_string();
     }
-    save_backlog(dir, &tasks)?;
+    save_deliverables(dir, &deliverables)?;
     match event {
         Some(event) => run::record(dir, task_id, &event),
         None => Ok(()),
@@ -226,18 +448,122 @@ pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
             task.status().as_str()
         );
     }
-    let mut tasks = load_plan(dir)?;
+    let mut deliverables = load_deliverables(dir)?;
+    let (d, _) = locate(&deliverables, task_id)?;
+    let tasks = &mut deliverables[d].tasks;
     if tasks
         .iter()
-        .any(|t| t.id != task_id && t.depends_on.iter().any(|d| d == task_id))
+        .any(|t| t.id != task_id && t.depends_on.iter().any(|v| v == task_id))
     {
         bail!("Task `{task_id}` referenced in the `depends_on` of another task, removal forbidden");
     }
     tasks.retain(|t| t.id != task_id);
-    save_backlog(dir, &tasks)?;
+    save_deliverables(dir, &deliverables)?;
     run::forget(dir, task_id)?;
     crate::harness::lead::forget(dir, task_id);
     Ok(())
+}
+
+/// What keeps the plan from being locked, each as a sentence. Empty when it can be.
+pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<String> {
+    let mut errors = Vec::new();
+    if deliverables.is_empty() {
+        errors.push("there is no deliverable: add them with `add_deliverable`".to_string());
+    }
+    let known: BTreeSet<&str> = deliverables.iter().map(|d| d.id.as_str()).collect();
+    for deliverable in deliverables {
+        let id = &deliverable.id;
+        if deliverable.tasks.is_empty() {
+            errors.push(format!("{id} has no task"));
+        }
+        if deliverable.acceptance_command().is_empty() {
+            errors.push(format!("{id} has no `acceptance` command"));
+        }
+        if deliverable.covers.is_empty() {
+            errors.push(format!("{id} covers no objective"));
+        }
+        for dep in &deliverable.depends_on {
+            if !known.contains(dep.as_str()) {
+                errors.push(format!("{id} depends on `{dep}`, which does not exist"));
+            }
+        }
+        let ids: BTreeSet<&str> = deliverable.tasks.iter().map(|t| t.id.as_str()).collect();
+        for task in &deliverable.tasks {
+            for dep in task.depends_on.iter().filter(|v| !ids.contains(v.as_str())) {
+                errors.push(format!(
+                    "{} depends on `{dep}`, which is not a task of {id}",
+                    task.id
+                ));
+            }
+            let outside: Vec<&str> = task
+                .covers
+                .iter()
+                .filter(|v| !deliverable.covers.contains(v))
+                .map(String::as_str)
+                .collect();
+            if !outside.is_empty() {
+                errors.push(format!(
+                    "{} covers {}, which {id} does not",
+                    task.id,
+                    outside.join(", ")
+                ));
+            }
+        }
+        for objective in &deliverable.covers {
+            let is_covered = deliverable
+                .tasks
+                .iter()
+                .any(|t| t.covers.contains(objective) && t.covers.len() <= MAX_COVERS_PER_TASK);
+            if !is_covered {
+                errors.push(format!("no task of {id} covers {objective}"));
+            }
+        }
+    }
+    if let Some(cycle) = dependency_cycle(deliverables) {
+        errors.push(format!("the deliverables depend on each other: {cycle}"));
+    }
+    for objective in objectives {
+        if !deliverables.iter().any(|d| d.covers.contains(objective)) {
+            errors.push(format!("no deliverable covers {objective}"));
+        }
+    }
+    errors
+}
+
+/// A deliverable that ends up depending on itself, as `D-1 -> D-2 -> D-1`.
+fn dependency_cycle(deliverables: &[Deliverable]) -> Option<String> {
+    fn visit<'a>(
+        id: &'a str,
+        deliverables: &'a [Deliverable],
+        path: &mut Vec<&'a str>,
+        done: &mut BTreeSet<&'a str>,
+    ) -> Option<String> {
+        if let Some(start) = path.iter().position(|v| *v == id) {
+            let mut cycle = path[start..].to_vec();
+            cycle.push(id);
+            return Some(cycle.join(" -> "));
+        }
+        if !done.insert(id) {
+            return None;
+        }
+        path.push(id);
+        let deliverable = deliverables.iter().find(|d| d.id == id)?;
+        for dep in &deliverable.depends_on {
+            if let Some(cycle) = visit(dep, deliverables, path, done) {
+                return Some(cycle);
+            }
+        }
+        path.pop();
+        None
+    }
+    let mut done = BTreeSet::new();
+    for deliverable in deliverables {
+        let mut path = Vec::new();
+        if let Some(cycle) = visit(&deliverable.id, deliverables, &mut path, &mut done) {
+            return Some(cycle);
+        }
+    }
+    None
 }
 
 pub fn read_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
@@ -247,11 +573,12 @@ pub fn read_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
         .ok_or_else(|| anyhow::anyhow!("Task `{task_id}` not found in `backlog.yaml`"))
 }
 
-/// The task must be pending, with all its dependencies done or accepted.
+/// The task must be pending, with its dependencies and earlier deliverables finished.
 pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> {
     if task_id.trim().is_empty() {
         bail!("a non-empty `task_id` is required for delegation");
     }
+    let deliverables = load_deliverables(dir)?;
     let tasks = load_backlog(dir)?;
     let Some(task) = tasks.iter().find(|t| t.id == task_id) else {
         bail!("Task `{task_id}` not found in `backlog.yaml`");
@@ -262,16 +589,7 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
             task.status().as_str()
         );
     }
-    let unresolved: Vec<&str> = task
-        .depends_on
-        .iter()
-        .filter(|dep| {
-            !tasks
-                .iter()
-                .any(|o| o.id == **dep && o.status().is_closed())
-        })
-        .map(|s| s.as_str())
-        .collect();
+    let unresolved = waits_for(task, &tasks, &deliverables);
     if !unresolved.is_empty() {
         bail!(
             "Task `{task_id}` not dispatchable: unresolved dependencies ({})",
@@ -279,6 +597,35 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
         );
     }
     Ok(task.clone())
+}
+
+/// What the backlogger is given: the deliverable it works on, and the tasks it already has.
+pub fn describe_deliverable(deliverable: &Deliverable, tasks: &[BacklogTask]) -> String {
+    let id = &deliverable.id;
+    let mut text = format!("## Deliverable {id}: {}\n", deliverable.title);
+    if !deliverable.description.trim().is_empty() {
+        text += &format!("\n{}\n", deliverable.description.trim());
+    }
+    text += &format!("\n**Covers**: {}\n", deliverable.covers.join(", "));
+    text += &format!("\n**Acceptance command**: {}\n", deliverable.acceptance);
+    if !deliverable.depends_on.is_empty() {
+        let earlier = deliverable.depends_on.join(", ");
+        text += &format!("\n**Built after**: {earlier}\n");
+    }
+    text += "\n**Its tasks**:";
+    let of_it: Vec<&BacklogTask> = tasks.iter().filter(|t| t.deliverable == *id).collect();
+    if of_it.is_empty() {
+        text += " none yet\n";
+    }
+    for task in of_it {
+        let covers = task.covers.join(", ");
+        let status = task.status().as_str();
+        text += &format!(
+            "\n- {} ({status}, covers {covers}): {}",
+            task.id, task.title
+        );
+    }
+    text + "\n"
 }
 
 pub fn build_task_context(task: &BacklogTask) -> String {
@@ -335,11 +682,29 @@ pub fn accept_task(dir: &Path, task_id: &str) -> Result<()> {
     run::set_status(dir, task_id, TaskStatus::Accepted)
 }
 
-/// Writes the plan and the statuses at once, as the harness would have.
+/// Puts `tasks` in a single deliverable `D-1`, which covers what they cover and accepts
+/// with `true`.
+#[cfg(test)]
+pub fn save_tasks(dir: &Path, tasks: &[PlannedTask]) -> Result<()> {
+    let mut covers: Vec<String> = tasks.iter().flat_map(|t| t.covers.clone()).collect();
+    covers.sort();
+    covers.dedup();
+    let deliverable = Deliverable {
+        id: "D-1".to_string(),
+        title: "everything".to_string(),
+        covers,
+        acceptance: "true".to_string(),
+        tasks: tasks.to_vec(),
+        ..Default::default()
+    };
+    save_deliverables(dir, &[deliverable])
+}
+
+/// [`save_tasks`], then the statuses, as the harness would have set them.
 #[cfg(test)]
 pub fn seed_backlog(dir: &Path, tasks: &[(PlannedTask, TaskStatus)]) -> Result<()> {
     let plan: Vec<PlannedTask> = tasks.iter().map(|(v, _)| v.clone()).collect();
-    save_backlog(dir, &plan)?;
+    save_tasks(dir, &plan)?;
     for (task, status) in tasks {
         if *status != TaskStatus::Pending {
             run::set_status(dir, &task.id, *status)?;
@@ -362,8 +727,10 @@ pub fn planned(id: &str, title: &str, depends_on: &[&str]) -> PlannedTask {
 #[cfg(test)]
 mod tests {
     use super::{
-        PlannedTask, accept_task, all_tasks_done, build_task_context, load_backlog, mark_task_done,
-        next_pending_task, planned, remove_task, seed_backlog, validate_dispatch_task,
+        Deliverable, PlannedTask, accept_task, add_deliverable, add_task, all_tasks_done,
+        build_task_context, check_plan, load_backlog, load_deliverables, mark_task_done,
+        next_pending_task, planned, remove_deliverable, remove_task, seed_backlog,
+        validate_dispatch_task,
     };
     use crate::harness::run::TaskStatus;
     use std::env;
@@ -458,6 +825,136 @@ mod tests {
         let tasks = load_backlog(&dir).unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].status(), TaskStatus::Done);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn deliverable(title: &str, covers: &[&str], depends_on: &[&str]) -> Deliverable {
+        Deliverable {
+            title: title.into(),
+            covers: covers.iter().map(|v| v.to_string()).collect(),
+            depends_on: depends_on.iter().map(|v| v.to_string()).collect(),
+            acceptance: "cargo test".into(),
+            ..Default::default()
+        }
+    }
+
+    fn covering(title: &str, covers: &[&str], depends_on: &[&str]) -> PlannedTask {
+        PlannedTask {
+            covers: covers.iter().map(|v| v.to_string()).collect(),
+            ..planned("", title, depends_on)
+        }
+    }
+
+    #[test]
+    fn a_deliverable_is_built_after_those_it_depends_on() {
+        let dir = tmp_dir("order");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_deliverable(&dir, deliverable("second", &["OBJ-2"], &["D-1"])).unwrap();
+        assert_eq!(
+            add_task(&dir, "D-2", covering("b", &["OBJ-2"], &[])).unwrap(),
+            "T-1"
+        );
+        assert_eq!(
+            add_task(&dir, "D-1", covering("a", &["OBJ-1"], &[])).unwrap(),
+            "T-2"
+        );
+        let crossing = add_task(&dir, "D-2", covering("c", &["OBJ-2"], &["T-2"]));
+        assert!(crossing.unwrap_err().to_string().contains("own"));
+        assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-2");
+        let err = validate_dispatch_task(&dir, "T-1").unwrap_err();
+        assert!(err.to_string().contains("D-1"), "{err}");
+        mark_task_done(&dir, "T-2").unwrap();
+        assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-1");
+        let tasks = load_backlog(&dir).unwrap();
+        assert_eq!(tasks[0].deliverable, "D-1");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_deliverable_goes_only_while_nothing_of_it_is_done_or_needed() {
+        let dir = tmp_dir("remove");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_deliverable(&dir, deliverable("second", &["OBJ-2"], &["D-1"])).unwrap();
+        add_task(&dir, "D-1", covering("a", &["OBJ-1"], &[])).unwrap();
+        assert!(
+            remove_deliverable(&dir, "D-1")
+                .unwrap_err()
+                .to_string()
+                .contains("D-2")
+        );
+        mark_task_done(&dir, "T-1").unwrap();
+        remove_deliverable(&dir, "D-2").unwrap();
+        assert!(
+            remove_deliverable(&dir, "D-1")
+                .unwrap_err()
+                .to_string()
+                .contains("done")
+        );
+        assert_eq!(load_deliverables(&dir).unwrap().len(), 1);
+        let missing = Deliverable {
+            acceptance: " ".into(),
+            ..deliverable("third", &["OBJ-3"], &[])
+        };
+        assert!(add_deliverable(&dir, missing).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_plan_is_locked_only_when_complete() {
+        let objectives = [
+            "OBJ-1".to_string(),
+            "OBJ-2".to_string(),
+            "OBJ-3".to_string(),
+        ];
+        let mut first = deliverable("first", &["OBJ-1", "OBJ-2"], &["D-2"]);
+        first.id = "D-1".into();
+        first.tasks = vec![PlannedTask {
+            id: "T-1".into(),
+            ..covering("a", &["OBJ-1", "OBJ-9"], &["T-7"])
+        }];
+        let mut second = deliverable("second", &["OBJ-3"], &["D-1"]);
+        second.id = "D-2".into();
+        second.acceptance = String::new();
+        let errors = check_plan(&[first.clone(), second.clone()], &objectives);
+        for expected in [
+            "D-2 has no task",
+            "D-2 has no `acceptance` command",
+            "T-1 depends on `T-7`, which is not a task of D-1",
+            "T-1 covers OBJ-9, which D-1 does not",
+            "no task of D-1 covers OBJ-2",
+            "the deliverables depend on each other: D-1 -> D-2 -> D-1",
+        ] {
+            assert!(
+                errors.iter().any(|v| v == expected),
+                "{expected}: {errors:#?}"
+            );
+        }
+        first.depends_on.clear();
+        first.covers = vec!["OBJ-1".into()];
+        first.tasks[0] = PlannedTask {
+            id: "T-1".into(),
+            ..covering("a", &["OBJ-1"], &[])
+        };
+        let errors = check_plan(&[first.clone()], &objectives);
+        assert_eq!(
+            errors,
+            ["no deliverable covers OBJ-2", "no deliverable covers OBJ-3"]
+        );
+        assert!(check_plan(&[first], &objectives[..1]).is_empty());
+        assert!(!check_plan(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn the_backlog_reads_well_in_an_editor() {
+        let dir = tmp_dir("spaced");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_deliverable(&dir, deliverable("second", &["OBJ-2"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("a", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("b", &["OBJ-1"], &[])).unwrap();
+        let text = fs::read_to_string(dir.join("backlog.yaml")).unwrap();
+        assert!(text.contains("\n\n- id: D-2"), "{text}");
+        assert!(text.contains("\n\n  - id: T-2"), "{text}");
+        assert!(text.contains("tasks:\n  - id: T-1"), "{text}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
