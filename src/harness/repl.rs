@@ -2,14 +2,14 @@
 //! closing menu.
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
-use crate::config::settings::AskBefore;
+use crate::config::settings::{AskBefore, MergeAfter};
 use crate::function::truncate_tool_output_with;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
 use crate::harness::backlog::{
-    BacklogTask, DeliverableChange, accept_task, all_deliverables_finished, change_success_command,
-    load_backlog, load_deliverables, next_deliverable, next_task_in, read_task, update_deliverable,
-    waiting_tasks,
+    BacklogTask, Deliverable, DeliverableChange, accept_task, all_deliverables_finished,
+    change_success_command, load_backlog, load_deliverables, next_deliverable, next_task_in,
+    read_task, update_deliverable, waiting_tasks,
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
@@ -460,6 +460,17 @@ async fn run_phase4_loop_from(
     match result {
         Ok(false) => Ok(()),
         Ok(true) => {
+            if merges_each(config) {
+                // Each deliverable had its review and its merge: there is no final review.
+                let dir = project_harness_dir()?;
+                let approved = [("verdict", "APPROVED")];
+                crate::harness::state::update_state_typed(&dir, "review.md", &approved)?;
+                note(
+                    config,
+                    "feature_merged",
+                    "each deliverable was reviewed and merged",
+                );
+            }
             crate::harness::routing::set_next_prompted(false);
             maybe_prompt_next_phase(config, abort_signal).await
         }
@@ -517,6 +528,12 @@ pub async fn run_deliverables(
                 DeliverableStatus::Reviewing => {
                     review_deliverable(config, &dir, id, &abort_signal).await?
                 }
+                DeliverableStatus::Reviewed if !run.merged && merges_each(config) => {
+                    if !merge_reviewed(config, &dir, &deliverable).await? {
+                        return Ok(false);
+                    }
+                    break;
+                }
                 DeliverableStatus::Reviewed => break,
             };
             if !goes_on {
@@ -534,6 +551,57 @@ pub async fn run_deliverables(
         show!("  {task} waits for {}", waits.join(", "));
     }
     Ok(false)
+}
+
+/// With `merge_after: deliverable`.
+fn merges_each(config: &AppContext) -> bool {
+    config.settings.harness.read().merge_after == MergeAfter::Deliverable
+}
+
+/// Merges what `penpen` has into the branch of the user, once the deliverable is reviewed.
+/// When the user declines, the next merge carries it. Returns whether to go on: not after a
+/// conflict.
+async fn merge_reviewed(
+    config: &AppContext,
+    dir: &Path,
+    deliverable: &Deliverable,
+) -> Result<bool> {
+    let id = &deliverable.id;
+    let parent = crate::harness::close::parent_branch(dir)?;
+    if config.settings.harness.read().ask_before == AskBefore::Merge {
+        let question = format!("{id} is reviewed. Merge it into `{parent}`?");
+        let answer = spawn_blocking(move || confirm(&question, true)).await?;
+        if answer != Some(true) {
+            note(config, "user_decision", "merge later");
+            say!(Next, "{id} is not merged: the next merge carries it.");
+            return Ok(true);
+        }
+    }
+    match crate::harness::close::merge_deliverable(dir, id, &deliverable.title) {
+        Ok(()) => {
+            let merged = run::mark_merged(dir)?;
+            note(
+                config,
+                "merged",
+                &format!("{} into {parent}", merged.join(" ")),
+            );
+            mascot::say(
+                Eye::Happy,
+                OK,
+                &format!("{} merged into `{parent}`.", merged.join(", ")),
+            );
+            Ok(true)
+        }
+        Err(err) => {
+            note(config, "merge_failed", &format!("{err:#}"));
+            say!(Warning, "{err:#}");
+            say!(
+                Paused,
+                "{id} is reviewed, not merged — `:phase exec` to try again."
+            );
+            Ok(false)
+        }
+    }
 }
 
 /// Starts its review, or asks first when the user wants to. Returns whether to go on.
@@ -1485,6 +1553,32 @@ enum Closing {
     Later,
 }
 
+/// With `merge_after: deliverable`, each deliverable is already merged: the feature is
+/// closed, or more is added to it. `left` says whether commits are not merged yet.
+fn closing_choices_merged(parent: &str, left: bool) -> Vec<(Closing, String)> {
+    let close = match left {
+        true => format!(
+            "{MERGE} Merge what is left into {parent}, close the feature, and start a new one"
+        ),
+        false => format!("{OK} Close the feature, and start a new one"),
+    };
+    let mut choices = vec![
+        (Closing::Merge, close),
+        (
+            Closing::AskForChanges,
+            format!("{COMMENT} Add to this feature, from the specs"),
+        ),
+        (Closing::Later, format!("{PAUSED} Decide later")),
+    ];
+    if left {
+        choices.insert(
+            0,
+            (Closing::ShowDiff, format!("{DIFF} Show what is not merged")),
+        );
+    }
+    choices
+}
+
 /// Enter picks the first one, which changes nothing. Then what the review calls for.
 fn closing_choices(verdict: Verdict, parent: &str) -> Vec<(Closing, String)> {
     let merge = match verdict {
@@ -1519,7 +1613,12 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
         let parent = feature.parent.as_str();
-        crate::utils::ui::heading(&format!("Review finished: {}", verdict.as_str()));
+        let merges_each = merges_each(config);
+        let heading = match merges_each {
+            true => "Each deliverable is reviewed and merged".to_string(),
+            false => format!("Review finished: {}", verdict.as_str()),
+        };
+        crate::utils::ui::heading(&heading);
         show!(
             "{PENPEN_BRANCH} {NEXT} {parent}: {}",
             count_commits(feature.commits.len())
@@ -1532,11 +1631,18 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         if is_git_dirty()? {
             say!(Warning, "Some changes are not committed.");
         }
-        let choices = closing_choices(verdict, parent);
+        let choices = match merges_each {
+            true => closing_choices_merged(parent, !feature.commits.is_empty()),
+            false => closing_choices(verdict, parent),
+        };
         let labels = choices.iter().map(|(_, label)| label.clone()).collect();
         let title = "What do you want to do with this feature?";
         let picked = spawn_blocking(move || select_menu(title, labels)).await?;
-        let action = match picked.map_or(Closing::Later, |v| choices[v].0) {
+        let closing = picked.map_or(Closing::Later, |v| choices[v].0);
+        if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
+            note(config, "user_decision", &format!("closing: {closing:?}"));
+        }
+        let action = match closing {
             Closing::ShowDiff => {
                 print_diff(&feature.before.diff(&feature.after)?, usize::MAX);
                 continue;
@@ -1577,6 +1683,9 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         match apply_close_action(&dir, action) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
+                    CloseAction::Merge if merges_each => {
+                        mascot::say(Eye::Happy, OK, "The feature is closed.")
+                    }
                     CloseAction::Merge => {
                         mascot::say(Eye::Happy, OK, &format!("Merged into `{parent}`."))
                     }

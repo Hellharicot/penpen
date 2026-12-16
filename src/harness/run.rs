@@ -99,6 +99,9 @@ pub struct DeliverableRun {
     /// Reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rejections: usize,
+    /// Merged into the branch of the user, with `merge_after: deliverable`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merged: bool,
     /// What the last review found, until corrective tasks are asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defects: Vec<String>,
@@ -299,6 +302,21 @@ pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -
     Ok(run.final_rejections)
 }
 
+/// Each reviewed deliverable not merged yet: a merge carries them all. Returns them.
+pub fn mark_merged(dir: &Path) -> Result<Vec<String>> {
+    let mut run = load(dir)?;
+    let mut merged = vec![];
+    for (id, deliverable) in run.deliverables.iter_mut() {
+        if deliverable.status.is_finished() && !deliverable.merged {
+            deliverable.merged = true;
+            deliverable.history.push("merged".to_string());
+            merged.push(id.clone());
+        }
+    }
+    save(dir, &run)?;
+    Ok(merged)
+}
+
 pub fn final_rejections(dir: &Path) -> Result<usize> {
     Ok(load(dir)?.final_rejections)
 }
@@ -394,6 +412,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_merge_carries_every_reviewed_deliverable() {
+        use super::{build_and_approve, mark_merged, start_deliverable};
+        let dir = tmp_dir("merged");
+        for id in ["D-1", "D-2", "D-3"] {
+            start_deliverable(&dir, id, "base").unwrap();
+        }
+        build_and_approve(&dir, "D-1").unwrap();
+        build_and_approve(&dir, "D-2").unwrap();
+        assert_eq!(mark_merged(&dir).unwrap(), ["D-1", "D-2"]);
+        build_and_approve(&dir, "D-3").unwrap();
+        assert_eq!(mark_merged(&dir).unwrap(), ["D-3"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

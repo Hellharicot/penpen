@@ -52,7 +52,16 @@ Each task is a commit on the `penpen` branch. You choose when you check, with `c
 | ------------ | --------- |
 | `edit`       | Each change, before it is written. Then as with `commit`. |
 | `commit`     | Each task, once its success command passes and before it is committed. This is the default. |
-| `merge`      | The whole branch, at the end of the review. |
+| `merge`      | Each merge into your branch. |
+
+When the work reaches your branch is `code.merge_after`:
+
+| `merge_after` | Your branch gets |
+| ------------- | ---------------- |
+| `feature`     | The whole feature, after its final review, from the menu at the end. This is the default. |
+| `deliverable` | Each deliverable, as soon as its review approves it. Its review then also runs the `test_commands`, and there is no final review. |
+
+With `merge_after: deliverable` and `ask_before: merge`, you are asked before each merge. If you decline, the work goes on, and the next merge carries what was not merged. A merge with conflicts merges nothing, and the work stops until you have resolved them.
 
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
@@ -115,7 +124,7 @@ After the third failure (`code.limits.task_failures`), you decide: give advice, 
 
 When `%tester%` has a question, it asks `%reviewer%`, who answers from the specs or asks you, and it keeps its copy until the answer. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text.
 
-The review of a deliverable gives no verdict before `%tester%` has run tests. The final review, of the whole branch once every deliverable is reviewed, can only approve it once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
+The review of a deliverable gives no verdict before `%tester%` has run tests. With `merge_after: deliverable`, it also requires the `test_commands` to pass, as each review is the last check before your branch. The final review, of the whole branch once every deliverable is reviewed, can only approve it once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
 
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
@@ -138,6 +147,8 @@ Once the review is finished, you see the commits and files of the branch, and ch
 | Decide later | Nothing changes | `:next` shows the menu again |
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.
+
+With `merge_after: deliverable`, each deliverable is already merged when the last one is reviewed, so the menu is shorter: close the feature (merging what is left, if you declined a merge), add to this feature from the specs, or decide later.
 
 ## Where CODE Mode Keeps Its Work
 
@@ -162,7 +173,7 @@ Each run keeps an activity log, `activity.csv`, in its folder: one row for each 
 | `event`, `tool`, `detail` | What happened |
 | `model`, tokens, `cost_usd` | For the calls to a model |
 
-The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
+The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `task_failed`, `outline_gap`, `route_chosen` (who the lead chose, and why), `route_default`, `helper_answered`, `helper_repeated`, `acceptance_run`, `acceptance_failed`, `deliverable_built`, `summary_written` or `summary_plain`, `review_start`, `review_waiting`, `review_approved`, `review_changes` (with the defects), `corrective_tasks`, `corrections_added`, `merged`, `merge_failed`, `feature_merged`, `limit_reached`, `user_message` and `user_decision`. The verdicts, with their defects and spec gaps, are in the `phase_transition` rows of `finish_review`.
 
 `run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable.
 

@@ -83,7 +83,10 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
     }
     remember_repo(dir)?;
     match action {
-        CloseAction::Merge => merge_penpen(&parent)?,
+        CloseAction::Merge => {
+            let message = format!("Merge branch '{PENPEN_BRANCH}' into {parent}");
+            merge_penpen(&parent, &message)?;
+        }
         _ => {
             run(&["checkout", &parent])?;
         }
@@ -97,11 +100,22 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
     Ok(CloseOutcome::NewFeature { archive })
 }
 
+/// With `merge_after: deliverable`: merges what `penpen` has into the branch of the user,
+/// then goes on on `penpen`.
+pub fn merge_deliverable(dir: &Path, id: &str, title: &str) -> Result<()> {
+    let parent = parent_branch(dir)?;
+    if is_git_dirty()? {
+        bail!("There are changes that are not committed: commit, stash or remove them first");
+    }
+    let message = format!("Merge {id} from '{PENPEN_BRANCH}' into {parent}: {title}");
+    merge_penpen(&parent, &message)?;
+    checkout_penpen()
+}
+
 /// A conflict is never resolved automatically: all is then as before.
-fn merge_penpen(parent: &str) -> Result<()> {
+fn merge_penpen(parent: &str, message: &str) -> Result<()> {
     run(&["checkout", parent])?;
-    let message = format!("Merge branch '{PENPEN_BRANCH}' into {parent}");
-    let Err(err) = run(&["merge", "--no-ff", PENPEN_BRANCH, "-m", &message]) else {
+    let Err(err) = run(&["merge", "--no-ff", PENPEN_BRANCH, "-m", message]) else {
         return Ok(());
     };
     let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
@@ -136,7 +150,7 @@ pub fn current_review_verdict(dir: &Path) -> Result<Verdict> {
 mod tests {
     use super::{
         CloseAction, CloseOutcome, Feature, PENPEN_BRANCH, Path, apply_close_action,
-        update_state_typed,
+        merge_deliverable, update_state_typed,
     };
     use crate::harness::state::{Phase, current_phase, read_state_file, write_blackboard_file};
     use std::env;
@@ -247,6 +261,29 @@ mod tests {
 
     fn close(repo: &Path, dir: &Path, action: CloseAction) -> anyhow::Result<CloseOutcome> {
         with_cwd(repo, || apply_close_action(dir, action))
+    }
+
+    #[test]
+    fn a_deliverable_is_merged_and_the_work_goes_on() {
+        let (repo, dir) = feature("merge-deliverable", "work/login");
+        with_cwd(&repo, || merge_deliverable(&dir, "D-1", "the login")).unwrap();
+        let show = |branch: &str| git_in(&repo, &["show", &format!("{branch}:f.txt")]).1;
+        assert_eq!(show("work/login"), "penpen");
+        let log = git_in(&repo, &["log", "-1", "--format=%s", "work/login"]).1;
+        assert!(
+            log.contains("Merge D-1") && log.contains("the login"),
+            "{log}"
+        );
+        assert_eq!(
+            git_in(&repo, &["branch", "--show-current"]).1,
+            PENPEN_BRANCH
+        );
+        // Nothing is left to merge, and the next merge closes the feature as usual.
+        let feature = with_cwd(&repo, || Feature::read(&dir)).unwrap();
+        assert!(feature.commits.is_empty(), "{:?}", feature.commits);
+        assert!(close(&repo, &dir, CloseAction::Merge).is_ok());
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
