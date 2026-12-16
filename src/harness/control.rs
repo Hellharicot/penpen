@@ -1047,7 +1047,7 @@ mod tests {
     }
 
     #[test]
-    fn report_task_done_dirty_tree_commits_a_signed_conventional_commit() {
+    fn report_task_done_dirty_tree_commits_a_conventional_commit() {
         let dir = temp_dir("task-dirty");
         phase4_blackboard(&dir);
         let repo = temp_dir("task-dirty-repo");
@@ -1071,11 +1071,8 @@ mod tests {
         let (_, log) = git_in_out(&repo, &["log", "-1", "--format=%B"]);
         assert!(log.starts_with(&expected), "{log}");
         assert!(log.contains("More about it"), "{log}");
-        assert!(
-            log.contains("AI review: none yet, D-1 is reviewed as a whole"),
-            "{log}"
-        );
-        assert!(log.contains("Human: none"), "{log}");
+        // Only what reaches the branch of the user is signed.
+        assert!(!log.contains("Built with PenPen"), "{log}");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&repo);
     }

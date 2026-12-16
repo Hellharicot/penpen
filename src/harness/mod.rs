@@ -226,8 +226,9 @@ fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(root.trim()))
 }
 
-/// The commit of a task, on the work branch: the type that the developer gave, the scope
-/// of its deliverable, and the signature. The body is optional.
+/// The commit of a task, on the work branch: the type that the developer gave, and the
+/// scope of its deliverable. The body is optional. It is not signed: only what reaches the
+/// branch of the user is, once reviewed.
 pub fn git_commit_task(
     dir: &Path,
     task_id: &str,
@@ -246,8 +247,11 @@ pub fn git_commit_task(
     git(&["add", "-A"])?;
     let subject = conventional_subject(commit_type, &task_scope(dir, &task), title);
     let body = textwrap::fill(body.trim(), 72);
-    let message = crate::harness::stamp::task_stamp(&task).sign(&body);
-    let (ok, _, stderr) = git(&["commit", "-m", &subject, "-m", &message])?;
+    let mut args = vec!["commit", "-m", &subject];
+    if !body.is_empty() {
+        args.extend(["-m", &body]);
+    }
+    let (ok, _, stderr) = git(&args)?;
     if !ok {
         bail!("Automatic commit `{subject}` failed: {stderr}");
     }
@@ -637,12 +641,8 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     let ask = |question: &str| confirm(question, true) == Some(true);
     if ensure_gitignore(&repo_root()?, &ask)? {
         git(&["add", "-A"])?;
-        let stamp = crate::harness::stamp::Stamp {
-            ai: "none".to_string(),
-            human: "asked for it".to_string(),
-        };
-        let message = stamp.sign("So that what builds produce is not committed.");
-        git(&["commit", "-m", "chore: add .gitignore", "-m", &message])?;
+        let body = "So that what builds produce is not committed.";
+        git(&["commit", "-m", "chore: add .gitignore", "-m", body])?;
         say!(
             Done,
             "`.gitignore` created, so that build files are not committed."

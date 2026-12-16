@@ -47,6 +47,12 @@ pub struct TaskRun {
     /// What the user approved of it: each change, or its commit. Empty for nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub human: String,
+    /// The user opened the diff before approving it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub viewed: bool,
+    /// The user changed its files before approving it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
     /// What the lead wants every later attempt to know.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lead_notes: String,
@@ -197,9 +203,20 @@ pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
     update(dir, task_id, |task| task.outline = Some(outline))
 }
 
-/// What the user approved of the task, from `stamp`.
-pub fn set_human(dir: &Path, task_id: &str, approved: &str) -> Result<()> {
-    update(dir, task_id, |task| task.human = approved.to_string())
+/// What the user did when asked to approve the task, from `stamp`. A task can be asked
+/// twice: what they did once stays.
+pub fn record_approval(
+    dir: &Path,
+    task_id: &str,
+    approved: &str,
+    viewed: bool,
+    edited: bool,
+) -> Result<()> {
+    update(dir, task_id, |task| {
+        task.human = approved.to_string();
+        task.viewed |= viewed;
+        task.edited |= edited;
+    })
 }
 
 /// Replaces them: the lead writes them again with what it keeps.

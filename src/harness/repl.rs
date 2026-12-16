@@ -580,7 +580,7 @@ async fn merge_reviewed(
     }
     let history = config.settings.harness.read().history;
     crate::harness::stamp::use_settings(&config.settings.harness.read());
-    match crate::harness::close::integrate(dir, history, asks, true) {
+    match crate::harness::close::integrate(dir, history, asks, true, None) {
         Ok(merged) => {
             note(
                 config,
@@ -1167,11 +1167,7 @@ async fn commit_task(
             );
             return Ok(false);
         }
-        let approved = match ask_before {
-            AskBefore::Edit => crate::harness::stamp::APPROVED_CHANGES,
-            _ => crate::harness::stamp::APPROVED_COMMIT,
-        };
-        run::set_human(&dir, &task.id, approved)?;
+        crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
     }
     git_commit_task(
         &project_harness_dir()?,
@@ -1678,7 +1674,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 let Some(comment) = ask_for_changes().await else {
                     continue;
                 };
-                apply_close_action(&dir, CloseAction::BackToSpecs, history)?;
+                apply_close_action(&dir, CloseAction::BackToSpecs, history, None)?;
                 say!(Done, "Back to the specs, with the review.");
                 return restart_from_specs(config, &dir, &comment, abort_signal).await;
             }
@@ -1701,7 +1697,9 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             }
         };
         crate::harness::stamp::use_settings(&config.settings.harness.read());
-        match apply_close_action(&dir, action, history) {
+        // With `merge_after: deliverable`, there is no final review.
+        let final_review = (!merges_each).then_some(verdict == Verdict::Approved);
+        match apply_close_action(&dir, action, history, final_review) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
                     CloseAction::Merge if merges_each => {

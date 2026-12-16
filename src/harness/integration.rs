@@ -220,6 +220,7 @@ mod tests {
                 &bb,
                 CloseAction::Merge,
                 crate::config::settings::History::Tasks,
+                Some(true),
             )
         })
         .unwrap();

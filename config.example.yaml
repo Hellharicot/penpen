@@ -108,9 +108,10 @@ code:
   # Commits follow Conventional Commits: `feat(cart): totals with discounts`. When your
   # project allows only some scopes (commitlint's `scope-enum`), list them here.
   commit_scopes: []
-  # The penguin signs PenPen's commits: its version, what the AI review said, and what you
-  # approved. `false` writes the same as plain trailers (`Built-with: PenPen 0.1.0`).
-  commit_mascot: true
+  # How the commits that reach your branch are signed: the penguin (`mascot`), with the
+  # version of PenPen, what the AI review said and what you did; the same as `trailers`;
+  # or `none`. What you did is about you: see docs/privacy.md before you push it.
+  commit_signature: mascot
   # How long agents try before you decide. Each one is 1 or more.
   limits:
     task_failures: 3              # Failed attempts on a task: the last one goes to you

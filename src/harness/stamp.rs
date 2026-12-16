@@ -1,22 +1,27 @@
-//! What PenPen signs its commits with: the version that built them, who reviewed them, and
-//! what the user approved. The penguin by default, or plain trailers with
-//! `code.commit_mascot: false`.
+//! What PenPen signs the commits that reach the branch of the user with: the version that
+//! built them, what the AI review said, and what the user did. The penguin by default,
+//! plain trailers, or nothing, as `code.commit_signature` says.
 //!
 //! It only says what PenPen knows: approving a commit is not proof that it was read.
-use crate::config::settings::HarnessSettings;
+use crate::config::settings::{AskBefore, CommitSignature, HarnessSettings};
+use crate::harness::approval::Decision;
 use crate::harness::backlog::{BacklogTask, load_backlog};
 use crate::harness::run::{DeliverableRun, DeliverableStatus, deliverable_run};
 use crate::utils::mascot::{Eye, still};
 
 use anyhow::Result;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
-static MASCOT: AtomicBool = AtomicBool::new(true);
+static SIGNATURE: Mutex<CommitSignature> = Mutex::new(CommitSignature::Mascot);
 
 /// Read again whenever settings are at hand, so a changed `config.yaml` applies.
 pub fn use_settings(harness: &HarnessSettings) {
-    MASCOT.store(harness.commit_mascot, Ordering::Relaxed);
+    *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner()) = harness.commit_signature;
+}
+
+fn signature() -> CommitSignature {
+    *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner())
 }
 
 /// What the user did on a task, recorded when they did it.
@@ -35,17 +40,18 @@ impl Stamp {
     /// `body`, then the signature.
     pub fn sign(&self, body: &str) -> String {
         let version = env!("CARGO_PKG_VERSION");
-        let signature = match MASCOT.load(Ordering::Relaxed) {
-            true => {
+        let signature = match signature() {
+            CommitSignature::Mascot => {
                 let built = format!("Built with PenPen {version}");
                 let ai = format!("AI review: {}", self.ai);
                 let human = format!("Human: {}", self.human);
                 still(Eye::Happy, &["", &built, &ai, &human]).join("\n")
             }
-            false => format!(
+            CommitSignature::Trailers => format!(
                 "Built-with: PenPen {version}\nAI-review: {}\nHuman-review: {}",
                 self.ai, self.human
             ),
+            CommitSignature::None => return body.trim().to_string(),
         };
         match body.trim() {
             "" => signature,
@@ -54,65 +60,96 @@ impl Stamp {
     }
 }
 
-/// A commit of a task, on the work branch: its deliverable is reviewed as a whole, later.
-pub fn task_stamp(task: &BacklogTask) -> Stamp {
-    let human = match task.run.human.as_str() {
-        _ if task.status() == crate::harness::run::TaskStatus::Accepted => {
-            "accepted it without its success command"
-        }
-        APPROVED_CHANGES => "approved each change, and this commit",
-        APPROVED_COMMIT => "approved this commit",
-        _ => "none",
+/// Records what the user did when asked to commit `task_id`: nothing when they were not
+/// asked, as there was nothing to commit.
+pub fn record_approval(
+    dir: &Path,
+    task_id: &str,
+    ask_before: AskBefore,
+    decision: &Decision,
+) -> Result<()> {
+    let Decision::Commit {
+        is_changed,
+        viewed,
+        asked: true,
+    } = decision
+    else {
+        return Ok(());
     };
-    Stamp {
-        ai: format!("none yet, {} is reviewed as a whole", task.deliverable),
-        human: human.to_string(),
-    }
+    let approved = match ask_before {
+        AskBefore::Edit => APPROVED_CHANGES,
+        _ => APPROVED_COMMIT,
+    };
+    crate::harness::run::record_approval(dir, task_id, approved, *viewed, *is_changed)
 }
 
 /// The commit of a deliverable, on the branch of the user. `merge_approved` says whether
-/// the user approved bringing it there.
-pub fn deliverable_stamp(dir: &Path, id: &str, merge_approved: bool) -> Result<Stamp> {
+/// the user approved bringing it there, `final_review` what the final review of the branch
+/// said, if there was one: `true` when it approved it.
+pub fn deliverable_stamp(
+    dir: &Path,
+    id: &str,
+    merge_approved: bool,
+    final_review: Option<bool>,
+) -> Result<Stamp> {
     let run = deliverable_run(dir, id)?;
     let tasks: Vec<BacklogTask> = load_backlog(dir)?
         .into_iter()
         .filter(|t| t.deliverable == id)
         .collect();
     Ok(Stamp {
-        ai: ai_review(&run),
+        ai: ai_review(&run, final_review),
         human: human_review(&tasks, &run, merge_approved),
     })
 }
 
-fn ai_review(run: &DeliverableRun) -> String {
-    if run.status != DeliverableStatus::Reviewed {
-        return "none".to_string();
+fn ai_review(run: &DeliverableRun, final_review: Option<bool>) -> String {
+    let mut text = match (run.status, run.accepted_after_review, run.rejections) {
+        (DeliverableStatus::Reviewed, true, n) => {
+            format!("rejected after {n} round(s), accepted by the human")
+        }
+        (DeliverableStatus::Reviewed, false, 0) => "approved".to_string(),
+        (DeliverableStatus::Reviewed, false, 1) => "approved, after 1 correction".to_string(),
+        (DeliverableStatus::Reviewed, false, n) => format!("approved, after {n} corrections"),
+        _ => "none".to_string(),
+    };
+    match final_review {
+        Some(true) => text += "; final review approved",
+        Some(false) => text += "; final review rejected, merged by the human",
+        None => {}
     }
-    let rounds = run.rejections;
-    match (run.accepted_after_review, rounds) {
-        (true, n) => format!("not approved after {n} round(s), accepted by the human"),
-        (false, 0) => "approved".to_string(),
-        (false, 1) => "approved, after 1 correction".to_string(),
-        (false, n) => format!("approved, after {n} corrections"),
-    }
+    text
 }
 
+/// From what the user did, as recorded: the specs are theirs, as only they lock them.
 fn human_review(tasks: &[BacklogTask], run: &DeliverableRun, merge_approved: bool) -> String {
-    let mut parts = vec![];
-    let approved: Vec<&str> = tasks.iter().map(|t| t.run.human.as_str()).collect();
-    let count = approved.iter().filter(|v| !v.is_empty()).count();
-    if !tasks.is_empty() && approved.iter().all(|v| *v == APPROVED_CHANGES) {
-        parts.push("approved each change".to_string());
-    } else if !tasks.is_empty() && count == tasks.len() {
-        parts.push("approved each commit".to_string());
-    } else if count > 0 {
-        parts.push(format!("approved {count} of {} commits", tasks.len()));
+    let mut parts = vec!["decided the specs".to_string()];
+    let approved: Vec<&BacklogTask> = tasks.iter().filter(|t| !t.run.human.is_empty()).collect();
+    let viewed = approved.iter().filter(|t| t.run.viewed).count();
+    let each = !tasks.is_empty() && approved.len() == tasks.len();
+    let approval = match approved.len() {
+        0 => None,
+        _ if each && approved.iter().all(|t| t.run.human == APPROVED_CHANGES) => {
+            Some("approved each change".to_string())
+        }
+        _ if each => Some("approved each commit".to_string()),
+        n => Some(format!("approved {n} of {} tasks", tasks.len())),
+    };
+    if let Some(approval) = approval {
+        parts.push(match viewed {
+            0 => approval,
+            v if v == approved.len() => format!("viewed and {approval}"),
+            v => format!("{approval}, viewing the diff of {v}"),
+        });
     }
-    let accepted: Vec<&str> = tasks
-        .iter()
-        .filter(|t| t.status() == crate::harness::run::TaskStatus::Accepted)
-        .map(|t| t.id.as_str())
-        .collect();
+    let ids = |pick: &dyn Fn(&&BacklogTask) -> bool| -> Vec<&str> {
+        tasks.iter().filter(pick).map(|t| t.id.as_str()).collect()
+    };
+    let edited = ids(&|t| t.run.edited);
+    if !edited.is_empty() {
+        parts.push(format!("edited {}", edited.join(", ")));
+    }
+    let accepted = ids(&|t| t.status() == crate::harness::run::TaskStatus::Accepted);
     if !accepted.is_empty() {
         parts.push(format!(
             "accepted {} without its check",
@@ -125,15 +162,12 @@ fn human_review(tasks: &[BacklogTask], run: &DeliverableRun, merge_approved: boo
     if merge_approved {
         parts.push("approved the merge".to_string());
     }
-    match parts.is_empty() {
-        true => "none".to_string(),
-        false => parts.join("; "),
-    }
+    parts.join("; ")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{APPROVED_COMMIT, Stamp, ai_review, human_review};
+    use super::{APPROVED_CHANGES, APPROVED_COMMIT, Stamp, ai_review, human_review};
     use crate::harness::backlog::{BacklogTask, planned};
     use crate::harness::run::{DeliverableRun, DeliverableStatus, TaskStatus};
 
@@ -141,52 +175,81 @@ mod tests {
     fn the_penguin_signs_with_what_was_reviewed() {
         let stamp = Stamp {
             ai: "approved, after 1 correction".into(),
-            human: "approved each commit".into(),
+            human: "decided the specs; approved each commit".into(),
         };
         let text = stamp.sign("- Total of a cart (OBJ-1)");
         let version = env!("CARGO_PKG_VERSION");
         let expected = format!(
             "- Total of a cart (OBJ-1)\n\n ,,,\n( ^ >    Built with PenPen {version}\n\
              /u  ){{}}  AI review: approved, after 1 correction\n\
-             \\ _/_    Human: approved each commit"
+             \\ _/_    Human: decided the specs; approved each commit"
         );
         assert_eq!(text, expected);
     }
 
+    fn task(id: &str, human: &str, viewed: bool, edited: bool, status: TaskStatus) -> BacklogTask {
+        let mut task: BacklogTask = planned(id, "t", &[]).into();
+        task.run.human = human.to_string();
+        task.run.viewed = viewed;
+        task.run.edited = edited;
+        task.run.status = status;
+        task
+    }
+
     #[test]
-    fn the_review_lines_say_only_what_is_known() {
-        let task = |id: &str, human: &str, status: TaskStatus| {
-            let mut task: BacklogTask = planned(id, "t", &[]).into();
-            task.run.human = human.to_string();
-            task.run.status = status;
-            task
-        };
+    fn the_ai_line_says_what_the_reviews_concluded() {
         let mut run = DeliverableRun {
             status: DeliverableStatus::Reviewed,
-            rejections: 1,
             ..Default::default()
         };
-        assert_eq!(ai_review(&run), "approved, after 1 correction");
-        let tasks = [
-            task("T-1", APPROVED_COMMIT, TaskStatus::Done),
-            task("T-2", APPROVED_COMMIT, TaskStatus::Done),
-        ];
-        assert_eq!(human_review(&tasks, &run, false), "approved each commit");
-        let tasks = [
-            task("T-1", APPROVED_COMMIT, TaskStatus::Done),
-            task("T-2", "", TaskStatus::Accepted),
-        ];
-        run.accepted = true;
+        assert_eq!(ai_review(&run, None), "approved");
+        run.rejections = 2;
         assert_eq!(
-            human_review(&tasks, &run, true),
-            "approved 1 of 2 commits; accepted T-2 without its check; accepted it without its \
-             acceptance command; approved the merge"
+            ai_review(&run, Some(true)),
+            "approved, after 2 corrections; final review approved"
         );
         run.accepted_after_review = true;
         assert_eq!(
-            ai_review(&run),
-            "not approved after 1 round(s), accepted by the human"
+            ai_review(&run, Some(false)),
+            "rejected after 2 round(s), accepted by the human; final review rejected, merged \
+             by the human"
         );
-        assert_eq!(human_review(&[], &DeliverableRun::default(), false), "none");
+    }
+
+    #[test]
+    fn the_human_line_says_only_what_was_recorded() {
+        let run = DeliverableRun::default();
+        let done = TaskStatus::Done;
+        let tasks = [
+            task("T-1", APPROVED_COMMIT, true, false, done),
+            task("T-2", APPROVED_COMMIT, true, false, done),
+        ];
+        assert_eq!(
+            human_review(&tasks, &run, false),
+            "decided the specs; viewed and approved each commit"
+        );
+        let tasks = [
+            task("T-1", APPROVED_CHANGES, false, true, done),
+            task("T-2", APPROVED_CHANGES, false, false, done),
+        ];
+        assert_eq!(
+            human_review(&tasks, &run, false),
+            "decided the specs; approved each change; edited T-1"
+        );
+        let tasks = [
+            task("T-1", APPROVED_COMMIT, true, false, done),
+            task("T-2", APPROVED_COMMIT, false, false, done),
+            task("T-3", "", false, false, TaskStatus::Accepted),
+        ];
+        let accepted = DeliverableRun {
+            accepted: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            human_review(&tasks, &accepted, true),
+            "decided the specs; approved 2 of 3 tasks, viewing the diff of 1; accepted T-3 \
+             without its check; accepted it without its acceptance command; approved the merge"
+        );
+        assert_eq!(human_review(&[], &run, false), "decided the specs");
     }
 }
