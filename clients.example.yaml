@@ -19,6 +19,7 @@ llm:
         params: { random_seed: 7 } # Settings of the provider, named as in its API. Also on a client
 
   gemini:
+    # read_timeout: 300           # Max seconds of silence between streaming chunks (per client)
     models:
       gemini-3.6-flash:
         reasoning: medium
@@ -36,7 +37,7 @@ llm:
     # organization_id: org-xxx
     # proxy: socks5://127.0.0.1:1080
     # connect_timeout: 10
-    # read_timeout: 60        # Max seconds between two chunks of a streaming reply
+    # read_timeout: 300       # Max seconds between two chunks (raise for long reasoning)
     models:
       gpt-6.2-sol:
         reasoning: { effort: high, summary: auto } # The summary is for verified organizations
