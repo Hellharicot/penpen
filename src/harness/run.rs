@@ -1,5 +1,6 @@
-//! `run.yaml`: what happened to each task of the backlog. Only the harness writes it, from
-//! the events it handles: an agent never sets a status. `backlog.yaml` holds the plan.
+//! `run.yaml`: what happened to each deliverable and task of the backlog. Only the harness
+//! writes it, from the events it handles: an agent never sets a status. `backlog.yaml`
+//! holds the plan.
 use crate::harness::outline::Outline;
 
 use anyhow::{Context, Result, bail};
@@ -50,8 +51,54 @@ pub struct TaskRun {
     pub outline: Option<Outline>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeliverableStatus {
+    #[default]
+    Planned,
+    /// Its tasks are being built, or its acceptance command checked.
+    Building,
+    /// Its acceptance command passed.
+    Built,
+    /// The user accepted it without its acceptance command.
+    Accepted,
+}
+
+impl DeliverableStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::Building => "building",
+            Self::Built => "built",
+            Self::Accepted => "accepted",
+        }
+    }
+
+    /// Built or accepted: what depends on it can start.
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Built | Self::Accepted)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeliverableRun {
+    #[serde(default)]
+    pub status: DeliverableStatus,
+    /// The commit it started from: its changes are `base..head`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub base: String,
+    /// The last commit of its changes, once finished.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub head: String,
+    /// Changes of status and of acceptance command, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<String>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Run {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deliverables: BTreeMap<String, DeliverableRun>,
     #[serde(default)]
     tasks: BTreeMap<String, TaskRun>,
 }
@@ -120,6 +167,81 @@ pub fn set_lead_notes(dir: &Path, task_id: &str, notes: &str) -> Result<()> {
     update(dir, task_id, |task| {
         task.lead_notes = notes.trim().to_string()
     })
+}
+
+/// Every deliverable, by id. One the harness never started is missing, and is planned.
+pub fn load_deliverable_runs(dir: &Path) -> Result<BTreeMap<String, DeliverableRun>> {
+    Ok(load(dir)?.deliverables)
+}
+
+pub fn deliverable_run(dir: &Path, id: &str) -> Result<DeliverableRun> {
+    Ok(load(dir)?.deliverables.remove(id).unwrap_or_default())
+}
+
+/// Starts it from `base`, unless it had already started: its changes go on from there.
+pub fn start_deliverable(dir: &Path, id: &str, base: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    match deliverable.status {
+        DeliverableStatus::Building => return Ok(()),
+        DeliverableStatus::Planned => {}
+        finished => bail!("Deliverable `{id}` is already {}", finished.as_str()),
+    }
+    deliverable.status = DeliverableStatus::Building;
+    deliverable.base = base.to_string();
+    deliverable.history.push("status -> building".to_string());
+    save(dir, &run)
+}
+
+/// Built or accepted, with the commit its changes end on.
+pub fn finish_deliverable(
+    dir: &Path,
+    id: &str,
+    status: DeliverableStatus,
+    head: &str,
+) -> Result<()> {
+    if !status.is_finished() {
+        bail!("Deliverable `{id}` cannot finish as {}", status.as_str());
+    }
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    if deliverable.status != DeliverableStatus::Building {
+        bail!(
+            "Deliverable `{id}` is {}: only one that is building can finish",
+            deliverable.status.as_str()
+        );
+    }
+    deliverable.status = status;
+    deliverable.head = head.to_string();
+    deliverable
+        .history
+        .push(format!("status -> {}", status.as_str()));
+    save(dir, &run)
+}
+
+pub fn record_deliverable(dir: &Path, id: &str, event: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    deliverable.history.push(event.to_string());
+    save(dir, &run)
+}
+
+/// The deliverable that is building, if any. There is at most one.
+pub fn building_deliverable(dir: &Path) -> Result<Option<String>> {
+    let deliverables = load(dir)?.deliverables;
+    let mut building = deliverables
+        .into_iter()
+        .filter(|(_, v)| v.status == DeliverableStatus::Building);
+    Ok(building.next().map(|(id, _)| id))
+}
+
+/// When the deliverable leaves the plan.
+pub fn forget_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    if run.deliverables.remove(id).is_some() {
+        save(dir, &run)?;
+    }
+    Ok(())
 }
 
 /// When the task leaves the plan.

@@ -141,7 +141,7 @@ pub fn is_always_in_scope(file: &str) -> bool {
     ALWAYS_IN_SCOPE.contains(&name)
 }
 
-fn head_commit() -> String {
+pub fn head_commit() -> String {
     match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
         Ok((true, commit, _)) => commit.trim().to_string(),
         _ => String::new(),

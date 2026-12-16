@@ -7,8 +7,9 @@ use crate::function::truncate_tool_output_with;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
 use crate::harness::backlog::{
-    BacklogTask, accept_task, all_tasks_done, build_task_context, change_success_command,
-    next_pending_task, read_task, waiting_tasks,
+    BacklogTask, DeliverableChange, accept_task, all_deliverables_finished, change_success_command,
+    load_backlog, load_deliverables, next_deliverable, next_task_in, read_task, update_deliverable,
+    waiting_tasks,
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
@@ -19,10 +20,11 @@ use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subage
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::gate::{Answer, ask_gate, open_document, read_label};
 use crate::harness::lead::{self, Route};
-use crate::harness::oracle::run_success_command;
+use crate::harness::oracle::{run_acceptance_command, run_success_command};
+use crate::harness::outline::head_commit;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
-use crate::harness::run::TaskStatus;
+use crate::harness::run::{self, DeliverableStatus, TaskStatus};
 use crate::harness::seen::Seen;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
@@ -110,12 +112,12 @@ async fn run_pilot_message(
     message: &str,
     is_kickoff: bool,
 ) -> Result<()> {
-    let task = match pilot {
-        "%lead%" => lead::current_task(&project_harness_dir()?)?,
+    let subject = match pilot {
+        "%lead%" => lead::current_subject(&project_harness_dir()?)?,
         _ => None,
     };
     let signal = abort_signal.clone();
-    let reply = run_pilot_turn(config, signal, pilot, task.as_ref(), message, is_kickoff).await;
+    let reply = run_pilot_turn(config, signal, pilot, subject.as_ref(), message, is_kickoff).await;
     crate::harness::record_repo_state();
     let reply = reply?;
     if reply.is_none() {
@@ -129,13 +131,13 @@ async fn run_pilot_message(
     maybe_prompt_next_phase(config, abort_signal).await
 }
 
-/// Returns the reply of the pilot, or `None` if the user interrupted it. `task` is the one
-/// that `%lead%` talks about.
+/// Returns the reply of the pilot, or `None` if the user interrupted it. `subject` is what
+/// `%lead%` talks about.
 async fn run_pilot_turn(
     config: &AppContext,
     abort_signal: AbortSignal,
     pilot: &str,
-    task: Option<&BacklogTask>,
+    subject: Option<&lead::Subject>,
     message: &str,
     is_kickoff: bool,
 ) -> Result<Option<String>> {
@@ -168,8 +170,8 @@ async fn run_pilot_turn(
             lead::take_route();
         }
     }
-    if let Some(task) = task {
-        say!(Dim, "  about {}", task.id);
+    if let Some(subject) = subject {
+        say!(Dim, "  about {}", subject.id);
     }
     let is_new_session = dev_state(&config.conversation.read())
         .pilot_session
@@ -178,8 +180,8 @@ async fn run_pilot_turn(
         let loaded = harness_dir
             .as_ref()
             .filter(|_| !phase_name.is_empty())
-            .and_then(|dir| match task {
-                Some(task) => lead::load_session(dir, &task.id),
+            .and_then(|dir| match subject {
+                Some(subject) => lead::load_session(dir, &subject.id),
                 None => load_pilot_session(dir, phase_name),
             });
         let mut session = loaded.unwrap_or_default();
@@ -231,8 +233,8 @@ async fn run_pilot_turn(
             }
         }
         let mut read_events = 0;
-        if let (Some(dir), Some(task)) = (harness_dir.as_ref(), task) {
-            (message, read_events) = lead::build_message(dir, task, !is_resumed, &message)?;
+        if let (Some(dir), Some(subject)) = (harness_dir.as_ref(), subject) {
+            (message, read_events) = lead::build_message(dir, subject, !is_resumed, &message)?;
         }
         let user_msg = Message::new(MessageRole::User, MessageContent::Text(message));
         let mut session = dev_state_mut(&mut config.conversation.write())
@@ -271,9 +273,9 @@ async fn run_pilot_turn(
                 .as_ref(),
         ) && !phase_name.is_empty()
         {
-            match task {
-                Some(task) => {
-                    if let Err(err) = lead::save_session(dir, &task.id, session, read_events) {
+            match subject {
+                Some(subject) => {
+                    if let Err(err) = lead::save_session(dir, &subject.id, session, read_events) {
                         say!(Warning, "%lead% will forget this turn: {err:#}");
                     }
                 }
@@ -345,13 +347,13 @@ async fn run_pilot_turn(
     Ok(Some(text))
 }
 
-/// Runs the tasks one after the other, then offers to start the review. A task that failed
-/// is tried again with the explorer's help, then the fixer's, then the user's.
+/// Builds the deliverables one after the other, then offers to start the review. A task,
+/// or an acceptance, that failed is tried again with the help that the lead chooses.
 pub async fn run_phase4_loop(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     run_phase4_loop_from(config, abort_signal, None).await
 }
 
-/// Starts with what the lead chose for the task in progress.
+/// Starts with what the lead chose for the task, or the acceptance, in progress.
 async fn resume_phase4_loop(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -366,7 +368,7 @@ async fn run_phase4_loop_from(
     abort_signal: AbortSignal,
     route: Option<Route>,
 ) -> Result<()> {
-    let result = run_tasks(config, abort_signal.clone(), route).await;
+    let result = run_deliverables(config, abort_signal.clone(), route).await;
     crate::harness::record_repo_state();
     match result {
         Ok(false) => Ok(()),
@@ -384,17 +386,176 @@ async fn run_phase4_loop_from(
     }
 }
 
-/// Returns whether all the tasks are done. `route` is what the lead chose for the first
-/// one, which then goes there before it goes to the developer.
-pub async fn run_tasks(
+/// Returns whether all the deliverables are finished. `route` is what the lead chose for
+/// the task, or the acceptance, in progress: it goes there first.
+pub async fn run_deliverables(
     config: &AppContext,
     abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
     crate::harness::set_dev_pilot(config, "%lead%");
     let dir = project_harness_dir()?;
+    while let Some(deliverable) = next_deliverable(&dir)? {
+        let id = &deliverable.id;
+        if run::deliverable_run(&dir, id)?.status == DeliverableStatus::Planned {
+            run::start_deliverable(&dir, id, &head_commit())?;
+        }
+        say!(Next, "deliverable {id}: {}", deliverable.title);
+        if !build_deliverable(config, &dir, id, &mut route, &abort_signal).await? {
+            return Ok(false);
+        }
+    }
+    if all_deliverables_finished(&dir)? {
+        return Ok(true);
+    }
+    say!(Warning, "No task can start:");
+    for (task, waits) in waiting_tasks(&dir)? {
+        show!("  {task} waits for {}", waits.join(", "));
+    }
+    Ok(false)
+}
+
+/// Its tasks, then its acceptance command, until it passes or the user decides. Returns
+/// whether it is finished.
+async fn build_deliverable(
+    config: &AppContext,
+    dir: &Path,
+    id: &str,
+    route: &mut Option<Route>,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
+    loop {
+        if !run_tasks(config, abort_signal.clone(), route, Some(id)).await? {
+            return Ok(false);
+        }
+        let deliverables = load_deliverables(dir)?;
+        let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
+            bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+        };
+        let subject = lead::Subject::acceptance(&deliverable, &load_backlog(dir)?);
+        if let Some(route) = route.take() {
+            // The user stopped it, then told the lead how to go on.
+            if attempts::failure_count(id) == 0 {
+                attempts::record_failure(id, "The user stopped the work, then resumed it.");
+            }
+            let failures = attempts::failure_count(id);
+            match settle_acceptance(config, dir, &subject, failures, Some(route), abort_signal)
+                .await?
+            {
+                Acceptance::Again => continue,
+                Acceptance::Finished => return Ok(true),
+                Acceptance::Stopped => return Ok(false),
+            }
+        }
+        let project = std::env::current_dir()?;
+        let signal = Some(abort_signal.clone());
+        let result =
+            run_acceptance_command(&config.settings, &project, &deliverable, signal).await?;
+        if result["exit_code"] == 0 {
+            finish_deliverable(dir, id, DeliverableStatus::Built)?;
+            mascot::say(Eye::Happy, OK, &format!("deliverable {id} built."));
+            return Ok(true);
+        }
+        let max_chars = config.settings.tools.read().max_tool_output_chars;
+        let output = result["output"].as_str().unwrap_or_default();
+        let output = truncate_tool_output_with(output.trim().to_string(), max_chars);
+        let command = deliverable.acceptance_command();
+        let failure = format!("The acceptance command `{command}` fails:\n\n{output}");
+        let failures = attempts::record_failure(id, &failure);
+        lead::tell(dir, id, &failure);
+        say!(
+            Failed,
+            "deliverable {id} failed its acceptance (attempt {failures})."
+        );
+        match settle_acceptance(config, dir, &subject, failures, None, abort_signal).await? {
+            Acceptance::Again => continue,
+            Acceptance::Finished => return Ok(true),
+            Acceptance::Stopped => return Ok(false),
+        }
+    }
+}
+
+/// What comes after a failed acceptance.
+enum Acceptance {
+    /// Its new tasks, if any, then its acceptance command again.
+    Again,
+    Finished,
+    Stopped,
+}
+
+/// The lead chooses who goes on, until it asks for a new try or the user decides. A
+/// helper answers once per failure: the lead then chooses again, with what it found.
+async fn settle_acceptance(
+    config: &AppContext,
+    dir: &Path,
+    subject: &lead::Subject,
+    failures: usize,
+    mut route: Option<Route>,
+    abort_signal: &AbortSignal,
+) -> Result<Acceptance> {
+    let mut consulted = vec![];
+    loop {
+        let chosen = match route.take() {
+            Some(route) => route,
+            None => choose_route(config, subject, failures, abort_signal).await?,
+        };
+        let is_repeated = consulted.contains(&chosen.next);
+        let next = match chosen.next {
+            lead::Next::Explorer | lead::Next::Fixer if is_repeated => {
+                say!(
+                    Warning,
+                    "%{}% already answered: the user decides.",
+                    chosen.next.as_str()
+                );
+                Next::AskUser
+            }
+            helper @ (lead::Next::Explorer | lead::Next::Fixer) => {
+                consulted.push(helper);
+                follow_route(config, dir, subject, failures, chosen, abort_signal).await?;
+                continue;
+            }
+            _ => follow_route(config, dir, subject, failures, chosen, abort_signal).await?,
+        };
+        match next {
+            Next::Retry => return Ok(Acceptance::Again),
+            Next::AskUser => match ask_user_acceptance(config, dir, subject).await? {
+                Next::Retry => return Ok(Acceptance::Again),
+                Next::Accept => {
+                    finish_deliverable(dir, &subject.id, DeliverableStatus::Accepted)?;
+                    mascot::say(
+                        Eye::Happy,
+                        OK,
+                        &format!("deliverable {} accepted.", subject.id),
+                    );
+                    return Ok(Acceptance::Finished);
+                }
+                Next::AskUser => continue,
+                Next::Stop => return Ok(Acceptance::Stopped),
+            },
+            Next::Accept => unreachable!("only the user accepts"),
+            Next::Stop => return Ok(Acceptance::Stopped),
+        }
+    }
+}
+
+fn finish_deliverable(dir: &Path, id: &str, status: DeliverableStatus) -> Result<()> {
+    run::finish_deliverable(dir, id, status, &head_commit())?;
+    attempts::forget_task(id);
+    Ok(())
+}
+
+/// Returns whether all the tasks, of `deliverable` when given, are closed. `route` is what
+/// the lead chose for the first one, which then goes there before it goes to the developer.
+pub async fn run_tasks(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    route: &mut Option<Route>,
+    deliverable: Option<&str>,
+) -> Result<bool> {
+    crate::harness::set_dev_pilot(config, "%lead%");
+    let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
-    while let Some(task) = next_pending_task(&dir)? {
+    while let Some(task) = next_task_in(&dir, deliverable)? {
         if is_aborted(&abort_signal) {
             bail!("interrupted (CTRL+C)");
         }
@@ -404,14 +565,15 @@ pub async fn run_tasks(
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
         }
+        let subject = lead::Subject::task(&task);
         if let Some(route) = route.take() {
             // Stopping forgot the attempts, and advice goes with one.
             if attempts::failure_count(&task.id) == 0 {
                 attempts::record_failure(&task.id, "The user stopped the work, then resumed it.");
             }
             let failures = attempts::failure_count(&task.id);
-            let next = follow_route(config, &dir, &task, failures, route, &abort_signal).await?;
-            if !settle(config, &dir, &task, next).await? {
+            let next = follow_route(config, &dir, &subject, failures, route, &abort_signal).await?;
+            if !settle(config, &dir, &task, next, &abort_signal).await? {
                 return Ok(false);
             }
             continue;
@@ -441,13 +603,18 @@ pub async fn run_tasks(
         }
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
         say!(Failed, "task {} failed (attempt {failures}).", task.id);
-        let route = choose_route(config, &task, failures, &abort_signal).await?;
-        let next = follow_route(config, &dir, &task, failures, route, &abort_signal).await?;
-        if !settle(config, &dir, &task, next).await? {
+        let subject = lead::Subject::task(&task);
+        let route = choose_route(config, &subject, failures, &abort_signal).await?;
+        let next = follow_route(config, &dir, &subject, failures, route, &abort_signal).await?;
+        if !settle(config, &dir, &task, next, &abort_signal).await? {
             return Ok(false);
         }
     }
-    if all_tasks_done(&dir)? {
+    let tasks = load_backlog(&dir)?;
+    let mut in_scope = tasks
+        .iter()
+        .filter(|t| deliverable.is_none_or(|id| t.deliverable == id));
+    if in_scope.all(|t| t.status().is_closed()) {
         return Ok(true);
     }
     say!(Warning, "No task can start:");
@@ -457,17 +624,31 @@ pub async fn run_tasks(
     Ok(false)
 }
 
-/// What to do with a task that failed.
+/// What to do with a task, or an acceptance, that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
     Retry,
     Accept,
     Stop,
+    /// The lead chose the user: they decide in a menu.
+    AskUser,
 }
 
 /// Returns whether to go on with the tasks.
-async fn settle(config: &AppContext, dir: &Path, task: &BacklogTask, next: Next) -> Result<bool> {
+#[async_recursion::async_recursion]
+async fn settle(
+    config: &AppContext,
+    dir: &Path,
+    task: &BacklogTask,
+    next: Next,
+    abort_signal: &AbortSignal,
+) -> Result<bool> {
     match next {
         Next::Retry => Ok(true),
+        Next::AskUser => {
+            let next = ask_user(config, dir, task, abort_signal).await?;
+            settle(config, dir, task, next, abort_signal).await
+        }
         Next::Accept => {
             if !commit_task(config, task, CommitType::Feat).await? {
                 attempts::forget_task(&task.id);
@@ -551,10 +732,11 @@ async fn ask_agent(
     Ok(reply.unwrap_or_default().to_string())
 }
 
-/// The lead chooses who goes on with a task that failed, within the limits of the harness.
+/// The lead chooses who goes on with a task, or an acceptance, that failed, within the
+/// limits of the harness.
 async fn choose_route(
     config: &AppContext,
-    task: &BacklogTask,
+    subject: &lead::Subject,
     failures: usize,
     abort_signal: &AbortSignal,
 ) -> Result<Route> {
@@ -572,9 +754,19 @@ async fn choose_route(
              the user decides."
         ),
     };
-    let message = format!("{} failed (attempt {failures}). {choice}", task.id);
+    let id = &subject.id;
+    let message = match subject.kind {
+        lead::SubjectKind::Task => format!("{id} failed (attempt {failures}). {choice}"),
+        lead::SubjectKind::Acceptance => format!(
+            "All the tasks of {id} are closed, but its acceptance command failed (attempt \
+             {failures}). No developer works on it: to fix it, have the backlogger add \
+             corrective tasks to {id} with `dispatch_backlogger` (the user accepts them), then \
+             choose `retry`: they are built, and the command runs again. The explorer and the \
+             fixer answer you, and you choose again. {choice}"
+        ),
+    };
     let signal = abort_signal.clone();
-    let Some(_) = run_pilot_turn(config, signal, "%lead%", Some(task), &message, false).await?
+    let Some(_) = run_pilot_turn(config, signal, "%lead%", Some(subject), &message, false).await?
     else {
         bail!("interrupted (CTRL+C)");
     };
@@ -595,19 +787,25 @@ async fn choose_route(
     })
 }
 
-/// Gets advice for the next attempt, or the decision of the user.
+/// Gets advice for the next attempt, or leaves the decision to the user.
 async fn follow_route(
     config: &AppContext,
     dir: &Path,
-    task: &BacklogTask,
+    subject: &lead::Subject,
     failures: usize,
     route: Route,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
     let focus = route.instructions.trim();
+    let id = &subject.id;
     let (from, advice) = match route.next {
         lead::Next::Retry => {
-            say!(Next, "%dev% tries again, with the advice of %lead%");
+            match subject.kind {
+                lead::SubjectKind::Task => {
+                    say!(Next, "%dev% tries again, with the advice of %lead%")
+                }
+                lead::SubjectKind::Acceptance => say!(Next, "{id} is checked again"),
+            }
             ("%lead%", focus.to_string())
         }
         lead::Next::Explorer => {
@@ -619,10 +817,16 @@ async fn follow_route(
                 }
                 false => focus,
             };
+            let what = match subject.kind {
+                lead::SubjectKind::Task => "The task below failed.",
+                lead::SubjectKind::Acceptance => {
+                    "The acceptance command of the deliverable below failed."
+                }
+            };
             let question = format!(
-                "The task below failed. {ask}\n\n{}{}",
-                build_task_context(task),
-                attempts::describe_failures(&task.id)
+                "{what} {ask}\n\n{}{}",
+                subject.context,
+                attempts::describe_failures(id)
             );
             let args = json!({"question": question});
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
@@ -634,7 +838,7 @@ async fn follow_route(
             say!(Next, "%fixer% looks for a fix");
             let path = dir.join("fix.md");
             let before = std::fs::read_to_string(&path).unwrap_or_default();
-            let reply = dispatch_fixer(config, task, focus, abort_signal).await?;
+            let reply = dispatch_fixer(config, subject, focus, abort_signal).await?;
             let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
             let file = match is_new {
                 true => eval_blackboard_tool("read_fix", &json!({})),
@@ -646,18 +850,88 @@ async fn follow_route(
             if !focus.is_empty() {
                 say!(Next, "%lead%: {focus}");
             }
-            return ask_user(config, dir, task, abort_signal).await;
+            return Ok(Next::AskUser);
         }
     };
     if route.next != lead::Next::Retry {
         // Whole, whereas the developer gets it cut.
         let event = format!("After failed attempt {failures}, {from} answered:\n\n{advice}");
-        lead::tell(dir, &task.id, &event);
+        lead::tell(dir, id, &event);
     }
     let max_chars = config.settings.tools.read().max_tool_output_chars;
     let advice = truncate_tool_output_with(advice, max_chars);
-    attempts::advise(&task.id, from, &advice);
+    attempts::advise(id, from, &advice);
     Ok(Next::Retry)
+}
+
+/// The user has the last word on an acceptance. `Next::AskUser` means that the lead
+/// chooses again, with what the user told it.
+async fn ask_user_acceptance(
+    config: &AppContext,
+    dir: &Path,
+    subject: &lead::Subject,
+) -> Result<Next> {
+    let id = &subject.id;
+    show!("{}", attempts::describe_failures(id));
+    let deliverables = load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.into_iter().find(|d| d.id == *id) else {
+        bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
+    };
+    let title = format!("{id} failed its acceptance. What do you want to do?");
+    let options = vec![
+        format!("{COMMENT} Tell %lead% how to go on"),
+        format!(
+            "{EDIT} Change its acceptance command (`{}`)",
+            deliverable.acceptance_command()
+        ),
+        format!("{OK} Accept the deliverable as built"),
+        format!("{PAUSED} Stop here"),
+        read_label("fix.md"),
+    ];
+    let picked = loop {
+        let (title, options) = (title.clone(), options.clone());
+        match spawn_blocking(move || select_menu(&title, options)).await? {
+            Some(4) => open_document(&config.settings, dir, "fix.md").await,
+            picked => break picked,
+        }
+    };
+    match picked {
+        Some(0) => {
+            let question = format!("How should %lead% go on with {id}?");
+            let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
+                return Ok(Next::Stop);
+            };
+            lead::tell(dir, id, &format!("The user says:\n\n{advice}"));
+            Ok(Next::AskUser)
+        }
+        Some(1) => {
+            let current = deliverable.acceptance_command().to_string();
+            let edited = spawn_blocking(move || edit_text("Acceptance command:", &current)).await?;
+            let Some(command) = edited else {
+                return Ok(Next::Stop);
+            };
+            let change = DeliverableChange {
+                acceptance: Some(command.clone()),
+                ..Default::default()
+            };
+            update_deliverable(dir, id, change)?;
+            let event = format!("The user changed the acceptance command to `{command}`.");
+            lead::tell(dir, id, &event);
+            Ok(Next::Retry)
+        }
+        Some(2) => Ok(Next::Accept),
+        _ => {
+            let event = format!("The user stopped the work on {id} for now.");
+            lead::tell(dir, id, &event);
+            attempts::forget_task(id);
+            say!(
+                Paused,
+                "Phase 4 stopped on {id} — tell %lead% how to go on, or `:phase exec` to try \
+                 again."
+            );
+            Ok(Next::Stop)
+        }
+    }
 }
 
 /// The user has the last word on a task.
@@ -728,12 +1002,15 @@ async fn ask_user(
 /// the user said.
 async fn dispatch_fixer(
     config: &AppContext,
-    task: &BacklogTask,
+    subject: &lead::Subject,
     focus: &str,
     abort_signal: &AbortSignal,
 ) -> Result<String> {
-    let task_id = &task.id;
-    let mut args = json!({"task_id": task_id, "focus": focus});
+    let id = &subject.id;
+    let mut args = match subject.kind {
+        lead::SubjectKind::Task => json!({"task_id": id, "focus": focus}),
+        lead::SubjectKind::Acceptance => json!({"deliverable": id, "focus": focus}),
+    };
     // So that two agents cannot go on asking each other.
     for _ in 0..config.settings.harness_limits().fixer_questions {
         let caller = Caller::listen();
@@ -743,16 +1020,16 @@ async fn dispatch_fixer(
         };
         say!(Next, "%lead% answers: {question}");
         let message = format!(
-            "The fixer works on {task_id} and asks:\n\n{question}\n\nFind the answer in what \
-             happened on this task, on the blackboard, with `ask_explorer`, or from the user with \
+            "The fixer works on {id} and asks:\n\n{question}\n\nFind the answer in what \
+             happened on it, on the blackboard, with `ask_explorer`, or from the user with \
              `escalate_user`. Your reply is passed on to the fixer as is, so write only the \
-             answer, self-contained, and do not call `route_task`: the harness then goes on with \
-             the task by itself. If its success command is itself wrong, have it corrected with \
-             `dispatch_backlogger` first."
+             answer, self-contained, and do not call `route_task`: the harness then goes on \
+             by itself. If a success or acceptance command is itself wrong, have it corrected \
+             with `dispatch_backlogger` first."
         );
         let signal = abort_signal.clone();
         let Some(answer) =
-            run_pilot_turn(config, signal, "%lead%", Some(task), &message, false).await?
+            run_pilot_turn(config, signal, "%lead%", Some(subject), &message, false).await?
         else {
             bail!("interrupted (CTRL+C)");
         };
