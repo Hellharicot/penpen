@@ -215,17 +215,18 @@ fn waits_for(
     waits
 }
 
-/// The deliverable to build: the one that is building, or else the first one planned
-/// whose deliverables are finished.
+/// The deliverable to work on: the one being built or reviewed, or else the first one
+/// planned whose deliverables are reviewed.
 pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
     let runs = run::load_deliverable_runs(dir)?;
     let status = |d: &Deliverable| runs.get(&d.id).map(|v| v.status).unwrap_or_default();
     let deliverables = load_deliverables(dir)?;
-    if let Some(building) = deliverables
-        .iter()
-        .find(|d| status(d) == DeliverableStatus::Building)
-    {
-        return Ok(Some(building.clone()));
+    let in_progress = |d: &&Deliverable| {
+        let status = status(d);
+        status != DeliverableStatus::Planned && !status.is_finished()
+    };
+    if let Some(current) = deliverables.iter().find(in_progress) {
+        return Ok(Some(current.clone()));
     }
     let ready = deliverables.iter().find(|d| {
         status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, &runs).is_empty()
@@ -429,9 +430,13 @@ pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<S
         .flat_map(|d| d.tasks.iter().map(|t| t.id.clone()));
     let id = next_id("T-", all_ids.collect::<Vec<_>>().into_iter());
     let status = run::deliverable_run(dir, deliverable_id)?.status;
-    if status.is_finished() {
+    if !matches!(
+        status,
+        DeliverableStatus::Planned | DeliverableStatus::Building
+    ) {
         bail!(
-            "Deliverable `{deliverable_id}` is {}: it takes no more task",
+            "Deliverable `{deliverable_id}` is {}: it takes a task only while planned or \
+             building, as a review that asks for changes reopens it",
             status.as_str()
         );
     }
@@ -790,7 +795,7 @@ mod tests {
         load_deliverables, mark_task_done, next_deliverable, next_pending_task, planned,
         remove_deliverable, remove_task, seed_backlog, validate_dispatch_task,
     };
-    use crate::harness::run::{self, DeliverableStatus, TaskStatus};
+    use crate::harness::run::{self, TaskStatus};
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -928,10 +933,24 @@ mod tests {
         assert!(next_pending_task(&dir).unwrap().is_none());
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
         assert!(remove_deliverable(&dir, "D-1").is_err());
-        run::finish_deliverable(&dir, "D-1", DeliverableStatus::Built, "head").unwrap();
+        run::finish_deliverable(&dir, "D-1", false, "head").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+        run::start_review(&dir, "D-1").unwrap();
+        assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
+        assert_eq!(
+            run::reopen_deliverable(&dir, "D-1", &["OBJ-1: wrong".into()]).unwrap(),
+            1
+        );
+        assert_eq!(
+            add_task(&dir, "D-1", covering("fix", &["OBJ-1"], &[])).unwrap(),
+            "T-3"
+        );
+        mark_task_done(&dir, "T-3").unwrap();
+        run::finish_deliverable(&dir, "D-1", false, "head").unwrap();
+        run::start_review(&dir, "D-1").unwrap();
+        run::approve_deliverable(&dir, "D-1").unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
         assert_eq!(next_pending_task(&dir).unwrap().unwrap().id, "T-1");
-        assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
         let tasks = load_backlog(&dir).unwrap();
         assert_eq!(tasks[0].deliverable, "D-1");
         assert!(!all_deliverables_finished(&dir).unwrap());

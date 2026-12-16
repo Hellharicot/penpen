@@ -46,6 +46,8 @@ pub enum SubjectKind {
     Task,
     /// The acceptance command of a deliverable whose tasks are all closed.
     Acceptance,
+    /// The review of a built deliverable, by `%reviewer%`.
+    Review,
 }
 
 /// A task, or the acceptance of a deliverable: what failed, and who goes on with it.
@@ -58,6 +60,51 @@ pub struct Subject {
 }
 
 impl Subject {
+    /// What the reviewer is given: the deliverable, its objectives in full, and how it went.
+    pub fn review(
+        deliverable: &Deliverable,
+        tasks: &[BacklogTask],
+        objectives: &[crate::harness::specs::SpecObjective],
+        run: &crate::harness::run::DeliverableRun,
+    ) -> Self {
+        let id = &deliverable.id;
+        let mut context = describe_deliverable(deliverable, tasks);
+        context += "\n## Its objectives\n";
+        for objective in objectives
+            .iter()
+            .filter(|v| deliverable.covers.contains(&v.id))
+        {
+            context += &format!(
+                "\n### {}: {}\n\n- Given {}\n- When {}\n- Then {}\n",
+                objective.id, objective.title, objective.given, objective.when, objective.then
+            );
+            for example in &objective.examples {
+                context += &format!("- Example: {example}\n");
+            }
+        }
+        context += &format!(
+            "\n## How it went\n\nIts changes go from commit `{}` to `{}`: `get_git_diff` \
+             shows them. The lead summed it up: `read_execution` with `deliverable: {id}`.\n",
+            run.base, run.head
+        );
+        if run.accepted {
+            context += "\nThe user accepted it without its acceptance command, or without \
+                        a review that approved it: look at it the closest.\n";
+        }
+        if run.rejections > 0 {
+            context += &format!(
+                "\n{} review(s) asked for changes before: `read_review` gives the last one, \
+                 and corrective tasks were built since.\n",
+                run.rejections
+            );
+        }
+        Self {
+            id: id.clone(),
+            kind: SubjectKind::Review,
+            context,
+        }
+    }
+
     pub fn task(task: &BacklogTask) -> Self {
         Self {
             id: task.id.clone(),
@@ -185,6 +232,24 @@ pub fn current_subject(dir: &Path) -> Result<Option<Subject>> {
     }
     let open = tasks.iter().find(|v| !v.status().is_closed());
     Ok(open.map(Subject::task))
+}
+
+/// The reviewer has one conversation for each round of review of a deliverable.
+fn review_session_name(id: &str) -> String {
+    format!("reviewer-{id}")
+}
+
+pub fn load_review_session(dir: &Path, id: &str) -> Option<Session> {
+    load_subagent_session(dir, PHASE, &review_session_name(id))
+}
+
+pub fn save_review_session(dir: &Path, id: &str, session: &Session) -> Result<()> {
+    save_subagent_session(dir, PHASE, &review_session_name(id), session)
+}
+
+/// A new round of review starts from the documents.
+pub fn forget_review(dir: &Path, id: &str) {
+    let _ = fs::remove_file(subagent_session_path(dir, PHASE, &review_session_name(id)));
 }
 
 pub fn load_session(dir: &Path, task_id: &str) -> Option<Session> {
@@ -347,17 +412,15 @@ pub fn build_summary_request(
 pub fn plain_summary(
     dir: &Path,
     deliverable: &str,
-    status: crate::harness::run::DeliverableStatus,
+    accepted: bool,
     commits: &[String],
 ) -> Result<String> {
     let mut text = format!(
         "# Execution of {deliverable}\n\nThe lead wrote no summary: here are the facts the \
          harness knows.\n\n{deliverable} is {}.\n\n## Tasks\n\n",
-        match status {
-            crate::harness::run::DeliverableStatus::Accepted => {
-                "accepted by the user without its acceptance command"
-            }
-            _ => "built: its acceptance command passed",
+        match accepted {
+            true => "accepted by the user without its acceptance command",
+            false => "built: its acceptance command passed",
         }
     );
     for task in load_backlog(dir)? {

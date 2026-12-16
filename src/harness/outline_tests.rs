@@ -128,7 +128,31 @@ fn script() -> Vec<Step> {
         step("outliner", "written", &[], None),
         step("dev", "right", &[("b.txt", "later")], done("T-3")),
         step("dev", "committed", &[], None),
-        // The review: what the tester writes is never on the branch.
+        // Built, the deliverable is reviewed at once, with the evidence of the tester.
+        step(
+            "reviewer",
+            "Review the deliverable D-1",
+            &[],
+            Some(("ask_tester", json!({"question": "try D-1"}))),
+        ),
+        step(
+            "tester",
+            "try D-1",
+            &[],
+            Some(("run_oracle", json!({"command": "git grep later b.txt"}))),
+        ),
+        step("tester", "exit_code", &[], None),
+        step(
+            "reviewer",
+            "tests_run",
+            &[],
+            Some((
+                "finish_review",
+                json!({"verdict": "APPROVED", "spec_gaps": ["Which word, when there is none?"]}),
+            )),
+        ),
+        step("reviewer", "End your turn", &[], None),
+        // The final review: what the tester writes is never on the branch.
         step(
             "tester",
             "try T-3",
@@ -217,7 +241,12 @@ async fn in_its_own_process() {
     assert!(found.is_empty(), "{}", found.join("\n"));
     assert!(result.unwrap() && all_tasks_done(&dir).unwrap());
     let built = crate::harness::run::deliverable_run(&dir, "D-1").unwrap();
-    assert_eq!(built.status, crate::harness::run::DeliverableStatus::Built);
+    assert_eq!(
+        built.status,
+        crate::harness::run::DeliverableStatus::Reviewed
+    );
+    let gaps = crate::harness::inbox::load_gaps(&dir).unwrap();
+    assert_eq!(gaps[0].from, "D-1", "{gaps:?}");
     assert!(
         !built.base.is_empty() && built.base != built.head,
         "{built:?}"
@@ -230,6 +259,8 @@ async fn in_its_own_process() {
     assert_eq!(log[..2], ["feat(T-3): change", "b.txt"], "{log:?}");
     assert_eq!(log[2..6], first, "{log:?}");
 
+    // Entering the final review starts its own tests.
+    crate::harness::state::set_tester_ran_tests(&dir, false).unwrap();
     check_approval(&config, &dir).await;
     let found = problems.lock().unwrap().clone();
     assert!(found.is_empty(), "{}", found.join("\n"));
@@ -341,6 +372,7 @@ fn play(step: Step, body: &Value) -> Result<Value, String> {
         (true, false) => "outliner",
         (false, true) => "dev",
         (false, false) if has_tool("edit_file") && has_tool("run_oracle") => "tester",
+        (false, false) if has_tool("ask_tester") => "reviewer",
         _ => "another agent",
     };
     let messages = body["messages"].as_array().unwrap();

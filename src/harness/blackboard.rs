@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 26] = [
+pub const BLACKBOARD_TOOLS: [&str; 28] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -35,6 +35,8 @@ pub const BLACKBOARD_TOOLS: [&str; 26] = [
     "write_outline",
     "read_activity",
     "read_execution",
+    "read_inbox",
+    "resolve_gap",
 ];
 
 pub fn is_blackboard_tool(name: &str) -> bool {
@@ -48,6 +50,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_exploration" | "write_exploration" => bail!("exploration tools handled separately"),
         "read_fix" | "write_fix" => bail!("fix tools handled separately"),
         "read_execution" => bail!("read_execution handled separately"),
+        "read_inbox" | "resolve_gap" => bail!("inbox tools handled separately"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
         "read_task" | "update_task" | "remove_task" | "note_task" | "add_deliverable"
@@ -101,6 +104,14 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     }
     if tool == "read_execution" {
         return eval_read_execution_in(dir, arguments);
+    }
+    if matches!(tool, "read_inbox" | "resolve_gap") {
+        return eval_inbox_tool_in(dir, tool, arguments);
+    }
+    if matches!(tool, "read_review" | "write_review")
+        && let Some(id) = crate::harness::run::reviewing_deliverable(dir)?
+    {
+        return eval_deliverable_review_in(dir, &id, tool, arguments);
     }
     if tool == "write_outline" {
         let project = std::env::current_dir().context("Unable to read current directory")?;
@@ -393,6 +404,52 @@ fn eval_fix_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Res
     }
     write_body(dir, &file, body).with_context(|| format!("Unable to write `{file}`"))?;
     Ok(json!({"file": file, "status": "written"}))
+}
+
+/// The review of the deliverable under review, in its folder.
+fn eval_deliverable_review_in(
+    dir: &std::path::Path,
+    id: &str,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
+    let file = crate::harness::folders::review_file(id);
+    let path = dir.join(&file);
+    if tool == "read_review" {
+        if !path.exists() {
+            return Ok(
+                json!({"file": file, "missing": format!("{id} has no review yet: this is its first.")}),
+            );
+        }
+        let content = read_to_string(&path)
+            .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        return Ok(json!({"file": file, "content": content}));
+    }
+    let body = arguments["body"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("Unable to create `{}`", parent.display()))?;
+    }
+    write_body(dir, &file, body).with_context(|| format!("Unable to write `{file}`"))?;
+    Ok(json!({"file": file, "status": "written"}))
+}
+
+/// The spec gaps that the reviews found, for the specifier.
+fn eval_inbox_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    use crate::harness::inbox::{INBOX_FILE, load_gaps, resolve_gap};
+    if tool == "read_inbox" {
+        let gaps = load_gaps(dir)?;
+        let gaps: Vec<Value> = gaps
+            .iter()
+            .map(|v| json!({"id": v.id, "from": v.from, "gap": v.gap}))
+            .collect();
+        return Ok(json!({"file": INBOX_FILE, "gaps": gaps}));
+    }
+    let id = arguments["id"].as_str().unwrap_or_default().trim();
+    let gap = resolve_gap(dir, id)?;
+    Ok(json!({"file": INBOX_FILE, "resolved": gap.id}))
 }
 
 /// The summary of one deliverable, or which ones have one.

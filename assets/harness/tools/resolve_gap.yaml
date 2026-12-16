@@ -1,0 +1,10 @@
+name: resolve_gap
+description: Takes a spec gap out of the inbox, once you have discussed it with the user and written in the specs what they decided, or they decided it needs nothing.
+parameters:
+  type: object
+  properties:
+    id:
+      type: string
+      description: Identifier of the gap (e.g. G-1).
+  required:
+    - id

@@ -24,7 +24,7 @@ What you type goes to the pilot of the current phase, shown in the prompt. `:cha
 | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
 | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
 | 4. Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary per deliverable |
-| 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the branch does what the specs say |
+| 5. Review | `%reviewer%` | `%tester%` | `review.md`: whether the whole branch does what the specs say. Each deliverable has had its own review in Phase 4 |
 
 **Specs.** A discussion: `%specifier%` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
 
@@ -77,6 +77,17 @@ Each failure counts as a failed attempt (`code.limits.task_failures`). After the
 
 Once a deliverable is built or accepted, `%lead%` writes its summary: what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `%reviewer%` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
 
+### Its Review
+
+As soon as a deliverable is built, `%reviewer%` reviews it, before the next one starts. With `code.ask_before_review: true`, you are asked first. It gets the objectives of the deliverable in full, its changes since it started, and the summary of `%lead%`, and has `%tester%` try what its tests never vary, as in [the review](#the-review).
+
+It sorts each finding with one test: can it be stated against one of the objectives of the deliverable?
+
+- **Yes, a defect.** The deliverable is reopened: `%backlogger%` writes corrective tasks, which you accept, then they are built, the acceptance command runs again, and a new review follows.
+- **No, a spec gap**, such as a case nobody decided. It goes to the inbox of `%specifier%`, who brings it up with you. It does not block the deliverable, which does what its objectives say.
+
+After `code.limits.review_rounds` reviews that asked for changes, you decide: have corrective tasks written once more, accept the deliverable as it is, or stop. When `%reviewer%` has a question for you during a review, it waits for your answer: type it.
+
 ## Each Task
 
 Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `%dev%` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
@@ -104,7 +115,7 @@ After the third failure (`code.limits.task_failures`), you decide: give advice, 
 
 When `%tester%` has a question, it asks `%reviewer%`, who answers from the specs or asks you, and it keeps its copy until the answer. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text.
 
-The review can only approve the branch once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
+The review of a deliverable gives no verdict before `%tester%` has run tests. The final review, of the whole branch once every deliverable is reviewed, can only approve it once `%tester%` has run one of the `test_commands`, and all of them pass on the branch itself, run as you listed them.
 
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 

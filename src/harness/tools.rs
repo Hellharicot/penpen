@@ -433,6 +433,10 @@ async fn check_review(
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }
+    // A deliverable is checked by its own review: the listed tests run at the final one.
+    if crate::harness::run::reviewing_deliverable(&project_harness_dir()?)?.is_some() {
+        return Ok(None);
+    }
     let project = std::env::current_dir().context("Unable to read current directory")?;
     if load_state(&project_harness_dir()?)?.tester_ran_tests {
         return verify_branch(&context.settings, &project, abort_signal).await;
@@ -1112,7 +1116,7 @@ mod tests {
                 assert!(error.contains("not a tool of"), "{delegation}: {error}");
             }
 
-            use crate::harness::run::{self, DeliverableStatus};
+            use crate::harness::run;
             let summary = json!({"summary": "# Execution of D-1\n\nT-1 was hard."});
             run::start_deliverable(&dir, "D-1", "base").unwrap();
             let early = run("%lead%", "finish_execution", summary.clone())["error"].to_string();
@@ -1127,7 +1131,7 @@ mod tests {
             let done = run("%lead%", "finish_execution", summary);
             assert_eq!(done["file"], "deliverables/D-1/execution.md", "{done}");
             assert!(!crate::harness::control::execution_approved(&dir).unwrap());
-            run::finish_deliverable(&dir, "D-1", DeliverableStatus::Built, "head").unwrap();
+            run::build_and_approve(&dir, "D-1").unwrap();
             assert!(crate::harness::control::execution_approved(&dir).unwrap());
             // Entering the execution again keeps what is finished.
             crate::harness::apply_phase_command("exec").unwrap();
@@ -1145,8 +1149,7 @@ mod tests {
             let request = lead::build_summary_request(&dir, "D-1", &commits, 10_000).unwrap();
             assert!(request.contains("look at the parser"), "{request}");
             assert!(request.contains("feat(T-1): t"), "{request}");
-            let accepted = DeliverableStatus::Accepted;
-            let plain = lead::plain_summary(&dir, "D-1", accepted, &commits).unwrap();
+            let plain = lead::plain_summary(&dir, "D-1", true, &commits).unwrap();
             assert!(
                 plain.contains("T-1 (done, failed at least once)"),
                 "{plain}"

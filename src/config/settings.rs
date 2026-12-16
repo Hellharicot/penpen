@@ -464,6 +464,8 @@ impl HarnessLimits {
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
     pub ask_before: AskBefore,
+    /// Asks before the review of each deliverable, instead of starting it at once.
+    pub ask_before_review: bool,
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -485,6 +487,7 @@ impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
             ask_before: AskBefore::default(),
+            ask_before_review: false,
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],

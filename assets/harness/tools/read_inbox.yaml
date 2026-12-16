@@ -1,0 +1,6 @@
+name: read_inbox
+description: Reads the spec gaps that the reviews found (inbox.yaml) — entries {id, from, gap}. A gap is something the reviewer found that no objective states, such as a case nobody decided. Bring each one up with the user.
+parameters:
+  type: object
+  properties: {}
+  required: []
