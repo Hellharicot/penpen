@@ -1,6 +1,6 @@
 # ADR 0003: Increments and deliverables
 
-- **Status:** Accepted for steps 1 and 2, which are built. Step 3 is proposed.
+- **Status:** Accepted, built. Step 3 waits for a real run.
 - **Date:** 2026-12-16
 - **Scope:** `src/harness/`, `assets/harness/`, `code` settings in `config.yaml`
 - **Amends:** [ADR 0001](0001-harness.md), principles 4, 5, 6 and 8, the pipeline, and both open questions
@@ -109,7 +109,7 @@ Rust enforces these rules, and refuses anything else (fail-closed):
   - an objective removed after a deliverable built it is taken out by a new deliverable that lists it in `removes`, with a task whose success command proves the behavior is gone. Its reviewer gets the objective as it was, and the commits that built it. The deliverable that built it stays as it is;
   - a deliverable that depends on a stale one is not ready.
 - `finish_backlog` refuses a plan with a stale deliverable, an objective added or changed that no deliverable of the increment covers, or a built objective removed by none.
-- The working tree belongs to the build lane while it builds. The design lane only reads code. With two lanes (step 3), the planner will record the commit it planned a deliverable against, and a deliverable whose files changed after it will be planned again. The outliner's check just before each task remains the last guard.
+- The working tree belongs to the build lane while it builds. The design lane only reads code. Each deliverable records the commit of the work branch it was planned on (`planned_at`). When it starts, the files the build changed since are recorded in `run.yaml` (`changed_since_plan`), shown as one step, and given to the outliner of each of its tasks, which traces the scope in the code as it is now and says what no longer matches. It is not planned again: the outliner's check just before each task is the guard, and a task that no longer fits fails and goes to the lead as any other.
 
 ### 5. The life of a deliverable
 
@@ -185,25 +185,26 @@ No new agent. Each one keeps its mission. Some get wider inputs:
 
 ### 9. Running the lanes
 
-**Phase deduction is split.** `deduce_phase` assumes one linear pipeline. It becomes two functions:
+**Each lane has its state.** The design keeps `deduce_phase`, which never goes past the plan any more: approving a plan hands it to the build (`begin_build`), and the design goes back to the specs, whose locks now belong to the next increment (`open_next_increment`). The build follows `run.yaml`: the next ready deliverable is one of a planned increment, with its dependencies finished, and not stale. Locking specs that did not change since a planned increment is refused.
 
-- `design_phase`: Spec, Audit, Plan or Idle, from `state.yaml` and the increment being designed;
-- `build_state`: the next ready deliverable (dependencies reviewed, not stale), or Idle, from `run.yaml`.
+**One process, one writer per file.** Each file of the blackboard has a lock, taken in a fixed order, and is written whole, to a temporary file then renamed (`lock.rs`). A single engine owning every write was considered: it brings a channel and a command type for each change, for no gain over locks within one process.
 
-**One process, one writer.** A single engine owns every write to the blackboard and to `run.yaml`. Both lanes send it commands over a channel, so there is no file locking between processes. The design lane runs its pilots' conversations in the foreground. The build lane is a background task that runs `run_deliverables`, which wraps today's `run_tasks` for one deliverable. Each lane has its own abort signal.
+**The build has a thread of its own** (`lane.rs`), with its runtime, its copy of the conversation and its abort signal. Every thread of its runtime knows it belongs to the build, those that wait for the user included.
 
-**The build lane never prints or prompts.** Its approvals and escalations become pending requests. The lane waits on them while the design lane goes on. This depends on the UI layer of [ADR 0002](0002-tui.md) (foundation 1): an interface that sends events and asks questions. How the user sees and switches between the lanes is left to that work.
+**The build never takes the terminal by itself** (`build.rs`). It shows one line per step above the line the user types. Its questions wait in a queue: `:answer` hands the terminal over to the first one for the whole question, such as a commit with its diff, then takes it back. `:stop` stops it, `:resume` starts it again, and a stopped task asks the user, as a pending question, how the lead goes on. The final review and the closing menu run in the build too. What the closing sends to the design, a new feature or changes to the specs, reaches it with the user's next message. What the user types goes to the design.
 
-**A helper follows its caller.** The explorer answers the specifier and the planner as well as the lead. With two lanes, the version it reads must be that of whoever called it, not of the deliverable being built.
+**Approvals follow the work, not the file.** While the planner of the next increment works, the backlog is a draft again, but a change to a deliverable the build has started, or to one of its tasks, still needs the user's approval.
+
+**A helper follows its caller.** The explorer reads the version of the lane that called it: what the design sees for the specifier, the auditor and the planner, the increment of the deliverable for the build.
 
 ## Rollout
 
 Each step is useful on its own:
 
-0. **The UI layer** of ADR 0002, harness first. A prerequisite for step 3, and useful before it. *To do.*
+0. **The UI layer** of ADR 0002, harness first. *Built* as far as step 3 needs it: the `Ui` trait, through which the build lane asks.
 1. **Deliverables, still sequential.** Split `backlog.yaml` and `run.yaml`, per-deliverable folders, the review per deliverable with defects and spec gaps, `review_rounds`, `ask_before`, `merge_after`, and the limits as settings. A defect found in review no longer starts the pipeline over. *Built.*
 2. **Increments.** Snapshots on lock, the diff, versioned reads, `stale`, partial re-planning, the inbox, the architecture updated from the previous one. A changed spec no longer starts the pipeline over. *Built.*
-3. **Two lanes.** The engine, the background build lane, pending requests, the footprint check, helpers that follow their caller. The user refines the specs while the build runs. *To do.*
+3. **Two lanes.** Locks per file, the background build lane, pending questions, the footprint check, helpers that follow their caller. The user refines the specs while the build runs. *Built, not yet tried in a real run.* The TUI of ADR 0002 will show the build beside the design.
 
 Each step logs what it does in `activity.csv`, with the deliverable and the task each row is about, so that real runs can be diagnosed.
 
@@ -223,14 +224,16 @@ Each step logs what it does in `activity.csv`, with the deliverable and the task
 - **A section per increment or per deliverable in the existing documents.** Simple, but each agent then reads every version and has to pick out its own. That brings back the noise the blackboard exists to remove.
 - **A revision number per objective**, pinned one by one in each deliverable. More precise than snapshots, but more state to keep consistent. A snapshot per increment gives the same staleness check by comparing objectives.
 - **Two PenPen processes sharing the blackboard**, one per lane. No background task, but it needs locking between processes and gives two writers to the same files.
+- **A single engine owning every write**, with commands over a channel. One writer by construction, but a command type for every change, where a lock per file within one process does the same.
+- **Planning again a deliverable whose files changed after its plan.** Safer in theory, but the planner would redo work for changes that often do not matter. The outliner checks the code as it is, task by task.
 - **A branch per deliverable.** Only useful with parallel builds. With sequential builds, a commit range is enough.
 - **Reviewing each deliverable without a final review.** Cheaper, but nothing then checks how deliverables interact. Kept only with `merge_after: deliverable`, where each review is also an integration check.
 - **Sending every review finding back to the specifier**, as today. Keeps the specs as the authority, but a one-line defect costs a whole cycle. The defect / spec gap test keeps the authority for less.
 
 ## Open questions
 
-- **The user's attention.** How escalations from the build lane show up without taking over a conversation, and how the user switches lanes. Left to the UI work of ADR 0002.
-- **The final review and a newer increment.** When every deliverable is reviewed but a newer increment is still being designed, the user chooses whether to wait for it. Whether PenPen should suggest a choice is open.
+- **The user's attention.** One line per step and `:answer` work in a terminal. The TUI of ADR 0002 will show the build beside the design.
+- **The final review and a newer increment.** The final review runs as soon as every deliverable is reviewed, and its question says when a newer increment is being designed. Whether PenPen should suggest waiting for it is open.
 - **Hiding finished work.** `read_tasks` gives the whole plan. If real runs show the planner lost in the tasks of earlier deliverables, it should show them as one line each.
 - **Explorations.** They are still cleared at each new task, as ADR 0001 says, so a deliverable keeps only those of its last task. Whether to keep them all is left to real runs.
 

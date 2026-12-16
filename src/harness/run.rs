@@ -117,6 +117,10 @@ pub struct DeliverableRun {
     /// Merged into the branch of the user, with `merge_after: deliverable`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merged: bool,
+    /// The files that the build changed after it was planned, as it started: its plan may
+    /// not know them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed_since_plan: Vec<String>,
     /// What the last review found, until corrective tasks are asked for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub defects: Vec<String>,
@@ -244,6 +248,14 @@ pub fn mark_stale(dir: &Path, id: &str) -> Result<()> {
 }
 
 /// Planned again, from the current increment.
+pub fn set_changed_since_plan(dir: &Path, id: &str, files: &[String]) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    deliverable.changed_since_plan = files.to_vec();
+    save(dir, &run)
+}
+
 pub fn refresh(dir: &Path, id: &str) -> Result<()> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;

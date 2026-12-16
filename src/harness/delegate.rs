@@ -774,7 +774,8 @@ async fn write_outline(
     }
     say!(Next, "%outliner% traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
-    let mut request = describe_request(&task);
+    let run = crate::harness::run::deliverable_run(dir, &task.deliverable)?;
+    let mut request = describe_request(&task, &run.changed_since_plan);
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_dev";
