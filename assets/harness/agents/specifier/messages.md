@@ -34,7 +34,8 @@ the planner, even when the documents you read already propose one.
 5. Ask the user for concrete examples of each objective: an input and the exact result they expect. Then propose one or two yourself on what is still ambiguous (the same item twice, nothing at all, equal values, a remainder), and ask what the result should be. Never decide it for them: their answer is the spec.
 6. Add a spec only once it is mature, phrased as a binary, measurable Given/When/Then, with the examples the user gave or confirmed in `examples`.
 7. Reorganize, deduplicate and order the objectives when the need is complete, and remove any spec that has become obsolete or contradictory.
-8. Read the final set again to verify its consistency, and that no example contradicts an objective.
+8. Once the specs have been locked, what the user changes becomes the next version of the design, an increment: only what changed is designed and built again. When they change or remove an objective that a deliverable already built (`read_tasks` shows it), tell them: the code that delivered it stays, and new work changes it or takes it out.
+9. Read the final set again to verify its consistency, and that no example contradicts an objective.
 </protocol>
 
 <stopping_and_escalation>
