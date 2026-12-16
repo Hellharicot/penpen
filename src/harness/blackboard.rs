@@ -605,13 +605,78 @@ pub fn clear_explorations(dir: &std::path::Path) {
     }
 }
 
-/// `None` if `tool` is not a blackboard tool.
-pub fn eval_blackboard_tool(tool: &str, arguments: &Value) -> Result<Option<Value>> {
+/// `None` if `tool` is not a blackboard tool. `role` is the agent that calls it, such as
+/// `dev`: the specs and the architecture it reads are those of the version it works on.
+pub fn eval_blackboard_tool(
+    tool: &str,
+    arguments: &Value,
+    role: Option<&str>,
+) -> Result<Option<Value>> {
     if !is_blackboard_tool(tool) {
         return Ok(None);
     }
     let dir = project_harness_dir()?;
-    Ok(Some(eval_blackboard_tool_in(&dir, tool, arguments)?))
+    Ok(Some(eval_versioned_in(&dir, tool, arguments, role)?))
+}
+
+fn eval_versioned_in(
+    dir: &std::path::Path,
+    tool: &str,
+    arguments: &Value,
+    role: Option<&str>,
+) -> Result<Value> {
+    if let Some(increment) = version_read_by(dir, tool, role)? {
+        let folder = crate::harness::increments::increment_folder(dir, &increment);
+        let file = match tool {
+            "read_architecture" => "architecture.md",
+            _ => crate::harness::specs::SPECS_FILE,
+        };
+        if folder.join(file).is_file() {
+            let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
+            output["increment"] = increment.into();
+            return Ok(output);
+        }
+    }
+    eval_blackboard_tool_in(dir, tool, arguments)
+}
+
+/// One version per read: the increment whose specs or architecture `role` reads, or
+/// `None` for the live documents.
+///
+/// - The specifier drafts the live specs, and the planner writes the live architecture.
+/// - The auditor, the planner and the backlogger design the current increment.
+/// - Those who build or review a deliverable read the increment it was planned from. The
+///   final review reads the last one planned.
+pub fn version_read_by(
+    dir: &std::path::Path,
+    tool: &str,
+    role: Option<&str>,
+) -> Result<Option<String>> {
+    use crate::harness::increments::current;
+    let role = role.unwrap_or_default().trim_matches('%');
+    let is_specs = matches!(tool, "read_spec" | "read_specs");
+    if !is_specs && tool != "read_architecture" {
+        return Ok(None);
+    }
+    match role {
+        "specifier" => Ok(None),
+        "auditor" | "planner" | "backlogger" if is_specs => Ok(current(dir)?.map(|v| v.id)),
+        "auditor" | "planner" | "backlogger" => Ok(None),
+        "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer" | "tester" => {
+            let active = crate::harness::run::building_deliverable(dir)?;
+            let active = active.or(crate::harness::run::reviewing_deliverable(dir)?);
+            if let Some(id) = active {
+                let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+                let found = deliverables.into_iter().find(|d| d.id == id);
+                let increment = found.map(|d| d.increment).filter(|v| !v.is_empty());
+                if increment.is_some() {
+                    return Ok(increment);
+                }
+            }
+            Ok(crate::harness::increments::last_planned(dir)?.map(|v| v.id))
+        }
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -698,6 +763,48 @@ mod tests {
         fs::write(dir.join("backlog.yaml"), plan).unwrap();
         let err = crate::harness::backlog::load_backlog(&dir).unwrap_err();
         assert!(format!("{err:#}").contains("status"), "{err:#}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_agent_reads_the_version_it_works_on() {
+        use super::eval_versioned_in;
+        use crate::harness::specs::add_spec;
+        let dir = temp_harness_dir("versions");
+        add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        fs::write(dir.join("architecture.md"), "first design").unwrap();
+        crate::harness::increments::on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+        crate::harness::increments::on_lock(&dir, "architecture.md", "status", "APPROVED").unwrap();
+        let deliverable = crate::harness::backlog::Deliverable {
+            title: "d".into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        };
+        crate::harness::backlog::add_deliverable(&dir, deliverable).unwrap();
+        crate::harness::increments::on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
+        // The design goes on while D-1 is built.
+        add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        fs::write(dir.join("architecture.md"), "second design").unwrap();
+        crate::harness::increments::on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+
+        let count = |role: &str| {
+            let out = eval_versioned_in(&dir, "read_specs", &json!({}), Some(role)).unwrap();
+            (
+                out["objectives"].as_array().map_or(0, Vec::len),
+                out["increment"].clone(),
+            )
+        };
+        assert_eq!(count("%specifier%"), (2, serde_json::Value::Null));
+        assert_eq!(count("%planner%"), (2, json!("I-2")));
+        assert_eq!(count("%dev%"), (1, json!("I-1")));
+        let design = |role: &str| {
+            let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some(role)).unwrap();
+            out["content"].as_str().unwrap_or_default().to_string()
+        };
+        assert_eq!(design("%planner%"), "second design");
+        assert_eq!(design("%lead%"), "first design");
         let _ = fs::remove_dir_all(&dir);
     }
 
