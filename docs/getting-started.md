@@ -23,10 +23,10 @@ PenPen writes your choices in `~/.config/penpen/clients.yaml` and `config.yaml`.
 
 ## Starting PenPen
 
-PenPen answers in its REPL, except [`penpen acp`](acp.md), which serves editors. What you give it on the command line sets it up:
+PenPen answers in its TUI, except [`penpen acp`](acp.md), which serves editors. What you give it on the command line sets it up:
 
 ```sh
-penpen                              # Open the REPL
+penpen                              # Open the TUI
 penpen why is the sky blue          # Open it, and send this first
 penpen -f src/ -f Cargo.toml        # Attach files to your next message
 penpen -f src/ explain              # Attach files, and send this

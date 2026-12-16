@@ -9,12 +9,12 @@ It is slower than a chat, and meant for features rather than small changes. For 
 From the root of a Git repository:
 
 ```sh
-penpen -c        # or :code in the REPL
+penpen -c        # or :code in the TUI
 ```
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
-CODE mode has two lanes. **The design** is the one you talk to: what you type goes to its pilot, shown in the prompt. **The build** runs in the background once a plan is approved, and waits for you with `:answer` when it needs you. `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode has two lanes, shown as separate tabs (`Alt+1` Design, `Alt+2` Build, or side-by-side with `Alt+S`). **The design** is the one you talk to: what you type goes to its pilot, shown in the status bar. **The build** runs in the background once a plan is approved, and surfaces its questions in a banner (`Alt+A` or `:answer`). `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
@@ -51,7 +51,7 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 When an agent of the design has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice: `specs`, `audit` or `plan`. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
-The same menu opens what the phase wrote in your editor (`repl.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
+The same menu opens what the phase wrote in your editor (`tui.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
 When the specs are finished, the menu also offers to skip the audit. It is recorded as skipped, as it is when `:phase plan` starts the plan before the audit has a verdict.
 
@@ -101,12 +101,24 @@ More and more code is written by AI, often with nothing to say so. Whoever reads
 
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
-Whatever the level, you are always asked before:
+### Session Auto-Approval Modes (`Shift+Tab` / `:auto`)
 
-- a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file;
-- a command that you did not list (see [Commands Agents Can Run](tools.md#commands-agents-can-run));
-- a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable;
-- the merge.
+During a session (both CHAT and CODE mode), you can relax approval prompts temporarily with `Shift+Tab` or `:auto <mode>`. The mode is session-only and always resets to `normal` on restart:
+
+| Mode | Badge | Auto-approved | Still asks |
+| --- | --- | --- | --- |
+| `normal` | `NORMAL` | Nothing extra (`code.ask_before` applies) | Edits, unlisted commands, commits, merges |
+| `test` | `YES TEST` | Test / check commands (`run_oracle`) | Edits, shell writes, commits, merges |
+| `yes_man` | `YES MAN` | Edits, tests, task commits | Unlisted write commands, sensitive/ignored files, merges |
+| `yolo` | `YOLO` | All edits, commands, commits (excluded from `Shift+Tab` by default) | Merges and Git branch mutations |
+
+Configure which modes `Shift+Tab` cycles through via `tui.auto_modes` in `config.yaml` (default `[normal, test, yes_man]`).
+
+Whatever the level or auto-mode, PenPen never auto-approves:
+
+- merges into your branch, or shell commands that switch/create/delete/reset/push Git branches;
+- a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file (outside `yolo`);
+- a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable.
 
 ## The Build in the Background
 

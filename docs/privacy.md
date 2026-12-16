@@ -5,7 +5,7 @@ PenPen runs on your machine and has no server: it collects nothing about you. Un
 - **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` asks before it queries a provider.
 - **Stateless calls**: each request carries the whole conversation, so PenPen needs nothing stored on the side of the provider. PenPen always sends `store: false` to the OpenAI Responses API, which otherwise keeps requests 30 days. It sends no identifier of you.
 - **Local and private**: your tools run here, and your sessions, keys, logs and caches stay in `~/.config/penpen/`, `~/.cache/penpen/` and the `.penpen/` folder of each project. PenPen makes these folders readable by you only.
-- **Minimal by default**: a conversation is only saved when you ask, the REPL history is not written, and the debug log is off. CODE mode keeps what it needs to diagnose a run, as said [below](#code-mode).
+- **Minimal by default**: a conversation is only saved when you ask, only the last 500 input lines are kept locally in `~/.config/penpen/history.txt` (readable by you only), and the debug log is off. CODE mode keeps what it needs to diagnose a run, as said [below](#code-mode).
 - **Nothing about you in requests**: besides the conversation and the description of the tools, a request carries the date, which `requests.date: false` turns off, and no user agent unless you set `requests.user_agent`.
 
 ## CODE Mode
