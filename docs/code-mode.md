@@ -63,6 +63,26 @@ When the work reaches your branch is `code.merge_after`:
 
 With `merge_after: deliverable` and `ask_before: merge`, you are asked before each merge. If you decline, the work goes on, and the next merge carries what was not merged. A merge with conflicts merges nothing, and the work stops until you have resolved them.
 
+### What Your Branch Gets
+
+The work branch keeps a commit for each task: PenPen needs them to trace, check and review the work. Your branch gets the deliverables, one commit each, made from their tasks, in [Conventional Commits](https://www.conventionalcommits.org):
+
+```
+feat(cart): totals with discounts
+
+- Total of a cart (OBJ-1)
+- Discount codes (OBJ-3)
+
+ ,,,
+( ^ >    Built with PenPen 0.1.0
+/u  ){}  AI review: approved, after 1 correction
+\ _/_    Human: approved each commit
+```
+
+- The type and scope are given by `%planner%` for each deliverable. When your project allows only some scopes, list them in `code.commit_scopes`.
+- The penguin says what PenPen knows, and nothing more: what the AI review said, and what you approved, which is not proof that you read it. The commits are yours, made with your Git identity, as you answer for what you merge. `code.commit_mascot: false` writes the same as plain trailers: `Built-with`, `AI-review` and `Human-review`.
+- `code.history: tasks` brings the commit of each task instead, with a merge commit.
+
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.
 
 Whatever the level, you are always asked before:

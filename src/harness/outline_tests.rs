@@ -255,8 +255,8 @@ async fn in_its_own_process() {
 
     let (_, log, _) = git(&["log", "--format=%s", "--name-only", "main"]).unwrap();
     let log: Vec<&str> = log.lines().filter(|v| !v.is_empty()).collect();
-    let first = ["feat(T-1): change", "Cargo.lock", "a.txt", "b.txt"];
-    assert_eq!(log[..2], ["feat(T-3): change", "b.txt"], "{log:?}");
+    let first = ["feat: change", "Cargo.lock", "a.txt", "b.txt"];
+    assert_eq!(log[..2], ["feat: change", "b.txt"], "{log:?}");
     assert_eq!(log[2..6], first, "{log:?}");
 
     // Entering the final review starts its own tests.

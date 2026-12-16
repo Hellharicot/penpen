@@ -30,7 +30,7 @@ use crate::harness::seen::Seen;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{
-    CommitType, angular_commit_message, git_commit_task, is_git_dirty, project_harness_dir,
+    CommitType, conventional_subject, git_commit_task, is_git_dirty, project_harness_dir,
     repo_root, workbench_branch,
 };
 use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, MERGE, NEXT, OK, PAUSED};
@@ -568,7 +568,8 @@ async fn merge_reviewed(
 ) -> Result<bool> {
     let id = &deliverable.id;
     let parent = crate::harness::close::parent_branch(dir)?;
-    if config.settings.harness.read().ask_before == AskBefore::Merge {
+    let asks = config.settings.harness.read().ask_before == AskBefore::Merge;
+    if asks {
         let question = format!("{id} is reviewed. Merge it into `{parent}`?");
         let answer = spawn_blocking(move || confirm(&question, true)).await?;
         if answer != Some(true) {
@@ -577,9 +578,10 @@ async fn merge_reviewed(
             return Ok(true);
         }
     }
-    match crate::harness::close::merge_deliverable(dir, id, &deliverable.title) {
-        Ok(()) => {
-            let merged = run::mark_merged(dir)?;
+    let history = config.settings.harness.read().history;
+    crate::harness::stamp::use_settings(&config.settings.harness.read());
+    match crate::harness::close::integrate(dir, history, asks, true) {
+        Ok(merged) => {
             note(
                 config,
                 "merged",
@@ -974,6 +976,7 @@ pub async fn run_tasks(
         about(&format!("{}/{}", task.deliverable, task.id));
         say!(Next, "task {}: {}", task.id, task.title);
         attempts::use_limits(&config.settings.harness_limits());
+        crate::harness::stamp::use_settings(&config.settings.harness.read());
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::blackboard::clear_explorations(&dir);
             current_task = Some(task.id.clone());
@@ -1150,8 +1153,11 @@ async fn commit_task(
     task: &BacklogTask,
     commit_type: CommitType,
 ) -> Result<bool> {
-    if config.settings.harness.read().ask_before != AskBefore::Merge {
-        let message = angular_commit_message(commit_type, &task.id, &task.title);
+    let ask_before = config.settings.harness.read().ask_before;
+    if ask_before != AskBefore::Merge {
+        let dir = project_harness_dir()?;
+        let scope = crate::harness::task_scope(&dir, task);
+        let message = conventional_subject(commit_type, &scope, &task.title);
         let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
         if !matches!(decision, Decision::Commit { .. }) {
             say!(
@@ -1161,8 +1167,19 @@ async fn commit_task(
             );
             return Ok(false);
         }
+        let approved = match ask_before {
+            AskBefore::Edit => crate::harness::stamp::APPROVED_CHANGES,
+            _ => crate::harness::stamp::APPROVED_COMMIT,
+        };
+        run::set_human(&dir, &task.id, approved)?;
     }
-    git_commit_task(&task.id, commit_type, &task.title, "")?;
+    git_commit_task(
+        &project_harness_dir()?,
+        &task.id,
+        commit_type,
+        &task.title,
+        "",
+    )?;
     Ok(true)
 }
 
@@ -1609,6 +1626,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
     if verdict == Verdict::Pending {
         bail!("The review has no verdict yet");
     }
+    let history = config.settings.harness.read().history;
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -1660,7 +1678,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 let Some(comment) = ask_for_changes().await else {
                     continue;
                 };
-                apply_close_action(&dir, CloseAction::BackToSpecs)?;
+                apply_close_action(&dir, CloseAction::BackToSpecs, history)?;
                 say!(Done, "Back to the specs, with the review.");
                 return restart_from_specs(config, &dir, &comment, abort_signal).await;
             }
@@ -1682,7 +1700,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 CloseAction::Abandon
             }
         };
-        match apply_close_action(&dir, action) {
+        crate::harness::stamp::use_settings(&config.settings.harness.read());
+        match apply_close_action(&dir, action, history) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
                     CloseAction::Merge if merges_each => {

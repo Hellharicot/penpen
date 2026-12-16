@@ -1,8 +1,10 @@
 //! The end of a feature: its branch is merged, sent back to the specs or abandoned. The next
 //! feature then starts from the branch of the user.
 
+use crate::config::settings::History;
 use crate::harness::archive::archive_session;
 use crate::harness::snapshot::Snapshot;
+use crate::harness::stamp::{Stamp, deliverable_stamp};
 use crate::harness::state::{Verdict, simple_state, spec_state, update_state_typed};
 use crate::harness::{
     checkout_workbench, create_workbench, init_blackboard, is_git_dirty, remember_repo, repo_root,
@@ -63,7 +65,11 @@ pub fn parent_branch(dir: &Path) -> Result<String> {
     parent.with_context(|| "`state.yaml` does not say which branch the work comes from".to_string())
 }
 
-pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcome> {
+pub fn apply_close_action(
+    dir: &Path,
+    action: CloseAction,
+    history: History,
+) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
         update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
         update_state_typed(
@@ -83,8 +89,7 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
     remember_repo(dir)?;
     match action {
         CloseAction::Merge => {
-            let message = format!("Merge branch '{}'", workbench_branch(&parent));
-            merge_workbench(&parent, &message)?;
+            integrate(dir, history, true, false)?;
         }
         _ => {
             run(&["checkout", &parent])?;
@@ -99,19 +104,206 @@ pub fn apply_close_action(dir: &Path, action: CloseAction) -> Result<CloseOutcom
     Ok(CloseOutcome::NewFeature { archive })
 }
 
-/// With `merge_after: deliverable`: merges what `penpen` has into the branch of the user,
-/// then goes on on `penpen`.
-pub fn merge_deliverable(dir: &Path, id: &str, title: &str) -> Result<()> {
+/// Brings what the work branch has into the branch of the user: one commit for each
+/// reviewed deliverable not there yet, or the commits of the tasks with a merge commit.
+/// `merge_approved` says whether the user approved it. With `keep_working`, the work goes on
+/// on the work branch. Returns the deliverables it brought. A conflict leaves all as before.
+pub fn integrate(
+    dir: &Path,
+    history: History,
+    merge_approved: bool,
+    keep_working: bool,
+) -> Result<Vec<String>> {
     let parent = parent_branch(dir)?;
     if is_git_dirty()? {
         bail!("There are changes that are not committed: commit, stash or remove them first");
     }
-    let message = format!(
-        "Merge {id} from '{}' into {parent}: {title}",
-        workbench_branch(&parent)
-    );
-    merge_workbench(&parent, &message)?;
-    checkout_workbench(&parent)
+    let workbench = workbench_branch(&parent);
+    let ids = deliverables_to_bring(dir)?;
+    match history {
+        History::Tasks => {
+            let stamp = merge_stamp(dir, &ids, merge_approved)?;
+            let mut body = ids
+                .iter()
+                .map(|id| format!("- {}", describe(dir, id)))
+                .collect::<Vec<_>>();
+            body.sort();
+            let message = format!(
+                "Merge branch '{workbench}'\n\n{}",
+                stamp.sign(&body.join("\n"))
+            );
+            merge_workbench(&parent, &message)?;
+        }
+        History::Deliverables => squash(dir, &parent, &ids, merge_approved)?,
+    }
+    if keep_working {
+        checkout_workbench(&parent)?;
+        if history == History::Deliverables {
+            // So that the next deliverable is taken from here.
+            let message = format!("Merge branch '{parent}' into {workbench}");
+            run(&["merge", "--no-edit", "-m", &message, &parent])?;
+        }
+        let head = run(&["rev-parse", "HEAD"])?;
+        crate::harness::run::set_integrated(dir, head.trim())?;
+    }
+    crate::harness::run::mark_merged(dir)
+}
+
+/// The reviewed deliverables not on the branch of the user yet, in the order they were built.
+fn deliverables_to_bring(dir: &Path) -> Result<Vec<String>> {
+    let runs = crate::harness::run::load_deliverable_runs(dir)?;
+    let mut found: Vec<(u64, String)> = vec![];
+    for (id, run) in runs {
+        if !run.status.is_finished() || run.merged {
+            continue;
+        }
+        let depth = run_count(&run.base);
+        found.push((depth, id));
+    }
+    found.sort();
+    Ok(found.into_iter().map(|(_, id)| id).collect())
+}
+
+/// How far a commit is from the first one: what comes later is deeper.
+fn run_count(commit: &str) -> u64 {
+    let count = run(&["rev-list", "--count", commit]).unwrap_or_default();
+    count.trim().parse().unwrap_or(0)
+}
+
+/// `D-2: totals with discounts`, for a body.
+fn describe(dir: &Path, id: &str) -> String {
+    let deliverables = crate::harness::backlog::load_deliverables(dir).unwrap_or_default();
+    match deliverables.iter().find(|d| d.id == id) {
+        Some(d) => format!("{id}: {}", d.title),
+        None => id.to_string(),
+    }
+}
+
+/// What the merge commit of several deliverables is signed with.
+fn merge_stamp(dir: &Path, ids: &[String], merge_approved: bool) -> Result<Stamp> {
+    let mut stamps = vec![];
+    for id in ids {
+        stamps.push((id, deliverable_stamp(dir, id, false)?));
+    }
+    let join = |pick: &dyn Fn(&Stamp) -> &str| -> String {
+        let first = stamps
+            .first()
+            .map(|(_, v)| pick(v).to_string())
+            .unwrap_or_default();
+        match stamps.iter().all(|(_, v)| pick(v) == first) {
+            true => first,
+            false => {
+                let each = stamps.iter().map(|(id, v)| format!("{id} {}", pick(v)));
+                each.collect::<Vec<_>>().join("; ")
+            }
+        }
+    };
+    let ai = join(&|v: &Stamp| v.ai.as_str());
+    let mut human = join(&|v: &Stamp| v.human.as_str());
+    if merge_approved {
+        human = match human.as_str() {
+            "none" => "approved the merge".to_string(),
+            _ => format!("{human}; approved the merge"),
+        };
+    }
+    Ok(Stamp {
+        ai: if ai.is_empty() { "none".into() } else { ai },
+        human,
+    })
+}
+
+/// One commit on the branch of the user for each deliverable, from its tasks. What the
+/// work branch has outside of them, such as the `.gitignore` of PenPen, comes as it is.
+fn squash(dir: &Path, parent: &str, ids: &[String], merge_approved: bool) -> Result<()> {
+    let workbench = workbench_branch(parent);
+    let before = run(&["rev-parse", parent])?;
+    let integrated = crate::harness::run::integrated(dir)?;
+    let mut done_up_to = match integrated.is_empty() {
+        true => run(&["merge-base", parent, &workbench])?.trim().to_string(),
+        false => integrated,
+    };
+    run(&["checkout", parent])?;
+    let result = (|| -> Result<()> {
+        for id in ids {
+            let deliverable_run = crate::harness::run::deliverable_run(dir, id)?;
+            let (base, head) = (deliverable_run.base, deliverable_run.head);
+            pick_each(&done_up_to, &base)?;
+            if base != head && !base.is_empty() && !head.is_empty() {
+                run(&["cherry-pick", "--no-commit", &format!("{base}..{head}")])?;
+                let (subject, body) = deliverable_message(dir, id, merge_approved)?;
+                run(&["commit", "--allow-empty", "-m", &subject, "-m", &body])?;
+            }
+            done_up_to = head;
+        }
+        pick_each(&done_up_to, &workbench)
+    })();
+    let Err(err) = result else {
+        return Ok(());
+    };
+    let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let _ = git(&["cherry-pick", "--abort"]);
+    let _ = git(&["reset", "-q", "--hard", before.trim()]);
+    checkout_workbench(parent)?;
+    if files.trim().is_empty() {
+        return Err(err);
+    }
+    let files: Vec<_> = files.lines().map(|v| format!("  {v}")).collect();
+    bail!(
+        "`{workbench}` and `{parent}` change the same lines: nothing was brought. Merge \
+         `{parent}` into `{workbench}` yourself, then try again. In conflict:\n{}",
+        files.join("\n")
+    )
+}
+
+/// The commits after `from` up to `to`, one by one, as they are. Merges are left out: what
+/// they bring is on the branch of the user already.
+fn pick_each(from: &str, to: &str) -> Result<()> {
+    if from.is_empty() || from == to {
+        return Ok(());
+    }
+    let commits = run(&[
+        "rev-list",
+        "--reverse",
+        "--no-merges",
+        &format!("{from}..{to}"),
+    ])?;
+    for commit in commits.lines().filter(|v| !v.is_empty()) {
+        run(&[
+            "cherry-pick",
+            "--allow-empty",
+            "--keep-redundant-commits",
+            commit,
+        ])?;
+    }
+    Ok(())
+}
+
+/// `feat(cart): totals with discounts`, then what it delivers, and the signature.
+fn deliverable_message(dir: &Path, id: &str, merge_approved: bool) -> Result<(String, String)> {
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
+        bail!("Deliverable `{id}` not found in `backlog.yaml`");
+    };
+    let kind = crate::harness::CommitType::parse(deliverable.commit_type.trim())
+        .unwrap_or(crate::harness::CommitType::Feat);
+    let subject =
+        crate::harness::conventional_subject(kind, &deliverable.scope, &deliverable.title);
+    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    let delivered: Vec<String> = deliverable
+        .covers
+        .iter()
+        .map(|objective| {
+            let found = specs.objectives.iter().find(|v| v.id == *objective);
+            match found {
+                Some(v) if !v.title.trim().is_empty() => {
+                    format!("- {} ({objective})", v.title.trim())
+                }
+                _ => format!("- {objective}"),
+            }
+        })
+        .collect();
+    let stamp = deliverable_stamp(dir, id, merge_approved)?;
+    Ok((subject, stamp.sign(&delivered.join("\n"))))
 }
 
 /// A conflict is never resolved automatically: all is then as before.
@@ -152,7 +344,7 @@ pub fn current_review_verdict(dir: &Path) -> Result<Verdict> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CloseAction, CloseOutcome, Feature, Path, apply_close_action, merge_deliverable,
+        CloseAction, CloseOutcome, Feature, History, Path, apply_close_action, integrate,
         update_state_typed, workbench_branch,
     };
     use crate::harness::state::{Phase, current_phase, read_state_file, write_blackboard_file};
@@ -181,7 +373,13 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
-        write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "backlog.yaml",
+            "status: APPROVED",
+            "deliverables: []\n",
+        )
+        .unwrap();
         write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
     }
 
@@ -213,7 +411,8 @@ mod tests {
             let dir = temp_dir(&format!("back-to-specs-{verdict}"));
             init_bb(&dir, "main");
             update_state_typed(&dir, "review.md", &[("verdict", verdict)]).unwrap();
-            let out = apply_close_action(&dir, CloseAction::BackToSpecs).unwrap();
+            let out =
+                apply_close_action(&dir, CloseAction::BackToSpecs, History::default()).unwrap();
             assert_eq!(out, CloseOutcome::BackToPhase1);
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec, "{verdict}");
             for (file, key, value) in [
@@ -263,27 +462,118 @@ mod tests {
     }
 
     fn close(repo: &Path, dir: &Path, action: CloseAction) -> anyhow::Result<CloseOutcome> {
-        with_cwd(repo, || apply_close_action(dir, action))
+        with_cwd(repo, || apply_close_action(dir, action, History::default()))
+    }
+
+    /// A deliverable built on the work branch of `repo`, then reviewed.
+    fn build(
+        repo: &Path,
+        dir: &Path,
+        deliverable: crate::harness::backlog::Deliverable,
+        file: &str,
+    ) {
+        use crate::harness::run;
+        let head = |repo: &Path| git_in(repo, &["rev-parse", "HEAD"]).1;
+        let mut deliverables = crate::harness::backlog::load_deliverables(dir).unwrap();
+        let id = format!("D-{}", deliverables.len() + 1);
+        deliverables.push(crate::harness::backlog::Deliverable {
+            id: id.clone(),
+            ..deliverable
+        });
+        crate::harness::backlog::save_deliverables(dir, &deliverables).unwrap();
+        run::start_deliverable(dir, &id, &head(repo)).unwrap();
+        commit(repo, file, "one\n");
+        commit(repo, file, "two\n");
+        run::finish_deliverable(dir, &id, false, &head(repo)).unwrap();
+        run::start_review(dir, &id).unwrap();
+        run::approve_deliverable(dir, &id).unwrap();
+    }
+
+    fn deliverable(title: &str, kind: &str, scope: &str) -> crate::harness::backlog::Deliverable {
+        crate::harness::backlog::Deliverable {
+            title: title.into(),
+            commit_type: kind.into(),
+            scope: scope.into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        }
     }
 
     #[test]
-    fn a_deliverable_is_merged_and_the_work_goes_on() {
-        let (repo, dir) = feature("merge-deliverable", "work/login");
-        with_cwd(&repo, || merge_deliverable(&dir, "D-1", "the login")).unwrap();
-        let show = |branch: &str| git_in(&repo, &["show", &format!("{branch}:f.txt")]).1;
-        assert_eq!(show("work/login"), "penpen");
-        let log = git_in(&repo, &["log", "-1", "--format=%s", "work/login"]).1;
-        assert!(
-            log.contains("Merge D-1") && log.contains("the login"),
-            "{log}"
+    fn each_deliverable_becomes_one_commit_on_the_branch_of_the_user() {
+        let (repo, dir) = feature("squash", "main");
+        crate::harness::specs::add_spec(&dir, "Log in", "g", "w", "t", &[], &[]).unwrap();
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
         );
+        build(&repo, &dir, deliverable("the logout", "fix", ""), "b.txt");
+        let brought = with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, true, false)
+        });
+        assert_eq!(brought.unwrap(), ["D-1", "D-2"]);
+        let log = git_in(&repo, &["log", "--format=%s", "main"]).1;
+        let subjects: Vec<&str> = log.lines().collect();
+        // What the work branch has outside of the deliverables comes as it is.
+        assert_eq!(
+            subjects[..3],
+            ["fix: the logout", "feat(auth): the login", "penpen"]
+        );
+        assert_eq!(git_in(&repo, &["show", "main:a.txt"]).1, "two");
+        let body = git_in(&repo, &["log", "-1", "--format=%b", "main~1"]).1;
+        assert!(body.contains("- Log in (OBJ-1)"), "{body}");
+        assert!(body.contains("( ^ >    Built with PenPen"), "{body}");
+        assert!(body.contains("Human: approved the merge"), "{body}");
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_deliverable_comes_once_when_the_work_goes_on() {
+        let (repo, dir) = feature("squash-each", "work/login");
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
+        );
+        let brought = with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, false, true)
+        });
+        assert_eq!(brought.unwrap(), ["D-1"]);
         assert_eq!(
             git_in(&repo, &["branch", "--show-current"]).1,
             workbench_branch("work/login")
         );
-        // Nothing is left to merge, and the next merge closes the feature as usual.
+        build(
+            &repo,
+            &dir,
+            deliverable("the logout", "feat", "auth"),
+            "b.txt",
+        );
+        let brought = with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, false, true)
+        });
+        assert_eq!(brought.unwrap(), ["D-2"]);
+        let log = git_in(&repo, &["log", "--format=%s", "work/login"]).1;
+        let subjects: Vec<&str> = log.lines().collect();
+        assert_eq!(
+            subjects[..3],
+            ["feat(auth): the logout", "feat(auth): the login", "penpen"]
+        );
+        let body = git_in(&repo, &["log", "-1", "--format=%b", "work/login"]).1;
+        assert!(body.contains("Human: none"), "{body}");
+        // Nothing is left to bring, and the feature closes as usual.
         let feature = with_cwd(&repo, || Feature::read(&dir)).unwrap();
-        assert!(feature.commits.is_empty(), "{:?}", feature.commits);
+        assert!(
+            feature
+                .commits
+                .iter()
+                .all(|v| v.starts_with("Merge") || v == "one" || v == "two")
+        );
         assert!(close(&repo, &dir, CloseAction::Merge).is_ok());
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);

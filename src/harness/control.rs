@@ -707,9 +707,9 @@ pub fn report_task(
                 "" => &task.title,
                 title => title,
             };
-            let commit_message =
-                crate::harness::angular_commit_message(commit_type, task_id, title);
-            let committed = git_commit_task(task_id, commit_type, title, summary)?;
+            let scope = crate::harness::task_scope(dir, &task);
+            let commit_message = crate::harness::conventional_subject(commit_type, &scope, title);
+            let committed = git_commit_task(dir, task_id, commit_type, title, summary)?;
             forget_task(task_id);
             Ok(TaskReport {
                 task_id: task_id.to_string(),
@@ -835,7 +835,13 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
-        write_blackboard_file(dir, "backlog.yaml", "status: APPROVED", "tasks: []\n").unwrap();
+        write_blackboard_file(
+            dir,
+            "backlog.yaml",
+            "status: APPROVED",
+            "deliverables: []\n",
+        )
+        .unwrap();
         write_blackboard_file(
             dir,
             "architecture.md",
@@ -1041,7 +1047,7 @@ mod tests {
     }
 
     #[test]
-    fn report_task_done_dirty_tree_commits_angular_message_from_summary() {
+    fn report_task_done_dirty_tree_commits_a_signed_conventional_commit() {
         let dir = temp_dir("task-dirty");
         phase4_blackboard(&dir);
         let repo = temp_dir("task-dirty-repo");
@@ -1054,23 +1060,22 @@ mod tests {
         fs::write(repo.join("dirty.txt"), "work\n").unwrap();
 
         let summary = "Add unit tests for the harness module";
-        let expected = format!("test(T-1): {summary}");
-        assert_eq!(expected, "test(T-1): Add unit tests for the harness module");
+        // Its deliverable has no scope.
+        let expected = format!("test: {summary}");
 
         let report = with_cwd(&repo, || {
             report_task(&dir, "T-1", "done", "test", summary, "More about it").unwrap()
         });
         assert!(report.committed, "dirty tree must produce a commit");
         assert_eq!(report.commit_message.as_deref(), Some(expected.as_str()));
-        let (_, log) = git_in_out(&repo, &["log", "--oneline", "-1"]);
+        let (_, log) = git_in_out(&repo, &["log", "-1", "--format=%B"]);
+        assert!(log.starts_with(&expected), "{log}");
+        assert!(log.contains("More about it"), "{log}");
         assert!(
-            log.contains("test(T-1): Add unit tests for the harness module"),
-            "angular commit expected in git log: {log}"
+            log.contains("AI review: none yet, D-1 is reviewed as a whole"),
+            "{log}"
         );
-        assert!(
-            !log.contains("penpen("),
-            "no legacy penpen(...) prefix: {log}"
-        );
+        assert!(log.contains("Human: none"), "{log}");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&repo);
     }

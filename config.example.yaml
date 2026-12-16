@@ -98,6 +98,9 @@ code:
   # after the whole `feature` and its final review. With `deliverable`, each review also
   # runs the `test_commands`, and there is no final review.
   merge_after: feature
+  # What your branch gets: one commit for each `deliverables`, made from its tasks, or the
+  # commit of each of the `tasks`, with a merge commit.
+  history: deliverables
   # Each deliverable is reviewed as soon as it is built. `true` asks you first.
   ask_before_review: false
   # What the final review finds is corrected in a new deliverable. `true` asks you first.
@@ -105,6 +108,9 @@ code:
   # Commits follow Conventional Commits: `feat(cart): totals with discounts`. When your
   # project allows only some scopes (commitlint's `scope-enum`), list them here.
   commit_scopes: []
+  # The penguin signs PenPen's commits: its version, what the AI review said, and what you
+  # approved. `false` writes the same as plain trailers (`Built-with: PenPen 0.1.0`).
+  commit_mascot: true
   # How long agents try before you decide. Each one is 1 or more.
   limits:
     task_failures: 3              # Failed attempts on a task: the last one goes to you

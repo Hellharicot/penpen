@@ -44,6 +44,9 @@ pub struct TaskRun {
     /// Changes of status and of success command, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<String>,
+    /// What the user approved of it: each change, or its commit. Empty for nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub human: String,
     /// What the lead wants every later attempt to know.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub lead_notes: String,
@@ -90,6 +93,9 @@ pub struct DeliverableRun {
     /// The user accepted it without its acceptance command.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub accepted: bool,
+    /// The user accepted it after the last review, which had not approved it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub accepted_after_review: bool,
     /// The commit it started from: its changes are `base..head`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub base: String,
@@ -119,6 +125,9 @@ struct Run {
     /// Final reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     final_rejections: usize,
+    /// The commit of the work branch up to which all is on the branch of the user.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    integrated: String,
     /// What the last final review found, until a corrective deliverable is made of it or
     /// the user declines one. Each is `(objective, finding)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -186,6 +195,11 @@ pub fn record(dir: &Path, task_id: &str, event: &str) -> Result<()> {
 
 pub fn save_outline(dir: &Path, task_id: &str, outline: Outline) -> Result<()> {
     update(dir, task_id, |task| task.outline = Some(outline))
+}
+
+/// What the user approved of the task, from `stamp`.
+pub fn set_human(dir: &Path, task_id: &str, approved: &str) -> Result<()> {
+    update(dir, task_id, |task| task.human = approved.to_string())
 }
 
 /// Replaces them: the lead writes them again with what it keeps.
@@ -302,6 +316,16 @@ pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -
     Ok(run.final_rejections)
 }
 
+pub fn integrated(dir: &Path) -> Result<String> {
+    Ok(load(dir)?.integrated)
+}
+
+pub fn set_integrated(dir: &Path, commit: &str) -> Result<()> {
+    let mut run = load(dir)?;
+    run.integrated = commit.to_string();
+    save(dir, &run)
+}
+
 /// Each reviewed deliverable not merged yet: a merge carries them all. Returns them.
 pub fn mark_merged(dir: &Path) -> Result<Vec<String>> {
     let mut run = load(dir)?;
@@ -352,7 +376,7 @@ pub fn clear_defects(dir: &Path, id: &str) -> Result<()> {
 pub fn accept_after_review(dir: &Path, id: &str) -> Result<()> {
     let (from, to) = (DeliverableStatus::Building, DeliverableStatus::Reviewed);
     set_deliverable_status(dir, id, from, to, |v| {
-        v.accepted = true;
+        v.accepted_after_review = true;
         v.defects.clear();
     })
 }

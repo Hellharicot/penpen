@@ -37,6 +37,7 @@ pub mod run;
 pub mod seen;
 pub mod snapshot;
 pub mod specs;
+pub mod stamp;
 pub mod state;
 pub mod test_scope;
 pub mod tester;
@@ -164,13 +165,13 @@ pub fn sanitize_commit_subject(summary: &str) -> String {
     }
 }
 
-pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &str) -> String {
-    format!(
-        "{}({}): {}",
-        commit_type.as_str(),
-        task_id,
-        sanitize_commit_subject(summary)
-    )
+/// `type(scope): summary`, or `type: summary` without a scope, as Conventional Commits say.
+pub fn conventional_subject(commit_type: CommitType, scope: &str, summary: &str) -> String {
+    let summary = sanitize_commit_subject(summary);
+    match scope.trim() {
+        "" => format!("{}: {summary}", commit_type.as_str()),
+        scope => format!("{}({scope}): {summary}", commit_type.as_str()),
+    }
 }
 
 const GITIGNORE: &str = "/target/\nnode_modules/\n__pycache__/\n.venv/\n.env\n";
@@ -227,9 +228,11 @@ fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(root.trim()))
 }
 
-/// `scope` is a task, such as `T-1`. The body is optional.
+/// The commit of a task, on the work branch: the type that the developer gave, the scope
+/// of its deliverable, and the signature. The body is optional.
 pub fn git_commit_task(
-    scope: &str,
+    dir: &Path,
+    task_id: &str,
     commit_type: CommitType,
     title: &str,
     body: &str,
@@ -241,18 +244,23 @@ pub fn git_commit_task(
     if root.join(project::PRIVATE_FOLDER).exists() {
         project::keep_out_of_git(&root)?;
     }
+    let task = crate::harness::backlog::read_task(dir, task_id)?;
     git(&["add", "-A"])?;
-    let subject = angular_commit_message(commit_type, scope, title);
+    let subject = conventional_subject(commit_type, &task_scope(dir, &task), title);
     let body = textwrap::fill(body.trim(), 72);
-    let mut args = vec!["commit", "-m", &subject];
-    if !body.is_empty() {
-        args.extend(["-m", &body]);
-    }
-    let (ok, _, stderr) = git(&args)?;
+    let message = crate::harness::stamp::task_stamp(&task).sign(&body);
+    let (ok, _, stderr) = git(&["commit", "-m", &subject, "-m", &message])?;
     if !ok {
         bail!("Automatic commit `{subject}` failed: {stderr}");
     }
     Ok(true)
+}
+
+/// The scope of the deliverable of `task`, for its commits.
+pub fn task_scope(dir: &Path, task: &crate::harness::backlog::BacklogTask) -> String {
+    let deliverables = crate::harness::backlog::load_deliverables(dir).unwrap_or_default();
+    let found = deliverables.into_iter().find(|d| d.id == task.deliverable);
+    found.map(|d| d.scope).unwrap_or_default()
 }
 
 /// What an agent must not move: the branch of the user, until they accept the review, and
@@ -631,7 +639,12 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     let ask = |question: &str| confirm(question, true) == Some(true);
     if ensure_gitignore(&repo_root()?, &ask)? {
         git(&["add", "-A"])?;
-        git(&["commit", "-m", "chore: add .gitignore"])?;
+        let stamp = crate::harness::stamp::Stamp {
+            ai: "none".to_string(),
+            human: "asked for it".to_string(),
+        };
+        let message = stamp.sign("So that what builds produce is not committed.");
+        git(&["commit", "-m", "chore: add .gitignore", "-m", &message])?;
         say!(
             Done,
             "`.gitignore` created, so that build files are not committed."
@@ -1481,7 +1494,7 @@ mod tests {
         }
         write(
             archive.join(crate::harness::backlog::BACKLOG_FILE),
-            "tasks: []\n",
+            "deliverables: []\n",
         )
         .unwrap();
         write(archive.join("state.yaml"), "specs:\n  status: DRAFT\n").unwrap();
