@@ -404,14 +404,6 @@ impl Settings {
         self.harness.read().ask_before
     }
 
-    pub fn set_ask_before(&self, name: &str) -> Result<()> {
-        let Some((_, ask_before)) = AskBefore::NAMES.iter().find(|(v, _)| *v == name) else {
-            bail!("`ask_before` is `edit`, `commit` or `merge`");
-        };
-        self.harness.write().ask_before = *ask_before;
-        Ok(())
-    }
-
     /// For the code that knows nothing else of CODE mode.
     pub fn harness_limits(&self) -> HarnessLimits {
         self.harness.read().limits

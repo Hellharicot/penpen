@@ -82,16 +82,15 @@ Answer in one sentence. Give the command or the code, then stop.
 
 An agent that lists others in `delegates` gets the `delegate` tool. The agent it calls has its own model, prompt and tools. It starts from nothing each time, so it only knows the task it is given, and only its final answer goes back. It cannot call others itself. What it spends counts in your session.
 
-## Settings for Now: `:set`
+## Tuning the Model: `:set`
 
 `:set` alone shows what can be set, with the values now. `:set <key> <value>` changes one until you leave (`null` unsets it):
 
 - `temperature`, `top_p`, `max_output_tokens`: sampling
-- `stream`, `save`, `save_session`, `highlight`, `show_thinking`, `debug`, `use_tools`, `function_calling`: on or off
-- `ask_before`: `edit`, `commit` or `merge`, when you check the work of CODE mode
-- `compress_threshold`: when a session is compressed
-- `search`: the search API, such as `staan`
 - `reasoning`: an effort such as `high`, a number of tokens for Gemini 2.5 and the Claude models before 4.6, or the fields of the API, such as `{"reasoning_effort": "high", "prompt_mode": "reasoning"}`. The provider decides which efforts a model accepts.
+- `use_tools`: the tools of the conversation, `all`, or a list of toolkits and tools
+
+Everything else is in `config.yaml`: `:config` opens it, and PenPen applies what you change as soon as you save it.
 
 ## What It Costs: `:stats`
 

@@ -1,23 +1,8 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, list_agents, list_user_agents};
-use crate::client::is_debug;
-use crate::config::settings::AskBefore;
-use crate::function::search_providers_with_key;
 use crate::utils::fuzzy_filter;
 
 use std::collections::HashSet;
-
-pub(in crate::chat) fn complete_bool(value: bool) -> Vec<String> {
-    vec![(!value).to_string()]
-}
-
-pub(in crate::chat) fn complete_option_bool(value: Option<bool>) -> Vec<String> {
-    match value {
-        Some(true) => vec!["false".to_string(), "null".to_string()],
-        Some(false) => vec!["true".to_string(), "null".to_string()],
-        None => vec!["true".to_string(), "false".to_string()],
-    }
-}
 
 pub(in crate::chat) fn map_completion_values<T: ToString>(
     value: Vec<T>,
@@ -66,15 +51,6 @@ impl Conversation {
                     Some(v) => vec![v.to_string()],
                     None => vec![],
                 },
-                "search" => search_providers_with_key()
-                    .iter()
-                    .map(|v| format!("{v:?}").to_lowercase())
-                    .collect(),
-                "debug" => complete_bool(is_debug()),
-                "stream" => complete_bool(self.settings.run.read().stream),
-                "save" => complete_bool(self.settings.sessions.read().save),
-                "compress_merge" => complete_bool(self.settings.sessions.read().compress_merge),
-                "function_calling" => complete_bool(self.settings.tools.read().function_calling),
                 "use_tools" => {
                     let mut prefix = String::new();
                     let mut ignores = HashSet::new();
@@ -96,17 +72,6 @@ impl Conversation {
                         .map(|v| format!("{prefix}{v}"))
                         .collect()
                 }
-                "save_session" => {
-                    let save_session = if let Some(session) = &self.session {
-                        session.save_session()
-                    } else {
-                        self.settings.sessions.read().save_session
-                    };
-                    complete_option_bool(save_session)
-                }
-                "highlight" => complete_bool(self.settings.display.read().highlight),
-                "show_thinking" => complete_bool(self.settings.display.read().show_thinking),
-                "ask_before" => AskBefore::NAMES.iter().map(|v| v.0.to_string()).collect(),
                 // Any value is accepted: the Mistral API validates it.
                 "reasoning" => vec![],
                 _ => vec![],
