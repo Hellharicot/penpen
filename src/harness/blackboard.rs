@@ -346,6 +346,8 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                     covers: opt_vec_arg("covers").unwrap_or_default(),
                     depends_on: opt_vec_arg("depends_on").unwrap_or_default(),
                     acceptance: opt_str_arg("acceptance").unwrap_or_default(),
+                    commit_type: opt_str_arg("type").unwrap_or_default(),
+                    scope: opt_str_arg("scope").unwrap_or_default(),
                     ..Default::default()
                 };
                 let id = hb::add_deliverable(dir, deliverable)?;
@@ -366,6 +368,8 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 covers: opt_vec_arg("covers"),
                 depends_on: opt_vec_arg("depends_on"),
                 acceptance: opt_str_arg("acceptance"),
+                commit_type: opt_str_arg("type"),
+                scope: opt_str_arg("scope"),
             };
             hb::update_deliverable(dir, &id, change)?;
             Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "updated"}))

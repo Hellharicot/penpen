@@ -37,8 +37,18 @@ pub struct Deliverable {
     /// Succeeds (exit code 0) only when the whole deliverable works.
     #[serde(default)]
     pub acceptance: String,
+    /// The Conventional Commits type of its commit, such as `feat`.
+    #[serde(default = "default_commit_type", rename = "type")]
+    pub commit_type: String,
+    /// The part of the code it changes, for its commit: `feat(cart): …`. Empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
     #[serde(default)]
     pub tasks: Vec<PlannedTask>,
+}
+
+fn default_commit_type() -> String {
+    "feat".to_string()
 }
 
 impl Deliverable {
@@ -304,6 +314,17 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
     if deliverable.acceptance_command().is_empty() {
         bail!("`add_deliverable` requires an `acceptance` command");
     }
+    let commit_type = match deliverable.commit_type.trim() {
+        "" => default_commit_type(),
+        value => crate::harness::CommitType::parse(value)?
+            .as_str()
+            .to_string(),
+    };
+    let deliverable = Deliverable {
+        commit_type,
+        scope: deliverable.scope.trim().to_string(),
+        ..deliverable
+    };
     let mut deliverables = load_deliverables(dir)?;
     let id = next_id("D-", deliverables.iter().map(|d| d.id.clone()));
     check_deliverable_dependencies(&deliverables, &id, &deliverable.depends_on)?;
@@ -323,6 +344,8 @@ pub struct DeliverableChange {
     pub covers: Option<Vec<String>>,
     pub depends_on: Option<Vec<String>>,
     pub acceptance: Option<String>,
+    pub commit_type: Option<String>,
+    pub scope: Option<String>,
 }
 
 pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Result<()> {
@@ -342,6 +365,14 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     }
     if let Some(depends_on) = change.depends_on {
         deliverable.depends_on = depends_on;
+    }
+    if let Some(value) = change.commit_type.filter(|v| !v.trim().is_empty()) {
+        deliverable.commit_type = crate::harness::CommitType::parse(value.trim())?
+            .as_str()
+            .to_string();
+    }
+    if let Some(scope) = change.scope {
+        deliverable.scope = scope.trim().to_string();
     }
     let mut event = None;
     let acceptance = change.acceptance.map(|v| v.trim().to_string());
@@ -1029,6 +1060,39 @@ mod tests {
         );
         assert!(check_plan(&[first], &objectives[..1]).is_empty());
         assert!(!check_plan(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_deliverable_says_the_type_and_scope_of_its_commit() {
+        use super::{DeliverableChange, update_deliverable};
+        let dir = tmp_dir("commit-type");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        let typed = Deliverable {
+            commit_type: "refactor".into(),
+            scope: " cart ".into(),
+            ..deliverable("second", &["OBJ-2"], &[])
+        };
+        add_deliverable(&dir, typed).unwrap();
+        let wrong = Deliverable {
+            commit_type: "feature".into(),
+            ..deliverable("third", &["OBJ-3"], &[])
+        };
+        assert!(add_deliverable(&dir, wrong).is_err());
+        let change = DeliverableChange {
+            commit_type: Some("fix".into()),
+            ..Default::default()
+        };
+        update_deliverable(&dir, "D-1", change).unwrap();
+        let deliverables = load_deliverables(&dir).unwrap();
+        assert_eq!(deliverables[0].commit_type, "fix");
+        assert_eq!(
+            (
+                deliverables[1].commit_type.as_str(),
+                deliverables[1].scope.as_str()
+            ),
+            ("refactor", "cart")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

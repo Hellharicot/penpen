@@ -472,6 +472,8 @@ pub struct HarnessSettings {
     pub ask_before_review: bool,
     /// Asks before a deliverable corrects what the final review found.
     pub ask_before_corrections: bool,
+    /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
+    pub commit_scopes: Vec<String>,
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -496,6 +498,7 @@ impl Default for HarnessSettings {
             merge_after: MergeAfter::default(),
             ask_before_review: false,
             ask_before_corrections: false,
+            commit_scopes: vec![],
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],

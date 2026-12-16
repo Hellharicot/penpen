@@ -221,6 +221,10 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
             "run_read" => format!("Also allowed: {}.", settings.read_commands.join(", ")),
             "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
             "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
+            "add_deliverable" | "update_deliverable" if !settings.commit_scopes.is_empty() => {
+                let scopes = settings.commit_scopes.join(", ");
+                format!("The project allows only these scopes: {scopes}, or none.")
+            }
             _ => continue,
         };
         function.description = format!("{} {listed}", function.description.trim_end());

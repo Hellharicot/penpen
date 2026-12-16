@@ -102,6 +102,9 @@ code:
   ask_before_review: false
   # What the final review finds is corrected in a new deliverable. `true` asks you first.
   ask_before_corrections: false
+  # Commits follow Conventional Commits: `feat(cart): totals with discounts`. When your
+  # project allows only some scopes (commitlint's `scope-enum`), list them here.
+  commit_scopes: []
   # How long agents try before you decide. Each one is 1 or more.
   limits:
     task_failures: 3              # Failed attempts on a task: the last one goes to you

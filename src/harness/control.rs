@@ -429,7 +429,20 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         .map(|v| format!("{}: {}", v.objective, v.finding))
         .collect();
     let round = crate::harness::run::final_rejections(dir)? + 1;
+    // Their scope, when they share one.
+    let mut scopes: Vec<&str> = deliverables
+        .iter()
+        .filter(|d| d.covers.iter().any(|v| covers.contains(v)))
+        .map(|d| d.scope.as_str())
+        .collect();
+    scopes.dedup();
+    let scope = match scopes.as_slice() {
+        [one] => one.to_string(),
+        _ => String::new(),
+    };
     let deliverable = Deliverable {
+        commit_type: "fix".to_string(),
+        scope,
         title: format!("Corrections from the final review (round {round})"),
         description: format!(
             "What the final review of the branch found:\n\n- {}",

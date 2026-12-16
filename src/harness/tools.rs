@@ -148,6 +148,9 @@ async fn eval_tool(
         Ok(Some(refusal)) => return Some(refusal),
         Err(err) => return Some(error_output(&err)),
     }
+    if let Some(refusal) = refuse_scope(context, call) {
+        return Some(refusal);
+    }
     if let Some(change) = backlog_change(call)
         && !ask_backlog_change(context, &change).await
     {
@@ -333,6 +336,22 @@ fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Valu
         "`{name}` was not run, as it is not a tool of `{pilot}`. Its tools are `{}`. Go on with \
          these, and if the work needs more, say what is missing when you report or answer.",
         tools.join("`, `")
+    )}))
+}
+
+/// A scope that the project does not allow would get its commits refused.
+fn refuse_scope(context: &AppContext, call: &ToolCall) -> Option<Value> {
+    if !matches!(call.name.as_str(), "add_deliverable" | "update_deliverable") {
+        return None;
+    }
+    let scope = str_argument(call, "scope").trim();
+    let allowed = context.settings.harness.read().commit_scopes.clone();
+    if scope.is_empty() || allowed.is_empty() || allowed.iter().any(|v| v == scope) {
+        return None;
+    }
+    Some(json!({"error": format!(
+        "`{scope}` is not a scope of this project: give one of {}, or none",
+        allowed.join(", ")
     )}))
 }
 
