@@ -2,10 +2,9 @@
 //! writes it just before the task starts, as the previous ones have changed the code.
 use crate::config::settings::Settings;
 use crate::harness::attempts;
-use crate::harness::backlog::{
-    BacklogStatus, BacklogTask, build_task_context, mark_task_done, read_task, save_outline,
-};
+use crate::harness::backlog::{BacklogTask, build_task_context, mark_task_done, read_task};
 use crate::harness::oracle::run_success_command;
+use crate::harness::run::save_outline;
 use crate::utils::{AbortSignal, git};
 
 use anyhow::{Result, bail};
@@ -47,7 +46,7 @@ pub struct Outline {
 /// Whether the task can start with the outline it has.
 pub fn is_outlined(task: &BacklogTask) -> bool {
     let is_current = |v: &Outline| v.commit == head_commit();
-    attempts::scope_gap(&task.id).is_none() && task.outline.as_ref().is_some_and(is_current)
+    attempts::scope_gap(&task.id).is_none() && task.run.outline.as_ref().is_some_and(is_current)
 }
 
 /// What `%outliner%` is asked.
@@ -56,7 +55,7 @@ pub fn describe_request(task: &BacklogTask) -> String {
     let gap = attempts::scope_gap(&task.id);
     if gap.is_none() {
         // It describes code that has changed since.
-        task.outline = None;
+        task.run.outline = None;
     }
     let mut request = format!(
         "Trace the scope of this task in the current code, and record it with `write_outline`.\n\n{}",
@@ -79,8 +78,9 @@ pub fn eval_write_outline(dir: &Path, project: &Path, arguments: &Value) -> Resu
     if body.is_empty() {
         bail!("`write_outline` requires a non-empty `body`");
     }
-    if read_task(dir, task_id)?.status == BacklogStatus::Done {
-        bail!("{task_id} is already done");
+    let status = read_task(dir, task_id)?.status();
+    if status.is_closed() {
+        bail!("{task_id} is already {}", status.as_str());
     }
     let mut files = BTreeSet::new();
     for (key, must_exist) in [("files", true), ("new_files", false)] {
@@ -150,7 +150,7 @@ fn head_commit() -> String {
 
 /// The files that the task changed and its outline does not list.
 pub fn changes_outside(task: &BacklogTask) -> Result<Vec<String>> {
-    let Some(outline) = task.outline.as_ref().filter(|v| !v.commit.is_empty()) else {
+    let Some(outline) = task.run.outline.as_ref().filter(|v| !v.commit.is_empty()) else {
         return Ok(vec![]);
     };
     let changed = [
@@ -205,7 +205,7 @@ pub async fn close_if_already_done(
     task: &BacklogTask,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Option<String>> {
-    let is_claimed = task.outline.as_ref().is_some_and(|v| v.already_done);
+    let is_claimed = task.run.outline.as_ref().is_some_and(|v| v.already_done);
     // What an earlier attempt left must be reported by the one who wrote it.
     if !is_claimed || !changes_outside(task)?.is_empty() {
         return Ok(None);
@@ -266,7 +266,7 @@ mod tests {
             git(&["config", "user.email", "test@example.com"]).unwrap();
             git(&["config", "user.name", "Test"]).unwrap();
             project.commit();
-            let task = json!({"id": task_id, "title": "t", "status": "pending"});
+            let task = json!({"id": task_id, "title": "t"});
             save_backlog(&project.base, &[serde_json::from_value(task).unwrap()]).unwrap();
             project
         }
@@ -338,7 +338,7 @@ mod tests {
             let error = project.write(arguments).unwrap_err().to_string();
             assert!(error.contains(expected), "{error}");
         }
-        assert!(project.task(id).outline.is_none());
+        assert!(project.task(id).run.outline.is_none());
         // One that the developer deleted is still part of the task.
         fs::remove_file("src/b.rs").unwrap();
         let arguments = json!({"task_id": id, "files": ["src/b.rs"], "body": "x"});

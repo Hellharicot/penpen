@@ -99,7 +99,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 53] = [
+pub const HARNESS_TOOLS: [&str; 54] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -115,6 +115,7 @@ pub const HARNESS_TOOLS: [&str; 53] = [
     "add_task",
     "update_task",
     "remove_task",
+    "note_task",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -188,6 +189,7 @@ harness_asset!(TOOL_READ_TASK, "tools/read_task.yaml");
 harness_asset!(TOOL_ADD_TASK, "tools/add_task.yaml");
 harness_asset!(TOOL_UPDATE_TASK, "tools/update_task.yaml");
 harness_asset!(TOOL_REMOVE_TASK, "tools/remove_task.yaml");
+harness_asset!(TOOL_NOTE_TASK, "tools/note_task.yaml");
 harness_asset!(TOOL_RUN_READ, "tools/run_read.yaml");
 harness_asset!(TOOL_RUN_WRITE, "tools/run_write.yaml");
 harness_asset!(TOOL_RUN_ORACLE, "tools/run_oracle.yaml");
@@ -226,6 +228,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "add_task" => Some(TOOL_ADD_TASK),
         "update_task" => Some(TOOL_UPDATE_TASK),
         "remove_task" => Some(TOOL_REMOVE_TASK),
+        "note_task" => Some(TOOL_NOTE_TASK),
         "write_audit" => Some(TOOL_WRITE_AUDIT),
         "write_review" => Some(TOOL_WRITE_REVIEW),
         "write_exploration" => Some(TOOL_WRITE_EXPLORATION),
@@ -368,8 +371,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "ask_explorer",
             "escalate_user",
             "finish_execution",
-            "update_task",
-            "remove_task",
+            "note_task",
             "read_activity",
         ],
         "dev" => &[
@@ -523,8 +525,10 @@ mod tests {
             ),
             ("read_task", &["planner", "backlogger", "lead"]),
             ("add_task", &["backlogger"]),
-            ("update_task", &["backlogger", "lead"]),
-            ("remove_task", &["backlogger", "lead"]),
+            // The lead changes the plan through the backlogger.
+            ("update_task", &["backlogger"]),
+            ("remove_task", &["backlogger"]),
+            ("note_task", &["lead"]),
             ("write_audit", &["auditor"]),
             ("write_review", &["reviewer"]),
             ("write_exploration", &["explorer"]),
@@ -693,12 +697,12 @@ mod tests {
         for tool in ["update_task", "remove_task"] {
             for role in HARNESS_ROLES {
                 let has = harness_role_tool_cap(role).contains(&tool);
-                assert_eq!(
-                    has,
-                    role == "backlogger" || role == "lead",
-                    "{tool} for {role}"
-                );
+                assert_eq!(has, role == "backlogger", "{tool} for {role}");
             }
+        }
+        for role in HARNESS_ROLES {
+            let has = harness_role_tool_cap(role).contains(&"note_task");
+            assert_eq!(has, role == "lead", "note_task for {role}");
         }
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"read_activity");
