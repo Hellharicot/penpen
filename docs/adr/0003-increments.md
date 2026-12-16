@@ -129,10 +129,10 @@ The verdict on a deliverable depends only on its defects. After `review_rounds` 
 
 ### 6. Git
 
-The builds are sequential, so a single `penpen` branch is enough. A deliverable is the range of commits `base..head`, recorded in `run.yaml`. No branch per deliverable.
+The builds are sequential, so a single work branch is enough, `penpen/<the user's branch>`. A deliverable is the range of commits `base..head`, recorded in `run.yaml`. No branch per deliverable.
 
-- **`merge_after: feature`:** deliverables pile up on `penpen`. The final review comes before the closing menu, then the feature is merged as today.
-- **`merge_after: deliverable`:** the review of each deliverable is also its integration check: `test_commands` must pass. Then `penpen` is merged into the user's branch, and the work goes on on `penpen`. There is no final review, and the feature ends with its last deliverable.
+- **`merge_after: feature`:** deliverables pile up on the work branch. The final review comes before the closing menu, then the feature is merged as today.
+- **`merge_after: deliverable`:** the review of each deliverable is also its integration check: `test_commands` must pass. Then it reaches the user's branch, and the work goes on on the work branch. There is no final review, and the feature ends with its last deliverable.
 
 ### 7. Settings
 

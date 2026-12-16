@@ -30,8 +30,8 @@ use crate::harness::seen::Seen;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
 use crate::harness::{
-    CommitType, PENPEN_BRANCH, angular_commit_message, git_commit_task, is_git_dirty,
-    project_harness_dir, repo_root,
+    CommitType, angular_commit_message, git_commit_task, is_git_dirty, project_harness_dir,
+    repo_root, workbench_branch,
 };
 use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, MERGE, NEXT, OK, PAUSED};
 use crate::utils::mascot::{self, Eye};
@@ -1620,7 +1620,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         };
         crate::utils::ui::heading(&heading);
         show!(
-            "{PENPEN_BRANCH} {NEXT} {parent}: {}",
+            "{} {NEXT} {parent}: {}",
+            workbench_branch(parent),
             count_commits(feature.commits.len())
         );
         for commit in &feature.commits {
@@ -1673,7 +1674,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             }
             Closing::Abandon => {
                 let count = count_commits(feature.commits.len());
-                let question = format!("Delete `{PENPEN_BRANCH}`? You lose {count}.");
+                let workbench = workbench_branch(parent);
+                let question = format!("Delete `{workbench}`? You lose {count}.");
                 if !is_sure(question).await {
                     continue;
                 }

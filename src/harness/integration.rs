@@ -10,10 +10,11 @@ mod tests {
         UserPrompter, eval_control_tool_in, finish_architecture, finish_audit, finish_execution,
         finish_review, report_task,
     };
+    use crate::harness::init_blackboard;
     use crate::harness::state::{
         Phase, current_phase, read_state_file, state_path, update_state_typed, write_body,
     };
-    use crate::harness::{PENPEN_BRANCH, init_blackboard};
+    const PENPEN_BRANCH: &str = "penpen/main";
 
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -235,7 +236,7 @@ mod tests {
         // The next feature starts from there.
         let (_, branch) = git_in(&repo, &["branch", "--show-current"]);
         assert_eq!(branch, PENPEN_BRANCH);
-        let (_, ahead) = git_in(&repo, &["rev-list", "--count", "main...penpen"]);
+        let (_, ahead) = git_in(&repo, &["rev-list", "--count", "main...penpen/main"]);
         assert_eq!(ahead, "0");
         assert!(repo.join("README.md").exists(), "content merged into main");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
