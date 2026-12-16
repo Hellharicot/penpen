@@ -72,6 +72,7 @@ pub async fn run_cancellable<T: Send + 'static>(
             None => std::future::pending().await,
         }
     };
+    let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
     tokio::select! {
         result = &mut task => result.context("The command runner failed")?,
         _ = aborted => {
@@ -79,7 +80,7 @@ pub async fn run_cancellable<T: Send + 'static>(
             let _ = task.await;
             bail!("Command interrupted")
         }
-        _ = tokio::signal::ctrl_c() => {
+        _ = tokio::signal::ctrl_c(), if is_design => {
             cancelled.store(true, Ordering::SeqCst);
             if let Some(signal) = abort_signal {
                 signal.set_ctrlc();

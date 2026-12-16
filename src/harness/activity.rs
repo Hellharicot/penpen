@@ -20,10 +20,10 @@ pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 
 pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
-pub const ACTIVITY_HEADER: &str = "timestamp,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
+pub const ACTIVITY_HEADER: &str = "timestamp,lane,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
 
 /// The column of `event`, counted from 0.
-const EVENT_COLUMN: usize = 4;
+const EVENT_COLUMN: usize = 5;
 
 /// In the detail of a request whose model has no price.
 pub const WITHOUT_PRICE: &str = ", no price";
@@ -34,6 +34,10 @@ static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 /// works on a task while the user talks to the design.
 static SUBJECT: Mutex<[String; 2]> = Mutex::new([String::new(), String::new()]);
 
+/// The active phase of each lane, so design (`Phase 1..3`) and build (`Phase 4..5`) do not
+/// stamp each other's rows with the other lane's phase from `state.yaml`.
+static PHASE: Mutex<[Option<crate::harness::state::Phase>; 2]> = Mutex::new([None, None]);
+
 pub fn set_subject(subject: &str) {
     let lane = crate::harness::lane::current().index();
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane] = subject.to_string();
@@ -42,6 +46,16 @@ pub fn set_subject(subject: &str) {
 pub fn current_subject() -> String {
     let lane = crate::harness::lane::current().index();
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane].clone()
+}
+
+pub fn set_phase(phase: crate::harness::state::Phase) {
+    let lane = crate::harness::lane::current().index();
+    PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane] = Some(phase);
+}
+
+pub fn current_phase() -> Option<crate::harness::state::Phase> {
+    let lane = crate::harness::lane::current().index();
+    PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane]
 }
 
 pub fn csv_escape(field: &str) -> String {
@@ -55,6 +69,7 @@ pub fn csv_escape(field: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub fn activity_row(
     timestamp: &str,
+    lane: &str,
     phase: &str,
     subject: &str,
     role: &str,
@@ -68,7 +83,9 @@ pub fn activity_row(
     total_tokens: u64,
     cost_usd: f64,
 ) -> String {
-    let fields = [timestamp, phase, subject, role, event, tool, detail, model];
+    let fields = [
+        timestamp, lane, phase, subject, role, event, tool, detail, model,
+    ];
     let mut row = fields
         .iter()
         .map(|f| csv_escape(f))
@@ -126,8 +143,10 @@ pub fn append_activity(
         writeln!(file, "{ACTIVITY_HEADER}").context("Unable to write activity header")?;
     }
     let ts = crate::harness::timestamp();
+    let lane = crate::harness::lane::current().as_str();
     let row = activity_row(
         &ts,
+        lane,
         phase,
         &current_subject(),
         role,
@@ -146,7 +165,8 @@ pub fn append_activity(
 }
 
 pub fn current_phase_str(dir: &Path) -> String {
-    crate::harness::state::current_phase(dir)
+    current_phase()
+        .or_else(|| crate::harness::state::current_phase(dir).ok())
         .map(|p| p.as_str().to_string())
         .unwrap_or_default()
 }
@@ -170,10 +190,15 @@ pub fn total_usage(dir: &Path) -> TokenUsage {
     let mut total = TokenUsage::default();
     for path in [dir.join(format!("{ACTIVITY_FILE}.1")), activity_path(dir)] {
         let text = std::fs::read_to_string(path).unwrap_or_default();
+        let event_col = text
+            .lines()
+            .next()
+            .and_then(|header| header.split(',').position(|col| col == "event"))
+            .unwrap_or(EVENT_COLUMN);
         // By the column of the event, as a detail can quote another row.
         for line in text
             .lines()
-            .filter(|v| v.split(',').nth(EVENT_COLUMN) == Some("llm_round"))
+            .filter(|v| v.split(',').nth(event_col) == Some("llm_round"))
         {
             // From the end, as the detail may contain commas.
             let mut fields = line.rsplit(',');
@@ -290,8 +315,50 @@ mod tests {
         super::set_subject("");
         let text = fs::read_to_string(activity_path(&dir)).unwrap();
         let row = text.lines().nth(1).unwrap();
-        assert_eq!(row.split(',').nth(2), Some("D-2/T-5"), "{row}");
+        assert_eq!(row.split(',').nth(1), Some("design"), "{row}");
+        assert_eq!(row.split(',').nth(3), Some("D-2/T-5"), "{row}");
         assert_eq!(row.split(',').nth(super::EVENT_COLUMN), Some("tool_call"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_lane_records_its_own_lane_and_phase() {
+        let dir = temp_dir("lanes");
+        super::set_phase(crate::harness::state::Phase::Phase1Spec);
+        let design_phase = super::current_phase_str(&dir);
+        assert_eq!(design_phase, "Phase 1 (Spec)");
+        let dir_build = dir.clone();
+        let handle = crate::harness::lane::spawn_build(
+            &crate::chat::AppContext::default(),
+            move |_| async move {
+                super::set_phase(crate::harness::state::Phase::Phase4Exec);
+                let build_phase = super::current_phase_str(&dir_build);
+                assert_eq!(build_phase, "Phase 4 (Exec)");
+                append_activity(
+                    &dir_build,
+                    10,
+                    &build_phase,
+                    "dev",
+                    "tool_call",
+                    "",
+                    "",
+                    "",
+                    0,
+                    0,
+                    0,
+                    0,
+                    0.0,
+                )
+                .unwrap();
+            },
+        )
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(super::current_phase_str(&dir), "Phase 1 (Spec)");
+        let text = fs::read_to_string(activity_path(&dir)).unwrap();
+        let row = text.lines().nth(1).unwrap();
+        assert_eq!(row.split(',').nth(1), Some("build"), "{row}");
+        assert_eq!(row.split(',').nth(2), Some("Phase 4 (Exec)"), "{row}");
         let _ = fs::remove_dir_all(&dir);
     }
 

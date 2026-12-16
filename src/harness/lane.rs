@@ -31,6 +31,13 @@ impl Lane {
             Self::Build => 1,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Design => "design",
+            Self::Build => "build",
+        }
+    }
 }
 
 thread_local! {
@@ -109,5 +116,33 @@ mod tests {
         assert_eq!((lane, waiting), (Lane::Build, Lane::Build));
         assert_eq!(pilot.as_deref(), Some("%specifier%"), "a copy, as it was");
         assert_eq!(current(), Lane::Design);
+    }
+
+    #[test]
+    fn usage_is_shared_between_design_and_build_and_resets_on_new_feature() {
+        let config = AppContext::default();
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".into());
+        let build = build_context(&config);
+        dev_state_mut(&mut build.conversation.write())
+            .usage
+            .lock()
+            .add(&crate::chat::TokenUsage {
+                input_tokens: 1_500,
+                output_tokens: 250,
+                cost_usd: 0.02,
+                requests: 1,
+                ..Default::default()
+            });
+        let seen = dev_state(&config.conversation.read()).usage_snapshot();
+        assert_eq!((seen.input_tokens, seen.output_tokens, seen.requests), (1_500, 250, 1));
+
+        crate::harness::build::request_new_feature();
+        assert!(crate::harness::repl::sync_new_feature(&config).unwrap());
+        let after = dev_state(&config.conversation.read()).usage_snapshot();
+        assert_eq!((after.input_tokens, after.output_tokens, after.requests), (0, 0, 0));
+        assert_eq!(
+            dev_state(&config.conversation.read()).pilot.as_deref(),
+            Some("%specifier%")
+        );
     }
 }

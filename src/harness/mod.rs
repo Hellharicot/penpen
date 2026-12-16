@@ -686,6 +686,9 @@ pub fn clear_role_for_dev(config: &AppContext) {
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+    if let Some(phase) = crate::harness::state::pilot_phase(pilot) {
+        crate::harness::activity::set_phase(phase);
+    }
     load_pilot_agent_override(config, pilot);
 }
 
@@ -718,7 +721,7 @@ fn start_afresh(config: &AppContext) {
     clear_role_for_dev(config);
     // Last, as the functions above take the same lock.
     let mut conversation = config.conversation.write();
-    dev_state_mut(&mut conversation).usage = crate::chat::TokenUsage::default();
+    dev_state_mut(&mut conversation).reset_usage();
     conversation.forget_turn();
 }
 
@@ -726,7 +729,8 @@ fn start_afresh(config: &AppContext) {
 fn restore_usage(config: &AppContext, dir: &Path) {
     let logged = crate::harness::activity::total_usage(dir);
     let mut conversation = config.conversation.write();
-    let usage = &mut dev_state_mut(&mut conversation).usage;
+    let dev = dev_state_mut(&mut conversation);
+    let mut usage = dev.usage.lock();
     // The log may be disabled, or know less than this process.
     if logged.input_tokens > usage.input_tokens {
         *usage = logged;
@@ -1512,7 +1516,7 @@ mod tests {
                 input_tokens: 5,
                 ..Default::default()
             };
-            super::dev_state_mut(&mut conversation).usage = usage.clone();
+            *super::dev_state_mut(&mut conversation).usage.lock() = usage.clone();
             conversation.last_turn_usage = Some(usage);
         }
         let (done, is_done) = std::sync::mpsc::channel();
@@ -1524,7 +1528,7 @@ mod tests {
         let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
         assert!(result.is_ok(), "it waits for a lock that it holds");
         let conversation = config.conversation.read();
-        assert_eq!(super::dev_state(&conversation).usage.input_tokens, 0);
+        assert_eq!(super::dev_state(&conversation).usage_snapshot().input_tokens, 0);
         assert!(conversation.last_turn_usage.is_none());
     }
 }

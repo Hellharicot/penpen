@@ -30,7 +30,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use std::path::Path;
 
 type SubagentFuture<'a> = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64)>> + Send + 'a>,
+    Box<dyn std::future::Future<Output = Result<(String, u64, u64, u64, f64)>> + Send + 'a>,
 >;
 
 const MAX_OUTLINE_REQUESTS: usize = 2;
@@ -211,12 +211,14 @@ pub fn run_subagent_session_with_abort<'a>(
     Box::pin(async move {
         let _servers = ServersGuard;
         let harness_dir = crate::harness::project_harness_dir().ok();
-        let phase_name = harness_dir.as_ref().and_then(|dir| {
-            crate::harness::state::current_phase(dir)
-                .ok()
-                .and_then(crate::harness::pilot_session::phase_session_name)
-                .map(|s| s.to_string())
-        });
+        let phase_name = crate::harness::activity::current_phase()
+            .or_else(|| {
+                harness_dir
+                    .as_ref()
+                    .and_then(|dir| crate::harness::state::current_phase(dir).ok())
+            })
+            .and_then(crate::harness::pilot_session::phase_session_name)
+            .map(|s| s.to_string());
         let mut session = if persistent {
             let cfg = config.conversation.read();
             dev_state(&cfg).subagent_sessions.get(session_name).cloned()
@@ -260,14 +262,14 @@ pub fn run_subagent_session_with_abort<'a>(
             note_interruption(session.messages_mut());
         }
         let result = match result {
-            Ok((text, in_tok, cached_tok, out_tok, _new)) => {
+            Ok((text, in_tok, cached_tok, out_tok, cost, _new)) => {
                 if !text.is_empty() {
                     session.push_message(Message::new(
                         MessageRole::Assistant,
                         MessageContent::Text(text.clone()),
                     ));
                 }
-                Ok((text, in_tok, cached_tok, out_tok))
+                Ok((text, in_tok, cached_tok, out_tok, cost))
             }
             Err(e) => Err(e),
         };
@@ -289,8 +291,7 @@ pub fn run_subagent_session_with_abort<'a>(
                 );
             }
         }
-        let (text, in_tok, cached_tok, out_tok) = result?;
-        Ok((text, in_tok, cached_tok, out_tok))
+        result
     })
 }
 pub fn build_subagent_completion_data(
@@ -477,7 +478,7 @@ pub(crate) async fn run_subagent_session_inner(
     messages: &mut Vec<Message>,
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
-) -> Result<(String, u64, u64, u64, Vec<Message>)> {
+) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
     crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
     let model = {
         let cfg = config.conversation.read();
@@ -507,6 +508,7 @@ pub(crate) async fn run_subagent_session_inner(
     let mut total_in = 0u64;
     let mut total_cached = 0u64;
     let mut total_out = 0u64;
+    let mut total_cost = 0.0f64;
     let mut final_text = String::new();
 
     let _pilot_guard = SubagentPilotGuard::new(config, role);
@@ -526,9 +528,10 @@ pub(crate) async fn run_subagent_session_inner(
         let system_prompt_date = config.settings.run.read().system_prompt_date;
         patch_messages(messages, &model, system_prompt_date);
         let data = build_subagent_completion_data(config, messages, &functions);
+        let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
             biased;
-            _ = tokio::signal::ctrl_c() => {
+            _ = tokio::signal::ctrl_c(), if is_design => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
@@ -550,6 +553,7 @@ pub(crate) async fn run_subagent_session_inner(
             total_in += in_tok;
             total_out += out_tok;
             total_cached += cached;
+            total_cost += spent.cost_usd;
             let cache_pct = if in_tok == 0 {
                 0.0
             } else {
@@ -590,7 +594,7 @@ pub(crate) async fn run_subagent_session_inner(
             .iter()
             .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name) || is_code_tool(&v.name));
         let results = tokio::select! {
-            _ = tokio::signal::ctrl_c(), if !handles_ctrl_c => {
+            _ = tokio::signal::ctrl_c(), if is_design && !handles_ctrl_c => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
@@ -657,7 +661,14 @@ pub(crate) async fn run_subagent_session_inner(
         final_text = format!("{final_text}\n\nWarning: {warning}");
     }
 
-    Ok((final_text, total_in, total_cached, total_out, new_messages))
+    Ok((
+        final_text,
+        total_in,
+        total_cached,
+        total_out,
+        total_cost,
+        new_messages,
+    ))
 }
 
 /// `None` if `tool` is not a delegation tool.
@@ -808,7 +819,6 @@ async fn run_delegate(
         0,
         0.0,
     );
-    let cost_before = dev_state(&config.conversation.read()).usage.cost_usd;
     let session = run_subagent_session_with_abort(
         config,
         role,
@@ -839,7 +849,7 @@ async fn run_delegate(
         );
         return session.map(|_| Value::Null);
     }
-    let (text, in_tok, cached_tok, out_tok) = session?;
+    let (text, in_tok, cached_tok, out_tok, cost) = session?;
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
@@ -855,15 +865,14 @@ async fn run_delegate(
         0,
         0.0,
     );
-    let cost = dev_state(&config.conversation.read()).usage.cost_usd - cost_before;
-    let phase = crate::harness::project_harness_dir()
-        .ok()
-        .and_then(|dir| {
-            crate::harness::state::current_phase(&dir)
+    let phase = crate::harness::activity::current_phase()
+        .or_else(|| {
+            crate::harness::project_harness_dir()
                 .ok()
-                .and_then(crate::harness::pilot_session::phase_session_name)
-                .map(|s| s.to_string())
+                .and_then(|dir| crate::harness::state::current_phase(&dir).ok())
         })
+        .and_then(crate::harness::pilot_session::phase_session_name)
+        .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".to_string());
     Ok(json!({
         "agent": format!("%{role}%"),
