@@ -1,5 +1,5 @@
 //! The DEV orchestration harness: entering DEV mode, the Git branch it works on, the
-//! phase commands, and `:reload` from an archive.
+//! phase commands.
 
 pub mod activity;
 

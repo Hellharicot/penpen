@@ -24,7 +24,7 @@ The harness is the answer to both: a fixed pipeline of narrow agents. They share
 
 3. **Only pilots talk to the user.** Each phase has one pilot, the agent the user's messages go to. Sub-agents answer to whoever called them: the dev reports to the lead, the fixer asks the lead (`request_info`), and the tester asks the reviewer. The pilot filters: it answers from what it knows, and puts the question in context when only the user can decide.
 
-4. **Single shared memory, clean slate.** The blackboard is the only memory agents share: noiseless, lossless documents with a known format (`specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml`, `execution.md`, `review.md`, plus `fix.md` and the explorations). Everything else is forgotten at each phase change and on `:reload` (`purge_ram`), and each phase restarts from the blackboard alone. Shorter-lived memories exist within a phase, each with a stated end:
+4. **Single shared memory, clean slate.** The blackboard is the only memory agents share: noiseless, lossless documents with a known format (`specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml`, `execution.md`, `review.md`, plus `fix.md` and the explorations). Everything else is forgotten at each phase change (`purge_ram`), and each phase restarts from the blackboard alone. Shorter-lived memories exist within a phase, each with a stated end:
    - the lead has one conversation per task, until the end of the execution;
    - the dev and the outliner have one per task;
    - the explorations are cleared at each new task;
