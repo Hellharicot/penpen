@@ -96,12 +96,28 @@ pub fn apply_close_action(
         }
     }
     let archive = archive_session(dir, &timestamp())?;
+    keep_workbench(&archive, &parent);
     // Merged, or given up.
     run(&["branch", "-D", &workbench_branch(&parent)])?;
     create_workbench(&parent)?;
     init_blackboard(dir, &parent)?;
     remember_repo(dir)?;
     Ok(CloseOutcome::NewFeature { archive })
+}
+
+/// The file of an archive that keeps the commits of its tasks.
+pub const WORKBENCH_BUNDLE: &str = "workbench.bundle";
+
+/// Keeps what the work branch has and the branch of the user does not, such as the commits
+/// of the tasks, in a bundle with the archive: no ref in the repository, never pushed, and
+/// deleted with the archive. `git fetch <bundle> <branch>:<name>` brings it back. Nothing is
+/// kept when all is on the branch of the user already.
+fn keep_workbench(archive: &Path, parent: &str) {
+    let path = archive.join(WORKBENCH_BUNDLE);
+    let range = format!("{parent}..{}", workbench_branch(parent));
+    let path = path.to_string_lossy();
+    // An empty range is refused, which is fine.
+    let _ = git(&["bundle", "create", "-q", &path, &range]);
 }
 
 /// Brings what the work branch has into the branch of the user: one commit for each
@@ -575,6 +591,30 @@ mod tests {
                 .all(|v| v.starts_with("Merge") || v == "one" || v == "two")
         );
         assert!(close(&repo, &dir, CloseAction::Merge).is_ok());
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_commits_of_the_tasks_stay_with_the_archive() {
+        let (repo, dir) = feature("bundle", "main");
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
+        );
+        let out = close(&repo, &dir, CloseAction::Merge).unwrap();
+        let CloseOutcome::NewFeature { archive } = out else {
+            panic!("{out:?}");
+        };
+        let bundle = archive.join(super::WORKBENCH_BUNDLE);
+        assert!(bundle.exists());
+        let listed = git_in(&repo, &["bundle", "list-heads", &bundle.to_string_lossy()]).1;
+        assert!(listed.contains("refs/heads/penpen/main"), "{listed}");
+        // Never a ref of the repository.
+        let refs = git_in(&repo, &["for-each-ref", "--format=%(refname)"]).1;
+        assert!(!refs.contains("archive"), "{refs}");
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }
