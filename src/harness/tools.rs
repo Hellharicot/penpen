@@ -3,7 +3,7 @@
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{
-    AskBefore, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, Settings,
+    AskBefore, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, MergeAfter, Settings,
 };
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
@@ -434,8 +434,11 @@ async fn check_review(
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }
-    // A deliverable is checked by its own review: the listed tests run at the final one.
-    if crate::harness::run::reviewing_deliverable(&project_harness_dir()?)?.is_some() {
+    // A deliverable is checked by its own review: the listed tests run at the final one,
+    // or at each review when each deliverable is merged.
+    let merges_each = context.settings.harness.read().merge_after == MergeAfter::Deliverable;
+    let reviewing = crate::harness::run::reviewing_deliverable(&project_harness_dir()?)?;
+    if reviewing.is_some() && !merges_each {
         return Ok(None);
     }
     let project = std::env::current_dir().context("Unable to read current directory")?;

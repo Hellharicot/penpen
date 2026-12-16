@@ -418,6 +418,17 @@ impl Settings {
     }
 }
 
+/// When the work of CODE mode reaches the branch of the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MergeAfter {
+    /// Each deliverable, once reviewed. Its review also runs the `test_commands`.
+    Deliverable,
+    /// The whole feature, after the final review.
+    #[default]
+    Feature,
+}
+
 /// How long agents try before the user is asked. Rust enforces them, never a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -464,6 +475,7 @@ impl HarnessLimits {
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
     pub ask_before: AskBefore,
+    pub merge_after: MergeAfter,
     /// Asks before the review of each deliverable, instead of starting it at once.
     pub ask_before_review: bool,
     /// Asks before a deliverable corrects what the final review found.
@@ -489,6 +501,7 @@ impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
             ask_before: AskBefore::default(),
+            merge_after: MergeAfter::default(),
             ask_before_review: false,
             ask_before_corrections: false,
             limits: HarnessLimits::default(),
