@@ -21,9 +21,12 @@ const MAX_LISTED_FILES: usize = 30;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
-    /// `is_changed` if the user changed files while they were asked.
+    /// `is_changed` if the user changed files while they were asked, `viewed` if they
+    /// opened the diff, `asked` unless there was nothing to commit.
     Commit {
         is_changed: bool,
+        viewed: bool,
+        asked: bool,
     },
     /// With what they want to be different.
     SendBack(String),
@@ -96,7 +99,11 @@ pub async fn ask_commit(
     let before = Snapshot::of_commit(repo, "HEAD")?;
     let after = Snapshot::take(repo)?;
     if before.tree == after.tree {
-        return Ok(Decision::Commit { is_changed: false });
+        return Ok(Decision::Commit {
+            is_changed: false,
+            viewed: false,
+            asked: false,
+        });
     }
     if !*IS_STDIN_TERMINAL {
         say!(
@@ -125,6 +132,7 @@ pub async fn ask_commit(
         ));
     }
     choices.push((Choice::Stop, format!("{PAUSED} Stop here")));
+    let mut viewed = false;
     loop {
         let options = choices.iter().map(|(_, label)| label.clone()).collect();
         let picked = spawn_blocking(|| select_menu("Commit these changes?", options)).await?;
@@ -132,13 +140,18 @@ pub async fn ask_commit(
             Some(Choice::ShowDiff) => {
                 let now = Snapshot::take(repo)?;
                 print_diff(&before.diff(&now)?, usize::MAX);
+                viewed = true;
             }
             Some(choice @ (Choice::Commit | Choice::CommitAll)) => {
                 if matches!(choice, Choice::CommitAll) {
                     settings.harness.write().ask_before = AskBefore::Merge;
                 }
                 let is_changed = Snapshot::take(repo)?.tree != after.tree;
-                return Ok(Decision::Commit { is_changed });
+                return Ok(Decision::Commit {
+                    is_changed,
+                    viewed,
+                    asked: true,
+                });
             }
             Some(Choice::SendBack) => {
                 if let Some(text) = prompt("What should be different?").await {

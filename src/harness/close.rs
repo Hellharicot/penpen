@@ -65,10 +65,13 @@ pub fn parent_branch(dir: &Path) -> Result<String> {
     parent.with_context(|| "`state.yaml` does not say which branch the work comes from".to_string())
 }
 
+/// `final_review` is what the final review of the branch said, if there was one: `true`
+/// when it approved it.
 pub fn apply_close_action(
     dir: &Path,
     action: CloseAction,
     history: History,
+    final_review: Option<bool>,
 ) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
         update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
@@ -89,7 +92,7 @@ pub fn apply_close_action(
     remember_repo(dir)?;
     match action {
         CloseAction::Merge => {
-            integrate(dir, history, true, false)?;
+            integrate(dir, history, true, false, final_review)?;
         }
         _ => {
             run(&["checkout", &parent])?;
@@ -129,6 +132,7 @@ pub fn integrate(
     history: History,
     merge_approved: bool,
     keep_working: bool,
+    final_review: Option<bool>,
 ) -> Result<Vec<String>> {
     let parent = parent_branch(dir)?;
     if is_git_dirty()? {
@@ -138,7 +142,7 @@ pub fn integrate(
     let ids = deliverables_to_bring(dir)?;
     match history {
         History::Tasks => {
-            let stamp = merge_stamp(dir, &ids, merge_approved)?;
+            let stamp = merge_stamp(dir, &ids, merge_approved, final_review)?;
             let mut body = ids
                 .iter()
                 .map(|id| format!("- {}", describe(dir, id)))
@@ -150,7 +154,7 @@ pub fn integrate(
             );
             merge_workbench(&parent, &message)?;
         }
-        History::Deliverables => squash(dir, &parent, &ids, merge_approved)?,
+        History::Deliverables => squash(dir, &parent, &ids, merge_approved, final_review)?,
     }
     if keep_working {
         checkout_workbench(&parent)?;
@@ -196,10 +200,15 @@ fn describe(dir: &Path, id: &str) -> String {
 }
 
 /// What the merge commit of several deliverables is signed with.
-fn merge_stamp(dir: &Path, ids: &[String], merge_approved: bool) -> Result<Stamp> {
+fn merge_stamp(
+    dir: &Path,
+    ids: &[String],
+    merge_approved: bool,
+    final_review: Option<bool>,
+) -> Result<Stamp> {
     let mut stamps = vec![];
     for id in ids {
-        stamps.push((id, deliverable_stamp(dir, id, false)?));
+        stamps.push((id, deliverable_stamp(dir, id, false, final_review)?));
     }
     let join = |pick: &dyn Fn(&Stamp) -> &str| -> String {
         let first = stamps
@@ -217,10 +226,7 @@ fn merge_stamp(dir: &Path, ids: &[String], merge_approved: bool) -> Result<Stamp
     let ai = join(&|v: &Stamp| v.ai.as_str());
     let mut human = join(&|v: &Stamp| v.human.as_str());
     if merge_approved {
-        human = match human.as_str() {
-            "none" => "approved the merge".to_string(),
-            _ => format!("{human}; approved the merge"),
-        };
+        human = format!("{human}; approved the merge");
     }
     Ok(Stamp {
         ai: if ai.is_empty() { "none".into() } else { ai },
@@ -230,7 +236,13 @@ fn merge_stamp(dir: &Path, ids: &[String], merge_approved: bool) -> Result<Stamp
 
 /// One commit on the branch of the user for each deliverable, from its tasks. What the
 /// work branch has outside of them, such as the `.gitignore` of PenPen, comes as it is.
-fn squash(dir: &Path, parent: &str, ids: &[String], merge_approved: bool) -> Result<()> {
+fn squash(
+    dir: &Path,
+    parent: &str,
+    ids: &[String],
+    merge_approved: bool,
+    final_review: Option<bool>,
+) -> Result<()> {
     let workbench = workbench_branch(parent);
     let before = run(&["rev-parse", parent])?;
     let integrated = crate::harness::run::integrated(dir)?;
@@ -246,7 +258,7 @@ fn squash(dir: &Path, parent: &str, ids: &[String], merge_approved: bool) -> Res
             pick_each(&done_up_to, &base)?;
             if base != head && !base.is_empty() && !head.is_empty() {
                 run(&["cherry-pick", "--no-commit", &format!("{base}..{head}")])?;
-                let (subject, body) = deliverable_message(dir, id, merge_approved)?;
+                let (subject, body) = deliverable_message(dir, id, merge_approved, final_review)?;
                 run(&["commit", "--allow-empty", "-m", &subject, "-m", &body])?;
             }
             done_up_to = head;
@@ -295,7 +307,12 @@ fn pick_each(from: &str, to: &str) -> Result<()> {
 }
 
 /// `feat(cart): totals with discounts`, then what it delivers, and the signature.
-fn deliverable_message(dir: &Path, id: &str, merge_approved: bool) -> Result<(String, String)> {
+fn deliverable_message(
+    dir: &Path,
+    id: &str,
+    merge_approved: bool,
+    final_review: Option<bool>,
+) -> Result<(String, String)> {
     let deliverables = crate::harness::backlog::load_deliverables(dir)?;
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
         bail!("Deliverable `{id}` not found in `backlog.yaml`");
@@ -318,7 +335,7 @@ fn deliverable_message(dir: &Path, id: &str, merge_approved: bool) -> Result<(St
             }
         })
         .collect();
-    let stamp = deliverable_stamp(dir, id, merge_approved)?;
+    let stamp = deliverable_stamp(dir, id, merge_approved, final_review)?;
     Ok((subject, stamp.sign(&delivered.join("\n"))))
 }
 
@@ -427,8 +444,8 @@ mod tests {
             let dir = temp_dir(&format!("back-to-specs-{verdict}"));
             init_bb(&dir, "main");
             update_state_typed(&dir, "review.md", &[("verdict", verdict)]).unwrap();
-            let out =
-                apply_close_action(&dir, CloseAction::BackToSpecs, History::default()).unwrap();
+            let out = apply_close_action(&dir, CloseAction::BackToSpecs, History::default(), None)
+                .unwrap();
             assert_eq!(out, CloseOutcome::BackToPhase1);
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase1Spec, "{verdict}");
             for (file, key, value) in [
@@ -478,7 +495,9 @@ mod tests {
     }
 
     fn close(repo: &Path, dir: &Path, action: CloseAction) -> anyhow::Result<CloseOutcome> {
-        with_cwd(repo, || apply_close_action(dir, action, History::default()))
+        with_cwd(repo, || {
+            apply_close_action(dir, action, History::default(), Some(true))
+        })
     }
 
     /// A deliverable built on the work branch of `repo`, then reviewed.
@@ -528,7 +547,7 @@ mod tests {
         );
         build(&repo, &dir, deliverable("the logout", "fix", ""), "b.txt");
         let brought = with_cwd(&repo, || {
-            integrate(&dir, History::Deliverables, true, false)
+            integrate(&dir, History::Deliverables, true, false, None)
         });
         assert_eq!(brought.unwrap(), ["D-1", "D-2"]);
         let log = git_in(&repo, &["log", "--format=%s", "main"]).1;
@@ -542,7 +561,10 @@ mod tests {
         let body = git_in(&repo, &["log", "-1", "--format=%b", "main~1"]).1;
         assert!(body.contains("- Log in (OBJ-1)"), "{body}");
         assert!(body.contains("( ^ >    Built with PenPen"), "{body}");
-        assert!(body.contains("Human: approved the merge"), "{body}");
+        assert!(
+            body.contains("Human: decided the specs; approved the merge"),
+            "{body}"
+        );
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -557,7 +579,7 @@ mod tests {
             "a.txt",
         );
         let brought = with_cwd(&repo, || {
-            integrate(&dir, History::Deliverables, false, true)
+            integrate(&dir, History::Deliverables, false, true, None)
         });
         assert_eq!(brought.unwrap(), ["D-1"]);
         assert_eq!(
@@ -571,7 +593,7 @@ mod tests {
             "b.txt",
         );
         let brought = with_cwd(&repo, || {
-            integrate(&dir, History::Deliverables, false, true)
+            integrate(&dir, History::Deliverables, false, true, None)
         });
         assert_eq!(brought.unwrap(), ["D-2"]);
         let log = git_in(&repo, &["log", "--format=%s", "work/login"]).1;
@@ -581,7 +603,12 @@ mod tests {
             ["feat(auth): the logout", "feat(auth): the login", "penpen"]
         );
         let body = git_in(&repo, &["log", "-1", "--format=%b", "work/login"]).1;
-        assert!(body.contains("Human: none"), "{body}");
+        assert!(
+            body.contains("Human: decided the specs\n")
+                || body.ends_with("Human: decided the specs"),
+            "{body}"
+        );
+        assert!(body.contains("AI review: approved"), "{body}");
         // Nothing is left to bring, and the feature closes as usual.
         let feature = with_cwd(&repo, || Feature::read(&dir)).unwrap();
         assert!(

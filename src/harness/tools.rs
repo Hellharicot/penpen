@@ -522,16 +522,14 @@ async fn check_report(
     let dir = project_harness_dir()?;
     let message = conventional_subject(commit_type, &task_scope(&dir, &task), title);
     let decision = ask_commit(&context.settings, &repo_root()?, &message, true).await?;
-    if matches!(decision, CommitDecision::Commit { .. }) {
-        let approved = match approval(context) {
-            AskBefore::Edit => crate::harness::stamp::APPROVED_CHANGES,
-            _ => crate::harness::stamp::APPROVED_COMMIT,
-        };
-        crate::harness::run::set_human(&dir, &task.id, approved)?;
-    }
+    crate::harness::stamp::record_approval(&dir, &task.id, approval(context), &decision)?;
     match decision {
-        CommitDecision::Commit { is_changed: false } => Ok(None),
-        CommitDecision::Commit { is_changed: true } => {
+        CommitDecision::Commit {
+            is_changed: false, ..
+        } => Ok(None),
+        CommitDecision::Commit {
+            is_changed: true, ..
+        } => {
             say!(Next, "You changed files: checking again.");
             let refusal = verify_task(settings, &project, &task, abort_signal).await?;
             Ok(refusal.map(|mut refusal| {
@@ -1294,7 +1292,11 @@ mod tests {
                 let decision = ask_commit(&settings, dir, "feat(T-1): x", true);
                 runtime.block_on(decision).unwrap()
             };
-            let nothing = super::CommitDecision::Commit { is_changed: false };
+            let nothing = super::CommitDecision::Commit {
+                is_changed: false,
+                viewed: false,
+                asked: false,
+            };
             assert_eq!(ask(), nothing);
             std::fs::write(dir.join("a.txt"), "a").unwrap();
             assert_eq!(ask(), super::CommitDecision::Stop);
