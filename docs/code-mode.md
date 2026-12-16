@@ -75,14 +75,17 @@ feat(cart): totals with discounts
 
  ,,,
 ( ^ >    Built with PenPen 0.1.0
-/u  ){}  AI review: approved, after 1 correction
-\ _/_    Human: decided the specs; viewed and approved each commit
+/u  ){}  AI review: approved, after 1 correction; final review approved
+\ _/_
 ```
+
+More and more code is written by AI, often with nothing to say so. Whoever reads a commit should be able to know how it was made and checked, to trust it with open eyes. So PenPen says it, by default, of the code: the version that built it, and what the AI review concluded. What you did is about you, so it is yours to share: with `code.commit_signature: full`, the penguin adds it on its last line, as in `Human: decided the specs; viewed and approved each commit`.
 
 - The type and scope are given by `%planner%` for each deliverable. When your project allows only some scopes, list them in `code.commit_scopes`.
 - Only the commits that reach your branch are signed: the commits of the tasks stay on the work branch, unsigned.
 - The penguin says what PenPen recorded, and nothing more. The AI line says what the reviews concluded: `approved`, `approved, after 2 corrections`, or `rejected after 2 round(s), accepted by the human`, then `final review approved` when there was one. The human line says what you did: `decided the specs`, `approved each change` or `each commit` (`viewed and approved` when you opened each diff), `edited T-3`, what you accepted without its check, and `approved the merge`. An approval is an action, not proof that you read the code.
-- The commits are yours, made with your Git identity, as you answer for what you merge. `code.commit_signature: trailers` writes the same as `Built-with`, `AI-review` and `Human-review` trailers, and `none` writes nothing. The human line is about you: read [Privacy](privacy.md#code-mode) before you push it.
+- The commits are yours, made with your Git identity, as you answer for what you merge.
+- `code.commit_signature` says how much is shared: `ai` by default, `full` with what you did, or `none`. `code.commit_mascot: false` writes the same as `Built-with`, `AI-review` and `Human-review` trailers, which tools can read. Before you share the human line, read [Privacy](privacy.md#code-mode).
 - `code.history: tasks` brings the commit of each task instead, with a merge commit.
 
 Before a commit, you can read the diff, commit, or send the task back with a comment: the agent goes on from there, and reports again. You can also change files yourself.

@@ -561,10 +561,9 @@ mod tests {
         let body = git_in(&repo, &["log", "-1", "--format=%b", "main~1"]).1;
         assert!(body.contains("- Log in (OBJ-1)"), "{body}");
         assert!(body.contains("( ^ >    Built with PenPen"), "{body}");
-        assert!(
-            body.contains("Human: decided the specs; approved the merge"),
-            "{body}"
-        );
+        // What the user did is theirs to share: not by default.
+        assert!(!body.contains("Human"), "{body}");
+        assert!(body.contains("AI review: approved"), "{body}");
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -603,11 +602,7 @@ mod tests {
             ["feat(auth): the logout", "feat(auth): the login", "penpen"]
         );
         let body = git_in(&repo, &["log", "-1", "--format=%b", "work/login"]).1;
-        assert!(
-            body.contains("Human: decided the specs\n")
-                || body.ends_with("Human: decided the specs"),
-            "{body}"
-        );
+        assert!(!body.contains("Human"), "{body}");
         assert!(body.contains("AI review: approved"), "{body}");
         // Nothing is left to bring, and the feature closes as usual.
         let feature = with_cwd(&repo, || Feature::read(&dir)).unwrap();
