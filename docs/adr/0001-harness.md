@@ -122,6 +122,8 @@ What is known by design:
 
 ## Open questions
 
+Both questions below are answered by [ADR 0003](0003-increments.md), which also amends principles 4, 5, 6 and 8.
+
 **The end of the review.** Today, requested changes always go back to the specifier.
 
 | | Back to the specifier (today) | Back to the lead |
