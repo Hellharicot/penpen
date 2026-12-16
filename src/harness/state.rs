@@ -509,8 +509,9 @@ pub struct ReviewSnapshot {
     pub verdict: Verdict,
 }
 
-/// `backlog: APPROVED` is enough for Phase 4: only `finish_backlog` sets it, after
-/// checking every other lock.
+/// `backlog: APPROVED` is enough for the build: only `finish_backlog` sets it, after
+/// checking every other lock. The build then takes the plan, and the design goes back to
+/// the specs.
 pub fn deduce_phase(
     spec: &SpecSnapshot,
     audit: &AuditSnapshot,
@@ -565,11 +566,12 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
         verdict: review.verdict.unwrap_or(Verdict::Pending),
     };
     let deduced = deduce_phase(&spec, &audit, &plan, &review);
-    // `:phase review` moves on although the review is still pending.
+    // The final review runs in the build, whose conversation says `review`.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() == Some("review") {
         return Ok(Phase::Phase5Review);
     }
-    // An approved backlog does not start Phase 4: the user does, with `:next` or `:phase exec`.
+    // An approved backlog goes to the build, which runs in its own lane: the design stays
+    // on the plan until `begin_build` sends it back to the specs.
     if deduced == Phase::Phase4Exec && state.active_phase.as_deref() != Some("exec") {
         return Ok(Phase::Phase3Plan);
     }

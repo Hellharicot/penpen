@@ -81,9 +81,11 @@ pub fn set_next_prompted(prompted: bool) {
 }
 
 /// At the end of the pipeline, a new message starts over with the specs.
+/// What the user types goes to the design: the build runs in its own lane, and asks with
+/// `:answer`.
 pub fn route_target_pilot(phase: Phase) -> &'static str {
     match phase {
-        Phase::EndOfPipeline => Phase::Phase1Spec.pilot(),
+        Phase::Phase4Exec | Phase::Phase5Review | Phase::EndOfPipeline => Phase::Phase1Spec.pilot(),
         other => other.pilot(),
     }
 }

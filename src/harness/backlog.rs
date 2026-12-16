@@ -247,8 +247,16 @@ pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
     if let Some(current) = deliverables.iter().find(in_progress) {
         return Ok(Some(current.clone()));
     }
+    // Only what an approved plan has: the planner may be at work on the next increment.
+    let planned: Vec<String> = crate::harness::increments::load_increments(dir)?
+        .into_iter()
+        .filter(|v| v.planned)
+        .map(|v| v.id)
+        .collect();
     let ready = deliverables.iter().find(|d| {
-        status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, &runs).is_empty()
+        status(d) == DeliverableStatus::Planned
+            && (d.increment.is_empty() || planned.contains(&d.increment))
+            && unfinished(&d.depends_on, &runs).is_empty()
     });
     Ok(ready.cloned())
 }
@@ -330,11 +338,17 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
             .as_str()
             .to_string(),
     };
-    let increment = crate::harness::increments::current(dir)?;
+    // The increment being planned, unless the harness gives one: agents cannot.
+    let increment = match deliverable.increment.is_empty() {
+        true => crate::harness::increments::current(dir)?
+            .map(|v| v.id)
+            .unwrap_or_default(),
+        false => deliverable.increment.clone(),
+    };
     let deliverable = Deliverable {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
-        increment: increment.map(|v| v.id).unwrap_or_default(),
+        increment,
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;

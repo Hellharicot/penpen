@@ -68,6 +68,17 @@ use std::path::{Path, PathBuf};
 /// `penpen/main`: instances that start from different branches do not meet.
 pub const WORKBENCH_PREFIX: &str = "penpen/";
 
+/// The plan of an increment is approved: the build takes it, and the design goes back to
+/// the specs, for the next increment. Its locks belong to the next one.
+pub fn open_next_increment(dir: &Path) -> Result<()> {
+    update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
+    let audit = [("verdict", "PENDING"), ("gate", "PENDING")];
+    update_state_typed(dir, "audit.md", &audit)?;
+    update_state_typed(dir, "architecture.md", &[("status", "DRAFT")])?;
+    update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+    crate::harness::state::set_active_phase(dir, "specs")
+}
+
 /// The work branch of the features that start from `parent`.
 pub fn workbench_branch(parent: &str) -> String {
     format!("{WORKBENCH_PREFIX}{parent}")
@@ -851,7 +862,7 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
         }
         "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan to move to Phase 4)."
+            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
         }
         "exec" => {
             "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."

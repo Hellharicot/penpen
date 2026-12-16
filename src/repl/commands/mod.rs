@@ -34,7 +34,7 @@ pub enum Flow {
 pub struct Invocation {
     pub config: AppContext,
     pub abort_signal: AbortSignal,
-    /// Such as `:phase exec`, for functions that serve several commands.
+    /// Such as `:phase plan`, for functions that serve several commands.
     pub name: String,
     /// What follows the command, or its subcommand.
     pub args: Option<String>,
@@ -131,12 +131,10 @@ fn commands() -> Vec<ReplCommand> {
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
         c(":next", "Go to the next phase, when this one is finished", True(S::DEV), Async(dev::next)),
-        c(":phase", "Choose the phase to start or resume", True(S::DEV), Async(dev::choose_phase)),
+        c(":phase", "Choose the phase of the design to start or resume", True(S::DEV), Async(dev::choose_phase)),
         c(":phase specs", "1. Write the specs", True(S::DEV), Async(dev::phase)),
         c(":phase audit", "2. Lock the specs, and audit them", True(S::DEV), Async(dev::phase)),
         c(":phase plan", "3. Plan the tasks", True(S::DEV), Async(dev::phase)),
-        c(":phase exec", "4. Do the tasks, or go on with them", True(S::DEV), Async(dev::phase)),
-        c(":phase review", "5. Review the work", True(S::DEV), Async(dev::phase)),
         c(":answer", "Answer what the build asks", True(S::DEV), Async(dev::answer)),
         c(":stop", "Stop the build", True(S::DEV), Plain(dev::stop)),
         c(":resume", "Start the build again from where it was", True(S::DEV), Plain(dev::resume)),
@@ -367,7 +365,15 @@ mod tests {
         for name in [":session", ":agent", ":retry", ":code", ":session delete"] {
             assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
-        for name in [":chat", ":next", ":phase", ":phase exec"] {
+        for name in [
+            ":chat",
+            ":next",
+            ":phase",
+            ":phase plan",
+            ":answer",
+            ":stop",
+            ":resume",
+        ] {
             assert!(is_valid(name, code) && !is_valid(name, chat), "{name}");
         }
         for name in [
@@ -393,7 +399,7 @@ mod tests {
         };
         let none = StateFlags::empty();
         assert!(why(":agent edit", none).contains("`:agent` chooses one"));
-        assert!(why(":phase exec", none).contains("`:code`"));
+        assert!(why(":phase plan", none).contains("`:code`"));
         assert!(why(":wq", none).contains("no session"));
         assert!(why(":agent save", StateFlags::SESSION_EMPTY).contains("`:session leave`"));
         assert!(why(":agent", StateFlags::SESSION).contains("has messages"));

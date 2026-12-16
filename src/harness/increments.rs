@@ -319,6 +319,45 @@ mod tests {
     }
 
     #[test]
+    fn the_build_takes_only_what_an_approved_plan_has() {
+        use crate::harness::backlog::{Deliverable, add_deliverable, next_deliverable};
+        let dir = std::env::temp_dir().join(format!("penpen-planned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let deliverable = |title: &str| Deliverable {
+            title: title.into(),
+            covers: vec!["OBJ-1".into()],
+            acceptance: "true".into(),
+            ..Default::default()
+        };
+        add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        lock(&dir).unwrap();
+        add_deliverable(&dir, deliverable("first")).unwrap();
+        assert!(
+            next_deliverable(&dir).unwrap().is_none(),
+            "I-1 is not planned"
+        );
+        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+
+        // The design plans I-2 while the build has D-1.
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
+        crate::harness::run::finish_deliverable(&dir, "D-1", true, "head").unwrap();
+        crate::harness::run::start_review(&dir, "D-1").unwrap();
+        crate::harness::run::approve_deliverable(&dir, "D-1").unwrap();
+        add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        lock(&dir).unwrap();
+        add_deliverable(&dir, deliverable("second")).unwrap();
+        assert!(
+            next_deliverable(&dir).unwrap().is_none(),
+            "I-2 is not planned"
+        );
+        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_new_increment_plans_again_what_it_changed_and_never_the_past() {
         use crate::harness::backlog::{
             Deliverable, DeliverableChange, PlannedTask, add_deliverable, add_task,
