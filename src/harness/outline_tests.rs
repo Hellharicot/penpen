@@ -179,9 +179,9 @@ async fn in_its_own_process() {
                  gate: APPROVED\nbacklog:\n  status: APPROVED\n";
     fs::write(dir.join("state.yaml"), state).unwrap();
     let tasks = json!([
-        {"id": "T-1", "title": "t", "status": "pending", "oracle": "git grep new a.txt"},
-        {"id": "T-2", "title": "t", "status": "pending", "oracle": "git grep new b.txt"},
-        {"id": "T-3", "title": "t", "status": "pending", "oracle": "git grep later b.txt"},
+        {"id": "T-1", "title": "t", "oracle": "git grep new a.txt"},
+        {"id": "T-2", "title": "t", "oracle": "git grep new b.txt"},
+        {"id": "T-3", "title": "t", "oracle": "git grep later b.txt"},
     ]);
     let tasks: Vec<_> = serde_json::from_value(tasks).unwrap();
     save_backlog(&dir, &tasks).unwrap();

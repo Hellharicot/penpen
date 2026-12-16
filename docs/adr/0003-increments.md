@@ -75,7 +75,7 @@ Every document an agent reads describes exactly one version, the one its lane wo
   deliverables/D-2/       execution.md, review.md, fix.md, explorations/
 ```
 
-The plan and the run are split. Agents write `backlog.yaml`, and only Rust writes `run.yaml`, so no file has two writers from two lanes. That is why the statuses, outlines and history leave `backlog.yaml`.
+The plan and the run are split. Agents write `backlog.yaml`, and only Rust writes `run.yaml`, so no file has two writers from two lanes. That is why the statuses, outlines and history leave `backlog.yaml`. A task is `pending`, `done` once its success command passed, or `accepted` when the user accepted it without its check. No agent sets a status. The lead's notes for later attempts are kept in `run.yaml` too (`note_task`), and the lead changes the plan only through the backlogger.
 
 **The architecture is updated, not rewritten.** The planner starts from the architecture of the previous increment and changes what the diff requires. It is given the diff. The result still describes one design, the current one. The previous version survives in `increments/I-3/`.
 
@@ -191,6 +191,7 @@ Each step is useful on its own:
 - **Principle 4 (shared memory).** The blackboard gains `run.yaml`, `inbox.yaml`, `increments/` and `deliverables/`, and the rule of one version per read. The lead's conversation for a task lasts until its deliverable is reviewed.
 - **Principle 5 (one task at a time).** Kept, inside each deliverable. Deliverables are also built one at a time.
 - **Principle 6 (limits).** The values become settings. Rust still enforces them.
+- **Agents no longer set a task's status**, so the approval to mark a task done without its check goes away: only the user accepts a task, from the menu.
 - **Principle 8 (locks).** Locks belong to an increment (`specs.yaml`, `audit.md`, `architecture.md`, `backlog.yaml` for its deliverables) or to a deliverable (its `execution.md`, its review). The closing menu applies to the feature with `merge_after: feature`, and to each deliverable's merge otherwise.
 - **The pipeline** becomes two lanes, with defects going back to the build lane and spec gaps to the design lane.
 - **Both open questions** are answered by this ADR.

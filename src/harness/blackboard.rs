@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 22] = [
+pub const BLACKBOARD_TOOLS: [&str; 23] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -23,6 +23,7 @@ pub const BLACKBOARD_TOOLS: [&str; 22] = [
     "read_task",
     "update_task",
     "remove_task",
+    "note_task",
     "write_audit",
     "write_review",
     "write_exploration",
@@ -46,7 +47,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_execution" => Ok(crate::harness::control::EXECUTION_FILE),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
-        "read_task" | "update_task" | "remove_task" => {
+        "read_task" | "update_task" | "remove_task" | "note_task" => {
             bail!("task tool handled separately")
         }
         "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec" => {
@@ -76,7 +77,10 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     ) {
         return eval_specs_tool_in(dir, tool, arguments);
     }
-    if matches!(tool, "read_task" | "update_task" | "remove_task") {
+    if matches!(
+        tool,
+        "read_task" | "update_task" | "remove_task" | "note_task"
+    ) {
         return eval_tasks_tool_in(dir, tool, arguments);
     }
     if matches!(tool, "read_exploration" | "write_exploration") {
@@ -114,6 +118,15 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         }
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        if tool == "read_tasks" {
+            // The plan does not say what happened to its tasks.
+            let tasks = crate::harness::backlog::load_backlog(dir)?;
+            let status: serde_json::Map<String, Value> = tasks
+                .iter()
+                .map(|t| (t.id.clone(), t.status().as_str().into()))
+                .collect();
+            return Ok(json!({"file": file, "content": content, "status": status}));
+        }
         Ok(json!({"file": file, "content": content}))
     } else {
         if !path.exists() {
@@ -251,13 +264,13 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             "title": t.title,
             "description": t.description,
             "oracle": t.oracle,
-            "status": t.status.as_str(),
+            "status": t.status().as_str(),
             "depends_on": t.depends_on,
             "covers": t.covers,
             "notes": t.notes,
-            "history": t.history,
-            "review": t.review,
-            "outline": t.outline,
+            "lead_notes": t.run.lead_notes,
+            "history": t.run.history,
+            "outline": t.run.outline,
         })
     };
     match tool {
@@ -273,18 +286,14 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 );
             }
             let id = str_arg("task_id")?;
-            let status = opt_str_arg("status");
             let depends_on = opt_vec_arg("depends_on");
-            let review = opt_str_arg("review");
             let covers = opt_vec_arg("covers");
             let notes = opt_str_arg("notes");
             let oracle = opt_str_arg("oracle");
             hb::update_task(
                 dir,
                 &id,
-                status.as_deref(),
                 depends_on.as_deref(),
-                review.as_deref(),
                 covers.as_deref(),
                 notes.as_deref(),
                 oracle.as_deref(),
@@ -300,6 +309,15 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             let id = str_arg("task_id")?;
             hb::remove_task(dir, &id)?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "removed"}))
+        }
+        "note_task" => {
+            let id = str_arg("task_id")?;
+            let notes = opt_str_arg("notes").unwrap_or_default();
+            hb::read_task(dir, &id)?;
+            crate::harness::run::set_lead_notes(dir, &id, &notes)?;
+            Ok(
+                json!({"tool": tool, "file": crate::harness::run::RUN_FILE, "task_id": id, "status": "noted"}),
+            )
         }
         other => bail!("Not a task tool: {other}"),
     }
@@ -466,6 +484,39 @@ mod tests {
         let err =
             eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "a/b"})).unwrap_err();
         assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_lead_notes_a_task_and_agents_read_its_status() {
+        use crate::harness::backlog::{planned, seed_backlog};
+        use crate::harness::run::TaskStatus;
+        let dir = temp_harness_dir("note-task");
+        let tasks = [
+            (planned("T-1", "a", &[]), TaskStatus::Accepted),
+            (planned("T-2", "b", &["T-1"]), TaskStatus::Pending),
+        ];
+        seed_backlog(&dir, &tasks).unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_tasks", &json!({})).unwrap();
+        assert_eq!(out["status"], json!({"T-1": "accepted", "T-2": "pending"}));
+        let note = json!({"task_id": "T-2", "notes": "use `a::b`"});
+        eval_blackboard_tool_in(&dir, "note_task", &note).unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_task", &json!({"task_id": "T-2"})).unwrap();
+        assert_eq!(out["task"]["lead_notes"], "use `a::b`");
+        let plan = read_to_string(dir.join("backlog.yaml")).unwrap();
+        assert!(!plan.contains("a::b"), "{plan}");
+        let missing = json!({"task_id": "T-9", "notes": "x"});
+        assert!(eval_blackboard_tool_in(&dir, "note_task", &missing).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_plan_that_says_a_status_is_refused() {
+        let dir = temp_harness_dir("plan-status");
+        let plan = "tasks:\n- id: T-1\n  title: a\n  status: done\n";
+        fs::write(dir.join("backlog.yaml"), plan).unwrap();
+        let err = crate::harness::backlog::load_backlog(&dir).unwrap_err();
+        assert!(format!("{err:#}").contains("status"), "{err:#}");
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -141,31 +141,23 @@ mod tests {
         crate::harness::backlog::save_backlog(
             &bb,
             &[
-                crate::harness::backlog::BacklogTask {
+                crate::harness::backlog::PlannedTask {
                     id: "T-1".into(),
                     title: "implement the feature".into(),
                     description: String::new(),
                     oracle: String::new(),
-                    status: crate::harness::backlog::BacklogStatus::Pending,
                     depends_on: Vec::new(),
                     covers: Vec::new(),
                     notes: String::new(),
-                    history: Vec::new(),
-                    review: None,
-                    outline: None,
                 },
-                crate::harness::backlog::BacklogTask {
+                crate::harness::backlog::PlannedTask {
                     id: "T-2".into(),
                     title: "test the feature".into(),
                     description: String::new(),
                     oracle: String::new(),
-                    status: crate::harness::backlog::BacklogStatus::Pending,
                     depends_on: Vec::new(),
                     covers: Vec::new(),
                     notes: String::new(),
-                    history: Vec::new(),
-                    review: None,
-                    outline: None,
                 },
             ],
         )
@@ -183,8 +175,7 @@ mod tests {
         assert!(
             tasks_before
                 .iter()
-                .any(|t| t.id == "T-1"
-                    && t.status == crate::harness::backlog::BacklogStatus::Pending),
+                .any(|t| t.id == "T-1" && t.status() == TaskStatus::Pending),
             "T-1 must be pending"
         );
         fs::write(repo.join("a.txt"), "a").unwrap();
@@ -207,11 +198,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("T-2 done: {e}"));
         assert!(r.committed, "commit expected: {r:?}");
         let tasks = crate::harness::backlog::load_backlog(&bb).unwrap();
-        assert!(
-            tasks
-                .iter()
-                .all(|t| t.status == crate::harness::backlog::BacklogStatus::Done)
-        );
+        assert!(tasks.iter().all(|t| t.status() == TaskStatus::Done));
         let (_, log) = git_in(&repo, &["log", "--oneline", PENPEN_BRANCH]);
         assert!(
             log.contains("test(T-2): Add unit tests for task T-2"),
@@ -289,18 +276,14 @@ mod tests {
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         crate::harness::backlog::save_backlog(
             &bb,
-            &[crate::harness::backlog::BacklogTask {
+            &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
                 title: "t".into(),
                 description: String::new(),
                 oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Pending,
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
             }],
         )
         .unwrap();
@@ -314,26 +297,24 @@ mod tests {
 
     use crate::harness::archive::{archive_session, restore_session};
     use crate::harness::delegate::build_delegate_user_message;
+    use crate::harness::run::TaskStatus;
 
     fn task(
         id: &str,
         title: &str,
-        status: crate::harness::backlog::BacklogStatus,
+        status: TaskStatus,
         depends_on: Vec<String>,
-    ) -> crate::harness::backlog::BacklogTask {
-        crate::harness::backlog::BacklogTask {
+    ) -> (crate::harness::backlog::PlannedTask, TaskStatus) {
+        let task = crate::harness::backlog::PlannedTask {
             id: id.into(),
             title: title.into(),
             description: format!("desc {id}"),
             oracle: format!("oracle {id}"),
-            status,
             depends_on,
             covers: Vec::new(),
             notes: String::new(),
-            history: Vec::new(),
-            review: None,
-            outline: None,
-        }
+        };
+        (task, status)
     }
 
     #[test]
@@ -368,14 +349,9 @@ mod tests {
             crate::harness::ensure_blackboard_file(&bb, f).unwrap();
         }
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::seed_backlog(
             &bb,
-            &[task(
-                "T-1",
-                "t",
-                crate::harness::backlog::BacklogStatus::Pending,
-                vec![],
-            )],
+            &[task("T-1", "t", TaskStatus::Pending, vec![])],
         )
         .unwrap();
         assert!(bb.join("backlog.yaml").exists());
@@ -426,27 +402,12 @@ mod tests {
 
         let bb = repo.join(".penpen/harness");
         init_blackboard(&bb, "main").unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::seed_backlog(
             &bb,
             &[
-                task(
-                    "T-1",
-                    "task one",
-                    crate::harness::backlog::BacklogStatus::Pending,
-                    vec!["T-2".into()],
-                ),
-                task(
-                    "T-2",
-                    "task two",
-                    crate::harness::backlog::BacklogStatus::Pending,
-                    vec![],
-                ),
-                task(
-                    "T-3",
-                    "task three",
-                    crate::harness::backlog::BacklogStatus::Done,
-                    vec![],
-                ),
+                task("T-1", "task one", TaskStatus::Pending, vec!["T-2".into()]),
+                task("T-2", "task two", TaskStatus::Pending, vec![]),
+                task("T-3", "task three", TaskStatus::Done, vec![]),
             ],
         )
         .unwrap();
@@ -515,14 +476,9 @@ mod tests {
         crate::harness::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# A\n").unwrap();
         finish_architecture(&bb).unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::seed_backlog(
             &bb,
-            &[task(
-                "T-1",
-                "t",
-                crate::harness::backlog::BacklogStatus::Pending,
-                vec![],
-            )],
+            &[task("T-1", "t", TaskStatus::Pending, vec![])],
         )
         .unwrap();
         update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();

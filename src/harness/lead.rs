@@ -8,9 +8,7 @@
 //! harness then runs that choice, within its limits.
 use crate::chat::session::Session;
 use crate::function::truncate_tool_output_with;
-use crate::harness::backlog::{
-    BacklogStatus, BacklogTask, build_task_context, load_backlog, next_pending_task,
-};
+use crate::harness::backlog::{BacklogTask, build_task_context, load_backlog, next_pending_task};
 use crate::harness::pilot_session::{
     load_subagent_session, save_subagent_session, subagent_session_path,
 };
@@ -127,7 +125,7 @@ pub fn current_task(dir: &Path) -> Result<Option<BacklogTask>> {
         return Ok(Some(task));
     }
     let mut tasks = load_backlog(dir)?.into_iter();
-    Ok(tasks.find(|v| v.status != BacklogStatus::Done))
+    Ok(tasks.find(|v| !v.status().is_closed()))
 }
 
 pub fn load_session(dir: &Path, task_id: &str) -> Option<Session> {
@@ -256,7 +254,12 @@ pub fn build_summary_request(dir: &Path, commits: &[String], max_chars: usize) -
     );
     let tasks = load_backlog(dir)?;
     for task in &tasks {
-        text += &format!("- {} ({}): {}\n", task.id, status(task.status), task.title);
+        text += &format!(
+            "- {} ({}): {}\n",
+            task.id,
+            task.status().as_str(),
+            task.title
+        );
     }
     if !commits.is_empty() {
         text += &format!("\n## Commits, oldest first\n\n{}\n", commits.join("\n"));
@@ -270,14 +273,6 @@ pub fn build_summary_request(dir: &Path, commits: &[String], max_chars: usize) -
         text += &format!("\n## What happened on {}\n\n{events}\n", task.id);
     }
     Ok(text)
-}
-
-fn status(status: BacklogStatus) -> &'static str {
-    match status {
-        BacklogStatus::Pending => "pending",
-        BacklogStatus::Done => "done",
-        BacklogStatus::Blocked => "blocked",
-    }
 }
 
 /// Stands for the summary when the lead wrote none: the facts, without the story.
@@ -294,7 +289,7 @@ pub fn plain_summary(dir: &Path, commits: &[String]) -> Result<String> {
         text += &format!(
             "- {} ({}{story}): {}\n",
             task.id,
-            status(task.status),
+            task.status().as_str(),
             task.title
         );
     }
@@ -309,6 +304,7 @@ mod tests {
     use super::{build_message, forget, load_session, save_session, tell};
     use crate::chat::session::Session;
     use crate::harness::backlog::BacklogTask;
+    use crate::harness::backlog::PlannedTask;
 
     use serde_json::json;
 
@@ -330,8 +326,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-lead-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let task = |id: &str| -> BacklogTask {
-            let task = json!({"id": id, "title": "t", "status": "pending", "oracle": "true"});
-            serde_json::from_value(task).unwrap()
+            let task = json!({"id": id, "title": "t", "oracle": "true"});
+            serde_json::from_value::<PlannedTask>(task).unwrap().into()
         };
         tell(&dir, "T-1", "blocked: first");
         tell(&dir, "T-1", "blocked: second");

@@ -1,0 +1,14 @@
+name: note_task
+description: Sets what every later attempt on a task must know. The developer gets it with the task. It replaces your earlier notes on that task, so write again what you keep.
+parameters:
+  type: object
+  properties:
+    task_id:
+      type: string
+      description: Task identifier (e.g. T-1).
+    notes:
+      type: string
+      description: All your notes on the task. Empty removes them.
+  required:
+    - task_id
+    - notes

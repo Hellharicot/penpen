@@ -31,6 +31,7 @@ pub mod project;
 mod reading_git;
 pub mod repl;
 pub mod routing;
+pub mod run;
 pub mod seen;
 pub mod snapshot;
 pub mod specs;

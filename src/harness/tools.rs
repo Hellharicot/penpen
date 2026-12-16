@@ -12,7 +12,7 @@ use crate::harness::approval::{
     print_diff, printable, tell_refused,
 };
 use crate::harness::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
-use crate::harness::backlog::{BacklogStatus, read_task};
+use crate::harness::backlog::read_task;
 use crate::harness::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::command_runner::Job;
 use crate::harness::control::{ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool};
@@ -362,9 +362,6 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
                     "change the success command of {id}\n  from: {}\n  to:   {oracle}",
                     task.oracle
                 ));
-            }
-            if str_argument(call, "status") == "done" && task.status != BacklogStatus::Done {
-                changes.push(format!("mark {id} as done, without checking it"));
             }
             (!changes.is_empty()).then(|| changes.join("\n"))
         }
@@ -1035,13 +1032,13 @@ mod tests {
 
     #[test]
     fn the_lead_routes_the_task_and_sums_up_the_execution() {
-        use crate::harness::backlog::{BacklogTask, mark_task_done, save_backlog};
+        use crate::harness::backlog::{PlannedTask, mark_task_done, save_backlog};
         use crate::harness::lead;
         in_repository("lead-route", |_| {
             let dir = crate::harness::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
-            let task = json!({"id": "T-1", "title": "t", "status": "pending", "oracle": "true"});
-            let task: BacklogTask = serde_json::from_value(task).unwrap();
+            let task = json!({"id": "T-1", "title": "t", "oracle": "true"});
+            let task: PlannedTask = serde_json::from_value(task).unwrap();
             save_backlog(&dir, &[task]).unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1449,8 +1446,7 @@ mod tests {
     fn what_makes_a_task_easier_to_finish_needs_approval() {
         let dir = std::env::temp_dir().join(format!("penpen-approval-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let task =
-            json!({"id": "T-1", "title": "t", "status": "pending", "oracle": "cargo test a b"});
+        let task = json!({"id": "T-1", "title": "t", "oracle": "cargo test a b"});
         let tasks = [serde_json::from_value(task).unwrap()];
         crate::harness::backlog::save_backlog(&dir, &tasks).unwrap();
         let change = |tool, mut args: Value| {
@@ -1460,17 +1456,13 @@ mod tests {
         let reworded = change("update_task", json!({"oracle": "cargo test -- a b"})).unwrap();
         assert!(reworded.contains("from: cargo test a b"), "{reworded}");
         assert!(reworded.contains("to:   cargo test -- a b"), "{reworded}");
-        assert!(change("update_task", json!({"status": "done"})).is_some());
         assert!(change("remove_task", json!({})).is_some());
         assert!(change("add_task", json!({"title": "t"})).is_some());
         assert_eq!(
             change("update_task", json!({"oracle": "cargo test a b"})),
             None
         );
-        assert_eq!(
-            change("update_task", json!({"notes": "n", "status": "blocked"})),
-            None
-        );
+        assert_eq!(change("update_task", json!({"notes": "n"})), None);
         assert_eq!(change("read_task", json!({})), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

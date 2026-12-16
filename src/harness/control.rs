@@ -423,16 +423,12 @@ pub fn finish_execution(dir: &Path, summary: &str) -> Result<Vec<Phase>> {
         bail!("`summary` is empty: write the summary of the execution, for the reviewer");
     }
     let tasks = crate::harness::backlog::load_backlog(dir)?;
-    if !tasks.is_empty()
-        && !tasks
-            .iter()
-            .all(|t| t.status == crate::harness::backlog::BacklogStatus::Done)
-    {
-        let pending: Vec<&str> = tasks
-            .iter()
-            .filter(|t| t.status != crate::harness::backlog::BacklogStatus::Done)
-            .map(|t| t.id.as_str())
-            .collect();
+    let pending: Vec<&str> = tasks
+        .iter()
+        .filter(|t| !t.status().is_closed())
+        .map(|t| t.id.as_str())
+        .collect();
+    if !pending.is_empty() {
         bail!(
             "`finish_execution` rejected: unchecked tasks remaining in `backlog.yaml`: {}",
             pending.join(", ")
@@ -646,18 +642,14 @@ mod tests {
         .unwrap();
         crate::harness::backlog::save_backlog(
             dir,
-            &[crate::harness::backlog::BacklogTask {
+            &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
                 title: "task one".into(),
                 description: String::new(),
                 oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Pending,
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
             }],
         )
         .unwrap();
@@ -719,9 +711,9 @@ mod tests {
         assert!(!report.committed, "clean tree must not produce a commit");
         let tasks = crate::harness::backlog::load_backlog(&dir).unwrap();
         assert_eq!(
-            tasks[0].status,
-            crate::harness::backlog::BacklogStatus::Done,
-            "task must be done in backlog.yaml"
+            tasks[0].status(),
+            crate::harness::run::TaskStatus::Done,
+            "task must be done"
         );
         assert_eq!(crate::harness::attempts::failure_count("T-1"), 0);
         let _ = fs::remove_dir_all(&dir);
@@ -809,31 +801,23 @@ mod tests {
         crate::harness::backlog::save_backlog(
             dir,
             &[
-                crate::harness::backlog::BacklogTask {
+                crate::harness::backlog::PlannedTask {
                     id: "T-1".into(),
                     title: "task one".into(),
                     description: String::new(),
                     oracle: String::new(),
-                    status: crate::harness::backlog::BacklogStatus::Pending,
                     depends_on: Vec::new(),
                     covers: vec!["OBJ-1".into()],
                     notes: String::new(),
-                    history: Vec::new(),
-                    review: None,
-                    outline: None,
                 },
-                crate::harness::backlog::BacklogTask {
+                crate::harness::backlog::PlannedTask {
                     id: "T-2".into(),
                     title: "task two".into(),
                     description: String::new(),
                     oracle: String::new(),
-                    status: crate::harness::backlog::BacklogStatus::Pending,
                     depends_on: Vec::new(),
                     covers: vec!["OBJ-2".into()],
                     notes: String::new(),
-                    history: Vec::new(),
-                    review: None,
-                    outline: None,
                 },
             ],
         )
@@ -908,18 +892,14 @@ mod tests {
         .unwrap();
         crate::harness::backlog::save_backlog(
             &dir,
-            &[crate::harness::backlog::BacklogTask {
+            &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
                 title: "do everything".into(),
                 description: String::new(),
                 oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Pending,
                 depends_on: Vec::new(),
                 covers: (1..=6).map(|i| format!("OBJ-{i}")).collect(),
                 notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
             }],
         )
         .unwrap();

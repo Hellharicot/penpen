@@ -6,21 +6,11 @@ parameters:
     task_id:
       type: string
       description: Task identifier (e.g. T-1).
-    status:
-      type: string
-      enum:
-        - pending
-        - done
-        - blocked
-      description: New status of the task (adds an entry to the history).
     depends_on:
       type: array
       items:
         type: string
       description: New list of prerequisite task ids (replaces the existing one).
-    review:
-      type: string
-      description: Review text of the task (review field).
     covers:
       type: array
       items:
@@ -31,6 +21,6 @@ parameters:
       description: New success command, when the current one is wrong. It must check as much as before. Once the backlog is approved, the user has to accept the change.
     notes:
       type: string
-      description: Notes, replaced if non-empty.
+      description: Notes for whoever implements the task, replaced if non-empty.
   required:
     - task_id

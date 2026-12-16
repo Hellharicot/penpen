@@ -7,8 +7,8 @@ use crate::function::truncate_tool_output_with;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
 use crate::harness::backlog::{
-    BacklogStatus, BacklogTask, all_tasks_done, build_task_context, change_success_command,
-    load_backlog, mark_task_done, next_pending_task, read_task,
+    BacklogTask, accept_task, all_tasks_done, build_task_context, change_success_command,
+    load_backlog, next_pending_task, read_task,
 };
 use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
@@ -22,6 +22,7 @@ use crate::harness::lead::{self, Route};
 use crate::harness::oracle::run_success_command;
 use crate::harness::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::routing::{Caller, is_aborted, route_free_message};
+use crate::harness::run::TaskStatus;
 use crate::harness::seen::Seen;
 use crate::harness::specs::read_specs;
 use crate::harness::state::{Phase, Verdict};
@@ -420,7 +421,7 @@ pub async fn run_tasks(
         let reply = ask_agent(config, "dispatch_dev", &args, &abort_signal).await?;
         // With the outline it got meanwhile.
         let task = read_task(&dir, &task.id)?;
-        if task.status == BacklogStatus::Done {
+        if task.status() == TaskStatus::Done {
             // What was changed after the report.
             if !commit_task(config, &task, CommitType::Chore).await? {
                 return Ok(false);
@@ -451,12 +452,8 @@ pub async fn run_tasks(
     }
     say!(Warning, "No task can start:");
     for task in load_backlog(&dir)? {
-        match task.status {
-            BacklogStatus::Done => {}
-            BacklogStatus::Blocked => show!("  {} is set as blocked", task.id),
-            BacklogStatus::Pending => {
-                show!("  {} waits for {}", task.id, task.depends_on.join(", "));
-            }
+        if !task.status().is_closed() {
+            show!("  {} waits for {}", task.id, task.depends_on.join(", "));
         }
     }
     Ok(false)
@@ -478,7 +475,7 @@ async fn settle(config: &AppContext, dir: &Path, task: &BacklogTask, next: Next)
                 attempts::forget_task(&task.id);
                 return Ok(false);
             }
-            mark_task_done(dir, &task.id)?;
+            accept_task(dir, &task.id)?;
             attempts::forget_task(&task.id);
             mascot::say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
             Ok(true)
@@ -1338,18 +1335,14 @@ mod tests {
         );
         crate::harness::backlog::save_backlog(
             &dir,
-            &[crate::harness::backlog::BacklogTask {
+            &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
                 title: "t".into(),
                 description: String::new(),
                 oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Pending,
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
             }],
         )
         .unwrap();
@@ -1380,21 +1373,12 @@ mod tests {
             "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: APPROVED\nreview:\n  verdict: PENDING\n",
         );
         crate::harness::state::set_active_phase(&dir, "exec").unwrap();
-        crate::harness::backlog::save_backlog(
+        crate::harness::backlog::seed_backlog(
             &dir,
-            &[crate::harness::backlog::BacklogTask {
-                id: "T-1".into(),
-                title: "t".into(),
-                description: String::new(),
-                oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Done,
-                depends_on: Vec::new(),
-                covers: Vec::new(),
-                notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
-            }],
+            &[(
+                crate::harness::backlog::planned("T-1", "t", &[]),
+                crate::harness::run::TaskStatus::Done,
+            )],
         )
         .unwrap();
         crate::harness::control::finish_execution(&dir, "# Execution").unwrap();
@@ -1429,18 +1413,14 @@ mod tests {
         .unwrap();
         crate::harness::backlog::save_backlog(
             &dir,
-            &[crate::harness::backlog::BacklogTask {
+            &[crate::harness::backlog::PlannedTask {
                 id: "T-1".into(),
                 title: "t".into(),
                 description: String::new(),
                 oracle: String::new(),
-                status: crate::harness::backlog::BacklogStatus::Pending,
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
-                history: Vec::new(),
-                review: None,
-                outline: None,
             }],
         )
         .unwrap();

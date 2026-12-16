@@ -313,6 +313,8 @@ mod tests {
     use super::{Decision, HarnessSettings, decide, get_git_diff_in, git_in};
     #[cfg(unix)]
     use super::{Settings, json, verify_branch, verify_task};
+    #[cfg(unix)]
+    use crate::harness::backlog::PlannedTask;
     use std::fs;
     use std::path::PathBuf;
 
@@ -370,8 +372,8 @@ mod tests {
             ("The parser accepts empty files", true),
             ("", true),
         ] {
-            let yaml = json!({"id": "T-1", "title": "t", "status": "pending", "oracle": oracle});
-            let task = serde_json::from_value(yaml).unwrap();
+            let yaml = json!({"id": "T-1", "title": "t", "oracle": oracle});
+            let task = serde_json::from_value::<PlannedTask>(yaml).unwrap().into();
             let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
             assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
         }

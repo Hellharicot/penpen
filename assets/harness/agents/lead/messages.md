@@ -33,7 +33,7 @@ does, from your choice.
    Do not choose the same helper again for the same cause: it found what it could.
 3. When the user tells you how to go on with a stopped task, choose with `route_task` too: it starts the task again.
 4. To answer the fixer, choose the most relevant source (this conversation, the explorer through `ask_explorer`, a blackboard document, or the user through `escalate_user`), then reply with the important details only, self-contained.
-5. When every later attempt needs to know something, put it in the `notes` of the task with `update_task`, along with the notes already there: the developer gets them with the task.
+5. When every later attempt needs to know something, write it with `note_task`, along with what you keep of your earlier notes on the task: the developer gets them with the task. To change the task itself, ask the backlogger with `dispatch_backlogger`.
 6. When the success command of a task is itself wrong (it fails whatever the code does), ask the backlogger to correct it with `dispatch_backlogger`, saying what is wrong and what it must keep checking. The user has to accept the new command.
 7. When all the tasks are done, write the summary of the execution with `finish_execution`: facts only, from your conversations and the blackboard.
 </protocol>

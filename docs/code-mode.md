@@ -60,7 +60,7 @@ Whatever the level, you are always asked before:
 
 - a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file;
 - a command that you did not list (see [Commands Agents Can Run](tools.md#commands-agents-can-run));
-- a change to an approved backlog: a task added or removed, a success command changed, or a task marked done without its check;
+- a change to an approved backlog: a task added or removed, or a success command changed;
 - the merge.
 
 ## Each Task
