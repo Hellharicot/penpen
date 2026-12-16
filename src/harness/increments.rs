@@ -103,6 +103,31 @@ pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
     load_specs_yaml(&increment_folder(dir, id))
 }
 
+/// The specs of `id` when it has a snapshot, or else the live ones.
+pub fn specs_for(dir: &Path, id: &str) -> Result<SpecsYaml> {
+    match !id.is_empty() && increment_folder(dir, id).join(SPECS_FILE).is_file() {
+        true => specs_of(dir, id),
+        false => load_specs_yaml(dir),
+    }
+}
+
+/// The specs of the increment being designed, or the live ones before the first lock.
+pub fn current_specs(dir: &Path) -> Result<SpecsYaml> {
+    let id = current(dir)?.map(|v| v.id).unwrap_or_default();
+    specs_for(dir, &id)
+}
+
+/// The last increment planned: what the branch is built from.
+pub fn last_planned(dir: &Path) -> Result<Option<Increment>> {
+    Ok(load_increments(dir)?.into_iter().rev().find(|v| v.planned))
+}
+
+/// The specs of the last increment planned.
+pub fn planned_specs(dir: &Path) -> Result<SpecsYaml> {
+    let id = last_planned(dir)?.map(|v| v.id).unwrap_or_default();
+    specs_for(dir, &id)
+}
+
 fn save(dir: &Path, increment: &Increment) -> Result<()> {
     let folder = increment_folder(dir, &increment.id);
     create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;

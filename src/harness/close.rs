@@ -321,7 +321,7 @@ fn deliverable_message(
         .unwrap_or(crate::harness::CommitType::Feat);
     let subject =
         crate::harness::conventional_subject(kind, &deliverable.scope, &deliverable.title);
-    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    let specs = crate::harness::increments::specs_for(dir, &deliverable.increment)?;
     let delivered: Vec<String> = deliverable
         .covers
         .iter()

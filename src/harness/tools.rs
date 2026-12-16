@@ -177,7 +177,9 @@ async fn eval_tool(
         });
     }
     if is_blackboard_tool(&call.name) {
-        return Some(to_output(eval_blackboard_tool(&call.name, &call.arguments)));
+        let role = current_pilot(context);
+        let output = eval_blackboard_tool(&call.name, &call.arguments, role.as_deref());
+        return Some(to_output(output));
     }
     if is_oracle_tool(&call.name) {
         let result = match call.name.as_str() {

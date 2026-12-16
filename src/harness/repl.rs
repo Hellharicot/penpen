@@ -635,7 +635,8 @@ fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
     let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
         bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
     };
-    let objectives = read_specs(dir)?;
+    let objectives = crate::harness::increments::specs_for(dir, &deliverable.increment)?;
+    let objectives = objectives.objectives;
     let run = run::deliverable_run(dir, id)?;
     Ok(lead::Subject::review(
         &deliverable,
@@ -1317,7 +1318,7 @@ async fn follow_route(
             let args = json!({"question": question});
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
             // The reply is only a summary: the facts are in the files.
-            let files = eval_blackboard_tool("read_exploration", &json!({}));
+            let files = eval_blackboard_tool("read_exploration", &json!({}), None);
             ("%explorer%", with_document(reply, files))
         }
         lead::Next::Fixer => {
@@ -1327,7 +1328,7 @@ async fn follow_route(
             let reply = dispatch_fixer(config, subject, focus, abort_signal).await?;
             let is_new = std::fs::read_to_string(&path).is_ok_and(|v| v != before);
             let file = match is_new {
-                true => eval_blackboard_tool("read_fix", &json!({})),
+                true => eval_blackboard_tool("read_fix", &json!({}), None),
                 false => Ok(None),
             };
             ("%fixer%", with_document(reply, file))

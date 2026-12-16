@@ -339,7 +339,7 @@ pub fn finish_final_review(
 ) -> Result<Value> {
     use serde_json::json;
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
-    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    let specs = crate::harness::increments::planned_specs(dir)?;
     for defect in defects {
         if defect.finding.is_empty() {
             bail!("A defect has no `finding`: say what is wrong, with the input and the result");
@@ -594,7 +594,7 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         );
     }
     let deliverables = crate::harness::backlog::load_deliverables(dir)?;
-    let specs = crate::harness::specs::load_specs_yaml(dir)?;
+    let specs = crate::harness::increments::current_specs(dir)?;
     let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
     let errors = crate::harness::backlog::check_plan(&deliverables, &objectives);
     if !errors.is_empty() {
