@@ -7,7 +7,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,6 +181,7 @@ pub fn pilot_files(phase: &str) -> &'static [&'static str] {
 }
 
 pub fn set_tester_ran_tests(dir: &Path, has_run: bool) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::STATE);
     let mut state = load_state(dir)?;
     if state.tester_ran_tests == has_run {
         return Ok(());
@@ -250,18 +251,18 @@ pub fn load_state(dir: &Path) -> Result<BlackboardState> {
 pub fn save_state(dir: &Path, state: &BlackboardState) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let text = serde_yaml_ng::to_string(state).context("Unable to serialize `state.yaml`")?;
-    write(state_path(dir), text)
-        .with_context(|| format!("Unable to write `{}`", state_path(dir).display()))?;
-    Ok(())
+    crate::harness::lock::write_whole(&state_path(dir), &text)
 }
 
 pub fn set_active_phase(dir: &Path, phase: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::STATE);
     let mut state = load_state(dir)?;
     state.active_phase = Some(phase.to_string());
     save_state(dir, &state)
 }
 
 pub fn set_repo_fingerprint(dir: &Path, fingerprint: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::STATE);
     let mut state = load_state(dir)?;
     state.repo_fingerprint = Some(fingerprint.to_string());
     save_state(dir, &state)
@@ -353,6 +354,7 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
 }
 
 pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::STATE);
     let mut state = load_state(dir)?;
     let key = state_key(file).ok_or_else(|| anyhow::anyhow!("Not a blackboard file: {file}"))?;
     match key {
@@ -405,6 +407,7 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
 /// Reads `state.yaml` directly: `load_state` would run the migration, and strip a
 /// leading `---` block that belongs to the body.
 pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::STATE);
     let path = dir.join(file);
     let content =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;

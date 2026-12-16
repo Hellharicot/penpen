@@ -145,7 +145,7 @@ impl<'a> Seen<'a> {
 pub fn write_document(dir: &Path, file: &str, text: &str) -> Result<()> {
     let path = dir.join(file);
     let before = fs::read_to_string(&path).ok();
-    fs::write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    crate::harness::lock::write_whole(&path, text)?;
     let sessions = fs::read_dir(dir.join("pilot_sessions"));
     for session in sessions.into_iter().flatten().flatten() {
         let copy = session.path().join("seen").join(file);

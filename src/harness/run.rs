@@ -6,7 +6,7 @@ use crate::harness::outline::Outline;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string};
 use std::path::{Path, PathBuf};
 
 pub const RUN_FILE: &str = "run.yaml";
@@ -164,11 +164,11 @@ fn load(dir: &Path) -> Result<Run> {
 fn save(dir: &Path, run: &Run) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let text = crate::harness::yaml_text::to_spaced_yaml(run, RUN_FILE)?;
-    let path = run_path(dir);
-    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))
+    crate::harness::lock::write_whole(&run_path(dir), &text)
 }
 
 fn update(dir: &Path, task_id: &str, change: impl FnOnce(&mut TaskRun)) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     change(run.tasks.entry(task_id.to_string()).or_default());
     save(dir, &run)
@@ -181,6 +181,7 @@ pub fn load_runs(dir: &Path) -> Result<BTreeMap<String, TaskRun>> {
 
 /// Closing a task twice changes nothing: the loop closes it again after `report_task`.
 pub fn set_status(dir: &Path, task_id: &str, status: TaskStatus) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let task = run.tasks.entry(task_id.to_string()).or_default();
     if task.status == status {
@@ -231,6 +232,7 @@ pub fn set_lead_notes(dir: &Path, task_id: &str, notes: &str) -> Result<()> {
 
 /// A planned deliverable whose objectives changed in a new increment: it is planned again.
 pub fn mark_stale(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     if deliverable.status != DeliverableStatus::Planned {
@@ -243,6 +245,7 @@ pub fn mark_stale(dir: &Path, id: &str) -> Result<()> {
 
 /// Planned again, from the current increment.
 pub fn refresh(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let Some(deliverable) = run.deliverables.get_mut(id) else {
         return Ok(());
@@ -266,6 +269,7 @@ pub fn deliverable_run(dir: &Path, id: &str) -> Result<DeliverableRun> {
 
 /// Starts it from `base`, unless it had already started: its changes go on from there.
 pub fn start_deliverable(dir: &Path, id: &str, base: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     match deliverable.status {
@@ -286,6 +290,7 @@ fn set_deliverable_status(
     to: DeliverableStatus,
     change: impl FnOnce(&mut DeliverableRun),
 ) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     if deliverable.status != from {
@@ -353,6 +358,7 @@ pub fn build_and_approve(dir: &Path, id: &str) -> Result<()> {
 /// `base`, with `defects` for the backlogger. Returns how many final reviews asked for
 /// changes so far.
 pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -> Result<usize> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     start_deliverable(dir, id, base)?;
     let mut run = load(dir)?;
     run.final_rejections += 1;
@@ -367,6 +373,7 @@ pub fn integrated(dir: &Path) -> Result<String> {
 }
 
 pub fn set_integrated(dir: &Path, commit: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     run.integrated = commit.to_string();
     save(dir, &run)
@@ -374,6 +381,7 @@ pub fn set_integrated(dir: &Path, commit: &str) -> Result<()> {
 
 /// Each reviewed deliverable not merged yet: a merge carries them all. Returns them.
 pub fn mark_merged(dir: &Path) -> Result<Vec<String>> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let mut merged = vec![];
     for (id, deliverable) in run.deliverables.iter_mut() {
@@ -392,6 +400,7 @@ pub fn final_rejections(dir: &Path) -> Result<usize> {
 }
 
 pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     run.final_defects = defects.to_vec();
     save(dir, &run)
@@ -399,6 +408,7 @@ pub fn set_final_defects(dir: &Path, defects: &[(String, String)]) -> Result<()>
 
 /// Forgets them too.
 pub fn take_final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let defects = std::mem::take(&mut run.final_defects);
     if !defects.is_empty() {
@@ -409,6 +419,7 @@ pub fn take_final_defects(dir: &Path) -> Result<Vec<(String, String)>> {
 
 /// Once corrective tasks are asked for.
 pub fn clear_defects(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     if deliverable.defects.is_empty() {
@@ -428,6 +439,7 @@ pub fn accept_after_review(dir: &Path, id: &str) -> Result<()> {
 }
 
 pub fn record_deliverable(dir: &Path, id: &str, event: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     deliverable.history.push(event.to_string());
@@ -452,6 +464,7 @@ fn deliverable_in(dir: &Path, status: DeliverableStatus) -> Result<Option<String
 
 /// When the deliverable leaves the plan.
 pub fn forget_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     if run.deliverables.remove(id).is_some() {
         save(dir, &run)?;
@@ -461,6 +474,7 @@ pub fn forget_deliverable(dir: &Path, id: &str) -> Result<()> {
 
 /// When the task leaves the plan.
 pub fn forget(dir: &Path, task_id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     if run.tasks.remove(task_id).is_some() {
         save(dir, &run)?;

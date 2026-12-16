@@ -10,7 +10,7 @@ use crate::harness::yaml_text::to_spaced_yaml;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::fs::{copy, create_dir_all, read_dir, read_to_string, write};
+use std::fs::{copy, create_dir_all, read_dir, read_to_string};
 use std::path::{Path, PathBuf};
 
 pub const INCREMENTS_DIR: &str = "increments";
@@ -136,7 +136,7 @@ fn save(dir: &Path, increment: &Increment) -> Result<()> {
     create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;
     let path = folder.join(INCREMENT_FILE);
     let text = to_spaced_yaml(increment, INCREMENT_FILE)?;
-    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))
+    crate::harness::lock::write_whole(&path, &text)
 }
 
 /// What changed between two versions of the specs, by objective.
@@ -165,6 +165,7 @@ fn diff(
 /// The increment of the specs as they are now: the current one when they did not change
 /// since, or else a new one. Returns its id.
 pub fn lock(dir: &Path) -> Result<Option<String>> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
     if !dir.join(SPECS_FILE).exists() {
         return Ok(None);
     }
@@ -203,6 +204,7 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
 
 /// Keeps `file` of the blackboard with the current increment, once approved.
 pub fn keep(dir: &Path, file: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
     let (Some(increment), true) = (current(dir)?, dir.join(file).is_file()) else {
         return Ok(());
     };
@@ -214,6 +216,7 @@ pub fn keep(dir: &Path, file: &str) -> Result<()> {
 
 /// The current increment, the first time it is asked for after its lock: to log it once.
 pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
     let Some(mut increment) = current(dir)? else {
         return Ok(None);
     };
@@ -226,6 +229,7 @@ pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
 }
 
 pub fn mark_planned(dir: &Path) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
     let Some(mut increment) = current(dir)? else {
         return Ok(());
     };

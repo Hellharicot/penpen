@@ -4,7 +4,7 @@ use crate::harness::yaml_text::to_spaced_yaml;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use std::fs::{create_dir_all, read_to_string, write};
+use std::fs::{create_dir_all, read_to_string};
 use std::path::Path;
 
 pub const INBOX_FILE: &str = "inbox.yaml";
@@ -40,11 +40,12 @@ fn save(dir: &Path, inbox: &Inbox) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let path = dir.join(INBOX_FILE);
     let text = to_spaced_yaml(inbox, INBOX_FILE)?;
-    write(&path, text).with_context(|| format!("Unable to write `{}`", path.display()))
+    crate::harness::lock::write_whole(&path, &text)
 }
 
 /// Returns the ids they get.
 pub fn add_gaps(dir: &Path, from: &str, gaps: &[String]) -> Result<Vec<String>> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INBOX);
     let gaps: Vec<&String> = gaps.iter().filter(|v| !v.trim().is_empty()).collect();
     if gaps.is_empty() {
         return Ok(vec![]);
@@ -72,6 +73,7 @@ pub fn load_gaps(dir: &Path) -> Result<Vec<Gap>> {
 
 /// Once the specifier has discussed it with the user.
 pub fn resolve_gap(dir: &Path, id: &str) -> Result<Gap> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INBOX);
     let mut inbox = load(dir)?;
     let Some(index) = inbox.gaps.iter().position(|v| v.id == id) else {
         bail!("Gap `{id}` not found in `{INBOX_FILE}`");
