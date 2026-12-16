@@ -14,8 +14,8 @@ pub const STEP: Duration = Duration::from_millis(450);
 const SIDE: usize = 9;
 
 const WALK: [[&str; 4]; 2] = [
-    [" ___", "( o >", "/u  )", "\\ n/_"],
-    [" ___", "( o >", "/u  )", "\\ _/n"],
+    [" ,,,", "( o >", "/u  )", "\\ n/_"],
+    [" ,,,", "( o >", "/u  )", "\\ _/n"],
 ];
 
 static IS_ON: AtomicBool = AtomicBool::new(true);
@@ -101,7 +101,7 @@ pub fn walking(step: usize, text: &str) -> Vec<String> {
 /// Standing with its beer. `side` goes next to its lines, from the top.
 pub fn still(eye: Eye, side: &[&str]) -> Vec<String> {
     let head = format!("( {} >", eye.char());
-    let art = [" ___", head.as_str(), "/u  ){}", "\\ _/_"];
+    let art = [" ,,,", head.as_str(), "/u  ){}", "\\ _/_"];
     let side = |i: usize| side.get(i).copied().unwrap_or_default();
     (0..art.len()).map(|i| beside(art[i], side(i))).collect()
 }
