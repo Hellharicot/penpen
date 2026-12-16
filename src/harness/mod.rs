@@ -61,8 +61,21 @@ use std::env;
 use std::fs::{create_dir_all, write};
 use std::path::{Path, PathBuf};
 
-pub const PENPEN_BRANCH: &str = "penpen";
-const PARENT_SETTING: &str = "branch.penpen.parent";
+/// The work branch of a feature is `penpen/` and the branch it comes from, such as
+/// `penpen/main`: instances that start from different branches do not meet.
+pub const WORKBENCH_PREFIX: &str = "penpen/";
+
+/// The work branch of the features that start from `parent`.
+pub fn workbench_branch(parent: &str) -> String {
+    format!("{WORKBENCH_PREFIX}{parent}")
+}
+
+/// The branch that `branch` works for, when it is a work branch.
+pub fn parent_of_workbench(branch: &str) -> Option<&str> {
+    branch
+        .strip_prefix(WORKBENCH_PREFIX)
+        .filter(|v| !v.is_empty())
+}
 
 /// Shared by every test that changes the cwd, which belongs to the whole process.
 #[cfg(test)]
@@ -87,8 +100,9 @@ pub fn is_git_dirty() -> Result<bool> {
     Ok(ok && !stdout.trim().is_empty())
 }
 
-pub fn penpen_branch_exists() -> Result<bool> {
-    git_ok(&["show-ref", "--verify", "--quiet", "refs/heads/penpen"])
+pub fn workbench_exists(parent: &str) -> Result<bool> {
+    let name = format!("refs/heads/{}", workbench_branch(parent));
+    git_ok(&["show-ref", "--verify", "--quiet", &name])
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,11 +172,19 @@ pub fn angular_commit_message(commit_type: CommitType, task_id: &str, summary: &
 
 const GITIGNORE: &str = "/target/\nnode_modules/\n__pycache__/\n.venv/\n.env\n";
 
-/// Without one, what a build produces would be committed with the tasks. Returns whether
-/// the file was created.
-fn ensure_gitignore(repo: &Path) -> Result<bool> {
+/// Without one, what a build produces would be committed with the tasks. Nothing is done
+/// without the user: `ask` gets the question. Returns whether the file was created.
+fn ensure_gitignore(repo: &Path, ask: &dyn Fn(&str) -> bool) -> Result<bool> {
     let path = repo.join(".gitignore");
     if path.exists() {
+        return Ok(false);
+    }
+    let listed = GITIGNORE.lines().collect::<Vec<_>>().join(" ");
+    let question = format!(
+        "There is no `.gitignore`: what builds produce would be committed with the tasks. \
+         Create one with {listed}?"
+    );
+    if !ask(&question) {
         return Ok(false);
     }
     std::fs::write(&path, GITIGNORE)
@@ -170,11 +192,23 @@ fn ensure_gitignore(repo: &Path) -> Result<bool> {
     let repo = repo.to_string_lossy();
     // Committed before there was a `.gitignore`.
     let (_, tracked, _) = git(&["-C", &repo, "ls-files", "-ci", "--exclude-standard"])?;
-    for folder in ["target", "node_modules", "__pycache__", ".venv"] {
-        if tracked
-            .lines()
-            .any(|v| v.split('/').any(|part| part == folder))
-        {
+    let folders: Vec<&str> = ["target", "node_modules", "__pycache__", ".venv"]
+        .into_iter()
+        .filter(|folder| {
+            let mut files = tracked.lines();
+            files.any(|v| v.split('/').any(|part| part == *folder))
+        })
+        .collect();
+    if folders.is_empty() {
+        return Ok(true);
+    }
+    let question = format!(
+        "Git tracks files in {}, which it will now ignore. Stop tracking them? They stay on \
+         disk.",
+        folders.join(", ")
+    );
+    if ask(&question) {
+        for folder in folders {
             let pattern = format!(":(glob)**/{folder}/**");
             git(&["-C", &repo, "rm", "-r", "-q", "--cached", "--", &pattern])?;
         }
@@ -204,7 +238,6 @@ pub fn git_commit_task(
     if root.join(project::PRIVATE_FOLDER).exists() {
         project::keep_out_of_git(&root)?;
     }
-    ensure_gitignore(&root)?;
     git(&["add", "-A"])?;
     let subject = angular_commit_message(commit_type, scope, title);
     let body = textwrap::fill(body.trim(), 72);
@@ -228,12 +261,12 @@ pub struct BranchGuard {
 }
 
 impl BranchGuard {
-    /// `None` outside a session on the `penpen` branch.
+    /// `None` outside a session on the work branch of `base`.
     pub fn new(repo: &Path, base: &str) -> Option<Self> {
         let repo = repo.to_string_lossy().into_owned();
-        let is_on_penpen = branch_of(&repo).is_some_and(|v| v == PENPEN_BRANCH);
+        let is_on_workbench = branch_of(&repo).is_some_and(|v| v == workbench_branch(base));
         let commit = commit_of(&repo, base)?;
-        (is_on_penpen && base != PENPEN_BRANCH).then(|| Self {
+        is_on_workbench.then(|| Self {
             repo,
             base: base.to_string(),
             commit,
@@ -243,12 +276,13 @@ impl BranchGuard {
     /// Puts the branches back. Returns what was wrong, if anything.
     pub fn restore(&self) -> Result<Option<String>> {
         let mut problems = vec![];
-        if branch_of(&self.repo).is_none_or(|v| v != PENPEN_BRANCH) {
-            let (ok, _, stderr) = git(&["-C", &self.repo, "checkout", "-q", PENPEN_BRANCH])?;
+        let workbench = workbench_branch(&self.base);
+        if branch_of(&self.repo).is_none_or(|v| v != workbench) {
+            let (ok, _, stderr) = git(&["-C", &self.repo, "checkout", "-q", &workbench])?;
             if !ok {
-                bail!("The command left `{PENPEN_BRANCH}`: {}", stderr.trim());
+                bail!("The command left `{workbench}`: {}", stderr.trim());
             }
-            problems.push(format!("the repository must stay on `{PENPEN_BRANCH}`"));
+            problems.push(format!("the repository must stay on `{workbench}`"));
         }
         let commit = commit_of(&self.repo, &self.base);
         if commit.as_ref() != Some(&self.commit) {
@@ -279,18 +313,19 @@ fn commit_of(repo: &str, branch: &str) -> Option<String> {
     ok.then(|| commit.trim().to_string())
 }
 
-/// The branch that `penpen` comes from, or will: the current one, unless it is `penpen`.
+/// The branch that the work comes from, or will: the current one, or the one that the
+/// current work branch is for.
 pub fn determine_base_branch() -> Result<String> {
     let current = current_branch()?;
-    if !current.is_empty() && current != PENPEN_BRANCH {
-        return Ok(current);
+    if let Some(parent) = parent_of_workbench(&current) {
+        return Ok(parent.to_string());
     }
-    if let Some(parent) = recorded_parent()? {
-        return Ok(parent);
+    if !current.is_empty() {
+        return Ok(current);
     }
     let (_, names, _) = git(&["branch", "--format=%(refname:short)"])?;
     // A detached HEAD is listed too, in parentheses.
-    let is_other = |v: &&str| *v != PENPEN_BRANCH && !v.starts_with('(');
+    let is_other = |v: &&str| parent_of_workbench(v).is_none() && !v.starts_with('(');
     let mut names: Vec<String> = names.lines().filter(is_other).map(str::to_string).collect();
     let picked = match names.len() {
         0 => None,
@@ -307,26 +342,17 @@ pub fn determine_base_branch() -> Result<String> {
     }
 }
 
-/// As `create_penpen` wrote it. Git forgets it with the branch.
-fn recorded_parent() -> Result<Option<String>> {
-    let (_, parent, _) = git(&["config", "--local", "--get", PARENT_SETTING])?;
-    let parent = parent.trim().to_string();
-    let name = format!("refs/heads/{parent}");
-    let exists = !parent.is_empty() && git_ok(&["show-ref", "--verify", "--quiet", &name])?;
-    Ok(exists.then_some(parent))
-}
-
-/// From the current branch.
-pub fn create_penpen(parent: &str) -> Result<()> {
-    let (is_ok, _, error) = git(&["checkout", "-b", PENPEN_BRANCH])?;
+/// From the current branch, which is `parent`.
+pub fn create_workbench(parent: &str) -> Result<()> {
+    let workbench = workbench_branch(parent);
+    let (is_ok, _, error) = git(&["checkout", "-b", &workbench])?;
     if !is_ok {
-        bail!("Unable to create `{PENPEN_BRANCH}`: {}", error.trim());
+        bail!("Unable to create `{workbench}`: {}", error.trim());
     }
-    git(&["config", "--local", PARENT_SETTING, parent])?;
     Ok(())
 }
 
-/// `.git` must exist, and a resumed session must be on the `penpen` branch.
+/// `.git` must exist, and a resumed session must be on its work branch.
 pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
     let current = current_branch()?;
     verify_git_integrity(harness_dir, Path::new(".git"), &current)
@@ -340,9 +366,14 @@ fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Re
         );
     }
     let specs = harness_dir.join("specs.yaml");
-    if specs.exists() && current != PENPEN_BRANCH {
+    let parent = crate::harness::state::spec_state(harness_dir)
+        .ok()
+        .and_then(|v| v.base_branch)
+        .unwrap_or_default();
+    let expected = workbench_branch(&parent);
+    if specs.exists() && current != expected {
         bail!(
-            "Current branch `{current}` != expected branch `{PENPEN_BRANCH}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
+            "Current branch `{current}` != expected branch `{expected}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
             harness_dir.display()
         );
     }
@@ -385,18 +416,20 @@ fn remember_repo(dir: &Path) -> Result<()> {
 
 /// The user knows that the changes are fine.
 fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
-    if current_branch()? != PENPEN_BRANCH {
-        checkout_penpen()?;
+    let parent = crate::harness::close::parent_branch(harness_dir)?;
+    if current_branch()? != workbench_branch(&parent) {
+        checkout_workbench(&parent)?;
     }
     ensure_git_integrity(harness_dir)?;
     record_repo_state();
     Ok(())
 }
 
-fn checkout_penpen() -> Result<()> {
-    let (ok, _, stderr) = git(&["checkout", PENPEN_BRANCH])?;
+pub fn checkout_workbench(parent: &str) -> Result<()> {
+    let workbench = workbench_branch(parent);
+    let (ok, _, stderr) = git(&["checkout", &workbench])?;
     if !ok {
-        bail!("Unable to switch to `{PENPEN_BRANCH}`: {}", stderr.trim());
+        bail!("Unable to switch to `{workbench}`: {}", stderr.trim());
     }
     Ok(())
 }
@@ -557,28 +590,25 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     // Only now: a new project had no `.git` before the steps above.
     ensure_git_integrity(&harness_dir)?;
 
-    let mut base_branch = determine_base_branch()?;
-    if penpen_branch_exists()? {
+    let base_branch = determine_base_branch()?;
+    let workbench = workbench_branch(&base_branch);
+    if workbench_exists(&base_branch)? {
         let options = vec![
-            "Resume on the existing penpen branch".to_string(),
-            format!("Delete the penpen branch and start clean from {base_branch}"),
+            format!("Resume on `{workbench}`"),
+            format!("Delete `{workbench}` and start clean from {base_branch}"),
             "Cancel and go back to :chat mode".to_string(),
         ];
-        match select_menu("A `penpen` branch already exists:", options) {
-            Some(0) => {
-                checkout_penpen()?;
-                // Not the branch that happens to be open now.
-                base_branch = recorded_parent()?.unwrap_or(base_branch);
-            }
+        match select_menu(&format!("`{workbench}` already exists:"), options) {
+            Some(0) => checkout_workbench(&base_branch)?,
             Some(1) => {
                 match confirm(
-                    &format!("Delete the `penpen` branch and recreate it from `{base_branch}`?"),
+                    &format!("Delete `{workbench}` and recreate it from `{base_branch}`?"),
                     false,
                 ) {
                     Some(true) => {
                         git(&["checkout", &base_branch])?;
-                        git(&["branch", "-D", PENPEN_BRANCH])?;
-                        create_penpen(&base_branch)?;
+                        git(&["branch", "-D", &workbench])?;
+                        create_workbench(&base_branch)?;
                     }
                     _ => {
                         show!("Back to CHAT mode.");
@@ -592,10 +622,11 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             }
         }
     } else {
-        create_penpen(&base_branch)?;
+        create_workbench(&base_branch)?;
     }
 
-    if ensure_gitignore(&repo_root()?)? {
+    let ask = |question: &str| confirm(question, true) == Some(true);
+    if ensure_gitignore(&repo_root()?, &ask)? {
         git(&["add", "-A"])?;
         git(&["commit", "-m", "chore: add .gitignore"])?;
         say!(
@@ -808,15 +839,15 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."
         }
         "review" => {
-            "From `specs.yaml` and the diff of the `penpen` branch, assess compliance and give your verdict in `review.md`."
+            "From `specs.yaml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."
         }
         _ => "",
     }
 }
 
-/// 0 if there is no `penpen` branch.
+/// 0 if there is no work branch.
 fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
-    let range = format!("{base}..{PENPEN_BRANCH}");
+    let range = format!("{base}..{}", workbench_branch(base));
     let (ok, stdout, _) = git(&["-C", &repo.to_string_lossy(), "rev-list", "--count", &range])
         .unwrap_or((false, String::new(), String::new()));
     if !ok {
@@ -973,7 +1004,13 @@ fn has_work_of(archive: &Path) -> Result<bool> {
     let Some(commit) = saved.as_deref().and_then(|v| v.split('|').nth(1)) else {
         return Ok(true);
     };
-    git_ok(&["merge-base", "--is-ancestor", commit, PENPEN_BRANCH])
+    let parent = crate::harness::close::parent_branch(archive)?;
+    git_ok(&[
+        "merge-base",
+        "--is-ancestor",
+        commit,
+        &workbench_branch(&parent),
+    ])
 }
 
 pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<()> {
@@ -1006,15 +1043,15 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     if is_git_dirty()? {
         bail!("Dirty Git working tree: commit or stash before `:reload`.");
     }
-    if !penpen_branch_exists()? {
+    let parent = crate::harness::close::parent_branch(&archive.path)?;
+    let workbench = workbench_branch(&parent);
+    if !workbench_exists(&parent)? {
         bail!(
-            "The `{PENPEN_BRANCH}` branch no longer exists: the work of this archive is gone, so it cannot be resumed."
+            "`{workbench}` no longer exists: the work of this archive is gone, so it cannot be resumed."
         );
     }
     if !has_work_of(&archive.path)? {
-        bail!(
-            "The work of this archive is not in `{PENPEN_BRANCH}` anymore, so it cannot be resumed."
-        );
+        bail!("The work of this archive is not in `{workbench}` anymore, so it cannot be resumed.");
     }
     if dir.join("specs.yaml").exists() {
         let question = format!(
@@ -1025,7 +1062,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
             bail!("Reload cancelled.");
         }
     }
-    checkout_penpen()?;
+    checkout_workbench(&parent)?;
     if dir.join("specs.yaml").exists() {
         let archived = archive_session(&dir, &timestamp())?;
         say!(
@@ -1071,7 +1108,7 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
     set_dev_pilot(config, phase.pilot());
     say!(
         Done,
-        "Resumed from archive `{}` (branch `{PENPEN_BRANCH}`): {}, pilot {}.",
+        "Resumed from archive `{}` (branch `{workbench}`): {}, pilot {}.",
         archive.name,
         phase.as_str(),
         phase.pilot()
@@ -1082,12 +1119,12 @@ pub async fn reload_archive(config: &AppContext, name: Option<&str>) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::{
-        AppContext, CWD_TEST_LOCK, PENPEN_BRANCH, Path, PathBuf, Result, WorkingMode,
-        apply_orphan_session_choice, bail, create_dir_all, current_repo_fingerprint,
-        ensure_blackboard_file, init_blackboard, project_harness_dir, read_state_file,
-        reload_archive, rev_list_count_beyond, sanitize_commit_subject, timestamp,
-        update_state_typed, verify_git_integrity, write,
+        AppContext, CWD_TEST_LOCK, Path, PathBuf, Result, WorkingMode, apply_orphan_session_choice,
+        bail, create_dir_all, current_repo_fingerprint, ensure_blackboard_file, init_blackboard,
+        project_harness_dir, read_state_file, reload_archive, rev_list_count_beyond,
+        sanitize_commit_subject, timestamp, update_state_typed, verify_git_integrity, write,
     };
+    const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
 
     use std::env;
@@ -1561,6 +1598,8 @@ mod tests {
         let harness = root.join("harness");
         create_dir_all(&harness).unwrap();
         write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
+        let state = "specs:\n  status: DRAFT\n  base_branch: main\n";
+        write(harness.join("state.yaml"), state).unwrap();
 
         let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
         let msg = err.to_string();
@@ -1596,12 +1635,16 @@ mod tests {
         };
         git_in(&["init", "-q"]);
         git_in(&["add", "-A"]);
-        assert!(super::ensure_gitignore(&repo).unwrap());
+        let no = |_: &str| false;
+        assert!(!super::ensure_gitignore(&repo, &no).unwrap());
+        assert!(!repo.join(".gitignore").exists());
+        let yes = |_: &str| true;
+        assert!(super::ensure_gitignore(&repo, &yes).unwrap());
         git_in(&["add", "-A"]);
         assert_eq!(git_in(&["ls-files"]), ".gitignore\nmain.rs\n");
         assert!(repo.join("target/debug/app").exists());
         write(repo.join(".gitignore"), "mine").unwrap();
-        assert!(!super::ensure_gitignore(&repo).unwrap());
+        assert!(!super::ensure_gitignore(&repo, &yes).unwrap());
         assert_eq!(
             std::fs::read_to_string(repo.join(".gitignore")).unwrap(),
             "mine"

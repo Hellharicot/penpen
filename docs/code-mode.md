@@ -12,7 +12,7 @@ From the root of a Git repository:
 penpen -c        # or :code in the REPL
 ```
 
-The agents work on the `penpen` branch, made from the branch you are on. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
+The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
 What you type goes to the pilot of the current phase, shown in the prompt. `:chat` leaves CODE mode, and the work stays where it is.
 
@@ -46,7 +46,7 @@ When the specs are finished, the menu also offers to skip the audit. It is recor
 
 ## Checking the Work
 
-Each task is a commit on the `penpen` branch. You choose when you check, with `code.ask_before` in `config.yaml` (`:config`):
+Each task is a commit on the work branch. You choose when you check, with `code.ask_before` in `config.yaml` (`:config`):
 
 | `ask_before` | You check |
 | ------------ | --------- |
@@ -141,9 +141,9 @@ Once the review is finished, you see the commits and files of the branch, and ch
 | Choice | What happens | Then |
 | --- | --- | --- |
 | Show the diff, open `review.md` | Nothing changes | The same menu |
-| Merge into your branch | The run is archived, and `penpen` starts again from your branch | The specs of a new feature |
+| Merge into your branch | The run is archived, and the work branch starts again from your branch | The specs of a new feature |
 | Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say | The specs of this feature |
-| Abandon | `penpen` is deleted, once you confirm, and starts again from your branch | The specs of a new feature |
+| Abandon | The work branch is deleted, once you confirm, and starts again from your branch | The specs of a new feature |
 | Decide later | Nothing changes | `:next` shows the menu again |
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.
