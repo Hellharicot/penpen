@@ -15,11 +15,13 @@ What CODE mode keeps stays in the `.penpen/` folder of the project, readable by 
 - **The activity log**, `activity.csv`: each call to a model, each tool an agent used, each step of PenPen, and the start of what you type to the agents. `code.activity_log: false` turns it off.
 - **The archives**: when a feature is closed, its documents, the conversations of its agents, its activity log, and the commits of its tasks in `workbench.bundle`. They stay until `:archive delete` deletes them.
 
-What CODE mode writes in your repository is another matter, as you may push it. The commits that reach your branch are signed with what PenPen knows of how they were checked (see [CODE Mode](code-mode.md#what-your-branch-gets)). The signature holds no name, email, date or model. Its human line, though, says what you did: that you decided the specs, approved each commit, viewed the diff, edited a task. With the author of the commit, which is your Git identity as with any commit, that is information about you, and Git history is hard to erase once shared.
+What CODE mode writes in your repository is another matter, as you may push it. The commits that reach your branch are signed with how they were made (see [CODE Mode](code-mode.md#what-your-branch-gets)), so that whoever reads them knows that AI wrote them and how they were checked. By default, the signature says only that, of the code: the version of PenPen and what the AI review concluded. It holds no name, email, date or model.
 
-- On your own projects, it says how the code was checked to whoever reads it.
-- In an organisation, it can also say how each person reviews. Whether to keep it is for you and your organisation to decide, with its data protection officer if it has one, before you push.
-- `code.commit_signature: none` writes no signature. `trailers` writes the same as the penguin, in a form tools can read.
+What you did is another matter: that you decided the specs, approved each commit, viewed the diff, edited a task. With the author of the commit, which is your Git identity as with any commit, that is information about you, and Git history is hard to erase once shared. So PenPen writes it only when you choose to, with `code.commit_signature: full`.
+
+- On your own projects, it tells whoever reads them how far a person checked the code.
+- In an organisation, it can also say how each person reviews. Whether to share it is for you and your organisation to decide, with its data protection officer if it has one.
+- `code.commit_signature: none` writes no signature at all.
 
 What you send is another matter: a provider gets everything in the conversation, including the files and command output its agents read. Keep secrets out of what agents can read, and choose a provider you can trust with your code. On its side, check where it processes your data, how long it keeps it, and whether it trains on it. In December 2026, their terms said:
 

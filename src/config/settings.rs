@@ -421,17 +421,18 @@ pub enum MergeAfter {
     Feature,
 }
 
-/// How PenPen signs the commits that reach the branch of the user.
+/// What PenPen says, on the commits that reach the branch of the user, of how they were
+/// made. What the user did is theirs to share.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CommitSignature {
-    /// The penguin, with the version, the AI review and what the user did.
-    #[default]
-    Mascot,
-    /// The same, as `Built-with`, `AI-review` and `Human-review` trailers.
-    Trailers,
     /// Nothing.
     None,
+    /// The version of PenPen, and what the AI review said: about the code only.
+    #[default]
+    Ai,
+    /// The same, and what the user did: decided, approved, viewed, edited.
+    Full,
 }
 
 /// What the branch of the user gets from the work branch.
@@ -500,6 +501,8 @@ pub struct HarnessSettings {
     /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
     pub commit_scopes: Vec<String>,
     pub commit_signature: CommitSignature,
+    /// Signs with the penguin. Otherwise with plain trailers.
+    pub commit_mascot: bool,
     pub limits: HarnessLimits,
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
@@ -527,6 +530,7 @@ impl Default for HarnessSettings {
             ask_before_corrections: false,
             commit_scopes: vec![],
             commit_signature: CommitSignature::default(),
+            commit_mascot: true,
             limits: HarnessLimits::default(),
             read_commands: vec![],
             test_commands: vec![],

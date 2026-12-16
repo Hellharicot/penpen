@@ -1,6 +1,7 @@
 //! What PenPen signs the commits that reach the branch of the user with: the version that
-//! built them, what the AI review said, and what the user did. The penguin by default,
-//! plain trailers, or nothing, as `code.commit_signature` says.
+//! built them and what the AI review said, by default, as that is about the code. What the
+//! user did is about them: it is added only when they choose to share it
+//! (`code.commit_signature: full`). Signed by the penguin, or with plain trailers.
 //!
 //! It only says what PenPen knows: approving a commit is not proof that it was read.
 use crate::config::settings::{AskBefore, CommitSignature, HarnessSettings};
@@ -13,14 +14,16 @@ use anyhow::Result;
 use std::path::Path;
 use std::sync::Mutex;
 
-static SIGNATURE: Mutex<CommitSignature> = Mutex::new(CommitSignature::Mascot);
+/// What to say, and whether the penguin says it.
+static SIGNATURE: Mutex<(CommitSignature, bool)> = Mutex::new((CommitSignature::Ai, true));
 
 /// Read again whenever settings are at hand, so a changed `config.yaml` applies.
 pub fn use_settings(harness: &HarnessSettings) {
-    *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner()) = harness.commit_signature;
+    let settings = (harness.commit_signature, harness.commit_mascot);
+    *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner()) = settings;
 }
 
-fn signature() -> CommitSignature {
+fn signature() -> (CommitSignature, bool) {
     *SIGNATURE.lock().unwrap_or_else(|v| v.into_inner())
 }
 
@@ -37,21 +40,32 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// `body`, then the signature.
+    /// `body`, then the signature, as `code.commit_signature` and `commit_mascot` say.
     pub fn sign(&self, body: &str) -> String {
+        let (what, mascot) = signature();
+        self.sign_with(body, what, mascot)
+    }
+
+    fn sign_with(&self, body: &str, what: CommitSignature, mascot: bool) -> String {
         let version = env!("CARGO_PKG_VERSION");
-        let signature = match signature() {
-            CommitSignature::Mascot => {
+        let human = (what == CommitSignature::Full).then_some(self.human.as_str());
+        let signature = match (what, mascot) {
+            (CommitSignature::None, _) => return body.trim().to_string(),
+            (_, true) => {
                 let built = format!("Built with PenPen {version}");
                 let ai = format!("AI review: {}", self.ai);
-                let human = format!("Human: {}", self.human);
-                still(Eye::Happy, &["", &built, &ai, &human]).join("\n")
+                let human = human.map(|v| format!("Human: {v}")).unwrap_or_default();
+                let lines = still(Eye::Happy, &["", &built, &ai, &human]);
+                let lines: Vec<&str> = lines.iter().map(|v| v.trim_end()).collect();
+                lines.join("\n")
             }
-            CommitSignature::Trailers => format!(
-                "Built-with: PenPen {version}\nAI-review: {}\nHuman-review: {}",
-                self.ai, self.human
-            ),
-            CommitSignature::None => return body.trim().to_string(),
+            (_, false) => {
+                let mut trailers = format!("Built-with: PenPen {version}\nAI-review: {}", self.ai);
+                if let Some(human) = human {
+                    trailers += &format!("\nHuman-review: {human}");
+                }
+                trailers
+            }
         };
         match body.trim() {
             "" => signature,
@@ -172,12 +186,44 @@ mod tests {
     use crate::harness::run::{DeliverableRun, DeliverableStatus, TaskStatus};
 
     #[test]
+    fn the_user_decides_how_much_is_said() {
+        use crate::config::settings::CommitSignature;
+        let stamp = Stamp {
+            ai: "approved".into(),
+            human: "decided the specs".into(),
+        };
+        let version = env!("CARGO_PKG_VERSION");
+        let ai = stamp.sign_with("body", CommitSignature::Ai, true);
+        let expected = format!(
+            "body\n\n ,,,\n( ^ >    Built with PenPen {version}\n/u  ){{}}  AI review: approved\n\\ _/_"
+        );
+        assert_eq!(ai, expected);
+        let trailers = stamp.sign_with("body", CommitSignature::Full, false);
+        assert_eq!(
+            trailers,
+            format!(
+                "body\n\nBuilt-with: PenPen {version}\nAI-review: approved\nHuman-review: decided the specs"
+            )
+        );
+        let ai = stamp.sign_with("", CommitSignature::Ai, false);
+        assert!(!ai.contains("Human"), "{ai}");
+        assert_eq!(
+            stamp.sign_with(" body ", CommitSignature::None, true),
+            "body"
+        );
+    }
+
+    #[test]
     fn the_penguin_signs_with_what_was_reviewed() {
         let stamp = Stamp {
             ai: "approved, after 1 correction".into(),
             human: "decided the specs; approved each commit".into(),
         };
-        let text = stamp.sign("- Total of a cart (OBJ-1)");
+        let text = stamp.sign_with(
+            "- Total of a cart (OBJ-1)",
+            crate::config::settings::CommitSignature::Full,
+            true,
+        );
         let version = env!("CARGO_PKG_VERSION");
         let expected = format!(
             "- Total of a cart (OBJ-1)\n\n ,,,\n( ^ >    Built with PenPen {version}\n\
