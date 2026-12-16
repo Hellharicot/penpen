@@ -123,6 +123,8 @@ Once the plan is approved, the build starts in the background: you keep talking 
 - When you stop a task, the build asks you how `%lead%` should go on: answer with `:answer`, or leave it empty to keep it stopped.
 - When PenPen starts again, a plan left half built goes on in the background by itself.
 - While the planner of the next increment works, a change to a deliverable that the build has started, or to one of its tasks, needs your approval, as it did once its plan was approved.
+- When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `%outliner%` checks its tasks against the code as it is now.
+- `%explorer%` reads what the lane that called it sees: the specs you are working on for the design, the increment of the deliverable for the build.
 
 The rest of what the agents of the build say is in the activity log, and in their conversations.
 

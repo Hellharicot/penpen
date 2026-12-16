@@ -51,6 +51,10 @@ pub struct Deliverable {
     /// The part of the code it changes, for its commit: `feat(cart): …`. Empty for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub scope: String,
+    /// The commit of the work branch when it was planned: what the build changed since may
+    /// not be in its plan. Set by PenPen, never by an agent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub planned_at: String,
     #[serde(default)]
     pub tasks: Vec<PlannedTask>,
 }
@@ -349,6 +353,7 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
         increment,
+        planned_at: crate::harness::outline::head_commit(),
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;
@@ -413,6 +418,7 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     ) {
         let increment = crate::harness::increments::current(dir)?;
         deliverable.increment = increment.map(|v| v.id).unwrap_or_default();
+        deliverable.planned_at = crate::harness::outline::head_commit();
         run::refresh(dir, id)?;
     }
     let mut event = None;

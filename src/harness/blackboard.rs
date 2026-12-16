@@ -660,8 +660,11 @@ pub fn version_read_by(
     if !is_specs && tool != "read_architecture" {
         return Ok(None);
     }
+    // The explorer answers its caller: in the design, the specs as the design sees them.
+    let in_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
     match role {
         "specifier" => Ok(None),
+        "explorer" if in_design => Ok(None),
         "auditor" | "planner" | "backlogger" if is_specs => Ok(current(dir)?.map(|v| v.id)),
         "auditor" | "planner" | "backlogger" => Ok(None),
         "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer" | "tester" => {
@@ -807,6 +810,28 @@ mod tests {
         };
         assert_eq!(design("%planner%"), "second design");
         assert_eq!(design("%lead%"), "first design");
+        // The explorer answers its caller: the design here, the build on its thread.
+        assert_eq!(design("%explorer%"), "second design");
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let build_dir = dir.clone();
+        let config = crate::chat::AppContext::default();
+        crate::harness::lane::spawn_build(&config, move |_| async move {
+            let out = eval_versioned_in(
+                &build_dir,
+                "read_architecture",
+                &json!({}),
+                Some("%explorer%"),
+            );
+            let out = out.unwrap()["content"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            sender.send(out).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        assert_eq!(receiver.recv().unwrap(), "first design");
         let _ = fs::remove_dir_all(&dir);
     }
 

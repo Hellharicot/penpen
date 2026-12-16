@@ -695,6 +695,18 @@ pub async fn run_deliverables(
                         "deliverable_start",
                         &format!("covers {covers}, base {base}"),
                     );
+                    // What the build changed after the plan: the outliner checks it.
+                    let changed =
+                        crate::harness::outline::changed_between(&deliverable.planned_at, &base);
+                    if !changed.is_empty() {
+                        run::set_changed_since_plan(&dir, id, &changed)?;
+                        note(config, "changed_since_plan", &changed.join(" "));
+                        say!(
+                            Warning,
+                            "{id}: {} file(s) changed since its plan, which %outliner% checks",
+                            changed.len()
+                        );
+                    }
                     true
                 }
                 DeliverableStatus::Building => {

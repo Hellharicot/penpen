@@ -49,8 +49,9 @@ pub fn is_outlined(task: &BacklogTask) -> bool {
     attempts::scope_gap(&task.id).is_none() && task.run.outline.as_ref().is_some_and(is_current)
 }
 
-/// What `%outliner%` is asked.
-pub fn describe_request(task: &BacklogTask) -> String {
+/// What `%outliner%` is asked. `changed` are the files that the build changed after the
+/// deliverable of the task was planned.
+pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
     let mut task = task.clone();
     let gap = attempts::scope_gap(&task.id);
     if gap.is_none() {
@@ -61,6 +62,14 @@ pub fn describe_request(task: &BacklogTask) -> String {
         "Trace the scope of this task in the current code, and record it with `write_outline`.\n\n{}",
         build_task_context(&task)
     );
+    if !changed.is_empty() {
+        request += &format!(
+            "\n## Changed since the plan\n\nThe build changed these files after this task was \
+             planned, so the task may describe code as it was:\n\n- {}\n\nTrace the scope in \
+             the code as it is now, and say in the outline what no longer matches the task.\n",
+            changed.join("\n- ")
+        );
+    }
     if let Some(gap) = gap {
         request += &format!(
             "\n## What the outline misses\n\n{gap}\n\nCheck it in the code, where some changes of \
@@ -145,6 +154,18 @@ pub fn head_commit() -> String {
     match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
         Ok((true, commit, _)) => commit.trim().to_string(),
         _ => String::new(),
+    }
+}
+
+/// The files changed from `from` to `to`, such as since a deliverable was planned. Empty
+/// when either is unknown.
+pub fn changed_between(from: &str, to: &str) -> Vec<String> {
+    if from.is_empty() || to.is_empty() || from == to {
+        return vec![];
+    }
+    match git(&["diff", "--name-only", &format!("{from}..{to}")]) {
+        Ok((true, files, _)) => files.lines().map(str::to_string).collect(),
+        _ => vec![],
     }
 }
 
@@ -306,7 +327,7 @@ mod tests {
 
         attempts::report_scope_gap(id, "src/b.rs too");
         assert!(!is_outlined(&task));
-        let request = describe_request(&task);
+        let request = describe_request(&task, &[]);
         assert!(request.contains("src/b.rs too") && request.contains("change `a`"));
         project.write(outline).unwrap();
         assert!(is_outlined(&project.task(id)));
@@ -314,7 +335,10 @@ mod tests {
         fs::write("src/b.rs", "other task").unwrap();
         project.commit();
         assert!(!is_outlined(&project.task(id)));
-        assert!(!describe_request(&project.task(id)).contains("change `a`"));
+        assert!(!describe_request(&project.task(id), &[]).contains("change `a`"));
+        let changed = ["src/cart.rs".to_string()];
+        let request = describe_request(&project.task(id), &changed);
+        assert!(request.contains("Changed since the plan") && request.contains("src/cart.rs"));
         attempts::forget_task(id);
     }
 
