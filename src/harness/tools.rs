@@ -465,7 +465,11 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
         tell_refused(&format!("not done: {}", printable(change)));
         return false;
     }
-    let _turn = crate::harness::build::turn(&format!("A change to the backlog: {change}"));
+    let Some(_turn) =
+        crate::harness::build::turn_async(&format!("A change to the backlog: {change}")).await
+    else {
+        return false;
+    };
     print_intervention_banner(context, &format!("wants to {}", printable(change)));
     let answer = spawn_blocking(|| confirm("Accept this change to the backlog?", false)).await;
     matches!(answer, Ok(Some(true)))
@@ -630,7 +634,9 @@ async fn ask_change(
     }
     let danger = danger.map(|v| format!("\n{WARNING} {}.", printable(&v)));
     let message = format!("wants to change files.{}", danger.unwrap_or_default());
-    let _turn = crate::harness::build::turn("A change to files");
+    let Some(_turn) = crate::harness::build::turn_async("A change to files").await else {
+        return Some(json!({"error": REFUSED}));
+    };
     print_intervention_banner(context, &message);
     ask_edit(diff).await
 }
@@ -861,7 +867,9 @@ async fn ask_authorization(
         tell_refused(&format!("`{}` did not run", printable(line)));
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
-    let _turn = crate::harness::build::turn(&format!("Run `{line}`?"));
+    let Some(_turn) = crate::harness::build::turn_async(&format!("Run `{line}`?")).await else {
+        return Some(json!({"error": REFUSED}));
+    };
     let tool = call.name.clone();
     let warning = base_branch(context)
         .filter(|v| names_branch(line, v))

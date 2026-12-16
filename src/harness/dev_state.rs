@@ -6,6 +6,8 @@ use crate::harness::pilot_session::phase_session_name;
 use crate::harness::state::pilot_phase;
 use crate::harness::tester::TesterCopy;
 
+use parking_lot::Mutex;
+
 use std::any::Any;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -18,8 +20,8 @@ pub struct DevState {
     pub pilot_model: Option<String>,
     pub pilot_temperature: Option<f64>,
     pub pilot_top_p: Option<f64>,
-    /// Tokens, cost and requests across all agents, reset with a new blackboard.
-    pub usage: TokenUsage,
+    /// Tokens, cost and requests across all agents of both lanes, reset with a new blackboard.
+    pub usage: Arc<Mutex<TokenUsage>>,
     /// Persistent session of the current phase's pilot. `save_session` is forced to
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
@@ -34,6 +36,16 @@ pub struct DevState {
 }
 
 impl DevState {
+    /// Snapshot of the feature's cumulative token usage across both lanes.
+    pub fn usage_snapshot(&self) -> TokenUsage {
+        self.usage.lock().clone()
+    }
+
+    /// Resets the cumulative usage to zero (shared across both lanes).
+    pub fn reset_usage(&self) {
+        *self.usage.lock() = TokenUsage::default();
+    }
+
     /// Another pilot would go on as the one whose system prompt the session holds.
     pub fn forget_session_of_other_pilots(&mut self, pilot: &str) {
         if self.pilot_session_owner.as_deref() != Some(pilot) {
@@ -45,7 +57,7 @@ impl DevState {
 
 impl DevMode for DevState {
     fn prompt_variables(&self) -> Vec<(&'static str, String)> {
-        let mut variables = vec![("round", self.usage.requests.to_string())];
+        let mut variables = vec![("round", self.usage.lock().requests.to_string())];
         if let Some(pilot) = self.pilot.clone() {
             // Prompts show the tokens next to the session: here, that of the pilot.
             let session = pilot_phase(&pilot).and_then(phase_session_name);
@@ -60,15 +72,15 @@ impl DevMode for DevState {
     }
 
     fn usage(&self) -> TokenUsage {
-        self.usage.clone()
+        self.usage_snapshot()
     }
 
     fn rounds(&self) -> u64 {
-        self.usage.requests
+        self.usage.lock().requests
     }
 
     fn record_usage(&mut self, spent: &TokenUsage) {
-        self.usage.add(spent);
+        self.usage.lock().add(spent);
     }
 
     /// The caps and approvals of a pilot are those of CODE mode. The totals stay.
@@ -121,7 +133,7 @@ mod tests {
     #[test]
     fn the_prompt_shows_the_session_of_the_pilot() {
         let mut state = DevState::default();
-        state.usage.requests = 3;
+        state.usage.lock().requests = 3;
         let variables = state.prompt_variables();
         assert!(variables.contains(&("round", "3".to_string())));
         state.pilot = Some("%lead%".to_string());

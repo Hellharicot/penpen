@@ -60,6 +60,9 @@ impl Repl {
             if self.abort_signal.aborted_ctrld() {
                 break;
             }
+            if self.config.conversation.read().working_mode.is_dev() {
+                let _ = crate::harness::repl::sync_new_feature(&self.config);
+            }
             let sig = self.editor.read_line(&self.prompt);
             match sig {
                 Ok(Signal::Success(line)) => {

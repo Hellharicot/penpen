@@ -56,7 +56,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 
 pub fn chat(call: &Invocation) -> Result<Flow> {
     let config = &call.config;
-    let usage = dev_state(&config.conversation.read()).usage.clone();
+    let usage = dev_state(&config.conversation.read()).usage_snapshot();
     harness::record_repo_state();
     config
         .conversation
@@ -215,7 +215,7 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
 }
 
 /// Hands the terminal over to the build for its first question, until it is answered.
-pub fn answer(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let waiting = harness::build::waiting();
         if waiting.is_empty() {
@@ -226,6 +226,7 @@ pub fn answer(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             say!(Dim, "{} questions wait: the first one now.", waiting.len());
         }
         tokio::task::spawn_blocking(harness::build::answer).await?;
+        let _ = harness::repl::sync_new_feature(&call.config);
         Ok(Flow::Continue)
     })
 }

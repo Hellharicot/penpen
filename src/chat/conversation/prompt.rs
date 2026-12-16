@@ -119,7 +119,9 @@ impl Conversation {
                 );
                 let percent = self.last_context.map_or(0.0, |v| v.percent());
                 output.insert("consume_percent", percent.to_string());
-                output.insert("consume_cost", format_cost(u.cost_usd));
+                if u.input_tokens + u.output_tokens > 0 || u.cost_usd > 0.0 {
+                    output.insert("consume_cost", format_cost(u.cost_usd));
+                }
             }
             output.insert("code_branch", current_branch().unwrap_or_default());
         } else {

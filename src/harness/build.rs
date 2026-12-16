@@ -78,7 +78,13 @@ pub fn stop() -> bool {
     if let Some(signal) = SIGNAL.lock().as_ref() {
         signal.set_ctrlc();
     }
+    // Wake any question blocked waiting for `:answer` so the build can exit cleanly.
+    CHANGED.notify_all();
     true
+}
+
+fn is_stopped() -> bool {
+    SIGNAL.lock().as_ref().is_some_and(|s| s.aborted_ctrlc())
 }
 
 /// What the build leaves to the design, for the user's next message: a feature closed, or
@@ -151,10 +157,14 @@ impl Drop for Turn {
 }
 
 /// In the build, waits until the user gives it the terminal with `:answer`. Anywhere else,
-/// or while the build has it already, it is there at once.
-pub fn turn(title: &str) -> Turn {
+/// or while the build has it already, it is there at once. Returns `None` if the build was
+/// stopped (`:stop`) before the turn was granted.
+pub fn turn(title: &str) -> Option<Turn> {
     if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
-        return Turn { id: None };
+        return Some(Turn { id: None });
+    }
+    if is_stopped() {
+        return None;
     }
     let mut queue = QUEUE.lock();
     let id = queue.next;
@@ -164,9 +174,25 @@ pub fn turn(title: &str) -> Turn {
     step(&format!("waits for you: {} — `:answer`", first_line(title)));
     let mut queue = QUEUE.lock();
     while queue.granted != Some(id) {
+        if is_stopped() {
+            queue.waiting.retain(|(v, _)| *v != id);
+            return None;
+        }
         CHANGED.wait(&mut queue);
     }
-    Turn { id: Some(id) }
+    Some(Turn { id: Some(id) })
+}
+
+/// Async version of [`turn`] that does not block the build's Tokio runtime thread.
+pub async fn turn_async(title: &str) -> Option<Turn> {
+    if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
+        return Some(Turn { id: None });
+    }
+    let title = title.to_string();
+    tokio::task::spawn_blocking(move || turn(&title))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn first_line(text: &str) -> &str {
@@ -229,7 +255,7 @@ impl Ui for LaneUi {
     }
 
     fn choose(&self, title: &str, options: &[String]) -> Option<usize> {
-        let _turn = turn(title);
+        let _turn = turn(title)?;
         Terminal.choose(title, options)
     }
 
@@ -240,32 +266,32 @@ impl Ui for LaneUi {
         chosen: &[usize],
         help: &str,
     ) -> Option<Vec<usize>> {
-        let _turn = turn(title);
+        let _turn = turn(title)?;
         Terminal.choose_many(title, options, chosen, help)
     }
 
     fn secret(&self, prompt: &str, help: &str) -> Option<String> {
-        let _turn = turn(prompt);
+        let _turn = turn(prompt)?;
         Terminal.secret(prompt, help)
     }
 
     fn pick(&self, pick: &Pick) -> Option<usize> {
-        let _turn = turn(&pick.title);
+        let _turn = turn(&pick.title)?;
         Terminal.pick(pick)
     }
 
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
-        let _turn = turn(prompt);
+        let _turn = turn(prompt)?;
         Terminal.confirm(prompt, default_yes)
     }
 
     fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
-        let _turn = turn(prompt);
+        let _turn = turn(prompt)?;
         Terminal.edit_text(prompt, initial)
     }
 
     fn answer(&self, prompt: &str) -> Option<String> {
-        let _turn = turn(prompt);
+        let _turn = turn(prompt)?;
         Terminal.answer(prompt)
     }
 
@@ -306,7 +332,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let handle =
             crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
-                let turn = turn("Commit T-3?\nwith its diff");
+                let turn = turn("Commit T-3?\nwith its diff").unwrap();
                 sender.send(super::is_quiet()).unwrap();
                 drop(turn);
             })
@@ -319,5 +345,28 @@ mod tests {
         handle.join().unwrap();
         assert!(!receiver.recv().unwrap(), "it has the terminal");
         assert!(waiting().is_empty());
+    }
+
+    #[test]
+    fn stop_wakes_a_waiting_question() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let signal = crate::utils::create_abort_signal();
+        *super::SIGNAL.lock() = Some(signal.clone());
+        super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
+        let handle =
+            crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
+                let got = super::turn_async("Run `cargo run`?").await;
+                sender.send(got.is_some()).unwrap();
+            })
+            .unwrap();
+        while waiting().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(super::stop());
+        handle.join().unwrap();
+        super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
+        *super::SIGNAL.lock() = None;
+        assert_eq!(receiver.recv().unwrap(), false, "aborted turn must return None");
+        assert!(waiting().is_empty(), "aborted question must be removed from queue");
     }
 }

@@ -116,11 +116,8 @@ async fn run_pilot_message(
     // What the build left to the design: a feature closed, or sent back to the specs.
     let mut pilot = pilot.to_string();
     let mut message = message.to_string();
-    if crate::harness::build::take_new_feature() {
-        crate::harness::routing::purge_ram(config)?;
-        crate::harness::start_afresh(config);
+    if sync_new_feature(config)? {
         pilot = "%specifier%".to_string();
-        crate::harness::set_dev_pilot(config, &pilot);
     }
     let left = crate::harness::build::take_for_design();
     if !left.is_empty() {
@@ -363,7 +360,7 @@ async fn run_pilot_turn(
             note_interruption(session.messages_mut());
         }
         dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
-        if let Ok((text, _, _, _, _)) = &result
+        if let Ok((text, _, _, _, _, _)) = &result
             && !text.is_empty()
             && let Some(session) = dev_state_mut(&mut config.conversation.write())
                 .pilot_session
@@ -429,9 +426,11 @@ async fn run_pilot_turn(
         );
     }
     let (text, ..) = result?;
-    // The session may have moved to another phase: the prompt shows its pilot. After
-    // `finish_backlog` it stays `%planner%` until the build takes the plan.
-    if let Ok(dir) = project_harness_dir()
+    // The design session may have moved to another phase: the prompt shows its pilot. After
+    // `finish_backlog` it stays `%planner%` until the build takes the plan. The build manages
+    // its own pilot (`%lead%` / `%reviewer%`).
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Design
+        && let Ok(dir) = project_harness_dir()
         && let Ok(phase) = crate::harness::state::current_phase(&dir)
         && let Some(pilot) = pilot_after_phase_sync(phase)
     {
@@ -443,7 +442,7 @@ async fn run_pilot_turn(
     }
     let (total_in, total_cached, total_out, total_cost) = {
         let cfg = config.conversation.read();
-        let u = &dev_state(&cfg).usage;
+        let u = dev_state(&cfg).usage_snapshot();
         (u.input_tokens, u.cached_tokens, u.output_tokens, u.cost_usd)
     };
     if let Ok((col, _)) = cursor::position()
@@ -566,6 +565,7 @@ async fn final_review(config: &AppContext, dir: &Path, abort_signal: &AbortSigna
     crate::harness::ensure_blackboard_file(dir, "review.md")?;
     crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
     crate::harness::state::set_tester_ran_tests(dir, false)?;
+    crate::harness::set_dev_pilot(config, "%reviewer%");
     about("");
     note(config, "final_review_start", "");
     say!(Next, "%reviewer% reviews the whole branch");
@@ -970,7 +970,11 @@ async fn correct_defects(
         .join("\n");
     let review_rounds = config.settings.harness_limits().review_rounds;
     if run.rejections >= review_rounds {
-        let _turn = crate::harness::build::turn(&format!("{id}: the reviews ask for changes"));
+        let Some(_turn) =
+            crate::harness::build::turn_async(&format!("{id}: the reviews ask for changes")).await
+        else {
+            return Ok(false);
+        };
         note(
             config,
             "limit_reached",
@@ -1600,7 +1604,11 @@ async fn ask_user_acceptance(
     subject: &lead::Subject,
 ) -> Result<Next> {
     let id = &subject.id;
-    let _turn = crate::harness::build::turn(&format!("{id} failed its acceptance"));
+    let Some(_turn) =
+        crate::harness::build::turn_async(&format!("{id} failed its acceptance")).await
+    else {
+        return Ok(Next::Stop);
+    };
     show!("{}", attempts::describe_failures(id));
     let deliverables = load_deliverables(dir)?;
     let Some(deliverable) = deliverables.into_iter().find(|d| d.id == *id) else {
@@ -1679,7 +1687,11 @@ async fn ask_user(
     task: &BacklogTask,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
-    let _turn = crate::harness::build::turn(&format!("{} failed", task.id));
+    let Some(_turn) =
+        crate::harness::build::turn_async(&format!("{} failed", task.id)).await
+    else {
+        return Ok(Next::Stop);
+    };
     show!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
@@ -1863,7 +1875,9 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         bail!("The review has no verdict yet");
     }
     let history = config.settings.harness.read().history;
-    let _turn = crate::harness::build::turn("What to do with the feature");
+    let Some(_turn) = crate::harness::build::turn_async("What to do with the feature").await else {
+        bail!("interrupted (CTRL+C)");
+    };
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -1977,6 +1991,19 @@ async fn ask_for_changes() -> Option<String> {
     let question = "What should change? (Enter: what the review says)";
     let answer = spawn_blocking(move || ReplPrompter.prompt(question)).await;
     answer.ok()?.ok().map(|v| v.trim().to_string())
+}
+
+/// Applies a pending feature close signaled by the build lane so the design lane and REPL
+/// status bar reset immediately (pilot, sessions, usage) instead of waiting for the next message.
+pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
+    if !crate::harness::build::take_new_feature() {
+        return Ok(false);
+    }
+    crate::harness::routing::purge_ram(config)?;
+    crate::harness::routing::set_next_prompted(false);
+    crate::harness::start_afresh(config);
+    crate::harness::set_dev_pilot(config, "%specifier%");
+    Ok(true)
 }
 
 /// With an empty blackboard: nothing is left of the previous one.
