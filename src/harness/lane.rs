@@ -1,10 +1,12 @@
-//! The two lanes of CODE mode: the design, which the user talks to, and the build, which
-//! runs on its own thread with a runtime of its own. Each thread knows its lane, so the UI
-//! can tell the questions of the build from those of the design, and the log what each row
-//! is about.
+//! The three lanes of CODE mode:
+//! - `Design` (foreground): the specs, which the user talks to (`%specifier%`).
+//! - `Plan` (background): audit and planning of a locked increment (`%auditor%`, `%planner%`).
+//! - `Build` (background): the deliverables, built and reviewed one at a time (`%lead%`, `%reviewer%`).
 //!
-//! The build has its own copy of the conversation: its pilot, its sessions, what it spent.
-//! What the lanes share is the blackboard, whose files have one writer at a time (`lock`).
+//! Each thread knows its lane, so the UI can route output and prompts to the right circuit,
+//! and the activity log knows what each row is about. Each background lane gets its own copy
+//! of the conversation (its pilot, its sessions) while sharing token usage and the blackboard
+//! (whose files have one writer at a time via `lock`).
 use crate::chat::AppContext;
 
 use anyhow::{Context, Result};
@@ -17,26 +19,36 @@ use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Lane {
-    /// The specs, the audit and the plan: the user talks to it.
+    /// The specs: the user talks to `%specifier%`.
     #[default]
     Design,
+    /// Audit and planning of a locked increment (`%auditor%`, `%planner%`).
+    Plan,
     /// The deliverables, built and reviewed one at a time.
     Build,
 }
 
 impl Lane {
+    pub const COUNT: usize = 3;
+
     pub fn index(self) -> usize {
         match self {
             Self::Design => 0,
-            Self::Build => 1,
+            Self::Plan => 1,
+            Self::Build => 2,
         }
     }
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Design => "design",
+            Self::Plan => "plan",
             Self::Build => "build",
         }
+    }
+
+    pub fn is_background(self) -> bool {
+        self != Self::Design
     }
 }
 
@@ -44,7 +56,7 @@ thread_local! {
     static LANE: Cell<Lane> = const { Cell::new(Lane::Design) };
 }
 
-/// The lane of the calling thread: the design, unless it belongs to the build.
+/// The lane of the calling thread: `Design`, unless it belongs to `Plan` or `Build`.
 pub fn current() -> Lane {
     LANE.with(Cell::get)
 }
@@ -53,14 +65,58 @@ fn mark(lane: Lane) {
     LANE.with(|v| v.set(lane));
 }
 
-/// What the build works with: the same settings, tools and blackboard, and a copy of the
-/// conversation of its own.
-pub fn build_context(config: &AppContext) -> AppContext {
+/// What a background lane works with: the same settings, tools and blackboard, and a copy
+/// of the conversation of its own (sharing the `Arc<Mutex<TokenUsage>>`).
+pub fn lane_context(config: &AppContext) -> AppContext {
     let conversation = config.conversation.read().clone();
     AppContext {
         conversation: Arc::new(RwLock::new(conversation)),
         ..config.clone()
     }
+}
+
+/// Alias kept for tests.
+#[cfg(test)]
+pub fn build_context(config: &AppContext) -> AppContext {
+    lane_context(config)
+}
+
+fn spawn_lane<F, Fut>(
+    lane: Lane,
+    thread_name: &str,
+    config: &AppContext,
+    work: F,
+) -> Result<JoinHandle<()>>
+where
+    F: FnOnce(AppContext) -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    let config = lane_context(config);
+    let label = lane.as_str();
+    std::thread::Builder::new()
+        .name(thread_name.to_string())
+        .spawn(move || {
+            mark(lane);
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .on_thread_start(move || mark(lane))
+                .build();
+            match runtime {
+                Ok(runtime) => runtime.block_on(work(config)),
+                Err(err) => crate::utils::ui::say!(Failed, "The {label} lane cannot start: {err}"),
+            }
+        })
+        .with_context(|| format!("Unable to start the {label} lane"))
+}
+
+/// Runs `work` with a copy of `config` on the Plan lane thread whose runtime marks every
+/// one of its threads (including blocking prompt threads) as `Lane::Plan`.
+pub fn spawn_plan<F, Fut>(config: &AppContext, work: F) -> Result<JoinHandle<()>>
+where
+    F: FnOnce(AppContext) -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    spawn_lane(Lane::Plan, "penpen-plan", config, work)
 }
 
 /// Runs `work` with a copy of `config`, on a thread of its own whose runtime marks every
@@ -70,26 +126,12 @@ where
     F: FnOnce(AppContext) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
-    let config = build_context(config);
-    std::thread::Builder::new()
-        .name("penpen-build".to_string())
-        .spawn(move || {
-            mark(Lane::Build);
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .on_thread_start(|| mark(Lane::Build))
-                .build();
-            match runtime {
-                Ok(runtime) => runtime.block_on(work(config)),
-                Err(err) => crate::utils::ui::say!(Failed, "The build cannot start: {err}"),
-            }
-        })
-        .context("Unable to start the build")
+    spawn_lane(Lane::Build, "penpen-build", config, work)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Lane, build_context, current, spawn_build};
+    use super::{Lane, build_context, current, spawn_build, spawn_plan};
     use crate::chat::AppContext;
     use crate::harness::dev_state::{dev_state, dev_state_mut};
 
@@ -119,6 +161,30 @@ mod tests {
     }
 
     #[test]
+    fn plan_lane_has_its_own_conversation_and_knows_its_lane() {
+        let config = AppContext::default();
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("%specifier%".into());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let handle = spawn_plan(&config, move |plan| async move {
+            dev_state_mut(&mut plan.conversation.write()).pilot = Some("%auditor%".into());
+            let waiting = tokio::task::spawn_blocking(current).await.unwrap();
+            let pilot = dev_state(&plan.conversation.read()).pilot.clone();
+            sender.send((current(), waiting, pilot)).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        let (lane, waiting, pilot) = receiver.recv().unwrap();
+        assert_eq!((lane, waiting), (Lane::Plan, Lane::Plan));
+        assert_eq!(pilot.as_deref(), Some("%auditor%"));
+        assert_eq!(
+            dev_state(&config.conversation.read()).pilot.as_deref(),
+            Some("%specifier%"),
+            "design pilot is untouched"
+        );
+        assert_eq!(current(), Lane::Design);
+    }
+
+    #[test]
     fn usage_is_shared_between_design_and_build_and_resets_on_new_feature() {
         let config = AppContext::default();
         dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".into());
@@ -134,12 +200,18 @@ mod tests {
                 ..Default::default()
             });
         let seen = dev_state(&config.conversation.read()).usage_snapshot();
-        assert_eq!((seen.input_tokens, seen.output_tokens, seen.requests), (1_500, 250, 1));
+        assert_eq!(
+            (seen.input_tokens, seen.output_tokens, seen.requests),
+            (1_500, 250, 1)
+        );
 
         crate::harness::build::request_new_feature();
         assert!(crate::harness::repl::sync_new_feature(&config).unwrap());
         let after = dev_state(&config.conversation.read()).usage_snapshot();
-        assert_eq!((after.input_tokens, after.output_tokens, after.requests), (0, 0, 0));
+        assert_eq!(
+            (after.input_tokens, after.output_tokens, after.requests),
+            (0, 0, 0)
+        );
         assert_eq!(
             dev_state(&config.conversation.read()).pilot.as_deref(),
             Some("%specifier%")

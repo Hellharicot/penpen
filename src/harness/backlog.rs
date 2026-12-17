@@ -192,6 +192,7 @@ pub fn ensure_backlog_file(dir: &Path) -> Result<bool> {
 }
 
 /// Done or accepted, each one.
+#[cfg(test)]
 pub fn all_tasks_done(dir: &Path) -> Result<bool> {
     let tasks = load_backlog(dir)?;
     Ok(!tasks.is_empty() && tasks.iter().all(|t| t.status().is_closed()))

@@ -9,6 +9,12 @@ pub const PAUSED: char = '\u{f04c}';
 pub const NEXT: char = '\u{f061}';
 /// What takes some time.
 pub const WORKING: char = '\u{f013}';
+/// Waiting or in-progress timer (nf-fa-hourglass_half).
+pub const HOURGLASS: char = '\u{f252}';
+/// Elapsed duration (nf-fa-clock_o).
+pub const CLOCK: char = '\u{f017}';
+/// Compressed / archived history (nf-fa-archive).
+pub const ARCHIVE: char = '\u{f187}';
 
 pub const CURRENT: char = '\u{f111}';
 pub const AVAILABLE: char = '\u{f10c}';

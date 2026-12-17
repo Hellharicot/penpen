@@ -6,11 +6,13 @@ use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::chat::StateFlags;
 use crate::config::settings::{AutoMode, StatusSegment};
+use crate::harness::progress::HarnessProgress;
 use crate::utils::mascot;
 use crate::utils::style::Palette;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
+use unicode_width::UnicodeWidthChar;
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -32,6 +34,7 @@ pub enum AppCommand {
 pub enum MascotPose {
     Still(mascot::Eye),
     Idle(Duration),
+    WakeUp(Duration),
     Asking(mascot::Eye),
     Walking(Duration, mascot::Eye),
     Celebrate(Duration),
@@ -58,19 +61,34 @@ impl DiffPreview {
 }
 
 
-/// Mouse drag text selection within a single pane or diff window.
+/// Which scrollable document a mouse text selection is anchored inside.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionTarget {
+    Circuit(CircuitId),
+    DiffPreview,
+    DiffModal,
+}
+
+/// Mouse drag text selection in document coordinates (`(col, doc_row)`), so dragging
+/// past the viewport edge or scrolling with the mouse wheel extends selection smoothly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextSelection {
+    pub target: SelectionTarget,
     pub bounds: Rect,
-    pub start: (u16, u16),
-    pub end: (u16, u16),
+    /// Document-relative `(col, row)` where drag started (`col` is relative to `bounds.x`).
+    pub start: (usize, usize),
+    /// Document-relative `(col, row)` of the active drag end.
+    pub end: (usize, usize),
     pub active: bool,
     pub dragging: bool,
+    /// `-1` while dragging above top edge, `+1` below bottom edge, `0` inside bounds.
+    pub drag_edge_dir: i8,
+    pub last_drag_col: usize,
 }
 
 impl TextSelection {
     /// Returns `((start_col, start_row), (end_col, end_row))` in reading order.
-    pub fn ordered(&self) -> ((u16, u16), (u16, u16)) {
+    pub fn ordered(&self) -> ((usize, usize), (usize, usize)) {
         if (self.start.1, self.start.0) <= (self.end.1, self.end.0) {
             (self.start, self.end)
         } else {
@@ -78,22 +96,40 @@ impl TextSelection {
         }
     }
 
-    pub fn contains_cell(&self, col: u16, row: u16) -> bool {
-        if !self.active || !contains(self.bounds, col, row) {
+    pub fn contains_doc_cell(&self, doc_col: usize, doc_row: usize) -> bool {
+        if !self.active || self.bounds.width == 0 || self.bounds.height == 0 {
             return false;
         }
         let ((sc, sr), (ec, er)) = self.ordered();
-        if row < sr || row > er {
+        if doc_row < sr || doc_row > er {
             return false;
         }
-        let left = if row == sr { sc } else { self.bounds.x };
-        let right = if row == er {
-            ec
-        } else {
-            self.bounds.x + self.bounds.width.saturating_sub(1)
-        };
-        col >= left && col <= right
+        let max_col = (self.bounds.width as usize).saturating_sub(1);
+        let left = if doc_row == sr { sc } else { 0 };
+        let right = if doc_row == er { ec } else { max_col };
+        doc_col >= left && doc_col <= right
     }
+}
+
+/// Slices a line by terminal display columns `[col_start, col_end_inclusive]`.
+fn slice_display_cols(line: &str, col_start: usize, col_end_inclusive: usize) -> String {
+    if col_start > col_end_inclusive {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut col = 0usize;
+    for ch in line.chars() {
+        let w = ch.width().unwrap_or(0);
+        let char_end = if w == 0 { col } else { col + w - 1 };
+        if char_end >= col_start && col <= col_end_inclusive {
+            out.push(ch);
+        }
+        col += w;
+        if col > col_end_inclusive {
+            break;
+        }
+    }
+    out.trim_end().to_string()
 }
 
 /// Snapshot of the last drawn terminal cells so mouse selection extracts exact visible text.
@@ -113,24 +149,29 @@ impl ScreenGrid {
         self.cells.get(idx).map(String::as_str).unwrap_or("")
     }
 
-    pub fn extract(&self, sel: &TextSelection) -> String {
+    pub fn extract_visible(&self, sel: &TextSelection, scroll_top: usize) -> String {
         if !sel.active || sel.bounds.width == 0 || sel.bounds.height == 0 {
             return String::new();
         }
         let ((sc, sr), (ec, er)) = sel.ordered();
         let b_left = sel.bounds.x;
-        let b_right = sel.bounds.x + sel.bounds.width.saturating_sub(1);
-        let b_top = sel.bounds.y;
-        let b_bottom = sel.bounds.y + sel.bounds.height.saturating_sub(1);
-        let sr = sr.clamp(b_top, b_bottom);
-        let er = er.clamp(b_top, b_bottom);
-        let mut lines = Vec::with_capacity((er - sr + 1) as usize);
-        for row in sr..=er {
-            let c0 = if row == sr { sc.clamp(b_left, b_right) } else { b_left };
-            let c1 = if row == er { ec.clamp(b_left, b_right) } else { b_right };
+        let max_rel_c = (sel.bounds.width as usize).saturating_sub(1);
+        let max_rel_r = (sel.bounds.height as usize).saturating_sub(1);
+        let vis_top = scroll_top;
+        let vis_bot = scroll_top + max_rel_r;
+        let from_r = sr.max(vis_top);
+        let to_r = er.min(vis_bot);
+        if from_r > to_r {
+            return String::new();
+        }
+        let mut lines = Vec::with_capacity(to_r - from_r + 1);
+        for doc_r in from_r..=to_r {
+            let screen_r = sel.bounds.y + (doc_r - vis_top) as u16;
+            let c0 = if doc_r == sr { sc.min(max_rel_c) } else { 0 };
+            let c1 = if doc_r == er { ec.min(max_rel_c) } else { max_rel_c };
             let mut line = String::new();
-            for col in c0..=c1 {
-                line.push_str(self.cell(col, row));
+            for rel_c in c0..=c1 {
+                line.push_str(self.cell(b_left + rel_c as u16, screen_r));
             }
             lines.push(line.trim_end().to_string());
         }
@@ -170,7 +211,9 @@ pub struct StatusSnapshot {
     pub color: bool,
     pub flags: StateFlags,
     pub is_dev: bool,
+    pub plan_running: bool,
     pub build_running: bool,
+    pub progress: Option<HarnessProgress>,
     pub auto_mode: AutoMode,
     pub auto_modes: Vec<AutoMode>,
     pub mascot_speech_chance: u8,
@@ -185,7 +228,9 @@ impl Default for StatusSnapshot {
             color: true,
             flags: StateFlags::empty(),
             is_dev: false,
+            plan_running: false,
             build_running: false,
+            progress: None,
             auto_mode: AutoMode::Normal,
             auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
             mascot_speech_chance: crate::config::settings::DEFAULT_MASCOT_SPEECH_CHANCE,
@@ -196,6 +241,7 @@ impl Default for StatusSnapshot {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LayoutRegions {
     pub tab_design: Rect,
+    pub tab_plan: Rect,
     pub tab_build: Rect,
     pub btn_split: Rect,
     pub btn_think: Rect,
@@ -205,16 +251,18 @@ pub struct LayoutRegions {
     pub pending_bar: Rect,
     pub diff_window: Rect,
     pub diff_inner: Rect,
-    pub pane_primary: Rect,
-    pub pane_primary_inner: Rect,
-    pub pane_secondary: Rect,
-    pub pane_secondary_inner: Rect,
+    pub plan_window: Rect,
+    pub plan_inner: Rect,
+    pub sidebar: Rect,
+    pub pane_rects: [Rect; CircuitId::COUNT],
+    pub pane_inner_rects: [Rect; CircuitId::COUNT],
 }
 
 pub struct TuiApp {
-    pub buffers: [CircuitBuffer; 2],
+    pub buffers: [CircuitBuffer; CircuitId::COUNT],
     pub active: CircuitId,
     pub split: bool,
+    pub show_progress: bool,
     pub show_thinking: bool,
     pub fold_tools: bool,
     pub mouse_enabled: bool,
@@ -228,14 +276,22 @@ pub struct TuiApp {
     pub speech: Option<mascot::SpeechBubble>,
     pub walking_since: Option<Instant>,
     pub celebrate_since: Option<Instant>,
+    pub wakeup_since: Option<Instant>,
     pub last_activity: Instant,
     pub last_idle_quip: Option<Instant>,
     pub pending_input: Option<String>,
     pub pending_interrupt_requested: bool,
     pub notice: Option<(String, Instant)>,
     pub selection: Option<TextSelection>,
+    last_drag_scroll: Option<Instant>,
     pub screen_grid: ScreenGrid,
     last_click: Option<(Instant, u16, u16)>,
+    pub progress_scroll: usize,
+    pub progress_max_scroll: usize,
+    pub plan_overlay_open: bool,
+    pub plan_overlay_scroll: usize,
+    pub plan_overlay_max_scroll: usize,
+    pub plan_overlay_page_h: usize,
     pub quit_requested: bool,
     pub should_quit: bool,
     pub last_view_height: usize,
@@ -245,9 +301,14 @@ impl TuiApp {
     pub fn new(edit_style: EditStyle, show_thinking: bool, mouse_enabled: bool) -> Self {
         let now = Instant::now();
         Self {
-            buffers: [CircuitBuffer::default(), CircuitBuffer::default()],
+            buffers: [
+                CircuitBuffer::default(),
+                CircuitBuffer::default(),
+                CircuitBuffer::default(),
+            ],
             active: CircuitId::Design,
             split: false,
+            show_progress: true,
             show_thinking,
             fold_tools: false,
             mouse_enabled,
@@ -261,14 +322,22 @@ impl TuiApp {
             speech: None,
             walking_since: None,
             celebrate_since: None,
+            wakeup_since: None,
             last_activity: now,
             last_idle_quip: None,
             pending_input: None,
             pending_interrupt_requested: false,
             notice: None,
             selection: None,
+            last_drag_scroll: None,
             screen_grid: ScreenGrid::default(),
             last_click: None,
+            progress_scroll: 0,
+            progress_max_scroll: 0,
+            plan_overlay_open: false,
+            plan_overlay_scroll: 0,
+            plan_overlay_max_scroll: 0,
+            plan_overlay_page_h: 12,
             quit_requested: false,
             should_quit: false,
             last_view_height: 20,
@@ -283,13 +352,39 @@ impl TuiApp {
         &mut self.buffers[circuit.index()]
     }
 
+    /// Which secondary background circuit is paired with `Design` in 2-pane split mode
+    /// (on terminals narrower than 120 columns).
+    pub fn split_secondary(&self) -> CircuitId {
+        match self.active {
+            CircuitId::Plan => CircuitId::Plan,
+            CircuitId::Build => CircuitId::Build,
+            CircuitId::Design => {
+                if self.status.plan_running && !self.status.build_running {
+                    CircuitId::Plan
+                } else {
+                    CircuitId::Build
+                }
+            }
+        }
+    }
+
     pub fn is_visible(&self, circuit: CircuitId) -> bool {
-        self.split || self.active == circuit
+        if !self.split {
+            return self.active == circuit;
+        }
+        let any_drawn = self.regions.pane_rects.iter().any(|r| r.width > 0);
+        if any_drawn {
+            self.regions.pane_rects[circuit.index()].width > 0
+        } else {
+            true
+        }
     }
 
     pub fn is_mascot_walking(&self) -> bool {
         self.buffer(CircuitId::Design).is_active()
+            || self.buffer(CircuitId::Plan).spinner.is_some()
             || self.buffer(CircuitId::Build).spinner.is_some()
+            || self.status.plan_running
             || self.status.build_running
     }
 
@@ -300,8 +395,15 @@ impl TuiApp {
     }
 
     pub fn note_activity(&mut self, now: Instant) {
+        let was_idle =
+            now.saturating_duration_since(self.last_activity) >= mascot::IDLE_FIRST_DELAY;
         self.last_activity = now;
         self.last_idle_quip = None;
+        if was_idle {
+            // Waking up from idle triggers PenPen's hop and resets any lingering mood to normal.
+            mascot::set_mood(mascot::Eye::Open);
+            self.wakeup_since = Some(now);
+        }
     }
 
     pub fn trigger_mascot_speech(&mut self, trigger: mascot::SpeechTrigger, now: Instant) {
@@ -316,11 +418,13 @@ impl TuiApp {
         }
         if self.is_mascot_asking() {
             self.celebrate_since = None;
+            self.wakeup_since = None;
             let eye = self.blink.eye_at(now, mascot::Eye::Open);
             return MascotPose::Asking(eye);
         }
         if self.is_mascot_walking() {
             self.celebrate_since = None;
+            self.wakeup_since = None;
             let started_walking = self.walking_since.is_none();
             let since = *self.walking_since.get_or_insert(now);
             if started_walking {
@@ -343,8 +447,19 @@ impl TuiApp {
             }
             self.celebrate_since = None;
         }
+        if let Some(since) = self.wakeup_since {
+            let elapsed = now.saturating_duration_since(since);
+            if elapsed < mascot::WAKEUP_DURATION {
+                return MascotPose::WakeUp(elapsed);
+            }
+            self.wakeup_since = None;
+        }
         let idle_elapsed = now.saturating_duration_since(self.last_activity);
         if idle_elapsed >= mascot::IDLE_FIRST_DELAY {
+            // Once PenPen settles into idle, clear any prior rest tint so waking returns to normal.
+            if mascot::mood() != mascot::Eye::Open {
+                mascot::set_mood(mascot::Eye::Open);
+            }
             let due_quip = self.speech.is_none()
                 && self
                     .last_idle_quip
@@ -382,7 +497,20 @@ impl TuiApp {
         Some(line)
     }
 
+    /// Updates the status snapshot and resets CODE-only view state when returning to CHAT mode.
+    pub fn set_status(&mut self, snapshot: StatusSnapshot) {
+        let is_dev = snapshot.is_dev;
+        self.status = snapshot;
+        if !is_dev {
+            self.active = CircuitId::Design;
+            self.split = false;
+        }
+    }
+
     pub fn select_circuit(&mut self, circuit: CircuitId) {
+        if !self.status.is_dev && circuit != CircuitId::Design {
+            return;
+        }
         self.active = circuit;
         self.buffers[circuit.index()].mark_read();
         if self.active_modal.is_none() && self.has_queued_prompt_for(circuit) {
@@ -390,7 +518,32 @@ impl TuiApp {
         }
     }
 
+    pub fn open_plan_overlay(&mut self) {
+        if !self.status.is_dev {
+            return;
+        }
+        self.plan_overlay_open = true;
+        self.plan_overlay_scroll = 0;
+        self.selection = None;
+    }
+
+    pub fn close_plan_overlay(&mut self) {
+        self.plan_overlay_open = false;
+    }
+
+    pub fn toggle_plan_overlay(&mut self) {
+        if self.plan_overlay_open {
+            self.close_plan_overlay();
+        } else {
+            self.open_plan_overlay();
+        }
+    }
+
     pub fn toggle_split(&mut self) {
+        if !self.status.is_dev {
+            self.split = false;
+            return;
+        }
         self.split = !self.split;
         if self.split {
             for buf in &mut self.buffers {
@@ -416,11 +569,26 @@ impl TuiApp {
             .count()
     }
 
-    pub fn first_queued_build_title(&self) -> Option<&str> {
+    pub fn first_queued_background_prompt(&self) -> Option<(CircuitId, &str)> {
         self.queued_prompts
             .iter()
-            .find(|(c, _)| *c == CircuitId::Build)
-            .map(|(_, req)| req.title())
+            .find(|(c, _)| c.is_background())
+            .map(|(c, req)| (*c, req.title()))
+    }
+
+    pub fn open_next_background_prompt(&mut self) -> bool {
+        let prefer = if self.active.is_background() && self.has_queued_prompt_for(self.active) {
+            Some(self.active)
+        } else {
+            self.queued_prompts
+                .iter()
+                .find(|(c, _)| c.is_background())
+                .map(|(c, _)| *c)
+        };
+        let Some(target) = prefer else {
+            return false;
+        };
+        self.open_next_prompt(Some(target))
     }
 
     fn has_queued_prompt_for(&self, circuit: CircuitId) -> bool {
@@ -459,6 +627,7 @@ impl TuiApp {
                 if !busy {
                     buf.spinner = None;
                     buf.stream_end();
+                    buf.finish_active_tools();
                 }
             }
             TuiEvent::Show { circuit, message } => {
@@ -543,9 +712,18 @@ impl TuiApp {
                     last_page_h: 16,
                 });
             }
+            TuiEvent::ToolEnd { circuit } => {
+                self.buffer_mut(circuit).tool_end();
+            }
+            TuiEvent::SelectCircuit { circuit } => {
+                self.select_circuit(circuit);
+            }
+            TuiEvent::Clear { circuit } => {
+                self.buffer_mut(circuit).clear();
+            }
             TuiEvent::OpenBuildPrompt => {
-                if !self.open_next_prompt(Some(CircuitId::Build)) {
-                    self.set_notice("The build asks nothing.");
+                if !self.open_next_background_prompt() {
+                    self.set_notice("Neither plan nor build asks anything.");
                 }
             }
             TuiEvent::Shutdown => {
@@ -563,9 +741,13 @@ impl TuiApp {
         }
         if self.has_queued_prompt_for(CircuitId::Design) {
             self.open_next_prompt(Some(CircuitId::Design));
-        } else if self.is_visible(CircuitId::Build) && self.has_queued_prompt_for(CircuitId::Build)
-        {
-            self.open_next_prompt(Some(CircuitId::Build));
+            return;
+        }
+        for circuit in [CircuitId::Plan, CircuitId::Build] {
+            if self.is_visible(circuit) && self.has_queued_prompt_for(circuit) {
+                self.open_next_prompt(Some(circuit));
+                return;
+            }
         }
     }
 
@@ -622,6 +804,52 @@ impl TuiApp {
             return AppCommand::None;
         }
 
+        if self.status.is_dev && self.plan_overlay_open {
+            let page = self.plan_overlay_page_h.saturating_sub(2).max(4);
+            match (key.code, key.modifiers) {
+                (KeyCode::Esc, _)
+                | (KeyCode::Char('q'), KeyModifiers::NONE)
+                | (KeyCode::Enter, KeyModifiers::NONE)
+                | (KeyCode::Char('b'), KeyModifiers::ALT)
+                | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                    self.close_plan_overlay();
+                }
+                (KeyCode::Char('a'), KeyModifiers::ALT) => {
+                    self.close_plan_overlay();
+                    if !self.open_next_background_prompt() {
+                        self.set_notice("No pending plan or build prompt");
+                    }
+                }
+                (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
+                    self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(1);
+                }
+                (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
+                    self.plan_overlay_scroll =
+                        (self.plan_overlay_scroll + 1).min(self.plan_overlay_max_scroll);
+                }
+                (KeyCode::PageUp, _)
+                | (KeyCode::Char('u'), KeyModifiers::CONTROL)
+                | (KeyCode::Char('b'), KeyModifiers::NONE) => {
+                    self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(page);
+                }
+                (KeyCode::PageDown, _)
+                | (KeyCode::Char('d'), KeyModifiers::CONTROL)
+                | (KeyCode::Char('f'), KeyModifiers::NONE)
+                | (KeyCode::Char(' '), KeyModifiers::NONE) => {
+                    self.plan_overlay_scroll =
+                        (self.plan_overlay_scroll + page).min(self.plan_overlay_max_scroll);
+                }
+                (KeyCode::Home, _) | (KeyCode::Char('g'), KeyModifiers::NONE) => {
+                    self.plan_overlay_scroll = 0;
+                }
+                (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
+                    self.plan_overlay_scroll = self.plan_overlay_max_scroll;
+                }
+                _ => {}
+            }
+            return AppCommand::None;
+        }
+
         // Global navigation & view shortcuts
         if self.input.completion.is_none() && key.code == KeyCode::BackTab {
             let next = self.status.auto_mode.next_in(&self.status.auto_modes);
@@ -636,23 +864,44 @@ impl TuiApp {
                 return AppCommand::None;
             }
             (KeyCode::Char('2'), KeyModifiers::ALT) | (KeyCode::F(2), _) => {
+                self.select_circuit(CircuitId::Plan);
+                return AppCommand::None;
+            }
+            (KeyCode::Char('3'), KeyModifiers::ALT) | (KeyCode::F(3), _) => {
                 self.select_circuit(CircuitId::Build);
                 return AppCommand::None;
             }
             (KeyCode::Tab, KeyModifiers::ALT) | (KeyCode::Tab, KeyModifiers::CONTROL) => {
-                let next = match self.active {
-                    CircuitId::Design => CircuitId::Build,
-                    CircuitId::Build => CircuitId::Design,
-                };
-                self.select_circuit(next);
+                if self.status.is_dev {
+                    let next = match self.active {
+                        CircuitId::Design => CircuitId::Plan,
+                        CircuitId::Plan => CircuitId::Build,
+                        CircuitId::Build => CircuitId::Design,
+                    };
+                    self.select_circuit(next);
+                }
                 return AppCommand::None;
             }
             (KeyCode::Char('s'), KeyModifiers::ALT) => {
                 self.toggle_split();
                 return AppCommand::None;
             }
-            (KeyCode::Char('t'), KeyModifiers::CONTROL)
-            | (KeyCode::Char('t'), KeyModifiers::ALT) => {
+            (KeyCode::Char('p'), KeyModifiers::ALT) => {
+                if self.status.is_dev {
+                    self.show_progress = !self.show_progress;
+                    let state = if self.show_progress { "shown" } else { "hidden" };
+                    self.set_notice(format!("Progress panel {state}"));
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::Char('b'), KeyModifiers::ALT) => {
+                if self.status.is_dev {
+                    self.toggle_plan_overlay();
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::Char('r'), KeyModifiers::ALT)
+            | (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
                 self.show_thinking = !self.show_thinking;
                 for buf in &mut self.buffers {
                     buf.clear_thinking_fold_overrides();
@@ -661,7 +910,8 @@ impl TuiApp {
                 self.set_notice(format!("Reasoning {state}"));
                 return AppCommand::None;
             }
-            (KeyCode::Char('z'), KeyModifiers::ALT) => {
+            (KeyCode::Char('t'), KeyModifiers::ALT)
+            | (KeyCode::Char('z'), KeyModifiers::ALT) => {
                 self.fold_tools = !self.fold_tools;
                 for buf in &mut self.buffers {
                     buf.set_all_tools_folded(self.fold_tools);
@@ -671,8 +921,8 @@ impl TuiApp {
                 return AppCommand::None;
             }
             (KeyCode::Char('a'), KeyModifiers::ALT) => {
-                if !self.open_next_prompt(Some(CircuitId::Build)) {
-                    self.set_notice("No pending build prompt");
+                if !self.open_next_background_prompt() {
+                    self.set_notice("No pending plan or build prompt");
                 }
                 return AppCommand::None;
             }
@@ -778,8 +1028,8 @@ impl TuiApp {
             }
             InputAction::Submit(line) => {
                 if line.trim() == ":answer" {
-                    if !self.open_next_prompt(Some(CircuitId::Build)) {
-                        self.set_notice("The build asks nothing.");
+                    if !self.open_next_background_prompt() {
+                        self.set_notice("Neither plan nor build asks anything.");
                     }
                     return AppCommand::None;
                 }
@@ -818,32 +1068,82 @@ impl TuiApp {
         }
         let (col, row) = (mouse.column, mouse.row);
 
-        // Ongoing drag selection completes cleanly regardless of overlays.
+        // Ongoing drag selection (including edge-drag auto-scroll and wheel-while-dragging)
+        // completes cleanly regardless of overlays.
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some(sel) = &mut self.selection
+                if let Some(sel) = self.selection
                     && sel.dragging
                 {
-                    let cx = col.clamp(
-                        sel.bounds.x,
-                        sel.bounds.x + sel.bounds.width.saturating_sub(1),
-                    );
-                    let cy = row.clamp(
-                        sel.bounds.y,
-                        sel.bounds.y + sel.bounds.height.saturating_sub(1),
-                    );
-                    sel.end = (cx, cy);
-                    if sel.end != sel.start {
-                        sel.active = true;
+                    let b = sel.bounds;
+                    let cx = col.clamp(b.x, b.x + b.width.saturating_sub(1));
+                    let doc_col = (cx - b.x) as usize;
+                    let (edge_dir, scroll_delta, rel_row) = if row < b.y {
+                        let dist = (b.y - row).clamp(1, 3) as isize;
+                        (-1i8, -dist, 0usize)
+                    } else if row >= b.y + b.height {
+                        let dist = (row - (b.y + b.height) + 1).clamp(1, 3) as isize;
+                        (1i8, dist, (b.height as usize).saturating_sub(1))
+                    } else {
+                        (0i8, 0isize, (row - b.y) as usize)
+                    };
+                    if scroll_delta != 0 {
+                        self.scroll_selection_target(sel.target, scroll_delta);
+                        self.last_drag_scroll = Some(Instant::now());
+                    } else {
+                        self.last_drag_scroll = None;
+                    }
+                    let scroll_top = self.selection_scroll_top(sel.target);
+                    let max_doc_row = self
+                        .selection_line_count(sel.target)
+                        .saturating_sub(1);
+                    let doc_row = (scroll_top + rel_row).min(max_doc_row);
+                    if let Some(sel) = &mut self.selection {
+                        sel.end = (doc_col, doc_row);
+                        sel.drag_edge_dir = edge_dir;
+                        sel.last_drag_col = doc_col;
+                        if sel.end != sel.start || scroll_delta != 0 {
+                            sel.active = true;
+                        }
                     }
                     return AppCommand::None;
                 }
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                if self.selection.is_some_and(|s| s.dragging) =>
+            {
+                let delta = if matches!(mouse.kind, MouseEventKind::ScrollUp) {
+                    -3isize
+                } else {
+                    3isize
+                };
+                if let Some(sel) = self.selection {
+                    self.scroll_selection_target(sel.target, delta);
+                    let b = sel.bounds;
+                    let cx = col.clamp(b.x, b.x + b.width.saturating_sub(1));
+                    let cy = row.clamp(b.y, b.y + b.height.saturating_sub(1));
+                    let doc_col = (cx - b.x) as usize;
+                    let rel_row = (cy - b.y) as usize;
+                    let scroll_top = self.selection_scroll_top(sel.target);
+                    let max_doc_row = self
+                        .selection_line_count(sel.target)
+                        .saturating_sub(1);
+                    let doc_row = (scroll_top + rel_row).min(max_doc_row);
+                    if let Some(sel) = &mut self.selection {
+                        sel.end = (doc_col, doc_row);
+                        sel.last_drag_col = doc_col;
+                        sel.active = true;
+                    }
+                }
+                return AppCommand::None;
             }
             MouseEventKind::Up(MouseButton::Left) => {
                 if let Some(mut sel) = self.selection
                     && sel.dragging
                 {
                     sel.dragging = false;
+                    sel.drag_edge_dir = 0;
+                    self.last_drag_scroll = None;
                     if sel.active {
                         self.selection = Some(sel);
                         return self.copy_selection(&sel);
@@ -862,24 +1162,29 @@ impl TuiApp {
             match mouse.kind {
                 MouseEventKind::ScrollUp => {
                     self.selection = None;
-                    if !modal.is_inline() {
+                    if !modal.is_inline() || modal.contains_list_point(col, row) {
                         modal.handle_scroll(-3);
                     } else if contains(self.regions.diff_window, col, row)
                         && let Some(diff) = &mut self.diff_preview
                     {
                         diff.scroll_by(-3);
+                    } else if contains(self.regions.sidebar, col, row) {
+                        self.progress_scroll = self.progress_scroll.saturating_sub(3);
                     } else if let Some(target) = self.circuit_at(col, row) {
                         self.buffer_mut(target).scroll_up(3);
                     }
                 }
                 MouseEventKind::ScrollDown => {
                     self.selection = None;
-                    if !modal.is_inline() {
+                    if !modal.is_inline() || modal.contains_list_point(col, row) {
                         modal.handle_scroll(3);
                     } else if contains(self.regions.diff_window, col, row)
                         && let Some(diff) = &mut self.diff_preview
                     {
                         diff.scroll_by(3);
+                    } else if contains(self.regions.sidebar, col, row) {
+                        self.progress_scroll =
+                            (self.progress_scroll + 3).min(self.progress_max_scroll);
                     } else if let Some(target) = self.circuit_at(col, row) {
                         self.buffer_mut(target).scroll_down(3);
                     }
@@ -889,9 +1194,20 @@ impl TuiApp {
                         if let Some(bounds) = modal.diff_inner_rect()
                             && contains(bounds, col, row)
                         {
-                            return self.begin_selection(bounds, col, row);
+                            return self.begin_selection(
+                                SelectionTarget::DiffModal,
+                                bounds,
+                                col,
+                                row,
+                            );
                         }
                         self.selection = None;
+                        if !modal.contains_list_point(col, row) {
+                            if let Some(m) = self.active_modal.take() {
+                                m.cancel();
+                            }
+                            self.promote_waiting_modal();
+                        }
                         return AppCommand::None;
                     }
                     if modal.contains_list_point(col, row) {
@@ -901,11 +1217,33 @@ impl TuiApp {
                             self.promote_waiting_modal();
                         }
                     } else if modal.is_inline()
-                        && let Some(bounds) = self.selectable_bounds_at(col, row)
+                        && let Some((target, bounds)) = self.selectable_target_at(col, row)
                     {
-                        return self.begin_selection(bounds, col, row);
+                        return self.begin_selection(target, bounds, col, row);
                     } else {
                         self.selection = None;
+                    }
+                }
+                _ => {}
+            }
+            return AppCommand::None;
+        }
+
+        if self.status.is_dev && self.plan_overlay_open {
+            match mouse.kind {
+                MouseEventKind::ScrollUp => {
+                    self.selection = None;
+                    self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(3);
+                }
+                MouseEventKind::ScrollDown => {
+                    self.selection = None;
+                    self.plan_overlay_scroll =
+                        (self.plan_overlay_scroll + 3).min(self.plan_overlay_max_scroll);
+                }
+                MouseEventKind::Down(MouseButton::Left) => {
+                    self.selection = None;
+                    if !contains(self.regions.plan_window, col, row) {
+                        self.close_plan_overlay();
                     }
                 }
                 _ => {}
@@ -920,6 +1258,8 @@ impl TuiApp {
                     && let Some(diff) = &mut self.diff_preview
                 {
                     diff.scroll_by(-3);
+                } else if contains(self.regions.sidebar, col, row) {
+                    self.progress_scroll = self.progress_scroll.saturating_sub(3);
                 } else {
                     let target = self.circuit_at(col, row).unwrap_or(self.active);
                     self.buffer_mut(target).scroll_up(3);
@@ -931,6 +1271,9 @@ impl TuiApp {
                     && let Some(diff) = &mut self.diff_preview
                 {
                     diff.scroll_by(3);
+                } else if contains(self.regions.sidebar, col, row) {
+                    self.progress_scroll =
+                        (self.progress_scroll + 3).min(self.progress_max_scroll);
                 } else {
                     let target = self.circuit_at(col, row).unwrap_or(self.active);
                     self.buffer_mut(target).scroll_down(3);
@@ -940,6 +1283,9 @@ impl TuiApp {
                 if contains(self.regions.tab_design, col, row) {
                     self.selection = None;
                     self.select_circuit(CircuitId::Design);
+                } else if contains(self.regions.tab_plan, col, row) {
+                    self.selection = None;
+                    self.select_circuit(CircuitId::Plan);
                 } else if contains(self.regions.tab_build, col, row) {
                     self.selection = None;
                     self.select_circuit(CircuitId::Build);
@@ -964,7 +1310,10 @@ impl TuiApp {
                     return AppCommand::ToggleMouse(self.mouse_enabled);
                 } else if contains(self.regions.prompt_banner, col, row) {
                     self.selection = None;
-                    self.open_next_prompt(Some(CircuitId::Build));
+                    self.open_next_background_prompt();
+                } else if self.status.is_dev && contains(self.regions.sidebar, col, row) {
+                    self.selection = None;
+                    self.open_plan_overlay();
                 } else if self.pending_input.is_some()
                     && contains(self.regions.pending_bar, col, row)
                 {
@@ -977,14 +1326,12 @@ impl TuiApp {
                     if let Some(line) = self.take_ready_pending_input() {
                         return AppCommand::Submit(line);
                     }
-                } else if let Some(bounds) = self.selectable_bounds_at(col, row) {
-                    if !contains(self.regions.diff_inner, col, row)
-                        && let Some(target) = self.circuit_at(col, row)
-                    {
+                } else if let Some((sel_target, bounds)) = self.selectable_target_at(col, row) {
+                    if let SelectionTarget::Circuit(target) = sel_target {
                         self.active = target;
                         self.buffer_mut(target).mark_read();
                     }
-                    return self.begin_selection(bounds, col, row);
+                    return self.begin_selection(sel_target, bounds, col, row);
                 } else {
                     self.selection = None;
                     if let Some(target) = self.circuit_at(col, row) {
@@ -998,51 +1345,206 @@ impl TuiApp {
         AppCommand::None
     }
 
-    fn selectable_bounds_at(&self, col: u16, row: u16) -> Option<Rect> {
+    /// Advances auto-scrolling when the user holds a mouse drag past the top or bottom edge.
+    pub fn tick_drag_scroll(&mut self, now: Instant) {
+        let Some(sel) = self.selection else {
+            return;
+        };
+        if !sel.dragging || sel.drag_edge_dir == 0 {
+            return;
+        }
+        if self
+            .last_drag_scroll
+            .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(55))
+        {
+            return;
+        }
+        self.last_drag_scroll = Some(now);
+        let dir = sel.drag_edge_dir as isize;
+        self.scroll_selection_target(sel.target, dir);
+        let scroll_top = self.selection_scroll_top(sel.target);
+        let rel_row = if dir < 0 {
+            0
+        } else {
+            (sel.bounds.height as usize).saturating_sub(1)
+        };
+        let max_doc_row = self
+            .selection_line_count(sel.target)
+            .saturating_sub(1);
+        let doc_row = (scroll_top + rel_row).min(max_doc_row);
+        if let Some(sel) = &mut self.selection {
+            sel.end = (sel.last_drag_col, doc_row);
+            sel.active = true;
+        }
+    }
+
+    pub fn selection_scroll_top(&self, target: SelectionTarget) -> usize {
+        match target {
+            SelectionTarget::Circuit(c) => {
+                let buf = self.buffer(c);
+                let h = self.regions.pane_inner_rects[c.index()].height as usize;
+                let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
+                let max_scroll = total.saturating_sub(h);
+                max_scroll.saturating_sub(buf.scroll_from_bottom.min(max_scroll))
+            }
+            SelectionTarget::DiffPreview => {
+                self.diff_preview.as_ref().map_or(0, |d| d.scroll)
+            }
+            SelectionTarget::DiffModal => self
+                .active_modal
+                .as_ref()
+                .and_then(|m| m.diff_scroll())
+                .unwrap_or(0),
+        }
+    }
+
+    fn selection_line_count(&self, target: SelectionTarget) -> usize {
+        match target {
+            SelectionTarget::Circuit(c) => {
+                let buf = self.buffer(c);
+                buf.last_rendered_lines.len().max(buf.last_total_lines)
+            }
+            SelectionTarget::DiffPreview => {
+                self.diff_preview.as_ref().map_or(0, |d| d.lines.len())
+            }
+            SelectionTarget::DiffModal => self
+                .active_modal
+                .as_ref()
+                .and_then(|m| m.diff_lines())
+                .map_or(0, |l| l.len()),
+        }
+    }
+
+    fn scroll_selection_target(&mut self, target: SelectionTarget, delta: isize) {
+        match target {
+            SelectionTarget::Circuit(c) => {
+                let h = self.regions.pane_inner_rects[c.index()].height as usize;
+                let buf = self.buffer_mut(c);
+                let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
+                let max_scroll = total.saturating_sub(h);
+                if delta < 0 {
+                    buf.scroll_from_bottom =
+                        buf.scroll_from_bottom.saturating_add(delta.unsigned_abs()).min(max_scroll);
+                } else {
+                    buf.scroll_from_bottom =
+                        buf.scroll_from_bottom.saturating_sub(delta as usize);
+                }
+                buf.last_scroll_top = max_scroll.saturating_sub(buf.scroll_from_bottom);
+            }
+            SelectionTarget::DiffPreview => {
+                if let Some(diff) = &mut self.diff_preview {
+                    diff.scroll_by(delta);
+                }
+            }
+            SelectionTarget::DiffModal => {
+                if let Some(modal) = &mut self.active_modal {
+                    modal.handle_scroll(delta);
+                }
+            }
+        }
+    }
+
+    fn selectable_target_at(&self, col: u16, row: u16) -> Option<(SelectionTarget, Rect)> {
         if self.diff_preview.is_some() && contains(self.regions.diff_inner, col, row) {
-            return Some(self.regions.diff_inner);
+            return Some((SelectionTarget::DiffPreview, self.regions.diff_inner));
         }
-        if contains(self.regions.pane_primary_inner, col, row) {
-            return Some(self.regions.pane_primary_inner);
-        }
-        if self.split && contains(self.regions.pane_secondary_inner, col, row) {
-            return Some(self.regions.pane_secondary_inner);
+        for circuit in CircuitId::ALL {
+            let inner = self.regions.pane_inner_rects[circuit.index()];
+            if contains(inner, col, row) {
+                return Some((SelectionTarget::Circuit(circuit), inner));
+            }
         }
         None
     }
 
-    fn begin_selection(&mut self, bounds: Rect, col: u16, row: u16) -> AppCommand {
+    fn begin_selection(
+        &mut self,
+        target: SelectionTarget,
+        bounds: Rect,
+        col: u16,
+        row: u16,
+    ) -> AppCommand {
         let now = Instant::now();
-        let is_double_click = self
-            .last_click
-            .is_some_and(|(at, lc, lr)| lc == col && lr == row && now.saturating_duration_since(at) < Duration::from_millis(400));
+        let scroll_top = self.selection_scroll_top(target);
+        let doc_col = col.saturating_sub(bounds.x) as usize;
+        let doc_row = scroll_top + row.saturating_sub(bounds.y) as usize;
+
+        let is_double_click = self.last_click.is_some_and(|(at, lc, lr)| {
+            lc == col && lr == row && now.saturating_duration_since(at) < Duration::from_millis(400)
+        });
         if is_double_click
             && let Some((w_start, w_end)) = self.screen_grid.word_bounds_at(bounds, col, row)
         {
             self.last_click = None;
             let sel = TextSelection {
+                target,
                 bounds,
-                start: (w_start, row),
-                end: (w_end, row),
+                start: (w_start.saturating_sub(bounds.x) as usize, doc_row),
+                end: (w_end.saturating_sub(bounds.x) as usize, doc_row),
                 active: true,
                 dragging: false,
+                drag_edge_dir: 0,
+                last_drag_col: doc_col,
             };
             self.selection = Some(sel);
             return self.copy_selection(&sel);
         }
         self.last_click = Some((now, col, row));
+        self.last_drag_scroll = None;
         self.selection = Some(TextSelection {
+            target,
             bounds,
-            start: (col, row),
-            end: (col, row),
+            start: (doc_col, doc_row),
+            end: (doc_col, doc_row),
             active: false,
             dragging: true,
+            drag_edge_dir: 0,
+            last_drag_col: doc_col,
         });
         AppCommand::None
     }
 
+    fn extract_selection(&self, sel: &TextSelection) -> String {
+        if !sel.active || sel.bounds.width == 0 || sel.bounds.height == 0 {
+            return String::new();
+        }
+        let ((sc, sr), (ec, er)) = sel.ordered();
+        let max_col = (sel.bounds.width as usize).saturating_sub(1);
+        let doc_lines: Option<&[String]> = match sel.target {
+            SelectionTarget::Circuit(c) => {
+                let lines = &self.buffer(c).last_rendered_lines;
+                (!lines.is_empty()).then_some(lines.as_slice())
+            }
+            SelectionTarget::DiffPreview => {
+                self.diff_preview.as_ref().map(|d| d.lines.as_slice())
+            }
+            SelectionTarget::DiffModal => {
+                self.active_modal.as_ref().and_then(|m| m.diff_lines())
+            }
+        };
+        let Some(lines) = doc_lines else {
+            let scroll_top = self.selection_scroll_top(sel.target);
+            return self.screen_grid.extract_visible(sel, scroll_top);
+        };
+        if lines.is_empty() || sr >= lines.len() {
+            return String::new();
+        }
+        let end_r = er.min(lines.len() - 1);
+        let mut out = Vec::with_capacity(end_r - sr + 1);
+        for (idx, line) in lines.iter().enumerate().take(end_r + 1).skip(sr) {
+            let c0 = if idx == sr { sc.min(max_col) } else { 0 };
+            let c1 = if idx == end_r {
+                ec.min(max_col)
+            } else {
+                usize::MAX / 2
+            };
+            out.push(slice_display_cols(line, c0, c1));
+        }
+        out.join("\n")
+    }
+
     fn copy_selection(&mut self, sel: &TextSelection) -> AppCommand {
-        let text = self.screen_grid.extract(sel);
+        let text = self.extract_selection(sel);
         if text.trim().is_empty() {
             self.selection = None;
             return AppCommand::None;
@@ -1061,14 +1563,10 @@ impl TuiApp {
         if self.diff_preview.is_some() && contains(self.regions.diff_window, col, row) {
             return false;
         }
-        let target = if contains(self.regions.pane_primary_inner, col, row) {
-            let circuit = if self.split { CircuitId::Design } else { self.active };
-            Some((circuit, self.regions.pane_primary_inner))
-        } else if self.split && contains(self.regions.pane_secondary_inner, col, row) {
-            Some((CircuitId::Build, self.regions.pane_secondary_inner))
-        } else {
-            None
-        };
+        let target = CircuitId::ALL.into_iter().find_map(|circuit| {
+            let inner = self.regions.pane_inner_rects[circuit.index()];
+            contains(inner, col, row).then_some((circuit, inner))
+        });
         let Some((circuit, inner)) = target else {
             return false;
         };
@@ -1079,19 +1577,9 @@ impl TuiApp {
     }
 
     fn circuit_at(&self, col: u16, row: u16) -> Option<CircuitId> {
-        if self.split {
-            if contains(self.regions.pane_primary, col, row) {
-                return Some(CircuitId::Design);
-            }
-            if contains(self.regions.pane_secondary, col, row) {
-                return Some(CircuitId::Build);
-            }
-            None
-        } else if contains(self.regions.pane_primary, col, row) {
-            Some(self.active)
-        } else {
-            None
-        }
+        CircuitId::ALL
+            .into_iter()
+            .find(|circuit| contains(self.regions.pane_rects[circuit.index()], col, row))
     }
 
     pub fn cancel_all_prompts(&mut self) {
@@ -1135,7 +1623,10 @@ mod tests {
         });
         assert!(app.active_modal.is_none());
         assert_eq!(app.queued_prompt_count(CircuitId::Build), 1);
-        assert_eq!(app.first_queued_build_title(), Some("Commit T-1?"));
+        assert_eq!(
+            app.first_queued_background_prompt(),
+            Some((CircuitId::Build, "Commit T-1?"))
+        );
 
         app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
         assert!(app.active_modal.is_some());
@@ -1166,6 +1657,7 @@ mod tests {
     #[test]
     fn toggle_split_thinking_and_mouse() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
         app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
         assert!(app.split);
         app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
@@ -1323,6 +1815,7 @@ mod tests {
         use crate::tui::event::StreamChunk;
 
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
         app.toggle_split();
         app.apply_event(TuiEvent::StreamChunk {
             circuit: CircuitId::Design,
@@ -1390,7 +1883,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
 
-        let inner = app.regions.pane_primary_inner;
+        let inner = app.regions.pane_inner_rects[CircuitId::Design.index()];
         let down = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: inner.x,
@@ -1424,7 +1917,7 @@ mod tests {
     }
 
     #[test]
-    fn alt_z_and_alt_t_toggle_tool_and_thinking_folds() {
+    fn alt_t_and_alt_r_toggle_tool_and_reasoning_folds() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         app.apply_event(TuiEvent::Show {
             circuit: CircuitId::Design,
@@ -1434,7 +1927,8 @@ mod tests {
             },
         });
         assert!(!app.fold_tools);
-        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
+        // Alt+T folds tools (and Alt+Z stays as an alias).
+        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
         assert!(app.fold_tools);
         assert!(app.buffer(CircuitId::Design).default_fold_tools);
         let palette = crate::utils::style::Palette::default();
@@ -1449,29 +1943,260 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
         assert!(!app.fold_tools);
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
+        // Alt+R toggles reasoning (and Ctrl+T stays as an alias).
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
         assert!(!app.show_thinking);
-        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
         assert!(app.show_thinking);
     }
 
     #[test]
-    fn mascot_enters_idle_pose_and_wakes_on_activity() {
+    fn mascot_enters_idle_pose_hops_on_wakeup_and_returns_to_normal_mood() {
         use super::MascotPose;
+        use crate::utils::mascot::{self, Eye};
         use std::time::Duration;
 
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         app.status.mascot_speech_chance = 100;
+        mascot::set_mood(Eye::Happy);
         let t0 = app.last_activity;
         assert!(matches!(app.update_mascot_state(t0 + Duration::from_secs(10)), MascotPose::Still(_)));
 
-        let t_idle = t0 + crate::utils::mascot::IDLE_FIRST_DELAY + Duration::from_secs(2);
+        let t_idle = t0 + mascot::IDLE_FIRST_DELAY + Duration::from_secs(2);
         assert!(matches!(app.update_mascot_state(t_idle), MascotPose::Idle(_)));
         assert!(app.speech.is_some(), "expected idle speech bubble at 100% chance");
+        assert_eq!(mascot::mood(), Eye::Open, "idle must reset lingering happy mood");
 
-        // Any user key press wakes PenPen immediately.
-        app.handle_key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE));
-        let now = app.last_activity;
-        assert!(matches!(app.update_mascot_state(now), MascotPose::Still(_)));
+        // Waking up triggers the startled wake-up hop, then settles into normal Still(Open).
+        let wake_at = t_idle + Duration::from_secs(1);
+        app.note_activity(wake_at);
+        assert!(matches!(app.update_mascot_state(wake_at), MascotPose::WakeUp(_)));
+        let after_hop = wake_at + mascot::WAKEUP_DURATION + Duration::from_millis(10);
+        assert!(matches!(
+            app.update_mascot_state(after_hop),
+            MascotPose::Still(Eye::Open | Eye::Closed)
+        ));
+    }
+
+    #[test]
+    fn mouse_drag_can_scroll_to_select_offscreen_lines() {
+        use crate::tui::view::draw;
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let body = (0..40)
+            .map(|i| format!("row-{i:02} content"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.apply_event(TuiEvent::Show {
+            circuit: CircuitId::Design,
+            message: crate::utils::ui::Message::Text(body),
+        });
+        let mut term = Terminal::new(TestBackend::new(60, 16)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        let inner = app.regions.pane_inner_rects[CircuitId::Design.index()];
+        let bottom_row = inner.y + inner.height - 1;
+        // Start dragging near the bottom row.
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: inner.x + 14,
+                row: bottom_row,
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppCommand::None
+        );
+        // Scroll up while holding left button -> selection stays active and scrolls upward!
+        for _ in 0..5 {
+            assert_eq!(
+                app.handle_mouse(MouseEvent {
+                    kind: MouseEventKind::ScrollUp,
+                    column: inner.x,
+                    row: inner.y,
+                    modifiers: KeyModifiers::NONE,
+                }),
+                AppCommand::None
+            );
+        }
+        // Dragging above the top border also scrolls upward further.
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Drag(MouseButton::Left),
+                column: inner.x,
+                row: inner.y.saturating_sub(1),
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppCommand::None
+        );
+        // Releasing copies MORE lines than fit in the viewport!
+        let cmd = app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: inner.x,
+            row: inner.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        match cmd {
+            AppCommand::Copy(text) => {
+                let count = text.lines().count();
+                assert!(
+                    count > inner.height as usize,
+                    "expected multi-page selection > {} lines, got {count}: {text:?}",
+                    inner.height
+                );
+                assert!(text.contains("row-39"), "{text}");
+            }
+            other => panic!("expected AppCommand::Copy, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn plan_circuit_navigation_and_queued_prompt_work_alongside_design_and_build() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        assert_eq!(app.active, CircuitId::Design);
+
+        // Alt+2 selects Plan, Alt+3 selects Build, Alt+Tab cycles Design -> Plan -> Build -> Design.
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Plan);
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Build);
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Design);
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Plan);
+
+        // Return to Design, then queue prompts from Plan and Build.
+        app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT));
+        let (tx_p, rx_p) = sync_channel(1);
+        let (tx_b, rx_b) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Plan,
+            request: PromptRequest::Confirm {
+                prompt: "Audit GO — proceed to Plan?".into(),
+                default_yes: true,
+                reply: tx_p,
+            },
+        });
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Confirm {
+                prompt: "Commit T-1?".into(),
+                default_yes: true,
+                reply: tx_b,
+            },
+        });
+        assert_eq!(
+            app.first_queued_background_prompt(),
+            Some((CircuitId::Plan, "Audit GO — proceed to Plan?"))
+        );
+        // Cancelling Plan prompts leaves Build prompt intact.
+        app.apply_event(TuiEvent::CancelPrompts {
+            circuit: CircuitId::Plan,
+        });
+        assert_eq!(rx_p.recv().unwrap(), None);
+        assert_eq!(
+            app.first_queued_background_prompt(),
+            Some((CircuitId::Build, "Commit T-1?"))
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT));
+        assert!(app.active_modal.is_some());
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(rx_b.recv().unwrap(), Some(true));
+    }
+
+    #[test]
+    fn chat_mode_locks_to_single_tab_and_select_circuit_returns_to_design() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        // In CHAT mode (is_dev = false), Plan/Build/Split shortcuts are ignored.
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Design);
+        assert!(!app.split);
+
+        // In CODE mode, switching to Build works, and SelectCircuit(Design) returns to Design.
+        app.status.is_dev = true;
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Build);
+        app.apply_event(TuiEvent::SelectCircuit {
+            circuit: CircuitId::Design,
+        });
+        assert_eq!(app.active, CircuitId::Design);
+
+        // Returning to CHAT mode resets active tab and split state.
+        app.active = CircuitId::Build;
+        app.split = true;
+        let mut chat_snap = super::StatusSnapshot::default();
+        chat_snap.is_dev = false;
+        app.set_status(chat_snap);
+        assert_eq!(app.active, CircuitId::Design);
+        assert!(!app.split);
+    }
+
+    #[test]
+    fn plan_overlay_opens_via_alt_b_or_sidebar_click_scrolls_and_closes() {
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.regions.sidebar = Rect::new(80, 1, 34, 20);
+        app.regions.plan_window = Rect::new(5, 2, 100, 20);
+        app.plan_overlay_max_scroll = 25;
+        app.plan_overlay_page_h = 10;
+
+        // Alt+B toggles overlay on.
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert!(app.plan_overlay_open);
+
+        // Scrolling keys work while overlay is open.
+        app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE));
+        assert_eq!(app.plan_overlay_scroll, 1);
+        app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.plan_overlay_scroll, 9);
+        app.handle_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT));
+        assert_eq!(app.plan_overlay_scroll, 25);
+        app.handle_key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        assert_eq!(app.plan_overlay_scroll, 0);
+
+        // Mouse wheel scrolls overlay, click inside keeps it open, click outside closes it.
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 20,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert_eq!(app.plan_overlay_scroll, 3);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 20,
+            row: 10,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(app.plan_overlay_open);
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!app.plan_overlay_open);
+
+        // Clicking sidebar opens the full plan overlay.
+        app.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 85,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(app.plan_overlay_open);
+
+        // Esc closes it.
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.plan_overlay_open);
     }
 }

@@ -1,17 +1,19 @@
-//! CODE mode: the orchestration harness, its phases, and messages to its pilot.
+//! CODE mode: the orchestration harness, its three lanes (Design / Plan / Build), and
+//! messages to its Design pilot (`%specifier%`).
 use super::menu::{Choice, choose};
-use super::{Flow, Invocation, REPL_COMMANDS};
+use super::{Flow, Invocation};
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness;
 use crate::harness::dev_state::dev_state;
-use crate::harness::state::Phase;
 use crate::render::render_error;
 use crate::utils::ui::{self, say, show};
-use crate::utils::{AbortSignal, IS_STDIN_TERMINAL};
+use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, edit_file};
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
+
+use std::path::{Component, Path, PathBuf};
 
 pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
@@ -20,36 +22,16 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         if !config.conversation.read().working_mode.is_dev() {
             return Ok(Flow::Continue);
         }
-        let dir = harness::project_harness_dir()?;
-        let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
-        let phase = harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())?;
-        let pilot = phase.pilot();
-        if pilot.is_empty() {
-            say!(
-                Done,
-                "CODE mode active. {} — no active pilot.",
-                phase.as_str()
-            );
+        // Design always talks to `%specifier%`; Plan and Build resume in their own lanes.
+        harness::set_dev_pilot(config, "%specifier%");
+        let plan_resumed = harness::repl::resume_plan_if_needed(config)?;
+        harness::repl::resume_build_if_needed(config)?;
+        if plan_resumed || harness::build::is_running() {
             return Ok(Flow::Continue);
         }
-        let kickoff_phase = kickoff_name(phase);
-        if phase != Phase::Phase1Spec {
-            say!(
-                Done,
-                "CODE mode active. Resuming {} — pilot {}.",
-                phase.as_str(),
-                pilot
-            );
-        }
-        harness::set_dev_pilot(config, pilot);
-        let kickoff = harness::phase_kickoff(kickoff_phase);
+        let kickoff = harness::phase_kickoff("specs");
         let abort_signal = call.abort_signal.clone();
-        // What a plan approved left to build goes on in the background.
-        harness::repl::resume_build_if_needed(config)?;
-        if phase == Phase::Phase4Exec {
-            return harness::repl::begin_build(config).map(|_| Flow::Continue);
-        }
-        harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
+        harness::repl::start_pilot_session(config, abort_signal, "%specifier%", kickoff).await?;
         Ok(Flow::Continue)
     })
 }
@@ -64,6 +46,14 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.conversation.write().apply_start()?;
+    {
+        let conv = config.conversation.read();
+        if let Some(session) = &conv.session
+            && !session.is_empty()
+        {
+            session.replay_history();
+        }
+    }
     say!(
         Done,
         "Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
@@ -74,92 +64,179 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// `:phase` alone: the phases to choose from.
-pub fn choose_phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+/// `:plan` locks specs and sends them to the background Plan lane (audit → plan);
+/// `:plan skip-audit` sends them straight to `%planner%` without auditing.
+pub fn plan(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        if let Some(name) = call.args() {
-            bail!("Unknown phase '{name}'");
-        }
-        let dir = harness::project_harness_dir()?;
-        let current = harness::state::current_phase(&dir).ok();
-        let phases = REPL_COMMANDS.iter().filter_map(|command| {
-            let name = command.name.strip_prefix(":phase ")?;
-            let is_current = current.is_some_and(|v| kickoff_name(v) == name);
-            Some(Choice::new(name, command.description, is_current))
-        });
-        let Some(name) = choose("Phase:", phases.collect())? else {
-            return Ok(Flow::Continue);
+        let sub = call
+            .name
+            .strip_prefix(":plan ")
+            .or_else(|| call.args())
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let skip_audit = match sub {
+            None => false,
+            Some("skip-audit" | "no-audit") => true,
+            Some(other) => bail!("Unknown option `{other}` — use `:plan` or `:plan skip-audit`"),
         };
-        phase(Invocation {
-            name: format!(":phase {name}"),
-            ..call
-        })
-        .await
-    })
-}
-
-/// The design has the phases; the build runs by itself.
-fn kickoff_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Phase2Audit => "audit",
-        Phase::Phase3Plan => "plan",
-        _ => "specs",
-    }
-}
-
-/// `:phase specs`, `:phase audit` and `:phase plan`: checks that the phase of the design can
-/// start, then starts its pilot. The build runs by itself, from `:stop` to `:resume`.
-pub fn phase(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
-    Box::pin(async move {
-        let config = &call.config;
-        let abort_signal = call.abort_signal.clone();
-        let phase = call.name.trim_start_matches(":phase ");
-        match phase {
-            "specs" => check_specs()?,
-            "plan" => check_plan()?,
-            _ => {}
-        }
-        harness::apply_phase_command(phase)?;
-        // Each phase starts from the blackboard alone.
-        harness::routing::purge_ram(config)?;
-        let start = harness::phases::start_phase_pilot(phase)?;
-        harness::set_dev_pilot(config, start.pilot);
-        let (pilot, kickoff) = (start.pilot, start.kickoff);
-        harness::repl::start_pilot_session(config, abort_signal, pilot, kickoff).await?;
+        harness::repl::plan_specs(&call.config, call.abort_signal.clone(), skip_audit).await?;
         Ok(Flow::Continue)
     })
 }
 
-fn check_specs() -> Result<()> {
-    let dir = harness::project_harness_dir()?;
-    if harness::penpen_has_phase4_commits(&dir)? {
-        let question =
-            "The `penpen` branch already contains Phase 4 commits. Apply `:phase specs` again?";
-        if crate::utils::confirm(question, false) != Some(true) {
-            bail!("`:phase specs` cancelled — no lock changed.");
-        }
-    }
-    Ok(())
-}
-
-fn check_plan() -> Result<()> {
-    let dir = harness::project_harness_dir()?;
-    if dir.join("audit.md").exists() {
-        return Ok(());
-    }
-    if crate::utils::confirm("No `audit.md` — skip the audit?", false) != Some(true) {
-        bail!("`:phase plan` cancelled — run `:phase audit` first.");
-    }
-    harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
-    say!(Done, "Audit skipped.");
-    Ok(())
-}
-
-pub fn next(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+/// `:finish` opens the feature closing menu (merge, request changes, discard) once reviewed.
+pub fn finish(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        harness::repl::next_phase(&call.config, call.abort_signal.clone()).await?;
+        if harness::build::is_running() {
+            say!(
+                Paused,
+                "The build lane is still running — wait for it to finish or `:stop build` first."
+            );
+            return Ok(Flow::Continue);
+        }
+        harness::repl::close_pipeline_menu(&call.config, call.abort_signal.clone()).await?;
         Ok(Flow::Continue)
     })
+}
+
+const BLACKBOARD_ALIASES: [(&str, &str, &str); 10] = [
+    ("specs", "specs.yaml", "Objectives and specifications"),
+    ("audit", "audit.md", "Feasibility audit"),
+    ("architecture", "architecture.md", "Technical design"),
+    ("backlog", "backlog.yaml", "Deliverables and tasks"),
+    ("review", "review.md", "Final review"),
+    ("fix", "fix.md", "Review feedback and fixes"),
+    ("state", "state.yaml", "Locks, checksums, and verdicts"),
+    ("run", "run.yaml", "Deliverable and task execution state"),
+    ("inbox", "inbox.yaml", "Reported gaps and findings"),
+    ("activity", "activity.log", "Harness activity log"),
+];
+
+/// Lists existing blackboard files inside `dir` as `(short_name, description)` pairs,
+/// used by `:open` (no args) and Tab completion.
+pub(crate) fn blackboard_file_entries(dir: &Path) -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    for (alias, filename, desc) in BLACKBOARD_ALIASES {
+        if dir.join(filename).is_file() {
+            entries.push((alias.to_string(), format!("{filename} · {desc}")));
+        }
+    }
+    let explorations = dir.join("explorations");
+    if let Ok(read) = std::fs::read_dir(&explorations) {
+        let mut names: Vec<String> = read
+            .flatten()
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        names.sort();
+        for name in names {
+            let alias = format!("explorations/{}", name.strip_suffix(".md").unwrap_or(&name));
+            entries.push((alias, "Exploration notes".to_string()));
+        }
+    }
+    let increments = dir.join("increments");
+    if let Ok(read) = std::fs::read_dir(&increments) {
+        let mut inc_dirs: Vec<String> = read
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        inc_dirs.sort();
+        for inc in inc_dirs {
+            let inc_path = increments.join(&inc);
+            if let Ok(files) = std::fs::read_dir(&inc_path) {
+                let mut fnames: Vec<String> = files
+                    .flatten()
+                    .filter(|e| e.path().is_file())
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .collect();
+                fnames.sort();
+                for fname in fnames {
+                    entries.push((
+                        format!("increments/{inc}/{fname}"),
+                        format!("Increment {inc} snapshot"),
+                    ));
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// Resolves a `:open <target>` argument to a safe file path inside the blackboard `dir`.
+pub(crate) fn resolve_blackboard_file(dir: &Path, raw: &str) -> Result<PathBuf> {
+    let target = raw.trim().trim_start_matches("./");
+    if target.is_empty() {
+        bail!("Give a blackboard file to open (e.g. `:open specs`).");
+    }
+    let lower = target.to_ascii_lowercase();
+    if let Some((_, filename, _)) = BLACKBOARD_ALIASES.iter().find(|(a, _, _)| *a == lower) {
+        let path = dir.join(filename);
+        if path.is_file() {
+            return Ok(path);
+        }
+        bail!("`{filename}` does not exist yet in the blackboard — run `:open` to list available files.");
+    }
+    if lower == "arch" {
+        let path = dir.join("architecture.md");
+        if path.is_file() {
+            return Ok(path);
+        }
+        bail!("`architecture.md` does not exist yet in the blackboard — run `:open` to list available files.");
+    }
+    if lower == "log" {
+        let path = dir.join("activity.log");
+        if path.is_file() {
+            return Ok(path);
+        }
+        bail!("`activity.log` does not exist yet in the blackboard — run `:open` to list available files.");
+    }
+
+    let rel = Path::new(target);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        bail!("`{target}` is outside the blackboard directory.");
+    }
+    let direct = dir.join(rel);
+    if direct.is_file() {
+        return Ok(direct);
+    }
+    if let Some(stem) = target.strip_prefix("explorations/") {
+        let with_md = dir.join("explorations").join(format!("{stem}.md"));
+        if with_md.is_file() {
+            return Ok(with_md);
+        }
+    }
+    bail!("`{target}` does not exist in the blackboard — run `:open` to list available files.")
+}
+
+/// `:open [file]`: opens a blackboard file in `$EDITOR` (or lets you pick one).
+pub fn open(call: &Invocation) -> Result<Flow> {
+    let dir = harness::project_harness_dir()?;
+    let target = match call.args().map(str::trim).filter(|v| !v.is_empty()) {
+        Some(arg) => arg.to_string(),
+        None => {
+            let entries = blackboard_file_entries(&dir);
+            if entries.is_empty() {
+                bail!("No blackboard files exist yet in `{}`.", dir.display());
+            }
+            let choices: Vec<Choice> = entries
+                .iter()
+                .map(|(name, desc)| Choice::new(name, desc, false))
+                .collect();
+            let Some(picked) = choose("Blackboard file:", choices)? else {
+                return Ok(Flow::Silent);
+            };
+            picked
+        }
+    };
+    let path = resolve_blackboard_file(&dir, &target)?;
+    let editor = call.config.settings.tui.read().editor()?;
+    edit_file(&editor, &path)?;
+    Ok(Flow::Silent)
 }
 
 /// Archives keep every conversation of a run, as long as the user does not delete them.
@@ -202,7 +279,7 @@ pub fn delete_archives(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// A message that is no command, in CODE mode, goes to the pilot of the current phase.
+/// A message that is no command, in CODE mode, goes to the Design pilot (`%specifier%`).
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) {
     if line.trim().is_empty() {
@@ -214,12 +291,13 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
     }
 }
 
-/// Hands the terminal over to the build for its first question, until it is answered.
+/// Hands the terminal over to the first waiting background lane (`Plan` or `Build`) until
+/// its question is answered.
 pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let waiting = harness::build::waiting();
         if waiting.is_empty() {
-            say!(Done, "The build asks nothing.");
+            say!(Done, "Neither plan nor build asks anything.");
             return Ok(Flow::Continue);
         }
         if waiting.len() > 1 {
@@ -231,23 +309,139 @@ pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-pub fn stop(_call: &Invocation) -> Result<Flow> {
-    match harness::build::stop() {
-        true => say!(Paused, "The build stops where it is — `:resume` goes on."),
-        false => say!(Done, "The build is not running."),
+pub fn stop(call: &Invocation) -> Result<Flow> {
+    let target = call
+        .name
+        .strip_prefix(":stop ")
+        .or_else(|| call.args())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    match target {
+        Some("plan") => match harness::plan::stop() {
+            true => say!(Paused, "The plan lane stops where it is — `:resume plan` goes on."),
+            false => say!(Done, "The plan lane is not running."),
+        },
+        Some("build") => match harness::build::stop() {
+            true => say!(Paused, "The build lane stops where it is — `:resume build` goes on."),
+            false => say!(Done, "The build lane is not running."),
+        },
+        None | Some("all") => {
+            let stopped_plan = harness::plan::stop();
+            let stopped_build = harness::build::stop();
+            match (stopped_plan, stopped_build) {
+                (true, true) => say!(
+                    Paused,
+                    "Plan and build lanes stopped — `:resume` goes on."
+                ),
+                (true, false) => say!(
+                    Paused,
+                    "The plan lane stops where it is — `:resume plan` goes on."
+                ),
+                (false, true) => say!(
+                    Paused,
+                    "The build lane stops where it is — `:resume build` goes on."
+                ),
+                (false, false) => say!(Done, "No background lane is running."),
+            }
+        }
+        Some(other) => bail!("Unknown lane `{other}` — expected `plan`, `build`, or `all`"),
     }
     Ok(Flow::Continue)
 }
 
 pub fn resume(call: &Invocation) -> Result<Flow> {
-    if harness::build::is_running() {
-        say!(Done, "The build runs already.");
-        return Ok(Flow::Continue);
+    let target = call
+        .name
+        .strip_prefix(":resume ")
+        .or_else(|| call.args())
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    match target {
+        Some("plan") => {
+            if harness::plan::is_running() {
+                say!(Done, "The plan lane runs already.");
+                return Ok(Flow::Continue);
+            }
+            if !harness::repl::resume_plan_if_needed(&call.config)? {
+                bail!("Nothing to plan: lock specs with `:plan` or `:plan skip-audit`.");
+            }
+        }
+        Some("build") => {
+            if harness::build::is_running() {
+                say!(Done, "The build lane runs already.");
+                return Ok(Flow::Continue);
+            }
+            let dir = harness::project_harness_dir()?;
+            if harness::increments::last_planned(&dir)?.is_none() {
+                bail!("Nothing to build yet: the build starts once a plan is approved.");
+            }
+            harness::repl::start_build(&call.config, None)?;
+        }
+        None | Some("all") => {
+            let mut resumed = false;
+            if harness::repl::resume_plan_if_needed(&call.config)? {
+                resumed = true;
+            }
+            let dir = harness::project_harness_dir()?;
+            if !harness::build::is_running()
+                && harness::increments::last_planned(&dir)?.is_some()
+            {
+                harness::repl::start_build(&call.config, None)?;
+                resumed = true;
+            }
+            if !resumed {
+                if harness::plan::is_running() || harness::build::is_running() {
+                    say!(Done, "Background lanes are already running.");
+                } else {
+                    bail!("Nothing to resume: lock specs with `:plan` to start planning.");
+                }
+            }
+        }
+        Some(other) => bail!("Unknown lane `{other}` — expected `plan`, `build`, or `all`"),
     }
-    let dir = harness::project_harness_dir()?;
-    if harness::increments::last_planned(&dir)?.is_none() {
-        bail!("Nothing to build yet: the build starts once a plan is approved.");
-    }
-    harness::repl::start_build(&call.config, None)?;
     Ok(Flow::Continue)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{blackboard_file_entries, resolve_blackboard_file};
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn open_lists_and_resolves_blackboard_aliases_explorations_and_rejects_traversal() {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-open-test-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("explorations")).unwrap();
+        fs::create_dir_all(dir.join("increments/I-1")).unwrap();
+        fs::write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+        fs::write(dir.join("architecture.md"), "# Arch\n").unwrap();
+        fs::write(dir.join("explorations/notes.md"), "# Notes\n").unwrap();
+        fs::write(dir.join("increments/I-1/specs.yaml"), "objectives: []\n").unwrap();
+
+        let entries = blackboard_file_entries(&dir);
+        let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"specs"), "{names:?}");
+        assert!(names.contains(&"architecture"), "{names:?}");
+        assert!(names.contains(&"explorations/notes"), "{names:?}");
+        assert!(names.contains(&"increments/I-1/specs.yaml"), "{names:?}");
+        assert!(!names.contains(&"audit"), "missing files must not be listed");
+
+        assert_eq!(resolve_blackboard_file(&dir, "specs").unwrap(), dir.join("specs.yaml"));
+        assert_eq!(resolve_blackboard_file(&dir, "arch").unwrap(), dir.join("architecture.md"));
+        assert_eq!(
+            resolve_blackboard_file(&dir, "explorations/notes").unwrap(),
+            dir.join("explorations/notes.md")
+        );
+        assert!(resolve_blackboard_file(&dir, "audit").is_err());
+        assert!(resolve_blackboard_file(&dir, "../Cargo.toml").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

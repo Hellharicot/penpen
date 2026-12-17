@@ -1,16 +1,34 @@
 //! Showing a session's history in the terminal, and how full its context is.
 use super::Session;
 use crate::chat::attachments::resolve_data_url;
-use crate::chat::conversation::format_cost;
+use crate::chat::conversation::{
+    SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block, format_cost,
+};
 use crate::chat::message_display::render_input;
 use crate::chat::role::RoleLike;
-use crate::client::{MessageContent, MessageRole};
+use crate::client::{Message, MessageContent, MessageRole};
+use crate::function::format_tool_detail;
 use crate::render::MarkdownRender;
+use crate::utils::{extract_think_tag, strip_think_tag};
+use crate::utils::ui::{self, Message as UiMessage};
 
 use anyhow::Result;
 
+/// Extracts the inner bullets of a `<session_state>…</session_state>` block from a system message.
+fn extract_summary_body(messages: &[Message]) -> Option<String> {
+    let first = messages.iter().find(|m| m.role == MessageRole::System)?;
+    let text = first.content.to_text();
+    let block = extract_session_state_block(&text)?;
+    let inner = block
+        .strip_prefix(SESSION_STATE_OPEN_TAG)?
+        .strip_suffix(SESSION_STATE_CLOSE_TAG)?
+        .trim();
+    (!inner.is_empty()).then(|| inner.to_string())
+}
+
 impl Session {
-    pub fn render(&self, render: &mut MarkdownRender) -> Result<String> {
+    /// Formats the metadata header lines (path, model, usage, compression stats) without messages.
+    pub fn render_metadata(&self) -> String {
         let mut items = vec![];
 
         if let Some(path) = &self.path {
@@ -18,6 +36,10 @@ impl Session {
         }
 
         items.push(("model", self.model().id()));
+
+        if let Some(role_name) = self.role_name() {
+            items.push(("agent", role_name.to_string()));
+        }
 
         if let Some(temperature) = self.temperature() {
             items.push(("temperature", temperature.to_string()));
@@ -87,9 +109,72 @@ impl Session {
             }
         }
 
-        let mut lines: Vec<String> = items
+        items
             .iter()
             .map(|(name, value)| format!("{name:<23}{value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Replays the session's full conversation history (compressed + summary + active turns)
+    /// through `utils::ui` so the TUI displays structured User blocks, Markdown replies,
+    /// foldable tool calls, and clearly distinguished compressed history.
+    pub fn replay_history(&self) {
+        if self.is_empty() {
+            return;
+        }
+        let resolve_url_fn = |url: &str| resolve_data_url(&self.data_urls, url.to_string());
+
+        let has_compressed = !self.compressed_messages.is_empty();
+        if has_compressed {
+            let compressed_turns = self
+                .compressed_messages
+                .iter()
+                .filter(|m| m.role == MessageRole::User)
+                .count();
+            let label = if compressed_turns > 0 {
+                let unit = if compressed_turns == 1 { "turn" } else { "turns" };
+                format!("Compressed history ({compressed_turns} {unit})")
+            } else {
+                "Compressed history".to_string()
+            };
+            ui::show_message(UiMessage::HistoryDivider {
+                label,
+                compressed: true,
+            });
+            for message in &self.compressed_messages {
+                emit_history_message(message, true, &resolve_url_fn);
+            }
+            if let Some(summary) = extract_summary_body(&self.messages) {
+                ui::show_message(UiMessage::HistoryCompressedSummary(summary));
+            }
+            let active_turns = self
+                .messages
+                .iter()
+                .filter(|m| m.role == MessageRole::User)
+                .count();
+            let active_label = if active_turns > 0 {
+                let unit = if active_turns == 1 { "turn" } else { "turns" };
+                format!("Active context ({active_turns} {unit})")
+            } else {
+                "Active context".to_string()
+            };
+            ui::show_message(UiMessage::HistoryDivider {
+                label: active_label,
+                compressed: false,
+            });
+        }
+
+        for message in &self.messages {
+            emit_history_message(message, false, &resolve_url_fn);
+        }
+    }
+
+    pub fn render(&self, render: &mut MarkdownRender) -> Result<String> {
+        let mut lines: Vec<String> = self
+            .render_metadata()
+            .lines()
+            .map(ToString::to_string)
             .collect();
 
         lines.push(String::new());
@@ -97,31 +182,111 @@ impl Session {
         if !self.is_empty() {
             let resolve_url_fn = |url: &str| resolve_data_url(&self.data_urls, url.to_string());
 
+            if !self.compressed_messages.is_empty() {
+                lines.push("───── Compressed history ─────".into());
+                for message in &self.compressed_messages {
+                    if message.role == MessageRole::System {
+                        continue;
+                    }
+                    render_plain_message(message, render, &resolve_url_fn, &mut lines);
+                }
+                if let Some(summary) = extract_summary_body(&self.messages) {
+                    lines.push("───── Compressed summary ─────".into());
+                    lines.push(render.render(&summary));
+                    lines.push(String::new());
+                }
+                lines.push("───── Active context ─────".into());
+            }
+
             for message in &self.messages {
-                match message.role {
-                    MessageRole::System => {
+                if message.role == MessageRole::System {
+                    if self.compressed_messages.is_empty() {
                         lines.push(render.render(&render_input(&message.content, resolve_url_fn)));
                     }
-                    MessageRole::Assistant => {
-                        if let MessageContent::Text(text) = &message.content {
-                            lines.push(render.render(text));
-                        }
-                        lines.push("".into());
-                    }
-                    MessageRole::User => {
-                        lines.push(format!(
-                            ">> {}",
-                            render_input(&message.content, resolve_url_fn)
-                        ));
-                    }
-                    MessageRole::Tool => {
-                        lines.push(render_input(&message.content, resolve_url_fn));
-                    }
+                    continue;
                 }
+                render_plain_message(message, render, &resolve_url_fn, &mut lines);
             }
         }
 
         Ok(lines.join("\n"))
+    }
+}
+
+fn emit_history_message(
+    message: &Message,
+    compressed: bool,
+    resolve_url_fn: &impl Fn(&str) -> String,
+) {
+    match message.role {
+        MessageRole::System => {}
+        MessageRole::User => {
+            let text = match &message.content {
+                MessageContent::Text(t) => t.clone(),
+                other => render_input(other, resolve_url_fn),
+            };
+            ui::show_message(UiMessage::HistoryUser { text, compressed });
+        }
+        MessageRole::Assistant => {
+            if let MessageContent::Text(text) = &message.content {
+                let thinking = extract_think_tag(text).unwrap_or_default();
+                let answer = strip_think_tag(text).to_string();
+                ui::show_message(UiMessage::HistoryAssistant {
+                    thinking,
+                    answer,
+                    compressed,
+                });
+            }
+        }
+        MessageRole::Tool => {
+            if let MessageContent::ToolCalls(calls) = &message.content {
+                if !calls.text.trim().is_empty() {
+                    let thinking = extract_think_tag(&calls.text).unwrap_or_default();
+                    let answer = strip_think_tag(&calls.text).to_string();
+                    ui::show_message(UiMessage::HistoryAssistant {
+                        thinking,
+                        answer,
+                        compressed,
+                    });
+                }
+                for result in &calls.tool_results {
+                    let detail = format_tool_detail(&result.call.arguments);
+                    ui::show_message(UiMessage::HistoryToolCall {
+                        name: result.call.name.clone(),
+                        detail,
+                        compressed,
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn render_plain_message(
+    message: &Message,
+    render: &mut MarkdownRender,
+    resolve_url_fn: &impl Fn(&str) -> String,
+    lines: &mut Vec<String>,
+) {
+    match message.role {
+        MessageRole::System => {
+            lines.push(render.render(&render_input(&message.content, resolve_url_fn)));
+        }
+        MessageRole::Assistant => {
+            if let MessageContent::Text(text) = &message.content {
+                lines.push(render.render(text));
+            }
+            lines.push(String::new());
+        }
+        MessageRole::User => {
+            lines.push(format!(
+                ">> {}",
+                render_input(&message.content, resolve_url_fn)
+            ));
+        }
+        MessageRole::Tool => {
+            lines.push(render_input(&message.content, resolve_url_fn));
+        }
     }
 }
 
@@ -131,6 +296,7 @@ mod tests {
     use crate::client::Message;
     use crate::render::RenderOptions;
     use crate::utils::style::Palette;
+    use crate::utils::ui::recorder::record;
 
     fn render_session(session: &Session) -> String {
         let options = RenderOptions::new(Palette::default(), None, false, false);
@@ -163,6 +329,13 @@ mod tests {
             line.trim_end().ends_with('3'),
             "expected value 3 on `compressed_up_to` line, got: {line:?}"
         );
+        // Compressed messages are included instead of truncated away.
+        assert!(output.contains("Compressed history"), "{output}");
+        assert!(output.contains("msg1"), "{output}");
+        assert!(output.contains("msg2"), "{output}");
+        assert!(output.contains("Active context"), "{output}");
+        assert!(output.contains("msg3"), "{output}");
+        assert!(output.contains("msg4"), "{output}");
     }
 
     #[test]
@@ -170,5 +343,65 @@ mod tests {
         let session = Session::default();
         let output = render_session(&session);
         assert!(!output.contains("compressed_up_to"));
+    }
+
+    #[test]
+    fn replay_history_distinguishes_compressed_and_active_messages_with_summary() {
+        let mut session = Session::default();
+        session.messages.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("old question".into()),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("<think>old thought</think>old answer".into()),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::User,
+            MessageContent::Text("recent question".into()),
+        ));
+        session.messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("recent answer".into()),
+        ));
+        session.compress(
+            "<session_state>\n- INTENT: test replay\n</session_state>".into(),
+            2,
+        );
+
+        let shown = record(&[], || session.replay_history());
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryDivider { compressed: true, .. }
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryUser { text, compressed: true } if text == "old question"
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryAssistant { thinking, answer, compressed: true }
+                if thinking == "old thought" && answer == "old answer"
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryCompressedSummary(s) if s.contains("INTENT: test replay")
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryDivider { compressed: false, .. }
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryUser { text, compressed: false } if text == "recent question"
+        )));
+        assert!(shown.iter().any(|m| matches!(
+            m,
+            UiMessage::HistoryAssistant { answer, compressed: false, .. } if answer == "recent answer"
+        )));
     }
 }

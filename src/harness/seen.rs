@@ -49,6 +49,7 @@ fn read_by(tool: &str) -> Option<&'static str> {
 /// The documents as the agent of a phase last saw them.
 pub struct Seen<'a> {
     dir: &'a Path,
+    phase: &'static str,
     copies: PathBuf,
 }
 
@@ -57,7 +58,7 @@ impl<'a> Seen<'a> {
     pub fn by(dir: &'a Path, pilot: &str) -> Option<Self> {
         let phase = phase_session_name(pilot_phase(pilot)?)?;
         let copies = dir.join("pilot_sessions").join(phase).join("seen");
-        Some(Self { dir, copies })
+        Some(Self { dir, phase, copies })
     }
 
     /// For a new conversation.
@@ -85,6 +86,8 @@ impl<'a> Seen<'a> {
     /// To call after each tool that worked.
     pub fn record(&self, tool: &str) -> Result<()> {
         match written_by(tool).or(read_by(tool)) {
+            // Non-spec phases read the frozen increment snapshot of `specs.yaml`, not the live file.
+            Some("specs.yaml") if self.phase != "specs" => Ok(()),
             Some(file) => self.save(file),
             None => Ok(()),
         }
@@ -253,5 +256,27 @@ mod tests {
         let note = specifier.take_changes().unwrap().unwrap();
         assert!(note.contains("by the user"), "{note}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn non_spec_pilots_ignore_live_specs_edits_in_seen() {
+        let dir = blackboard("plan-ignores-live-specs");
+        let auditor = Seen::by(&dir, "%auditor%").unwrap();
+        let planner = Seen::by(&dir, "%planner%").unwrap();
+        auditor.record("read_specs").unwrap();
+        planner.record("read_specs").unwrap();
+        write_body(&dir, "audit.md", "initial audit\n").unwrap();
+        auditor.record("read_audit").unwrap();
+
+        // User edits live specs.yaml for the next increment while Plan lane runs.
+        edit(&dir, "specs.yaml", "first", "next increment");
+        assert!(auditor.take_changes().unwrap().is_none());
+        assert!(planner.take_changes().unwrap().is_none());
+
+        // Manual edit to audit.md IS still reported to %auditor%.
+        edit(&dir, "audit.md", "initial", "user edited");
+        let note = auditor.take_changes().unwrap().unwrap();
+        assert!(note.contains("audit.md") && note.contains("user edited"), "{note}");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

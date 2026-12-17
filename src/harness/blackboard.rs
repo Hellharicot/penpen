@@ -168,7 +168,7 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         if !path.exists() {
             let phase = crate::harness::state::blackboard_file_phase(file).unwrap_or("unknown");
             bail!(
-                "`{file}` has not been created yet — it is initialized automatically on entering {phase} (`:next` command). Do not try to create it yourself."
+                "`{file}` has not been created yet — it is initialized automatically on entering {phase} (`:plan` command). Do not try to create it yourself."
             );
         }
         let body = arguments
@@ -272,7 +272,10 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
 /// Every write requires `architecture: APPROVED`, set by `finish_architecture`.
 fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     use crate::harness::backlog as hb;
-    use crate::harness::control::architecture_approved;
+    use crate::harness::control::{
+        architecture_approved, architecture_approved_for_deliverable,
+        architecture_approved_for_task,
+    };
     let str_arg = |name: &str| -> Result<String> {
         arguments
             .get(name)
@@ -317,12 +320,12 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task": task_json(&task)}))
         }
         "update_task" => {
-            if !architecture_approved(dir)? {
+            let id = str_arg("task_id")?;
+            if !architecture_approved_for_task(dir, &id)? {
                 bail!(
                     "`update_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
-            let id = str_arg("task_id")?;
             let depends_on = opt_vec_arg("depends_on");
             let covers = opt_vec_arg("covers");
             let notes = opt_str_arg("notes");
@@ -338,23 +341,23 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "updated"}))
         }
         "remove_task" => {
-            if !architecture_approved(dir)? {
+            let id = str_arg("task_id")?;
+            if !architecture_approved_for_task(dir, &id)? {
                 bail!(
                     "`remove_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
-            let id = str_arg("task_id")?;
             hb::remove_task(dir, &id)?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "removed"}))
         }
         "add_deliverable" | "update_deliverable" | "remove_deliverable" => {
-            if !architecture_approved(dir)? {
-                bail!(
-                    "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
-                );
-            }
             let file = hb::BACKLOG_FILE;
             if tool == "add_deliverable" {
+                if !architecture_approved(dir)? {
+                    bail!(
+                        "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                    );
+                }
                 let deliverable = hb::Deliverable {
                     title: opt_str_arg("title").unwrap_or_default(),
                     description: opt_str_arg("description").unwrap_or_default(),
@@ -372,6 +375,11 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
                 );
             }
             let id = str_arg("deliverable")?;
+            if !architecture_approved_for_deliverable(dir, &id)? {
+                bail!(
+                    "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+                );
+            }
             if tool == "remove_deliverable" {
                 hb::remove_deliverable(dir, &id)?;
                 return Ok(
@@ -594,7 +602,17 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
 /// Called whenever the phase or the active task changes.
 pub fn clear_explorations(dir: &std::path::Path) {
     let explorations = crate::harness::folders::explorations_dir(dir);
-    let Ok(entries) = std::fs::read_dir(&explorations) else {
+    clear_dir_contents(&explorations);
+}
+
+/// Clears only the Plan lane's explorations (`explorations/plan/`) without touching Design
+/// or Build explorations.
+pub fn clear_plan_explorations(dir: &std::path::Path) {
+    clear_dir_contents(&crate::harness::folders::plan_explorations_dir(dir));
+}
+
+fn clear_dir_contents(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
@@ -660,11 +678,21 @@ pub fn version_read_by(
     if !is_specs && tool != "read_architecture" {
         return Ok(None);
     }
-    // The explorer answers its caller: in the design, the specs as the design sees them.
-    let in_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
+    // The explorer answers its caller:
+    // - in Design, the live specs being drafted by `%specifier%`;
+    // - in Plan, the snapshotted increment specs for `%auditor%`/`%planner%`, and live `architecture.md`;
+    // - in Build, the deliverable's increment.
+    let lane = crate::harness::lane::current();
     match role {
         "specifier" => Ok(None),
-        "explorer" if in_design => Ok(None),
+        "explorer" if lane == crate::harness::lane::Lane::Design => Ok(None),
+        "explorer" if lane == crate::harness::lane::Lane::Plan => {
+            if is_specs {
+                Ok(current(dir)?.map(|v| v.id))
+            } else {
+                Ok(None)
+            }
+        }
         "auditor" | "planner" | "backlogger" if is_specs => Ok(current(dir)?.map(|v| v.id)),
         "auditor" | "planner" | "backlogger" => Ok(None),
         "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer" | "tester" => {
@@ -855,6 +883,29 @@ mod tests {
         );
         assert!(text.contains("# New"));
         assert!(!text.contains("old body"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_in_plan_lane_reads_locked_increment_specs_and_live_architecture() {
+        let dir = temp_harness_dir("plan-explorer-version");
+        crate::harness::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
+        assert_eq!(crate::harness::increments::lock(&dir).unwrap().as_deref(), Some("I-1"));
+
+        // In Design, explorer reads live specs (`None`).
+        assert_eq!(super::version_read_by(&dir, "read_specs", Some("%explorer%")).unwrap(), None);
+
+        // In Plan, explorer reads locked increment `I-1` for specs and live (`None`) for architecture.
+        let dir_plan = dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
+            let specs_ver = super::version_read_by(&dir_plan, "read_specs", Some("%explorer%")).unwrap();
+            let arch_ver = super::version_read_by(&dir_plan, "read_architecture", Some("%explorer%")).unwrap();
+            tx.send((specs_ver, arch_ver)).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(rx.recv().unwrap(), (Some("I-1".to_string()), None));
         let _ = fs::remove_dir_all(&dir);
     }
 }

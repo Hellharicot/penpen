@@ -554,13 +554,45 @@ pub fn architecture_approved(dir: &Path) -> Result<bool> {
     Ok(state.status == Some(Status::Approved))
 }
 
-/// Requires `architecture: APPROVED`.
+/// Whether `architecture.md` is approved globally OR already snapshotted for the increment
+/// owning `deliverable_id` (so Build-lane backlogger edits on an already-planned increment
+/// are never blocked after `open_next_increment` resets global `architecture: DRAFT`).
+pub fn architecture_approved_for_deliverable(dir: &Path, deliverable_id: &str) -> Result<bool> {
+    if architecture_approved(dir)? {
+        return Ok(true);
+    }
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.iter().find(|d| d.id == deliverable_id) else {
+        return Ok(false);
+    };
+    if deliverable.increment.is_empty() {
+        return Ok(false);
+    }
+    Ok(
+        crate::harness::increments::increment_folder(dir, &deliverable.increment)
+            .join("architecture.md")
+            .is_file(),
+    )
+}
+
+/// Whether `architecture.md` is approved globally or for the deliverable owning `task_id`.
+pub fn architecture_approved_for_task(dir: &Path, task_id: &str) -> Result<bool> {
+    if architecture_approved(dir)? {
+        return Ok(true);
+    }
+    let Ok(task) = crate::harness::backlog::read_task(dir, task_id) else {
+        return Ok(false);
+    };
+    architecture_approved_for_deliverable(dir, &task.deliverable)
+}
+
+/// Requires `architecture: APPROVED` (globally or on the deliverable's planned increment).
 pub fn add_task(
     dir: &Path,
     deliverable: &str,
     task: crate::harness::backlog::PlannedTask,
 ) -> Result<String> {
-    if !architecture_approved(dir)? {
+    if !architecture_approved_for_deliverable(dir, deliverable)? {
         bail!(
             "`add_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
         );
@@ -646,6 +678,7 @@ pub fn finish_execution(dir: &Path, summary: &str) -> Result<String> {
 }
 
 /// Each deliverable is built or accepted, with its summary: the review can start.
+#[cfg(test)]
 pub fn execution_approved(dir: &Path) -> Result<bool> {
     if !crate::harness::backlog::all_deliverables_finished(dir)? {
         return Ok(false);
@@ -1247,6 +1280,51 @@ mod tests {
             "expected a clear message: {err}"
         );
         assert!(!backlog_approved(&dir).unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_task_stays_unlocked_for_planned_increment_after_open_next_increment() {
+        use super::{
+            add_task, architecture_approved, architecture_approved_for_deliverable,
+            architecture_approved_for_task, finish_architecture,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-ctrl-arch-inc-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
+        update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        std::fs::write(dir.join("architecture.md"), "# Design\n").unwrap();
+        finish_architecture(&dir).unwrap();
+        crate::harness::backlog::ensure_backlog_file(&dir).unwrap();
+        let d_id = crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "first deliverable".into(),
+                increment: "I-1".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "cargo test".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Opening the next increment resets global architecture.md back to DRAFT.
+        crate::harness::open_next_increment(&dir).unwrap();
+        assert!(!architecture_approved(&dir).unwrap());
+        assert!(architecture_approved_for_deliverable(&dir, &d_id).unwrap());
+
+        // Build-lane backlogger can still add a task to I-1's deliverable.
+        let task = crate::harness::backlog::planned("", "follow-up task", &[]);
+        let t_id = add_task(&dir, &d_id, task).unwrap();
+        assert!(architecture_approved_for_task(&dir, &t_id).unwrap());
+
+        // Unknown / unapproved deliverable remains locked.
+        assert!(!architecture_approved_for_deliverable(&dir, "D-99").unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 }

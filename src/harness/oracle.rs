@@ -58,11 +58,45 @@ pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str
 }
 
 /// Whether this is one of the `test_commands` of the user. Any check is when they list none.
+/// Also recognizes approved shell lines (e.g. `ENV=1 cargo test ...` or pipelines with shell
+/// variables) when one of their segments directly invokes a listed test command.
 pub fn is_listed_check(settings: &HarnessSettings, project: &Path, line: &str) -> bool {
-    settings.test_commands.is_empty()
-        || CommandPolicy::new(settings, project)
-            .and_then(|v| v.check(line))
-            .is_ok_and(|v| v.has_oracle())
+    if settings.test_commands.is_empty() {
+        return true;
+    }
+    if CommandPolicy::new(settings, project)
+        .and_then(|v| v.check(line))
+        .is_ok_and(|v| v.has_oracle())
+    {
+        return true;
+    }
+    let listed_prefixes: Vec<Vec<String>> = settings
+        .test_commands
+        .iter()
+        .map(|cmd| tokenize_shell_words(cmd))
+        .filter(|words| !words.is_empty())
+        .collect();
+    if listed_prefixes.is_empty() {
+        return false;
+    }
+    for segment in split_shell_segments(line) {
+        let tokens = tokenize_shell_words(&segment);
+        let mut i = 0;
+        while i < tokens.len() && is_env_assignment(&tokens[i]) {
+            i += 1;
+        }
+        let cmd = &tokens[i..];
+        if listed_prefixes.iter().any(|prefix| {
+            cmd.len() >= prefix.len()
+                && prefix
+                    .iter()
+                    .enumerate()
+                    .all(|(k, expected)| cmd[k] == *expected)
+        }) {
+            return true;
+        }
+    }
+    false
 }
 
 pub async fn run_command(
@@ -808,4 +842,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn is_listed_check_recognizes_env_prefixed_and_piped_test_commands() {
+        let settings = HarnessSettings {
+            test_commands: vec!["cargo test".into()],
+            ..Default::default()
+        };
+        let dir = std::env::temp_dir();
+        assert!(super::is_listed_check(&settings, &dir, "cargo test"));
+        assert!(super::is_listed_check(&settings, &dir, "RUST_LOG=debug cargo test --lib"));
+        assert!(super::is_listed_check(
+            &settings,
+            &dir,
+            "cargo test --lib | tail -20; exit ${PIPESTATUS[0]}"
+        ));
+        assert!(!super::is_listed_check(&settings, &dir, "bash -c true"));
+        assert!(!super::is_listed_check(&settings, &dir, "echo cargo test"));
+    }
 }

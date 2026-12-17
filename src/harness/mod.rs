@@ -33,6 +33,8 @@ pub mod outline;
 mod outline_tests;
 pub mod phases;
 pub mod pilot_session;
+pub mod plan;
+pub mod progress;
 pub mod project;
 mod reading_git;
 pub mod repl;
@@ -52,8 +54,8 @@ use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness::archive::{archive_session, delete_session};
 use crate::harness::assets::blackboard_template;
-use crate::harness::dev_state::{dev_state, dev_state_mut};
-use crate::harness::state::{read_state_file, update_state_typed};
+use crate::harness::dev_state::dev_state_mut;
+use crate::harness::state::update_state_typed;
 use crate::utils::current_branch;
 use crate::utils::git;
 use crate::utils::ui::{say, show};
@@ -756,21 +758,10 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             start_afresh(config);
             let dir = crate::harness::project_harness_dir()?;
-            let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
-            let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
-                .unwrap_or(crate::harness::state::Phase::Phase1Spec);
-            set_dev_pilot(config, phase.pilot());
-            load_pilot_agent_override(config, phase.pilot());
-            if phase == crate::harness::state::Phase::Phase1Spec {
-                say!(Done, "CODE mode active. Phase 1 (Spec) started.");
-            } else {
-                say!(
-                    Done,
-                    "CODE mode active. Resuming phase {} — pilot {}.",
-                    phase.as_str(),
-                    phase.pilot()
-                );
-            }
+            let _ = dir;
+            // The Design lane always talks to `%specifier%`; Plan and Build run in their own lanes.
+            set_dev_pilot(config, "%specifier%");
+            say!(Done, "CODE mode active. Phase 1 (Spec) started.");
         }
         BootstrapOutcome::Resumed => {
             config
@@ -782,17 +773,8 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
             restore_usage(config, &dir);
-            let dev_pilot = dev_state(&config.conversation.read()).pilot.clone();
-            let phase = crate::harness::state::current_phase_with_pilot(&dir, dev_pilot.as_deref())
-                .unwrap_or(crate::harness::state::Phase::Phase1Spec);
-            set_dev_pilot(config, phase.pilot());
-            load_pilot_agent_override(config, phase.pilot());
-            say!(
-                Done,
-                "CODE mode active. Resuming phase {} — pilot {}.",
-                phase.as_str(),
-                phase.pilot()
-            );
+            set_dev_pilot(config, "%specifier%");
+            say!(Done, "CODE mode active. Design lane ready (%specifier%).");
         }
         BootstrapOutcome::BackToChat => {
             config
@@ -878,28 +860,6 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
     }
 }
 
-/// 0 if there is no work branch.
-fn rev_list_count_beyond(repo: &Path, base: &str) -> u64 {
-    let range = format!("{base}..{}", workbench_branch(base));
-    let (ok, stdout, _) = git(&["-C", &repo.to_string_lossy(), "rev-list", "--count", &range])
-        .unwrap_or((false, String::new(), String::new()));
-    if !ok {
-        return 0;
-    }
-    stdout.trim().parse::<u64>().unwrap_or(0)
-}
-
-pub fn penpen_has_phase4_commits(harness_dir: &Path) -> Result<bool> {
-    let fm = read_state_file(harness_dir, "specs.yaml")?;
-    let base = fm
-        .iter()
-        .find(|(k, _)| k == "base_branch")
-        .map(|(_, v)| v.clone())
-        .with_context(|| "Missing `base_branch` in `state.yaml` (specs)".to_string())?;
-    let cwd = env::current_dir().context("Unable to read current directory")?;
-    Ok(rev_list_count_beyond(&cwd, &base) > 0)
-}
-
 /// The user decides for the files changed outside the harness: an agent may have done it.
 /// Returns whether all the locks are still there. Only an explicit no unlocks: when the user
 /// cancels, or cannot be asked, nothing changes.
@@ -932,6 +892,62 @@ fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Resu
         }
     }
     Ok(is_intact)
+}
+
+/// Prepares the blackboard files, locks, and Plan-lane sessions/explorations for the
+/// background Plan lane (`"audit"` or `"plan"`) without touching Design or Build state.
+pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
+    check_blackboard(dir)?;
+    let specs = dir.join("specs.yaml");
+    if !specs.exists() {
+        bail!(
+            "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
+            specs.display()
+        );
+    }
+    match phase {
+        "audit" => {
+            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "audit");
+            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "audit");
+            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "plan");
+            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "plan");
+            ensure_blackboard_file(dir, "audit.md")?;
+            crate::harness::blackboard::clear_plan_explorations(dir);
+            update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
+            update_state_typed(dir, "audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+            if dir.join("architecture.md").exists() {
+                update_state_typed(dir, "architecture.md", &[("status", "DRAFT")])?;
+            }
+            if dir.join("backlog.yaml").exists() {
+                update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+            }
+        }
+        "plan" => {
+            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "plan");
+            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "plan");
+            crate::harness::backlog::ensure_backlog_file(dir)?;
+            ensure_blackboard_file(dir, "architecture.md")?;
+            crate::harness::blackboard::clear_plan_explorations(dir);
+            update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
+            let audit = crate::harness::state::audit_state(dir)?;
+            let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
+            let gate = match audit.gate {
+                Some(state::Gate::Approved | state::Gate::Skipped) => None,
+                _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
+                _ => Some("SKIPPED"),
+            };
+            if let Some(gate) = gate {
+                update_state_typed(dir, "audit.md", &[("gate", gate)])?;
+            }
+            update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+            if dir.join("review.md").exists() {
+                update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+            }
+        }
+        other => bail!("Plan lane only runs `audit` or `plan`, got `{other}`"),
+    }
+    crate::harness::state::set_active_phase(dir, phase)?;
+    Ok(())
 }
 
 pub fn apply_phase_command(phase: &str) -> Result<()> {
@@ -1033,10 +1049,11 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use crate::harness::state::read_state_file;
     use super::{
         CWD_TEST_LOCK, Path, PathBuf, Result, apply_orphan_session_choice, bail, create_dir_all,
-        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, read_state_file,
-        rev_list_count_beyond, sanitize_commit_subject, timestamp, update_state_typed,
+        current_repo_fingerprint, ensure_blackboard_file, init_blackboard,
+        sanitize_commit_subject, timestamp, update_state_typed,
         verify_git_integrity, write,
     };
     const PENPEN_BRANCH: &str = "penpen/main";
@@ -1191,60 +1208,6 @@ mod tests {
         assert!(spec_fm.contains(&("status".to_string(), "DRAFT".to_string())));
         let review_fm = read_state_file(&dir, "review.md").unwrap();
         assert!(review_fm.contains(&("verdict".to_string(), "PENDING".to_string())));
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn penpen_has_phase4_commits_detects_commits_beyond_base() {
-        let root = env::temp_dir().join(format!(
-            "penpen-p4-test-{}-{}",
-            std::process::id(),
-            timestamp()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        create_dir_all(&root).unwrap();
-        let repo = root.join("repo");
-        create_dir_all(&repo).unwrap();
-        let git_in = |args: &[&str]| {
-            run_command_with_output("git", args, None).unwrap();
-        };
-        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
-        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
-        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
-        write(repo.join("f.txt"), "a").unwrap();
-        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
-        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
-
-        let harness_dir = root.join("harness");
-        create_dir_all(&harness_dir).unwrap();
-        write(harness_dir.join("specs.yaml"), "objectives: []\n").unwrap();
-        crate::harness::state::update_state_typed(
-            &harness_dir,
-            "specs.yaml",
-            &[("status", "DRAFT"), ("base_branch", "main")],
-        )
-        .unwrap();
-
-        assert_eq!(rev_list_count_beyond(&repo, "main"), 0);
-
-        git_in(&[
-            "-C",
-            &repo.to_string_lossy(),
-            "checkout",
-            "-b",
-            PENPEN_BRANCH,
-        ]);
-        write(repo.join("f.txt"), "b").unwrap();
-        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
-        git_in(&[
-            "-C",
-            &repo.to_string_lossy(),
-            "commit",
-            "-m",
-            "feat(T-x): work",
-        ]);
-        assert_eq!(rev_list_count_beyond(&repo, "main"), 1);
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1528,7 +1491,7 @@ mod tests {
         let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
         assert!(result.is_ok(), "it waits for a lock that it holds");
         let conversation = config.conversation.read();
-        assert_eq!(super::dev_state(&conversation).usage_snapshot().input_tokens, 0);
+        assert_eq!(crate::harness::dev_state::dev_state(&conversation).usage_snapshot().input_tokens, 0);
         assert!(conversation.last_turn_usage.is_none());
     }
 }

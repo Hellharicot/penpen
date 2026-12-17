@@ -85,6 +85,18 @@ impl TuiHandle {
         self.send(TuiEvent::DiffPreview { circuit, preview });
     }
 
+    pub fn tool_end(&self, circuit: CircuitId) {
+        self.send(TuiEvent::ToolEnd { circuit });
+    }
+
+    pub fn select_circuit(&self, circuit: CircuitId) {
+        self.send(TuiEvent::SelectCircuit { circuit });
+    }
+
+    pub fn clear(&self, circuit: CircuitId) {
+        self.send(TuiEvent::Clear { circuit });
+    }
+
     pub fn open_build_prompt(&self) {
         self.send(TuiEvent::OpenBuildPrompt);
     }
@@ -278,8 +290,12 @@ impl Ui for TuiUi {
     }
 
     fn step(&self, text: &str) -> bool {
-        self.handle.step(CircuitId::Build, text);
+        self.handle.step(current_circuit(), text);
         true
+    }
+
+    fn cancel_plan_prompts(&self) {
+        self.handle.cancel_prompts(CircuitId::Plan);
     }
 
     fn cancel_build_prompts(&self) {
@@ -299,9 +315,30 @@ impl Ui for TuiUi {
         true
     }
 
+    fn show_window(&self, title: &str, lines: &[String]) -> bool {
+        let _ = self.handle.ask(current_circuit(), |reply| PromptRequest::Viewer {
+            title: title.to_string(),
+            lines: lines.to_vec(),
+            reply,
+        });
+        true
+    }
+
     fn set_diff_preview(&self, preview: Option<(&str, &[String])>) {
         let owned = preview.map(|(t, l)| (t.to_string(), l.to_vec()));
         self.handle.set_diff_preview(current_circuit(), owned);
+    }
+
+    fn tool_end(&self) {
+        self.handle.tool_end(current_circuit());
+    }
+
+    fn select_design(&self) {
+        self.handle.select_circuit(CircuitId::Design);
+    }
+
+    fn clear_history(&self) {
+        self.handle.clear(current_circuit());
     }
 }
 
@@ -440,5 +477,41 @@ mod tests {
         }));
         assert!(panicked.is_err());
         assert_eq!(responder.join().unwrap(), 2);
+    }
+
+    #[test]
+    fn tui_ui_tags_plan_lane_events_steps_and_prompt_cancellation() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let ui_clone = ui.clone();
+        let thread =
+            crate::harness::lane::spawn_plan(&AppContext::default(), move |_| async move {
+                ui_clone.show(Message::Text("from plan".into()));
+                assert!(ui_clone.step("I-1: auditing specs"));
+                ui_clone.cancel_plan_prompts();
+            })
+            .unwrap();
+        thread.join().unwrap();
+
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Show { circuit, message } => {
+                assert_eq!(circuit, CircuitId::Plan);
+                assert_eq!(message, Message::Text("from plan".into()));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Step { circuit, text } => {
+                assert_eq!(circuit, CircuitId::Plan);
+                assert_eq!(text, "I-1: auditing specs");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::CancelPrompts { circuit } => {
+                assert_eq!(circuit, CircuitId::Plan);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

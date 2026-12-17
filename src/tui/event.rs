@@ -7,31 +7,38 @@ use std::sync::mpsc::{Receiver, SyncSender};
 
 /// Which execution circuit an event or prompt belongs to.
 ///
-/// Today PenPen runs two lanes (`Design` and `Build`); the TUI stores one independent
-/// buffer per circuit so a third `Plan` circuit (auditor/planner) plugs in without
-/// changing the rendering model.
+/// PenPen runs three lanes in CODE mode (`Design`, `Plan`, `Build`), each with an
+/// independent TUI buffer and prompt queue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CircuitId {
     #[default]
     Design,
+    Plan,
     Build,
 }
 
 impl CircuitId {
-    pub const ALL: [Self; 2] = [Self::Design, Self::Build];
+    pub const COUNT: usize = 3;
+    pub const ALL: [Self; Self::COUNT] = [Self::Design, Self::Plan, Self::Build];
 
     pub fn index(self) -> usize {
         match self {
             Self::Design => 0,
-            Self::Build => 1,
+            Self::Plan => 1,
+            Self::Build => 2,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Design => "Design",
+            Self::Plan => "Plan",
             Self::Build => "Build",
         }
+    }
+
+    pub fn is_background(self) -> bool {
+        self != Self::Design
     }
 }
 
@@ -39,6 +46,7 @@ impl From<Lane> for CircuitId {
     fn from(lane: Lane) -> Self {
         match lane {
             Lane::Design => Self::Design,
+            Lane::Plan => Self::Plan,
             Lane::Build => Self::Build,
         }
     }
@@ -99,6 +107,11 @@ pub enum PromptRequest {
         lines: Vec<String>,
         reply: SyncSender<Option<()>>,
     },
+    Viewer {
+        title: String,
+        lines: Vec<String>,
+        reply: SyncSender<Option<()>>,
+    },
 }
 
 impl PromptRequest {
@@ -110,7 +123,7 @@ impl PromptRequest {
             | Self::EditText { prompt, .. }
             | Self::Answer { prompt, .. } => prompt,
             Self::Pick { pick, .. } => &pick.title,
-            Self::Diff { title, .. } => title,
+            Self::Diff { title, .. } | Self::Viewer { title, .. } => title,
         }
     }
 
@@ -131,7 +144,7 @@ impl PromptRequest {
             Self::Confirm { reply, .. } => {
                 let _ = reply.send(None);
             }
-            Self::Diff { reply, .. } => {
+            Self::Diff { reply, .. } | Self::Viewer { reply, .. } => {
                 let _ = reply.send(None);
             }
         }
@@ -198,6 +211,18 @@ pub enum TuiEvent {
     DiffPreview {
         circuit: CircuitId,
         preview: Option<(String, Vec<String>)>,
+    },
+    /// Marks the most recent running tool call on `circuit` as finished.
+    ToolEnd {
+        circuit: CircuitId,
+    },
+    /// Switches the active TUI circuit tab (e.g. back to `Design` after closing a feature).
+    SelectCircuit {
+        circuit: CircuitId,
+    },
+    /// Clears all entries from `circuit` (e.g. when switching or resuming a session).
+    Clear {
+        circuit: CircuitId,
     },
     /// Opens the next queued Build prompt modal (triggered by `:answer`).
     OpenBuildPrompt,

@@ -1,9 +1,9 @@
 //! Sessions: conversations kept across messages, and saved on demand.
 use super::menu::{Choice, choose};
-use super::{Flow, Invocation};
+use super::{Flow, Invocation, show_data_window};
 use crate::chat::{Conversation, Kind, TEMP_SESSION_NAME};
 use crate::utils::abortable_run_with_spinner;
-use crate::utils::ui::{say, show};
+use crate::utils::ui::{self, say};
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
@@ -16,10 +16,14 @@ pub fn session(call: &Invocation) -> Result<Flow> {
             let conversation = call.config.conversation.read();
             let current = conversation.session.as_ref().map(|v| v.name().to_string());
             let names = conversation.list_sessions();
-            let saved = names
+            let saved: Vec<Choice> = names
                 .iter()
                 .filter(|v| *v != TEMP_SESSION_NAME)
-                .map(|v| Choice::new(v, "", current.as_ref() == Some(v)));
+                .map(|v| {
+                    let desc = session_agent_hint(&conversation.session_file(v));
+                    Choice::new(v, &desc, current.as_ref() == Some(v))
+                })
+                .collect();
             let mut choices = vec![Choice::new(
                 TEMP_SESSION_NAME,
                 "a new one, to name when you save it",
@@ -32,9 +36,36 @@ pub fn session(call: &Invocation) -> Result<Flow> {
     };
     if let Some(name) = name {
         call.config.conversation.write().use_session(Some(&name))?;
+        ui::clear_history();
         say!(Done, "Session: {name}.");
+        let conv = call.config.conversation.read();
+        if let Some(session) = &conv.session {
+            session.replay_history();
+        }
     }
     Ok(Flow::Continue)
+}
+
+/// Peeks at the `agent:` metadata line of a saved session YAML without parsing full messages.
+fn session_agent_hint(path: &std::path::Path) -> String {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return String::new();
+    };
+    for line in content.lines().take(20) {
+        if line.starts_with("messages:") || line.starts_with("compressed_messages:") {
+            break;
+        }
+        if let Some(val) = line
+            .strip_prefix("agent:")
+            .or_else(|| line.strip_prefix("role_name:"))
+        {
+            let agent = val.trim().trim_matches('"').trim_matches('\'');
+            if !agent.is_empty() {
+                return format!("agent: {agent}");
+            }
+        }
+    }
+    String::new()
 }
 
 pub fn clear(call: &Invocation) -> Result<Flow> {
@@ -53,16 +84,21 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
 }
 
 pub fn show(call: &Invocation) -> Result<Flow> {
-    let info = call.config.conversation.read().session_info()?;
-    show!("{info}");
-    Ok(Flow::Continue)
+    let conv = call.config.conversation.read();
+    let title = conv
+        .session
+        .as_ref()
+        .map(|s| format!("Session: {}", s.name()))
+        .unwrap_or_else(|| "Session".to_string());
+    let info = conv.session_info()?;
+    drop(conv);
+    Ok(show_data_window(&title, &info))
 }
 
 /// `:stats`: tokens, cache hit rate, cost, and rounds of the current mode.
 pub fn stats(call: &Invocation) -> Result<Flow> {
     let output = call.config.conversation.read().usage_stats()?;
-    show!("{}", output.trim_end());
-    Ok(Flow::Continue)
+    Ok(show_data_window("Stats", &output))
 }
 
 pub fn edit(call: &Invocation) -> Result<Flow> {

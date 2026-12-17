@@ -50,7 +50,7 @@ The logic never prints nor prompts. It says what happens and asks its questions 
 - **What it shows:** notes (`say!(Done, "task {} done.", id)`), text as it is (`show!`), headings, and the moods of the mascot.
 - **What it asks:** a choice, several, a pick in a long list, a confirmation, a text, a secret, an answer that is checked.
 
-The Ratatui TUI (`tui/bridge.rs`) implements the `Ui` trait for interactive sessions, routing output and prompts to the Design and Build circuits without touching business logic. The plain terminal backend remains for piped non-interactive runs and standalone CLI wizards (`--sync-models`, first-run). Only the terminal's own output prints: the UI itself, the drawings of the mascot, `render/`, and the answers of `--info` and `--list-*`, which are meant to be piped.
+The Ratatui TUI (`tui/bridge.rs`) implements the `Ui` trait for interactive sessions, routing output and prompts to the Design, Plan, and Build circuits without touching business logic. The plain terminal backend remains for piped non-interactive runs and standalone CLI wizards (`--sync-models`, first-run). Only the terminal's own output prints: the UI itself, the drawings of the mascot, `render/`, and the answers of `--info` and `--list-*`, which are meant to be piped.
 
 In tests, `utils::ui::recorder::record` captures what code shows and gives it scripted answers.
 

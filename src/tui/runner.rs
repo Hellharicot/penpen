@@ -68,13 +68,31 @@ pub async fn run(
     let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
     mascot::hello(&["", &welcome, "Type \":help\" for help."]);
 
+    // If PenPen started with an existing session (`-s <name>` or `start.session`), replay it.
+    if !enter_code {
+        let conv = config.conversation.read();
+        if let Some(session) = &conv.session
+            && !session.is_empty()
+        {
+            say!(Done, "Session: {}.", session.name());
+            session.replay_history();
+        }
+    }
+
     let mut startup_ok = true;
     if enter_code {
         handle.set_busy(CircuitId::Design, true);
         if let Err(err) = harness::enter_dev_mode(config).await {
             render_error(err);
             startup_ok = false;
-        } else if !config.conversation.read().working_mode.is_dev() && first_message.is_some() {
+        } else if config.conversation.read().working_mode.is_dev() {
+            if let Err(err) = harness::repl::resume_plan_if_needed(config) {
+                render_error(err);
+            }
+            if let Err(err) = harness::repl::resume_build_if_needed(config) {
+                render_error(err);
+            }
+        } else if first_message.is_some() {
             say!(Warning, "CODE mode was not started, so your message was not sent.");
             startup_ok = false;
         }
@@ -129,6 +147,8 @@ pub async fn run(
     }
 
     if config.conversation.read().working_mode.is_dev() {
+        harness::plan::stop();
+        harness::build::stop();
         harness::record_repo_state();
     }
     let exit_config = config.clone();
@@ -201,7 +221,7 @@ fn run_ui_thread(
 
         if need_status_refresh || last_status.elapsed() >= STATUS_REFRESH {
             if let Some(snapshot) = try_read_status_snapshot(&config) {
-                app.status = snapshot;
+                app.set_status(snapshot);
             } else {
                 refresh_settings_into_status(&config, &mut app.status);
             }
@@ -211,6 +231,7 @@ fn run_ui_thread(
             last_status = Instant::now();
         }
 
+        app.tick_drag_scroll(Instant::now());
         terminal
             .terminal_mut()
             .draw(|frame| view::draw(frame, &mut app))?;
@@ -305,14 +326,17 @@ fn read_status_snapshot(config: &AppContext) -> StatusSnapshot {
     let conv = config.conversation.read();
     let tui = config.settings.tui.read();
     let display = config.settings.display.read();
+    let is_dev = conv.working_mode.is_dev();
     StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
         palette: display.palette.clone(),
         color: display.highlight && !*NO_COLOR,
         flags: conv.state(),
-        is_dev: conv.working_mode.is_dev(),
+        is_dev,
+        plan_running: harness::plan::is_running(),
         build_running: harness::build::is_running(),
+        progress: is_dev.then(harness::progress::current_snapshot).flatten(),
         auto_mode: config.settings.auto_mode(),
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -324,14 +348,17 @@ fn try_read_status_snapshot(config: &AppContext) -> Option<StatusSnapshot> {
     let tui = config.settings.tui.try_read()?;
     let display = config.settings.display.try_read()?;
     let auto_mode = config.settings.run.try_read()?.auto_mode;
+    let is_dev = conv.working_mode.is_dev();
     Some(StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
         palette: display.palette.clone(),
         color: display.highlight && !*NO_COLOR,
         flags: conv.state(),
-        is_dev: conv.working_mode.is_dev(),
+        is_dev,
+        plan_running: harness::plan::is_running(),
         build_running: harness::build::is_running(),
+        progress: is_dev.then(harness::progress::current_snapshot).flatten(),
         auto_mode,
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -350,6 +377,13 @@ fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot
     }
     if let Some(run) = config.settings.run.try_read() {
         status.auto_mode = run.auto_mode;
+    }
+    status.plan_running = harness::plan::is_running();
+    status.build_running = harness::build::is_running();
+    if status.is_dev {
+        status.progress = harness::progress::current_snapshot();
+    } else {
+        status.progress = None;
     }
 }
 
