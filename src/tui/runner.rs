@@ -14,8 +14,8 @@ use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::harness;
 use crate::render::render_error;
 use crate::repl::{
-    complete_at_mention, complete_line, manage_attachments, parse_command, run_repl_command,
-    send_message,
+    canonical_command, complete_at_mention, complete_line, manage_attachments, parse_command,
+    run_repl_command, send_message,
 };
 use crate::utils::mascot;
 use crate::utils::ui::{say, show};
@@ -521,7 +521,9 @@ pub async fn run(
                         continue;
                     }
                     // Switching to a session that is already open in another tab jumps to it.
-                    if let Some((":session", Some(name))) = parsed {
+                    if let Some((cmd, Some(name))) = parsed
+                        && canonical_command(cmd) == ":session"
+                    {
                         let trimmed = name.trim();
                         if let Some(other_id) = registry.read().find_open_session(trimmed)
                             && other_id != cur_id

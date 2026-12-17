@@ -1208,19 +1208,30 @@ impl TuiApp {
         }
     }
 
-    /// Intercepts `:tab ...` commands in CHAT mode so tab operations execute immediately
-    /// even when the current chat tab is streaming a reply.
+    /// Intercepts `:tab ...` (and `:t`, `:to`, `:tc`, `:tn`, `:tp`) commands in CHAT mode so
+    /// tab operations execute immediately even when the current chat tab is streaming a reply.
     fn try_handle_tab_command(&mut self, line: &str) -> Option<AppCommand> {
         if self.status.is_dev {
             return None;
         }
         let trimmed = line.trim();
-        let rest = if trimmed == ":tab" {
-            ""
-        } else if let Some(after) = trimmed.strip_prefix(":tab ") {
-            after.trim()
-        } else {
-            return None;
+        let (cmd, rest) = match trimmed.split_once(char::is_whitespace) {
+            Some((c, r)) => (c, r.trim()),
+            None => (trimmed, ""),
+        };
+        let rest = match crate::repl::canonical_command(cmd) {
+            ":tab" => rest,
+            ":tab new" => {
+                if rest.is_empty() {
+                    "new"
+                } else {
+                    rest
+                }
+            }
+            ":tab close" => "close",
+            ":tab next" => "next",
+            ":tab prev" => "prev",
+            _ => return None,
         };
         match rest {
             "" | "new" => Some(AppCommand::NewChatTab(None)),
@@ -2889,13 +2900,39 @@ mod tests {
         assert_eq!(app.chat_tabs.len(), 2);
         assert_eq!(app.input.text(), "draft two");
 
-        // `:tab prev` / `:tab next` also work as commands.
+        // `:tab prev` / `:tab next` and short aliases (`:t`, `:to`, `:tc`, `:tn`, `:tp`) work too.
         app.input.load_text(":tab prev");
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             AppCommand::SelectChatTab(1)
         );
         assert_eq!(app.active, CircuitId::Chat(1));
+        app.input.load_text(":tn");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::SelectChatTab(2)
+        );
+        assert_eq!(app.active, CircuitId::Chat(2));
+        app.input.load_text(":tp");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::SelectChatTab(1)
+        );
+        app.input.load_text(":to");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::NewChatTab(None)
+        );
+        app.input.load_text(":t review");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::NewChatTab(Some("review".into()))
+        );
+        app.input.load_text(":tc");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::CloseChatTab(1)
+        );
         app.select_chat_tab(2);
 
         // Alt+W requests closing active tab 2.
