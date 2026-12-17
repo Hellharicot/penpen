@@ -11,7 +11,8 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | Command                | Actions                                                        |
 | ---------------------- | -------------------------------------------------------------- |
 | `:agent`               | `show`, `edit`, `save`, `leave`, `delete`                      |
-| `:session`             | `show`, `edit`, `save`, `clear`, `compress`, `leave`, `delete` |
+| `:session`             | `delete` (plus top-level `:new`, `:save` / `:w`, `:clear`, `:compress`) |
+| `:tab`, in CHAT mode   | `new`, `close`, `next`, `prev`, or `<session>`                 |
 | `:plan`, in CODE mode  | `(no args)`, `skip-audit`                                      |
 
 - **Messages:** `:file`, `:retry`, `:copy`
@@ -26,13 +27,15 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `Shift+Tab` | Cycle session auto-approval mode (`normal` → `test` → `yes_man`, configurable via `tui.auto_modes`) |
 | `Shift+Enter` | Insert a newline in the input box |
 | `Ctrl+O` | Open the current draft in `$VISUAL` / `$EDITOR` / `tui.editor` |
-| `Alt+1` / `Alt+2` / `Alt+3` | Switch between Design, Plan, and Build circuits (`Alt+Tab` cycles) |
+| `Alt+N` / `Alt+W` | Open a new chat tab / close the active chat tab in CHAT mode (or click `[+]` / middle-click a tab) |
+| `Alt+1`..`Alt+9` (`F1`..`F9`) | Switch chat tabs in CHAT mode, or Design/Plan/Build circuits in CODE mode |
+| `Alt+Tab` / `Alt+]` / `Alt+[` | Cycle next / previous chat tab in CHAT mode, or circuits in CODE mode (`Ctrl+PageUp`/`PageDown` also work) |
 | `Alt+S` | Toggle side-by-side split view (3 panes on wide terminals, 2 panes on narrower ones) |
 | `Alt+P` | Toggle the synthetic Plan & Backlog sidebar in CODE mode |
 | `Alt+B` | Open the full untruncated Plan & Backlog view in CODE mode (or click the sidebar) |
 | `Alt+R` / `Ctrl+T` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
 | `Alt+T` / `Alt+Z` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
-| `Alt+A` | Open the next pending Plan or Build prompt |
+| `Alt+A` | Open the next pending background prompt (inactive chat tab in CHAT mode, Plan/Build in CODE mode) |
 | `Alt+M` | Toggle mouse capture (for native terminal selection) |
 | Click & drag | Select text directly in panes or diffs and copy automatically (clipboard + OSC 52 fallback) |
 | `Ctrl+C` / `Ctrl+D` | Abort current reply or clear input / exit PenPen |
@@ -59,7 +62,15 @@ A session keeps a conversation, and the agent it talks with, so you can come bac
 
 A temporary session saved without a name is `temp`. When the next one starts, it is moved to `_/` under the date, and `:session _/` then Tab finds it.
 
-Outside of a session, nothing is written, unless you set `history.save`.
+### Chat Tabs
+
+In CHAT mode, you can open multiple independent chat tabs side by side in the top tab bar and run conversations in parallel:
+
+- Press `Alt+N`, click `[+]`, or run `:tab` / `:tab new` to open a fresh chat tab.
+- Run `:tab <session>` to open a saved session in a new tab (or switch to it if it is already open in another tab).
+- Switch tabs with `Alt+1`..`Alt+9` (`F1`..`F9`), `Alt+Tab` / `Alt+Shift+Tab`, `Alt+]` / `Alt+[`, `Ctrl+PageDown` / `Ctrl+PageUp`, `:tab next` / `:tab prev`, or by clicking any tab.
+- Close the active tab with `Alt+W`, `:tab close`, or middle-clicking a tab (unsaved conversations follow your `sessions.save_session` rules).
+- Each tab keeps its own session, agent, attachments, loaded toolkits, unsent input draft, queued follow-up prompt, and `Ctrl+C` abort signal. Background tabs stream concurrently, show unread counts `(N)`, and queue approval prompts (`[1!]`, answered with `Alt+A` or clicking the banner). Switching to CODE mode (`:code`) and back (`:chat`) preserves all open chat tabs.
 
 ## Agents
 

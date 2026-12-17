@@ -145,6 +145,11 @@ fn commands() -> Vec<ReplCommand> {
         c(":clear", "Clear messages of the current session", TrueFalse(S::SESSION, S::DEV), Plain(session::clear)),
         c(":compress", "Summarize older messages of the current session", TrueFalse(S::SESSION, S::DEV), Async(session::compress)),
         c(":session delete", "Delete saved sessions", False(S::DEV), Plain(session::delete)),
+        c(":tab", "Open a new chat tab, or open a session in one", False(S::DEV), Plain(session::tab)),
+        c(":tab new", "Open a fresh unnamed chat tab", False(S::DEV), Plain(session::tab)),
+        c(":tab close", "Close the current chat tab", False(S::DEV), Plain(session::tab)),
+        c(":tab next", "Switch to the next chat tab", False(S::DEV), Plain(session::tab)),
+        c(":tab prev", "Switch to the previous chat tab", False(S::DEV), Plain(session::tab)),
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
@@ -390,7 +395,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 27, "few enough to know them all");
+        assert_eq!(count, 28, "few enough to know them all");
     }
 
     #[test]
@@ -413,7 +418,7 @@ mod tests {
     fn code_mode_has_its_own_commands() {
         let is_valid = |name: &str, state| find(name).is_valid(state);
         let (code, chat) = (StateFlags::DEV, StateFlags::empty());
-        for name in [":session", ":new", ":agent", ":retry", ":code", ":session delete"] {
+        for name in [":session", ":new", ":tab", ":tab close", ":agent", ":retry", ":code", ":session delete"] {
             assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
         for name in [

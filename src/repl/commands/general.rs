@@ -34,7 +34,9 @@ In the TUI:
   Shift+Tab        cycle auto-approval mode (configured via tui.auto_modes)
   Shift+Enter      insert a newline
   Ctrl+O           open the input buffer in $EDITOR
-  Alt+1/2/3        switch between Design, Plan, and Build circuits in CODE mode (Alt+S for split)
+  Alt+N / Alt+W    open a new chat tab / close the current chat tab (CHAT mode)
+  Alt+1..9         switch chat tabs (CHAT mode) or Design/Plan/Build circuits (CODE mode, Alt+S split)
+  Alt+Tab / Alt+[] cycle next / previous chat tab (CHAT mode) or circuits (CODE mode)
   Alt+P            toggle synthetic Plan & Backlog sidebar (CODE mode)
   Alt+B            open full untruncated Plan & Backlog view (CODE mode, or click sidebar)
   Ctrl+←/→         move cursor by word · Ctrl+Backspace delete previous word

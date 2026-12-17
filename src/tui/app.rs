@@ -1,7 +1,7 @@
 //! Pure state machine of the Ratatui UI: circuits, tabs, split view, modals,
 //! input box, status bar snapshot, and mouse/keyboard routing.
 use super::buffer::CircuitBuffer;
-use super::event::{CircuitId, PromptRequest, TuiEvent};
+use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, PromptRequest, TuiEvent};
 use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::chat::StateFlags;
@@ -40,6 +40,12 @@ pub enum AppCommand {
     ToggleMouse(bool),
     SetAutoMode(AutoMode),
     Copy(String),
+    /// Open a new chat tab (optionally loading a named session or switching to an open one).
+    NewChatTab(Option<String>),
+    /// Close the given chat tab.
+    CloseChatTab(ChatTabId),
+    /// Active chat tab changed (triggers an immediate status snapshot refresh).
+    SelectChatTab(ChatTabId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +237,8 @@ pub struct StatusSnapshot {
     pub auto_modes: Vec<AutoMode>,
     pub mascot_speech_chance: u8,
     pub attachments: Vec<String>,
+    /// Live `(id, title)` list for open CHAT mode tabs, refreshed from each tab's conversation.
+    pub chat_tab_titles: Vec<(ChatTabId, String)>,
 }
 
 impl Default for StatusSnapshot {
@@ -250,15 +258,45 @@ impl Default for StatusSnapshot {
             auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
             mascot_speech_chance: crate::config::settings::DEFAULT_MASCOT_SPEECH_CHANCE,
             attachments: Vec::new(),
+            chat_tab_titles: Vec::new(),
         }
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+/// One independent chat tab in CHAT mode, with its own conversation buffer, queued follow-up,
+/// and unsent input draft.
+#[derive(Debug)]
+pub struct ChatTab {
+    pub id: ChatTabId,
+    pub title: String,
+    pub buffer: CircuitBuffer,
+    pub pending_input: Option<String>,
+    pub pending_interrupt_requested: bool,
+    pub input_draft: String,
+}
+
+impl ChatTab {
+    pub fn new(id: ChatTabId, title: impl Into<String>, fold_tools: bool) -> Self {
+        let mut buffer = CircuitBuffer::default();
+        buffer.set_all_tools_folded(fold_tools);
+        Self {
+            id,
+            title: title.into(),
+            buffer,
+            pending_input: None,
+            pending_interrupt_requested: false,
+            input_draft: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
 pub struct LayoutRegions {
     pub tab_design: Rect,
     pub tab_plan: Rect,
     pub tab_build: Rect,
+    pub chat_tabs: Vec<(ChatTabId, Rect)>,
+    pub btn_new_tab: Rect,
     pub btn_split: Rect,
     pub btn_think: Rect,
     pub btn_tools: Rect,
@@ -272,10 +310,14 @@ pub struct LayoutRegions {
     pub sidebar: Rect,
     pub pane_rects: [Rect; CircuitId::COUNT],
     pub pane_inner_rects: [Rect; CircuitId::COUNT],
+    pub chat_pane_rect: Rect,
+    pub chat_pane_inner_rect: Rect,
 }
 
 pub struct TuiApp {
     pub buffers: [CircuitBuffer; CircuitId::COUNT],
+    pub chat_tabs: Vec<ChatTab>,
+    pub active_chat_tab: ChatTabId,
     pub active: CircuitId,
     pub split: bool,
     /// Remembered CODE-mode split preference while CHAT mode temporarily forces `split = false`.
@@ -324,7 +366,9 @@ impl TuiApp {
                 CircuitBuffer::default(),
                 CircuitBuffer::default(),
             ],
-            active: CircuitId::Design,
+            chat_tabs: vec![ChatTab::new(FIRST_CHAT_TAB, "Chat", false)],
+            active_chat_tab: FIRST_CHAT_TAB,
+            active: CircuitId::Chat(FIRST_CHAT_TAB),
             split: false,
             split_pref: false,
             show_progress: true,
@@ -363,12 +407,16 @@ impl TuiApp {
         }
     }
 
-    /// Applies persisted display preferences to the app and all circuit buffers.
+    /// Applies persisted display preferences to the app and all circuit/chat buffers.
     pub fn apply_display_prefs(&mut self, prefs: DisplayPrefs) {
         self.show_thinking = prefs.show_thinking;
         self.fold_tools = !prefs.show_tools;
+        let fold = self.fold_tools;
         for buf in &mut self.buffers {
-            buf.set_all_tools_folded(self.fold_tools);
+            buf.set_all_tools_folded(fold);
+        }
+        for tab in &mut self.chat_tabs {
+            tab.buffer.set_all_tools_folded(fold);
         }
         self.show_progress = prefs.show_progress;
         self.split_pref = prefs.split;
@@ -389,12 +437,129 @@ impl TuiApp {
         }
     }
 
+    pub fn has_circuit(&self, circuit: CircuitId) -> bool {
+        match circuit {
+            CircuitId::Chat(id) => self.chat_tabs.iter().any(|t| t.id == id),
+            _ => true,
+        }
+    }
+
+    pub fn chat_tab(&self, id: ChatTabId) -> Option<&ChatTab> {
+        self.chat_tabs.iter().find(|t| t.id == id)
+    }
+
+    pub fn chat_tab_mut(&mut self, id: ChatTabId) -> Option<&mut ChatTab> {
+        self.chat_tabs.iter_mut().find(|t| t.id == id)
+    }
+
+    pub fn chat_tab_display_title(&self, id: ChatTabId) -> String {
+        if let Some((idx, tab)) = self.chat_tabs.iter().enumerate().find(|(_, t)| t.id == id) {
+            if tab.title != "Chat" {
+                return tab.title.clone();
+            }
+            if self.chat_tabs.len() > 1 {
+                return format!("Chat {}", idx + 1);
+            }
+            return "Chat".to_string();
+        }
+        "Chat".to_string()
+    }
+
+    pub fn circuit_display_label(&self, circuit: CircuitId) -> String {
+        match circuit {
+            CircuitId::Chat(id) => self.chat_tab_display_title(id),
+            other => other.label().to_string(),
+        }
+    }
+
+    pub fn submit_target(&self) -> CircuitId {
+        if self.status.is_dev {
+            CircuitId::Design
+        } else {
+            CircuitId::Chat(self.active_chat_tab)
+        }
+    }
+
+    pub fn active_pending_input(&self) -> Option<&str> {
+        if self.status.is_dev {
+            self.pending_input.as_deref()
+        } else {
+            self.chat_tab(self.active_chat_tab)
+                .and_then(|t| t.pending_input.as_deref())
+        }
+    }
+
+    pub fn active_pending_interrupt_requested(&self) -> bool {
+        if self.status.is_dev {
+            self.pending_interrupt_requested
+        } else {
+            self.chat_tab(self.active_chat_tab)
+                .is_some_and(|t| t.pending_interrupt_requested)
+        }
+    }
+
+    fn take_active_pending_input(&mut self) -> Option<String> {
+        if self.status.is_dev {
+            self.pending_interrupt_requested = false;
+            self.pending_input.take()
+        } else if let Some(tab) = self.chat_tab_mut(self.active_chat_tab) {
+            tab.pending_interrupt_requested = false;
+            tab.pending_input.take()
+        } else {
+            None
+        }
+    }
+
+    fn set_active_pending_interrupt(&mut self, value: bool) {
+        if self.status.is_dev {
+            self.pending_interrupt_requested = value;
+        } else if let Some(tab) = self.chat_tab_mut(self.active_chat_tab) {
+            tab.pending_interrupt_requested = value;
+        }
+    }
+
+    fn queue_active_pending_input(&mut self, line: String) {
+        let (slot, flag) = if self.status.is_dev {
+            (&mut self.pending_input, &mut self.pending_interrupt_requested)
+        } else if let Some(tab) = self.chat_tab_mut(self.active_chat_tab) {
+            (&mut tab.pending_input, &mut tab.pending_interrupt_requested)
+        } else {
+            return;
+        };
+        match slot {
+            Some(existing) => {
+                existing.push('\n');
+                existing.push_str(&line);
+            }
+            None => *slot = Some(line),
+        }
+        *flag = false;
+    }
+
     pub fn buffer(&self, circuit: CircuitId) -> &CircuitBuffer {
-        &self.buffers[circuit.index()]
+        match circuit {
+            CircuitId::Chat(id) => self
+                .chat_tabs
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| &t.buffer)
+                .unwrap_or(&self.chat_tabs[0].buffer),
+            _ => &self.buffers[circuit.index()],
+        }
     }
 
     pub fn buffer_mut(&mut self, circuit: CircuitId) -> &mut CircuitBuffer {
-        &mut self.buffers[circuit.index()]
+        match circuit {
+            CircuitId::Chat(id) => {
+                let idx = self
+                    .chat_tabs
+                    .iter()
+                    .position(|t| t.id == id)
+                    .unwrap_or(0);
+                &mut self.chat_tabs[idx].buffer
+            }
+            _ => &mut self.buffers[circuit.index()],
+        }
     }
 
     /// Which secondary background circuit is paired with `Design` in 2-pane split mode
@@ -403,7 +568,7 @@ impl TuiApp {
         match self.active {
             CircuitId::Plan => CircuitId::Plan,
             CircuitId::Build => CircuitId::Build,
-            CircuitId::Design => {
+            CircuitId::Design | CircuitId::Chat(_) => {
                 if self.status.plan_running && !self.status.build_running {
                     CircuitId::Plan
                 } else {
@@ -414,6 +579,12 @@ impl TuiApp {
     }
 
     pub fn is_visible(&self, circuit: CircuitId) -> bool {
+        if !self.status.is_dev {
+            return circuit == CircuitId::Chat(self.active_chat_tab);
+        }
+        if circuit.is_chat() {
+            return false;
+        }
         if !self.split {
             return self.active == circuit;
         }
@@ -426,16 +597,21 @@ impl TuiApp {
     }
 
     pub fn is_mascot_walking(&self) -> bool {
-        self.buffer(CircuitId::Design).is_active()
-            || self.buffer(CircuitId::Plan).spinner.is_some()
-            || self.buffer(CircuitId::Build).spinner.is_some()
-            || self.status.plan_running
-            || self.status.build_running
+        if self.status.is_dev {
+            self.buffer(CircuitId::Design).is_active()
+                || self.buffer(CircuitId::Plan).spinner.is_some()
+                || self.buffer(CircuitId::Build).spinner.is_some()
+                || self.status.plan_running
+                || self.status.build_running
+        } else {
+            self.chat_tabs.iter().any(|t| t.buffer.is_active())
+        }
     }
 
     pub fn is_mascot_asking(&self) -> bool {
+        let fg_active = self.buffer(self.submit_target()).is_active();
         self.active_modal.is_some()
-            || (!self.queued_prompts.is_empty() && !self.buffer(CircuitId::Design).is_active())
+            || (!self.queued_prompts.is_empty() && !fg_active)
             || (!self.is_mascot_walking() && mascot::mood() == mascot::Eye::Surprised)
     }
 
@@ -520,44 +696,88 @@ impl TuiApp {
         MascotPose::Still(eye)
     }
 
-    fn record_submitted_entry(&mut self, line: &str) {
+    fn record_submitted_entry(&mut self, target: CircuitId, line: &str) {
         self.speech = None;
-        self.active = CircuitId::Design;
+        if self.status.is_dev && target == CircuitId::Design {
+            self.active = CircuitId::Design;
+        }
         if line.trim_start().starts_with(':') {
-            self.buffer_mut(CircuitId::Design).push_command(line.to_string());
+            self.buffer_mut(target).push_command(line.to_string());
         } else {
-            self.buffer_mut(CircuitId::Design).push_user(line.to_string());
+            self.buffer_mut(target).push_user(line.to_string());
         }
     }
 
-    /// Dispatches any queued prompt once the Design turn finishes.
+    /// Dispatches any queued prompt on the active foreground target once its turn finishes.
     pub fn take_ready_pending_input(&mut self) -> Option<String> {
-        if self.buffer(CircuitId::Design).is_active() {
+        let target = self.submit_target();
+        if self.buffer(target).is_active() {
             return None;
         }
-        let line = self.pending_input.take()?;
-        self.pending_interrupt_requested = false;
-        self.record_submitted_entry(&line);
-        self.buffer_mut(CircuitId::Design).busy = true;
+        let line = self.take_active_pending_input()?;
+        self.record_submitted_entry(target, &line);
+        self.buffer_mut(target).busy = true;
         Some(line)
     }
 
-    /// Updates the status snapshot, restoring split preference when entering CODE mode
-    /// and disabling split view while in CHAT mode.
+    /// Dispatches queued prompts for any idle circuit or chat tab (including background chat tabs).
+    pub fn take_ready_pending_inputs(&mut self) -> Vec<(CircuitId, String)> {
+        let mut ready = Vec::new();
+        if !self.buffers[CircuitId::Design.index()].is_active()
+            && let Some(line) = self.pending_input.take()
+        {
+            self.pending_interrupt_requested = false;
+            self.record_submitted_entry(CircuitId::Design, &line);
+            self.buffers[CircuitId::Design.index()].busy = true;
+            ready.push((CircuitId::Design, line));
+        }
+        let chat_ready: Vec<(ChatTabId, String)> = self
+            .chat_tabs
+            .iter_mut()
+            .filter_map(|tab| {
+                if tab.buffer.is_active() {
+                    return None;
+                }
+                let line = tab.pending_input.take()?;
+                tab.pending_interrupt_requested = false;
+                Some((tab.id, line))
+            })
+            .collect();
+        for (id, line) in chat_ready {
+            let target = CircuitId::Chat(id);
+            self.record_submitted_entry(target, &line);
+            self.buffer_mut(target).busy = true;
+            ready.push((target, line));
+        }
+        ready
+    }
+
+    /// Updates the status snapshot, syncing chat tab titles, restoring split preference
+    /// when entering CODE mode, and restoring the active chat tab when returning to CHAT mode.
     pub fn set_status(&mut self, snapshot: StatusSnapshot) {
         let was_dev = self.status.is_dev;
         let is_dev = snapshot.is_dev;
+        for (id, title) in &snapshot.chat_tab_titles {
+            if let Some(tab) = self.chat_tab_mut(*id) {
+                tab.title = title.clone();
+            }
+        }
         self.status = snapshot;
         if !is_dev {
-            self.active = CircuitId::Design;
+            self.active = CircuitId::Chat(self.active_chat_tab);
             self.split = false;
         } else if !was_dev {
+            self.active = CircuitId::Design;
             self.split = self.split_pref;
         }
     }
 
     pub fn select_circuit(&mut self, circuit: CircuitId) {
-        if !self.status.is_dev && circuit != CircuitId::Design {
+        if let CircuitId::Chat(id) = circuit {
+            self.select_chat_tab(id);
+            return;
+        }
+        if !self.status.is_dev {
             return;
         }
         self.active = circuit;
@@ -565,6 +785,131 @@ impl TuiApp {
         if self.active_modal.is_none() && self.has_queued_prompt_for(circuit) {
             self.open_next_prompt(Some(circuit));
         }
+    }
+
+    /// Adds a new chat tab (ignoring duplicate IDs) and optionally switches focus to it.
+    pub fn add_chat_tab(&mut self, id: ChatTabId, title: impl Into<String>, select: bool) {
+        if !self.chat_tabs.iter().any(|t| t.id == id) {
+            self.chat_tabs.push(ChatTab::new(id, title, self.fold_tools));
+        }
+        if select {
+            self.select_chat_tab(id);
+        }
+    }
+
+    /// Switches to chat tab `id`, saving and restoring unsent input drafts per tab.
+    pub fn select_chat_tab(&mut self, id: ChatTabId) -> bool {
+        if !self.chat_tabs.iter().any(|t| t.id == id) {
+            return false;
+        }
+        if self.active_chat_tab != id {
+            let current_draft = self.input.text();
+            if let Some(cur) = self.chat_tab_mut(self.active_chat_tab) {
+                cur.input_draft = current_draft;
+            }
+            self.active_chat_tab = id;
+            let next_draft = self
+                .chat_tab(id)
+                .map(|t| t.input_draft.clone())
+                .unwrap_or_default();
+            self.input.cancel_vi_command();
+            self.input.completion = None;
+            self.input.clear();
+            if !next_draft.is_empty() {
+                self.input.load_text(&next_draft);
+            }
+        }
+        if !self.status.is_dev {
+            self.active = CircuitId::Chat(id);
+        }
+        if let Some(tab) = self.chat_tab_mut(id) {
+            tab.buffer.mark_read();
+        }
+        self.selection = None;
+        let circuit = CircuitId::Chat(id);
+        if !self.status.is_dev
+            && self.active_modal.is_none()
+            && self.has_queued_prompt_for(circuit)
+        {
+            self.open_next_prompt(Some(circuit));
+        }
+        true
+    }
+
+    /// Removes chat tab `id`, cancelling any prompts for it and focusing a neighbor if needed.
+    pub fn remove_chat_tab(&mut self, id: ChatTabId) -> Option<ChatTabId> {
+        if self.chat_tabs.len() <= 1 {
+            return None;
+        }
+        let pos = self.chat_tabs.iter().position(|t| t.id == id)?;
+        self.cancel_prompts_for(CircuitId::Chat(id));
+        self.chat_tabs.remove(pos);
+        if self.active_chat_tab == id {
+            let next_idx = pos.saturating_sub(1).min(self.chat_tabs.len() - 1);
+            let next_id = self.chat_tabs[next_idx].id;
+            self.active_chat_tab = next_id;
+            let next_draft = self.chat_tabs[next_idx].input_draft.clone();
+            self.input.cancel_vi_command();
+            self.input.completion = None;
+            self.input.clear();
+            if !next_draft.is_empty() {
+                self.input.load_text(&next_draft);
+            }
+            if !self.status.is_dev {
+                self.active = CircuitId::Chat(next_id);
+            }
+            self.chat_tabs[next_idx].buffer.mark_read();
+            self.selection = None;
+            let circuit = CircuitId::Chat(next_id);
+            if !self.status.is_dev
+                && self.active_modal.is_none()
+                && self.has_queued_prompt_for(circuit)
+            {
+                self.open_next_prompt(Some(circuit));
+            }
+        }
+        Some(self.active_chat_tab)
+    }
+
+    pub fn select_chat_tab_by_index(&mut self, index: usize) -> Option<ChatTabId> {
+        let id = self.chat_tabs.get(index)?.id;
+        self.select_chat_tab(id).then_some(id)
+    }
+
+    pub fn cycle_chat_tab(&mut self, delta: isize) -> Option<ChatTabId> {
+        let len = self.chat_tabs.len();
+        if len <= 1 {
+            return None;
+        }
+        let cur = self
+            .chat_tabs
+            .iter()
+            .position(|t| t.id == self.active_chat_tab)
+            .unwrap_or(0);
+        let next = (cur as isize + delta).rem_euclid(len as isize) as usize;
+        let id = self.chat_tabs[next].id;
+        self.select_chat_tab(id).then_some(id)
+    }
+
+    fn cancel_prompts_for(&mut self, circuit: CircuitId) {
+        if self
+            .active_modal
+            .as_ref()
+            .is_some_and(|m| m.circuit == circuit)
+            && let Some(modal) = self.active_modal.take()
+        {
+            modal.cancel();
+        }
+        let mut kept = VecDeque::new();
+        while let Some((c, req)) = self.queued_prompts.pop_front() {
+            if c == circuit {
+                req.cancel();
+            } else {
+                kept.push_back((c, req));
+            }
+        }
+        self.queued_prompts = kept;
+        self.promote_waiting_modal();
     }
 
     pub fn open_plan_overlay(&mut self) {
@@ -619,25 +964,44 @@ impl TuiApp {
             .count()
     }
 
+    fn is_background_prompt_circuit(&self, circuit: CircuitId) -> bool {
+        if self.status.is_dev {
+            circuit.is_background()
+        } else {
+            !self.is_visible(circuit)
+        }
+    }
+
     pub fn first_queued_background_prompt(&self) -> Option<(CircuitId, &str)> {
         self.queued_prompts
             .iter()
-            .find(|(c, _)| c.is_background())
+            .find(|(c, _)| self.is_background_prompt_circuit(*c))
             .map(|(c, req)| (*c, req.title()))
     }
 
     pub fn open_next_background_prompt(&mut self) -> bool {
-        let prefer = if self.active.is_background() && self.has_queued_prompt_for(self.active) {
+        let prefer = if self.status.is_dev
+            && self.active.is_background()
+            && self.has_queued_prompt_for(self.active)
+        {
             Some(self.active)
         } else {
             self.queued_prompts
                 .iter()
-                .find(|(c, _)| c.is_background())
+                .find(|(c, _)| self.is_background_prompt_circuit(*c))
                 .map(|(c, _)| *c)
         };
         let Some(target) = prefer else {
             return false;
         };
+        if let CircuitId::Chat(id) = target
+            && !self.status.is_dev
+        {
+            self.select_chat_tab(id);
+            if self.active_modal.is_some() {
+                return true;
+            }
+        }
         self.open_next_prompt(Some(target))
     }
 
@@ -666,12 +1030,18 @@ impl TuiApp {
         self.note_activity(Instant::now());
         match event {
             TuiEvent::UserMessage { circuit, text } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_user(text);
                 buf.bump_unread(visible);
             }
             TuiEvent::Busy { circuit, busy } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let buf = self.buffer_mut(circuit);
                 buf.busy = busy;
                 if !busy {
@@ -681,42 +1051,69 @@ impl TuiApp {
                 }
             }
             TuiEvent::Show { circuit, message } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_message(message);
                 buf.bump_unread(visible);
             }
             TuiEvent::StyledLines { circuit, lines } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_styled(lines);
                 buf.bump_unread(visible);
             }
             TuiEvent::StreamStart { circuit } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).stream_start();
             }
             TuiEvent::StreamChunk { circuit, chunk } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.stream_chunk(chunk);
                 buf.bump_unread(visible);
             }
             TuiEvent::StreamEnd { circuit } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).stream_end();
             }
             TuiEvent::Spinner { circuit, message } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).set_spinner(message);
             }
             TuiEvent::Step { circuit, text } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_step(text);
                 buf.bump_unread(visible);
             }
             TuiEvent::StartLine { circuit } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).start_line();
             }
             TuiEvent::Error { circuit, text } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_error(text);
@@ -724,6 +1121,10 @@ impl TuiApp {
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
             }
             TuiEvent::Prompt { circuit, request } => {
+                if !self.has_circuit(circuit) {
+                    request.cancel();
+                    return;
+                }
                 let immediate = self.active_modal.is_none()
                     && (circuit == CircuitId::Design || self.is_visible(circuit));
                 if immediate {
@@ -734,24 +1135,7 @@ impl TuiApp {
                 }
             }
             TuiEvent::CancelPrompts { circuit } => {
-                if self
-                    .active_modal
-                    .as_ref()
-                    .is_some_and(|m| m.circuit == circuit)
-                    && let Some(modal) = self.active_modal.take()
-                {
-                    modal.cancel();
-                }
-                let mut kept = VecDeque::new();
-                while let Some((c, req)) = self.queued_prompts.pop_front() {
-                    if c == circuit {
-                        req.cancel();
-                    } else {
-                        kept.push_back((c, req));
-                    }
-                }
-                self.queued_prompts = kept;
-                self.promote_waiting_modal();
+                self.cancel_prompts_for(circuit);
             }
             TuiEvent::DiffPreview { circuit, preview } => {
                 self.diff_preview = preview.map(|(title, lines)| DiffPreview {
@@ -763,17 +1147,35 @@ impl TuiApp {
                 });
             }
             TuiEvent::ToolEnd { circuit } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).tool_end();
             }
             TuiEvent::SelectCircuit { circuit } => {
                 self.select_circuit(circuit);
             }
             TuiEvent::Clear { circuit } => {
+                if !self.has_circuit(circuit) {
+                    return;
+                }
                 self.buffer_mut(circuit).clear();
+            }
+            TuiEvent::AddChatTab { id, title, select } => {
+                self.add_chat_tab(id, title, select);
+            }
+            TuiEvent::RemoveChatTab { id } => {
+                self.remove_chat_tab(id);
+            }
+            TuiEvent::SelectChatTab { id } => {
+                self.select_chat_tab(id);
+            }
+            TuiEvent::Notice(text) => {
+                self.set_notice(text);
             }
             TuiEvent::OpenBuildPrompt => {
                 if !self.open_next_background_prompt() {
-                    self.set_notice("Neither plan nor build asks anything.");
+                    self.set_notice("No pending prompt.");
                 }
             }
             TuiEvent::Shutdown => {
@@ -789,6 +1191,11 @@ impl TuiApp {
         if self.active_modal.is_some() {
             return;
         }
+        let fg = self.submit_target();
+        if self.has_queued_prompt_for(fg) {
+            self.open_next_prompt(Some(fg));
+            return;
+        }
         if self.has_queued_prompt_for(CircuitId::Design) {
             self.open_next_prompt(Some(CircuitId::Design));
             return;
@@ -798,6 +1205,42 @@ impl TuiApp {
                 self.open_next_prompt(Some(circuit));
                 return;
             }
+        }
+    }
+
+    /// Intercepts `:tab ...` commands in CHAT mode so tab operations execute immediately
+    /// even when the current chat tab is streaming a reply.
+    fn try_handle_tab_command(&mut self, line: &str) -> Option<AppCommand> {
+        if self.status.is_dev {
+            return None;
+        }
+        let trimmed = line.trim();
+        let rest = if trimmed == ":tab" {
+            ""
+        } else if let Some(after) = trimmed.strip_prefix(":tab ") {
+            after.trim()
+        } else {
+            return None;
+        };
+        match rest {
+            "" | "new" => Some(AppCommand::NewChatTab(None)),
+            "close" => {
+                if self.chat_tabs.len() <= 1 {
+                    self.set_notice("Last chat tab — use :new to reset or :exit to quit");
+                    Some(AppCommand::None)
+                } else {
+                    Some(AppCommand::CloseChatTab(self.active_chat_tab))
+                }
+            }
+            "next" => match self.cycle_chat_tab(1) {
+                Some(id) => Some(AppCommand::SelectChatTab(id)),
+                None => Some(AppCommand::None),
+            },
+            "prev" => match self.cycle_chat_tab(-1) {
+                Some(id) => Some(AppCommand::SelectChatTab(id)),
+                None => Some(AppCommand::None),
+            },
+            arg => Some(AppCommand::NewChatTab(Some(arg.to_string()))),
         }
     }
 
@@ -901,7 +1344,11 @@ impl TuiApp {
         }
 
         // Global navigation & view shortcuts
-        if self.input.completion.is_none() && key.code == KeyCode::BackTab {
+        if self.input.completion.is_none()
+            && key.code == KeyCode::BackTab
+            && !key.modifiers.contains(KeyModifiers::ALT)
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
             let next = self.status.auto_mode.next_in(&self.status.auto_modes);
             self.status.auto_mode = next;
             self.set_notice(format!("{} — {}", next.badge(), next.short_description()));
@@ -909,26 +1356,80 @@ impl TuiApp {
             return AppCommand::SetAutoMode(next);
         }
         match (key.code, key.modifiers) {
-            (KeyCode::Char('1'), KeyModifiers::ALT) | (KeyCode::F(1), _) => {
-                self.select_circuit(CircuitId::Design);
+            (KeyCode::Char(d @ '1'..='9'), KeyModifiers::ALT) => {
+                let idx = (d as u8 - b'1') as usize;
+                if self.status.is_dev {
+                    if let Some(&circuit) = CircuitId::ALL.get(idx) {
+                        self.select_circuit(circuit);
+                    }
+                    return AppCommand::None;
+                }
+                if let Some(id) = self.select_chat_tab_by_index(idx) {
+                    return AppCommand::SelectChatTab(id);
+                }
                 return AppCommand::None;
             }
-            (KeyCode::Char('2'), KeyModifiers::ALT) | (KeyCode::F(2), _) => {
-                self.select_circuit(CircuitId::Plan);
+            (KeyCode::F(n @ 1..=9), _) => {
+                let idx = (n - 1) as usize;
+                if self.status.is_dev {
+                    if let Some(&circuit) = CircuitId::ALL.get(idx) {
+                        self.select_circuit(circuit);
+                    }
+                    return AppCommand::None;
+                }
+                if let Some(id) = self.select_chat_tab_by_index(idx) {
+                    return AppCommand::SelectChatTab(id);
+                }
                 return AppCommand::None;
             }
-            (KeyCode::Char('3'), KeyModifiers::ALT) | (KeyCode::F(3), _) => {
-                self.select_circuit(CircuitId::Build);
-                return AppCommand::None;
-            }
-            (KeyCode::Tab, KeyModifiers::ALT) | (KeyCode::Tab, KeyModifiers::CONTROL) => {
+            (KeyCode::Tab, KeyModifiers::ALT)
+            | (KeyCode::Tab, KeyModifiers::CONTROL)
+            | (KeyCode::Char(']'), KeyModifiers::ALT)
+            | (KeyCode::PageDown, KeyModifiers::CONTROL) => {
                 if self.status.is_dev {
                     let next = match self.active {
-                        CircuitId::Design => CircuitId::Plan,
+                        CircuitId::Design | CircuitId::Chat(_) => CircuitId::Plan,
                         CircuitId::Plan => CircuitId::Build,
                         CircuitId::Build => CircuitId::Design,
                     };
                     self.select_circuit(next);
+                    return AppCommand::None;
+                }
+                if let Some(id) = self.cycle_chat_tab(1) {
+                    return AppCommand::SelectChatTab(id);
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::BackTab, KeyModifiers::ALT)
+            | (KeyCode::Char('['), KeyModifiers::ALT)
+            | (KeyCode::PageUp, KeyModifiers::CONTROL) => {
+                if self.status.is_dev {
+                    let prev = match self.active {
+                        CircuitId::Design | CircuitId::Chat(_) => CircuitId::Build,
+                        CircuitId::Plan => CircuitId::Design,
+                        CircuitId::Build => CircuitId::Plan,
+                    };
+                    self.select_circuit(prev);
+                    return AppCommand::None;
+                }
+                if let Some(id) = self.cycle_chat_tab(-1) {
+                    return AppCommand::SelectChatTab(id);
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::Char('n'), KeyModifiers::ALT) => {
+                if !self.status.is_dev {
+                    return AppCommand::NewChatTab(None);
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::Char('w'), KeyModifiers::ALT) => {
+                if !self.status.is_dev {
+                    if self.chat_tabs.len() <= 1 {
+                        self.set_notice("Last chat tab — use :new to reset or :exit to quit");
+                        return AppCommand::None;
+                    }
+                    return AppCommand::CloseChatTab(self.active_chat_tab);
                 }
                 return AppCommand::None;
             }
@@ -956,6 +1457,9 @@ impl TuiApp {
                 for buf in &mut self.buffers {
                     buf.clear_thinking_fold_overrides();
                 }
+                for tab in &mut self.chat_tabs {
+                    tab.buffer.clear_thinking_fold_overrides();
+                }
                 let state = if self.show_thinking { "shown" } else { "folded" };
                 self.set_notice(format!("Reasoning {state}"));
                 return AppCommand::None;
@@ -963,8 +1467,12 @@ impl TuiApp {
             (KeyCode::Char('t'), KeyModifiers::ALT)
             | (KeyCode::Char('z'), KeyModifiers::ALT) => {
                 self.fold_tools = !self.fold_tools;
+                let fold = self.fold_tools;
                 for buf in &mut self.buffers {
-                    buf.set_all_tools_folded(self.fold_tools);
+                    buf.set_all_tools_folded(fold);
+                }
+                for tab in &mut self.chat_tabs {
+                    tab.buffer.set_all_tools_folded(fold);
                 }
                 let state = if self.fold_tools { "folded" } else { "expanded" };
                 self.set_notice(format!("Tools {state}"));
@@ -974,8 +1482,18 @@ impl TuiApp {
                 return AppCommand::OpenFiles;
             }
             (KeyCode::Char('a'), KeyModifiers::ALT) => {
+                let prev_tab = self.active_chat_tab;
                 if !self.open_next_background_prompt() {
-                    self.set_notice("No pending plan or build prompt");
+                    let msg = if self.status.is_dev {
+                        "No pending plan or build prompt"
+                    } else {
+                        "No pending background prompt"
+                    };
+                    self.set_notice(msg);
+                    return AppCommand::None;
+                }
+                if !self.status.is_dev && self.active_chat_tab != prev_tab {
+                    return AppCommand::SelectChatTab(self.active_chat_tab);
                 }
                 return AppCommand::None;
             }
@@ -1020,13 +1538,14 @@ impl TuiApp {
                     self.input.cancel_vi_command();
                     return AppCommand::None;
                 }
-                if self.buffer(CircuitId::Design).is_active() {
-                    if let Some(queued) = self.pending_input.take()
+                let target = self.submit_target();
+                if self.buffer(target).is_active() {
+                    if let Some(queued) = self.take_active_pending_input()
                         && self.input.is_empty()
                     {
                         self.input.load_text(&queued);
                     }
-                    self.pending_interrupt_requested = false;
+                    self.set_active_pending_interrupt(false);
                     self.set_notice("Aborting current turn...");
                     return AppCommand::Abort;
                 }
@@ -1043,13 +1562,14 @@ impl TuiApp {
 
         // While a prompt is queued during an active reply, Enter on empty input interrupts
         // the current turn so the queued prompt runs immediately; Esc restores it for editing.
-        if self.pending_input.is_some()
+        if self.active_pending_input().is_some()
             && self.input.is_empty()
             && self.input.completion.is_none()
         {
+            let target = self.submit_target();
             if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::NONE {
-                if self.buffer(CircuitId::Design).is_active() {
-                    self.pending_interrupt_requested = true;
+                if self.buffer(target).is_active() {
+                    self.set_active_pending_interrupt(true);
                     self.set_notice("Interrupting reply to send queued prompt...");
                     return AppCommand::Abort;
                 }
@@ -1059,9 +1579,8 @@ impl TuiApp {
             }
             if key.code == KeyCode::Esc
                 && (self.input.style == EditStyle::Emacs || self.input.vi_mode == ViMode::Normal)
-                && let Some(queued) = self.pending_input.take()
+                && let Some(queued) = self.take_active_pending_input()
             {
-                self.pending_interrupt_requested = false;
                 self.input.load_text(&queued);
                 if self.input.style == EditStyle::Vi {
                     self.input.vi_mode = ViMode::Insert;
@@ -1085,27 +1604,27 @@ impl TuiApp {
                 }
             }
             InputAction::Submit(line) => {
+                if let Some(cmd) = self.try_handle_tab_command(&line) {
+                    return cmd;
+                }
                 if line.trim() == ":answer" {
+                    let prev_tab = self.active_chat_tab;
                     if !self.open_next_background_prompt() {
-                        self.set_notice("Neither plan nor build asks anything.");
+                        self.set_notice("No pending background prompt.");
+                        return AppCommand::None;
+                    }
+                    if !self.status.is_dev && self.active_chat_tab != prev_tab {
+                        return AppCommand::SelectChatTab(self.active_chat_tab);
                     }
                     return AppCommand::None;
                 }
-                if self.buffer(CircuitId::Design).is_active() {
-                    match &mut self.pending_input {
-                        Some(existing) => {
-                            existing.push('\n');
-                            existing.push_str(&line);
-                        }
-                        None => {
-                            self.pending_input = Some(line);
-                        }
-                    }
-                    self.pending_interrupt_requested = false;
+                let target = self.submit_target();
+                if self.buffer(target).is_active() {
+                    self.queue_active_pending_input(line);
                     return AppCommand::None;
                 }
-                self.record_submitted_entry(&line);
-                self.buffer_mut(CircuitId::Design).busy = true;
+                self.record_submitted_entry(target, &line);
+                self.buffer_mut(target).busy = true;
                 AppCommand::Submit(line)
             }
         }
@@ -1337,8 +1856,38 @@ impl TuiApp {
                     self.buffer_mut(target).scroll_down(3);
                 }
             }
+            MouseEventKind::Down(MouseButton::Middle) => {
+                if !self.status.is_dev
+                    && let Some(&(id, _)) = self
+                        .regions
+                        .chat_tabs
+                        .iter()
+                        .find(|(_, rect)| contains(*rect, col, row))
+                {
+                    self.selection = None;
+                    if self.chat_tabs.len() <= 1 {
+                        self.set_notice("Last chat tab — use :new to reset or :exit to quit");
+                        return AppCommand::None;
+                    }
+                    return AppCommand::CloseChatTab(id);
+                }
+            }
             MouseEventKind::Down(MouseButton::Left) => {
-                if contains(self.regions.tab_design, col, row) {
+                if !self.status.is_dev
+                    && let Some(&(id, _)) = self
+                        .regions
+                        .chat_tabs
+                        .iter()
+                        .find(|(_, rect)| contains(*rect, col, row))
+                {
+                    self.selection = None;
+                    if self.select_chat_tab(id) {
+                        return AppCommand::SelectChatTab(id);
+                    }
+                } else if !self.status.is_dev && contains(self.regions.btn_new_tab, col, row) {
+                    self.selection = None;
+                    return AppCommand::NewChatTab(None);
+                } else if contains(self.regions.tab_design, col, row) {
                     self.selection = None;
                     self.select_circuit(CircuitId::Design);
                 } else if contains(self.regions.tab_plan, col, row) {
@@ -1356,11 +1905,18 @@ impl TuiApp {
                     for buf in &mut self.buffers {
                         buf.clear_thinking_fold_overrides();
                     }
+                    for tab in &mut self.chat_tabs {
+                        tab.buffer.clear_thinking_fold_overrides();
+                    }
                 } else if contains(self.regions.btn_tools, col, row) {
                     self.selection = None;
                     self.fold_tools = !self.fold_tools;
+                    let fold = self.fold_tools;
                     for buf in &mut self.buffers {
-                        buf.set_all_tools_folded(self.fold_tools);
+                        buf.set_all_tools_folded(fold);
+                    }
+                    for tab in &mut self.chat_tabs {
+                        tab.buffer.set_all_tools_folded(fold);
                     }
                 } else if contains(self.regions.btn_mouse, col, row) {
                     self.selection = None;
@@ -1368,16 +1924,23 @@ impl TuiApp {
                     return AppCommand::ToggleMouse(self.mouse_enabled);
                 } else if contains(self.regions.prompt_banner, col, row) {
                     self.selection = None;
-                    self.open_next_background_prompt();
+                    let prev_tab = self.active_chat_tab;
+                    if self.open_next_background_prompt()
+                        && !self.status.is_dev
+                        && self.active_chat_tab != prev_tab
+                    {
+                        return AppCommand::SelectChatTab(self.active_chat_tab);
+                    }
                 } else if self.status.is_dev && contains(self.regions.sidebar, col, row) {
                     self.selection = None;
                     self.open_plan_overlay();
-                } else if self.pending_input.is_some()
+                } else if self.active_pending_input().is_some()
                     && contains(self.regions.pending_bar, col, row)
                 {
                     self.selection = None;
-                    if self.buffer(CircuitId::Design).is_active() {
-                        self.pending_interrupt_requested = true;
+                    let target = self.submit_target();
+                    if self.buffer(target).is_active() {
+                        self.set_active_pending_interrupt(true);
                         self.set_notice("Interrupting reply to send queued prompt...");
                         return AppCommand::Abort;
                     }
@@ -1436,11 +1999,19 @@ impl TuiApp {
         }
     }
 
+    fn pane_inner_rect_for(&self, circuit: CircuitId) -> Rect {
+        if circuit.is_chat() {
+            self.regions.chat_pane_inner_rect
+        } else {
+            self.regions.pane_inner_rects[circuit.index()]
+        }
+    }
+
     pub fn selection_scroll_top(&self, target: SelectionTarget) -> usize {
         match target {
             SelectionTarget::Circuit(c) => {
                 let buf = self.buffer(c);
-                let h = self.regions.pane_inner_rects[c.index()].height as usize;
+                let h = self.pane_inner_rect_for(c).height as usize;
                 let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
                 let max_scroll = total.saturating_sub(h);
                 max_scroll.saturating_sub(buf.scroll_from_bottom.min(max_scroll))
@@ -1476,7 +2047,7 @@ impl TuiApp {
     fn scroll_selection_target(&mut self, target: SelectionTarget, delta: isize) {
         match target {
             SelectionTarget::Circuit(c) => {
-                let h = self.regions.pane_inner_rects[c.index()].height as usize;
+                let h = self.pane_inner_rect_for(c).height as usize;
                 let buf = self.buffer_mut(c);
                 let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
                 let max_scroll = total.saturating_sub(h);
@@ -1505,6 +2076,16 @@ impl TuiApp {
     fn selectable_target_at(&self, col: u16, row: u16) -> Option<(SelectionTarget, Rect)> {
         if self.diff_preview.is_some() && contains(self.regions.diff_inner, col, row) {
             return Some((SelectionTarget::DiffPreview, self.regions.diff_inner));
+        }
+        if !self.status.is_dev {
+            let inner = self.regions.chat_pane_inner_rect;
+            if contains(inner, col, row) {
+                return Some((
+                    SelectionTarget::Circuit(CircuitId::Chat(self.active_chat_tab)),
+                    inner,
+                ));
+            }
+            return None;
         }
         for circuit in CircuitId::ALL {
             let inner = self.regions.pane_inner_rects[circuit.index()];
@@ -1621,10 +2202,15 @@ impl TuiApp {
         if self.diff_preview.is_some() && contains(self.regions.diff_window, col, row) {
             return false;
         }
-        let target = CircuitId::ALL.into_iter().find_map(|circuit| {
-            let inner = self.regions.pane_inner_rects[circuit.index()];
-            contains(inner, col, row).then_some((circuit, inner))
-        });
+        let target = if !self.status.is_dev {
+            let inner = self.regions.chat_pane_inner_rect;
+            contains(inner, col, row).then_some((CircuitId::Chat(self.active_chat_tab), inner))
+        } else {
+            CircuitId::ALL.into_iter().find_map(|circuit| {
+                let inner = self.regions.pane_inner_rects[circuit.index()];
+                contains(inner, col, row).then_some((circuit, inner))
+            })
+        };
         let Some((circuit, inner)) = target else {
             return false;
         };
@@ -1635,6 +2221,10 @@ impl TuiApp {
     }
 
     fn circuit_at(&self, col: u16, row: u16) -> Option<CircuitId> {
+        if !self.status.is_dev {
+            return contains(self.regions.chat_pane_rect, col, row)
+                .then_some(CircuitId::Chat(self.active_chat_tab));
+        }
         CircuitId::ALL
             .into_iter()
             .find(|circuit| contains(self.regions.pane_rects[circuit.index()], col, row))
@@ -1662,7 +2252,7 @@ fn contains(rect: Rect, col: u16, row: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{AppCommand, TuiApp};
-    use crate::tui::event::{CircuitId, PromptRequest, TuiEvent};
+    use crate::tui::event::{CircuitId, FIRST_CHAT_TAB, PromptRequest, TuiEvent};
     use crate::tui::input::EditStyle;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::sync::mpsc::sync_channel;
@@ -1728,8 +2318,9 @@ mod tests {
     #[test]
     fn queues_prompt_during_reply_and_interrupts_on_enter() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: true,
         });
         for c in "follow up".chars() {
@@ -1737,20 +2328,20 @@ mod tests {
         }
         let cmd = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(cmd, AppCommand::None);
-        assert_eq!(app.pending_input.as_deref(), Some("follow up"));
+        assert_eq!(app.active_pending_input(), Some("follow up"));
 
         // Pressing Enter again on empty input interrupts the model.
         let cmd = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(cmd, AppCommand::Abort);
-        assert!(app.pending_interrupt_requested);
+        assert!(app.active_pending_interrupt_requested());
 
         // Once the current turn ends, the queued prompt flushes cleanly.
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: false,
         });
         assert_eq!(app.take_ready_pending_input().as_deref(), Some("follow up"));
-        assert!(app.pending_input.is_none());
+        assert!(app.active_pending_input().is_none());
     }
 
     #[test]
@@ -1759,16 +2350,17 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
         let t0 = Instant::now();
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: true,
         });
         assert!(matches!(app.update_mascot_state(t0), MascotPose::Walking(..)));
 
         let t1 = t0 + Duration::from_millis(400);
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: false,
         });
         assert!(matches!(app.update_mascot_state(t1), MascotPose::Celebrate(_)));
@@ -1835,8 +2427,9 @@ mod tests {
             AppCommand::OpenEditor
         );
 
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: true,
         });
         for c in "next".chars() {
@@ -1846,19 +2439,19 @@ mod tests {
             app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             AppCommand::None
         );
-        assert_eq!(app.pending_input.as_deref(), Some("next"));
+        assert_eq!(app.active_pending_input(), Some("next"));
 
         // Ctrl+C while busy aborts and returns the queued text to the input box.
         assert_eq!(
             app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
             AppCommand::Abort
         );
-        assert!(app.pending_input.is_none());
+        assert!(app.active_pending_input().is_none());
         assert_eq!(app.input.text(), "next");
 
         // Ctrl+C while idle clears the input box.
         app.apply_event(TuiEvent::Busy {
-            circuit: CircuitId::Design,
+            circuit: chat,
             busy: false,
         });
         assert_eq!(
@@ -1935,13 +2528,13 @@ mod tests {
 
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         app.apply_event(TuiEvent::Show {
-            circuit: CircuitId::Design,
+            circuit: CircuitId::Chat(FIRST_CHAT_TAB),
             message: crate::utils::ui::Message::Text("Hello selectable world".into()),
         });
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
 
-        let inner = app.regions.pane_inner_rects[CircuitId::Design.index()];
+        let inner = app.regions.chat_pane_inner_rect;
         let down = MouseEvent {
             kind: MouseEventKind::Down(MouseButton::Left),
             column: inner.x,
@@ -2049,13 +2642,13 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         app.apply_event(TuiEvent::Show {
-            circuit: CircuitId::Design,
+            circuit: CircuitId::Chat(FIRST_CHAT_TAB),
             message: crate::utils::ui::Message::Text(body),
         });
         let mut term = Terminal::new(TestBackend::new(60, 16)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
 
-        let inner = app.regions.pane_inner_rects[CircuitId::Design.index()];
+        let inner = app.regions.chat_pane_inner_rect;
         let bottom_row = inner.y + inner.height - 1;
         // Start dragging near the bottom row.
         assert_eq!(
@@ -2113,7 +2706,9 @@ mod tests {
     #[test]
     fn plan_circuit_navigation_and_queued_prompt_work_alongside_design_and_build() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
-        app.status.is_dev = true;
+        let mut dev_snap = super::StatusSnapshot::default();
+        dev_snap.is_dev = true;
+        app.set_status(dev_snap);
         assert_eq!(app.active, CircuitId::Design);
 
         // Alt+2 selects Plan, Alt+3 selects Build, Alt+Tab cycles Design -> Plan -> Build -> Design.
@@ -2168,16 +2763,18 @@ mod tests {
     #[test]
     fn chat_mode_locks_to_single_tab_and_select_circuit_returns_to_design() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
-        // In CHAT mode (is_dev = false), Plan/Build/Split shortcuts are ignored.
+        // With only 1 chat tab open in CHAT mode, Alt+2/3/Tab/Split keep focus on Chat(1).
         app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT));
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
         app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
-        assert_eq!(app.active, CircuitId::Design);
+        assert_eq!(app.active, CircuitId::Chat(FIRST_CHAT_TAB));
         assert!(!app.split);
 
         // In CODE mode, switching to Build works, and SelectCircuit(Design) returns to Design.
-        app.status.is_dev = true;
+        let mut dev_snap = super::StatusSnapshot::default();
+        dev_snap.is_dev = true;
+        app.set_status(dev_snap);
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Build);
         app.apply_event(TuiEvent::SelectCircuit {
@@ -2185,14 +2782,266 @@ mod tests {
         });
         assert_eq!(app.active, CircuitId::Design);
 
-        // Returning to CHAT mode resets active tab and split state.
+        // Returning to CHAT mode restores the active chat tab and disables split view.
         app.active = CircuitId::Build;
         app.split = true;
         let mut chat_snap = super::StatusSnapshot::default();
         chat_snap.is_dev = false;
         app.set_status(chat_snap);
-        assert_eq!(app.active, CircuitId::Design);
+        assert_eq!(app.active, CircuitId::Chat(FIRST_CHAT_TAB));
         assert!(!app.split);
+    }
+
+    #[test]
+    fn chat_tabs_open_switch_cycle_preserve_drafts_and_close() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        assert_eq!(app.active, CircuitId::Chat(1));
+
+        // Closing the only tab is refused cleanly.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT)),
+            AppCommand::None
+        );
+        assert!(app.active_notice().unwrap().contains("Last chat tab"));
+
+        // Alt+N requests a new tab.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('n'), KeyModifiers::ALT)),
+            AppCommand::NewChatTab(None)
+        );
+
+        // Type a draft in tab 1, then add tabs 2 and 3.
+        app.input.load_text("draft one");
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 2,
+            title: "work".into(),
+            select: true,
+        });
+        assert_eq!(app.active, CircuitId::Chat(2));
+        assert_eq!(app.input.text(), "");
+        app.input.load_text("draft two");
+
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 3,
+            title: "@coder".into(),
+            select: false,
+        });
+        assert_eq!(app.active, CircuitId::Chat(2));
+
+        // Direct Alt+1..3 switching preserves drafts per tab.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(1)
+        );
+        assert_eq!(app.active, CircuitId::Chat(1));
+        assert_eq!(app.input.text(), "draft one");
+
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(2)
+        );
+        assert_eq!(app.input.text(), "draft two");
+
+        // Alt+Tab / Alt+] cycles forward and Alt+[ / Alt+Shift+Tab cycles backward.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(3)
+        );
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(1)
+        );
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('['), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(3)
+        );
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(2)
+        );
+
+        // Switch to tab 3 (empty draft), keeping tab 2's "draft two" saved.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(3)
+        );
+        assert_eq!(app.input.text(), "");
+
+        // `:tab ...` commands execute immediately even while the active tab is busy.
+        app.apply_event(TuiEvent::Busy {
+            circuit: CircuitId::Chat(3),
+            busy: true,
+        });
+        app.input.load_text(":tab work");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::NewChatTab(Some("work".into()))
+        );
+        app.input.load_text(":tab close");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::CloseChatTab(3)
+        );
+
+        // Removing active tab 3 focuses neighbor tab 2 and restores tab 2's draft.
+        app.apply_event(TuiEvent::RemoveChatTab { id: 3 });
+        assert_eq!(app.active, CircuitId::Chat(2));
+        assert_eq!(app.chat_tabs.len(), 2);
+        assert_eq!(app.input.text(), "draft two");
+
+        // `:tab prev` / `:tab next` also work as commands.
+        app.input.load_text(":tab prev");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::SelectChatTab(1)
+        );
+        assert_eq!(app.active, CircuitId::Chat(1));
+        app.select_chat_tab(2);
+
+        // Alt+W requests closing active tab 2.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::ALT)),
+            AppCommand::CloseChatTab(2)
+        );
+    }
+
+    #[test]
+    fn background_chat_tab_queues_prompts_tracks_unread_and_flushes_pending_independently() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 2,
+            title: "second".into(),
+            select: false,
+        });
+
+        // Queue a follow-up on busy tab 1, then switch to tab 2.
+        app.apply_event(TuiEvent::Busy {
+            circuit: CircuitId::Chat(1),
+            busy: true,
+        });
+        app.input.load_text("tab 1 followup");
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            AppCommand::None
+        );
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(2)
+        );
+        assert!(app.active_pending_input().is_none());
+
+        // Background tab 1 receives text (unread++) and asks for approval (queued).
+        app.apply_event(TuiEvent::Show {
+            circuit: CircuitId::Chat(1),
+            message: crate::utils::ui::Message::Text("done in tab 1".into()),
+        });
+        assert_eq!(app.buffer(CircuitId::Chat(1)).unread, 1);
+
+        let (tx, rx) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Chat(1),
+            request: PromptRequest::Confirm {
+                prompt: "Run cargo test?".into(),
+                default_yes: true,
+                reply: tx,
+            },
+        });
+        assert!(app.active_modal.is_none());
+        assert_eq!(
+            app.first_queued_background_prompt(),
+            Some((CircuitId::Chat(1), "Run cargo test?"))
+        );
+
+        // When tab 1 finishes, its queued follow-up flushes even while tab 2 is active.
+        app.apply_event(TuiEvent::Busy {
+            circuit: CircuitId::Chat(1),
+            busy: false,
+        });
+        assert_eq!(
+            app.take_ready_pending_inputs(),
+            vec![(CircuitId::Chat(1), "tab 1 followup".into())]
+        );
+
+        // Alt+A switches to tab 1 and opens its queued prompt modal.
+        assert_eq!(
+            app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT)),
+            AppCommand::SelectChatTab(1)
+        );
+        assert_eq!(app.active, CircuitId::Chat(1));
+        assert_eq!(app.buffer(CircuitId::Chat(1)).unread, 0);
+        assert!(app.active_modal.is_some());
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(rx.recv().unwrap(), Some(true));
+
+        // Round-tripping through CODE mode preserves both chat tabs and active tab 2.
+        app.select_chat_tab(2);
+        let mut dev_snap = super::StatusSnapshot::default();
+        dev_snap.is_dev = true;
+        app.set_status(dev_snap);
+        assert_eq!(app.active, CircuitId::Design);
+        let mut chat_snap = super::StatusSnapshot::default();
+        chat_snap.is_dev = false;
+        chat_snap.chat_tab_titles = vec![(1, "renamed".into()), (2, "second".into())];
+        app.set_status(chat_snap);
+        assert_eq!(app.active, CircuitId::Chat(2));
+        assert_eq!(app.chat_tab(1).unwrap().title, "renamed");
+    }
+
+    #[test]
+    fn mouse_clicks_chat_tabs_new_tab_button_and_middle_click_close() {
+        use crate::tui::view::draw;
+        use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 2,
+            title: "work".into(),
+            select: false,
+        });
+        let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        assert_eq!(app.regions.chat_tabs.len(), 2);
+        let (tab2_id, tab2_rect) = app.regions.chat_tabs[1];
+        assert_eq!(tab2_id, 2);
+        assert!(tab2_rect.width > 0);
+        assert!(app.regions.btn_new_tab.width > 0);
+
+        // Left-click on tab 2 switches to it.
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: tab2_rect.x + 1,
+                row: tab2_rect.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppCommand::SelectChatTab(2)
+        );
+        assert_eq!(app.active, CircuitId::Chat(2));
+
+        // Left-click on [+] requests a new tab.
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: app.regions.btn_new_tab.x + 1,
+                row: app.regions.btn_new_tab.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppCommand::NewChatTab(None)
+        );
+
+        // Middle-click on tab 2 requests closing it.
+        assert_eq!(
+            app.handle_mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Middle),
+                column: tab2_rect.x + 1,
+                row: tab2_rect.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+            AppCommand::CloseChatTab(2)
+        );
     }
 
     #[test]
