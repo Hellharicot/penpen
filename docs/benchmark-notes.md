@@ -43,3 +43,42 @@ verdict, and cost. Same prompt, same machine, fresh directory each time.
   the specifier and whether it blocks or not.
 - **Small-model run** (mistral-small everywhere) vs large: measure where small
   models break (spec? review? dev?) — feeds the per-role model optimization.
+
+## Prompts for the planned tests
+
+### T1 — Complex ab nihilo build
+"Build from scratch a task manager CLI with: add/list/done/delete tasks,
+tags on tasks, optional due dates (YYYY-MM-DD), and list filters
+(`--tag X`, `--pending`, `--overdue`). Tasks persist in a single JSON file.
+Unknown ids and invalid dates are rejected with a non-zero exit. Provide a
+pytest suite driving the CLI end-to-end."
+
+### T2 — Pipelined features (parallelism test)
+Same base prompt as the reference todo CLI, then: "While the first feature
+(add/list) is still being specified or built, also ask for a second feature:
+due dates with `--overdue` filtering. Run both through the pipeline and tell me
+how the plan and the reviews interleave." (Delivered as one prompt, or as a
+second message mid-run — both variants are interesting: same-prompt vs
+interactive interruption.)
+
+### T3 — Feature on an existing repo
+Take a small real repository (e.g. a flask or express demo app checked out
+locally) and prompt: "Add user authentication with sessions to this app, with
+tests. Do not break the existing routes." — exercises explorer/auditor on
+implicit assumptions of existing code.
+
+### T4 — Seeded bug
+Run the reference todo prompt, but pre-seed the target repo with a subtly wrong
+implementation (e.g. `done` writes the file before validating the id, so an
+unknown id still truncates the file). Observe whether reviewer/tester detect it
+and the cost of the correction loop.
+
+### T5 — Ambiguous spec on purpose
+"Build a todo CLI. `todo done` should mark tasks complete. Persist tasks in
+a file." — deliberately vague on id semantics, ordering, output format: observe
+spec_gaps routing to the specifier and whether they block the deliverable.
+
+### T6 — Small model everywhere
+Re-run the reference prompt (todo-ab-nihilo) with every harness role set to
+`mistral-small`; compare per phase against the large-model run: where does it
+break (spec, plan, dev, review), rounds and tokens per phase, final verdict.
