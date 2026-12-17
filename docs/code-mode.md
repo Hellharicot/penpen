@@ -103,7 +103,7 @@ Before a commit, you can read the diff, commit, or send the task back with a com
 
 ### Session Auto-Approval Modes (`Shift+Tab` / `:auto`)
 
-During a session (both CHAT and CODE mode), you can relax approval prompts temporarily with `Shift+Tab` or `:auto <mode>`. The mode is session-only and always resets to `normal` on restart:
+During a session (both CHAT and CODE mode), you can change approval prompts for the current session with `Shift+Tab` or `:auto <mode>`. Each new session starts with your configured default (`normal` on a fresh install), customizable separately for CHAT and CODE via `tui.default_auto_mode` in `config.yaml` or `:auto default [chat|code|all] <mode>`:
 
 | Mode | Badge | Auto-approved | Still asks |
 | --- | --- | --- | --- |
