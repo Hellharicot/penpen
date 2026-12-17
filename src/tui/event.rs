@@ -1,4 +1,5 @@
 //! Events and synchronous prompt requests exchanged between business logic and the Ratatui loop.
+use crate::config::settings::CodePane;
 use crate::harness::lane::Lane;
 use crate::utils::style::Line;
 use crate::utils::ui::{Message, Pick};
@@ -13,27 +14,29 @@ pub const FIRST_CHAT_TAB: ChatTabId = 1;
 
 /// Which execution circuit or chat tab an event or prompt belongs to.
 ///
-/// PenPen runs three lanes in CODE mode (`Design`, `Plan`, `Build`), and any number of
-/// independent chat tabs (`Chat(id)`) in CHAT mode, each with its own TUI buffer and
-/// prompt queue.
+/// PenPen displays up to four phase tabs in CODE mode (`Spec` / `Design`, `Plan` for audit +
+/// plan, `Exec` / `Build`, and `Review` when review is enabled), and any number of independent
+/// chat tabs (`Chat(id)`) in CHAT mode, each with its own TUI buffer and prompt queue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CircuitId {
     #[default]
     Design,
     Plan,
     Build,
+    Review,
     Chat(ChatTabId),
 }
 
 impl CircuitId {
-    pub const COUNT: usize = 3;
-    pub const ALL: [Self; Self::COUNT] = [Self::Design, Self::Plan, Self::Build];
+    pub const COUNT: usize = 4;
+    pub const ALL: [Self; Self::COUNT] = [Self::Design, Self::Plan, Self::Build, Self::Review];
 
     pub fn index(self) -> usize {
         match self {
             Self::Design => 0,
             Self::Plan => 1,
             Self::Build => 2,
+            Self::Review => 3,
             Self::Chat(_) => 0,
         }
     }
@@ -43,6 +46,7 @@ impl CircuitId {
             Self::Design => Some(0),
             Self::Plan => Some(1),
             Self::Build => Some(2),
+            Self::Review => Some(3),
             Self::Chat(_) => None,
         }
     }
@@ -60,15 +64,16 @@ impl CircuitId {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Design => "Design",
+            Self::Design => "Spec",
             Self::Plan => "Plan",
-            Self::Build => "Build",
+            Self::Build => "Exec",
+            Self::Review => "Review",
             Self::Chat(_) => "Chat",
         }
     }
 
     pub fn is_background(self) -> bool {
-        matches!(self, Self::Plan | Self::Build)
+        matches!(self, Self::Plan | Self::Build | Self::Review)
     }
 }
 
@@ -78,6 +83,17 @@ impl From<Lane> for CircuitId {
             Lane::Design => Self::Design,
             Lane::Plan => Self::Plan,
             Lane::Build => Self::Build,
+        }
+    }
+}
+
+impl From<CodePane> for CircuitId {
+    fn from(pane: CodePane) -> Self {
+        match pane {
+            CodePane::Spec => Self::Design,
+            CodePane::Plan => Self::Plan,
+            CodePane::Exec => Self::Build,
+            CodePane::Review => Self::Review,
         }
     }
 }

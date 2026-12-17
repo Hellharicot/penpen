@@ -987,7 +987,10 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     let conv = config.conversation.read();
     let tui = config.settings.tui.read();
     let display = config.settings.display.read();
+    let harness_cfg = config.settings.harness.read();
     let is_dev = registry.is_dev;
+    let build_active = harness::build::is_running();
+    let in_review = build_active && harness::lane::build_in_review();
     StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -997,7 +1000,10 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
         flags: conv.state(),
         is_dev,
         plan_running: harness::plan::is_running(),
-        build_running: harness::build::is_running(),
+        build_running: build_active && !in_review,
+        review_running: in_review,
+        reviews_enabled: harness_cfg.reviews_enabled(),
+        code_split: harness_cfg.split.clone(),
         progress: is_dev.then(harness::progress::current_snapshot).flatten(),
         auto_mode: config.settings.auto_mode(),
         auto_modes: tui.auto_modes.clone(),
@@ -1013,7 +1019,10 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     let tui = config.settings.tui.try_read()?;
     let display = config.settings.display.try_read()?;
     let auto_mode = config.settings.run.try_read()?.auto_mode;
+    let harness_cfg = config.settings.harness.try_read()?;
     let is_dev = registry.is_dev;
+    let build_active = harness::build::is_running();
+    let in_review = build_active && harness::lane::build_in_review();
     Some(StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -1023,7 +1032,10 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
         flags: conv.state(),
         is_dev,
         plan_running: harness::plan::is_running(),
-        build_running: harness::build::is_running(),
+        build_running: build_active && !in_review,
+        review_running: in_review,
+        reviews_enabled: harness_cfg.reviews_enabled(),
+        code_split: harness_cfg.split.clone(),
         progress: is_dev.then(harness::progress::current_snapshot).flatten(),
         auto_mode,
         auto_modes: tui.auto_modes.clone(),
@@ -1047,8 +1059,15 @@ fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot
     if let Some(run) = config.settings.run.try_read() {
         status.auto_mode = run.auto_mode;
     }
+    if let Some(harness_cfg) = config.settings.harness.try_read() {
+        status.reviews_enabled = harness_cfg.reviews_enabled();
+        status.code_split = harness_cfg.split.clone();
+    }
+    let build_active = harness::build::is_running();
+    let in_review = build_active && harness::lane::build_in_review();
     status.plan_running = harness::plan::is_running();
-    status.build_running = harness::build::is_running();
+    status.build_running = build_active && !in_review;
+    status.review_running = in_review;
     if status.is_dev {
         status.progress = harness::progress::current_snapshot();
     } else {

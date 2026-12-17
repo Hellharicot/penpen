@@ -1227,7 +1227,7 @@ fn render_message(
                 out.push(RatLine::from(RatSpan::styled(raw.clone(), style)));
             }
             out.push(RatLine::from(RatSpan::styled(
-                "Keys: Shift+Tab mode · Alt+1/2/3 tabs · Alt+S split · Alt+R reasoning · Alt+T tools · Alt+A prompt · Drag to copy",
+                "Keys: Shift+Tab mode · Alt+1..4 tabs · Alt+S split · Alt+R reasoning · Alt+T tools · Alt+A prompt · Drag to copy",
                 RatStyle::default().add_modifier(Modifier::DIM),
             )));
             out.push(RatLine::default());

@@ -258,9 +258,7 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let m_w = mouse_label.chars().count() as u16;
 
     if !app.status.is_dev {
-        app.regions.tab_design = Rect::default();
-        app.regions.tab_plan = Rect::default();
-        app.regions.tab_build = Rect::default();
+        app.regions.code_tabs = [Rect::default(); CircuitId::COUNT];
         app.regions.btn_split = Rect::default();
         app.regions.chat_tabs.clear();
         app.regions.btn_new_tab = Rect::default();
@@ -419,27 +417,13 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 
     app.regions.chat_tabs.clear();
     app.regions.btn_new_tab = Rect::default();
-    let design_label = tab_label(app, CircuitId::Design, "[1] Design");
-    let plan_label = tab_label(app, CircuitId::Plan, "[2] Plan");
-    let build_label = tab_label(app, CircuitId::Build, "[3] Build");
+    app.regions.code_tabs = [Rect::default(); CircuitId::COUNT];
     let split_label = if app.split {
         " [Split:ON Alt+S] "
     } else {
         " [Split Alt+S] "
     };
-
-    let d_w = design_label.chars().count() as u16;
-    let p_w = plan_label.chars().count() as u16;
-    let b_w = build_label.chars().count() as u16;
     let s_w = split_label.chars().count() as u16;
-
-    let mut x = area.x;
-    app.regions.tab_design = Rect::new(x, area.y, d_w.min(area.width), 1);
-    x = x.saturating_add(d_w + 1);
-    app.regions.tab_plan = Rect::new(x, area.y, p_w.min(area.width.saturating_sub(x - area.x)), 1);
-    x = x.saturating_add(p_w + 1);
-    app.regions.tab_build = Rect::new(x, area.y, b_w.min(area.width.saturating_sub(x - area.x)), 1);
-
     let right_total = s_w + t_w + z_w + m_w;
     let right_start = area.x + area.width.saturating_sub(right_total);
     app.regions.btn_split = Rect::new(right_start, area.y, s_w, 1);
@@ -447,49 +431,47 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     app.regions.btn_tools = Rect::new(right_start + s_w + t_w, area.y, z_w, 1);
     app.regions.btn_mouse = Rect::new(right_start + s_w + t_w + z_w, area.y, m_w, 1);
 
-    let design_style = if app.active == CircuitId::Design {
-        active_tab
-    } else {
-        dim
-    };
-    let plan_pending = app.queued_prompt_count(CircuitId::Plan) > 0;
-    let plan_style = if app.active == CircuitId::Plan {
-        active_tab
-    } else if plan_pending {
-        warn
-    } else {
-        dim
-    };
-    let build_pending = app.queued_prompt_count(CircuitId::Build) > 0;
-    let build_style = if app.active == CircuitId::Build {
-        active_tab
-    } else if build_pending {
-        warn
-    } else {
-        dim
-    };
+    let tabs = app.visible_code_tabs();
+    let mut spans = Vec::with_capacity(tabs.len() * 2 + 5);
+    let mut x = area.x;
+    let mut used_left = 0u16;
+    for (idx, circuit) in tabs.into_iter().enumerate() {
+        if idx > 0 {
+            spans.push(RatSpan::raw(" "));
+            x = x.saturating_add(1);
+            used_left = used_left.saturating_add(1);
+        }
+        let base = format!("[{}] {}", idx + 1, circuit.label());
+        let label = tab_label(app, circuit, &base);
+        let w = label.chars().count() as u16;
+        app.regions.code_tabs[circuit.index()] =
+            Rect::new(x, area.y, w.min(area.width.saturating_sub(x - area.x)), 1);
+        x = x.saturating_add(w);
+        used_left = used_left.saturating_add(w);
+        let style = if app.active == circuit {
+            active_tab
+        } else if circuit.is_background() && app.queued_prompt_count(circuit) > 0 {
+            warn
+        } else {
+            dim
+        };
+        spans.push(RatSpan::styled(label, style));
+    }
 
-    let used_left = d_w + 1 + p_w + 1 + b_w;
     let gap = area.width.saturating_sub(used_left + right_total) as usize;
-    let line = RatLine::from(vec![
-        RatSpan::styled(design_label, design_style),
-        RatSpan::raw(" "),
-        RatSpan::styled(plan_label, plan_style),
-        RatSpan::raw(" "),
-        RatSpan::styled(build_label, build_style),
-        RatSpan::raw(" ".repeat(gap)),
-        RatSpan::styled(split_label, if app.split { accent } else { dim }),
-        RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }),
-        RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }),
-        RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+    spans.push(RatSpan::raw(" ".repeat(gap)));
+    spans.push(RatSpan::styled(split_label, if app.split { accent } else { dim }));
+    spans.push(RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }));
+    spans.push(RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }));
+    spans.push(RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }));
+    frame.render_widget(Paragraph::new(RatLine::from(spans)), area);
 }
 
 fn tab_label(app: &TuiApp, circuit: CircuitId, base: &str) -> String {
     let buf = app.buffer(circuit);
     let running = (circuit == CircuitId::Plan && app.status.plan_running)
-        || (circuit == CircuitId::Build && app.status.build_running);
+        || (circuit == CircuitId::Build && app.status.build_running)
+        || (circuit == CircuitId::Review && app.status.review_running);
     let icon = if buf.is_active() || running {
         WORKING
     } else if app.active == circuit {
@@ -568,32 +550,17 @@ fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w:
         };
 
     if app.status.is_dev && app.split {
-        if area.width >= 120 {
-            let panes = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Percentage(34),
-                    Constraint::Percentage(33),
-                    Constraint::Percentage(33),
-                ])
-                .split(panes_area);
-            for (idx, circuit) in CircuitId::ALL.into_iter().enumerate() {
-                app.regions.pane_rects[circuit.index()] = panes[idx];
-                app.regions.pane_inner_rects[circuit.index()] =
-                    draw_circuit_pane(frame, app, circuit, panes[idx], input_box_w);
-            }
-        } else {
-            let secondary = app.split_secondary();
-            let panes = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-                .split(panes_area);
-            app.regions.pane_rects[CircuitId::Design.index()] = panes[0];
-            app.regions.pane_inner_rects[CircuitId::Design.index()] =
-                draw_circuit_pane(frame, app, CircuitId::Design, panes[0], input_box_w);
-            app.regions.pane_rects[secondary.index()] = panes[1];
-            app.regions.pane_inner_rects[secondary.index()] =
-                draw_circuit_pane(frame, app, secondary, panes[1], input_box_w);
+        let circuits = app.split_panes(area.width);
+        let n = circuits.len().max(1) as u32;
+        let constraints = vec![Constraint::Ratio(1, n); circuits.len()];
+        let panes = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints(constraints)
+            .split(panes_area);
+        for (idx, circuit) in circuits.into_iter().enumerate() {
+            app.regions.pane_rects[circuit.index()] = panes[idx];
+            app.regions.pane_inner_rects[circuit.index()] =
+                draw_circuit_pane(frame, app, circuit, panes[idx], input_box_w);
         }
     } else if !app.status.is_dev {
         let active = CircuitId::Chat(app.active_chat_tab);
@@ -1634,7 +1601,13 @@ fn draw_circuit_pane(
             }
             CircuitId::Build => {
                 lines.push(RatLine::from(RatSpan::styled(
-                    "Build circuit is idle. In CODE mode, once a plan is approved, build output streams here.",
+                    "Exec circuit is idle. In CODE mode, once a plan is approved, build execution streams here.",
+                    dim,
+                )));
+            }
+            CircuitId::Review => {
+                lines.push(RatLine::from(RatSpan::styled(
+                    "Review circuit is idle. In CODE mode, deliverable and global reviews stream here.",
                     dim,
                 )));
             }
@@ -2969,16 +2942,20 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(130, 30)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
 
-        // All 3 tabs and all 3 split panes have non-zero widths on a wide terminal.
-        assert!(app.regions.tab_design.width > 0);
-        assert!(app.regions.tab_plan.width > 0);
-        assert!(app.regions.tab_build.width > 0);
+        // All 4 tabs are shown by default, and the 3 default split panes have non-zero widths.
         for circuit in CircuitId::ALL {
             assert!(
-                app.regions.pane_rects[circuit.index()].width > 0,
-                "pane {circuit:?} should be drawn in 3-way split"
+                app.regions.code_tabs[circuit.index()].width > 0,
+                "tab {circuit:?} should be shown when reviews are enabled"
             );
         }
+        for circuit in [CircuitId::Design, CircuitId::Plan, CircuitId::Build] {
+            assert!(
+                app.regions.pane_rects[circuit.index()].width > 0,
+                "pane {circuit:?} should be drawn in default 3-way split"
+            );
+        }
+        assert_eq!(app.regions.pane_rects[CircuitId::Review.index()].width, 0);
 
         // Banner says "! Plan asks: ..."
         let buf = term.backend().buffer();
@@ -3000,6 +2977,35 @@ mod tests {
     }
 
     #[test]
+    fn code_mode_hides_review_tab_when_disabled_and_respects_custom_split() {
+        use crate::config::settings::CodePane;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.status.reviews_enabled = false;
+        app.status.code_split = vec![CodePane::Plan, CodePane::Exec];
+        app.split = true;
+
+        let mut term = Terminal::new(TestBackend::new(120, 28)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let top_row: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
+
+        // Tab bar shows Spec, Plan, Exec (not Review) — unaffected by `code.split`.
+        assert!(top_row.contains("[1] Spec"), "{top_row:?}");
+        assert!(top_row.contains("[2] Plan"), "{top_row:?}");
+        assert!(top_row.contains("[3] Exec"), "{top_row:?}");
+        assert!(!top_row.contains("Review"), "Review tab must be hidden: {top_row:?}");
+        assert_eq!(app.regions.code_tabs[CircuitId::Review.index()].width, 0);
+
+        // Split view renders ONLY the configured [plan, exec] panes side by side.
+        assert_eq!(app.regions.pane_rects[CircuitId::Design.index()].width, 0);
+        assert!(app.regions.pane_rects[CircuitId::Plan.index()].width > 0);
+        assert!(app.regions.pane_rects[CircuitId::Build.index()].width > 0);
+        assert_eq!(app.regions.pane_rects[CircuitId::Review.index()].width, 0);
+    }
+
+    #[test]
     fn chat_mode_renders_only_chat_tab_and_no_progress_sidebar() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         app.status.is_dev = false;
@@ -3011,10 +3017,12 @@ mod tests {
         assert!(top_row.contains("[1] Chat"), "expected [1] Chat tab in {top_row:?}");
         assert!(top_row.contains("[+]"), "expected [+] new tab button in {top_row:?}");
         assert!(!top_row.contains("Plan"), "unexpected Plan tab in CHAT mode: {top_row:?}");
-        assert!(!top_row.contains("Build"), "unexpected Build tab in CHAT mode: {top_row:?}");
+        assert!(!top_row.contains("Exec"), "unexpected Exec tab in CHAT mode: {top_row:?}");
+        assert!(!top_row.contains("Review"), "unexpected Review tab in CHAT mode: {top_row:?}");
         assert!(!top_row.contains("Split"), "unexpected Split button in CHAT mode: {top_row:?}");
-        assert_eq!(app.regions.tab_plan.width, 0);
-        assert_eq!(app.regions.tab_build.width, 0);
+        assert_eq!(app.regions.code_tabs[CircuitId::Plan.index()].width, 0);
+        assert_eq!(app.regions.code_tabs[CircuitId::Build.index()].width, 0);
+        assert_eq!(app.regions.code_tabs[CircuitId::Review.index()].width, 0);
         assert_eq!(app.regions.chat_tabs.len(), 1);
         assert!(app.regions.btn_new_tab.width > 0);
     }

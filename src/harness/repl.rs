@@ -1198,6 +1198,7 @@ async fn merge_reviewed(
 /// Starts the review of a built deliverable. Returns whether to go on.
 async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::start_review(dir, id)?;
+    crate::harness::set_dev_pilot(config, "%reviewer%");
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.

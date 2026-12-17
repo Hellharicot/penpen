@@ -407,6 +407,26 @@ fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
 }
 
 #[test]
+fn code_split_parses_deduplicates_and_rejects_empty_or_unknown() {
+    use crate::config::settings::CodePane;
+
+    let (defaults, _) = load("");
+    assert_eq!(
+        defaults.harness.read().split,
+        vec![CodePane::Spec, CodePane::Plan, CodePane::Exec]
+    );
+
+    let (custom, _) = load("code:\n  split: [plan, exec, plan, review]\n");
+    assert_eq!(
+        custom.harness.read().split,
+        vec![CodePane::Plan, CodePane::Exec, CodePane::Review]
+    );
+
+    assert!(ConfigFile::parse("code:\n  split: []\n").is_err());
+    assert!(ConfigFile::parse("code:\n  split: [audit]\n").is_err());
+}
+
+#[test]
 fn limits_are_one_or_more() {
     let code = load("code:\n  limits:\n    task_failures: 5\n").0;
     let limits = code.harness_limits();

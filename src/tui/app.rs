@@ -5,7 +5,7 @@ use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, PromptRequest, TuiEvent
 use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::chat::StateFlags;
-use crate::config::settings::{AutoMode, StatusSegment};
+use crate::config::settings::{AutoMode, CodePane, StatusSegment};
 use crate::harness::progress::HarnessProgress;
 use crate::utils::mascot;
 use crate::utils::style::Palette;
@@ -232,6 +232,9 @@ pub struct StatusSnapshot {
     pub is_dev: bool,
     pub plan_running: bool,
     pub build_running: bool,
+    pub review_running: bool,
+    pub reviews_enabled: bool,
+    pub code_split: Vec<CodePane>,
     pub progress: Option<HarnessProgress>,
     pub auto_mode: AutoMode,
     pub auto_modes: Vec<AutoMode>,
@@ -253,6 +256,9 @@ impl Default for StatusSnapshot {
             is_dev: false,
             plan_running: false,
             build_running: false,
+            review_running: false,
+            reviews_enabled: true,
+            code_split: CodePane::DEFAULT_SPLIT.to_vec(),
             progress: None,
             auto_mode: AutoMode::Normal,
             auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
@@ -292,9 +298,7 @@ impl ChatTab {
 
 #[derive(Debug, Default, Clone)]
 pub struct LayoutRegions {
-    pub tab_design: Rect,
-    pub tab_plan: Rect,
-    pub tab_build: Rect,
+    pub code_tabs: [Rect; CircuitId::COUNT],
     pub chat_tabs: Vec<(ChatTabId, Rect)>,
     pub btn_new_tab: Rect,
     pub btn_split: Rect,
@@ -361,11 +365,7 @@ impl TuiApp {
     pub fn new(edit_style: EditStyle, show_thinking: bool, mouse_enabled: bool) -> Self {
         let now = Instant::now();
         Self {
-            buffers: [
-                CircuitBuffer::default(),
-                CircuitBuffer::default(),
-                CircuitBuffer::default(),
-            ],
+            buffers: std::array::from_fn(|_| CircuitBuffer::default()),
             chat_tabs: vec![ChatTab::new(FIRST_CHAT_TAB, "Chat", false)],
             active_chat_tab: FIRST_CHAT_TAB,
             active: CircuitId::Chat(FIRST_CHAT_TAB),
@@ -562,20 +562,68 @@ impl TuiApp {
         }
     }
 
-    /// Which secondary background circuit is paired with `Design` in 2-pane split mode
-    /// (on terminals narrower than 120 columns).
-    pub fn split_secondary(&self) -> CircuitId {
-        match self.active {
-            CircuitId::Plan => CircuitId::Plan,
-            CircuitId::Build => CircuitId::Build,
-            CircuitId::Design | CircuitId::Chat(_) => {
-                if self.status.plan_running && !self.status.build_running {
-                    CircuitId::Plan
-                } else {
-                    CircuitId::Build
-                }
-            }
+    /// The visible CODE-mode tabs in display order (`Spec`, `Plan`, `Exec`, and `Review`
+    /// when review is enabled).
+    pub fn visible_code_tabs(&self) -> Vec<CircuitId> {
+        if self.status.reviews_enabled {
+            vec![
+                CircuitId::Design,
+                CircuitId::Plan,
+                CircuitId::Build,
+                CircuitId::Review,
+            ]
+        } else {
+            vec![CircuitId::Design, CircuitId::Plan, CircuitId::Build]
         }
+    }
+
+    /// Which CODE-mode panes are drawn side by side in split mode (`Alt+S`), following
+    /// `code.split`, filtering out `Review` when reviews are disabled, and adapting to
+    /// narrow terminals while keeping the configured order.
+    pub fn split_panes(&self, terminal_width: u16) -> Vec<CircuitId> {
+        let mut panes: Vec<CircuitId> = self
+            .status
+            .code_split
+            .iter()
+            .copied()
+            .map(CircuitId::from)
+            .filter(|c| *c != CircuitId::Review || self.status.reviews_enabled)
+            .collect();
+        if panes.is_empty() {
+            panes = vec![CircuitId::Design, CircuitId::Build];
+        }
+        let max_panes = (terminal_width / 40).max(2) as usize;
+        if panes.len() <= max_panes {
+            return panes;
+        }
+        // Keep the first configured pane as anchor and pick the most relevant remaining panes
+        // (active > running > queued prompt > configured order), restoring configured order.
+        let mut scored: Vec<(usize, u8)> = panes
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(idx, &c)| {
+                let running = (c == CircuitId::Plan && self.status.plan_running)
+                    || (c == CircuitId::Build && self.status.build_running)
+                    || (c == CircuitId::Review && self.status.review_running);
+                let score = if c == self.active {
+                    3
+                } else if running {
+                    2
+                } else if self.queued_prompt_count(c) > 0 {
+                    1
+                } else {
+                    0
+                };
+                (idx, score)
+            })
+            .collect();
+        scored.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut chosen: Vec<usize> = std::iter::once(0)
+            .chain(scored.into_iter().take(max_panes - 1).map(|(idx, _)| idx))
+            .collect();
+        chosen.sort_unstable();
+        chosen.into_iter().map(|idx| panes[idx]).collect()
     }
 
     pub fn is_visible(&self, circuit: CircuitId) -> bool {
@@ -601,8 +649,10 @@ impl TuiApp {
             self.buffer(CircuitId::Design).is_active()
                 || self.buffer(CircuitId::Plan).spinner.is_some()
                 || self.buffer(CircuitId::Build).spinner.is_some()
+                || self.buffer(CircuitId::Review).spinner.is_some()
                 || self.status.plan_running
                 || self.status.build_running
+                || self.status.review_running
         } else {
             self.chat_tabs.iter().any(|t| t.buffer.is_active())
         }
@@ -769,6 +819,8 @@ impl TuiApp {
         } else if !was_dev {
             self.active = CircuitId::Design;
             self.split = self.split_pref;
+        } else if self.active == CircuitId::Review && !self.status.reviews_enabled {
+            self.active = CircuitId::Design;
         }
     }
 
@@ -778,6 +830,9 @@ impl TuiApp {
             return;
         }
         if !self.status.is_dev {
+            return;
+        }
+        if circuit == CircuitId::Review && !self.status.reviews_enabled {
             return;
         }
         self.active = circuit;
@@ -1200,7 +1255,7 @@ impl TuiApp {
             self.open_next_prompt(Some(CircuitId::Design));
             return;
         }
-        for circuit in [CircuitId::Plan, CircuitId::Build] {
+        for circuit in [CircuitId::Plan, CircuitId::Build, CircuitId::Review] {
             if self.is_visible(circuit) && self.has_queued_prompt_for(circuit) {
                 self.open_next_prompt(Some(circuit));
                 return;
@@ -1370,7 +1425,7 @@ impl TuiApp {
             (KeyCode::Char(d @ '1'..='9'), KeyModifiers::ALT) => {
                 let idx = (d as u8 - b'1') as usize;
                 if self.status.is_dev {
-                    if let Some(&circuit) = CircuitId::ALL.get(idx) {
+                    if let Some(&circuit) = self.visible_code_tabs().get(idx) {
                         self.select_circuit(circuit);
                     }
                     return AppCommand::None;
@@ -1383,7 +1438,7 @@ impl TuiApp {
             (KeyCode::F(n @ 1..=9), _) => {
                 let idx = (n - 1) as usize;
                 if self.status.is_dev {
-                    if let Some(&circuit) = CircuitId::ALL.get(idx) {
+                    if let Some(&circuit) = self.visible_code_tabs().get(idx) {
                         self.select_circuit(circuit);
                     }
                     return AppCommand::None;
@@ -1398,11 +1453,9 @@ impl TuiApp {
             | (KeyCode::Char(']'), KeyModifiers::ALT)
             | (KeyCode::PageDown, KeyModifiers::CONTROL) => {
                 if self.status.is_dev {
-                    let next = match self.active {
-                        CircuitId::Design | CircuitId::Chat(_) => CircuitId::Plan,
-                        CircuitId::Plan => CircuitId::Build,
-                        CircuitId::Build => CircuitId::Design,
-                    };
+                    let tabs = self.visible_code_tabs();
+                    let cur = tabs.iter().position(|&c| c == self.active).unwrap_or(0);
+                    let next = tabs[(cur + 1) % tabs.len()];
                     self.select_circuit(next);
                     return AppCommand::None;
                 }
@@ -1415,11 +1468,9 @@ impl TuiApp {
             | (KeyCode::Char('['), KeyModifiers::ALT)
             | (KeyCode::PageUp, KeyModifiers::CONTROL) => {
                 if self.status.is_dev {
-                    let prev = match self.active {
-                        CircuitId::Design | CircuitId::Chat(_) => CircuitId::Build,
-                        CircuitId::Plan => CircuitId::Design,
-                        CircuitId::Build => CircuitId::Plan,
-                    };
+                    let tabs = self.visible_code_tabs();
+                    let cur = tabs.iter().position(|&c| c == self.active).unwrap_or(0);
+                    let prev = tabs[(cur + tabs.len() - 1) % tabs.len()];
                     self.select_circuit(prev);
                     return AppCommand::None;
                 }
@@ -1898,15 +1949,13 @@ impl TuiApp {
                 } else if !self.status.is_dev && contains(self.regions.btn_new_tab, col, row) {
                     self.selection = None;
                     return AppCommand::NewChatTab(None);
-                } else if contains(self.regions.tab_design, col, row) {
+                } else if let Some(circuit) = self
+                    .visible_code_tabs()
+                    .into_iter()
+                    .find(|c| contains(self.regions.code_tabs[c.index()], col, row))
+                {
                     self.selection = None;
-                    self.select_circuit(CircuitId::Design);
-                } else if contains(self.regions.tab_plan, col, row) {
-                    self.selection = None;
-                    self.select_circuit(CircuitId::Plan);
-                } else if contains(self.regions.tab_build, col, row) {
-                    self.selection = None;
-                    self.select_circuit(CircuitId::Build);
+                    self.select_circuit(circuit);
                 } else if contains(self.regions.btn_split, col, row) {
                     self.selection = None;
                     self.toggle_split();
@@ -2722,11 +2771,13 @@ mod tests {
         app.set_status(dev_snap);
         assert_eq!(app.active, CircuitId::Design);
 
-        // Alt+2 selects Plan, Alt+3 selects Build, Alt+Tab cycles Design -> Plan -> Build -> Design.
+        // Alt+2 selects Plan, Alt+3 selects Exec, Alt+4 selects Review, Alt+Tab cycles all 4.
         app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Plan);
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Build);
+        app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Review);
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Design);
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
@@ -3183,5 +3234,40 @@ mod tests {
         app.set_status(chat_snap);
         assert!(!app.split);
         assert!(app.split_pref);
+    }
+
+    #[test]
+    fn review_tab_hides_when_disabled_and_code_split_filters_it() {
+        use crate::config::settings::CodePane;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let mut snap = super::StatusSnapshot::default();
+        snap.is_dev = true;
+        snap.reviews_enabled = true;
+        snap.code_split = vec![CodePane::Plan, CodePane::Exec, CodePane::Review];
+        app.set_status(snap.clone());
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Review);
+        assert_eq!(
+            app.split_panes(130),
+            vec![CircuitId::Plan, CircuitId::Build, CircuitId::Review]
+        );
+
+        // Disabling reviews hides the Review tab, falls active focus back to Design,
+        // ignores Alt+4, cycles across 3 tabs only, and filters Review out of split_panes.
+        snap.reviews_enabled = false;
+        app.set_status(snap);
+        assert_eq!(app.active, CircuitId::Design);
+        assert_eq!(
+            app.visible_code_tabs(),
+            vec![CircuitId::Design, CircuitId::Plan, CircuitId::Build]
+        );
+        app.handle_key(KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Design);
+        app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
+        app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
+        assert_eq!(app.active, CircuitId::Design);
+        assert_eq!(app.split_panes(130), vec![CircuitId::Plan, CircuitId::Build]);
     }
 }
