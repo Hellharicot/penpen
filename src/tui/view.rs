@@ -8,7 +8,8 @@ use super::style::to_ratatui_style;
 use crate::harness::progress::{
     DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
 };
-use crate::utils::icons::{AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
+use crate::repl::extract_at_mention_paths;
+use crate::utils::icons::{ATTACH, AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::utils::mascot;
 use crate::config::settings::{AutoMode, StatusSegment};
 use crate::utils::style::{Color, Role, Style};
@@ -40,6 +41,8 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
 
     let has_banner = app.active_modal.is_none() && app.first_queued_background_prompt().is_some();
     let has_pending = app.pending_input.is_some();
+    let attached_list = collect_attached_preview(app);
+    let has_attachments = !attached_list.is_empty();
     let inline_prompt_h = app
         .active_modal
         .as_ref()
@@ -57,6 +60,7 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
             Constraint::Length(if has_banner { 1 } else { 0 }),
             Constraint::Min(3),
             Constraint::Length(if has_pending { 1 } else { 0 }),
+            Constraint::Length(if has_attachments { 1 } else { 0 }),
             Constraint::Length(bottom_h),
             Constraint::Length(1),
         ])
@@ -83,15 +87,23 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     } else {
         app.regions.pending_bar = Rect::default();
     }
-    draw_input_row(frame, app, root[4]);
-    draw_metrics_bar(frame, app, root[5]);
+    if has_attachments {
+        draw_attachments_bar(frame, app, root[4], mascot_w, &attached_list);
+    }
+    draw_input_row(frame, app, root[5]);
+    if app.input.is_vi_command() {
+        draw_vi_command_bar(frame, app, root[6], mascot_w);
+    } else {
+        draw_metrics_bar(frame, app, root[6]);
+    }
 
     if mascot_w > 0 && app.speech.is_some() {
-        draw_mascot_speech_bubble(frame, app, root[4], mascot_w);
+        draw_mascot_speech_bubble(frame, app, root[5], mascot_w);
     }
 
     if app.input.completion.is_some() && app.active_modal.is_none() {
-        draw_completion_popup(frame, app, root[4]);
+        let popup_anchor = if app.input.is_vi_command() { root[6] } else { root[5] };
+        draw_completion_popup(frame, app, popup_anchor);
     }
 
     if !app.status.is_dev {
@@ -1630,6 +1642,103 @@ fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, masco
     frame.render_widget(Paragraph::new(line), target);
 }
 
+fn collect_attached_preview(app: &TuiApp) -> Vec<String> {
+    let mut list = app.status.attachments.clone();
+    if !app.input.is_empty() {
+        for path in extract_at_mention_paths(&app.input.text()) {
+            if !list.contains(&path) {
+                list.push(path);
+            }
+        }
+    }
+    list
+}
+
+fn draw_attachments_bar(
+    frame: &mut Frame,
+    app: &TuiApp,
+    area: Rect,
+    mascot_w: u16,
+    attached: &[String],
+) {
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let accent = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::UiAccent)
+        },
+        palette,
+        color,
+    );
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let text_style = to_ratatui_style(Style::role(Role::Text), palette, color);
+
+    let bar_x = area.x + mascot_w;
+    let bar_w = area.width.saturating_sub(mascot_w);
+    let target = Rect::new(bar_x, area.y, bar_w, 1);
+
+    let count = attached.len();
+    let label = if count == 1 {
+        format!(" {ATTACH} 1 file: ")
+    } else {
+        format!(" {ATTACH} {count} files: ")
+    };
+    let hint = " · Alt+F: manage · :files";
+    let joined = attached.join(" · ");
+    let reserved = label.chars().count() + hint.chars().count() + 2;
+    let avail = (bar_w as usize).saturating_sub(reserved).max(8);
+    let preview = truncate_display(&joined, avail);
+
+    let line = RatLine::from(vec![
+        RatSpan::styled(label, accent),
+        RatSpan::styled(preview, text_style),
+        RatSpan::styled(hint, dim),
+    ]);
+    frame.render_widget(Paragraph::new(line), target);
+}
+
+fn draw_vi_command_bar(frame: &mut Frame, app: &TuiApp, area: Rect, mascot_w: u16) {
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let auto_color = auto_mode_color(app.status.auto_mode, palette);
+    let prefix_style = to_ratatui_style(
+        Style {
+            bold: true,
+            color: Some(auto_color),
+            ..Style::default()
+        },
+        palette,
+        color,
+    );
+    let text_style = to_ratatui_style(Style::role(Role::Text), palette, color);
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+
+    let bar_x = area.x + mascot_w;
+    let bar_w = area.width.saturating_sub(mascot_w);
+    let target = Rect::new(bar_x, area.y, bar_w, 1);
+
+    let cmd = &app.input.cmd_line;
+    let (colon, rest) = cmd.split_at(cmd.len().min(1));
+    let hint = "  (Enter: run · Tab: complete · Esc: cancel)";
+    let used = cmd.width() + hint.width() + 2;
+    let mut spans = vec![
+        RatSpan::raw(" "),
+        RatSpan::styled(colon.to_string(), prefix_style),
+        RatSpan::styled(rest.to_string(), text_style),
+    ];
+    if used <= bar_w as usize {
+        spans.push(RatSpan::styled(hint, dim));
+    }
+    frame.render_widget(Paragraph::new(RatLine::from(spans)), target);
+
+    if app.active_modal.is_none() && target.width > 1 {
+        let cur_x = (target.x + 1 + app.input.cmd_cursor_visual_col())
+            .min(target.x + target.width - 1);
+        frame.set_cursor_position(Position::new(cur_x, target.y));
+    }
+}
+
 /// Only tint PenPen red when knocked out by an error; every other pose stays normal color.
 fn mascot_body_role(pose: MascotPose, mood: mascot::Eye) -> Role {
     match pose {
@@ -1830,9 +1939,12 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let (context_segments, _) = split_status_segments(&app.status.segments);
     let mut top_spans: Vec<RatSpan<'static>> = Vec::new();
     let hide_inline_head = mascot::is_shown();
+    let default_status_bg = Some(crate::utils::style::status_bar_bg(auto_color));
     let status_spans = build_status_spans(
         &context_segments,
         &app.status.style,
+        &app.status.separator,
+        default_status_bg,
         palette,
         color,
         hide_inline_head,
@@ -1936,7 +2048,11 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         frame.render_stateful_widget(scrollbar, inner, &mut sb_state);
     }
 
-    if app.active_modal.is_none() && inner.width > 2 && inner.height > 0 {
+    if app.active_modal.is_none()
+        && !app.input.is_vi_command()
+        && inner.width > 2
+        && inner.height > 0
+    {
         let cur_x = (inner.x + 2 + cur_vcol as u16).min(inner.x + inner.width - 1);
         let cur_y = (inner.y + cur_vrow.saturating_sub(app.input.scroll_top) as u16)
             .min(inner.y + inner.height - 1);
@@ -1959,8 +2075,16 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
     let dim = to_ratatui_style(Style::role(Role::Dim), &app.status.palette, app.status.color);
     let hl = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
-    let popup_title = if app.input.lines.get(app.input.row).is_some_and(|l| l.trim_start().starts_with(':')) {
+    let popup_title = if app.input.is_vi_command()
+        || app
+            .input
+            .lines
+            .get(app.input.row)
+            .is_some_and(|l| l.trim_start().starts_with(':'))
+    {
         " Completions (Tab / Enter) "
+    } else if app.input.has_active_at_mention() {
+        " Files (@ fuzzy · Tab / Enter) "
     } else {
         " Paths (Tab / Enter) "
     };
@@ -2054,70 +2178,118 @@ fn split_status_segments(
     (context, metrics)
 }
 
-fn strip_inline_mascot_head(text: &str) -> String {
+fn strip_inline_mascot_head(text: &str, separator: &str) -> String {
     let head = mascot::head();
     if let Some(rest) = text.strip_prefix(&head) {
         let trimmed = rest.trim_start();
-        trimmed
-            .strip_prefix("│ ")
-            .unwrap_or(trimmed)
-            .to_string()
+        let after_sep = if !separator.is_empty() {
+            trimmed
+                .strip_prefix(separator)
+                .map(str::trim_start)
+                .unwrap_or(trimmed)
+        } else {
+            trimmed
+        };
+        after_sep.strip_prefix("│ ").unwrap_or(after_sep).to_string()
     } else {
         text.to_string()
+    }
+}
+
+fn format_status_sep(separator: &str) -> String {
+    if separator.is_empty() {
+        " ".to_string()
+    } else {
+        format!(" {separator} ")
     }
 }
 
 fn build_status_spans(
     segments: &[(String, StatusSegment)],
     style_name: &str,
+    separator: &str,
+    default_bg: Option<Color>,
     palette: &crate::utils::style::Palette,
     color: bool,
     hide_inline_head: bool,
 ) -> Vec<RatSpan<'static>> {
     let mut spans: Vec<RatSpan<'static>> = Vec::new();
-    let cleaned: Vec<(String, &StatusSegment)> = segments
+    let sep_str = format_status_sep(separator);
+    let cleaned: Vec<(String, &StatusSegment, Option<Color>)> = segments
         .iter()
         .filter_map(|(text, seg)| {
             let t = if hide_inline_head {
-                strip_inline_mascot_head(text)
+                strip_inline_mascot_head(text, separator)
             } else {
                 text.clone()
             };
-            (!t.is_empty()).then_some((t, seg))
+            let bg = match seg.background() {
+                Some(Color::Auto) | None => default_bg,
+                Some(explicit) => Some(explicit),
+            };
+            (!t.is_empty()).then_some((t, seg, bg))
         })
         .collect();
 
     if style_name == "blocks" {
         let (on_blocks, after): (Vec<_>, Vec<_>) =
-            cleaned.iter().partition(|v| v.1.background().is_some());
+            cleaned.iter().partition(|v| v.2.is_some());
         let mut previous: Option<Color> = None;
-        for (text, segment) in &on_blocks {
-            let bg = segment.background();
-            let edge_style = match previous {
-                None => to_ratatui_style(Style { color: bg, ..Style::default() }, palette, color),
-                Some(before) => to_ratatui_style(
+        for (i, (text, segment, bg)) in on_blocks.iter().enumerate() {
+            let bg = *bg;
+            let same_bg = previous.is_some() && previous == bg;
+            if same_bg {
+                let sep_style = to_ratatui_style(
                     Style {
-                        color: Some(before),
+                        color: Some(palette.color(Role::Dim)),
                         bg,
                         ..Style::default()
                     },
                     palette,
                     color,
-                ),
-            };
-            let edge = if previous.is_none() { "░▒▓" } else { "▓▒░" };
-            spans.push(RatSpan::styled(edge, edge_style));
+                );
+                spans.push(RatSpan::styled(sep_str.clone(), sep_style));
+            } else {
+                let edge_style = match previous {
+                    None => to_ratatui_style(
+                        Style {
+                            color: bg,
+                            ..Style::default()
+                        },
+                        palette,
+                        color,
+                    ),
+                    Some(before) => to_ratatui_style(
+                        Style {
+                            color: Some(before),
+                            bg,
+                            ..Style::default()
+                        },
+                        palette,
+                        color,
+                    ),
+                };
+                let edge = if previous.is_none() { "░▒▓" } else { "▓▒░" };
+                spans.push(RatSpan::styled(edge, edge_style));
+            }
+            let text_color = segment.text().or(Some(Color::Default));
             let body_style = to_ratatui_style(
                 Style {
-                    color: segment.text(),
+                    color: text_color,
                     bg,
-                    bold: previous.is_none(),
+                    bold: i == 0,
                     ..Style::default()
                 },
                 palette,
                 color,
             );
-            spans.push(RatSpan::styled(format!(" {text} "), body_style));
+            let pad_left = if same_bg { "" } else { " " };
+            let next_same_bg = on_blocks.get(i + 1).is_some_and(|n| n.2 == bg);
+            let pad_right = if next_same_bg { "" } else { " " };
+            spans.push(RatSpan::styled(
+                format!("{pad_left}{text}{pad_right}"),
+                body_style,
+            ));
             previous = bg;
         }
         if let Some(last) = previous {
@@ -2133,7 +2305,7 @@ fn build_status_spans(
                 ),
             ));
         }
-        for (text, segment) in &after {
+        for (text, segment, _) in &after {
             let st = to_ratatui_style(
                 Style {
                     color: segment.text(),
@@ -2146,9 +2318,9 @@ fn build_status_spans(
         }
     } else {
         let sep = to_ratatui_style(Style::role(Role::Dim), palette, color);
-        for (i, (text, segment)) in cleaned.iter().enumerate() {
+        for (i, (text, segment, _)) in cleaned.iter().enumerate() {
             if i > 0 {
-                spans.push(RatSpan::styled(" · ", sep));
+                spans.push(RatSpan::styled(sep_str.clone(), sep));
             }
             let st = to_ratatui_style(
                 Style {
@@ -2168,7 +2340,15 @@ fn draw_metrics_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {
     let palette = &app.status.palette;
     let color = app.status.color;
     let (_, metric_segments) = split_status_segments(&app.status.segments);
-    let mut spans = build_status_spans(&metric_segments, &app.status.style, palette, color, false);
+    let mut spans = build_status_spans(
+        &metric_segments,
+        &app.status.style,
+        &app.status.separator,
+        None,
+        palette,
+        color,
+        false,
+    );
     if !spans.is_empty() {
         spans.push(RatSpan::raw(" "));
     }
@@ -2198,6 +2378,7 @@ mod tests {
         app.apply_event(TuiEvent::StreamStart {
             circuit: CircuitId::Design,
         });
+        app.status.attachments = vec!["Cargo.toml".into(), "src/main.rs".into()];
         app.apply_event(TuiEvent::StreamChunk {
             circuit: CircuitId::Design,
             chunk: StreamChunk::Thinking("pondering...".into()),

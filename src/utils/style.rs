@@ -13,18 +13,95 @@ use std::sync::{LazyLock, RwLock};
 /// The palette of the settings, for what prints outside of a reply: warnings, errors, the
 /// penguin. Set at startup, and when `config.yaml` changes.
 static PALETTE: LazyLock<RwLock<Palette>> = LazyLock::new(Default::default);
+/// Raw terminal background RGB probed via OSC 11.
+static DETECTED_TERMINAL_BG: LazyLock<RwLock<Option<(u8, u8, u8)>>> =
+    LazyLock::new(|| RwLock::new(None));
 /// Auto-shaded code block background computed once from the terminal's OSC 11 background color.
 static DETECTED_CODE_BG: LazyLock<RwLock<Option<Color>>> = LazyLock::new(|| RwLock::new(None));
 
 /// Records the terminal's background RGB (from OSC 11) and computes a subtle shaded code_bg.
 pub fn set_detected_terminal_bg(rgb: (u8, u8, u8)) {
+    *DETECTED_TERMINAL_BG
+        .write()
+        .unwrap_or_else(|v| v.into_inner()) = Some(rgb);
     let (r, g, b) = shade_code_bg(rgb);
     *DETECTED_CODE_BG.write().unwrap_or_else(|v| v.into_inner()) = Some(Color::Rgb(r, g, b));
+}
+
+/// Returns the raw terminal background RGB if OSC 11 succeeded.
+pub fn detected_terminal_bg() -> Option<(u8, u8, u8)> {
+    *DETECTED_TERMINAL_BG
+        .read()
+        .unwrap_or_else(|v| v.into_inner())
 }
 
 /// Returns the auto-detected code block background if OSC 11 succeeded.
 pub fn detected_code_bg() -> Option<Color> {
     *DETECTED_CODE_BG.read().unwrap_or_else(|v| v.into_inner())
+}
+
+/// Linearly blends `fg` into `bg` with weight `num / den` for `fg`.
+pub fn blend_rgb(
+    fg: (u8, u8, u8),
+    bg: (u8, u8, u8),
+    num: u32,
+    den: u32,
+) -> (u8, u8, u8) {
+    let inv = den.saturating_sub(num);
+    let mix = |a: u8, b: u8| -> u8 {
+        ((u32::from(a) * num + u32::from(b) * inv + den / 2) / den).min(255) as u8
+    };
+    (mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
+}
+
+/// Approximates a `Color` as RGB for blending against `terminal_bg`.
+pub fn color_to_rgb_approx(color: Color, terminal_bg: (u8, u8, u8)) -> (u8, u8, u8) {
+    match color {
+        Color::Rgb(r, g, b) => (r, g, b),
+        Color::Default | Color::Auto => {
+            let luma = (299 * u32::from(terminal_bg.0)
+                + 587 * u32::from(terminal_bg.1)
+                + 114 * u32::from(terminal_bg.2))
+                / 1000;
+            if luma < 128 {
+                (210, 214, 224)
+            } else {
+                (45, 50, 62)
+            }
+        }
+        Color::Ansi(code) => match code {
+            0 => (30, 32, 40),
+            1 => (224, 92, 108),
+            2 => (120, 200, 130),
+            3 => (230, 195, 110),
+            4 => (104, 158, 240),
+            5 => (190, 132, 238),
+            6 => (106, 200, 212),
+            7 => (205, 210, 220),
+            8 => (110, 116, 132),
+            9 => (240, 118, 132),
+            10 => (148, 224, 156),
+            11 => (244, 214, 136),
+            12 => (134, 182, 250),
+            13 => (210, 158, 250),
+            14 => (136, 220, 230),
+            _ => (238, 240, 246),
+        },
+    }
+}
+
+/// Computes the default status bar background by blending the active input border color
+/// (~24%) into the detected terminal background (~76%). Falls back to `bright_black`
+/// when OSC 11 is unavailable.
+pub fn status_bar_bg(border_color: Color) -> Color {
+    match detected_terminal_bg() {
+        Some(term_bg) => {
+            let fg_rgb = color_to_rgb_approx(border_color, term_bg);
+            let (r, g, b) = blend_rgb(fg_rgb, term_bg, 24, 100);
+            Color::Rgb(r, g, b)
+        }
+        None => Color::Ansi(8),
+    }
 }
 
 /// Derives a subtle contrasting background for code blocks from the terminal's background RGB.
@@ -549,5 +626,15 @@ mod tests {
         // Light theme (#ffffff) tints subtly darker.
         let (rl, gl, bl) = super::shade_code_bg((255, 255, 255));
         assert!(rl < 255 && rl > 220 && gl == rl && bl == rl, "got ({rl},{gl},{bl})");
+    }
+
+    #[test]
+    fn status_bar_bg_blends_border_color_with_terminal_background() {
+        let blended = super::blend_rgb((104, 158, 240), (30, 30, 46), 24, 100);
+        // Should move from (30, 30, 46) toward blue (104, 158, 240)
+        assert!(blended.0 > 30 && blended.0 < 104);
+        assert!(blended.1 > 30 && blended.1 < 158);
+        assert!(blended.2 > 46 && blended.2 < 240);
+        assert!(blended.2 > blended.0, "blue channel should dominate: {blended:?}");
     }
 }

@@ -1,7 +1,7 @@
 //! Multi-line input box supporting Emacs and Vi (Normal/Insert) keybindings,
 //! history navigation, bracketed paste, and `:command` completion.
 use crate::chat::StateFlags;
-use crate::repl::{CompletionCandidate, REPL_COMMANDS, complete_inline_path};
+use crate::repl::{CompletionCandidate, REPL_COMMANDS, active_at_token, complete_inline_path};
 
 use crate::config::paths;
 
@@ -33,6 +33,7 @@ impl EditStyle {
 pub enum ViMode {
     Insert,
     Normal,
+    Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,7 @@ pub enum InputAction {
     None,
     Submit(String),
     RequestCompletion,
+    LiveComplete,
     OpenEditor,
     Quit,
 }
@@ -73,6 +75,9 @@ pub struct InputBox {
     pub col: usize,
     pub style: EditStyle,
     pub vi_mode: ViMode,
+    /// Dedicated command-line buffer for VI:NOR `:` commands (preserves input draft).
+    pub cmd_line: String,
+    pub cmd_col: usize,
     pending_d: bool,
     history: Vec<String>,
     history_pos: Option<usize>,
@@ -94,6 +99,8 @@ impl InputBox {
             col: 0,
             style,
             vi_mode: ViMode::Insert,
+            cmd_line: String::new(),
+            cmd_col: 0,
             pending_d: false,
             history: Vec::new(),
             history_pos: None,
@@ -117,8 +124,31 @@ impl InputBox {
         if self.style != style {
             self.style = style;
             self.vi_mode = ViMode::Insert;
+            self.cmd_line.clear();
+            self.cmd_col = 0;
             self.pending_d = false;
         }
+    }
+
+    pub fn is_vi_command(&self) -> bool {
+        self.style == EditStyle::Vi && self.vi_mode == ViMode::Command
+    }
+
+    pub fn cancel_vi_command(&mut self) {
+        if self.is_vi_command() {
+            self.cmd_line.clear();
+            self.cmd_col = 0;
+            self.completion = None;
+            self.vi_mode = ViMode::Normal;
+        }
+    }
+
+    pub fn cmd_cursor_visual_col(&self) -> u16 {
+        self.cmd_line
+            .chars()
+            .take(self.cmd_col)
+            .map(char_display_width)
+            .sum::<usize>() as u16
     }
 
     pub fn mode_badge(&self) -> &'static str {
@@ -126,6 +156,7 @@ impl InputBox {
             (EditStyle::Emacs, _) => "EMACS",
             (EditStyle::Vi, ViMode::Insert) => "VI:INS",
             (EditStyle::Vi, ViMode::Normal) => "VI:NOR",
+            (EditStyle::Vi, ViMode::Command) => "VI:CMD",
         }
     }
 
@@ -143,6 +174,8 @@ impl InputBox {
         self.col = 0;
         self.history_pos = None;
         self.completion = None;
+        self.cmd_line.clear();
+        self.cmd_col = 0;
         self.pending_d = false;
         self.scroll_top = 0;
         if self.style == EditStyle::Vi {
@@ -230,15 +263,35 @@ impl InputBox {
             .sum::<usize>() as u16
     }
 
+    pub fn has_active_at_mention(&self) -> bool {
+        if self.is_vi_command() {
+            return false;
+        }
+        let Some(line) = self.lines.get(self.row) else {
+            return false;
+        };
+        let byte_pos = self.byte_index(self.row, self.col);
+        active_at_token(line, byte_pos).is_some()
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent, flags: StateFlags) -> InputAction {
+        let was_at_popup = self.completion.is_some() && self.has_active_at_mention();
         if self.completion.is_some() {
             match (key.code, key.modifiers) {
                 (KeyCode::Esc, _) => {
                     self.completion = None;
                     return InputAction::None;
                 }
-                (KeyCode::Down, _) | (KeyCode::Tab, KeyModifiers::NONE) => {
+                (KeyCode::Down, _) => {
                     if let Some(popup) = &mut self.completion {
+                        popup.selected = (popup.selected + 1) % popup.items.len();
+                    }
+                    return InputAction::None;
+                }
+                (KeyCode::Tab, KeyModifiers::NONE) => {
+                    if was_at_popup {
+                        self.apply_selected_completion();
+                    } else if let Some(popup) = &mut self.completion {
                         popup.selected = (popup.selected + 1) % popup.items.len();
                     }
                     return InputAction::None;
@@ -263,6 +316,10 @@ impl InputBox {
             }
         }
 
+        if self.is_vi_command() {
+            return self.handle_vi_command(key);
+        }
+
         // Ctrl+O opens the current input buffer in the user's external $EDITOR.
         if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('o') {
             return InputAction::OpenEditor;
@@ -278,13 +335,31 @@ impl InputBox {
             return InputAction::None;
         }
 
-        match self.style {
+        let action = match self.style {
             EditStyle::Emacs => self.handle_emacs(key, flags),
             EditStyle::Vi => match self.vi_mode {
                 ViMode::Insert => self.handle_vi_insert(key, flags),
                 ViMode::Normal => self.handle_vi_normal(key),
+                ViMode::Command => self.handle_vi_command(key),
             },
+        };
+        // Trigger/update live `@file` fuzzy popup while typing or backspacing inside `@query`.
+        if action == InputAction::None
+            && (self.style == EditStyle::Emacs || self.vi_mode == ViMode::Insert)
+        {
+            let edited_text = matches!(
+                key.code,
+                KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete
+            ) && !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT);
+            if edited_text && self.has_active_at_mention() {
+                return InputAction::LiveComplete;
+            }
+            if was_at_popup && !self.has_active_at_mention() {
+                self.completion = None;
+            }
         }
+        action
     }
 
     fn handle_emacs(&mut self, key: KeyEvent, _flags: StateFlags) -> InputAction {
@@ -523,9 +598,128 @@ impl InputBox {
                 self.vi_mode = ViMode::Insert;
             }
             (KeyCode::Char('u'), KeyModifiers::NONE) => self.pop_undo(),
+            (KeyCode::Char(':'), m)
+                if m == KeyModifiers::NONE || m == KeyModifiers::SHIFT =>
+            {
+                self.cmd_line = ":".to_string();
+                self.cmd_col = 1;
+                self.completion = None;
+                self.vi_mode = ViMode::Command;
+            }
             _ => {}
         }
         InputAction::None
+    }
+
+    fn handle_vi_command(&mut self, key: KeyEvent) -> InputAction {
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, _) => {
+                self.cancel_vi_command();
+                InputAction::None
+            }
+            (KeyCode::Enter, KeyModifiers::NONE) => {
+                let cmd = self.cmd_line.trim().to_string();
+                self.cmd_line.clear();
+                self.cmd_col = 0;
+                self.completion = None;
+                self.vi_mode = ViMode::Normal;
+                if cmd.len() > 1 {
+                    if self.history.last().map(String::as_str) != Some(cmd.as_str()) {
+                        self.history.push(cmd.clone());
+                        if self.history.len() > MAX_HISTORY {
+                            let excess = self.history.len() - MAX_HISTORY;
+                            self.history.drain(..excess);
+                        }
+                        if let Some(path) = &self.history_path {
+                            save_history_file(path, &self.history);
+                        }
+                    }
+                    InputAction::Submit(cmd)
+                } else {
+                    InputAction::None
+                }
+            }
+            (KeyCode::Tab, KeyModifiers::NONE) => InputAction::RequestCompletion,
+            (KeyCode::Backspace, _) => {
+                if self.cmd_col <= 1 {
+                    self.cancel_vi_command();
+                } else {
+                    let start = Self::char_byte_index(&self.cmd_line, self.cmd_col - 1);
+                    let end = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+                    self.cmd_line.replace_range(start..end, "");
+                    self.cmd_col -= 1;
+                }
+                InputAction::None
+            }
+            (KeyCode::Delete, _) => {
+                let len = self.cmd_line.chars().count();
+                if self.cmd_col < len {
+                    let start = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+                    let end = Self::char_byte_index(&self.cmd_line, self.cmd_col + 1);
+                    self.cmd_line.replace_range(start..end, "");
+                }
+                InputAction::None
+            }
+            (KeyCode::Left, KeyModifiers::NONE) => {
+                self.cmd_col = self.cmd_col.saturating_sub(1).max(1);
+                InputAction::None
+            }
+            (KeyCode::Right, KeyModifiers::NONE) => {
+                let len = self.cmd_line.chars().count();
+                if self.cmd_col < len {
+                    self.cmd_col += 1;
+                }
+                InputAction::None
+            }
+            (KeyCode::Home, _) | (KeyCode::Char('a'), KeyModifiers::CONTROL) => {
+                self.cmd_col = 1;
+                InputAction::None
+            }
+            (KeyCode::End, _) | (KeyCode::Char('e'), KeyModifiers::CONTROL) => {
+                self.cmd_col = self.cmd_line.chars().count();
+                InputAction::None
+            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                let end = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+                if end > 1 {
+                    self.cmd_line.replace_range(1..end, "");
+                    self.cmd_col = 1;
+                }
+                InputAction::None
+            }
+            (KeyCode::Char('w'), KeyModifiers::CONTROL) => {
+                if self.cmd_col > 1 {
+                    let chars: Vec<char> = self.cmd_line.chars().collect();
+                    let mut i = self.cmd_col;
+                    while i > 1 && chars[i - 1].is_whitespace() {
+                        i -= 1;
+                    }
+                    while i > 1 && !chars[i - 1].is_whitespace() {
+                        i -= 1;
+                    }
+                    let start = Self::char_byte_index(&self.cmd_line, i);
+                    let end = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+                    self.cmd_line.replace_range(start..end, "");
+                    self.cmd_col = i;
+                }
+                InputAction::None
+            }
+            (KeyCode::Char(c), m)
+                if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
+                let byte = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+                self.cmd_line.insert(byte, c);
+                self.cmd_col += 1;
+                InputAction::None
+            }
+            _ => InputAction::None,
+        }
+    }
+
+    fn char_byte_index(s: &str, char_col: usize) -> usize {
+        s.char_indices()
+            .nth(char_col)
+            .map_or(s.len(), |(idx, _)| idx)
     }
 
     fn try_submit(&mut self) -> InputAction {
@@ -563,8 +757,12 @@ impl InputBox {
     }
 
     /// Returns `(line, cursor_byte_pos)` for the active line when completion can run
-    /// (`:command` on the first line, or any inline filesystem path on any line).
+    /// (VI command bar, `:command` on the first line, `@file` mention, or inline path).
     pub fn completion_query(&self) -> Option<(&str, usize)> {
+        if self.is_vi_command() {
+            let byte_pos = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+            return Some((self.cmd_line.as_str(), byte_pos));
+        }
         let line = self.lines.get(self.row)?;
         let byte_pos = self.byte_index(self.row, self.col);
         let before = &line[..byte_pos];
@@ -579,7 +777,7 @@ impl InputBox {
         let Some((line, pos)) = self.completion_query() else {
             return vec![];
         };
-        if self.row == 0 && line.trim_start().starts_with(':') {
+        if (self.is_vi_command() || self.row == 0) && line.trim_start().starts_with(':') {
             let prefix = line[..pos].trim_start();
             let start = line.len() - line.trim_start().len();
             let cmds: Vec<CompletionCandidate> = REPL_COMMANDS
@@ -616,6 +814,15 @@ impl InputBox {
         }
     }
 
+    /// Populates the live `@` fuzzy popup without auto-inserting a single match while typing.
+    pub fn set_completions_live(&mut self, items: Vec<CompletionCandidate>) {
+        if items.is_empty() {
+            self.completion = None;
+        } else {
+            self.completion = Some(CompletionPopup { items, selected: 0 });
+        }
+    }
+
     fn apply_selected_completion(&mut self) {
         if let Some(popup) = self.completion.take()
             && let Some(cand) = popup.items.get(popup.selected)
@@ -625,6 +832,18 @@ impl InputBox {
     }
 
     fn apply_completion(&mut self, cand: &CompletionCandidate) {
+        if self.is_vi_command() {
+            let start = cand.span_start.min(self.cmd_line.len());
+            let end = cand.span_end.min(self.cmd_line.len()).max(start);
+            let mut replacement = cand.value.clone();
+            if cand.append_whitespace && !replacement.ends_with(' ') {
+                replacement.push(' ');
+            }
+            let new_byte_col = start + replacement.len();
+            self.cmd_line.replace_range(start..end, &replacement);
+            self.cmd_col = self.cmd_line[..new_byte_col].chars().count();
+            return;
+        }
         if self.row >= self.lines.len() {
             return;
         }
@@ -1291,5 +1510,64 @@ mod tests {
         input.set_completions(cands);
         assert_eq!(input.text(), "First line\nCheck src/main.rs ");
         assert_eq!(input.row, 1);
+    }
+
+    #[test]
+    fn vi_normal_colon_runs_command_without_losing_draft() {
+        let mut input = InputBox::new(EditStyle::Vi);
+        input.load_text("my draft message");
+        // Enter VI:NOR
+        input.handle_key(key(KeyCode::Esc), StateFlags::empty());
+        assert_eq!(input.vi_mode, ViMode::Normal);
+        assert_eq!(input.mode_badge(), "VI:NOR");
+
+        // Press `:` -> enters VI:CMD without modifying draft
+        assert_eq!(
+            input.handle_key(key(KeyCode::Char(':')), StateFlags::empty()),
+            InputAction::None
+        );
+        assert_eq!(input.vi_mode, ViMode::Command);
+        assert_eq!(input.mode_badge(), "VI:CMD");
+        assert_eq!(input.cmd_line, ":");
+        assert_eq!(input.text(), "my draft message");
+
+        // Type `w my-session` and submit
+        for ch in "w my-session".chars() {
+            input.handle_key(key(KeyCode::Char(ch)), StateFlags::empty());
+        }
+        assert_eq!(input.cmd_line, ":w my-session");
+        let action = input.handle_key(key(KeyCode::Enter), StateFlags::empty());
+        assert_eq!(action, InputAction::Submit(":w my-session".to_string()));
+        assert_eq!(input.vi_mode, ViMode::Normal);
+        assert!(input.cmd_line.is_empty());
+        // Draft is completely preserved!
+        assert_eq!(input.text(), "my draft message");
+
+        // Backspace past `:` cancels back to VI:NOR with draft preserved
+        input.handle_key(key(KeyCode::Char(':')), StateFlags::empty());
+        assert_eq!(input.vi_mode, ViMode::Command);
+        input.handle_key(key(KeyCode::Backspace), StateFlags::empty());
+        assert_eq!(input.vi_mode, ViMode::Normal);
+        assert_eq!(input.text(), "my draft message");
+    }
+
+    #[test]
+    fn typing_at_mention_triggers_live_fuzzy_completion() {
+        let mut input = InputBox::new(EditStyle::Emacs);
+        input.load_text("Explain ");
+        let action = input.handle_key(key(KeyCode::Char('@')), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        assert!(input.has_active_at_mention());
+
+        let action = input.handle_key(key(KeyCode::Char('m')), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        assert_eq!(input.text(), "Explain @m");
+
+        // Live completion does not auto-replace a single match until Tab/Enter
+        let cands = input.fallback_completions(StateFlags::empty());
+        assert!(!cands.is_empty());
+        input.set_completions_live(vec![cands[0].clone()]);
+        assert!(input.completion.is_some());
+        assert_eq!(input.text(), "Explain @m");
     }
 }

@@ -15,6 +15,8 @@ pub const HOURGLASS: char = '\u{f252}';
 pub const CLOCK: char = '\u{f017}';
 /// Compressed / archived history (nf-fa-archive).
 pub const ARCHIVE: char = '\u{f187}';
+/// Attached file / paperclip (nf-fa-paperclip).
+pub const ATTACH: char = '\u{f0c6}';
 
 pub const CURRENT: char = '\u{f111}';
 pub const AVAILABLE: char = '\u{f10c}';
