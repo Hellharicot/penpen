@@ -90,3 +90,50 @@ deliverable, review, final commit. Expected commit type: `feat:`.
 - Lesson (fixed in code since): `test_commands` is an allowlist, not a gate — the
   "all listed commands must pass on the branch" check (`verify_branch`) was removed;
   a required command now belongs in the specs' success criteria.
+
+### Run 2 audit (2026-12-17, 31.5 min, 17:03:34 -> 17:35:05)
+
+Totals: 604 llm rounds, 5.4M input tokens (87% cached), 98k output, **$0.459**.
+RSS grew monotonically 15.8 -> 36.7 MB over 50 `rss_kb` events, no spike: fine.
+
+| phase | duration | rounds | cost | share of cost |
+| ----- | -------- | ------ | ---- | ------------- |
+| 1 Spec | 1.1 min | 45 | $0.014 | 3% |
+| 3 Plan | 2.3 min | 85 | $0.073 | 16% |
+| 4 Exec | 14.1 min | 189 | $0.160 | 35% |
+| 5 Review | 25.9 min (overlaps Exec) | 285 | $0.213 | 46% |
+
+Models: mistral-large 140 rounds / $0.318, mistral-small 464 rounds / $0.141.
+
+Findings:
+
+- **Review is the expensive phase**: 46% of cost, 47% of rounds. The tester alone
+  is 248 rounds (41% of all rounds), 3.2M tokens, $0.103, spread over 9 short
+  `ask_tester` sessions (0-2.7 min each).
+- **Wasted tester rounds**: 42 of the tester's tool results are policy denials
+  (`sed`, `rm`, `mkdir`, `env`, shell variables, absolute paths outside the
+  throwaway copy, `cargo` not allowed there, "may only add tests") — ~17% of its
+  rounds end in a refusal. The explorer also burns 39 denied reads in Spec/Plan
+  (dotfiles, `.penpen/`, outside-project paths), which is expected but noisy.
+- **Two `finish_review` refusals at 17:22** ("no listed test", "listed command
+  fails on the branch"): the old gate, fixed in ce2965c — this run used binary
+  d530873. Final verdict CHANGES_REQUESTED for the same reason (python unittest
+  exit 5 on a Rust-only crate), also fixed.
+- `changed_since_plan` fired for D-2..D-4 (every file differs from the plan):
+  the plan assumed a layout the dev did not follow; the outliner re-checked, no
+  failure. Informational, not a bug.
+- 4 compile errors (exit 101) in Exec: normal dev loop. T-9 reported
+  `committed: false` and the harness committed it: by design.
+- One product-level observation, not a harness bug: the tester saw
+  `failed to save tasks: No such file or directory` when running the binary
+  with a tasks file in a non-existent directory.
+
+Optimization candidates, in order:
+
+1. Tester tool description / policy hints: state upfront "no `sed`/`rm`/`mkdir`,
+   no shell variables, paths relative to the copy root, `cargo` unavailable" —
+   could save ~15-20% of review rounds.
+2. Reuse one tester session per review instead of 9 fresh ones: each session
+   re-reads the branch copy and specs.
+3. Review already overlaps Exec (started 17:09 while Exec ran until 17:21):
+   good, keep it.
