@@ -3,9 +3,9 @@
 use crate::config::clients::{ClientsFile, nullable, parse_yaml};
 use crate::config::paths;
 use crate::config::settings::{
-    AutoMode, DEFAULT_SYSTEM_PROMPT_DATE, DisplaySettings, FileSettings, HarnessSettings,
-    ModelDefaults, ProviderSettings, TuiSettings, RunFlags, SessionSettings, Settings,
-    StartSettings, StatusSegment, ToolSettings,
+    AutoMode, DEFAULT_SYSTEM_PROMPT_DATE, DefaultAutoMode, DisplaySettings, FileSettings,
+    HarnessSettings, ModelDefaults, ProviderSettings, RunFlags, SessionSettings, Settings,
+    StartSettings, StatusSegment, ToolSettings, TuiSettings,
 };
 use crate::utils::style::{ColorsConfig, Palette};
 use crate::utils::{NO_COLOR, get_env_name};
@@ -56,9 +56,12 @@ struct TuiGroup {
     editor: Option<String>,
     status: Vec<StatusSegment>,
     status_style: String,
+    status_separator: String,
     auto_modes: Vec<AutoMode>,
+    default_auto_mode: DefaultAutoMode,
     highlight: bool,
     show_thinking: bool,
+    show_tools: bool,
     wrap: Option<String>,
     wrap_code: bool,
     mascot: bool,
@@ -74,9 +77,12 @@ impl Default for TuiGroup {
             editor: tui.editor,
             status: tui.status,
             status_style: tui.status_style,
+            status_separator: tui.status_separator,
             auto_modes: tui.auto_modes,
+            default_auto_mode: tui.default_auto_mode,
             highlight: display.highlight,
             show_thinking: display.show_thinking,
+            show_tools: display.show_tools,
             wrap: display.wrap,
             wrap_code: display.wrap_code,
             mascot: display.mascot,
@@ -186,6 +192,7 @@ impl ConfigFile {
             display: shared(DisplaySettings {
                 highlight: self.tui.highlight,
                 show_thinking: self.tui.show_thinking,
+                show_tools: self.tui.show_tools,
                 palette: Palette::from_config(&self.colors).unwrap_or_default(),
                 wrap: self.tui.wrap,
                 wrap_code: self.tui.wrap_code,
@@ -197,7 +204,10 @@ impl ConfigFile {
                 editor: self.tui.editor,
                 status: self.tui.status,
                 status_style: self.tui.status_style,
+                status_separator: self.tui.status_separator,
                 auto_modes: self.tui.auto_modes,
+                default_auto_mode: self.tui.default_auto_mode,
+                config_default_auto_mode: self.tui.default_auto_mode,
             }),
             sessions: shared(SessionSettings {
                 compress_model: models.compress.clone(),

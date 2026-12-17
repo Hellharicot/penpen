@@ -2,6 +2,7 @@ use crate::chat::Conversation;
 use crate::client::{check_clients, list_models};
 use crate::config::file::load_settings;
 use crate::config::settings::{ModelDefaults, Settings};
+use crate::config::ui_state::UiState;
 use crate::config::{WorkingMode, paths};
 use crate::function::{
     Functions, Toolkit, Toolkits, WEB_FETCH, WEB_SEARCH, search_provider, web_fetch_declaration,
@@ -24,9 +25,11 @@ impl Conversation {
 
     pub fn init(working_mode: WorkingMode, info_flag: bool) -> Result<Self> {
         let mut config = Self::from_parts(load_settings()?);
+        UiState::load(&paths::ui_state_file()).apply_to_settings(&config.settings);
         check_clients(&config.settings.providers.read())?;
         config.working_mode = working_mode;
         config.info_flag = info_flag;
+        config.settings.apply_default_auto_mode(working_mode);
         crate::utils::mascot::set_mascot(config.settings.display.read().mascot);
         crate::utils::style::set_palette(config.settings.display.read().palette.clone());
 
@@ -42,6 +45,9 @@ impl Conversation {
         let ret = setup(&mut config);
         if !info_flag {
             ret?;
+        }
+        if !config.working_mode.is_dev() {
+            config.ensure_session();
         }
         Ok(config)
     }

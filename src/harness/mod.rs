@@ -680,7 +680,6 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
 /// of the harness talk.
 pub fn clear_role_for_dev(config: &AppContext) {
     let mut cfg = config.conversation.write();
-    cfg.role = None;
     if let Some(session) = cfg.session.as_mut() {
         session.clear_role();
     }

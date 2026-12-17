@@ -1,5 +1,4 @@
-//! The agent a conversation talks with: outside of a session, `Conversation::role`; in one, the
-//! session keeps it.
+//! The agent the current session talks with.
 use crate::chat::agents::{agent_text, check_agent_name, has_agent, is_built_in};
 use crate::chat::{Conversation, Role, RoleLike};
 use crate::client::Model;
@@ -25,22 +24,20 @@ impl Conversation {
     }
 
     pub fn use_agent_obj(&mut self, agent: Role) -> Result<()> {
+        self.ensure_session();
         if let Some(session) = self.session.as_mut() {
             session.guard_empty()?;
             session.set_role(agent);
-        } else {
-            self.role = Some(agent);
         }
         Ok(())
     }
 
-    /// The name of the agent in use, in the session or outside of it.
+    /// The name of the agent in use in the current session.
     pub fn agent_name(&self) -> Option<&str> {
-        let name = match &self.session {
-            Some(session) => session.role_name(),
-            None => self.role.as_ref().map(|v| v.name()),
-        };
-        name.filter(|v| !v.is_empty())
+        self.session
+            .as_ref()
+            .and_then(|session| session.role_name())
+            .filter(|v| !v.is_empty())
     }
 
     /// The agents that the one in use may call, as its file lists them.
@@ -53,14 +50,10 @@ impl Conversation {
     }
 
     pub fn agent_info(&self) -> Result<String> {
-        if let Some(session) = &self.session {
-            if session.role_name().is_some() {
-                Ok(session.to_role().export())
-            } else {
-                bail!("The session has no agent")
-            }
-        } else if let Some(agent) = &self.role {
-            Ok(agent.export())
+        if let Some(session) = &self.session
+            && session.role_name().is_some()
+        {
+            Ok(session.to_role().export())
         } else {
             bail!("No agent")
         }
@@ -70,7 +63,6 @@ impl Conversation {
         if let Some(session) = self.session.as_mut() {
             session.guard_empty()?;
             session.clear_role();
-        } else if self.role.take().is_some() {
             self.tool_registry.write().active_toolkits.clear();
         }
         Ok(())
@@ -124,7 +116,7 @@ impl Conversation {
                 bail!("The session has messages: its agent can no longer change")
             }
             Some(session) => session.role_name().map(|v| v.to_string()),
-            None => self.role.as_ref().map(|v| v.name().to_string()),
+            None => None,
         };
         let name = name
             .filter(|v| v != TEMP_AGENT_NAME)
@@ -154,7 +146,12 @@ impl Conversation {
     }
 
     pub fn save_agent(&mut self, name: Option<&str>) -> Result<()> {
-        let Some(agent) = &self.role else {
+        let Some(mut agent) = self
+            .session
+            .as_ref()
+            .filter(|s| s.role_name().is_some())
+            .map(|s| s.to_role())
+        else {
             bail!("No agent")
         };
         let mut name = name.unwrap_or(agent.name()).to_string();
@@ -168,8 +165,11 @@ impl Conversation {
         check_agent_name(&name).map_err(Error::msg)?;
         let path = paths::agent_file(&name);
         let is_repl = self.working_mode.is_repl();
-        if let Some(agent) = self.role.as_mut() {
-            agent.save(&name, &path, is_repl)?;
+        agent.save(&name, &path, is_repl)?;
+        if let Some(session) = self.session.as_mut()
+            && session.is_empty()
+        {
+            session.set_role(agent);
         }
         Ok(())
     }

@@ -35,11 +35,18 @@ impl Conversation {
                         map_completion_values(self.list_sessions())
                     }
                 }
-                ":agent" => map_completion_values(list_agents()),
-                ":auto" => AutoMode::ALL
-                    .iter()
-                    .map(|m| (m.name().to_string(), Some(m.description().to_string())))
-                    .collect(),
+                ":agent" | ":a" => map_completion_values(list_agents()),
+                ":auto" => {
+                    let mut opts: Vec<_> = AutoMode::ALL
+                        .iter()
+                        .map(|m| (m.name().to_string(), Some(m.description().to_string())))
+                        .collect();
+                    opts.push((
+                        "default ".to_string(),
+                        Some("set default auto-mode for new sessions (chat / code)".to_string()),
+                    ));
+                    opts
+                }
                 ":set" => {
                     let mut values = SETTABLE.to_vec();
                     values.sort_unstable();
@@ -99,6 +106,33 @@ impl Conversation {
                 _ => vec![],
             };
             values = candidates.into_iter().map(|v| (v, None)).collect();
+        } else if cmd == ":auto" && args[0] == "default" && args.len() == 2 {
+            values = vec![
+                ("chat ".to_string(), Some("default for CHAT mode".to_string())),
+                ("code ".to_string(), Some("default for CODE mode".to_string())),
+                (
+                    "all ".to_string(),
+                    Some("default for both CHAT and CODE".to_string()),
+                ),
+                (
+                    "reset".to_string(),
+                    Some("reset interactive default to config.yaml".to_string()),
+                ),
+            ];
+            values.extend(
+                AutoMode::ALL
+                    .iter()
+                    .map(|m| (m.name().to_string(), Some(m.description().to_string()))),
+            );
+        } else if cmd == ":auto" && args[0] == "default" && args.len() == 3 {
+            values = AutoMode::ALL
+                .iter()
+                .map(|m| (m.name().to_string(), Some(m.description().to_string())))
+                .collect();
+            values.push((
+                "reset".to_string(),
+                Some("reset interactive default to config.yaml".to_string()),
+            ));
         } else if args[0] == "delete" {
             // The only action that takes the name of what is there.
             values = match cmd {

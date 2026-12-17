@@ -74,7 +74,7 @@ pub async fn run(
         if let Some(session) = &conv.session
             && !session.is_empty()
         {
-            say!(Done, "Session: {}.", session.name());
+            say!(Done, "Session: {}.", session.display_name());
             session.replay_history();
         }
     }

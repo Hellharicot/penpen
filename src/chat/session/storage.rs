@@ -2,7 +2,7 @@
 use super::Session;
 use crate::chat::conversation::format_cost;
 use crate::chat::role::RoleLike;
-use crate::chat::{Conversation, TEMP_SESSION_NAME};
+use crate::chat::Conversation;
 use crate::client::Model;
 use crate::config::ensure_parent_exists;
 use crate::utils::ui::{self, say};
@@ -52,12 +52,12 @@ impl Session {
         session.model =
             Model::retrieve_model(&config.settings.providers.read(), &session.model_id)?;
 
-        // Temporary sessions are saved in `_/`, named by date.
+        // Archived unnamed sessions live in `_/`, named by date.
         if name.starts_with("_/") {
-            session.name = TEMP_SESSION_NAME.to_string();
+            session.name = None;
             session.path = None;
         } else {
-            session.name = name.to_string();
+            session.name = Some(name.to_string());
             session.path = Some(path.display().to_string());
         }
 
@@ -124,7 +124,7 @@ impl Session {
         data["messages"] = json!(self.messages);
 
         let output = serde_yaml_ng::to_string(&data)
-            .with_context(|| format!("Unable to show info about session '{}'", self.name))?;
+            .with_context(|| format!("Unable to show info about session '{}'", self.display_name()))?;
         Ok(output)
     }
 
@@ -139,32 +139,37 @@ impl Session {
         let save_session = self.save_session();
         if self.dirty && !self.is_empty() && save_session != Some(false) {
             let mut session_dir = session_dir.to_path_buf();
-            let mut session_name = self.name().to_string();
-            if save_session.is_none() {
-                if !is_repl {
-                    return Ok(());
-                }
-                if ui::confirm("Save session?", false) != Some(true) {
-                    return Ok(());
-                }
-                if session_name == TEMP_SESSION_NAME {
-                    let name = ui::ask_valid("Session name:", |input| match input {
-                        TEMP_SESSION_NAME => Err("This name is reserved".to_string()),
-                        _ => check_session_name(input),
-                    });
-                    let Some(name) = name else {
+            let session_name = match save_session {
+                None => {
+                    if !is_repl {
                         return Ok(());
-                    };
-                    session_name = name;
+                    }
+                    if ui::confirm("Save session?", false) != Some(true) {
+                        return Ok(());
+                    }
+                    match self.name.clone() {
+                        Some(name) => name,
+                        None => {
+                            let Some(name) = ui::ask_valid("Session name:", check_session_name)
+                            else {
+                                return Ok(());
+                            };
+                            name
+                        }
+                    }
                 }
-            } else if save_session == Some(true) && session_name == TEMP_SESSION_NAME {
-                session_dir = session_dir.join("_");
-                ensure_parent_exists(&session_dir).with_context(|| {
-                    format!("Failed to create directory '{}'", session_dir.display())
-                })?;
-
-                session_name = dated_name(&session_dir);
-            }
+                Some(true) => match self.name.clone() {
+                    Some(name) => name,
+                    None => {
+                        session_dir = session_dir.join("_");
+                        ensure_parent_exists(&session_dir).with_context(|| {
+                            format!("Failed to create directory '{}'", session_dir.display())
+                        })?;
+                        dated_name(&session_dir)
+                    }
+                },
+                Some(false) => unreachable!(),
+            };
             let session_path = session_dir.join(format!("{session_name}.yaml"));
             self.save(&session_name, &session_path, is_repl)?;
         }
@@ -177,11 +182,11 @@ impl Session {
         self.path = Some(session_path.display().to_string());
 
         let content = serde_yaml_ng::to_string(&self)
-            .with_context(|| format!("Failed to serde session '{}'", self.name))?;
+            .with_context(|| format!("Failed to serde session '{}'", self.display_name()))?;
         write(session_path, content).with_context(|| {
             format!(
                 "Failed to write session '{}' to '{}'",
-                self.name,
+                self.display_name(),
                 session_path.display()
             )
         })?;
@@ -190,8 +195,8 @@ impl Session {
             say!(Done, "Saved the session to '{}'.", session_path.display());
         }
 
-        if self.name() != session_name {
-            self.name = session_name.to_string()
+        if self.name.as_deref() != Some(session_name) {
+            self.name = Some(session_name.to_string());
         }
 
         self.dirty = false;
@@ -202,7 +207,7 @@ impl Session {
     pub fn guard_empty(&self) -> Result<()> {
         if !self.is_empty() {
             bail!(
-                "Cannot perform this operation because the session has messages, please `:session clear` first."
+                "Cannot perform this operation because the session has messages, please `:clear` or `:new` first."
             );
         }
         Ok(())

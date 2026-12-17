@@ -13,7 +13,11 @@ mod menu;
 mod reply;
 mod session;
 
+pub use self::reply::manage_attachments;
+
+use super::completer::extract_at_mention_paths;
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
+use crate::chat::Attachments;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
 use crate::utils::ui::show;
@@ -124,25 +128,23 @@ fn commands() -> Vec<ReplCommand> {
         c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
         // Messages
-        c(":file", "Attach files, directories, URLs or `commands`", always, Async(reply::file)),
+        c(":files", "Show attached files, or attach files, dirs, URLs or `commands`", always, Async(reply::file)).shortcut(":f"),
         c(":retry", "Ask for the last reply again", False(S::DEV), Async(reply::retry)),
         c(":copy", "Copy the last reply", always, Plain(reply::copy)),
         // Agents
-        c(":agent", "Choose an agent, switch to one or create it", False(S::SESSION | S::DEV), Async(agent::agent)).shortcut(":@name"),
+        c(":agent", "Choose an agent, switch to one, or ask it once", False(S::DEV), Async(agent::agent)).shortcut(":a"),
         c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
-        c(":agent edit", "Edit the current agent", TrueFalse(S::AGENT, S::SESSION), Plain(agent::edit)),
-        c(":agent save", "Save it, under another name if given", TrueFalse(S::AGENT, session), Plain(agent::save)),
-        c(":agent leave", "Go on without it", TrueFalse(S::AGENT, S::SESSION), Plain(agent::leave)),
+        c(":agent edit", "Edit the current agent", TrueFalse(S::AGENT, S::SESSION | S::DEV), Plain(agent::edit)),
+        c(":agent save", "Save it, under another name if given", TrueFalse(S::AGENT, S::DEV), Plain(agent::save)),
+        c(":agent leave", "Go on without it", TrueFalse(S::AGENT, S::SESSION | S::DEV), Plain(agent::leave)),
         c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
         // Sessions
-        c(":session", "Choose a session, open one or create it", False(S::DEV), Plain(session::session)),
-        c(":session show", "Show the messages", True(session), Plain(session::show)),
-        c(":session edit", "Edit the file of the session", True(session), Plain(session::edit)),
-        c(":session save", "Save it, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)).shortcut(":w"),
-        c(":session clear", "Remove its messages", True(S::SESSION), Plain(session::clear)),
-        c(":session compress", "Summarize its older messages", True(S::SESSION), Async(session::compress)),
-        c(":session leave", "Go on without it", True(session), Plain(session::leave)),
-        c(":session delete", "Delete sessions", False(S::DEV), Plain(session::delete)),
+        c(":session", "Choose or switch to a saved session", False(S::DEV), Plain(session::session)),
+        c(":new", "Start a fresh unnamed session", False(S::DEV), Plain(session::new_session)),
+        c(":save", "Save the current session, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)).shortcut(":w"),
+        c(":clear", "Clear messages of the current session", TrueFalse(S::SESSION, S::DEV), Plain(session::clear)),
+        c(":compress", "Summarize older messages of the current session", TrueFalse(S::SESSION, S::DEV), Async(session::compress)),
+        c(":session delete", "Delete saved sessions", False(S::DEV), Plain(session::delete)),
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
@@ -191,6 +193,7 @@ pub async fn run_repl_command(
 }
 
 /// Sends what is no command, to the model or to the pilot of CODE mode.
+/// Inline `@path` mentions pointing to existing files are automatically attached.
 pub async fn send_message(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -200,9 +203,24 @@ pub async fn send_message(
         return Ok(());
     }
     config.conversation.write().end_turn();
+    let inline_paths = extract_at_mention_paths(text);
+    let inline_attachments = if !inline_paths.is_empty() {
+        Some(Attachments::load(config, inline_paths).await?)
+    } else {
+        None
+    };
+    let merged = |existing: Option<Attachments>| match (existing, inline_attachments) {
+        (Some(mut a), Some(b)) => {
+            a.extend(b);
+            Some(a)
+        }
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
     if config.conversation.read().working_mode.is_dev() {
-        let attachments = config.conversation.read().attachments.clone();
-        let message = match attachments {
+        let existing = config.conversation.read().attachments.clone();
+        let message = match merged(existing) {
             Some(attachments) => attachments.text_message(text)?,
             None => text.to_string(),
         };
@@ -210,8 +228,8 @@ pub async fn send_message(
         dev::free_message(config, abort_signal, &message).await;
         return Ok(());
     }
-    let attachments = config.conversation.write().attachments.take();
-    let input = match attachments {
+    let existing = config.conversation.write().attachments.take();
+    let input = match merged(existing) {
         Some(attachments) => Input::with_attachments(config, text, attachments),
         None => Input::from_str(config, text, None),
     };
@@ -224,21 +242,6 @@ async fn run_command(
     cmd: &str,
     args: Option<&str>,
 ) -> Result<Flow> {
-    // `:@name` uses the agent `name`: a shortcut, not a command of the table.
-    if let Some(agent_name) = cmd.strip_prefix(":@") {
-        let call = Invocation {
-            config: config.clone(),
-            abort_signal,
-            name: ":agent".to_string(),
-            args: None,
-        };
-        let line = match args {
-            Some(text) => format!("{agent_name} {text}"),
-            None => agent_name.to_string(),
-        };
-        agent::use_agent(&call, &line).await?;
-        return Ok(Flow::Continue);
-    }
     let Some((command, args)) = find_command(cmd, args) else {
         return general::unknown_command();
     };
@@ -268,9 +271,26 @@ fn find_command<'a>(
     cmd: &str,
     args: Option<&'a str>,
 ) -> Option<(&'static ReplCommand, Option<&'a str>)> {
+    // Backward-compatible alias: `:file` -> `:files`.
+    let cmd = match cmd {
+        ":file" => ":files",
+        other => other,
+    };
     if let Some((subcommand, rest)) = split_first_arg(args) {
         let full_name = format!("{cmd} {subcommand}");
         if let Some(command) = REPL_COMMANDS.iter().find(|v| v.name == full_name) {
+            return Some((command, rest));
+        }
+        // Backward-compatible aliases for promoted session subcommands.
+        let alias = match full_name.as_str() {
+            ":session save" => Some(":save"),
+            ":session clear" => Some(":clear"),
+            ":session compress" => Some(":compress"),
+            _ => None,
+        };
+        if let Some(target) = alias
+            && let Some(command) = REPL_COMMANDS.iter().find(|v| v.name == target)
+        {
             return Some((command, rest));
         }
     }
@@ -292,7 +312,7 @@ fn why_not(command: &ReplCommand, state: S) -> String {
         (S::DEV, "in CODE mode"),
         (S::AGENT, "with an agent: `:agent leave` first"),
         (S::SESSION, "in a session that has messages"),
-        (S::SESSION_EMPTY, "in a session: `:session leave` first"),
+        (S::SESSION_EMPTY, "in a session: start a new one with `:new`"),
     ];
     let is_on = |flag: S| flag & state != S::empty();
     let blocking = blocking.iter().find(|v| is_on(v.0 & refused));
@@ -300,7 +320,7 @@ fn why_not(command: &ReplCommand, state: S) -> String {
         Some((_, place)) => format!("`{name}` is not possible {place}"),
         None if needed == S::DEV => format!("`{name}` is for CODE mode: `:code` first"),
         None if needed == S::SESSION && is_on(S::SESSION_EMPTY) => "The session is empty".into(),
-        None if matches!(name, ":session save" | ":wq") => "There is no session to save".into(),
+        None if matches!(name, ":save" | ":wq") => "There is no session to save".into(),
         None => format!("Nothing to act on: `{thing}` chooses one"),
     }
 }
@@ -345,32 +365,42 @@ mod tests {
             Some((":agent", Some("coder hello")))
         );
         for old in [
-            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev", ":role", ":next", ":phase",
+            ":edit", ":delete", ":history", ":specs", ":prompt", ":dev", ":role", ":next", ":phase",
         ] {
             assert_eq!(found(old, Some("agent")), None, "{old}");
         }
+        // Removed session subcommands.
+        for removed in ["show", "edit", "leave"] {
+            assert_eq!(found(":session", Some(removed)), Some((":session", Some(removed))));
+        }
+        // Backward-compatible aliases.
+        assert_eq!(found(":file", Some("a.rs")), Some((":files", Some("a.rs"))));
+        assert_eq!(found(":session", Some("save x")), Some((":save", Some("x"))));
+        assert_eq!(found(":session", Some("clear")), Some((":clear", None)));
+        assert_eq!(found(":session", Some("compress")), Some((":compress", None)));
     }
 
     #[test]
-    fn things_have_the_same_actions() {
-        for thing in [":session", ":agent"] {
-            for action in ["show", "leave", "delete"] {
-                find(&format!("{thing} {action}"));
-            }
+    fn agent_has_its_actions_and_top_level_commands_stay_concise() {
+        for action in ["show", "edit", "save", "leave", "delete"] {
+            find(&format!(":agent {action}"));
         }
+        find(":session delete");
         let count = REPL_COMMANDS
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 23, "few enough to know them all");
+        assert_eq!(count, 27, "few enough to know them all");
     }
 
     #[test]
     fn shortcuts_run_like_their_command() {
         let found = |cmd| find_command(cmd, Some("x")).map(|(command, args)| (command.name, args));
-        assert_eq!(found(":w"), Some((":session save", Some("x"))));
+        assert_eq!(found(":w"), Some((":save", Some("x"))));
         assert_eq!(found(":q"), Some((":exit", Some("x"))));
         assert_eq!(found(":wq"), Some((":wq", Some("x"))));
+        assert_eq!(found(":f"), Some((":files", Some("x"))));
+        assert_eq!(found(":a"), Some((":agent", Some("x"))));
         let shortcuts = REPL_COMMANDS.iter().map(|v| v.shortcut);
         let mut shortcuts: Vec<_> = shortcuts.filter(|v| !v.is_empty()).collect();
         let count = shortcuts.len();
@@ -383,7 +413,7 @@ mod tests {
     fn code_mode_has_its_own_commands() {
         let is_valid = |name: &str, state| find(name).is_valid(state);
         let (code, chat) = (StateFlags::DEV, StateFlags::empty());
-        for name in [":session", ":agent", ":retry", ":code", ":session delete"] {
+        for name in [":session", ":new", ":agent", ":retry", ":code", ":session delete"] {
             assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
         for name in [
@@ -399,16 +429,18 @@ mod tests {
             assert!(is_valid(name, code) && !is_valid(name, chat), "{name}");
         }
         for name in [
-            ":help", ":info", ":config", ":model", ":stats", ":file", ":set", ":auto", ":exit",
+            ":help", ":info", ":config", ":model", ":stats", ":files", ":set", ":auto", ":exit",
         ] {
             assert!(is_valid(name, code) && is_valid(name, chat), "{name}");
         }
-        for name in [":wq", ":session save"] {
+        for name in [":wq", ":save"] {
             for session in [StateFlags::SESSION, StateFlags::SESSION_EMPTY] {
                 assert!(is_valid(name, session), "{name}");
                 assert!(!is_valid(name, session | code), "{name}");
             }
         }
+        assert!(is_valid(":agent save", StateFlags::AGENT | StateFlags::SESSION_EMPTY));
+        assert!(!is_valid(":agent save", StateFlags::AGENT | code));
         assert!(is_valid(":config", StateFlags::AGENT));
     }
 
@@ -423,9 +455,9 @@ mod tests {
         assert!(why(":agent edit", none).contains("`:agent` chooses one"));
         assert!(why(":plan", none).contains("`:code`"));
         assert!(why(":wq", none).contains("no session"));
-        assert!(why(":agent save", StateFlags::SESSION_EMPTY).contains("`:session leave`"));
-        assert!(why(":agent", StateFlags::SESSION).contains("has messages"));
+        assert!(why(":agent leave", StateFlags::AGENT | StateFlags::SESSION).contains("has messages"));
         assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
-        assert!(why(":session clear", StateFlags::SESSION_EMPTY).contains("empty"));
+        assert!(why(":clear", StateFlags::SESSION_EMPTY).contains("empty"));
+        assert!(why(":compress", StateFlags::SESSION_EMPTY).contains("empty"));
     }
 }

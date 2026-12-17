@@ -4,6 +4,7 @@
 //! Locking rule: holders of a settings guard must not take another lock. Only
 //! `Conversation` may read settings while its own lock is held, so the lock
 //! graph has no cycle.
+use crate::config::WorkingMode;
 use crate::config::providers::ProviderEntry;
 use crate::utils::style::{Color, Palette};
 
@@ -173,6 +174,8 @@ pub struct DisplaySettings {
     pub highlight: bool,
     /// Shows `<think>...</think>` blocks; `false` hides the model's reasoning.
     pub show_thinking: bool,
+    /// Expands tool call details in the TUI; `false` folds them by default.
+    pub show_tools: bool,
     /// The colors of the roles: those of the terminal, unless `colors` says otherwise.
     pub palette: Palette,
     pub wrap: Option<String>,
@@ -190,6 +193,7 @@ impl Default for DisplaySettings {
         Self {
             highlight: true,
             show_thinking: true,
+            show_tools: true,
             palette: Palette::default(),
             wrap: Some("auto".into()),
             wrap_code: false,
@@ -246,8 +250,8 @@ impl StatusSegment {
     }
 }
 
-/// Session-scoped approval automation mode, cycled with Shift+Tab or set via `:auto`.
-/// Never persisted across sessions.
+/// Session-scoped approval automation mode, initialized from `tui.default_auto_mode`
+/// (defaults to `normal`) and cycled with Shift+Tab or set via `:auto`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoMode {
@@ -360,6 +364,94 @@ impl AutoMode {
     }
 }
 
+/// Default auto-approval mode when starting a new session, configurable separately for
+/// CHAT and CODE modes. Accepts either a single mode (`test`, applied to both) or a map
+/// (`{ chat: normal, code: test }`). Installation default is `normal` for both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct DefaultAutoMode {
+    pub chat: AutoMode,
+    pub code: AutoMode,
+}
+
+impl DefaultAutoMode {
+    pub fn for_mode(self, mode: WorkingMode) -> AutoMode {
+        if mode.is_dev() {
+            self.code
+        } else {
+            self.chat
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DefaultAutoMode {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = DefaultAutoMode;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(
+                    f,
+                    "an auto mode (`normal`, `test`, `yes_man`, `yolo`) or a map `{{ chat: ..., code: ... }}`"
+                )
+            }
+
+            fn visit_unit<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(DefaultAutoMode::default())
+            }
+
+            fn visit_none<E>(self) -> std::result::Result<Self::Value, E> {
+                Ok(DefaultAutoMode::default())
+            }
+
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+                let mode = AutoMode::parse(value).map_err(E::custom)?;
+                Ok(DefaultAutoMode {
+                    chat: mode,
+                    code: mode,
+                })
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut chat = None;
+                let mut code = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "chat" => {
+                            if chat.is_some() {
+                                return Err(serde::de::Error::duplicate_field("chat"));
+                            }
+                            chat = Some(map.next_value::<Option<AutoMode>>()?.unwrap_or_default());
+                        }
+                        "code" => {
+                            if code.is_some() {
+                                return Err(serde::de::Error::duplicate_field("code"));
+                            }
+                            code = Some(map.next_value::<Option<AutoMode>>()?.unwrap_or_default());
+                        }
+                        other => {
+                            return Err(serde::de::Error::unknown_field(other, &["chat", "code"]));
+                        }
+                    }
+                }
+                Ok(DefaultAutoMode {
+                    chat: chat.unwrap_or_default(),
+                    code: code.unwrap_or_default(),
+                })
+            }
+        }
+
+        deserializer.deserialize_any(Visitor)
+    }
+}
+
 /// The line editor and the status line above it.
 #[derive(Debug, Clone)]
 pub struct TuiSettings {
@@ -368,8 +460,15 @@ pub struct TuiSettings {
     pub status: Vec<StatusSegment>,
     /// `blocks`, on colored backgrounds and linked to the input, or `plain`.
     pub status_style: String,
+    /// Separator placed between status bar elements (default `"·"`).
+    pub status_separator: String,
     /// Auto-approval modes cycled with Shift+Tab (defaults to `[normal, test, yes_man]`).
     pub auto_modes: Vec<AutoMode>,
+    /// Effective default auto-approval mode for new sessions (CHAT and CODE).
+    pub default_auto_mode: DefaultAutoMode,
+    /// Value last loaded from `config.yaml`, used to preserve interactive `:auto default`
+    /// overrides across unrelated `config.yaml` reloads.
+    pub config_default_auto_mode: DefaultAutoMode,
 }
 
 impl Default for TuiSettings {
@@ -378,16 +477,18 @@ impl Default for TuiSettings {
             keybindings: "emacs".into(),
             editor: None,
             status: vec![
-                StatusSegment::new(&["mode"], Some("blue"), Some("black")),
                 StatusSegment::new(
-                    &["penpen", "model", "reasoning", "agent", "session"],
-                    Some("bright_black"),
-                    Some("bright_white"),
+                    &["mode", "penpen", "model", "reasoning", "agent", "session"],
+                    None,
+                    None,
                 ),
                 StatusSegment::new(&["tokens", "cost"], None, None),
             ],
             status_style: "blocks".into(),
+            status_separator: "·".into(),
             auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
+            default_auto_mode: DefaultAutoMode::default(),
+            config_default_auto_mode: DefaultAutoMode::default(),
         }
     }
 }
@@ -427,8 +528,6 @@ impl TuiSettings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionSettings {
-    /// Writes what is said outside of sessions to `messages.md`.
-    pub save: bool,
     /// Asks when unset.
     pub save_session: Option<bool>,
     pub compress_threshold: usize,
@@ -445,7 +544,6 @@ pub struct SessionSettings {
 impl Default for SessionSettings {
     fn default() -> Self {
         Self {
-            save: false,
             save_session: None,
             compress_threshold: DEFAULT_COMPRESS_THRESHOLD,
             compress_keep_last: DEFAULT_COMPRESS_KEEP_LAST,
@@ -540,14 +638,26 @@ impl Settings {
         self.harness.read().limits
     }
 
-    /// Session-scoped auto-approval mode (never persisted on disk).
+    /// Active session-scoped auto-approval mode.
     pub fn auto_mode(&self) -> AutoMode {
         self.run.read().auto_mode
     }
 
-    /// Updates the session-scoped auto-approval mode.
+    /// Updates the active session-scoped auto-approval mode.
     pub fn set_auto_mode(&self, mode: AutoMode) {
         self.run.write().auto_mode = mode;
+    }
+
+    /// Default auto-approval mode for new sessions in `mode` (CHAT or CODE).
+    pub fn default_auto_mode(&self, mode: WorkingMode) -> AutoMode {
+        self.tui.read().default_auto_mode.for_mode(mode)
+    }
+
+    /// Resets the active session auto-approval mode to the configured default for `mode`.
+    pub fn apply_default_auto_mode(&self, mode: WorkingMode) -> AutoMode {
+        let default = self.default_auto_mode(mode);
+        self.set_auto_mode(default);
+        default
     }
 
     /// Advances to the next mode in `tui.auto_modes`.

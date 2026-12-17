@@ -41,13 +41,13 @@ impl Session {
         conversation
             .use_tools
             .get_or_insert_with(|| DEFAULT_TOOLS.into());
+        conversation.start_unsaved_session();
         let agent = conversation.settings.start.read().agent.clone();
         if let Some(name) = agent {
             conversation
                 .use_agent(&name)
                 .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
         }
-        conversation.start_unsaved_session();
 
         let id = new_uuid_v4();
         let updates = Arc::new(Updates::new(connection, id.clone(), root));
@@ -137,10 +137,11 @@ impl Session {
                 };
                 let model = conversation.current_model().id();
                 conversation.session = None;
-                conversation.role = None;
                 conversation.set_model(&model)?;
-                conversation.role = agent;
                 conversation.start_unsaved_session();
+                if let Some(agent) = agent {
+                    conversation.use_agent_obj(agent)?;
+                }
                 conversation.tool_registry.write().active_toolkits.clear();
             }
         }

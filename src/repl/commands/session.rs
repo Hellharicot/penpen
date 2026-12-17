@@ -1,36 +1,36 @@
 //! Sessions: conversations kept across messages, and saved on demand.
 use super::menu::{Choice, choose};
 use super::{Flow, Invocation, show_data_window};
-use crate::chat::{Conversation, Kind, TEMP_SESSION_NAME};
+use crate::chat::{Conversation, Kind};
 use crate::utils::abortable_run_with_spinner;
 use crate::utils::ui::{self, say};
 
 use anyhow::Result;
 use futures_util::future::LocalBoxFuture;
 
-/// `:session <name>` opens or creates it. `:session` alone shows them.
+/// `:session <name>` switches to or creates it. `:session` alone lists saved sessions.
 pub fn session(call: &Invocation) -> Result<Flow> {
     let name = match call.args() {
         Some(name) => Some(name.to_string()),
         None => {
             let conversation = call.config.conversation.read();
-            let current = conversation.session.as_ref().map(|v| v.name().to_string());
+            let current = conversation
+                .session
+                .as_ref()
+                .and_then(|v| v.name().map(str::to_string));
             let names = conversation.list_sessions();
-            let saved: Vec<Choice> = names
+            let choices: Vec<Choice> = names
                 .iter()
-                .filter(|v| *v != TEMP_SESSION_NAME)
                 .map(|v| {
                     let desc = session_agent_hint(&conversation.session_file(v));
                     Choice::new(v, &desc, current.as_ref() == Some(v))
                 })
                 .collect();
-            let mut choices = vec![Choice::new(
-                TEMP_SESSION_NAME,
-                "a new one, to name when you save it",
-                false,
-            )];
-            choices.extend(saved);
             drop(conversation);
+            if choices.is_empty() {
+                say!(Dim, "No saved sessions yet. Use `:save <name>` to save this one.");
+                return Ok(Flow::Continue);
+            }
             choose("Session:", choices)?
         }
     };
@@ -43,6 +43,15 @@ pub fn session(call: &Invocation) -> Result<Flow> {
             session.replay_history();
         }
     }
+    Ok(Flow::Continue)
+}
+
+/// `:new`: exits the current session (offering to save if it has unsaved messages)
+/// and starts a fresh unnamed session.
+pub fn new_session(call: &Invocation) -> Result<Flow> {
+    call.config.conversation.write().use_session(None)?;
+    ui::clear_history();
+    say!(Done, "New session.");
     Ok(Flow::Continue)
 }
 
@@ -70,6 +79,7 @@ fn session_agent_hint(path: &std::path::Path) -> String {
 
 pub fn clear(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().empty_session()?;
+    ui::clear_history();
     say!(Done, "Session cleared.");
     Ok(Flow::Continue)
 }
@@ -83,30 +93,13 @@ pub fn compress(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     })
 }
 
-pub fn show(call: &Invocation) -> Result<Flow> {
-    let conv = call.config.conversation.read();
-    let title = conv
-        .session
-        .as_ref()
-        .map(|s| format!("Session: {}", s.name()))
-        .unwrap_or_else(|| "Session".to_string());
-    let info = conv.session_info()?;
-    drop(conv);
-    Ok(show_data_window(&title, &info))
-}
-
-/// `:stats`: tokens, cache hit rate, cost, and rounds of the current mode.
+/// `:stats`: tokens, cache hit rate, cost, and rounds of the current session or CODE mode.
 pub fn stats(call: &Invocation) -> Result<Flow> {
     let output = call.config.conversation.read().usage_stats()?;
     Ok(show_data_window("Stats", &output))
 }
 
-pub fn edit(call: &Invocation) -> Result<Flow> {
-    call.config.conversation.write().edit_session()?;
-    Ok(Flow::Continue)
-}
-
-/// `:session save [name]`, and `:w`.
+/// `:save [name]`, and `:w`.
 pub fn save(call: &Invocation) -> Result<Flow> {
     call.config.conversation.write().save_session(call.args())?;
     Ok(Flow::Continue)
@@ -117,12 +110,6 @@ pub fn save(call: &Invocation) -> Result<Flow> {
 pub fn save_and_exit(call: &Invocation) -> Result<Flow> {
     save(call)?;
     Ok(Flow::Exit)
-}
-
-pub fn leave(call: &Invocation) -> Result<Flow> {
-    call.config.conversation.write().exit_session()?;
-    say!(Done, "Left session.");
-    Ok(Flow::Continue)
 }
 
 pub fn delete(call: &Invocation) -> Result<Flow> {

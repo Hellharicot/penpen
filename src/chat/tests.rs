@@ -1,5 +1,5 @@
 use crate::chat::role::RoleLike;
-use crate::chat::{AppContext, Conversation, Input, Role, StateFlags, TEMP_SESSION_NAME};
+use crate::chat::{AppContext, Conversation, Input, Role, StateFlags};
 use crate::client::Model;
 use crate::config::{WorkingMode, paths};
 
@@ -8,7 +8,7 @@ use serde_json::json;
 #[test]
 fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, "temp");
+    let mut session = crate::chat::session::Session::new(&config, None);
     session.add_usage(100, 80, 10, None);
     session.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::User,
@@ -28,7 +28,7 @@ fn prompt_exposes_cache_hit_rate_cached_tokens_and_round_in_chat() {
 #[test]
 fn prompt_chat_shows_billed_totals_like_stats() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, "temp");
+    let mut session = crate::chat::session::Session::new(&config, None);
     // Billed totals (incl. subagent): input 1000, cached 400, output 200.
     session.add_usage(900, 300, 150, None);
     session.add_subagent_usage(100, 100, 50, 0.0);
@@ -48,13 +48,16 @@ fn prompt_chat_shows_billed_totals_like_stats() {
         serde_yaml_ng::from_str("fields: [tokens, cached, context]").unwrap();
     config.settings.tui.write().status = vec![segment];
     let status = crate::utils::style::strip_ansi(&config.render_status());
-    assert_eq!(status, "1.2k tok │ 40% cached │ 15% context", "{status}");
+    assert_eq!(status, "1.2k tok · 40% cached · 15% context", "{status}");
+    config.settings.tui.write().status_separator = "⋅".into();
+    let custom = crate::utils::style::strip_ansi(&config.render_status());
+    assert_eq!(custom, "1.2k tok ⋅ 40% cached ⋅ 15% context", "{custom}");
 }
 
 #[test]
 fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, "temp");
+    let mut session = crate::chat::session::Session::new(&config, None);
     session.add_usage(3000, 0, 0, None);
     let mut model = Model::new("test", "test-model");
     model.data_mut().max_input_tokens = Some(2000);
@@ -65,7 +68,7 @@ fn prompt_chat_consume_percent_ignores_the_totals_and_is_0_without_max() {
     assert_eq!(vars.get("consume_percent").map(|s| s.as_str()), Some("25"));
 
     let mut config2 = Conversation::default();
-    let mut session2 = crate::chat::session::Session::new(&config2, "temp");
+    let mut session2 = crate::chat::session::Session::new(&config2, None);
     session2.add_usage(3000, 0, 0, None);
     config2.session = Some(session2);
     let vars2 = config2.generate_prompt_context();
@@ -109,7 +112,7 @@ fn prompt_in_code_mode_shows_the_code_tag() {
 #[test]
 fn thinking_var_full_flow_session_think_then_render_prompt() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, "temp");
+    let mut session = crate::chat::session::Session::new(&config, None);
     session.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::User,
         crate::client::MessageContent::Text("hello".to_string()),
@@ -122,7 +125,7 @@ fn thinking_var_full_flow_session_think_then_render_prompt() {
     let vars = config.generate_prompt_context();
     assert_eq!(vars.get("thinking").map(|s| s.as_str()), Some("xxx"));
     let mut config2 = Conversation::default();
-    let mut session2 = crate::chat::session::Session::new(&config2, "temp");
+    let mut session2 = crate::chat::session::Session::new(&config2, None);
     session2.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::Assistant,
         crate::client::MessageContent::Text("answer".to_string()),
@@ -184,7 +187,7 @@ fn set_reasoning_visible_after_set_model_in_chat() {
 #[test]
 fn an_agent_goes_into_the_session_which_remembers_it() {
     let mut config = Conversation::default();
-    config.use_session(Some(TEMP_SESSION_NAME)).unwrap();
+    config.use_session(None).unwrap();
     let agent = Role::new("default", "You are helpful.");
     config.use_agent_obj(agent).unwrap();
     assert_eq!(config.agent_name(), Some("default"));
@@ -201,7 +204,7 @@ fn test_dev_mode_sessions_are_ram_only() {
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
-        cfg.session = Some(crate::chat::session::Session::new(&cfg, "pilot"));
+        cfg.session = Some(crate::chat::session::Session::new(&cfg, Some("pilot")));
         config = cfg;
     }
     config
@@ -223,7 +226,7 @@ fn test_dev_mode_sessions_are_ram_only() {
 
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.session = Some(crate::chat::session::Session::new(&config, "pilot"));
+    config.session = Some(crate::chat::session::Session::new(&config, Some("pilot")));
     assert!(config.save_session(Some("x")).is_err());
 
     let global = AppContext::new(config.clone());
@@ -236,7 +239,7 @@ fn maybe_compress_session_early_returns_in_dev_mode() {
     config.working_mode = WorkingMode::Dev;
     // A threshold of 1 guarantees need_compress() is true for any non-empty message.
     config.settings.sessions.write().compress_threshold = 1;
-    let mut session = crate::chat::session::Session::new(&config, "pilot");
+    let mut session = crate::chat::session::Session::new(&config, Some("pilot"));
     session.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::User,
         crate::client::MessageContent::Text("hello".to_string()),
@@ -271,7 +274,7 @@ fn maybe_compress_session_early_returns_in_dev_mode() {
 #[tokio::test]
 async fn compress_session_fails_cleanly_on_unknown_compress_model() {
     let mut config = Conversation::default();
-    let mut session = crate::chat::session::Session::new(&config, "temp");
+    let mut session = crate::chat::session::Session::new(&config, None);
     session.messages_mut().push(crate::client::Message::new(
         crate::client::MessageRole::User,
         crate::client::MessageContent::Text("hello".to_string()),
@@ -316,16 +319,12 @@ fn test_use_session_switches_without_saving() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Repl;
     config.use_session(None).unwrap();
-    assert_eq!(
-        config.session.as_ref().map(|s| s.name()),
-        Some(TEMP_SESSION_NAME)
-    );
+    assert_eq!(config.session.as_ref().and_then(|s| s.name()), None);
     assert!(config.session.as_ref().unwrap().is_empty());
-    assert!(!config.session_file(TEMP_SESSION_NAME).exists());
 
     config.use_session(Some("nonexistent-session")).unwrap();
     assert_eq!(
-        config.session.as_ref().map(|s| s.name()),
+        config.session.as_ref().and_then(|s| s.name()),
         Some("nonexistent-session")
     );
     assert!(config.session.as_ref().unwrap().is_empty());
@@ -351,7 +350,7 @@ fn test_use_session_switches_without_saving() {
         .set_save_session(Some(false));
     config.use_session(Some("another-session")).unwrap();
     assert_eq!(
-        config.session.as_ref().map(|s| s.name()),
+        config.session.as_ref().and_then(|s| s.name()),
         Some("another-session"),
         "the switch must happen even without saving"
     );
@@ -390,7 +389,7 @@ fn a_session_stays_in_the_folder_of_sessions() {
         ] {
             assert!(config.use_session(Some(name)).is_err(), "{name:?}");
             assert!(config.save_session(Some(name)).is_err(), "{name:?}");
-            let current = config.session.as_ref().map(|v| v.name());
+            let current = config.session.as_ref().and_then(|v| v.name());
             assert_eq!(current, Some("work"), "{name:?} left the session");
         }
         for name in ["plan", "lead/plan", "_/20261215T120000", "v1.2", "été 2026"] {
@@ -414,14 +413,14 @@ fn an_agent_stays_in_the_folder_of_agents() {
         names.extend(["C:out", "C:\\out"]);
     }
     let mut config = Conversation::default();
-    config.role = Some(Role::new("mine", "Be brief."));
+    config.use_agent_obj(Role::new("mine", "Be brief.")).unwrap();
     for name in names {
         assert!(config.save_agent(Some(name)).is_err(), "save {name:?}");
         assert!(config.new_agent(name).is_err(), "create {name:?}");
         assert!(config.upsert_agent(name).is_err(), "edit {name:?}");
     }
     // As given by the file of a session.
-    config.role = Some(Role::new("../out", "Be brief."));
+    config.use_agent_obj(Role::new("../out", "Be brief.")).unwrap();
     assert!(config.save_agent(None).is_err());
     assert!(config.edit_agent().is_err());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
@@ -437,18 +436,23 @@ fn an_agent_stays_in_the_folder_of_agents() {
 }
 
 #[test]
-fn a_saved_temporary_session_is_never_deleted() {
-    with_sessions("session-temp", |dir, config| {
+fn unnamed_sessions_auto_archive_when_save_session_is_true() {
+    with_sessions("session-archive", |_dir, config| {
+        config.settings.sessions.write().save_session = Some(true);
         // Twice in the same second, too.
         for count in 1..=3 {
             config.use_session(None).unwrap();
-            config.save_session(None).unwrap();
-            assert!(dir.join("temp.yaml").exists());
-            assert_eq!(config.list_saved_temp_sessions().len(), count - 1);
+            let global = AppContext::new(config.clone());
+            let input = Input::from_str(&global, "hello", None);
+            config
+                .session
+                .as_mut()
+                .unwrap()
+                .add_message(&input, "world")
+                .unwrap();
+            config.exit_session().unwrap();
+            assert_eq!(config.list_saved_temp_sessions().len(), count);
         }
-        config.use_session(None).unwrap();
-        assert!(!dir.join("temp.yaml").exists());
-        assert_eq!(config.list_saved_temp_sessions().len(), 3);
     });
 }
 
@@ -456,7 +460,7 @@ fn a_saved_temporary_session_is_never_deleted() {
 fn test_dev_to_chat_exits_session_as_repl() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
-    config.use_session(Some(TEMP_SESSION_NAME)).unwrap();
+    config.use_session(None).unwrap();
     assert!(config.session.is_some());
 
     config.set_working_mode(WorkingMode::Repl).unwrap();
@@ -477,7 +481,7 @@ fn test_chat_command_applies_the_start_after_dev() {
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
-        cfg.session = Some(crate::chat::session::Session::new(&cfg, "pilot"));
+        cfg.session = Some(crate::chat::session::Session::new(&cfg, Some("pilot")));
         config = cfg;
     }
     assert!(config.state().contains(StateFlags::SESSION_EMPTY));
@@ -487,10 +491,8 @@ fn test_chat_command_applies_the_start_after_dev() {
     assert!(config.state().is_empty());
 
     config.apply_start().unwrap();
-    assert_eq!(
-        config.session.as_ref().map(|s| s.name()),
-        Some(TEMP_SESSION_NAME)
-    );
+    assert!(config.session.is_some());
+    assert_eq!(config.session.as_ref().and_then(|s| s.name()), None);
     assert_eq!(
         config.session.as_ref().and_then(|s| s.role_name()),
         Some("default")
@@ -575,7 +577,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
             let loaded = Session::load(&conversation, "long", &session_path).unwrap();
             conversation.session = Some(loaded);
         } else {
-            conversation.session = Some(Session::new(&conversation, "long"));
+            conversation.session = Some(Session::new(&conversation, Some("long")));
         }
         drop(conversation);
 
@@ -648,7 +650,7 @@ fn prepare_completion_data_masks_old_tool_outputs_but_not_session() {
     }
 
     let turns = 8;
-    let mut session = Session::new(&config, "temp");
+    let mut session = Session::new(&config, None);
     for i in 0..turns {
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -733,7 +735,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
 
     // Build a session with a compressed tail: compress() moves the oldest
     // messages into `compressed_messages`, and a summary stands for them.
-    let mut session = Session::new(&config, "temp");
+    let mut session = Session::new(&config, None);
     for i in 1..=6 {
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -772,7 +774,7 @@ fn prepare_completion_data_warns_instead_of_bailing_when_compressed_history_exce
         config2.settings.providers.write().clients =
             vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
     }
-    let mut session2 = Session::new(&config2, "temp");
+    let mut session2 = Session::new(&config2, None);
     session2.messages_mut().push(Message::new(
         MessageRole::User,
         MessageContent::Text("hello".to_string()),
@@ -960,4 +962,34 @@ fn obj_5_sessions_dir_is_local() {
         SESSIONS_DIR_NAME, "sessions",
         "OBJ-5: Sessions directory name must be 'sessions'"
     );
+}
+
+#[test]
+fn new_sessions_and_mode_switches_apply_per_mode_default_auto_mode() {
+    use crate::config::settings::{AutoMode, DefaultAutoMode};
+
+    let mut conv = Conversation::default();
+    conv.settings.tui.write().default_auto_mode = DefaultAutoMode {
+        chat: AutoMode::Normal,
+        code: AutoMode::Test,
+    };
+
+    // Temporarily escalate CHAT auto-mode to YesMan; starting a new session resets to CHAT default (Normal).
+    conv.settings.set_auto_mode(AutoMode::YesMan);
+    conv.use_session(None).unwrap();
+    assert_eq!(conv.settings.auto_mode(), AutoMode::Normal);
+
+    // Switching to CODE mode starts with CODE default (Yes Test).
+    conv.set_working_mode(WorkingMode::Dev).unwrap();
+    assert_eq!(conv.settings.auto_mode(), AutoMode::Test);
+
+    // Escalating inside CODE mode, then returning to CHAT mode applies CHAT default (Normal).
+    conv.settings.set_auto_mode(AutoMode::Yolo);
+    conv.set_working_mode(WorkingMode::Repl).unwrap();
+    assert_eq!(conv.settings.auto_mode(), AutoMode::Normal);
+
+    // Opening a named session also starts with CHAT default.
+    conv.settings.set_auto_mode(AutoMode::Test);
+    conv.use_session(Some("fresh-session")).unwrap();
+    assert_eq!(conv.settings.auto_mode(), AutoMode::Normal);
 }

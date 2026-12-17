@@ -22,6 +22,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         if !config.conversation.read().working_mode.is_dev() {
             return Ok(Flow::Continue);
         }
+        ui::clear_history();
         // Design always talks to `%specifier%`; Plan and Build resume in their own lanes.
         harness::set_dev_pilot(config, "%specifier%");
         let plan_resumed = harness::repl::resume_plan_if_needed(config)?;
@@ -46,6 +47,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
         .set_working_mode(WorkingMode::Repl)?;
     // `set_working_mode` has left the CODE session, so the start applies again.
     config.conversation.write().apply_start()?;
+    ui::clear_history();
     {
         let conv = config.conversation.read();
         if let Some(session) = &conv.session

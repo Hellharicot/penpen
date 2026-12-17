@@ -71,14 +71,64 @@ impl Attachments {
         Ok(())
     }
 
-    fn extend(&mut self, added: Self) {
+    pub fn extend(&mut self, added: Self) {
         let is_new = |v: &Document| !self.documents.iter().any(|old| old.path == v.path);
         let documents: Vec<_> = added.documents.into_iter().filter(is_new).collect();
         self.documents.extend(documents);
-        self.sources.extend(added.sources);
+        for src in added.sources {
+            if !self.sources.contains(&src) {
+                self.sources.push(src);
+            }
+        }
         self.medias.extend(added.medias);
         self.data_urls.extend(added.data_urls);
         self.last_reply = added.last_reply.or(self.last_reply.take());
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+            && self.documents.is_empty()
+            && self.medias.is_empty()
+            && self.last_reply.is_none()
+    }
+
+    /// Removes a previously attached source by exact or relative path match.
+    pub fn detach(&mut self, target: &str) -> bool {
+        let before = self.sources.len();
+        let target_abs = std::path::absolute(target)
+            .ok()
+            .map(|p| p.display().to_string());
+        self.sources
+            .retain(|s| s != target && target_abs.as_deref() != Some(s.as_str()));
+        if self.sources.len() == before {
+            return false;
+        }
+        if target == "%%" {
+            self.last_reply = None;
+        }
+        let target_norm = target.strip_prefix("./").unwrap_or(target);
+        self.documents.retain(|d| {
+            d.path != target
+                && d.path != target_norm
+                && target_abs.as_deref() != Some(d.path.as_str())
+        });
+        let removed_hashes: Vec<String> = self
+            .data_urls
+            .iter()
+            .filter(|(_, src)| {
+                src.as_str() == target
+                    || src.as_str() == target_norm
+                    || target_abs.as_deref() == Some(src.as_str())
+            })
+            .map(|(h, _)| h.clone())
+            .collect();
+        for h in &removed_hashes {
+            self.data_urls.remove(h);
+        }
+        if !removed_hashes.is_empty() {
+            self.medias.retain(|url| self.data_urls.contains_key(&sha256(url)));
+        }
+        true
     }
 
     /// One file, by its path alone: never a pattern, a command or an address.

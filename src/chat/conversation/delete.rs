@@ -43,8 +43,12 @@ impl Conversation {
         }
         let current = config.conversation.read().current_name_of(kind);
         if let Some(current) = current.filter(|v| chosen.contains(v)) {
-            let noun = kind.name().to_lowercase();
-            bail!("'{current}' is in use: leave it first, with `:{noun} leave`");
+            match kind {
+                Kind::Session => {
+                    bail!("'{current}' is in use: start a new session first, with `:new`")
+                }
+                Kind::Agent => bail!("'{current}' is in use: leave it first, with `:agent leave`"),
+            }
         }
         let paths: Vec<_> = {
             let conversation = config.conversation.read();
@@ -77,7 +81,7 @@ impl Conversation {
 
     fn current_name_of(&self, kind: Kind) -> Option<String> {
         match kind {
-            Kind::Session => self.session.as_ref().map(|v| v.name().to_string()),
+            Kind::Session => self.session.as_ref().and_then(|v| v.name().map(str::to_string)),
             Kind::Agent => self.agent_name().map(|v| v.to_string()),
         }
     }
@@ -101,7 +105,11 @@ mod tests {
         std::fs::create_dir_all(paths::agents_dir()).unwrap();
         std::fs::write(paths::agent_file("in-use"), "prompt").unwrap();
         let config = AppContext::default();
-        config.conversation.write().role = Some(Role::new("in-use", "prompt"));
+        config
+            .conversation
+            .write()
+            .use_agent_obj(Role::new("in-use", "prompt"))
+            .unwrap();
         let delete = |name: &str| {
             let deleted = Conversation::delete(&config, Kind::Agent, Some(name));
             deleted.unwrap_err().to_string()
