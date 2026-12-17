@@ -134,7 +134,16 @@ impl TuiHandle {
     ) -> Option<T> {
         let (reply_tx, reply_rx) = sync_channel(1);
         let request = make(reply_tx);
-        if self.tx.send(TuiEvent::Prompt { circuit, request }).is_err() {
+        let global = lane::global_prompts();
+        if self
+            .tx
+            .send(TuiEvent::Prompt {
+                circuit,
+                request,
+                global,
+            })
+            .is_err()
+        {
             return None;
         }
         reply_rx.recv().ok().flatten()
@@ -446,7 +455,9 @@ mod tests {
             TuiEvent::Prompt {
                 circuit,
                 request: PromptRequest::Confirm { prompt, default_yes, reply },
+                global,
             } => {
+                assert!(!global);
                 assert_eq!(circuit, CircuitId::Design);
                 assert_eq!(prompt, "Commit?");
                 assert!(default_yes);
@@ -493,8 +504,10 @@ mod tests {
             TuiEvent::Prompt {
                 circuit,
                 request: PromptRequest::Choose { reply, .. },
+                global,
             } => {
                 assert_eq!(circuit, CircuitId::Build);
+                assert!(!global);
                 reply.send(Some(1)).unwrap();
             }
             other => panic!("unexpected event: {other:?}"),
@@ -647,5 +660,36 @@ mod tests {
             rx.blocking_recv().unwrap(),
             TuiEvent::CancelPrompts { circuit: CircuitId::Review }
         ));
+    }
+
+    #[test]
+    fn tui_ui_tags_global_prompts_across_spawn_blocking() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let thread =
+            crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
+                let _global = crate::harness::lane::global_prompts_guard();
+                let picked = tokio::task::spawn_blocking(move || {
+                    ui.choose("Work finished", &["Merge".into(), "Discard and quit".into()])
+                })
+                .await
+                .unwrap();
+                assert_eq!(picked, Some(0));
+            })
+            .unwrap();
+
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Prompt {
+                circuit,
+                request: PromptRequest::Choose { reply, .. },
+                global,
+            } => {
+                assert_eq!(circuit, CircuitId::Build);
+                assert!(global);
+                reply.send(Some(0)).unwrap();
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        thread.join().unwrap();
     }
 }

@@ -318,6 +318,14 @@ pub struct LayoutRegions {
     pub chat_pane_inner_rect: Rect,
 }
 
+/// A prompt waiting to open once the current modal finishes or its tab is selected.
+#[derive(Debug)]
+pub struct QueuedPrompt {
+    pub circuit: CircuitId,
+    pub request: PromptRequest,
+    pub global: bool,
+}
+
 pub struct TuiApp {
     pub buffers: [CircuitBuffer; CircuitId::COUNT],
     pub chat_tabs: Vec<ChatTab>,
@@ -332,7 +340,11 @@ pub struct TuiApp {
     pub mouse_enabled: bool,
     pub input: InputBox,
     pub active_modal: Option<ActiveModal>,
-    pub queued_prompts: VecDeque<(CircuitId, PromptRequest)>,
+    pub queued_prompts: VecDeque<QueuedPrompt>,
+    /// Circuit whose floating viewer (`Diff`/`Viewer`) just closed, so its immediate
+    /// follow-up menu (e.g. returning from `Show diff` to `Commit these changes?`)
+    /// reopens right where the user is instead of queueing behind a tab banner.
+    reopen_prompt_circuit: Option<CircuitId>,
     pub diff_preview: Option<DiffPreview>,
     pub status: StatusSnapshot,
     pub regions: LayoutRegions,
@@ -378,6 +390,7 @@ impl TuiApp {
             input: InputBox::new(edit_style),
             active_modal: None,
             queued_prompts: VecDeque::new(),
+            reopen_prompt_circuit: None,
             diff_preview: None,
             status: StatusSnapshot::default(),
             regions: LayoutRegions::default(),
@@ -836,6 +849,7 @@ impl TuiApp {
             return;
         }
         self.active = circuit;
+        self.reopen_prompt_circuit = None;
         self.buffers[circuit.index()].mark_read();
         if self.active_modal.is_none() && self.has_queued_prompt_for(circuit) {
             self.open_next_prompt(Some(circuit));
@@ -881,6 +895,7 @@ impl TuiApp {
             tab.buffer.mark_read();
         }
         self.selection = None;
+        self.reopen_prompt_circuit = None;
         let circuit = CircuitId::Chat(id);
         if !self.status.is_dev
             && self.active_modal.is_none()
@@ -955,12 +970,15 @@ impl TuiApp {
         {
             modal.cancel();
         }
+        if self.reopen_prompt_circuit == Some(circuit) {
+            self.reopen_prompt_circuit = None;
+        }
         let mut kept = VecDeque::new();
-        while let Some((c, req)) = self.queued_prompts.pop_front() {
-            if c == circuit {
-                req.cancel();
+        while let Some(queued) = self.queued_prompts.pop_front() {
+            if queued.circuit == circuit {
+                queued.request.cancel();
             } else {
-                kept.push_back((c, req));
+                kept.push_back(queued);
             }
         }
         self.queued_prompts = kept;
@@ -1015,7 +1033,7 @@ impl TuiApp {
     pub fn queued_prompt_count(&self, circuit: CircuitId) -> usize {
         self.queued_prompts
             .iter()
-            .filter(|(c, _)| *c == circuit)
+            .filter(|q| q.circuit == circuit)
             .count()
     }
 
@@ -1030,8 +1048,8 @@ impl TuiApp {
     pub fn first_queued_background_prompt(&self) -> Option<(CircuitId, &str)> {
         self.queued_prompts
             .iter()
-            .find(|(c, _)| self.is_background_prompt_circuit(*c))
-            .map(|(c, req)| (*c, req.title()))
+            .find(|q| self.is_background_prompt_circuit(q.circuit))
+            .map(|q| (q.circuit, q.request.title()))
     }
 
     pub fn open_next_background_prompt(&mut self) -> bool {
@@ -1043,8 +1061,8 @@ impl TuiApp {
         } else {
             self.queued_prompts
                 .iter()
-                .find(|(c, _)| self.is_background_prompt_circuit(*c))
-                .map(|(c, _)| *c)
+                .find(|q| self.is_background_prompt_circuit(q.circuit))
+                .map(|q| q.circuit)
         };
         let Some(target) = prefer else {
             return false;
@@ -1061,7 +1079,7 @@ impl TuiApp {
     }
 
     fn has_queued_prompt_for(&self, circuit: CircuitId) -> bool {
-        self.queued_prompts.iter().any(|(c, _)| *c == circuit)
+        self.queued_prompts.iter().any(|q| q.circuit == circuit)
     }
 
     pub fn open_next_prompt(&mut self, prefer: Option<CircuitId>) -> bool {
@@ -1069,12 +1087,12 @@ impl TuiApp {
             return true;
         }
         let pos = prefer
-            .and_then(|wanted| self.queued_prompts.iter().position(|(c, _)| *c == wanted))
+            .and_then(|wanted| self.queued_prompts.iter().position(|q| q.circuit == wanted))
             .or_else(|| (!self.queued_prompts.is_empty()).then_some(0));
         if let Some(idx) = pos
-            && let Some((circuit, request)) = self.queued_prompts.remove(idx)
+            && let Some(queued) = self.queued_prompts.remove(idx)
         {
-            self.active_modal = Some(ActiveModal::from_request(circuit, request));
+            self.active_modal = Some(ActiveModal::from_request(queued.circuit, queued.request));
             self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
             return true;
         }
@@ -1175,18 +1193,32 @@ impl TuiApp {
                 buf.bump_unread(visible);
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
             }
-            TuiEvent::Prompt { circuit, request } => {
+            TuiEvent::Prompt {
+                circuit,
+                request,
+                global,
+            } => {
                 if !self.has_circuit(circuit) {
                     request.cancel();
                     return;
                 }
+                let reopen = self.reopen_prompt_circuit == Some(circuit);
+                if reopen {
+                    self.reopen_prompt_circuit = None;
+                }
+                let opens_everywhere =
+                    global || circuit == CircuitId::Design || request.is_overlay_viewer() || reopen;
                 let immediate = self.active_modal.is_none()
-                    && (circuit == CircuitId::Design || self.is_visible(circuit));
+                    && (opens_everywhere || self.is_visible(circuit));
                 if immediate {
                     self.active_modal = Some(ActiveModal::from_request(circuit, request));
                     self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
                 } else {
-                    self.queued_prompts.push_back((circuit, request));
+                    self.queued_prompts.push_back(QueuedPrompt {
+                        circuit,
+                        request,
+                        global: global || reopen,
+                    });
                 }
             }
             TuiEvent::CancelPrompts { circuit } => {
@@ -1244,6 +1276,17 @@ impl TuiApp {
 
     fn promote_waiting_modal(&mut self) {
         if self.active_modal.is_some() {
+            return;
+        }
+        if let Some(pos) = self
+            .queued_prompts
+            .iter()
+            .position(|q| q.global || q.request.is_overlay_viewer())
+        {
+            if let Some(queued) = self.queued_prompts.remove(pos) {
+                self.active_modal = Some(ActiveModal::from_request(queued.circuit, queued.request));
+                self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
+            }
             return;
         }
         let fg = self.submit_target();
@@ -1357,11 +1400,15 @@ impl TuiApp {
                 }
             }
             if modal.handle_key(key) == ModalOutcome::Finished {
+                let finished_viewer = modal.is_diff().then_some(modal.circuit);
                 self.active_modal = None;
+                self.reopen_prompt_circuit = finished_viewer;
                 self.promote_waiting_modal();
             }
             return AppCommand::None;
         }
+
+        self.reopen_prompt_circuit = None;
 
         if self.status.is_dev && self.plan_overlay_open {
             let page = self.plan_overlay_page_h.saturating_sub(2).max(4);
@@ -1842,9 +1889,11 @@ impl TuiApp {
                         }
                         self.selection = None;
                         if !modal.contains_list_point(col, row) {
+                            let finished_viewer = Some(modal.circuit);
                             if let Some(m) = self.active_modal.take() {
                                 m.cancel();
                             }
+                            self.reopen_prompt_circuit = finished_viewer;
                             self.promote_waiting_modal();
                         }
                         return AppCommand::None;
@@ -1852,7 +1901,9 @@ impl TuiApp {
                     if modal.contains_list_point(col, row) {
                         self.selection = None;
                         if modal.handle_click(col, row) == ModalOutcome::Finished {
+                            let finished_viewer = modal.is_diff().then_some(modal.circuit);
                             self.active_modal = None;
+                            self.reopen_prompt_circuit = finished_viewer;
                             self.promote_waiting_modal();
                         }
                     } else if modal.is_inline()
@@ -2294,8 +2345,8 @@ impl TuiApp {
         if let Some(modal) = self.active_modal.take() {
             modal.cancel();
         }
-        while let Some((_, req)) = self.queued_prompts.pop_front() {
-            req.cancel();
+        while let Some(queued) = self.queued_prompts.pop_front() {
+            queued.request.cancel();
         }
     }
 }
@@ -2318,6 +2369,91 @@ mod tests {
     use std::sync::mpsc::sync_channel;
 
     #[test]
+    fn global_prompt_opens_immediately_on_any_tab_and_promotes_after_active_modal() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.active = CircuitId::Design;
+
+        // Global prompt from Build opens immediately even while viewing Spec (no background banner).
+        let (tx, rx) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Choose {
+                title: "Work finished".into(),
+                options: vec!["Merge".into(), "Discard and quit".into()],
+                reply: tx,
+            },
+            global: true,
+        });
+        assert!(app.active_modal.is_some());
+        assert!(app.first_queued_background_prompt().is_none());
+
+        // A second global prompt while a modal is already open waits, then auto-opens on close.
+        let (tx2, rx2) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Confirm {
+                prompt: "Delete branch?".into(),
+                default_yes: false,
+                reply: tx2,
+            },
+            global: true,
+        });
+        assert_eq!(app.queued_prompt_count(CircuitId::Build), 1);
+
+        // Answer first modal -> second global modal opens immediately on Spec.
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        assert_eq!(rx.recv().unwrap(), Some(1));
+        assert!(app.active_modal.is_some());
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+        assert_eq!(rx2.recv().unwrap(), Some(true));
+        assert!(app.active_modal.is_none());
+    }
+
+    #[test]
+    fn show_diff_overlay_opens_immediately_on_current_tab_and_reopens_parent_menu() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.active = CircuitId::Design;
+
+        // Floating Diff viewer from Build opens immediately even while user is on Spec.
+        let (tx_diff, rx_diff) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Diff {
+                title: "Feature diff".into(),
+                lines: vec!["@@ -1 +1 @@".into(), "-old".into(), "+new".into()],
+                reply: tx_diff,
+            },
+            global: false,
+        });
+        assert!(app.active_modal.as_ref().is_some_and(|m| m.is_diff()));
+        assert!(app.first_queued_background_prompt().is_none());
+
+        // Closing the diff window remembers the circuit so its returning menu opens right here.
+        app.handle_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+        assert_eq!(rx_diff.recv().unwrap(), Some(()));
+        assert!(app.active_modal.is_none());
+
+        let (tx_menu, rx_menu) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Build,
+            request: PromptRequest::Choose {
+                title: "Commit these changes?".into(),
+                options: vec!["Show the diff".into(), "Commit".into()],
+                reply: tx_menu,
+            },
+            global: false,
+        });
+        assert!(app.active_modal.is_some());
+        assert!(app.first_queued_background_prompt().is_none());
+
+        app.handle_key(KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE));
+        assert_eq!(rx_menu.recv().unwrap(), Some(1));
+    }
+
+    #[test]
     fn build_prompt_queues_while_on_design_and_opens_on_alt_a() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         let (tx, rx) = sync_channel(1);
@@ -2328,6 +2464,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
         assert!(app.active_modal.is_none());
         assert_eq!(app.queued_prompt_count(CircuitId::Build), 1);
@@ -2354,6 +2491,7 @@ mod tests {
                 default_yes: true,
                 reply: tx_b,
             },
+            global: false,
         });
         app.apply_event(TuiEvent::CancelPrompts {
             circuit: CircuitId::Build,
@@ -2444,6 +2582,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
         assert!(matches!(app.update_mascot_state(now), MascotPose::Asking(_)));
 
@@ -2554,6 +2693,7 @@ mod tests {
                 options: vec!["Refuse".into(), "Write it".into()],
                 reply: tx,
             },
+            global: false,
         });
         assert!(app.active_modal.is_some());
         app.handle_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
@@ -2794,6 +2934,7 @@ mod tests {
                 default_yes: true,
                 reply: tx_p,
             },
+            global: false,
         });
         app.apply_event(TuiEvent::Prompt {
             circuit: CircuitId::Build,
@@ -2802,6 +2943,7 @@ mod tests {
                 default_yes: true,
                 reply: tx_b,
             },
+            global: false,
         });
         assert_eq!(
             app.first_queued_background_prompt(),
@@ -3033,6 +3175,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
         assert!(app.active_modal.is_none());
         assert_eq!(

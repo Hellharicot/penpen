@@ -2695,6 +2695,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
 
         for (w, h, split) in [(100, 30, false), (100, 30, true), (40, 12, false)] {
@@ -2734,6 +2735,7 @@ mod tests {
                 lines: vec!["@@ -1,2 +1,2 @@".into(), "-a".into(), "+b".into()],
                 reply: tx_d,
             },
+            global: false,
         });
         let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
@@ -2936,6 +2938,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
         app.split = true;
 
@@ -3052,6 +3055,7 @@ mod tests {
                 default_yes: true,
                 reply: tx,
             },
+            global: false,
         });
 
         let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();

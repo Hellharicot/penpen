@@ -105,6 +105,7 @@ pub fn tell_refused(what: &str) {
 }
 
 pub async fn ask_comment() -> Value {
+    let _global = crate::harness::lane::global_prompts_guard();
     match prompt("Your comment for the agent:").await {
         Some(text) => json!({"error": "denied by the user", "user_feedback": text}),
         None => json!({"error": REFUSED}),
@@ -198,6 +199,7 @@ pub async fn ask_commit(
                 });
             }
             Some(Choice::SendBack) => {
+                let _global = crate::harness::lane::global_prompts_guard();
                 if let Some(text) = prompt("What should be different?").await {
                     return Ok(Decision::SendBack(text));
                 }
