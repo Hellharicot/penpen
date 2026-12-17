@@ -46,39 +46,50 @@ verdict, and cost. Same prompt, same machine, fresh directory each time.
 
 ## Prompts for the planned tests
 
-### T1 — Complex ab nihilo build
+### T1 — Simple todo ab nihilo (reference prompt)
+"Build from scratch a todo CLI: commands `add`, `list`, `done`, `delete`;
+tasks persist in a single tasks file; unknown ids are rejected with a non-zero
+exit and leave the file unchanged. Provide a test suite driving the CLI
+end-to-end in separate processes."
+
+### T2 — Parallelism test: T1 + a second feature sent mid-run
+Send T1 first. While the todo is still being specified, planned or built, send:
+
+"While the todo CLI (add/list/done/delete with a JSON tasks file) is still
+being planned or built, also specify and build a second feature on top of it:
+each task gets an optional due date (YYYY-MM-DD), and `todo list` gains filters
+`--pending` (not done), `--overdue` (due date before today, not done), and
+`--tag X`. `todo add "Buy milk" --due 2026-12-20 --tag errands` is the expected
+syntax. Invalid dates and unknown ids are rejected with a non-zero exit, and
+the tasks file format must stay backward compatible with the version without
+due dates. Run it through the same pipeline and report how the plan, the
+builds and the reviews of the two features interleaved."
+
+### T3 — Complex ab nihilo build
 "Build from scratch a task manager CLI with: add/list/done/delete tasks,
 tags on tasks, optional due dates (YYYY-MM-DD), and list filters
 (`--tag X`, `--pending`, `--overdue`). Tasks persist in a single JSON file.
 Unknown ids and invalid dates are rejected with a non-zero exit. Provide a
 pytest suite driving the CLI end-to-end."
 
-### T2 — Pipelined features (parallelism test)
-Same base prompt as the reference todo CLI, then: "While the first feature
-(add/list) is still being specified or built, also ask for a second feature:
-due dates with `--overdue` filtering. Run both through the pipeline and tell me
-how the plan and the reviews interleave." (Delivered as one prompt, or as a
-second message mid-run — both variants are interesting: same-prompt vs
-interactive interruption.)
-
-### T3 — Feature on an existing repo
+### T4 — Feature on an existing repo
 Take a small real repository (e.g. a flask or express demo app checked out
 locally) and prompt: "Add user authentication with sessions to this app, with
 tests. Do not break the existing routes." — exercises explorer/auditor on
 implicit assumptions of existing code.
 
-### T4 — Seeded bug
-Run the reference todo prompt, but pre-seed the target repo with a subtly wrong
+### T5 — Seeded bug
+Run the T1 prompt, but pre-seed the target repo with a subtly wrong
 implementation (e.g. `done` writes the file before validating the id, so an
 unknown id still truncates the file). Observe whether reviewer/tester detect it
 and the cost of the correction loop.
 
-### T5 — Ambiguous spec on purpose
+### T6 — Ambiguous spec on purpose
 "Build a todo CLI. `todo done` should mark tasks complete. Persist tasks in
 a file." — deliberately vague on id semantics, ordering, output format: observe
 spec_gaps routing to the specifier and whether they block the deliverable.
 
-### T6 — Small model everywhere
-Re-run the reference prompt (todo-ab-nihilo) with every harness role set to
-`mistral-small`; compare per phase against the large-model run: where does it
-break (spec, plan, dev, review), rounds and tokens per phase, final verdict.
+### T7 — Small model everywhere
+Re-run the T1 prompt with every harness role set to `mistral-small`; compare
+per phase against the large-model run: where does it break (spec, plan, dev,
+review), rounds and tokens per phase, final verdict.
