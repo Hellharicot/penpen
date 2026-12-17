@@ -50,7 +50,7 @@ In the TUI, `:model` lists them all: the current one in green, the active ones, 
 | --- | --- |
 | `models` | The models to chat with, for CODE mode, and to compress sessions |
 | `start` | The session and agent the TUI starts with |
-| `tui` | Keybindings, editor, wrapping, status bar, auto-approval modes (`auto_modes`), mascot & `mascot_speech_chance` |
+| `tui` | Keybindings, editor, wrapping, status bar, auto-approval modes (`auto_modes`, `default_auto_mode`), mascot & `mascot_speech_chance` |
 | `colors` | Custom colors for `reply`, `code`, `notes`, and `ui` (including `ui.code_bg: auto` via OSC 11) |
 | `tools` | Whether tools are on, which ones outside of agents, and their limits |
 | `history` | What is kept of conversations, and when sessions are compressed |
