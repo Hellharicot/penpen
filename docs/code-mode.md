@@ -14,7 +14,7 @@ penpen -c        # or :code in the TUI
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
-CODE mode has three lanes, shown as separate tabs (`Alt+1` Design, `Alt+2` Plan, `Alt+3` Build, or side-by-side with `Alt+S`). **Design** is the foreground lane you talk to (`%specifier%`): you can keep drafting and refining specs at any time. **Plan** runs `%auditor%` and `%planner%` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Build** runs in the background once a plan is approved, building and reviewing deliverables one at a time. `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Exec, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`%specifier%`): you can keep drafting and refining specs at any time. **Plan** runs `%auditor%` (optional, configured by `code.audit`) and `%planner%` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `%lead%` builds deliverables one at a time in **Exec**, while `%reviewer%` and `%tester%` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
@@ -152,7 +152,14 @@ Once a deliverable is built or accepted, `%lead%` writes its summary: what each 
 
 ### Its Review
 
-As soon as a deliverable is built, `%reviewer%` reviews it, before the next one starts. With `code.ask_before_review: true`, you are asked first. It gets the objectives of the deliverable in full, its changes since it started, and the summary of `%lead%`, and has `%tester%` try what its tests never vary, as in [the review](#the-review).
+Review is an optional assurance layer controlled by two independent settings in `config.yaml`:
+
+- `code.review_deliverables` (default `true`): reviews each deliverable as soon as it is built, before the next one starts. When there is only a single deliverable and `code.review_global` will run instead, the per-deliverable review is skipped so the same diff is not reviewed twice.
+- `code.review_global` (default `true`): runs a global review of the whole branch once all deliverables finish (ignored with a warning when `code.merge_after: deliverable`).
+
+When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
+
+When a deliverable is reviewed, `%reviewer%` gets its objectives in full, its changes since it started, and the summary of `%lead%`, and has `%tester%` try what its tests never vary, as in [the review](#the-review).
 
 It sorts each finding with one test: can it be stated against one of the objectives of the deliverable?
 
@@ -204,11 +211,12 @@ Once the review is finished, the build waits for you (`:answer`): you see the co
 
 | Choice | What happens | Then |
 | --- | --- | --- |
-| Show the diff, open `review.md` | Nothing changes | The same menu |
+| Read the review *(only when a review ran)* | Opens `review.md` (or deliverable reviews) in the viewer | The same menu |
 | Merge into your branch | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
-| Ask for changes | Nothing is merged. `%specifier%` gets the review, and what you say, with your next message | The specs of this feature |
-| Abandon | The work branch is deleted, once you confirm, and starts again from your branch | A new feature, with your next message |
-| Decide later | Nothing changes | `:resume` shows the menu again |
+| Show diff | Opens the full feature diff in the viewer | The same menu |
+| Continue without merging | Keeps the repo as it is and returns straight to `%specifier%` | The specs of this feature |
+| Abandon and quit | Deletes the work branch (archived first), once you confirm, and exits PenPen | PenPen exits |
+| Esc (decide later) | Nothing changes | `:finish` shows the menu again |
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.
 

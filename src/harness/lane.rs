@@ -15,6 +15,7 @@ use parking_lot::RwLock;
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -54,6 +55,19 @@ impl Lane {
 
 thread_local! {
     static LANE: Cell<Lane> = const { Cell::new(Lane::Design) };
+}
+
+/// Whether the single sequential `Build` lane is currently running the review phase
+/// (`%reviewer%` or `%tester%`), visible from every thread of the lane (including
+/// blocking prompt threads) so the TUI routes events to the Review tab.
+static BUILD_IN_REVIEW: AtomicBool = AtomicBool::new(false);
+
+pub fn set_build_in_review(in_review: bool) {
+    BUILD_IN_REVIEW.store(in_review, Ordering::Relaxed);
+}
+
+pub fn build_in_review() -> bool {
+    BUILD_IN_REVIEW.load(Ordering::Relaxed)
 }
 
 /// The lane of the calling thread: `Design`, unless it belongs to `Plan` or `Build`.
@@ -126,7 +140,17 @@ where
     F: FnOnce(AppContext) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
-    spawn_lane(Lane::Build, "penpen-build", config, work)
+    struct ResetReview;
+    impl Drop for ResetReview {
+        fn drop(&mut self) {
+            set_build_in_review(false);
+        }
+    }
+    spawn_lane(Lane::Build, "penpen-build", config, move |ctx| async move {
+        set_build_in_review(false);
+        let _reset = ResetReview;
+        work(ctx).await;
+    })
 }
 
 #[cfg(test)]
@@ -134,6 +158,24 @@ mod tests {
     use super::{Lane, build_context, current, spawn_build, spawn_plan};
     use crate::chat::AppContext;
     use crate::harness::dev_state::{dev_state, dev_state_mut};
+
+    #[test]
+    fn build_in_review_is_visible_across_threads_and_resets_on_exit() {
+        use super::{build_in_review, set_build_in_review};
+        let config = AppContext::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = spawn_build(&config, move |_| async move {
+            let initial = build_in_review();
+            set_build_in_review(true);
+            let on_runtime = build_in_review();
+            let on_blocking = tokio::task::spawn_blocking(build_in_review).await.unwrap();
+            tx.send((initial, on_runtime, on_blocking)).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(rx.recv().unwrap(), (false, true, true));
+        assert!(!build_in_review(), "resets once the build lane ends");
+    }
 
     #[test]
     fn the_build_has_its_own_conversation_and_knows_its_lane() {

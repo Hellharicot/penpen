@@ -197,13 +197,19 @@ pub fn with_chat_tab<R>(tab_id: ChatTabId, f: impl FnOnce() -> R) -> R {
 }
 
 pub fn current_circuit() -> CircuitId {
-    let lane = lane::current();
-    if lane != lane::Lane::Design {
-        return CircuitId::from(lane);
-    }
-    match CHAT_TAB.with(Cell::get) {
-        Some(id) => CircuitId::Chat(id),
-        None => CircuitId::Design,
+    match lane::current() {
+        lane::Lane::Plan => CircuitId::Plan,
+        lane::Lane::Build => {
+            if lane::build_in_review() {
+                CircuitId::Review
+            } else {
+                CircuitId::Build
+            }
+        }
+        lane::Lane::Design => match CHAT_TAB.with(Cell::get) {
+            Some(id) => CircuitId::Chat(id),
+            None => CircuitId::Design,
+        },
     }
 }
 
@@ -353,6 +359,7 @@ impl Ui for TuiUi {
 
     fn cancel_build_prompts(&self) {
         self.handle.cancel_prompts(CircuitId::Build);
+        self.handle.cancel_prompts(CircuitId::Review);
     }
 
     fn suspend_external(&self, work: &mut dyn FnMut()) {
@@ -598,6 +605,47 @@ mod tests {
                 circuit: CircuitId::Chat(5),
                 ..
             }
+        ));
+    }
+
+    #[test]
+    fn tui_ui_routes_build_lane_between_exec_and_review_by_pilot() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let ui_clone = ui.clone();
+        let thread =
+            crate::harness::lane::spawn_build(&AppContext::default(), move |ctx| async move {
+                crate::harness::set_dev_pilot(&ctx, "%lead%");
+                ui_clone.show(Message::Text("from exec".into()));
+                crate::harness::set_dev_pilot(&ctx, "%reviewer%");
+                ui_clone.show(Message::Text("from review".into()));
+                crate::harness::set_dev_pilot(&ctx, "%tester%");
+                ui_clone.step("testing E2E");
+                crate::harness::set_dev_pilot(&ctx, "%lead%");
+                ui_clone.cancel_build_prompts();
+            })
+            .unwrap();
+        thread.join().unwrap();
+
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::Show { circuit: CircuitId::Build, .. }
+        ));
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::Show { circuit: CircuitId::Review, .. }
+        ));
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::Step { circuit: CircuitId::Review, .. }
+        ));
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::CancelPrompts { circuit: CircuitId::Build }
+        ));
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::CancelPrompts { circuit: CircuitId::Review }
         ));
     }
 }

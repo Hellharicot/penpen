@@ -687,6 +687,9 @@ pub fn clear_role_for_dev(config: &AppContext) {
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        crate::harness::lane::set_build_in_review(matches!(pilot, "%reviewer%" | "%tester%"));
+    }
     if let Some(phase) = crate::harness::state::pilot_phase(pilot) {
         crate::harness::activity::set_phase(phase);
     }

@@ -747,6 +747,20 @@ impl HarnessLimits {
     }
 }
 
+/// One CODE-mode view that can appear in the split layout (`code.split`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodePane {
+    Spec,
+    Plan,
+    Exec,
+    Review,
+}
+
+impl CodePane {
+    pub const DEFAULT_SPLIT: [Self; 3] = [Self::Spec, Self::Plan, Self::Exec];
+}
+
 /// Whether `%auditor%` runs on locked specs before `%planner%`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -775,6 +789,9 @@ pub struct HarnessSettings {
     /// Run a global review of the whole branch once all deliverables finish (default: `true`).
     /// Ignored with a warning when `merge_after: deliverable`.
     pub review_global: bool,
+    /// Which CODE-mode panes appear side by side in split view (`Alt+S`), in order.
+    /// Does not affect the tab bar (which always shows Spec, Plan, Exec, and Review when enabled).
+    pub split: Vec<CodePane>,
     /// Asks before a deliverable corrects what the final review found.
     pub ask_before_corrections: bool,
     /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
@@ -803,8 +820,22 @@ pub struct HarnessSettings {
 }
 
 impl HarnessSettings {
+    /// Validates and deduplicates `code.split`, preserving the configured order.
+    pub fn check_split(&mut self) -> Result<()> {
+        if self.split.is_empty() {
+            bail!("`code.split` must list at least one pane (spec, plan, exec, review)");
+        }
+        let mut unique = Vec::with_capacity(self.split.len());
+        for pane in self.split.drain(..) {
+            if !unique.contains(&pane) {
+                unique.push(pane);
+            }
+        }
+        self.split = unique;
+        Ok(())
+    }
+
     /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
-    #[allow(dead_code)]
     pub fn reviews_enabled(&self) -> bool {
         self.review_deliverables || self.effective_review_global()
     }
@@ -832,6 +863,7 @@ impl Default for HarnessSettings {
             audit: AuditMode::default(),
             review_deliverables: true,
             review_global: true,
+            split: CodePane::DEFAULT_SPLIT.to_vec(),
             ask_before_corrections: false,
             commit_scopes: vec![],
             commit_signature: CommitSignature::default(),
