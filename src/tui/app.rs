@@ -17,11 +17,23 @@ use unicode_width::UnicodeWidthChar;
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// User-toggled display preferences persisted across sessions and restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayPrefs {
+    pub show_thinking: bool,
+    pub show_tools: bool,
+    pub show_progress: bool,
+    pub split: bool,
+    pub mouse: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppCommand {
     None,
     Submit(String),
     Complete,
+    LiveComplete,
+    OpenFiles,
     OpenEditor,
     Abort,
     Quit,
@@ -207,6 +219,7 @@ impl ScreenGrid {
 pub struct StatusSnapshot {
     pub segments: Vec<(String, StatusSegment)>,
     pub style: String,
+    pub separator: String,
     pub palette: Palette,
     pub color: bool,
     pub flags: StateFlags,
@@ -217,6 +230,7 @@ pub struct StatusSnapshot {
     pub auto_mode: AutoMode,
     pub auto_modes: Vec<AutoMode>,
     pub mascot_speech_chance: u8,
+    pub attachments: Vec<String>,
 }
 
 impl Default for StatusSnapshot {
@@ -224,6 +238,7 @@ impl Default for StatusSnapshot {
         Self {
             segments: Vec::new(),
             style: "blocks".into(),
+            separator: "·".into(),
             palette: Palette::default(),
             color: true,
             flags: StateFlags::empty(),
@@ -234,6 +249,7 @@ impl Default for StatusSnapshot {
             auto_mode: AutoMode::Normal,
             auto_modes: AutoMode::DEFAULT_CYCLE.to_vec(),
             mascot_speech_chance: crate::config::settings::DEFAULT_MASCOT_SPEECH_CHANCE,
+            attachments: Vec::new(),
         }
     }
 }
@@ -262,6 +278,8 @@ pub struct TuiApp {
     pub buffers: [CircuitBuffer; CircuitId::COUNT],
     pub active: CircuitId,
     pub split: bool,
+    /// Remembered CODE-mode split preference while CHAT mode temporarily forces `split = false`.
+    pub split_pref: bool,
     pub show_progress: bool,
     pub show_thinking: bool,
     pub fold_tools: bool,
@@ -308,6 +326,7 @@ impl TuiApp {
             ],
             active: CircuitId::Design,
             split: false,
+            split_pref: false,
             show_progress: true,
             show_thinking,
             fold_tools: false,
@@ -341,6 +360,32 @@ impl TuiApp {
             quit_requested: false,
             should_quit: false,
             last_view_height: 20,
+        }
+    }
+
+    /// Applies persisted display preferences to the app and all circuit buffers.
+    pub fn apply_display_prefs(&mut self, prefs: DisplayPrefs) {
+        self.show_thinking = prefs.show_thinking;
+        self.fold_tools = !prefs.show_tools;
+        for buf in &mut self.buffers {
+            buf.set_all_tools_folded(self.fold_tools);
+        }
+        self.show_progress = prefs.show_progress;
+        self.split_pref = prefs.split;
+        if self.status.is_dev {
+            self.split = prefs.split;
+        }
+        self.mouse_enabled = prefs.mouse;
+    }
+
+    /// Snapshot of user-toggled display preferences for change detection and persistence.
+    pub fn display_prefs(&self) -> DisplayPrefs {
+        DisplayPrefs {
+            show_thinking: self.show_thinking,
+            show_tools: !self.fold_tools,
+            show_progress: self.show_progress,
+            split: self.split_pref,
+            mouse: self.mouse_enabled,
         }
     }
 
@@ -497,13 +542,17 @@ impl TuiApp {
         Some(line)
     }
 
-    /// Updates the status snapshot and resets CODE-only view state when returning to CHAT mode.
+    /// Updates the status snapshot, restoring split preference when entering CODE mode
+    /// and disabling split view while in CHAT mode.
     pub fn set_status(&mut self, snapshot: StatusSnapshot) {
+        let was_dev = self.status.is_dev;
         let is_dev = snapshot.is_dev;
         self.status = snapshot;
         if !is_dev {
             self.active = CircuitId::Design;
             self.split = false;
+        } else if !was_dev {
+            self.split = self.split_pref;
         }
     }
 
@@ -545,6 +594,7 @@ impl TuiApp {
             return;
         }
         self.split = !self.split;
+        self.split_pref = self.split;
         if self.split {
             for buf in &mut self.buffers {
                 buf.mark_read();
@@ -920,6 +970,9 @@ impl TuiApp {
                 self.set_notice(format!("Tools {state}"));
                 return AppCommand::None;
             }
+            (KeyCode::Char('f'), KeyModifiers::ALT) => {
+                return AppCommand::OpenFiles;
+            }
             (KeyCode::Char('a'), KeyModifiers::ALT) => {
                 if !self.open_next_background_prompt() {
                     self.set_notice("No pending plan or build prompt");
@@ -963,6 +1016,10 @@ impl TuiApp {
                 return AppCommand::None;
             }
             (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                if self.input.is_vi_command() {
+                    self.input.cancel_vi_command();
+                    return AppCommand::None;
+                }
                 if self.buffer(CircuitId::Design).is_active() {
                     if let Some(queued) = self.pending_input.take()
                         && self.input.is_empty()
@@ -1017,6 +1074,7 @@ impl TuiApp {
         match self.input.handle_key(key, self.status.flags) {
             InputAction::None => AppCommand::None,
             InputAction::RequestCompletion => AppCommand::Complete,
+            InputAction::LiveComplete => AppCommand::LiveComplete,
             InputAction::OpenEditor => AppCommand::OpenEditor,
             InputAction::Quit => {
                 if self.quit_requested {
@@ -2198,5 +2256,46 @@ mod tests {
         // Esc closes it.
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!app.plan_overlay_open);
+    }
+
+    #[test]
+    fn apply_display_prefs_initializes_all_buffers_and_preserves_split_across_mode_switches() {
+        use super::DisplayPrefs;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.apply_display_prefs(DisplayPrefs {
+            show_thinking: false,
+            show_tools: false,
+            show_progress: false,
+            split: true,
+            mouse: false,
+        });
+
+        assert!(!app.show_thinking);
+        assert!(app.fold_tools);
+        assert!(!app.show_progress);
+        assert!(!app.mouse_enabled);
+        // Still in CHAT mode: split view is inactive, but split_pref is remembered.
+        assert!(!app.split);
+        assert!(app.split_pref);
+        for circuit in CircuitId::ALL {
+            assert!(
+                app.buffer(circuit).default_fold_tools,
+                "circuit {circuit:?} must fold new tools by default"
+            );
+        }
+
+        // Entering CODE mode restores the persisted split preference.
+        let mut dev_snap = super::StatusSnapshot::default();
+        dev_snap.is_dev = true;
+        app.set_status(dev_snap);
+        assert!(app.split);
+
+        // Returning to CHAT mode hides split view while keeping split_pref.
+        let mut chat_snap = super::StatusSnapshot::default();
+        chat_snap.is_dev = false;
+        app.set_status(chat_snap);
+        assert!(!app.split);
+        assert!(app.split_pref);
     }
 }
