@@ -2,7 +2,9 @@
 //! - Inline prompts (`Choose`, `ChooseMany`, `Confirm`, `Text`) render inside the input box
 //!   so the conversation and mascot stay unobstructed.
 //! - Dedicated windows (`Pick`, `Diff`) render as centered overlays with filtering / scrolling.
+use super::buffer::CopyLine;
 use super::event::{CircuitId, PromptRequest};
+use crate::render::WrapJoin;
 use super::style::{ansi_to_lines, to_ratatui_style};
 use crate::utils::fuzzy_filter;
 use crate::utils::style::{Color, Palette, Role, Style};
@@ -65,6 +67,7 @@ enum ModalState {
     Diff {
         title: String,
         lines: Vec<String>,
+        copy_lines: Vec<CopyLine>,
         scroll: usize,
         last_page_h: usize,
         reply: Option<SyncSender<Option<()>>>,
@@ -73,7 +76,7 @@ enum ModalState {
         title: String,
         raw_lines: Vec<String>,
         wrapped_lines: Vec<String>,
-        wrapped_plain: Vec<String>,
+        wrapped_copy: Vec<CopyLine>,
         wrapped_width: usize,
         scroll: usize,
         last_page_h: usize,
@@ -170,24 +173,31 @@ impl ActiveModal {
                 title,
                 lines,
                 reply,
-            } => ModalState::Diff {
-                title,
-                lines,
-                scroll: 0,
-                last_page_h: 20,
-                reply: Some(reply),
-            },
+            } => {
+                let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
+                ModalState::Diff {
+                    title,
+                    lines,
+                    copy_lines,
+                    scroll: 0,
+                    last_page_h: 20,
+                    reply: Some(reply),
+                }
+            }
             PromptRequest::Viewer {
                 title,
                 lines,
                 reply,
             } => {
-                let plain: Vec<String> = lines.iter().map(|l| strip_ansi(l)).collect();
+                let wrapped_copy: Vec<CopyLine> = lines
+                    .iter()
+                    .map(|l| CopyLine::plain(strip_ansi(l)))
+                    .collect();
                 ModalState::Viewer {
                     title,
                     raw_lines: lines.clone(),
                     wrapped_lines: lines,
-                    wrapped_plain: plain,
+                    wrapped_copy,
                     wrapped_width: 0,
                     scroll: 0,
                     last_page_h: 20,
@@ -226,29 +236,44 @@ impl ActiveModal {
         }
     }
 
-    pub fn diff_lines(&self) -> Option<&[String]> {
+    pub fn diff_copy_lines(&self) -> Option<&[CopyLine]> {
         match &self.state {
-            ModalState::Diff { lines, .. } => Some(lines.as_slice()),
-            ModalState::Viewer { wrapped_plain, .. } => Some(wrapped_plain.as_slice()),
+            ModalState::Diff { copy_lines, .. } => Some(copy_lines.as_slice()),
+            ModalState::Viewer { wrapped_copy, .. } => Some(wrapped_copy.as_slice()),
             _ => None,
         }
     }
 
-    /// Inner selectable text area of an open `Diff` modal (excluding border and scrollbar).
+    /// Inner selectable text area of an open `Diff` or `Viewer` modal (excluding border,
+    /// left text margin in `Viewer`, and scrollbar).
     pub fn diff_inner_rect(&self) -> Option<Rect> {
-        if !self.is_diff() {
-            return None;
-        }
         let area = self.last_list_area;
-        if area.width <= 3 || area.height <= 2 {
-            return None;
+        match &self.state {
+            ModalState::Diff { .. } => {
+                if area.width <= 3 || area.height <= 2 {
+                    return None;
+                }
+                Some(Rect::new(
+                    area.x + 1,
+                    area.y + 1,
+                    area.width.saturating_sub(3),
+                    area.height.saturating_sub(2),
+                ))
+            }
+            ModalState::Viewer { .. } => {
+                // `render_text_window` prepends a 1-cell left margin inside the border.
+                if area.width <= 4 || area.height <= 2 {
+                    return None;
+                }
+                Some(Rect::new(
+                    area.x + 2,
+                    area.y + 1,
+                    area.width.saturating_sub(4),
+                    area.height.saturating_sub(2),
+                ))
+            }
+            _ => None,
         }
-        Some(Rect::new(
-            area.x + 1,
-            area.y + 1,
-            area.width.saturating_sub(3),
-            area.height.saturating_sub(2),
-        ))
     }
 
     pub fn contains_list_point(&self, col: u16, row: u16) -> bool {
@@ -981,7 +1006,7 @@ impl ActiveModal {
             title,
             raw_lines,
             wrapped_lines,
-            wrapped_plain,
+            wrapped_copy,
             wrapped_width,
             scroll,
             last_page_h,
@@ -992,9 +1017,9 @@ impl ActiveModal {
                 .clamp(50.min(full.width as usize), full.width as usize) as u16;
             let inner_w = popup_w.saturating_sub(4).max(12) as usize;
             if *wrapped_width != inner_w {
-                let (styled_w, plain_w) = wrap_viewer_lines(raw_lines, inner_w);
+                let (styled_w, copy_w) = wrap_viewer_lines(raw_lines, inner_w);
                 *wrapped_lines = styled_w;
-                *wrapped_plain = plain_w;
+                *wrapped_copy = copy_w;
                 *wrapped_width = inner_w;
             }
             let max_h = ((full.height as usize * 84) / 100)
@@ -1329,15 +1354,15 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-fn wrap_viewer_lines(raw_lines: &[String], max_width: usize) -> (Vec<String>, Vec<String>) {
+fn wrap_viewer_lines(raw_lines: &[String], max_width: usize) -> (Vec<String>, Vec<CopyLine>) {
     let max_w = max_width.max(8);
     let mut styled_out = Vec::with_capacity(raw_lines.len());
-    let mut plain_out = Vec::with_capacity(raw_lines.len());
+    let mut copy_out = Vec::with_capacity(raw_lines.len());
     for raw in raw_lines {
         let plain = strip_ansi(raw);
         if plain.width() <= max_w {
             styled_out.push(raw.clone());
-            plain_out.push(plain);
+            copy_out.push(CopyLine::plain(plain));
         } else {
             let leading: String = plain.chars().take_while(|c| *c == ' ').collect();
             let cont_indent = if leading.len() < max_w / 2 {
@@ -1345,16 +1370,19 @@ fn wrap_viewer_lines(raw_lines: &[String], max_width: usize) -> (Vec<String>, Ve
             } else {
                 String::new()
             };
+            let indent_w = cont_indent.width();
             let rest = &plain[cont_indent.len()..];
-            let body_w = max_w.saturating_sub(cont_indent.len()).max(8);
-            for chunk in wrap_words(rest, body_w) {
+            let body_w = max_w.saturating_sub(indent_w).max(8);
+            for (idx, (chunk, join)) in wrap_words_joined(rest, body_w).into_iter().enumerate() {
                 let line = format!("{cont_indent}{chunk}");
+                let line_w = line.width();
+                let content_start = if idx == 0 { 0 } else { indent_w };
                 styled_out.push(line.clone());
-                plain_out.push(line);
+                copy_out.push(CopyLine::with_bounds(line, content_start, line_w, join));
             }
         }
     }
-    (styled_out, plain_out)
+    (styled_out, copy_out)
 }
 
 fn pop_word(buf: &mut String) {
@@ -1410,13 +1438,21 @@ fn wrap_option_text(prefix: &str, text: &str, max_width: usize) -> Vec<String> {
 }
 
 fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
+    wrap_words_joined(text, max_width)
+        .into_iter()
+        .map(|(l, _)| l)
+        .collect()
+}
+
+fn wrap_words_joined(text: &str, max_width: usize) -> Vec<(String, WrapJoin)> {
     let max_w = max_width.max(1);
     if text.is_empty() {
-        return vec![String::new()];
+        return vec![(String::new(), WrapJoin::Newline)];
     }
-    let mut lines = Vec::new();
+    let mut lines: Vec<(String, WrapJoin)> = Vec::new();
     let mut current = String::new();
     let mut current_w = 0usize;
+    let mut current_join = WrapJoin::Newline;
 
     for word in text.split_whitespace() {
         let word_w = word.width();
@@ -1425,25 +1461,40 @@ fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
                 current.push_str(word);
                 current_w = word_w;
             } else {
-                push_hard_wrapped(word, max_w, &mut lines, &mut current, &mut current_w);
+                push_hard_wrapped(
+                    word,
+                    max_w,
+                    &mut lines,
+                    &mut current,
+                    &mut current_w,
+                    &mut current_join,
+                );
             }
         } else if current_w + 1 + word_w <= max_w {
             current.push(' ');
             current.push_str(word);
             current_w += 1 + word_w;
         } else {
-            lines.push(std::mem::take(&mut current));
+            lines.push((std::mem::take(&mut current), current_join));
             current_w = 0;
+            current_join = WrapJoin::Space;
             if word_w <= max_w {
                 current.push_str(word);
                 current_w = word_w;
             } else {
-                push_hard_wrapped(word, max_w, &mut lines, &mut current, &mut current_w);
+                push_hard_wrapped(
+                    word,
+                    max_w,
+                    &mut lines,
+                    &mut current,
+                    &mut current_w,
+                    &mut current_join,
+                );
             }
         }
     }
     if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
+        lines.push((current, current_join));
     }
     lines
 }
@@ -1451,15 +1502,17 @@ fn wrap_words(text: &str, max_width: usize) -> Vec<String> {
 fn push_hard_wrapped(
     word: &str,
     max_w: usize,
-    lines: &mut Vec<String>,
+    lines: &mut Vec<(String, WrapJoin)>,
     current: &mut String,
     current_w: &mut usize,
+    current_join: &mut WrapJoin,
 ) {
     for ch in word.chars() {
         let cw = ch.width().unwrap_or(0);
         if *current_w + cw > max_w && !current.is_empty() {
-            lines.push(std::mem::take(current));
+            lines.push((std::mem::take(current), *current_join));
             *current_w = 0;
+            *current_join = WrapJoin::Direct;
         }
         current.push(ch);
         *current_w += cw;

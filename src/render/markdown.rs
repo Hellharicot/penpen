@@ -74,6 +74,31 @@ static CODE_THEME: LazyLock<Theme> = LazyLock::new(|| {
     }
 });
 
+/// How a wrapped visual line joins with the preceding visual line when copying text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WrapJoin {
+    /// Separate logical line (join with `"\n"`).
+    #[default]
+    Newline,
+    /// Word-wrapped continuation where whitespace was consumed at the wrap boundary (join with `" "`).
+    Space,
+    /// Hard-wrapped continuation mid-word or character-wrapped (join with `""`).
+    Direct,
+}
+
+/// One styled line rendered by `MarkdownRender`, carrying copy-extraction metadata so TUI
+/// selection skips UI chrome/gutters and rejoins soft-wrapped lines cleanly.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StyledWrappedLine {
+    pub line: Line,
+    /// First display column belonging to copyable text (skips blockquote `"│ "` or wrap hang indent).
+    pub content_start: usize,
+    /// True for pure decorative rules (`────────`).
+    pub chrome_only: bool,
+    /// How this visual line joins with the preceding line when selected continuously.
+    pub wrap_join: WrapJoin,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RenderOptions {
     pub palette: Palette,
@@ -164,40 +189,73 @@ impl MarkdownRender {
 
     /// A whole text rendered as structured styled lines (ready for Ratatui).
     pub fn render_styled(&mut self, text: &str) -> Vec<Line> {
-        let mut out: Vec<Line> = text
+        self.render_styled_wrapped(text)
+            .into_iter()
+            .map(|v| v.line)
+            .collect()
+    }
+
+    /// A whole text rendered as structured styled lines with copy/wrap metadata.
+    pub fn render_styled_wrapped(&mut self, text: &str) -> Vec<StyledWrappedLine> {
+        let mut out: Vec<StyledWrappedLine> = text
             .split('\n')
-            .flat_map(|v| self.render_styled_line(v))
+            .flat_map(|v| self.render_styled_wrapped_line(v))
             .collect();
-        out.extend(self.flush_styled());
+        out.extend(self.flush_styled_wrapped());
         out
     }
 
-    /// One complete line rendered as wrapped styled lines.
-    pub fn render_styled_line(&mut self, line: &str) -> Vec<Line> {
+    /// One complete line rendered as wrapped styled lines with copy metadata.
+    pub fn render_styled_wrapped_line(&mut self, line: &str) -> Vec<StyledWrappedLine> {
         let is_code = self.in_code;
         let lines = self.lines(line);
         lines
             .iter()
-            .flat_map(|v| self.wrap_styled(v, is_code))
+            .flat_map(|v| self.wrap_styled_with_meta(v, is_code))
             .collect()
     }
 
-    /// Any buffered table lines at the end of a stream, as styled lines.
-    pub fn flush_styled(&mut self) -> Vec<Line> {
+    /// Any buffered table lines at the end of a stream, as styled lines with copy metadata.
+    pub fn flush_styled_wrapped(&mut self) -> Vec<StyledWrappedLine> {
         let table = self.take_table();
         table
             .iter()
-            .flat_map(|v| self.wrap_styled(v, false))
+            .flat_map(|v| self.wrap_styled_with_meta(v, false))
             .collect()
     }
 
-    fn wrap_styled(&self, line: &Line, is_code: bool) -> Vec<Line> {
-        match self.wrap_width {
-            Some(width) if !is_code || self.options.wrap_code => {
-                wrap_line(line, &hang_of(line), width)
-            }
-            _ => vec![line.clone()],
+    fn wrap_styled_with_meta(&self, line: &Line, is_code: bool) -> Vec<StyledWrappedLine> {
+        if !is_code && is_decorative_rule(line) {
+            return vec![StyledWrappedLine {
+                line: line.clone(),
+                content_start: 0,
+                chrome_only: true,
+                wrap_join: WrapJoin::Newline,
+            }];
         }
+        let first_start = if is_code {
+            0
+        } else {
+            blockquote_prefix_width(line)
+        };
+        let hang = hang_of(line);
+        let hang_width: usize = hang.spans.iter().map(|v| v.text.width()).sum();
+        let wrapped = match self.wrap_width {
+            Some(width) if !is_code || self.options.wrap_code => {
+                wrap_line_with_joins(line, &hang, width)
+            }
+            _ => vec![(line.clone(), WrapJoin::Newline)],
+        };
+        wrapped
+            .into_iter()
+            .enumerate()
+            .map(|(idx, (l, wrap_join))| StyledWrappedLine {
+                line: l,
+                content_start: if idx == 0 { first_start } else { hang_width },
+                chrome_only: false,
+                wrap_join,
+            })
+            .collect()
     }
 
     /// Wrapped at the width, with the next lines under the text of the first: after the
@@ -562,39 +620,91 @@ fn hang_of(line: &Line) -> Line {
     Line::new(hang)
 }
 
+/// Display width of any leading blockquote prefix(es) (`"│ "`, plus leading indent) on `line`.
+fn blockquote_prefix_width(line: &Line) -> usize {
+    let mut width = 0usize;
+    let mut found = false;
+    for span in line.spans.iter().filter(|v| !v.text.is_empty()) {
+        if span.text.trim().is_empty() {
+            width += span.text.width();
+            continue;
+        }
+        if span.text == "│ " && span.style == Style::role(Role::Dim) {
+            width += span.text.width();
+            found = true;
+            continue;
+        }
+        break;
+    }
+    if found { width } else { 0 }
+}
+
+fn is_decorative_rule(line: &Line) -> bool {
+    line.spans.len() == 1
+        && line.spans[0].style == Style::role(Role::Dim)
+        && !line.spans[0].text.is_empty()
+        && line.spans[0].text.chars().all(|c| c == '─')
+}
+
 /// Words go on the next line when they do not fit; one longer than a whole line is cut.
 fn wrap_line(line: &Line, hang: &Line, width: usize) -> Vec<Line> {
+    wrap_line_with_joins(line, hang, width)
+        .into_iter()
+        .map(|(l, _)| l)
+        .collect()
+}
+
+fn wrap_line_with_joins(line: &Line, hang: &Line, width: usize) -> Vec<(Line, WrapJoin)> {
     let hang_width: usize = hang.spans.iter().map(|v| v.text.width()).sum();
     if width <= hang_width + 1 || line.plain_text().width() <= width {
-        return vec![line.clone()];
+        return vec![(line.clone(), WrapJoin::Newline)];
     }
-    let mut lines = vec![];
+    let mut lines: Vec<(Line, WrapJoin)> = vec![];
     let mut current: Vec<Span> = vec![];
     let mut current_width = 0;
     let mut is_first = true;
-    let new_line = |lines: &mut Vec<Line>, current: &mut Vec<Span>, current_width: &mut usize| {
+    let mut current_join = WrapJoin::Newline;
+    let new_line = |lines: &mut Vec<(Line, WrapJoin)>,
+                    current: &mut Vec<Span>,
+                    current_width: &mut usize,
+                    current_join: &mut WrapJoin,
+                    consumed_space: bool|
+     -> bool {
+        let mut had_space = consumed_space;
         // The space before the break stays behind.
         if current.len() > 1 && current.last().is_some_and(|v| v.text.trim().is_empty()) {
             current.pop();
+            had_space = true;
         }
-        lines.push(Line::new(std::mem::take(current)));
+        lines.push((Line::new(std::mem::take(current)), *current_join));
         current.extend(hang.spans.iter().cloned());
         *current_width = hang_width;
+        had_space
     };
     for span in &line.spans {
         for word in split_words(&span.text) {
             let is_space = word.trim().is_empty();
             let word_width = word.width();
             if current_width + word_width > width && current_width > hang_width {
+                let had_space = new_line(
+                    &mut lines,
+                    &mut current,
+                    &mut current_width,
+                    &mut current_join,
+                    is_space,
+                );
+                current_join = if had_space {
+                    WrapJoin::Space
+                } else {
+                    WrapJoin::Direct
+                };
+                is_first = false;
                 if is_space {
-                    new_line(&mut lines, &mut current, &mut current_width);
-                    is_first = false;
                     continue;
                 }
-                new_line(&mut lines, &mut current, &mut current_width);
-                is_first = false;
             }
             if is_space && !is_first && current_width == hang_width {
+                current_join = WrapJoin::Space;
                 continue;
             }
             let mut rest = word;
@@ -603,7 +713,14 @@ fn wrap_line(line: &Line, hang: &Line, width: usize) -> Vec<Line> {
                 let cut: String = take_width(rest, room.max(1));
                 current.push(Span::new(cut.clone(), span.style));
                 rest = &rest[cut.len()..];
-                new_line(&mut lines, &mut current, &mut current_width);
+                new_line(
+                    &mut lines,
+                    &mut current,
+                    &mut current_width,
+                    &mut current_join,
+                    false,
+                );
+                current_join = WrapJoin::Direct;
                 is_first = false;
             }
             if !rest.is_empty() {
@@ -613,7 +730,7 @@ fn wrap_line(line: &Line, hang: &Line, width: usize) -> Vec<Line> {
         }
     }
     if current_width > hang_width || lines.is_empty() {
-        lines.push(Line::new(current));
+        lines.push((Line::new(current), current_join));
     }
     lines
 }
@@ -780,5 +897,44 @@ mod overflow_tests {
         assert!(lines[0].spans.iter().any(|s| s.style.role == Some(Role::Heading)));
         assert!(lines[2].spans.iter().any(|s| s.style.role == Some(Role::InlineCode)));
         assert!(lines[2].spans.iter().any(|s| s.style.bold));
+    }
+
+    #[test]
+    fn styled_wrapped_tracks_joins_blockquote_gutters_and_rules() {
+        use super::WrapJoin;
+        let options = RenderOptions::new(Palette::default(), Some("18".into()), false, true);
+        let mut renderer = MarkdownRender::init(options).unwrap();
+        let text = "> quoted sentence that wraps\n---\n- bullet item that wraps\nhttps://example.com/verylongpath";
+        let lines = renderer.render_styled_wrapped(text);
+
+        // Blockquote lines skip `"│ "` and join with Space.
+        let quote_lines: Vec<_> = lines
+            .iter()
+            .filter(|l| l.line.plain_text().starts_with("│ "))
+            .collect();
+        assert!(quote_lines.len() >= 2, "{quote_lines:?}");
+        assert_eq!(quote_lines[0].content_start, 2);
+        assert_eq!(quote_lines[0].wrap_join, WrapJoin::Newline);
+        assert_eq!(quote_lines[1].content_start, 2);
+        assert_eq!(quote_lines[1].wrap_join, WrapJoin::Space);
+
+        // Horizontal rule is marked chrome_only.
+        assert!(lines.iter().any(|l| l.chrome_only && l.line.plain_text().contains('─')));
+
+        // Bullet continuation skips hanging indent (`2`) and joins with Space.
+        let bullet_idx = lines
+            .iter()
+            .position(|l| l.line.plain_text().starts_with("• "))
+            .unwrap();
+        assert_eq!(lines[bullet_idx].content_start, 0);
+        assert_eq!(lines[bullet_idx + 1].content_start, 2);
+        assert_eq!(lines[bullet_idx + 1].wrap_join, WrapJoin::Space);
+
+        // Hard-wrapped URL continuation joins directly with no space.
+        let url_idx = lines
+            .iter()
+            .position(|l| l.line.plain_text().starts_with("https://"))
+            .unwrap();
+        assert_eq!(lines[url_idx + 1].wrap_join, WrapJoin::Direct);
     }
 }

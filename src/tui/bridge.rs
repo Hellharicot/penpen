@@ -134,7 +134,7 @@ impl TuiHandle {
     ) -> Option<T> {
         let (reply_tx, reply_rx) = sync_channel(1);
         let request = make(reply_tx);
-        let global = lane::global_prompts();
+        let global = lane::global_prompts() || is_command_mode();
         if self
             .tx
             .send(TuiEvent::Prompt {
@@ -182,6 +182,26 @@ impl Drop for ResumeOnDrop {
 
 thread_local! {
     static CHAT_TAB: Cell<Option<ChatTabId>> = const { Cell::new(None) };
+    static COMMAND_MODE: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn is_command_mode() -> bool {
+    COMMAND_MODE.with(Cell::get)
+}
+
+/// Runs `f` in UI command mode: prompts open globally on top of any tab, short `say!` /
+/// error messages are routed to the TUI status notice instead of the chat buffer, and
+/// `start_line` is a no-op so an actively streaming reply is never interrupted.
+pub fn with_command_mode<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            COMMAND_MODE.with(|c| c.set(self.0));
+        }
+    }
+    let prev = COMMAND_MODE.with(|c| c.replace(true));
+    let _reset = Reset(prev);
+    f()
 }
 
 /// Binds the calling thread (and any Tokio runtime threads initialized via `on_thread_start`)
@@ -237,6 +257,18 @@ impl TuiUi {
 
 impl Ui for TuiUi {
     fn show(&self, message: Message) {
+        if is_command_mode() {
+            match &message {
+                Message::Note(_, text) | Message::Mood { text, .. } | Message::Text(text) => {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        self.handle.notice(trimmed.to_string());
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         self.handle.show(current_circuit(), message);
     }
 
@@ -309,6 +341,9 @@ impl Ui for TuiUi {
     }
 
     fn start_line(&self) {
+        if is_command_mode() {
+            return;
+        }
         self.handle.start_line(current_circuit());
     }
 
@@ -347,6 +382,11 @@ impl Ui for TuiUi {
     }
 
     fn error(&self, text: &str) -> bool {
+        if is_command_mode() {
+            let first_line = text.trim().lines().next().unwrap_or("Command failed");
+            self.handle.notice(format!("Error: {first_line}"));
+            return true;
+        }
         self.handle.error(current_circuit(), text);
         true
     }
@@ -691,5 +731,43 @@ mod tests {
             other => panic!("unexpected event: {other:?}"),
         }
         thread.join().unwrap();
+    }
+
+    #[test]
+    fn command_mode_routes_notes_and_errors_to_notice_and_marks_prompts_global() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+        let ui_clone = ui.clone();
+
+        let t = std::thread::spawn(move || {
+            super::with_command_mode(|| {
+                ui_clone.show(Message::Note(crate::utils::ui::Kind::Done, "Model set.".into()));
+                ui_clone.error("Unknown command.");
+                ui_clone.start_line();
+                assert!(ui_clone.show_window("Help", &["line 1".into()]));
+            });
+        });
+
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::Notice(ref s) if s == "Model set."
+        ));
+        assert!(matches!(
+            rx.blocking_recv().unwrap(),
+            TuiEvent::Notice(ref s) if s.contains("Unknown command.")
+        ));
+        match rx.blocking_recv().unwrap() {
+            TuiEvent::Prompt {
+                request: PromptRequest::Viewer { title, reply, .. },
+                global,
+                ..
+            } => {
+                assert_eq!(title, "Help");
+                assert!(global, "command windows must open globally over any tab");
+                reply.send(Some(())).unwrap();
+            }
+            other => panic!("unexpected event (start_line must be suppressed): {other:?}"),
+        }
+        t.join().unwrap();
     }
 }

@@ -1,12 +1,13 @@
 //! Pure state machine of the Ratatui UI: circuits, tabs, split view, modals,
 //! input box, status bar snapshot, and mouse/keyboard routing.
-use super::buffer::CircuitBuffer;
+use super::buffer::{CircuitBuffer, CopyLine};
 use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, PromptRequest, TuiEvent};
 use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::chat::StateFlags;
 use crate::config::settings::{AutoMode, CodePane, StatusSegment};
 use crate::harness::progress::HarnessProgress;
+use crate::render::WrapJoin;
 use crate::utils::mascot;
 use crate::utils::style::Palette;
 
@@ -31,6 +32,8 @@ pub struct DisplayPrefs {
 pub enum AppCommand {
     None,
     Submit(String),
+    /// A `:command` intended for PenPen's UI/controller (never sent or queued as a chat message).
+    Command(String),
     Complete,
     LiveComplete,
     OpenFiles,
@@ -63,6 +66,7 @@ pub struct DiffPreview {
     pub circuit: CircuitId,
     pub title: String,
     pub lines: Vec<String>,
+    pub copy_lines: Vec<CopyLine>,
     pub scroll: usize,
     pub last_page_h: usize,
 }
@@ -129,8 +133,8 @@ impl TextSelection {
     }
 }
 
-/// Slices a line by terminal display columns `[col_start, col_end_inclusive]`.
-fn slice_display_cols(line: &str, col_start: usize, col_end_inclusive: usize) -> String {
+/// Slices a line by terminal display columns `[col_start, col_end_inclusive]` without trimming.
+fn slice_display_cols_raw(line: &str, col_start: usize, col_end_inclusive: usize) -> String {
     if col_start > col_end_inclusive {
         return String::new();
     }
@@ -147,7 +151,103 @@ fn slice_display_cols(line: &str, col_start: usize, col_end_inclusive: usize) ->
             break;
         }
     }
-    out.trim_end().to_string()
+    out
+}
+
+/// Extracts clean text from `CopyLine`s under `sel`: skips `chrome_only` lines, clips each line
+/// to `[content_start, content_end)`, preserves internal blank lines without leading/trailing
+/// bogus newlines, and rejoins soft-wrapped continuations via `WrapJoin`.
+fn extract_copy_lines(lines: &[CopyLine], sel: &TextSelection) -> String {
+    if !sel.active || sel.bounds.width == 0 || sel.bounds.height == 0 || lines.is_empty() {
+        return String::new();
+    }
+    let ((sc, sr), (ec, er)) = sel.ordered();
+    if sr >= lines.len() {
+        return String::new();
+    }
+    let max_col = (sel.bounds.width as usize).saturating_sub(1);
+    let end_r = er.min(lines.len() - 1);
+
+    let mut out = String::new();
+    let mut has_emitted = false;
+    let mut prev_reached_content_end = false;
+    let mut pending_blank_lines = 0usize;
+
+    for idx in sr..=end_r {
+        let line = &lines[idx];
+        if line.chrome_only {
+            continue;
+        }
+        let sel_start = if idx == sr { sc.min(max_col) } else { 0 };
+        let sel_end_excl = if idx == end_r {
+            ec.min(max_col).saturating_add(1)
+        } else {
+            usize::MAX / 2
+        };
+
+        let is_blank_content = line.content_start >= line.content_end;
+        if is_blank_content {
+            if has_emitted {
+                pending_blank_lines += 1;
+                prev_reached_content_end = false;
+            }
+            continue;
+        }
+
+        let eff_start = sel_start.max(line.content_start);
+        let eff_end_excl = sel_end_excl.min(line.content_end);
+        if eff_start >= eff_end_excl {
+            continue;
+        }
+
+        // Preserve trailing spaces when the next selected visual line continues directly
+        // (`WrapJoin::Direct`), e.g. code wrapped right after a space.
+        let next_joins_direct = idx < end_r
+            && eff_end_excl >= line.content_end
+            && lines
+                .get(idx + 1)
+                .is_some_and(|n| !n.chrome_only && n.wrap_join == WrapJoin::Direct);
+
+        let raw_slice = slice_display_cols_raw(&line.text, eff_start, eff_end_excl - 1);
+        let piece = if next_joins_direct {
+            raw_slice
+        } else {
+            raw_slice.trim_end().to_string()
+        };
+
+        if has_emitted {
+            if pending_blank_lines > 0 {
+                for _ in 0..=pending_blank_lines {
+                    out.push('\n');
+                }
+                pending_blank_lines = 0;
+            } else {
+                let continuous = prev_reached_content_end && eff_start == line.content_start;
+                let join = if continuous {
+                    line.wrap_join
+                } else {
+                    WrapJoin::Newline
+                };
+                match join {
+                    WrapJoin::Newline => out.push('\n'),
+                    WrapJoin::Space => {
+                        if !out.ends_with(char::is_whitespace)
+                            && !piece.starts_with(char::is_whitespace)
+                        {
+                            out.push(' ');
+                        }
+                    }
+                    WrapJoin::Direct => {}
+                }
+            }
+        }
+
+        out.push_str(&piece);
+        has_emitted = true;
+        prev_reached_content_end = eff_end_excl >= line.content_end;
+    }
+
+    out
 }
 
 /// Snapshot of the last drawn terminal cells so mouse selection extracts exact visible text.
@@ -1225,12 +1325,16 @@ impl TuiApp {
                 self.cancel_prompts_for(circuit);
             }
             TuiEvent::DiffPreview { circuit, preview } => {
-                self.diff_preview = preview.map(|(title, lines)| DiffPreview {
-                    circuit,
-                    title,
-                    lines,
-                    scroll: 0,
-                    last_page_h: 16,
+                self.diff_preview = preview.map(|(title, lines)| {
+                    let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
+                    DiffPreview {
+                        circuit,
+                        title,
+                        lines,
+                        copy_lines,
+                        scroll: 0,
+                        last_page_h: 16,
+                    }
                 });
             }
             TuiEvent::ToolEnd { circuit } => {
@@ -1671,9 +1775,11 @@ impl TuiApp {
 
         // While a prompt is queued during an active reply, Enter on empty input interrupts
         // the current turn so the queued prompt runs immediately; Esc restores it for editing.
+        // Never intercept while typing a Vi `:command`.
         if self.active_pending_input().is_some()
             && self.input.is_empty()
             && self.input.completion.is_none()
+            && !self.input.is_vi_command()
         {
             let target = self.submit_target();
             if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::NONE {
@@ -1726,6 +1832,10 @@ impl TuiApp {
                         return AppCommand::SelectChatTab(self.active_chat_tab);
                     }
                     return AppCommand::None;
+                }
+                // `:commands` control the UI/session — never send or queue them as chat messages.
+                if crate::repl::parse_command(&line).is_some() {
+                    return AppCommand::Command(line);
                 }
                 let target = self.submit_target();
                 if self.buffer(target).is_active() {
@@ -2118,12 +2228,27 @@ impl TuiApp {
         }
     }
 
+    pub fn selection_copy_lines(&self, target: SelectionTarget) -> Option<&[CopyLine]> {
+        match target {
+            SelectionTarget::Circuit(c) => {
+                let lines = &self.buffer(c).last_copy_lines;
+                (!lines.is_empty()).then_some(lines.as_slice())
+            }
+            SelectionTarget::DiffPreview => {
+                self.diff_preview.as_ref().map(|d| d.copy_lines.as_slice())
+            }
+            SelectionTarget::DiffModal => {
+                self.active_modal.as_ref().and_then(|m| m.diff_copy_lines())
+            }
+        }
+    }
+
     pub fn selection_scroll_top(&self, target: SelectionTarget) -> usize {
         match target {
             SelectionTarget::Circuit(c) => {
                 let buf = self.buffer(c);
                 let h = self.pane_inner_rect_for(c).height as usize;
-                let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
+                let total = buf.last_copy_lines.len().max(buf.last_total_lines);
                 let max_scroll = total.saturating_sub(h);
                 max_scroll.saturating_sub(buf.scroll_from_bottom.min(max_scroll))
             }
@@ -2142,15 +2267,15 @@ impl TuiApp {
         match target {
             SelectionTarget::Circuit(c) => {
                 let buf = self.buffer(c);
-                buf.last_rendered_lines.len().max(buf.last_total_lines)
+                buf.last_copy_lines.len().max(buf.last_total_lines)
             }
             SelectionTarget::DiffPreview => {
-                self.diff_preview.as_ref().map_or(0, |d| d.lines.len())
+                self.diff_preview.as_ref().map_or(0, |d| d.copy_lines.len())
             }
             SelectionTarget::DiffModal => self
                 .active_modal
                 .as_ref()
-                .and_then(|m| m.diff_lines())
+                .and_then(|m| m.diff_copy_lines())
                 .map_or(0, |l| l.len()),
         }
     }
@@ -2160,7 +2285,7 @@ impl TuiApp {
             SelectionTarget::Circuit(c) => {
                 let h = self.pane_inner_rect_for(c).height as usize;
                 let buf = self.buffer_mut(c);
-                let total = buf.last_rendered_lines.len().max(buf.last_total_lines);
+                let total = buf.last_copy_lines.len().max(buf.last_total_lines);
                 let max_scroll = total.saturating_sub(h);
                 if delta < 0 {
                     buf.scroll_from_bottom =
@@ -2225,19 +2350,44 @@ impl TuiApp {
         if is_double_click
             && let Some((w_start, w_end)) = self.screen_grid.word_bounds_at(bounds, col, row)
         {
+            let mut s_col = w_start.saturating_sub(bounds.x) as usize;
+            let mut e_col = w_end.saturating_sub(bounds.x) as usize;
+            let mut valid = true;
+            if let Some(meta) = self
+                .selection_copy_lines(target)
+                .and_then(|lines| lines.get(doc_row))
+            {
+                if meta.chrome_only
+                    || meta.content_start >= meta.content_end
+                    || doc_col < meta.content_start
+                    || doc_col >= meta.content_end
+                {
+                    valid = false;
+                } else {
+                    s_col = s_col.max(meta.content_start);
+                    e_col = e_col.min(meta.content_end - 1);
+                    if s_col > e_col {
+                        valid = false;
+                    }
+                }
+            }
             self.last_click = None;
-            let sel = TextSelection {
-                target,
-                bounds,
-                start: (w_start.saturating_sub(bounds.x) as usize, doc_row),
-                end: (w_end.saturating_sub(bounds.x) as usize, doc_row),
-                active: true,
-                dragging: false,
-                drag_edge_dir: 0,
-                last_drag_col: doc_col,
-            };
-            self.selection = Some(sel);
-            return self.copy_selection(&sel);
+            if valid {
+                let sel = TextSelection {
+                    target,
+                    bounds,
+                    start: (s_col, doc_row),
+                    end: (e_col, doc_row),
+                    active: true,
+                    dragging: false,
+                    drag_edge_dir: 0,
+                    last_drag_col: doc_col,
+                };
+                self.selection = Some(sel);
+                return self.copy_selection(&sel);
+            }
+            self.selection = None;
+            return AppCommand::None;
         }
         self.last_click = Some((now, col, row));
         self.last_drag_scroll = None;
@@ -2258,39 +2408,11 @@ impl TuiApp {
         if !sel.active || sel.bounds.width == 0 || sel.bounds.height == 0 {
             return String::new();
         }
-        let ((sc, sr), (ec, er)) = sel.ordered();
-        let max_col = (sel.bounds.width as usize).saturating_sub(1);
-        let doc_lines: Option<&[String]> = match sel.target {
-            SelectionTarget::Circuit(c) => {
-                let lines = &self.buffer(c).last_rendered_lines;
-                (!lines.is_empty()).then_some(lines.as_slice())
-            }
-            SelectionTarget::DiffPreview => {
-                self.diff_preview.as_ref().map(|d| d.lines.as_slice())
-            }
-            SelectionTarget::DiffModal => {
-                self.active_modal.as_ref().and_then(|m| m.diff_lines())
-            }
-        };
-        let Some(lines) = doc_lines else {
+        let Some(lines) = self.selection_copy_lines(sel.target) else {
             let scroll_top = self.selection_scroll_top(sel.target);
             return self.screen_grid.extract_visible(sel, scroll_top);
         };
-        if lines.is_empty() || sr >= lines.len() {
-            return String::new();
-        }
-        let end_r = er.min(lines.len() - 1);
-        let mut out = Vec::with_capacity(end_r - sr + 1);
-        for (idx, line) in lines.iter().enumerate().take(end_r + 1).skip(sr) {
-            let c0 = if idx == sr { sc.min(max_col) } else { 0 };
-            let c1 = if idx == end_r {
-                ec.min(max_col)
-            } else {
-                usize::MAX / 2
-            };
-            out.push(slice_display_cols(line, c0, c1));
-        }
-        out.join("\n")
+        extract_copy_lines(lines, sel)
     }
 
     fn copy_selection(&mut self, sel: &TextSelection) -> AppCommand {
@@ -3412,5 +3534,275 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Design);
         assert_eq!(app.split_panes(130), vec![CircuitId::Plan, CircuitId::Build]);
+    }
+
+    #[test]
+    fn selection_copy_strips_code_box_borders_padding_and_rejoins_wrapped_code() {
+        use super::{SelectionTarget, TextSelection};
+        use crate::tui::event::StreamChunk;
+        use crate::utils::style::Palette;
+        use ratatui::layout::Rect;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        let buf = app.buffer_mut(chat);
+        buf.stream_start();
+        // Width 26 => code box inner_w = 22.
+        // Line 3 wraps right after the space in `let msg = "hello world";`
+        buf.stream_chunk(StreamChunk::Text(
+            "```rust\nfn alpha() {}\n\nlet value = 1234567890 + 42;\n```".into(),
+        ));
+        buf.stream_end();
+        let _ = buf.render_lines(26, 20, &Palette::default(), true, true);
+        let total = app.buffer(chat).last_copy_lines.len();
+        assert!(total >= 5);
+
+        let sel = TextSelection {
+            target: SelectionTarget::Circuit(chat),
+            bounds: Rect::new(1, 1, 26, 20),
+            start: (0, 0),
+            end: (25, total - 1),
+            active: true,
+            dragging: false,
+            drag_edge_dir: 0,
+            last_drag_col: 25,
+        };
+        let copied = app.extract_selection(&sel);
+        assert_eq!(
+            copied,
+            "fn alpha() {}\n\nlet value = 1234567890 + 42;",
+            "copied text must omit borders/padding and preserve blank line & spaces across wrap"
+        );
+    }
+
+    #[test]
+    fn selection_copy_strips_ui_chrome_keeps_markdown_tables_and_tool_timer() {
+        use super::{SelectionTarget, TextSelection};
+        use crate::tui::event::StreamChunk;
+        use crate::utils::style::Palette;
+        use crate::utils::ui::Message;
+        use ratatui::layout::Rect;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        {
+            let buf = app.buffer_mut(chat);
+            buf.push_user("hello from a wrapped user bubble message".into());
+            buf.stream_start();
+            buf.stream_chunk(StreamChunk::Thinking("internal thought".into()));
+            buf.stream_chunk(StreamChunk::Text(
+                "> quoted line that wraps cleanly\n---\n| Col | Val |\n| --- | --- |\n| foo | bar |".into(),
+            ));
+            buf.stream_end();
+            buf.push_message(Message::ToolCall {
+                name: "bash".into(),
+                detail: "echo hi".into(),
+            });
+            buf.tool_end();
+            buf.push_message(Message::HistoryAssistant {
+                thinking: String::new(),
+                answer: "old archived reply".into(),
+                compressed: true,
+            });
+            let _ = buf.render_lines(28, 22, &Palette::default(), true, true);
+        }
+
+        let total = app.buffer(chat).last_copy_lines.len();
+        let sel = TextSelection {
+            target: SelectionTarget::Circuit(chat),
+            bounds: Rect::new(1, 1, 28, 40),
+            start: (0, 0),
+            end: (27, total - 1),
+            active: true,
+            dragging: false,
+            drag_edge_dir: 0,
+            last_drag_col: 27,
+        };
+        let copied = app.extract_selection(&sel);
+        assert!(copied.contains("hello from a wrapped user bubble message"), "{copied:?}");
+        assert!(!copied.contains('▎'), "user bubble border leaked: {copied:?}");
+        assert!(copied.contains("internal thought"), "{copied:?}");
+        assert!(!copied.contains("Reasoning ("), "reasoning header leaked: {copied:?}");
+        assert!(copied.contains("quoted line that wraps cleanly"), "{copied:?}");
+        assert!(!copied.contains("│ quoted"), "blockquote border leaked: {copied:?}");
+        // Markdown table stays intact (borders included as part of table content).
+        assert!(copied.contains("Col │ Val"), "table header missing: {copied:?}");
+        assert!(copied.contains("────┼────"), "table divider missing: {copied:?}");
+        assert!(copied.contains("foo │ bar"), "table row missing: {copied:?}");
+        // Tool call keeps name + timer, skips UI arrow/icon and detail gutter.
+        assert!(copied.contains("bash (0.0s)"), "tool call + timer missing: {copied:?}");
+        assert!(!copied.contains("▾ "), "tool fold arrow leaked: {copied:?}");
+        assert!(copied.contains("echo hi"), "{copied:?}");
+        assert!(!copied.contains("  │ echo"), "tool detail gutter leaked: {copied:?}");
+        // Compressed history gutter stripped.
+        assert!(copied.contains("old archived reply"), "{copied:?}");
+        assert!(!copied.contains('┆'), "compressed gutter leaked: {copied:?}");
+    }
+
+    #[test]
+    fn viewer_modal_selection_aligns_with_left_margin_and_rejoins_wrapped_lines() {
+        use super::{SelectionTarget, TextSelection};
+        use crate::utils::style::Palette;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::layout::Rect;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let (tx, _rx) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Chat(FIRST_CHAT_TAB),
+            request: PromptRequest::Viewer {
+                title: "Help".into(),
+                lines: vec![
+                    "alpha beta gamma delta epsilon zeta eta theta".into(),
+                    "second line".into(),
+                ],
+                reply: tx,
+            },
+            global: true,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(40, 14)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                if let Some(m) = &mut app.active_modal {
+                    m.render_overlay(frame, area, &Palette::default(), true);
+                }
+            })
+            .unwrap();
+
+        let modal = app.active_modal.as_ref().unwrap();
+        let inner = modal.diff_inner_rect().unwrap();
+        let copy_lines = modal.diff_copy_lines().unwrap();
+        assert!(copy_lines.len() >= 3, "first line must wrap: {copy_lines:?}");
+        // Cell at (inner.x, inner.y) must be the first letter 'a' of "alpha", not the left margin space.
+        assert_eq!(terminal.backend().buffer()[(inner.x, inner.y)].symbol(), "a");
+
+        let sel = TextSelection {
+            target: SelectionTarget::DiffModal,
+            bounds: Rect::new(inner.x, inner.y, inner.width, inner.height),
+            start: (0, 0),
+            end: (inner.width as usize - 1, copy_lines.len() - 1),
+            active: true,
+            dragging: false,
+            drag_edge_dir: 0,
+            last_drag_col: 0,
+        };
+        assert_eq!(
+            app.extract_selection(&sel),
+            "alpha beta gamma delta epsilon zeta eta theta\nsecond line"
+        );
+    }
+
+    #[test]
+    fn vi_normal_colon_command_runs_immediately_even_while_busy_with_pending_input() {
+        let mut app = TuiApp::new(EditStyle::Vi, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        // Simulate an active streaming LLM reply plus an already-queued chat follow-up.
+        app.buffer_mut(chat).busy = true;
+        app.buffer_mut(chat).stream_start();
+        app.queue_active_pending_input("queued chat message".into());
+        let palette = crate::utils::style::Palette::default();
+        let lines_before: Vec<String> = app
+            .buffer_mut(chat)
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+
+        // Switch from Vi Insert to Vi Normal via Esc (leaves pending_input intact).
+        app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(app.input.vi_mode, super::ViMode::Normal);
+        assert_eq!(app.active_pending_input(), Some("queued chat message"));
+
+        // Type `:help` + Enter from Vi Normal mode.
+        for ch in [':', 'h', 'e', 'l', 'p'] {
+            let cmd = app.handle_key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+            assert_eq!(cmd, AppCommand::None);
+        }
+        assert!(app.input.is_vi_command());
+        let cmd = app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(cmd, AppCommand::Command(":help".into()));
+        // Pending chat input must remain untouched, and no `:help` entry was pushed to chat.
+        assert_eq!(app.active_pending_input(), Some("queued chat message"));
+        let lines_after: Vec<String> = app
+            .buffer_mut(chat)
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(lines_after, lines_before);
+
+        // Esc while typing `:info` cancels only Vi command mode, leaving pending_input intact.
+        app.handle_key(KeyEvent::new(KeyCode::Char(':'), KeyModifiers::NONE));
+        app.handle_key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE));
+        assert!(app.input.is_vi_command());
+        let cmd = app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(cmd, AppCommand::None);
+        assert!(!app.input.is_vi_command());
+        assert_eq!(app.active_pending_input(), Some("queued chat message"));
+    }
+
+    #[test]
+    fn selection_highlight_skips_code_box_borders_and_padding() {
+        use super::{SelectionTarget, TextSelection};
+        use crate::tui::event::StreamChunk;
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Modifier;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        let buf = app.buffer_mut(chat);
+        buf.stream_start();
+        buf.stream_chunk(StreamChunk::Text("```rust\nlet x = 1;\n```".into()));
+        buf.stream_end();
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 18)).unwrap();
+        terminal
+            .draw(|frame| crate::tui::view::draw(frame, &mut app))
+            .unwrap();
+
+        let inner = app.regions.chat_pane_inner_rect;
+        let total = app.buffer(chat).last_copy_lines.len();
+        app.selection = Some(TextSelection {
+            target: SelectionTarget::Circuit(chat),
+            bounds: inner,
+            start: (0, 0),
+            end: (inner.width as usize - 1, total - 1),
+            active: true,
+            dragging: false,
+            drag_edge_dir: 0,
+            last_drag_col: 0,
+        });
+
+        terminal
+            .draw(|frame| crate::tui::view::draw(frame, &mut app))
+            .unwrap();
+
+        let screen = terminal.backend().buffer();
+        // Top border row (`╭─ rust ──╮`): no cell should be REVERSED.
+        for x in inner.x..inner.x + inner.width {
+            assert!(
+                !screen[(x, inner.y)].modifier.contains(Modifier::REVERSED),
+                "top code border cell at x={x} must not be highlighted"
+            );
+        }
+        // Code row (`│ let x = 1;   │`): left `│ ` and trailing padding / right ` │` not REVERSED,
+        // while `let x = 1;` IS REVERSED.
+        let code_y = inner.y + 1;
+        assert!(!screen[(inner.x, code_y)].modifier.contains(Modifier::REVERSED));
+        assert!(!screen[(inner.x + 1, code_y)].modifier.contains(Modifier::REVERSED));
+        assert!(screen[(inner.x + 2, code_y)].modifier.contains(Modifier::REVERSED));
+        assert!(!screen[(inner.x + 12, code_y)].modifier.contains(Modifier::REVERSED));
+        // Bottom border row (`╰────╯`): no cell should be REVERSED.
+        let bot_y = inner.y + 2;
+        for x in inner.x..inner.x + inner.width {
+            assert!(
+                !screen[(x, bot_y)].modifier.contains(Modifier::REVERSED),
+                "bottom code border cell at x={x} must not be highlighted"
+            );
+        }
     }
 }

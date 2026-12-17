@@ -5,7 +5,8 @@ mod completer;
 mod parse;
 
 pub use self::commands::{
-    REPL_COMMANDS, canonical_command, manage_attachments, run_repl_command, send_message,
+    Flow, REPL_COMMANDS, canonical_command, is_concurrent_plain_command, manage_attachments,
+    run_plain_command, run_repl_command, send_message,
 };
 pub use self::parse::parse_command;
 pub use self::completer::{
