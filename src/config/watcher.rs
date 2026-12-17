@@ -83,7 +83,12 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.display.write() = new_settings.display.read().clone();
             crate::utils::mascot::set_mascot(new_settings.display.read().mascot);
             crate::utils::style::set_palette(new_settings.display.read().palette.clone());
-            *settings.tui.write() = new_settings.tui.read().clone();
+            let prev_tui = settings.tui.read().clone();
+            let mut next_tui = new_settings.tui.read().clone();
+            if next_tui.default_auto_mode == prev_tui.config_default_auto_mode {
+                next_tui.default_auto_mode = prev_tui.default_auto_mode;
+            }
+            *settings.tui.write() = next_tui;
             *settings.sessions.write() = new_settings.sessions.read().clone();
             *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
@@ -234,6 +239,41 @@ mod tests {
         assert_eq!(
             settings.tui.read().auto_modes,
             vec![AutoMode::Normal, AutoMode::Test, AutoMode::YesMan, AutoMode::Yolo]
+        );
+    }
+
+    #[test]
+    fn reload_preserves_interactive_default_auto_mode_until_config_changes_it() {
+        use crate::config::settings::{AutoMode, DefaultAutoMode};
+
+        let (files, _guard) = temp_config("tui:\n  status_separator: '·'\n");
+        let settings = Settings::default();
+        // Simulate `:auto default code test` without editing config.yaml.
+        settings.tui.write().default_auto_mode.code = AutoMode::Test;
+
+        // Unrelated config reload preserves the interactive override.
+        reload_config(&files, &settings);
+        assert_eq!(
+            settings.tui.read().default_auto_mode,
+            DefaultAutoMode {
+                chat: AutoMode::Normal,
+                code: AutoMode::Test,
+            }
+        );
+
+        // Explicitly changing `default_auto_mode` in config.yaml applies the new config value.
+        std::fs::write(
+            &files.config,
+            "tui:\n  default_auto_mode:\n    chat: test\n    code: yes_man\n",
+        )
+        .unwrap();
+        reload_config(&files, &settings);
+        assert_eq!(
+            settings.tui.read().default_auto_mode,
+            DefaultAutoMode {
+                chat: AutoMode::Test,
+                code: AutoMode::YesMan,
+            }
         );
     }
 
