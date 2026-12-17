@@ -161,6 +161,12 @@ pub enum PromptRequest {
 }
 
 impl PromptRequest {
+    /// Whether this request is a floating centered overlay viewer (`Diff` or `Viewer`)
+    /// opened in direct response to a user action (e.g. "Show diff", "Read the review").
+    pub fn is_overlay_viewer(&self) -> bool {
+        matches!(self, Self::Diff { .. } | Self::Viewer { .. })
+    }
+
     pub fn title(&self) -> &str {
         match self {
             Self::Choose { title, .. } | Self::ChooseMany { title, .. } => title,
@@ -248,6 +254,9 @@ pub enum TuiEvent {
     Prompt {
         circuit: CircuitId,
         request: PromptRequest,
+        /// When `true`, opens immediately regardless of which CODE tab/pane is active
+        /// (used for feature-wide prompts such as the closing menu).
+        global: bool,
     },
     /// Cancels any queued prompts belonging to `circuit` (e.g. on `:stop`).
     CancelPrompts {

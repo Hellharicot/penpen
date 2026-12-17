@@ -215,7 +215,7 @@ Once the review is finished, the build waits for you (`:answer`): you see the co
 | Merge into your branch | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
 | Show diff | Opens the full feature diff in the viewer | The same menu |
 | Continue without merging | Keeps the repo as it is and returns straight to `%specifier%` | The specs of this feature |
-| Abandon and quit | Deletes the work branch (archived first), once you confirm, and exits PenPen | PenPen exits |
+| Discard and quit | Deletes the work branch (archived first), once you confirm, and exits PenPen | PenPen exits |
 | Esc (decide later) | Nothing changes | `:finish` shows the menu again |
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.

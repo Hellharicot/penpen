@@ -778,7 +778,7 @@ fn run_ui_thread(
             break;
         }
 
-        // The harness may ask to quit from a background lane (e.g. "Abandon and quit").
+        // The harness may ask to quit from a background lane (e.g. "Discard and quit").
         if crate::utils::ui::quit_requested() {
             let _ = action_tx.send(UserAction::Quit);
             break;

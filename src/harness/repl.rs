@@ -2322,13 +2322,13 @@ fn closing_choices(
             format!("{MERGE} Merge into {parent} anyway"),
         ));
     }
-    choices.push((Closing::Quit, format!("{DELETE} Abandon and quit")));
+    choices.push((Closing::Quit, format!("{DELETE} Discard and quit")));
     choices
 }
 
 /// The end-of-work menu, once the build (and any configured review) is done: read the review
 /// when there was one, merge into the user's branch, inspect the diff, continue working
-/// without merging, or abandon everything and quit.
+/// without merging, or discard everything and quit.
 pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     let dir = project_harness_dir()?;
     let global_verdict = current_review_verdict(&dir).unwrap_or(Verdict::Pending);
@@ -2342,6 +2342,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
     let Some(_turn) = crate::harness::build::turn_async("What to do with the feature").await else {
         bail!("interrupted (CTRL+C)");
     };
+    let _global_prompts = crate::harness::lane::global_prompts_guard();
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -2367,7 +2368,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         }
         show!();
         print_files(&feature.before, &feature.after)?;
-        if is_git_dirty()? {
+        let dirty = is_git_dirty()?;
+        if dirty {
             say!(Warning, "Some changes are not committed.");
         }
         let choices = match merges_each {
@@ -2379,8 +2381,17 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             ),
         };
         let labels = choices.iter().map(|(_, label)| label.clone()).collect();
-        let title = "Work finished — what next? (Esc: decide later)";
-        let picked = spawn_blocking(move || select_menu(title, labels)).await?;
+        let dirty_note = if dirty { " · uncommitted changes" } else { "" };
+        let title = if merges_each && feature.commits.is_empty() {
+            format!("{heading}{dirty_note} · Esc: decide later")
+        } else {
+            format!(
+                "{heading} ({} {NEXT} {parent}, {}{dirty_note}) · Esc: decide later",
+                workbench_branch(parent),
+                count_commits(feature.commits.len()),
+            )
+        };
+        let picked = spawn_blocking(move || select_menu(&title, labels)).await?;
         let closing = picked.map_or(Closing::Later, |v| choices[v].0);
         if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
             note(config, "user_decision", &format!("closing: {closing:?}"));
@@ -2463,7 +2474,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     CloseAction::Merge => {
                         mascot::say(Eye::Happy, OK, &format!("Merged into `{parent}`."))
                     }
-                    _ => say!(Done, "Abandoned. `{parent}` is as it was."),
+                    _ => say!(Done, "Discarded. `{parent}` is as it was."),
                 }
                 say!(Done, "Its documents are in `{}`.", archive.display());
                 if quit {
@@ -2916,7 +2927,7 @@ mod tests {
         assert!(choices[0].1.contains("Read the review"));
         assert!(choices[1].1.contains("Merge into work/login"));
         assert!(choices[3].1.contains("Continue without merging"));
-        assert!(choices[4].1.contains("Abandon and quit"));
+        assert!(choices[4].1.contains("Discard and quit"));
 
         let choices = closing_choices(true, Some(Verdict::ChangesRequested), "work/login");
         assert_eq!(

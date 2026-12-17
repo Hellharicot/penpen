@@ -175,7 +175,7 @@ pub trait Ui {
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
     LazyLock::new(|| RwLock::new(Box::new(Terminal)));
 
-/// Set when the harness asks to leave PenPen from anywhere (e.g. "Abandon and quit").
+/// Set when the harness asks to leave PenPen from anywhere (e.g. "Discard and quit").
 static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Asks the interactive loop to leave PenPen (the TUI loop turns it into `UserAction::Quit`).

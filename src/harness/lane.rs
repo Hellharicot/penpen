@@ -15,7 +15,7 @@ use parking_lot::RwLock;
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -68,6 +68,37 @@ pub fn set_build_in_review(in_review: bool) {
 
 pub fn build_in_review() -> bool {
     BUILD_IN_REVIEW.load(Ordering::Relaxed)
+}
+
+/// Per-lane count of active global-prompt scopes (e.g. the feature closing menu or an explicit
+/// follow-up comment prompt), indexed by `Lane::index()`. Stored in atomics so blocking prompt
+/// threads spawned inside a lane's Tokio runtime observe the same state as the lane's async task.
+static GLOBAL_PROMPTS: [AtomicUsize; Lane::COUNT] = [
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+    AtomicUsize::new(0),
+];
+
+/// RAII guard that marks prompts asked on the current lane as global (open immediately regardless
+/// of which CODE tab/pane is currently focused) until dropped.
+pub struct GlobalPromptsGuard {
+    lane: usize,
+}
+
+impl Drop for GlobalPromptsGuard {
+    fn drop(&mut self) {
+        GLOBAL_PROMPTS[self.lane].fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+pub fn global_prompts_guard() -> GlobalPromptsGuard {
+    let lane = current().index();
+    GLOBAL_PROMPTS[lane].fetch_add(1, Ordering::Relaxed);
+    GlobalPromptsGuard { lane }
+}
+
+pub fn global_prompts() -> bool {
+    GLOBAL_PROMPTS[current().index()].load(Ordering::Relaxed) > 0
 }
 
 /// The lane of the calling thread: `Design`, unless it belongs to `Plan` or `Build`.
@@ -158,6 +189,29 @@ mod tests {
     use super::{Lane, build_context, current, spawn_build, spawn_plan};
     use crate::chat::AppContext;
     use crate::harness::dev_state::{dev_state, dev_state_mut};
+
+    #[test]
+    fn global_prompts_guard_is_per_lane_visible_across_blocking_and_resets_on_drop() {
+        use super::{global_prompts, global_prompts_guard};
+        assert!(!global_prompts());
+        let config = AppContext::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = spawn_build(&config, move |_| async move {
+            let before = global_prompts();
+            let (inside_async, inside_blocking) = {
+                let _guard = global_prompts_guard();
+                let a = global_prompts();
+                let b = tokio::task::spawn_blocking(global_prompts).await.unwrap();
+                (a, b)
+            };
+            let after = global_prompts();
+            tx.send((before, inside_async, inside_blocking, after)).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(rx.recv().unwrap(), (false, true, true, false));
+        assert!(!global_prompts(), "design lane was never affected");
+    }
 
     #[test]
     fn build_in_review_is_visible_across_threads_and_resets_on_exit() {
