@@ -1,5 +1,5 @@
 //! The question at the end of a phase, with what the phase wrote for the user to read.
-use crate::config::settings::Settings;
+use crate::config::settings::{AuditMode, Settings};
 use crate::harness::backlog::load_backlog;
 use crate::harness::folders::execution_file;
 use crate::harness::specs::read_specs;
@@ -21,15 +21,19 @@ pub enum Answer {
 }
 
 /// After the documents, which the menu shows first.
-fn answers(phase: Phase) -> Vec<(Answer, String)> {
+fn answers(phase: Phase, audit: AuditMode) -> Vec<(Answer, String)> {
     let mut answers = match phase {
-        Phase::Phase1Spec => vec![
-            (Answer::GoOn, format!("{ACCEPT} Yes, audit them")),
-            (
-                Answer::SkipAudit,
-                format!("{NEXT} Skip audit and proceed to plan"),
-            ),
-        ],
+        Phase::Phase1Spec => match audit {
+            AuditMode::Ask => vec![
+                (Answer::GoOn, format!("{ACCEPT} Yes, audit them")),
+                (
+                    Answer::SkipAudit,
+                    format!("{NEXT} Skip audit and proceed to plan"),
+                ),
+            ],
+            AuditMode::Always => vec![(Answer::GoOn, format!("{ACCEPT} Yes, audit them"))],
+            AuditMode::Never => vec![(Answer::SkipAudit, format!("{NEXT} Yes, proceed to plan"))],
+        },
         _ => vec![(Answer::GoOn, format!("{ACCEPT} Yes"))],
     };
     answers.push((Answer::NotYet, format!("{PAUSED} Not yet")));
@@ -68,7 +72,8 @@ pub async fn ask_gate(
     question: &str,
 ) -> Result<Answer> {
     let files = existing_documents(dir, phase);
-    let answers = answers(phase);
+    let audit = settings.harness.read().audit;
+    let answers = answers(phase, audit);
     loop {
         let mut options: Vec<_> = files.iter().map(|v| read_label(v)).collect();
         options.extend(answers.iter().map(|(_, label)| label.clone()));
@@ -166,5 +171,28 @@ mod tests {
         let error = check_document(&dir, "specs.yaml").unwrap_err().to_string();
         assert!(error.contains("mistake"), "{error}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spec_gate_choices_follow_audit_mode() {
+        use super::{Answer, AuditMode, Phase, answers};
+
+        let ask: Vec<Answer> = answers(Phase::Phase1Spec, AuditMode::Ask)
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        assert_eq!(ask, [Answer::GoOn, Answer::SkipAudit, Answer::NotYet]);
+
+        let always: Vec<Answer> = answers(Phase::Phase1Spec, AuditMode::Always)
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        assert_eq!(always, [Answer::GoOn, Answer::NotYet]);
+
+        let never: Vec<Answer> = answers(Phase::Phase1Spec, AuditMode::Never)
+            .into_iter()
+            .map(|(a, _)| a)
+            .collect();
+        assert_eq!(never, [Answer::SkipAudit, Answer::NotYet]);
     }
 }

@@ -175,6 +175,24 @@ pub trait Ui {
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
     LazyLock::new(|| RwLock::new(Box::new(Terminal)));
 
+/// Set when the harness asks to leave PenPen from anywhere (e.g. "Abandon and quit").
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks the interactive loop to leave PenPen (the TUI loop turns it into `UserAction::Quit`).
+pub fn request_quit() {
+    QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether some part of the harness asked to leave PenPen.
+pub fn quit_requested() -> bool {
+    QUIT_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+pub fn reset_quit_request() {
+    QUIT_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Replaces the UI of the whole process, such as by the terminal UI.
 #[allow(dead_code)]
 pub fn set_ui(ui: Box<dyn Ui + Send + Sync>) {
@@ -683,5 +701,14 @@ mod tests {
             ]
         );
         assert_eq!((chosen, confirmed), (Some(1), Some(true)));
+    }
+
+    #[test]
+    fn quit_request_is_set_and_reset() {
+        assert!(!super::quit_requested());
+        super::request_quit();
+        assert!(super::quit_requested());
+        super::reset_quit_request();
+        assert!(!super::quit_requested());
     }
 }

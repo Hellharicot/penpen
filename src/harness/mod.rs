@@ -761,6 +761,9 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             // The Design lane always talks to `%specifier%`; Plan and Build run in their own lanes.
             set_dev_pilot(config, "%specifier%");
             say!(Done, "CODE mode active. Phase 1 (Spec) started.");
+            if let Some(msg) = config.settings.harness.read().merge_review_warning() {
+                say!(Warning, "{msg}");
+            }
         }
         BootstrapOutcome::Resumed => {
             config
@@ -774,6 +777,9 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             restore_usage(config, &dir);
             set_dev_pilot(config, "%specifier%");
             say!(Done, "CODE mode active. Design lane ready (%specifier%).");
+            if let Some(msg) = config.settings.harness.read().merge_review_warning() {
+                say!(Warning, "{msg}");
+            }
         }
         BootstrapOutcome::BackToChat => {
             config

@@ -92,7 +92,18 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.sessions.write() = new_settings.sessions.read().clone();
             *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
-            *settings.harness.write() = new_settings.harness.read().clone();
+            let prev_warn = settings.harness.read().merge_review_warning();
+            let next_harness = new_settings.harness.read().clone();
+            let next_warn = next_harness.merge_review_warning();
+            *settings.harness.write() = next_harness;
+            if let Some(msg) = next_warn
+                && prev_warn.is_none()
+            {
+                log::warn!("{msg}");
+                if crate::utils::ui::is_tui() {
+                    crate::utils::ui::say!(Warning, "{msg}");
+                }
+            }
             let current_auto_mode = settings.run.read().auto_mode;
             let mut next_run = new_settings.run.read().clone();
             next_run.auto_mode = current_auto_mode;

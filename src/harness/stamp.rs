@@ -52,15 +52,23 @@ impl Stamp {
         let signature = match (what, mascot) {
             (CommitSignature::None, _) => return body.trim().to_string(),
             (_, true) => {
-                let built = format!("Built with PenPen {version}");
-                let ai = format!("AI review: {}", self.ai);
-                let human = human.map(|v| format!("Human: {v}")).unwrap_or_default();
-                let lines = still(Eye::Happy, &["", &built, &ai, &human]);
+                let mut side = vec![String::new(), format!("Built with PenPen {version}")];
+                if !self.ai.is_empty() {
+                    side.push(format!("AI review: {}", self.ai));
+                }
+                if let Some(human) = human {
+                    side.push(format!("Human: {human}"));
+                }
+                let refs: Vec<&str> = side.iter().map(String::as_str).collect();
+                let lines = still(Eye::Happy, &refs);
                 let lines: Vec<&str> = lines.iter().map(|v| v.trim_end()).collect();
                 lines.join("\n")
             }
             (_, false) => {
-                let mut trailers = format!("Built-with: PenPen {version}\nAI-review: {}", self.ai);
+                let mut trailers = format!("Built-with: PenPen {version}");
+                if !self.ai.is_empty() {
+                    trailers += &format!("\nAI-review: {}", self.ai);
+                }
                 if let Some(human) = human {
                     trailers += &format!("\nHuman-review: {human}");
                 }
@@ -118,21 +126,26 @@ pub fn deliverable_stamp(
 }
 
 fn ai_review(run: &DeliverableRun, final_review: Option<bool>) -> String {
-    let mut text = match (run.status, run.accepted_after_review, run.rejections) {
+    let mut parts = Vec::new();
+    match (run.status, run.accepted_after_review, run.rejections) {
         (DeliverableStatus::Reviewed, true, n) => {
-            format!("rejected after {n} round(s), accepted by the human")
+            parts.push(format!("rejected after {n} round(s), accepted by the human"));
         }
-        (DeliverableStatus::Reviewed, false, 0) => "approved".to_string(),
-        (DeliverableStatus::Reviewed, false, 1) => "approved, after 1 correction".to_string(),
-        (DeliverableStatus::Reviewed, false, n) => format!("approved, after {n} corrections"),
-        _ => "none".to_string(),
-    };
+        (DeliverableStatus::Reviewed, false, 0) => parts.push("approved".to_string()),
+        (DeliverableStatus::Reviewed, false, 1) => {
+            parts.push("approved, after 1 correction".to_string());
+        }
+        (DeliverableStatus::Reviewed, false, n) => {
+            parts.push(format!("approved, after {n} corrections"));
+        }
+        _ => {}
+    }
     match final_review {
-        Some(true) => text += "; final review approved",
-        Some(false) => text += "; final review rejected, merged by the human",
+        Some(true) => parts.push("final review approved".to_string()),
+        Some(false) => parts.push("final review rejected, merged by the human".to_string()),
         None => {}
     }
-    text
+    parts.join("; ")
 }
 
 /// From what the user did, as recorded: the specs are theirs, as only they lock them.
@@ -259,6 +272,43 @@ mod tests {
             ai_review(&run, Some(false)),
             "rejected after 2 round(s), accepted by the human; final review rejected, merged \
              by the human"
+        );
+
+        let done = DeliverableRun {
+            status: DeliverableStatus::Done,
+            ..Default::default()
+        };
+        assert_eq!(ai_review(&done, None), "");
+        assert_eq!(ai_review(&done, Some(true)), "final review approved");
+        assert_eq!(
+            ai_review(&done, Some(false)),
+            "final review rejected, merged by the human"
+        );
+    }
+
+    #[test]
+    fn without_a_review_the_ai_line_is_omitted_from_mascot_and_trailers() {
+        use crate::config::settings::CommitSignature;
+        let version = env!("CARGO_PKG_VERSION");
+        let stamp = Stamp {
+            ai: String::new(),
+            human: "decided the specs".into(),
+        };
+        let mascot_ai = stamp.sign_with("body", CommitSignature::Ai, true);
+        assert!(!mascot_ai.contains("AI review"), "{mascot_ai}");
+        assert!(mascot_ai.contains(&format!("Built with PenPen {version}")), "{mascot_ai}");
+
+        let mascot_full = stamp.sign_with("body", CommitSignature::Full, true);
+        assert!(!mascot_full.contains("AI review"), "{mascot_full}");
+        assert!(mascot_full.contains("Human: decided the specs"), "{mascot_full}");
+
+        let trailer_ai = stamp.sign_with("body", CommitSignature::Ai, false);
+        assert_eq!(trailer_ai, format!("body\n\nBuilt-with: PenPen {version}"));
+
+        let trailer_full = stamp.sign_with("body", CommitSignature::Full, false);
+        assert_eq!(
+            trailer_full,
+            format!("body\n\nBuilt-with: PenPen {version}\nHuman-review: decided the specs")
         );
     }
 

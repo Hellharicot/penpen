@@ -228,10 +228,8 @@ fn merge_stamp(
     if merge_approved {
         human = format!("{human}; approved the merge");
     }
-    Ok(Stamp {
-        ai: if ai.is_empty() { "none".into() } else { ai },
-        human,
-    })
+    // No review happened: an empty `ai` omits the review line from the commit entirely.
+    Ok(Stamp { ai, human })
 }
 
 /// One commit on the branch of the user for each deliverable, from its tasks. What the
@@ -719,6 +717,38 @@ mod tests {
             let files = feature.before.changed(&feature.after).unwrap();
             assert_eq!(files, ["f.txt"]);
         });
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn without_a_review_the_commit_has_the_penguin_but_no_review_line() {
+        let (repo, dir) = feature("noreview", "main");
+        crate::harness::specs::add_spec(&dir, "Log in", "g", "w", "t", &[], &[]).unwrap();
+        let head = |repo: &Path| git_in(repo, &["rev-parse", "HEAD"]).1;
+        let mut deliverables = crate::harness::backlog::load_deliverables(&dir).unwrap();
+        deliverables.push(crate::harness::backlog::Deliverable {
+            id: "D-1".into(),
+            ..deliverable("the login", "feat", "auth")
+        });
+        crate::harness::backlog::save_deliverables(&dir, &deliverables).unwrap();
+        crate::harness::run::start_deliverable(&dir, "D-1", &head(&repo)).unwrap();
+        commit(&repo, "a.txt", "one\n");
+        crate::harness::run::finish_deliverable(&dir, "D-1", false, &head(&repo)).unwrap();
+        crate::harness::run::finish_without_review(&dir, "D-1").unwrap();
+        let brought = with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, true, false, None)
+        });
+        assert_eq!(brought.unwrap(), ["D-1"]);
+        let body = git_in(&repo, &["log", "-1", "--format=%b", "main"]).1;
+        assert!(
+            body.contains("( ^ >    Built with PenPen"),
+            "the penguin signs: {body}"
+        );
+        assert!(
+            !body.contains("AI review"),
+            "no review happened, none is claimed: {body}"
+        );
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -78,6 +78,7 @@ pub enum DeliverableStage {
     Stale,
     Building,
     Built,
+    Done,
     Reviewing,
     Reviewed,
     Merged,
@@ -85,7 +86,7 @@ pub enum DeliverableStage {
 
 impl DeliverableStage {
     pub fn is_done(self) -> bool {
-        matches!(self, Self::Reviewed | Self::Merged)
+        matches!(self, Self::Done | Self::Reviewed | Self::Merged)
     }
 
     pub fn is_active(self) -> bool {
@@ -166,7 +167,9 @@ impl HarnessProgress {
             let weight = (d.tasks_total.max(1) + 1) as f32;
             units_total += weight;
             units_done += match d.stage {
-                DeliverableStage::Reviewed | DeliverableStage::Merged => weight,
+                DeliverableStage::Done
+                | DeliverableStage::Reviewed
+                | DeliverableStage::Merged => weight,
                 DeliverableStage::Reviewing | DeliverableStage::Built => {
                     d.tasks_total.max(1) as f32 + 0.5
                 }
@@ -263,6 +266,7 @@ pub fn snapshot_from(
                     DeliverableStatus::Stale => DeliverableStage::Stale,
                     DeliverableStatus::Building => DeliverableStage::Building,
                     DeliverableStatus::Built => DeliverableStage::Built,
+                    DeliverableStatus::Done => DeliverableStage::Done,
                     DeliverableStatus::Reviewing => DeliverableStage::Reviewing,
                     DeliverableStatus::Reviewed => DeliverableStage::Reviewed,
                 },

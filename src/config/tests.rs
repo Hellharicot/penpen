@@ -373,6 +373,40 @@ fn what_penpen_keeps_is_for_its_owner_only() {
 }
 
 #[test]
+fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
+    use crate::config::settings::{AuditMode, MergeAfter};
+
+    let (defaults, _) = load("");
+    let h = defaults.harness.read();
+    assert_eq!(h.audit, AuditMode::Ask);
+    assert!(h.review_deliverables);
+    assert!(h.review_global);
+    assert!(h.reviews_enabled());
+    assert!(h.effective_review_global());
+    assert!(h.merge_review_warning().is_none());
+    drop(h);
+
+    let (off, _) = load("code:\n  audit: never\n  review_deliverables: false\n  review_global: false\n");
+    let h = off.harness.read();
+    assert_eq!(h.audit, AuditMode::Never);
+    assert!(!h.reviews_enabled());
+    assert!(!h.effective_review_global());
+    drop(h);
+
+    let (always, _) = load("code:\n  audit: always\n  merge_after: deliverable\n  review_deliverables: false\n  review_global: true\n");
+    let h = always.harness.read();
+    assert_eq!(h.audit, AuditMode::Always);
+    assert_eq!(h.merge_after, MergeAfter::Deliverable);
+    assert!(!h.effective_review_global());
+    assert!(!h.reviews_enabled());
+    assert!(h.merge_review_warning().is_some());
+    drop(h);
+
+    // Removed `ask_before_review` must be rejected by `deny_unknown_fields`.
+    assert!(ConfigFile::parse("code:\n  ask_before_review: true\n").is_err());
+}
+
+#[test]
 fn limits_are_one_or_more() {
     let code = load("code:\n  limits:\n    task_failures: 5\n").0;
     let limits = code.harness_limits();
