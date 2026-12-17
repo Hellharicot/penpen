@@ -1,7 +1,7 @@
 use super::parse::{last_word, quote_word};
 use super::REPL_COMMANDS;
 use crate::chat::{Conversation, ModelChoice, ModelStatus};
-use crate::utils::{complete_path, fuzzy_filter};
+use crate::utils::{complete_path, fuzzy_filter, resolve_home_dir};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -190,49 +190,222 @@ pub fn list_workspace_files(root: &Path) -> Vec<String> {
     files
 }
 
+fn is_path_separator(c: char) -> bool {
+    c == '/' || (cfg!(windows) && c == '\\')
+}
+
+/// Lists immediate children `(is_dir, name)` of `dir`, respecting `.gitignore` and skipping `.git`.
+/// Hidden entries are only included when `show_hidden` is true.
+fn list_directory_entries(dir: &Path, show_hidden: bool) -> Vec<(bool, String)> {
+    if !dir.is_dir() {
+        return vec![];
+    }
+    let mut entries = Vec::new();
+    let walker = ignore::WalkBuilder::new(dir)
+        .hidden(!show_hidden)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .follow_links(true)
+        .max_depth(Some(1))
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_str().unwrap_or("");
+            name != ".git"
+        })
+        .build();
+    for entry in walker.flatten() {
+        if entry.depth() == 0 {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let is_dir = entry
+            .file_type()
+            .is_some_and(|ft| ft.is_dir())
+            || entry.path().is_dir();
+        entries.push((is_dir, name.to_string()));
+    }
+    entries.sort_by(|(a_dir, a_name), (b_dir, b_name)| {
+        b_dir
+            .cmp(a_dir)
+            .then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
+            .then_with(|| a_name.cmp(b_name))
+    });
+    entries
+}
+
+/// Formats an `@path` completion value, keeping opening quotes unclosed for directories
+/// with spaces so step-by-step completion can continue inside them.
+fn format_at_value(path: &str, is_dir: bool) -> Option<String> {
+    let is_plain = !path.contains(|c: char| c.is_whitespace() || "\"'`".contains(c))
+        && (cfg!(windows) || !path.contains('\\'));
+    if is_plain {
+        return Some(format!("@{path}"));
+    }
+    let quote = ['"', '\''].into_iter().find(|v| !path.contains(*v))?;
+    if is_dir {
+        Some(format!("@{quote}{path}"))
+    } else {
+        Some(format!("@{quote}{path}{quote}"))
+    }
+}
+
 /// Returns `(at_byte_start, query_after_at)` when the cursor at `pos` is inside an `@file`
 /// mention (preceded by start-of-line or whitespace, and not in a `:command` line).
+/// Supports unclosed quotes such as `@"my dir/fi` so paths with spaces can be navigated step by step.
 pub fn active_at_token(line: &str, pos: usize) -> Option<(usize, &str)> {
     let pos = pos.min(line.len());
     let prefix = &line[..pos];
     if prefix.trim_start().starts_with(':') {
         return None;
     }
-    let token_start = prefix
-        .rfind(|c: char| c.is_whitespace())
-        .map_or(0, |i| i + prefix[i..].chars().next().map_or(1, char::len_utf8));
+    let mut token_start = 0;
+    let mut quote: Option<char> = None;
+    for (i, c) in prefix.char_indices() {
+        match quote {
+            Some(q) if q == c => quote = None,
+            Some(_) => {}
+            None if c.is_whitespace() => {
+                token_start = i + c.len_utf8();
+            }
+            None if matches!(c, '"' | '\'') => {
+                if i == token_start
+                    || (i == token_start + 1 && prefix[token_start..].starts_with('@'))
+                {
+                    quote = Some(c);
+                }
+            }
+            None => {}
+        }
+    }
     let token = &prefix[token_start..];
-    let query = token.strip_prefix('@')?;
-    Some((token_start, query))
+    let after_at = token.strip_prefix('@')?;
+    if let Some(q) = after_at.chars().next().filter(|c| matches!(c, '"' | '\'')) {
+        let inner = &after_at[q.len_utf8()..];
+        if inner.contains(q) {
+            return None;
+        }
+        return Some((token_start, inner));
+    }
+    Some((token_start, after_at))
 }
 
-/// Fuzzy-completes workspace files for an inline `@query` mention ending at `pos`.
+/// Completes `@path` mentions step-by-step like ZSH (one directory level at a time,
+/// directories first with trailing `/` and no trailing space so Tab can funnel deeper).
+/// Falls back to fuzzy matching within the current directory, then recursive workspace
+/// fuzzy matching when no prefix matches exist at the current level.
 pub fn complete_at_mention(line: &str, pos: usize) -> Option<Vec<CompletionCandidate>> {
+    const MAX_RESULTS: usize = 60;
     let (at_start, query) = active_at_token(line, pos)?;
-    let files = list_workspace_files(Path::new("."));
-    let matched: Vec<String> = if query.is_empty() {
-        files.into_iter().take(40).collect()
+    let sep_idx = query.rfind(is_path_separator).map_or(0, |i| i + 1);
+    let (dir_prefix, segment) = query.split_at(sep_idx);
+
+    if matches!(segment, "~" | "..") && (dir_prefix.is_empty() || segment == "..") {
+        let path = format!("{query}/");
+        return Some(vec![CompletionCandidate {
+            display: format!("{segment}/"),
+            value: format_at_value(&path, true)?,
+            description: String::new(),
+            span_start: at_start,
+            span_end: pos,
+            append_whitespace: false,
+        }]);
+    }
+
+    let searched = if dir_prefix.is_empty() {
+        ".".to_string()
     } else {
-        fuzzy_filter(files, |s| s.as_str(), query)
-            .into_iter()
-            .take(40)
-            .collect()
+        resolve_home_dir(dir_prefix)
     };
-    let candidates = matched
-        .into_iter()
-        .filter_map(|path| {
-            let quoted = quote_word(&path)?;
-            Some(CompletionCandidate {
-                display: path,
-                value: format!("@{quoted}"),
-                description: String::new(),
-                span_start: at_start,
-                span_end: pos,
-                append_whitespace: true,
+    let searched_path = Path::new(&searched);
+    let entries = list_directory_entries(searched_path, segment.starts_with('.'));
+
+    let matched_entries: Vec<(bool, String)> = if segment.is_empty() {
+        entries.into_iter().take(MAX_RESULTS).collect()
+    } else {
+        let lower_seg = segment.to_lowercase();
+        let mut prefix_matches: Vec<(bool, String)> = entries
+            .iter()
+            .filter(|(_, name)| name.to_lowercase().starts_with(&lower_seg))
+            .cloned()
+            .collect();
+        if !prefix_matches.is_empty() {
+            // Directories first, then exact-case prefix before case-insensitive, then alphabetical.
+            prefix_matches.sort_by(|(a_dir, a_name), (b_dir, b_name)| {
+                let a_exact = a_name.starts_with(segment);
+                let b_exact = b_name.starts_with(segment);
+                b_dir
+                    .cmp(a_dir)
+                    .then_with(|| b_exact.cmp(&a_exact))
+                    .then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
+                    .then_with(|| a_name.cmp(b_name))
+            });
+            prefix_matches.into_iter().take(MAX_RESULTS).collect()
+        } else {
+            // Same-directory fuzzy fallback when no prefix matches.
+            fuzzy_filter(entries, |(_, name)| name.as_str(), segment)
+                .into_iter()
+                .take(MAX_RESULTS)
+                .collect()
+        }
+    };
+
+    if !matched_entries.is_empty() {
+        let candidates = matched_entries
+            .into_iter()
+            .filter_map(|(is_dir, name)| {
+                let display = if is_dir { format!("{name}/") } else { name };
+                let full_path = format!("{dir_prefix}{display}");
+                let value = format_at_value(&full_path, is_dir)?;
+                Some(CompletionCandidate {
+                    display,
+                    value,
+                    description: String::new(),
+                    span_start: at_start,
+                    span_end: pos,
+                    append_whitespace: !is_dir,
+                })
             })
-        })
-        .collect();
-    Some(candidates)
+            .collect();
+        return Some(candidates);
+    }
+
+    // Recursive workspace fuzzy fallback when the user jumps straight to a nested filename
+    // (only for relative workspace paths so we never recursively walk `/` or `$HOME`).
+    if !segment.is_empty()
+        && searched_path.is_dir()
+        && !dir_prefix.starts_with('/')
+        && !dir_prefix.starts_with('~')
+        && !dir_prefix.starts_with("..")
+    {
+        let files = list_workspace_files(searched_path);
+        let candidates = fuzzy_filter(files, |s| s.as_str(), segment)
+            .into_iter()
+            .take(MAX_RESULTS)
+            .filter_map(|rel| {
+                let full_path = format!("{dir_prefix}{rel}");
+                let value = format_at_value(&full_path, false)?;
+                Some(CompletionCandidate {
+                    display: rel,
+                    value,
+                    description: String::new(),
+                    span_start: at_start,
+                    span_end: pos,
+                    append_whitespace: true,
+                })
+            })
+            .collect();
+        return Some(candidates);
+    }
+
+    Some(vec![])
 }
 
 /// Extracts existing filesystem paths referenced inline as `@path` (or `@"path with spaces"`).
@@ -512,9 +685,34 @@ mod tests {
         assert_eq!(super::active_at_token("foo@bar", 7), None);
         assert_eq!(super::active_at_token(":agent @foo", 11), None);
 
-        // Fuzzy completion finds `Cargo.toml`
+        // Step-by-step ZSH-style funnel: `@as` -> `assets/`, `@assets/s` -> `search/` first, then file
+        let step1 = super::complete_at_mention("read @as", 8).unwrap();
+        assert_eq!(step1.len(), 1);
+        assert_eq!(step1[0].display, "assets/");
+        assert_eq!(step1[0].value, "@assets/");
+        assert!(!step1[0].append_whitespace);
+
+        let step2 = super::complete_at_mention("read @assets/s", 14).unwrap();
+        assert_eq!(step2[0].display, "search/");
+        assert_eq!(step2[0].value, "@assets/search/");
+        assert!(!step2[0].append_whitespace);
+        assert!(step2.iter().any(|c| c.display == "syntaxes.bin" && c.append_whitespace));
+
+        let step3 = super::complete_at_mention("read @assets/search/t", 21).unwrap();
+        assert_eq!(step3.len(), 1);
+        assert_eq!(step3[0].display, "tavily.yaml");
+        assert_eq!(step3[0].value, "@assets/search/tavily.yaml");
+        assert!(step3[0].append_whitespace);
+
+        // Prefix completion finds `Cargo.toml`
         let cands = super::complete_at_mention("read @Carg", 10).unwrap();
         assert!(cands.iter().any(|c| c.display == "Cargo.toml" && c.value == "@Cargo.toml"));
+
+        // Recursive fuzzy fallback still finds deep files when nothing matches at current level
+        let deep = super::complete_at_mention("read @tavily", 12).unwrap();
+        assert!(deep
+            .iter()
+            .any(|c| c.value == "@assets/search/tavily.yaml" && c.append_whitespace));
 
         // Extraction picks existing files, handles trailing punctuation, skips unknown @mentions
         let extracted = super::extract_at_mention_paths(

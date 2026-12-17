@@ -2224,7 +2224,7 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
     {
         " Completions (Tab / Enter) "
     } else if app.input.has_active_at_mention() {
-        " Files (@ fuzzy · Tab / Enter) "
+        " Files (@ · Tab / Enter) "
     } else {
         " Paths (Tab / Enter) "
     };

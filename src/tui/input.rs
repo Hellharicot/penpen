@@ -290,7 +290,9 @@ impl InputBox {
                 }
                 (KeyCode::Tab, KeyModifiers::NONE) => {
                     if was_at_popup {
-                        self.apply_selected_completion();
+                        if self.accept_at_completion(true) {
+                            return InputAction::LiveComplete;
+                        }
                     } else if let Some(popup) = &mut self.completion {
                         popup.selected = (popup.selected + 1) % popup.items.len();
                     }
@@ -307,7 +309,13 @@ impl InputBox {
                     return InputAction::None;
                 }
                 (KeyCode::Enter, KeyModifiers::NONE) => {
-                    self.apply_selected_completion();
+                    if was_at_popup {
+                        if self.accept_at_completion(false) {
+                            return InputAction::LiveComplete;
+                        }
+                    } else {
+                        self.apply_selected_completion();
+                    }
                     return InputAction::None;
                 }
                 _ => {
@@ -347,11 +355,16 @@ impl InputBox {
         if action == InputAction::None
             && (self.style == EditStyle::Emacs || self.vi_mode == ViMode::Insert)
         {
-            let edited_text = matches!(
+            let edited_text = (matches!(
                 key.code,
                 KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete
             ) && !key.modifiers.contains(KeyModifiers::CONTROL)
-                && !key.modifiers.contains(KeyModifiers::ALT);
+                && !key.modifiers.contains(KeyModifiers::ALT))
+                || (key.modifiers == KeyModifiers::CONTROL
+                    && matches!(
+                        key.code,
+                        KeyCode::Char('w') | KeyCode::Char('h') | KeyCode::Backspace
+                    ));
             if edited_text && self.has_active_at_mention() {
                 return InputAction::LiveComplete;
             }
@@ -823,6 +836,48 @@ impl InputBox {
         }
     }
 
+    /// Accepts an `@file` completion from the live popup.
+    /// On `Tab` (`allow_lcp = true`), extends to the longest common prefix when multiple
+    /// candidates share a longer prefix and the user hasn't moved off index 0 (ZSH-style).
+    /// Returns `true` when the popup should immediately refresh (partial prefix or directory).
+    fn accept_at_completion(&mut self, allow_lcp: bool) -> bool {
+        let Some(popup) = self.completion.take() else {
+            return false;
+        };
+        if popup.items.is_empty() {
+            return false;
+        }
+        if allow_lcp && popup.selected == 0 && popup.items.len() > 1 && self.row < self.lines.len()
+        {
+            let first = &popup.items[0];
+            let line = &self.lines[self.row];
+            let start = first.span_start.min(line.len());
+            let end = first.span_end.min(line.len()).max(start);
+            let current = &line[start..end];
+            let lcp = longest_common_prefix(&popup.items);
+            if lcp.len() > current.len()
+                && lcp.to_lowercase().starts_with(&current.to_lowercase())
+            {
+                let partial = CompletionCandidate {
+                    display: lcp.clone(),
+                    value: lcp,
+                    description: String::new(),
+                    span_start: start,
+                    span_end: end,
+                    append_whitespace: false,
+                };
+                self.apply_completion(&partial);
+                return self.has_active_at_mention();
+            }
+        }
+        if let Some(cand) = popup.items.get(popup.selected) {
+            let continue_funnel = !cand.append_whitespace;
+            self.apply_completion(cand);
+            return continue_funnel && self.has_active_at_mention();
+        }
+        false
+    }
+
     fn apply_selected_completion(&mut self) {
         if let Some(popup) = self.completion.take()
             && let Some(cand) = popup.items.get(popup.selected)
@@ -1257,6 +1312,28 @@ fn save_history_file(path: &Path, items: &[String]) {
     let _ = fs::write(path, out);
 }
 
+fn longest_common_prefix(items: &[CompletionCandidate]) -> String {
+    let Some(first) = items.first() else {
+        return String::new();
+    };
+    let mut prefix: Vec<char> = first.value.chars().collect();
+    for item in &items[1..] {
+        let mut common = 0;
+        for (a, b) in prefix.iter().zip(item.value.chars()) {
+            if *a == b {
+                common += 1;
+            } else {
+                break;
+            }
+        }
+        prefix.truncate(common);
+        if prefix.is_empty() {
+            break;
+        }
+    }
+    prefix.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EditStyle, InputAction, InputBox, ViMode};
@@ -1569,5 +1646,97 @@ mod tests {
         input.set_completions_live(vec![cands[0].clone()]);
         assert!(input.completion.is_some());
         assert_eq!(input.text(), "Explain @m");
+    }
+
+    #[test]
+    fn at_mention_tab_funnels_step_by_step_like_zsh() {
+        let mut input = InputBox::new(EditStyle::Emacs);
+        let refresh = |input: &mut InputBox| {
+            let cands = input.fallback_completions(StateFlags::empty());
+            input.set_completions_live(cands);
+        };
+
+        // Type `@as` -> only `assets/` matches
+        for ch in "@as".chars() {
+            let action = input.handle_key(key(KeyCode::Char(ch)), StateFlags::empty());
+            assert_eq!(action, InputAction::LiveComplete);
+            refresh(&mut input);
+        }
+        assert_eq!(input.text(), "@as");
+        assert_eq!(input.completion.as_ref().unwrap().items.len(), 1);
+        assert_eq!(input.completion.as_ref().unwrap().items[0].display, "assets/");
+
+        // Tab accepts `@assets/` without space and requests live refresh for children
+        let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        assert_eq!(input.text(), "@assets/");
+        refresh(&mut input);
+        assert!(input
+            .completion
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|c| c.display == "search/"));
+
+        // Type `s` -> `search/` is #0 (dir before file `syntaxes.bin`)
+        let action = input.handle_key(key(KeyCode::Char('s')), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        refresh(&mut input);
+        assert_eq!(input.completion.as_ref().unwrap().items[0].display, "search/");
+
+        // Tab accepts `@assets/search/` and requests live refresh for children
+        let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        assert_eq!(input.text(), "@assets/search/");
+        refresh(&mut input);
+        assert!(input
+            .completion
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .any(|c| c.display == "tavily.yaml"));
+
+        // Type `t` -> `tavily.yaml`, Tab finishes with trailing space and closes popup
+        let action = input.handle_key(key(KeyCode::Char('t')), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        refresh(&mut input);
+        let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
+        assert_eq!(action, InputAction::None);
+        assert_eq!(input.text(), "@assets/search/tavily.yaml ");
+        assert!(input.completion.is_none());
+    }
+
+    #[test]
+    fn at_mention_tab_extends_longest_common_prefix_before_picking() {
+        let mut input = InputBox::new(EditStyle::Emacs);
+        for ch in "@Car".chars() {
+            assert_eq!(
+                input.handle_key(key(KeyCode::Char(ch)), StateFlags::empty()),
+                InputAction::LiveComplete
+            );
+            let cands = input.fallback_completions(StateFlags::empty());
+            input.set_completions_live(cands);
+        }
+        // `Cargo.lock` and `Cargo.toml` share `@Cargo.` -> first Tab extends to `@Cargo.`
+        let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
+        assert_eq!(action, InputAction::LiveComplete);
+        assert_eq!(input.text(), "@Cargo.");
+        let cands = input.fallback_completions(StateFlags::empty());
+        input.set_completions_live(cands);
+
+        // Typing `t` narrows to `Cargo.toml`, then Tab inserts `@Cargo.toml `
+        assert_eq!(
+            input.handle_key(key(KeyCode::Char('t')), StateFlags::empty()),
+            InputAction::LiveComplete
+        );
+        let cands = input.fallback_completions(StateFlags::empty());
+        input.set_completions_live(cands);
+        assert_eq!(
+            input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
+            InputAction::None
+        );
+        assert_eq!(input.text(), "@Cargo.toml ");
     }
 }

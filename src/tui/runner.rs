@@ -829,6 +829,13 @@ fn run_ui_thread(
                                     app.input.fallback_completions(app.status.flags)
                                 };
                                 app.input.set_completions(candidates);
+                                if app.input.completion.is_none()
+                                    && app.input.has_active_at_mention()
+                                    && let Some((line, byte_pos)) = app.input.completion_query()
+                                {
+                                    let next = complete_at_mention(line, byte_pos).unwrap_or_default();
+                                    app.input.set_completions_live(next);
+                                }
                             }
                         }
                         AppCommand::LiveComplete => {
