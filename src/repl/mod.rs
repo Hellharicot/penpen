@@ -4,5 +4,8 @@ mod commands;
 mod completer;
 mod parse;
 
-pub use self::commands::{REPL_COMMANDS, run_repl_command, send_message};
-pub use self::completer::{CompletionCandidate, complete_inline_path, complete_line};
+pub use self::commands::{REPL_COMMANDS, manage_attachments, run_repl_command, send_message};
+pub use self::completer::{
+    CompletionCandidate, active_at_token, complete_at_mention, complete_inline_path, complete_line,
+    extract_at_mention_paths,
+};

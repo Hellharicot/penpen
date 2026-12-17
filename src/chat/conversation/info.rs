@@ -21,12 +21,14 @@ where
 impl Conversation {
     pub fn info(&self) -> Result<String> {
         if let Some(session) = &self.session {
-            session.export()
-        } else if let Some(role) = &self.role {
-            Ok(role.export())
-        } else {
-            self.sysinfo()
+            if session.is_named() || !session.is_empty() {
+                return session.export();
+            }
+            if session.role_name().is_some() {
+                return Ok(session.to_role().export());
+            }
         }
+        self.sysinfo()
     }
 
     /// What `:set` changes, with the values now.
@@ -106,7 +108,6 @@ impl Conversation {
                 self.settings.tools.read().function_calling.to_string(),
             ),
             ("stream", self.settings.run.read().stream.to_string()),
-            ("save", self.settings.sessions.read().save.to_string()),
             ("keybindings", self.settings.tui.read().keybindings.clone()),
             ("wrap", wrap),
             (
@@ -121,8 +122,19 @@ impl Conversation {
                 "show_thinking",
                 self.settings.display.read().show_thinking.to_string(),
             ),
+            (
+                "show_tools",
+                self.settings.display.read().show_tools.to_string(),
+            ),
             ("ask_before", self.settings.ask_before().name().to_string()),
             ("auto_mode", self.settings.auto_mode().name().to_string()),
+            (
+                "default_auto_mode",
+                {
+                    let d = self.settings.tui.read().default_auto_mode;
+                    format!("chat={}, code={}", d.chat.name(), d.code.name())
+                },
+            ),
             ("config_file", display_path(&paths::config_file())),
             ("clients_file", display_path(&paths::clients_file())),
             (
@@ -133,7 +145,6 @@ impl Conversation {
             ("sessions_dir", display_path(&self.sessions_dir())),
             ("tools_dir", display_path(&paths::tools_dir())),
             ("agents_dir", display_path(&paths::agents_dir())),
-            ("messages_file", display_path(&self.messages_file())),
         ];
         if let Some((_, log_path)) = log_config() {
             items.push(("log_path", display_path(&log_path)));

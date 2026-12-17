@@ -1,17 +1,22 @@
 //! Showing a session's history in the terminal, and how full its context is.
 use super::Session;
 use crate::chat::attachments::resolve_data_url;
+#[cfg(test)]
+use crate::chat::conversation::format_cost;
 use crate::chat::conversation::{
-    SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block, format_cost,
+    SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };
 use crate::chat::message_display::render_input;
+#[cfg(test)]
 use crate::chat::role::RoleLike;
 use crate::client::{Message, MessageContent, MessageRole};
 use crate::function::format_tool_detail;
+#[cfg(test)]
 use crate::render::MarkdownRender;
 use crate::utils::{extract_think_tag, strip_think_tag};
 use crate::utils::ui::{self, Message as UiMessage};
 
+#[cfg(test)]
 use anyhow::Result;
 
 /// Extracts the inner bullets of a `<session_state>…</session_state>` block from a system message.
@@ -28,6 +33,7 @@ fn extract_summary_body(messages: &[Message]) -> Option<String> {
 
 impl Session {
     /// Formats the metadata header lines (path, model, usage, compression stats) without messages.
+    #[cfg(test)]
     pub fn render_metadata(&self) -> String {
         let mut items = vec![];
 
@@ -170,6 +176,7 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     pub fn render(&self, render: &mut MarkdownRender) -> Result<String> {
         let mut lines: Vec<String> = self
             .render_metadata()
@@ -262,6 +269,7 @@ fn emit_history_message(
     }
 }
 
+#[cfg(test)]
 fn render_plain_message(
     message: &Message,
     render: &mut MarkdownRender,

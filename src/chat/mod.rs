@@ -24,7 +24,7 @@ pub use self::agents::{
 pub use self::attachments::Attachments;
 pub use self::context::AppContext;
 pub use self::conversation::{
-    Conversation, Kind, LastMessage, ModelChoice, ModelStatus, Request, TEMP_SESSION_NAME,
+    Conversation, Kind, LastMessage, ModelChoice, ModelStatus, Request,
     TokenUsage,
 };
 pub use self::dev_mode::DevMode;

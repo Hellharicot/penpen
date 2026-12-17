@@ -1,14 +1,7 @@
 use crate::chat::{Conversation, Input};
-use crate::client::{MessageContentToolCalls, ToolResult};
-use crate::config::{ensure_parent_exists, paths};
-use crate::utils::{get_env_name, now};
+use crate::client::ToolResult;
 
-use anyhow::{Context, Result};
-
-use std::env;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
+use anyhow::Result;
 
 /// The answer that a turn gets when it failed after some of its tools ran.
 pub(in crate::chat) const STOPPED: &str =
@@ -48,13 +41,6 @@ impl LastMessage {
 }
 
 impl Conversation {
-    pub fn messages_file(&self) -> PathBuf {
-        match env::var(get_env_name("messages_file")) {
-            Ok(value) => PathBuf::from(value),
-            Err(_) => paths::local_path(paths::MESSAGES_FILE_NAME),
-        }
-    }
-
     pub fn before_chat_completion(&mut self, input: &Input) -> Result<()> {
         self.last_message = Some(LastMessage {
             is_unanswered: true,
@@ -105,47 +91,7 @@ impl Conversation {
     pub(in crate::chat) fn save_message(&mut self, input: &Input, output: &str) -> Result<()> {
         if let Some(session) = input.session_mut(&mut self.session) {
             session.add_message(input, output)?;
-            return Ok(());
         }
-
-        if !self.settings.sessions.read().save {
-            return Ok(());
-        }
-        let mut file = self.open_message_file()?;
-        if output.is_empty() && input.tool_rounds().is_empty() {
-            return Ok(());
-        }
-        let now = now();
-        let summary = input.summary();
-        let raw_input = input.raw();
-        let scope = match input.role().is_derived() {
-            true => String::new(),
-            false => format!(" ({})", input.role().name()),
-        };
-        let mut tool_calls = String::new();
-        for MessageContentToolCalls { tool_results, text } in input.tool_rounds() {
-            let mut lines = vec!["<tool_calls>".to_string()];
-            if !text.is_empty() {
-                lines.push(text.clone());
-            }
-            lines.push(serde_json::to_string(tool_results).unwrap_or_default());
-            lines.push("</tool_calls>\n".to_string());
-            tool_calls.push_str(&lines.join("\n"));
-        }
-        let output = format!(
-            "# CHAT: {summary} [{now}]{scope}\n{raw_input}\n--------\n{tool_calls}{output}\n--------\n\n",
-        );
-        file.write_all(output.as_bytes())
-            .with_context(|| "Failed to save message")
-    }
-
-    pub(in crate::chat) fn open_message_file(&self) -> Result<File> {
-        let path = self.messages_file();
-        ensure_parent_exists(&path)?;
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("Failed to create/append {}", path.display()))
+        Ok(())
     }
 }

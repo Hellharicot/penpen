@@ -1,6 +1,6 @@
 use crate::chat::conversation::ContextSize;
 use crate::chat::session::Session;
-use crate::chat::{Attachments, DevMode, LastMessage, Role, StateFlags, TokenUsage};
+use crate::chat::{Attachments, DevMode, LastMessage, StateFlags, TokenUsage};
 use crate::client::Model;
 use crate::config::WorkingMode;
 use crate::config::settings::{Settings, Shared};
@@ -27,8 +27,6 @@ pub struct Conversation {
     pub last_message: Option<LastMessage>,
     /// Goes with the next message.
     pub attachments: Option<Attachments>,
-    /// The agent in use outside of a session. A session keeps its own.
-    pub role: Option<Role>,
     pub session: Option<Session>,
     /// Where its tools work, when that is not the folder of the process.
     pub workdir: Option<PathBuf>,
@@ -63,7 +61,6 @@ impl Default for Conversation {
             model: Default::default(),
             last_message: None,
             attachments: None,
-            role: None,
             session: None,
             workdir: None,
             is_delegate: false,
@@ -92,7 +89,6 @@ impl Clone for Conversation {
             model: self.model.clone(),
             last_message: self.last_message.clone(),
             attachments: self.attachments.clone(),
-            role: self.role.clone(),
             session: self.session.clone(),
             workdir: self.workdir.clone(),
             is_delegate: self.is_delegate,
@@ -117,13 +113,18 @@ impl Conversation {
             if session.role_name().is_some() {
                 flags |= StateFlags::AGENT;
             }
-        } else if self.role.is_some() {
-            flags |= StateFlags::AGENT;
         }
         if self.working_mode.is_dev() {
             flags |= StateFlags::DEV;
         }
         flags
+    }
+
+    /// Ensures an active unnamed session exists in CHAT/REPL mode.
+    pub fn ensure_session(&mut self) {
+        if self.session.is_none() && !self.working_mode.is_dev() {
+            self.session = Some(Session::new(self, None));
+        }
     }
 
     /// Switch the working mode of the current process only (never persisted on disk).
@@ -141,6 +142,7 @@ impl Conversation {
             self.exit_session()?;
         }
         self.working_mode = mode;
+        self.settings.apply_default_auto_mode(mode);
         self.forget_turn();
         // Re-resolve the base model for the new mode when no role/session/agent
         // overrides it, so `:info` reflects the mode's model immediately.

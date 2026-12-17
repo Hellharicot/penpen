@@ -63,7 +63,15 @@ impl Conversation {
                 _ => None,
             }
         };
-        let segments = self.settings.tui.read().status.clone();
+        let (segments, separator) = {
+            let tui = self.settings.tui.read();
+            (tui.status.clone(), tui.status_separator.clone())
+        };
+        let sep = if separator.is_empty() {
+            " ".to_string()
+        } else {
+            format!(" {separator} ")
+        };
         let mut out = vec![];
         for segment in segments {
             let mut text = String::new();
@@ -76,7 +84,7 @@ impl Conversation {
                 match previous {
                     None => {}
                     Some("penpen") => text.push(' '),
-                    Some(_) => text.push_str(" │ "),
+                    Some(_) => text.push_str(&sep),
                 }
                 text.push_str(&part);
                 previous = Some(field);
@@ -163,9 +171,7 @@ impl Conversation {
         if self.settings.run.read().stream {
             output.insert("stream", "true".to_string());
         }
-        if self.settings.sessions.read().save {
-            output.insert("save", "true".to_string());
-        }
+
         if let Some(wrap) = &self.settings.display.read().wrap
             && wrap != "no"
         {
@@ -175,7 +181,9 @@ impl Conversation {
             output.insert("agent", role.name().to_string());
         }
         if let Some(session) = &self.session {
-            output.insert("session", session.name().to_string());
+            if let Some(name) = session.name() {
+                output.insert("session", name.to_string());
+            }
             output.insert("dirty", session.dirty().to_string());
             let (billed_in, billed_cached, billed_out) = session.usage_tokens();
             // Billed totals, same as `:stats`: no context estimation here.

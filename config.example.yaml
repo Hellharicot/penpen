@@ -13,7 +13,7 @@ models:
 
 # ---- What PenPen starts with ----
 start:
-  session: null                   # A session, or `temp` for one that has no name yet
+  session: null                   # A named session to resume on startup
   agent: null                     # An agent, such as coder. Unset: none, only the model
 
 # ---- The TUI ----
@@ -24,6 +24,7 @@ tui:
   wrap_code: false
   highlight: true                 # Colors in the answers
   show_thinking: true             # What the model thinks before it answers
+  show_tools: true                # Expand tool call details by default (Alt+T toggles)
   mascot: true                    # PenPen: it follows replies as they arrive, and reacts
   mascot_speech_chance: 5         # % chance (0-100) PenPen says a comic-style quip on reactions
   # The status line above the input: segments, in this order. Each has fields, and the colors
@@ -32,16 +33,18 @@ tui:
   # mode, model, reasoning, agent, session, branch (that of CODE mode), tokens, context (how
   # full the last request left it), cached (the share of input read from the cache), cost.
   status:
-    - fields: [mode]
-      background: blue
-      text: black
-    - fields: [penpen, model, reasoning, agent, session]
-      background: bright_black
-      text: bright_white
+    - fields: [mode, penpen, model, reasoning, agent, session]
+      # Unset background blends the active input border color with the terminal background.
     - fields: [tokens, cost]
   status_style: blocks            # Segments on blocks, linked to the input. Or plain: one line
+  status_separator: '·'           # Separator between status bar items (e.g. '·', '⋅', '│')
   # Auto-approval modes cycled with Shift+Tab: normal, test, yes_man, yolo (`yolo` excluded by default)
   auto_modes: [normal, test, yes_man]
+  # Default auto-approval mode for each new session (normal, test, yes_man, yolo).
+  # Can also be a single mode for both CHAT and CODE, or set via `:auto default`.
+  default_auto_mode:
+    chat: normal
+    code: normal
 
 # ---- Colors ----
 # PenPen uses the 16 colors of your terminal, so it takes the look of its theme. To change
@@ -85,7 +88,6 @@ tools:
 
 # ---- What is kept of your conversations ----
 history:
-  save: false                     # Writes what is said outside of sessions in messages.md
   save_session: null              # true, false, or null to ask when leaving one
   compress_threshold: 32000       # Compresses a session that has this many tokens
   compress_keep_last: 6           # Messages kept as they are

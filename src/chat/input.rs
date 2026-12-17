@@ -19,6 +19,7 @@ const SUMMARY_MAX_WIDTH: usize = 80;
 pub struct Input {
     config: AppContext,
     text: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     raw: (String, Vec<String>),
     last_reply: Option<String>,
     regenerate: bool,
@@ -254,6 +255,7 @@ impl Input {
         }
     }
 
+    #[cfg(test)]
     pub fn raw(&self) -> String {
         let (text, files) = &self.raw;
         let mut segments = files.to_vec();

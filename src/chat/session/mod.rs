@@ -81,7 +81,7 @@ pub struct Session {
     #[serde(skip)]
     role_prompt: String,
     #[serde(skip)]
-    name: String,
+    name: Option<String>,
     #[serde(skip)]
     path: Option<String>,
     #[serde(skip)]
@@ -97,10 +97,10 @@ fn is_zero(v: &usize) -> bool {
 }
 
 impl Session {
-    pub fn new(config: &Conversation, name: &str) -> Self {
+    pub fn new(config: &Conversation, name: Option<&str>) -> Self {
         let role = config.extract_role();
         let mut session = Self {
-            name: name.to_string(),
+            name: name.map(str::to_string),
             save_session: config.settings.sessions.read().save_session,
             ..Default::default()
         };
@@ -113,8 +113,16 @@ impl Session {
         self.messages.is_empty() && self.compressed_messages.is_empty()
     }
 
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    pub fn display_name(&self) -> &str {
+        self.name.as_deref().unwrap_or("unnamed")
+    }
+
+    pub fn is_named(&self) -> bool {
+        self.name.is_some()
     }
 
     pub fn role_name(&self) -> Option<&str> {

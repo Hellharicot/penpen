@@ -26,14 +26,16 @@ tui:
   status:
     - { fields: [penpen, mode], background: '#b4befe', text: black }
     - fields: [model, cost]
+  status_separator: '⋅'
   highlight: false
   show_thinking: false
+  show_tools: false
+  default_auto_mode: { chat: normal, code: test }
   wrap: "80"
   wrap_code: true
 colors: { reply: { list_marker: '#7aa2f7' } }
 tools: { enabled: false, use: fs, max_output_chars: 8, keep_last_turns: 3 }
 history:
-  save: true
   save_session: true
   compress_threshold: 123
   compress_keep_last: 3
@@ -67,6 +69,7 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(tui.keybindings, "vi");
     assert_eq!(tui.editor.as_deref(), Some("vim"));
     assert_eq!(tui.status.len(), 2);
+    assert_eq!(tui.status_separator, "⋅");
     assert_eq!(tui.status[0].fields, ["penpen", "mode"]);
     assert_eq!(
         tui.status[0].background(),
@@ -74,8 +77,16 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     );
     assert_eq!(tui.status[1].background(), None);
 
+    assert_eq!(
+        tui.default_auto_mode,
+        crate::config::settings::DefaultAutoMode {
+            chat: crate::config::settings::AutoMode::Normal,
+            code: crate::config::settings::AutoMode::Test,
+        }
+    );
+
     let display = settings.display.read();
-    assert!(!display.highlight && !display.show_thinking && display.wrap_code);
+    assert!(!display.highlight && !display.show_thinking && !display.show_tools && display.wrap_code);
     let accent = display.palette.color(crate::utils::style::Role::ListMarker);
     assert_eq!(accent, crate::utils::style::Color::Rgb(0x7a, 0xa2, 0xf7));
     assert_eq!(display.wrap.as_deref(), Some("80"));
@@ -87,7 +98,7 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(tools.tool_output_mask_keep_last, 3);
 
     let sessions = settings.sessions.read();
-    assert!(sessions.save && !sessions.compress_merge);
+    assert!(!sessions.compress_merge);
     assert_eq!(sessions.save_session, Some(true));
     assert_eq!(sessions.compress_threshold, 123);
     assert_eq!(sessions.compress_keep_last, 3);
@@ -328,7 +339,7 @@ models:
 start: {}
 tui: {}
 tools: { enabled: false, use: none }
-history: { save: false }
+history: { compress_merge: false }
 files: {}
 code: {}
 requests: {}
@@ -375,4 +386,39 @@ fn limits_are_one_or_more() {
         let err = ConfigFile::parse(&format!("code:\n  limits:\n    {name}: 0\n")).unwrap_err();
         assert!(err.to_string().contains(name), "{err}");
     }
+}
+
+#[test]
+fn default_auto_mode_supports_scalar_map_and_defaults_to_normal() {
+    use crate::config::settings::{AutoMode, DefaultAutoMode};
+
+    let (empty, _) = load("");
+    assert_eq!(
+        empty.tui.read().default_auto_mode,
+        DefaultAutoMode {
+            chat: AutoMode::Normal,
+            code: AutoMode::Normal,
+        }
+    );
+
+    let (scalar, _) = load("tui:\n  default_auto_mode: test\n");
+    assert_eq!(
+        scalar.tui.read().default_auto_mode,
+        DefaultAutoMode {
+            chat: AutoMode::Test,
+            code: AutoMode::Test,
+        }
+    );
+
+    let (partial_map, _) = load("tui:\n  default_auto_mode:\n    code: yes_test\n");
+    assert_eq!(
+        partial_map.tui.read().default_auto_mode,
+        DefaultAutoMode {
+            chat: AutoMode::Normal,
+            code: AutoMode::Test,
+        }
+    );
+
+    let err = ConfigFile::parse("tui:\n  default_auto_mode:\n    other: test\n").unwrap_err();
+    assert!(err.to_string().contains("other"), "{err}");
 }

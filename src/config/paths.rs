@@ -12,9 +12,10 @@ pub(crate) const CLIENTS_FILE_NAME: &str = "clients.yaml";
 
 pub(crate) const ENV_FILE_NAME: &str = ".env";
 
-pub(crate) const MESSAGES_FILE_NAME: &str = "messages.md";
 
 pub(crate) const HISTORY_FILE_NAME: &str = "history.txt";
+
+pub(crate) const UI_STATE_FILE_NAME: &str = "ui_state.yaml";
 
 pub(crate) const SESSIONS_DIR_NAME: &str = "sessions";
 
@@ -107,6 +108,11 @@ pub fn clients_file() -> PathBuf {
 /// Persistent input history for the interactive TUI.
 pub fn history_file() -> PathBuf {
     local_path(HISTORY_FILE_NAME)
+}
+
+/// Persistent UI display toggles and interactive `:auto default` preferences.
+pub fn ui_state_file() -> PathBuf {
+    local_path(UI_STATE_FILE_NAME)
 }
 
 pub fn env_file() -> PathBuf {

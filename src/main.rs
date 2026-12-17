@@ -120,20 +120,28 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
 
     set_debug(cli.debug);
 
-    if let Some(prompt) = &cli.prompt {
-        config.conversation.write().use_prompt(prompt)?;
-    } else if let Some(name) = &cli.agent {
-        if is_internal_agent_name(name) {
-            bail!("`{name}` belongs to CODE mode: its agents only run there");
-        }
-        config.conversation.write().use_agent(name)?;
+    // `penpen -s` without a name is a no-op since CHAT always starts in a session.
+    // A new/empty session takes `-a`/`--prompt`; one that has messages keeps its own.
+    if let Some(Some(name)) = &cli.session
+        && name != "temp"
+    {
+        config.conversation.write().use_session(Some(name))?;
     }
-    // A new session takes the agent; one that has messages keeps its own.
-    if let Some(session) = &cli.session {
-        config
-            .conversation
-            .write()
-            .use_session(session.as_ref().map(|v| v.as_str()))?;
+    let session_empty = config
+        .conversation
+        .read()
+        .session
+        .as_ref()
+        .is_none_or(|s| s.is_empty());
+    if session_empty {
+        if let Some(prompt) = &cli.prompt {
+            config.conversation.write().use_prompt(prompt)?;
+        } else if let Some(name) = &cli.agent {
+            if is_internal_agent_name(name) {
+                bail!("`{name}` belongs to CODE mode: its agents only run there");
+            }
+            config.conversation.write().use_agent(name)?;
+        }
     }
     if cli.list_sessions {
         let sessions = config.conversation.read().list_sessions().join("\n");

@@ -51,8 +51,6 @@ impl Conversation {
     pub fn current_model(&self) -> Model {
         if let Some(session) = self.session.as_ref() {
             session.model().clone()
-        } else if let Some(role) = self.role.as_ref() {
-            role.model().clone()
         } else {
             // No role/session/agent override: the base model follows the working
             // mode (code_model in CODE). `self.model` is only a fallback when the
@@ -103,8 +101,6 @@ impl Conversation {
     pub fn role_like_mut(&mut self) -> Option<&mut dyn RoleLike> {
         if let Some(session) = self.session.as_mut() {
             Some(session)
-        } else if let Some(role) = self.role.as_mut() {
-            Some(role)
         } else {
             None
         }
@@ -113,8 +109,6 @@ impl Conversation {
     pub fn extract_role(&self) -> Role {
         if let Some(session) = self.session.as_ref() {
             session.to_role()
-        } else if let Some(role) = self.role.as_ref() {
-            role.clone()
         } else {
             let mut role = Role::default();
             role.batch_set(

@@ -1,22 +1,18 @@
 use crate::chat::session::{SOME_WITHOUT_PRICE, Session, check_session_name, dated_name};
 use crate::chat::{
-    AppContext, Conversation, Input, LastMessage, Request, Role, RoleLike, TokenUsage,
-    chat_completions,
+    AppContext, Conversation, Input, Request, Role, RoleLike, TokenUsage, chat_completions,
 };
 use crate::client::{MessageContent, MessageRole, Model, init_client};
 use crate::config::paths;
-use crate::render::{MarkdownRender, render_options};
+
 use crate::utils::icons::WORKING;
-use crate::utils::{edit_file, get_env_name, list_file_names, strip_think_tag};
+use crate::utils::{get_env_name, list_file_names, strip_think_tag};
 
 use anyhow::{Context, Error, Result, bail};
 use log::warn;
 
 use std::env;
-use std::fs::rename;
 use std::path::{Path, PathBuf};
-
-pub const TEMP_SESSION_NAME: &str = "temp";
 const MAX_TRANSCRIPT_TOOL_CHARS: usize = 600;
 
 pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
@@ -170,68 +166,30 @@ impl Conversation {
         if self.session.is_some() {
             self.exit_session()?;
         }
-        let mut session;
-        match session_name {
-            None | Some(TEMP_SESSION_NAME) => {
-                self.set_saved_temp_aside()?;
-                session = Some(Session::new(self, TEMP_SESSION_NAME));
-            }
+        let session = match session_name {
+            None => Session::new(self, None),
             Some(name) => {
                 let session_path = self.session_file(name);
                 if !session_path.exists() {
-                    session = Some(Session::new(self, name));
+                    Session::new(self, Some(name))
                 } else {
-                    session = Some(Session::load(self, name, &session_path)?);
+                    Session::load(self, name, &session_path)?
                 }
             }
-        }
-        if let Some(session) = session.as_mut()
-            && session.is_empty()
-            && let Some(LastMessage {
-                input,
-                output,
-                continuous,
-                ..
-            }) = &self.last_message
-            && (*continuous && !output.is_empty())
-        {
-            let question = "Start a session that incorporates the last question and answer?";
-            if crate::utils::ui::confirm(question, false) == Some(true) {
-                session.add_message(input, output)?;
-            }
-        }
-        self.session = session;
+        };
+        self.session = Some(session);
+        self.settings.apply_default_auto_mode(self.working_mode);
         self.forget_turn();
         Ok(())
     }
 
     /// A session that is never saved, and leaves the saved ones as they are.
     pub fn start_unsaved_session(&mut self) {
-        let mut session = Session::new(self, TEMP_SESSION_NAME);
+        let mut session = Session::new(self, None);
         session.set_save_session(Some(false));
         self.session = Some(session);
+        self.settings.apply_default_auto_mode(self.working_mode);
         self.forget_turn();
-    }
-
-    /// A new temporary session starts empty, and what was saved of the one before is kept with
-    /// the other saved ones, in `_/`.
-    fn set_saved_temp_aside(&self) -> Result<()> {
-        let file = self.session_file(TEMP_SESSION_NAME);
-        if !file.exists() {
-            return Ok(());
-        }
-        let dir = self.sessions_dir().join("_");
-        let name = dated_name(&dir);
-        let kept = dir.join(format!("{name}.yaml"));
-        paths::ensure_parent_exists(&kept)?;
-        rename(&file, &kept).with_context(|| {
-            format!("Failed to keep the saved '{TEMP_SESSION_NAME}' session as '_/{name}'")
-        })?;
-        crate::utils::ui::say!(
-            Dim,
-            "The temporary session saved before is kept: `:session _/{name}` opens it."
-        );
-        Ok(())
     }
 
     /// `:stats`: the totals of the session, or of CODE mode, each with what the last turn
@@ -308,16 +266,6 @@ impl Conversation {
         Ok(output)
     }
 
-    pub fn session_info(&self) -> Result<String> {
-        if let Some(session) = &self.session {
-            let render_options = render_options(&self.settings.display.read())?;
-            let mut markdown_render = MarkdownRender::init(render_options)?;
-            session.render(&mut markdown_render)
-        } else {
-            bail!("No session")
-        }
-    }
-
     pub fn exit_session(&mut self) -> Result<()> {
         if let Some(mut session) = self.session.take() {
             // DEV sessions are never written to `sessions/`.
@@ -336,13 +284,28 @@ impl Conversation {
     pub fn save_session(&mut self, name: Option<&str>) -> Result<()> {
         if self.working_mode.is_dev() {
             bail!(
-                "`:session save` is forbidden in CODE mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
+                "`:save` is forbidden in CODE mode (pilot sessions live only in RAM, nothing is written to `sessions/`)."
             );
         }
         let session_name = match &self.session {
             Some(session) => match name {
                 Some(v) => v.to_string(),
-                None => session.name().to_string(),
+                None => match session.name() {
+                    Some(existing) => existing.to_string(),
+                    None if self.working_mode.is_repl() => {
+                        let Some(chosen) =
+                            crate::utils::ui::ask_valid("Session name:", check_session_name)
+                        else {
+                            bail!("The session was not saved");
+                        };
+                        chosen
+                    }
+                    None => {
+                        let dir = self.sessions_dir().join("_");
+                        paths::ensure_parent_exists(&dir)?;
+                        format!("_/{}", dated_name(&dir))
+                    }
+                },
             },
             None => bail!("No session"),
         };
@@ -351,28 +314,6 @@ impl Conversation {
         if let Some(session) = self.session.as_mut() {
             session.save(&session_name, &session_path, self.working_mode.is_repl())?;
         }
-        Ok(())
-    }
-
-    pub fn edit_session(&mut self) -> Result<()> {
-        let name = match &self.session {
-            Some(session) => session.name().to_string(),
-            None => bail!("No session"),
-        };
-        let session_path = self.session_file(&name);
-        self.save_session(Some(&name))?;
-        let editor = self.settings.tui.read().editor()?;
-        edit_file(&editor, &session_path).with_context(|| {
-            format!(
-                "Failed to edit '{}' with '{editor}'",
-                session_path.display()
-            )
-        })?;
-        let mut session = Session::load(self, &name, &session_path)?;
-        session.set_context(None);
-        self.session = Some(session);
-        self.forget_turn();
-        self.discontinuous_last_message();
         Ok(())
     }
 
@@ -543,7 +484,7 @@ mod tests {
             config.settings.providers.write().clients =
                 vec![ProviderEntry::new("openai", vec![data])];
         }
-        let mut session = Session::new(&config, "temp");
+        let mut session = Session::new(&config, None);
         session.set_model(model);
         session.add_usage(14_714_332, 80_408, 92_106, Some(19.0));
         session.messages_mut().push(Message::new(
@@ -823,7 +764,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, "temp");
+        let mut session = Session::new(&config, None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -868,7 +809,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, "temp");
+        let mut session = Session::new(&config, None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
@@ -973,7 +914,7 @@ mod tests {
         model.data_mut().max_input_tokens = Some(128_000);
         config.chat_model = model.id();
         config.model = model.clone();
-        let mut session = Session::new(&config, "temp");
+        let mut session = Session::new(&config, None);
         session.set_model(model);
         session.messages_mut().push(Message::new(
             MessageRole::User,
