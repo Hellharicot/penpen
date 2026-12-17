@@ -1,7 +1,7 @@
 //! Ratatui rendering for PenPen's multi-circuit TUI: tabs, split panes,
 //! full 4-line mascot to the left of the input box, completion popup, status bar, and modals.
 use super::app::{MascotPose, TuiApp};
-use super::buffer::format_elapsed;
+use super::buffer::{CopyLine, format_elapsed};
 use super::event::CircuitId;
 use super::modal::render_diff_window;
 use super::style::to_ratatui_style;
@@ -158,6 +158,7 @@ fn apply_selection_highlight(frame: &mut Frame, app: &TuiApp) {
         return;
     }
     let scroll_top = app.selection_scroll_top(sel.target);
+    let copy_lines = app.selection_copy_lines(sel.target);
     let buf = frame.buffer_mut();
     let area = buf.area;
     let b = sel.bounds;
@@ -167,13 +168,23 @@ fn apply_selection_highlight(frame: &mut Frame, app: &TuiApp) {
     let x1 = (b.x + b.width).min(area.x + area.width);
     for row in y0..y1 {
         let doc_row = scroll_top + (row - b.y) as usize;
+        let line_meta = copy_lines.and_then(|lines| lines.get(doc_row));
+        if line_meta.is_some_and(|m| m.chrome_only) {
+            continue;
+        }
         for col in x0..x1 {
             let doc_col = (col - b.x) as usize;
-            if sel.contains_doc_cell(doc_col, doc_row) {
-                let cell = &mut buf[(col, row)];
-                let style = cell.style().add_modifier(Modifier::REVERSED);
-                cell.set_style(style);
+            if !sel.contains_doc_cell(doc_col, doc_row) {
+                continue;
             }
+            if let Some(meta) = line_meta
+                && (doc_col < meta.content_start || doc_col >= meta.content_end)
+            {
+                continue;
+            }
+            let cell = &mut buf[(col, row)];
+            let style = cell.style().add_modifier(Modifier::REVERSED);
+            cell.set_style(style);
         }
     }
 }
@@ -1592,26 +1603,21 @@ fn draw_circuit_pane(
     let buf = app.buffer_mut(circuit);
     let mut lines = buf.render_lines(inner_w, user_block_w, &palette, color, show_thinking);
     if lines.is_empty() {
-        match circuit {
-            CircuitId::Plan => {
-                lines.push(RatLine::from(RatSpan::styled(
-                    "Plan circuit is idle. In CODE mode, once specs are locked, audit and planning stream here.",
-                    dim,
-                )));
-            }
-            CircuitId::Build => {
-                lines.push(RatLine::from(RatSpan::styled(
-                    "Exec circuit is idle. In CODE mode, once a plan is approved, build execution streams here.",
-                    dim,
-                )));
-            }
-            CircuitId::Review => {
-                lines.push(RatLine::from(RatSpan::styled(
-                    "Review circuit is idle. In CODE mode, deliverable and global reviews stream here.",
-                    dim,
-                )));
-            }
-            CircuitId::Design | CircuitId::Chat(_) => {}
+        let idle_msg = match circuit {
+            CircuitId::Plan => Some(
+                "Plan circuit is idle. In CODE mode, once specs are locked, audit and planning stream here.",
+            ),
+            CircuitId::Build => Some(
+                "Exec circuit is idle. In CODE mode, once a plan is approved, build execution streams here.",
+            ),
+            CircuitId::Review => Some(
+                "Review circuit is idle. In CODE mode, deliverable and global reviews stream here.",
+            ),
+            CircuitId::Design | CircuitId::Chat(_) => None,
+        };
+        if let Some(msg) = idle_msg {
+            lines.push(RatLine::from(RatSpan::styled(msg, dim)));
+            buf.last_copy_lines.push(CopyLine::chrome(msg.to_string()));
         }
     }
     let live_activity: Option<(String, Instant)> = if let Some((msg, since)) = &buf.spinner {
@@ -1632,25 +1638,27 @@ fn draw_circuit_pane(
         } else {
             dim
         };
-        if mascot::is_shown() {
-            lines.push(RatLine::from(vec![
+        let spinner_line = if mascot::is_shown() {
+            RatLine::from(vec![
                 RatSpan::styled(format!("  {msg}{dots} "), dim),
                 RatSpan::styled(format!("({timer})"), timer_style),
-            ]));
+            ])
         } else {
             const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let glyph = FRAMES[(elapsed_ms / 80) % FRAMES.len()];
-            lines.push(RatLine::from(vec![
+            RatLine::from(vec![
                 RatSpan::styled(format!("{glyph} {msg}{dots} "), border_style),
                 RatSpan::styled(format!("({timer})"), timer_style),
-            ]));
-        }
+            ])
+        };
+        buf.last_copy_lines
+            .push(CopyLine::chrome(spinner_line.to_string()));
+        lines.push(spinner_line);
     }
 
     let total = lines.len();
     let max_scroll = total.saturating_sub(inner_h);
     let scroll_top = buf.resolve_scroll_top(total, inner_h, inner_w);
-    buf.last_rendered_lines = lines.iter().map(ToString::to_string).collect();
     let scrolled = buf.scroll_from_bottom;
 
     let pane_label = app.circuit_display_label(circuit);

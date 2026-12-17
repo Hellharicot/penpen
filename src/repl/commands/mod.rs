@@ -241,6 +241,63 @@ pub async fn send_message(
     reply::ask(config, abort_signal, input).await
 }
 
+/// Returns true when `line` is a `:command` that can safely run in parallel while an LLM
+/// turn is streaming (UI/inspection/config/control commands, `:exit`, or unknown commands
+/// which only report an error). Commands that mutate the active session or launch a new LLM
+/// turn return `false`.
+pub fn is_concurrent_plain_command(line: &str) -> bool {
+    let Some((cmd, args)) = parse_command(line) else {
+        return false;
+    };
+    let Some((command, _)) = find_command(cmd, args) else {
+        return true;
+    };
+    if !matches!(command.handler, Plain(_)) {
+        return false;
+    }
+    !matches!(
+        command.name,
+        ":new"
+            | ":clear"
+            | ":save"
+            | ":wq"
+            | ":session"
+            | ":agent edit"
+            | ":agent save"
+            | ":agent leave"
+            | ":chat"
+    )
+}
+
+/// Synchronously runs a `Handler::Plain` `:command` (or reports an unknown/invalid command)
+/// without needing an async turn runtime.
+pub fn run_plain_command(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    line: &str,
+) -> Result<Flow> {
+    let Some((cmd, args)) = parse_command(line) else {
+        return general::unknown_command();
+    };
+    let Some((command, args)) = find_command(cmd, args) else {
+        return general::unknown_command();
+    };
+    let state = config.conversation.read().state();
+    if !command.is_valid(state) {
+        bail!("{}", why_not(command, state));
+    }
+    let invocation = Invocation {
+        config: config.clone(),
+        abort_signal,
+        name: command.name.to_string(),
+        args: args.map(|v| v.to_string()),
+    };
+    match command.handler {
+        Plain(run) => run(&invocation),
+        Async(_) => bail!("{} requires the active turn runner.", command.name),
+    }
+}
+
 async fn run_command(
     config: &AppContext,
     abort_signal: AbortSignal,

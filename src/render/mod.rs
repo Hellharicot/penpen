@@ -4,7 +4,7 @@ mod stream;
 mod thinking;
 
 pub use self::display::{print_markdown, render_options};
-pub use self::markdown::{MarkdownRender, RenderOptions, highlight_code_lines};
+pub use self::markdown::{MarkdownRender, RenderOptions, WrapJoin, highlight_code_lines};
 use self::stream::{markdown_stream, raw_stream};
 pub use self::thinking::SplitThinking;
 

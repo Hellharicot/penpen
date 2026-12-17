@@ -2,7 +2,7 @@
 //! live reasoning folding, and manual-vs-auto-follow scrolling.
 use super::event::StreamChunk;
 use super::style::{ansi_to_lines, to_ratatui_lines, to_ratatui_style};
-use crate::render::{MarkdownRender, RenderOptions, highlight_code_lines};
+use crate::render::{MarkdownRender, RenderOptions, WrapJoin, highlight_code_lines};
 use crate::utils::icons::{
     ARCHIVE, CLOCK, FAILED, HOURGLASS, NEXT, OK, PAUSED, REASONING, TOOLS, WARNING,
 };
@@ -28,6 +28,105 @@ pub fn format_elapsed(d: Duration) -> String {
     }
 }
 
+/// Copy-extraction metadata for one visual line in a rendered buffer or viewer.
+/// Tracks which columns contain genuine text (excluding borders, gutters, and padding)
+/// and how wrapped visual lines should be rejoined when copied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyLine {
+    /// Full rendered plain text of the visual line (display columns match screen cells).
+    pub text: String,
+    /// First display column belonging to copyable text.
+    pub content_start: usize,
+    /// Exclusive end display column of copyable text.
+    pub content_end: usize,
+    /// True for pure UI chrome lines (e.g. code-box borders `╭─...╮`, `╰...╯`, dividers, spinners).
+    pub chrome_only: bool,
+    /// How this line joins with the preceding visual line when selected continuously.
+    pub wrap_join: WrapJoin,
+}
+
+impl CopyLine {
+    pub fn plain(text: String) -> Self {
+        let w = display_width(&text);
+        Self {
+            text,
+            content_start: 0,
+            content_end: w,
+            chrome_only: false,
+            wrap_join: WrapJoin::Newline,
+        }
+    }
+
+    pub fn chrome(text: String) -> Self {
+        Self {
+            text,
+            content_start: 0,
+            content_end: 0,
+            chrome_only: true,
+            wrap_join: WrapJoin::Newline,
+        }
+    }
+
+    pub fn with_bounds(
+        text: String,
+        content_start: usize,
+        content_end: usize,
+        wrap_join: WrapJoin,
+    ) -> Self {
+        Self {
+            text,
+            content_start,
+            content_end: content_end.max(content_start),
+            chrome_only: false,
+            wrap_join,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct RenderedLine {
+    rat: RatLine<'static>,
+    copy: CopyLine,
+}
+
+impl RenderedLine {
+    fn blank() -> Self {
+        Self {
+            rat: RatLine::default(),
+            copy: CopyLine::plain(String::new()),
+        }
+    }
+
+    fn plain(rat: RatLine<'static>) -> Self {
+        let text = rat.to_string();
+        Self {
+            rat,
+            copy: CopyLine::plain(text),
+        }
+    }
+
+    fn chrome(rat: RatLine<'static>) -> Self {
+        let text = rat.to_string();
+        Self {
+            rat,
+            copy: CopyLine::chrome(text),
+        }
+    }
+
+    fn with_bounds(
+        rat: RatLine<'static>,
+        content_start: usize,
+        content_end: usize,
+        wrap_join: WrapJoin,
+    ) -> Self {
+        let text = rat.to_string();
+        Self {
+            rat,
+            copy: CopyLine::with_bounds(text, content_start, content_end, wrap_join),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct ReplyCache {
     width: u16,
@@ -36,8 +135,8 @@ struct ReplyCache {
     palette: Palette,
     thinking_len: usize,
     answer_len: usize,
-    thinking_body: Vec<RatLine<'static>>,
-    answer_lines: Vec<RatLine<'static>>,
+    thinking_body: Vec<RenderedLine>,
+    answer_lines: Vec<RenderedLine>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,7 +189,7 @@ pub struct CircuitBuffer {
     pub last_scroll_top: usize,
     pub last_total_lines: usize,
     pub last_render_width: u16,
-    pub last_rendered_lines: Vec<String>,
+    pub last_copy_lines: Vec<CopyLine>,
     pub fold_anchors: Vec<(usize, usize)>,
     pub default_fold_tools: bool,
     pub spinner: Option<(String, Instant)>,
@@ -126,7 +225,7 @@ impl CircuitBuffer {
         self.scroll_from_bottom = 0;
         self.last_scroll_top = 0;
         self.last_total_lines = 0;
-        self.last_rendered_lines.clear();
+        self.last_copy_lines.clear();
         self.fold_anchors.clear();
         self.unread = 0;
     }
@@ -535,12 +634,12 @@ impl CircuitBuffer {
         let max_w = width.max(10) as usize;
         let user_w = (user_block_width as usize).min(max_w).max(6.min(max_w));
         self.fold_anchors.clear();
-        let mut out = Vec::new();
+        let mut out: Vec<RenderedLine> = Vec::new();
         for (entry_idx, entry) in self.entries.iter_mut().enumerate() {
             match entry {
                 Entry::User { text, compressed } => {
                     if !out.is_empty() {
-                        out.push(RatLine::default());
+                        out.push(RenderedLine::blank());
                     }
                     if *compressed {
                         let inner_w = max_w.saturating_sub(2).max(10);
@@ -551,7 +650,7 @@ impl CircuitBuffer {
                     } else {
                         out.extend(render_user_block(text, max_w, user_w, palette, color));
                     }
-                    out.push(RatLine::default());
+                    out.push(RenderedLine::blank());
                 }
                 Entry::Command(text) => {
                     let prefix_style = to_ratatui_style(Style::role(Role::UiAccent), palette, color);
@@ -560,7 +659,7 @@ impl CircuitBuffer {
                         RatSpan::styled("› ", prefix_style),
                         RatSpan::styled(text.clone(), cmd_style),
                     ]);
-                    out.extend(wrap_line(line, max_w));
+                    out.extend(wrap_line_rendered(line, max_w, 2, WrapJoin::Newline));
                 }
                 Entry::Reply {
                     thinking,
@@ -634,11 +733,13 @@ impl CircuitBuffer {
                             } else {
                                 format!("▾ {REASONING} Reasoning ({dur_str})")
                             };
-                            reply_lines.push(RatLine::from(RatSpan::styled(label, dim)));
+                            reply_lines.push(RenderedLine::chrome(RatLine::from(RatSpan::styled(
+                                label, dim,
+                            ))));
                             if let Some(c) = cache.as_ref() {
                                 reply_lines.extend(c.thinking_body.iter().cloned());
                             }
-                            reply_lines.push(RatLine::default());
+                            reply_lines.push(RenderedLine::blank());
                         } else {
                             let count = trimmed_think.lines().count();
                             let label = if dur_str.is_empty() {
@@ -648,7 +749,9 @@ impl CircuitBuffer {
                                     "▸ {REASONING} Reasoning ({count} lines · {dur_str} — Alt+R to show)"
                                 )
                             };
-                            reply_lines.push(RatLine::from(RatSpan::styled(label, dim)));
+                            reply_lines.push(RenderedLine::chrome(RatLine::from(RatSpan::styled(
+                                label, dim,
+                            ))));
                         }
                     }
                     if let Some(c) = cache.as_ref() {
@@ -668,7 +771,9 @@ impl CircuitBuffer {
                             ),
                             None => format!("  {CLOCK} {}", format_elapsed(total)),
                         };
-                        reply_lines.push(RatLine::from(RatSpan::styled(summary, dim)));
+                        reply_lines.push(RenderedLine::chrome(RatLine::from(RatSpan::styled(
+                            summary, dim,
+                        ))));
                     }
                     if *compressed {
                         out.extend(with_compressed_gutter(reply_lines, palette, color));
@@ -712,7 +817,7 @@ impl CircuitBuffer {
                 }
                 Entry::CompressedSummary { summary, folded } => {
                     if !out.is_empty() {
-                        out.push(RatLine::default());
+                        out.push(RenderedLine::blank());
                     }
                     self.fold_anchors.push((out.len(), entry_idx));
                     let header_style = to_ratatui_style(
@@ -726,24 +831,22 @@ impl CircuitBuffer {
                     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
                     let count = summary.lines().filter(|l| !l.trim().is_empty()).count();
                     if *folded {
-                        out.push(RatLine::from(vec![
-                            RatSpan::styled(
-                                format!("▸ {ARCHIVE} Compressed summary ({count} items — click to expand)"),
-                                header_style,
-                            ),
-                        ]));
+                        out.push(RenderedLine::chrome(RatLine::from(vec![RatSpan::styled(
+                            format!("▸ {ARCHIVE} Compressed summary ({count} items — click to expand)"),
+                            header_style,
+                        )])));
                     } else {
-                        out.push(RatLine::from(RatSpan::styled(
+                        out.push(RenderedLine::chrome(RatLine::from(RatSpan::styled(
                             format!("▾ {ARCHIVE} Compressed summary"),
                             header_style,
-                        )));
+                        ))));
                         render_indented_block(summary, max_w, dim, dim, &mut out);
                     }
-                    out.push(RatLine::default());
+                    out.push(RenderedLine::blank());
                 }
                 Entry::HistoryDivider { label, compressed } => {
                     if !out.is_empty() {
-                        out.push(RatLine::default());
+                        out.push(RenderedLine::blank());
                     }
                     let style = if *compressed {
                         to_ratatui_style(
@@ -769,12 +872,14 @@ impl CircuitBuffer {
                     } else {
                         format!("───── {label} ─────")
                     };
-                    out.push(RatLine::from(RatSpan::styled(text, style)));
-                    out.push(RatLine::default());
+                    out.push(RenderedLine::chrome(RatLine::from(RatSpan::styled(
+                        text, style,
+                    ))));
+                    out.push(RenderedLine::blank());
                 }
                 Entry::Styled(lines) => {
                     for line in to_ratatui_lines(lines, palette, color) {
-                        out.extend(wrap_line(line, max_w));
+                        out.extend(wrap_line_rendered(line, max_w, 0, WrapJoin::Newline));
                     }
                 }
                 Entry::Message(msg) => {
@@ -787,20 +892,23 @@ impl CircuitBuffer {
                         RatSpan::styled("  build │ ", badge),
                         RatSpan::styled(text.clone(), body),
                     ]);
-                    out.extend(wrap_line(line, max_w));
+                    out.extend(wrap_line_rendered(line, max_w, 10, WrapJoin::Newline));
                 }
                 Entry::Error(text) => {
                     let err_style = to_ratatui_style(Style::role(Role::Error), palette, color);
                     for raw in text.split('\n') {
-                        out.extend(wrap_line(
+                        out.extend(wrap_line_rendered(
                             RatLine::from(RatSpan::styled(raw.to_string(), err_style)),
                             max_w,
+                            0,
+                            WrapJoin::Newline,
                         ));
                     }
                 }
             }
         }
-        out
+        self.last_copy_lines = out.iter().map(|r| r.copy.clone()).collect();
+        out.into_iter().map(|r| r.rat).collect()
     }
 }
 
@@ -811,7 +919,7 @@ fn render_reply_bodies(
     palette: &Palette,
     color: bool,
     show_thinking: bool,
-) -> (Vec<RatLine<'static>>, Vec<RatLine<'static>>) {
+) -> (Vec<RenderedLine>, Vec<RenderedLine>) {
     let mut thinking_body = Vec::new();
     if !trimmed_think.is_empty() && show_thinking {
         let dim = to_ratatui_style(
@@ -832,22 +940,23 @@ fn render_reply_bodies(
     (thinking_body, answer_lines)
 }
 
-
 /// Renders multi-line text with `"  │ "` on every visual line (including wrapped lines).
 fn render_indented_block(
     text: &str,
     max_w: usize,
     border_style: RatStyle,
     body_style: RatStyle,
-    out: &mut Vec<RatLine<'static>>,
+    out: &mut Vec<RenderedLine>,
 ) {
     let body_w = max_w.saturating_sub(4).max(1);
     for raw in text.split('\n') {
-        for seg in wrap_plain_text(raw, body_w) {
-            out.push(RatLine::from(vec![
+        for (seg, wrap_join) in wrap_plain_text_joined(raw, body_w) {
+            let seg_w = display_width(&seg);
+            let rat = RatLine::from(vec![
                 RatSpan::styled("  │ ", border_style),
                 RatSpan::styled(seg, body_style),
-            ]));
+            ]);
+            out.push(RenderedLine::with_bounds(rat, 4, 4 + seg_w, wrap_join));
         }
     }
 }
@@ -909,7 +1018,7 @@ fn render_markdown_with_code_boxes(
     max_w: usize,
     palette: &Palette,
     color: bool,
-    out: &mut Vec<RatLine<'static>>,
+    out: &mut Vec<RenderedLine>,
 ) {
     for segment in split_code_blocks(answer) {
         match segment {
@@ -918,14 +1027,34 @@ fn render_markdown_with_code_boxes(
                 let opts = RenderOptions::new(palette.clone(), Some(max_w.to_string()), false, color);
                 match MarkdownRender::init(opts) {
                     Ok(mut md) => {
-                        let styled = md.render_styled(&text);
-                        for line in to_ratatui_lines(&styled, palette, color) {
-                            out.extend(wrap_line(line, max_w));
+                        let styled = md.render_styled_wrapped(&text);
+                        for item in styled {
+                            let rat = to_ratatui_lines(&[item.line], palette, color)
+                                .into_iter()
+                                .next()
+                                .unwrap_or_default();
+                            if item.chrome_only {
+                                for r in wrap_line(rat, max_w) {
+                                    out.push(RenderedLine::chrome(r));
+                                }
+                            } else {
+                                out.extend(wrap_line_rendered(
+                                    rat,
+                                    max_w,
+                                    item.content_start,
+                                    item.wrap_join,
+                                ));
+                            }
                         }
                     }
                     Err(_) => {
                         for raw in md_lines {
-                            out.extend(wrap_line(RatLine::from(raw.to_string()), max_w));
+                            out.extend(wrap_line_rendered(
+                                RatLine::from(raw.to_string()),
+                                max_w,
+                                0,
+                                WrapJoin::Newline,
+                            ));
                         }
                     }
                 }
@@ -948,7 +1077,7 @@ fn render_code_box(
     max_w: usize,
     palette: &Palette,
     color: bool,
-    out: &mut Vec<RatLine<'static>>,
+    out: &mut Vec<RenderedLine>,
 ) {
     let box_w = max_w.max(12);
     let inner_w = box_w.saturating_sub(4).max(4);
@@ -996,19 +1125,20 @@ fn render_code_box(
             RatSpan::styled(format!(" {}╮", "─".repeat(fill)), border_style),
         ])
     };
-    out.push(top_line);
+    out.push(RenderedLine::chrome(top_line));
 
     let highlighted = highlight_code_lines(lang, code_lines);
     let rat_lines = to_ratatui_lines(&highlighted, palette, color);
     if rat_lines.is_empty() {
-        out.push(RatLine::from(vec![
+        let rat = RatLine::from(vec![
             RatSpan::styled("│ ", border_style),
             RatSpan::styled(" ".repeat(inner_w), fill_style),
             RatSpan::styled(" │", border_style),
-        ]));
+        ]);
+        out.push(RenderedLine::with_bounds(rat, 2, 2, WrapJoin::Newline));
     } else {
         for rline in rat_lines {
-            for wrapped in wrap_line(rline, inner_w) {
+            for (wrap_idx, wrapped) in wrap_line(rline, inner_w).into_iter().enumerate() {
                 let w: usize = wrapped
                     .spans
                     .iter()
@@ -1027,7 +1157,17 @@ fn render_code_box(
                     spans.push(RatSpan::styled(" ".repeat(pad), fill_style));
                 }
                 spans.push(RatSpan::styled(" │", border_style));
-                out.push(RatLine::from(spans));
+                let join = if wrap_idx == 0 {
+                    WrapJoin::Newline
+                } else {
+                    WrapJoin::Direct
+                };
+                out.push(RenderedLine::with_bounds(
+                    RatLine::from(spans),
+                    2,
+                    2 + w,
+                    join,
+                ));
             }
         }
     }
@@ -1045,7 +1185,7 @@ fn render_code_box(
             border_style,
         ))
     };
-    out.push(bottom_line);
+    out.push(RenderedLine::chrome(bottom_line));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1059,7 +1199,7 @@ fn render_tool_call(
     max_w: usize,
     palette: &Palette,
     color: bool,
-) -> Vec<RatLine<'static>> {
+) -> Vec<RenderedLine> {
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
     let (timer_text, timer_style) = if historical {
         (String::new(), dim)
@@ -1080,30 +1220,42 @@ fn render_tool_call(
     };
     let mut out = Vec::new();
     if detail.is_empty() {
-        out.extend(wrap_line(
+        let prefix = format!("  {TOOLS} ");
+        let prefix_w = display_width(&prefix);
+        out.extend(wrap_line_rendered(
             RatLine::from(vec![
-                RatSpan::styled(format!("  {TOOLS} {name}"), dim),
+                RatSpan::styled(format!("{prefix}{name}"), dim),
                 RatSpan::styled(timer_text, timer_style),
             ]),
             max_w,
+            prefix_w,
+            WrapJoin::Newline,
         ));
     } else if folded {
+        let prefix = format!("▸ {TOOLS} ");
+        let prefix_w = display_width(&prefix);
         let count = detail.lines().count();
         let unit = if count == 1 { "line" } else { "lines" };
-        out.extend(wrap_line(
+        out.extend(wrap_line_rendered(
             RatLine::from(vec![
-                RatSpan::styled(format!("▸ {TOOLS} {name} ({count} {unit})"), dim),
+                RatSpan::styled(format!("{prefix}{name} ({count} {unit})"), dim),
                 RatSpan::styled(timer_text, timer_style),
             ]),
             max_w,
+            prefix_w,
+            WrapJoin::Newline,
         ));
     } else {
-        out.extend(wrap_line(
+        let prefix = format!("▾ {TOOLS} ");
+        let prefix_w = display_width(&prefix);
+        out.extend(wrap_line_rendered(
             RatLine::from(vec![
-                RatSpan::styled(format!("▾ {TOOLS} {name}"), dim),
+                RatSpan::styled(format!("{prefix}{name}"), dim),
                 RatSpan::styled(timer_text, timer_style),
             ]),
             max_w,
+            prefix_w,
+            WrapJoin::Newline,
         ));
         render_indented_block(detail, max_w, dim, dim, &mut out);
     }
@@ -1115,7 +1267,7 @@ fn render_message(
     max_w: usize,
     palette: &Palette,
     color: bool,
-) -> Vec<RatLine<'static>> {
+) -> Vec<RenderedLine> {
     if let Message::ToolCall { name, detail } = msg {
         return render_tool_call(
             name,
@@ -1129,11 +1281,56 @@ fn render_message(
             color,
         );
     }
-    let raw_lines = match msg {
+    if let Message::Heading(title) = msg {
+        let style = to_ratatui_style(
+            Style {
+                bold: true,
+                ..Style::role(Role::Heading)
+            },
+            palette,
+            color,
+        );
+        let prefix = "───── ";
+        let full = format!("{prefix}{title} ─────");
+        let start = display_width(prefix);
+        let end = start + display_width(title);
+        let mut out = vec![RenderedLine::blank()];
+        let wrapped = wrap_line(RatLine::from(RatSpan::styled(full, style)), max_w);
+        if wrapped.len() == 1 {
+            out.push(RenderedLine::with_bounds(
+                wrapped.into_iter().next().unwrap(),
+                start,
+                end,
+                WrapJoin::Newline,
+            ));
+        } else {
+            let suffix = " ─────";
+            let suffix_w = display_width(suffix);
+            let last_idx = wrapped.len().saturating_sub(1);
+            for (idx, r) in wrapped.into_iter().enumerate() {
+                let text = r.to_string();
+                let w = display_width(&text);
+                let (c0, join) = if idx == 0 {
+                    (start.min(w), WrapJoin::Newline)
+                } else {
+                    (0, WrapJoin::Direct)
+                };
+                let c1 = if idx == last_idx && text.ends_with(suffix) {
+                    w.saturating_sub(suffix_w).max(c0)
+                } else {
+                    w
+                };
+                out.push(RenderedLine::with_bounds(r, c0, c1, join));
+            }
+        }
+        return out;
+    }
+    // `(RatLine, first_line_content_start)`
+    let raw_lines: Vec<(RatLine<'static>, usize)> = match msg {
         Message::Note(Kind::Dim, text) => {
             let style = to_ratatui_style(Style::role(Role::Dim), palette, color);
             text.split('\n')
-                .map(|l| RatLine::from(RatSpan::styled(l.to_string(), style)))
+                .map(|l| (RatLine::from(RatSpan::styled(l.to_string(), style)), 0))
                 .collect()
         }
         Message::Note(kind, text) => {
@@ -1145,35 +1342,25 @@ fn render_message(
                 Kind::Failed | Kind::Dim => (FAILED, Role::Error),
             };
             let icon_style = to_ratatui_style(Style::role(role), palette, color);
+            let icon_prefix = format!("{icon} ");
+            let icon_prefix_w = display_width(&icon_prefix);
             let mut out = Vec::new();
             for (idx, raw) in text.split('\n').enumerate() {
                 let mut parsed = ansi_to_lines(raw);
                 let mut line = parsed.pop().unwrap_or_default();
-                if idx == 0 {
+                let start = if idx == 0 {
                     line.spans
-                        .insert(0, RatSpan::styled(format!("{icon} "), icon_style));
+                        .insert(0, RatSpan::styled(icon_prefix.clone(), icon_style));
+                    icon_prefix_w
                 } else {
                     line.spans.insert(0, RatSpan::raw("  "));
-                }
-                out.push(line);
+                    2
+                };
+                out.push((line, start));
             }
             out
         }
-        Message::Text(text) => ansi_to_lines(text),
-        Message::Heading(title) => {
-            let style = to_ratatui_style(
-                Style {
-                    bold: true,
-                    ..Style::role(Role::Heading)
-                },
-                palette,
-                color,
-            );
-            vec![
-                RatLine::default(),
-                RatLine::from(RatSpan::styled(format!("───── {title} ─────"), style)),
-            ]
-        }
+        Message::Text(text) => ansi_to_lines(text).into_iter().map(|l| (l, 0)).collect(),
         Message::Mood {
             eye,
             fallback,
@@ -1195,15 +1382,19 @@ fn render_message(
             };
             let style = to_ratatui_style(Style::role(role), palette, color);
             let prefix = format!("{icon} ");
+            let prefix_w = display_width(&prefix);
             let mut out = Vec::new();
             for (idx, raw) in text.split('\n').enumerate() {
                 if idx == 0 {
-                    out.push(RatLine::from(vec![
-                        RatSpan::styled(prefix.clone(), style),
-                        RatSpan::raw(raw.to_string()),
-                    ]));
+                    out.push((
+                        RatLine::from(vec![
+                            RatSpan::styled(prefix.clone(), style),
+                            RatSpan::raw(raw.to_string()),
+                        ]),
+                        prefix_w,
+                    ));
                 } else {
-                    out.push(RatLine::from(format!("  {raw}")));
+                    out.push((RatLine::from(format!("  {raw}")), 2));
                 }
             }
             out
@@ -1224,16 +1415,20 @@ fn render_message(
                     continue;
                 }
                 let style = if idx <= 1 { accent } else { dim };
-                out.push(RatLine::from(RatSpan::styled(raw.clone(), style)));
+                out.push((RatLine::from(RatSpan::styled(raw.clone(), style)), 0));
             }
-            out.push(RatLine::from(RatSpan::styled(
-                "Keys: Shift+Tab mode · Alt+1..4 tabs · Alt+S split · Alt+R reasoning · Alt+T tools · Alt+A prompt · Drag to copy",
-                RatStyle::default().add_modifier(Modifier::DIM),
-            )));
-            out.push(RatLine::default());
+            out.push((
+                RatLine::from(RatSpan::styled(
+                    "Keys: Shift+Tab mode · Alt+1..4 tabs · Alt+S split · Alt+R reasoning · Alt+T tools · Alt+A prompt · Drag to copy",
+                    RatStyle::default().add_modifier(Modifier::DIM),
+                )),
+                0,
+            ));
+            out.push((RatLine::default(), 0));
             out
         }
-        Message::ToolCall { .. }
+        Message::Heading(_)
+        | Message::ToolCall { .. }
         | Message::HistoryUser { .. }
         | Message::HistoryAssistant { .. }
         | Message::HistoryToolCall { .. }
@@ -1241,8 +1436,8 @@ fn render_message(
         | Message::HistoryDivider { .. } => unreachable!(),
     };
     let mut wrapped = Vec::with_capacity(raw_lines.len());
-    for line in raw_lines {
-        wrapped.extend(wrap_line(line, max_w));
+    for (line, content_start) in raw_lines {
+        wrapped.extend(wrap_line_rendered(line, max_w, content_start, WrapJoin::Newline));
     }
     wrapped
 }
@@ -1250,26 +1445,32 @@ fn render_message(
 /// Prefixes every visual line of a compressed history entry with a dimmed gutter (`"┆ "`)
 /// and applies `Modifier::DIM` so compressed history stands apart from active context.
 fn with_compressed_gutter(
-    lines: Vec<RatLine<'static>>,
+    lines: Vec<RenderedLine>,
     palette: &Palette,
     color: bool,
-) -> Vec<RatLine<'static>> {
+) -> Vec<RenderedLine> {
     let gutter_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
     lines
         .into_iter()
-        .map(|line| {
-            let mut spans = Vec::with_capacity(line.spans.len() + 1);
+        .map(|mut item| {
+            let mut spans = Vec::with_capacity(item.rat.spans.len() + 1);
             spans.push(RatSpan::styled("┆ ", gutter_style));
-            for mut span in line.spans {
+            for mut span in item.rat.spans {
                 span.style = span.style.add_modifier(Modifier::DIM);
                 spans.push(span);
             }
-            RatLine::from(spans)
+            item.rat = RatLine::from(spans);
+            item.copy.text.insert_str(0, "┆ ");
+            if !item.copy.chrome_only {
+                item.copy.content_start += 2;
+                item.copy.content_end += 2;
+            }
+            item
         })
         .collect()
 }
 
-fn display_width(text: &str) -> usize {
+pub(crate) fn display_width(text: &str) -> usize {
     text.chars().map(|c| c.width().unwrap_or(0)).sum()
 }
 
@@ -1281,7 +1482,7 @@ fn render_user_block(
     block_w: usize,
     palette: &Palette,
     color: bool,
-) -> Vec<RatLine<'static>> {
+) -> Vec<RenderedLine> {
     let left_pad = max_w.saturating_sub(block_w);
     let text_w = block_w.saturating_sub(3).max(1);
     let bg_color = palette.color(Role::UserBg);
@@ -1313,7 +1514,7 @@ fn render_user_block(
 
     let mut out = Vec::new();
     for raw in text.split('\n') {
-        for seg in wrap_plain_text(raw, text_w) {
+        for (seg, wrap_join) in wrap_plain_text_joined(raw, text_w) {
             let seg_w = display_width(&seg);
             let right_fill = block_w.saturating_sub(2 + seg_w);
             let mut spans = Vec::with_capacity(4);
@@ -1327,23 +1528,31 @@ fn render_user_block(
             if right_fill > 0 {
                 spans.push(RatSpan::styled(" ".repeat(right_fill), pad_style));
             }
-            out.push(RatLine::from(spans));
+            let content_start = left_pad + 2;
+            out.push(RenderedLine::with_bounds(
+                RatLine::from(spans),
+                content_start,
+                content_start + seg_w,
+                wrap_join,
+            ));
         }
     }
     out
 }
 
 /// Word-wraps plain text to lines of at most `max_width` display cells, preserving
-/// leading indentation and falling back to character breaks for overlong words.
-fn wrap_plain_text(text: &str, max_width: usize) -> Vec<String> {
+/// leading indentation, falling back to character breaks for overlong words, and
+/// recording how each wrapped line rejoins its predecessor on copy.
+fn wrap_plain_text_joined(text: &str, max_width: usize) -> Vec<(String, WrapJoin)> {
     let max_width = max_width.max(1);
     if text.is_empty() || display_width(text) <= max_width {
-        return vec![text.to_string()];
+        return vec![(text.to_string(), WrapJoin::Newline)];
     }
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut current_w = 0usize;
     let mut last_space_byte: Option<usize> = None;
+    let mut current_join = WrapJoin::Newline;
 
     for ch in text.chars() {
         let w = ch.width().unwrap_or(0);
@@ -1351,18 +1560,21 @@ fn wrap_plain_text(text: &str, max_width: usize) -> Vec<String> {
             if let Some(split_at) = last_space_byte.take() {
                 let tail = current[split_at..].trim_start().to_string();
                 let head = current[..split_at].trim_end().to_string();
-                lines.push(head);
+                lines.push((head, current_join));
+                current_join = WrapJoin::Space;
                 current = tail;
                 current_w = display_width(&current);
                 if ch.is_whitespace() && current.is_empty() {
                     continue;
                 }
             } else {
-                lines.push(std::mem::take(&mut current));
+                lines.push((std::mem::take(&mut current), current_join));
                 current_w = 0;
                 if ch.is_whitespace() {
+                    current_join = WrapJoin::Space;
                     continue;
                 }
+                current_join = WrapJoin::Direct;
             }
         }
         if ch.is_whitespace() && !current.trim().is_empty() {
@@ -1372,9 +1584,34 @@ fn wrap_plain_text(text: &str, max_width: usize) -> Vec<String> {
         current_w += w;
     }
     if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
+        lines.push((current, current_join));
     }
     lines
+}
+
+fn wrap_line_rendered(
+    line: RatLine<'static>,
+    max_width: usize,
+    first_content_start: usize,
+    first_wrap_join: WrapJoin,
+) -> Vec<RenderedLine> {
+    wrap_line(line, max_width)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, rat)| {
+            let text = rat.to_string();
+            let w = display_width(&text);
+            let (content_start, wrap_join) = if idx == 0 {
+                (first_content_start.min(w), first_wrap_join)
+            } else {
+                (0, WrapJoin::Direct)
+            };
+            RenderedLine {
+                rat,
+                copy: CopyLine::with_bounds(text, content_start, w, wrap_join),
+            }
+        })
+        .collect()
 }
 
 /// Soft-wraps a styled `RatLine` into visual lines of at most `max_width` terminal cells.
