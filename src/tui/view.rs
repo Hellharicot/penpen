@@ -1,10 +1,14 @@
 //! Ratatui rendering for PenPen's multi-circuit TUI: tabs, split panes,
 //! full 4-line mascot to the left of the input box, completion popup, status bar, and modals.
 use super::app::{MascotPose, TuiApp};
+use super::buffer::format_elapsed;
 use super::event::CircuitId;
 use super::modal::render_diff_window;
 use super::style::to_ratatui_style;
-use crate::utils::icons::{AVAILABLE, CURRENT, WORKING};
+use crate::harness::progress::{
+    DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
+};
+use crate::utils::icons::{AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::utils::mascot;
 use crate::config::settings::{AutoMode, StatusSegment};
 use crate::utils::style::{Color, Role, Style};
@@ -34,13 +38,13 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     let wrap_w = input_text_width(input_box_w);
     app.input.set_wrap_width(wrap_w);
 
-    let has_banner = app.active_modal.is_none() && app.first_queued_build_title().is_some();
+    let has_banner = app.active_modal.is_none() && app.first_queued_background_prompt().is_some();
     let has_pending = app.pending_input.is_some();
     let inline_prompt_h = app
         .active_modal
         .as_ref()
         .filter(|m| m.is_inline())
-        .map(|m| m.desired_height(area.height));
+        .map(|m| m.desired_height(area.height, input_box_w));
     let input_inner = app.input.desired_inner_height_for(wrap_w);
     let bottom_h = inline_prompt_h
         .unwrap_or(input_inner + 2)
@@ -90,6 +94,16 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
         draw_completion_popup(frame, app, root[4]);
     }
 
+    if !app.status.is_dev {
+        app.plan_overlay_open = false;
+    }
+    if app.status.is_dev && app.active_modal.is_none() && app.plan_overlay_open {
+        draw_plan_overlay(frame, app, area);
+    } else {
+        app.regions.plan_window = Rect::default();
+        app.regions.plan_inner = Rect::default();
+    }
+
     let palette = app.status.palette.clone();
     let color = app.status.color;
     if let Some(modal) = &mut app.active_modal
@@ -131,6 +145,7 @@ fn apply_selection_highlight(frame: &mut Frame, app: &TuiApp) {
     if !sel.active {
         return;
     }
+    let scroll_top = app.selection_scroll_top(sel.target);
     let buf = frame.buffer_mut();
     let area = buf.area;
     let b = sel.bounds;
@@ -139,8 +154,10 @@ fn apply_selection_highlight(frame: &mut Frame, app: &TuiApp) {
     let x0 = b.x.max(area.x);
     let x1 = (b.x + b.width).min(area.x + area.width);
     for row in y0..y1 {
+        let doc_row = scroll_top + (row - b.y) as usize;
         for col in x0..x1 {
-            if sel.contains_cell(col, row) {
+            let doc_col = (col - b.x) as usize;
+            if sel.contains_doc_cell(doc_col, doc_row) {
                 let cell = &mut buf[(col, row)];
                 let style = cell.style().add_modifier(Modifier::REVERSED);
                 cell.set_style(style);
@@ -209,39 +226,70 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
     let active_tab = accent.add_modifier(Modifier::REVERSED);
 
-    let design_label = tab_label(app, CircuitId::Design, "[1] Design");
-    let build_label = tab_label(app, CircuitId::Build, "[2] Build");
-    let split_label = if app.split {
-        " [Split:ON Alt+S] "
-    } else {
-        " [Split Alt+S] "
-    };
     let think_label = if app.show_thinking {
-        " [Think:ON Alt+T] "
+        " [Reason:ON Alt+R] "
     } else {
-        " [Think:OFF Alt+T] "
+        " [Reason:OFF Alt+R] "
     };
     let tools_label = if app.fold_tools {
-        " [Tools:OFF Alt+Z] "
+        " [Tools:OFF Alt+T] "
     } else {
-        " [Tools:ON Alt+Z] "
+        " [Tools:ON Alt+T] "
     };
     let mouse_label = if app.mouse_enabled {
         " [Mouse:ON] "
     } else {
         " [Mouse:OFF] "
     };
-
-    let d_w = design_label.chars().count() as u16;
-    let b_w = build_label.chars().count() as u16;
-    let s_w = split_label.chars().count() as u16;
     let t_w = think_label.chars().count() as u16;
     let z_w = tools_label.chars().count() as u16;
     let m_w = mouse_label.chars().count() as u16;
 
+    if !app.status.is_dev {
+        let chat_label = tab_label(app, CircuitId::Design, "CHAT");
+        let c_w = chat_label.chars().count() as u16;
+        app.regions.tab_design = Rect::new(area.x, area.y, c_w.min(area.width), 1);
+        app.regions.tab_plan = Rect::default();
+        app.regions.tab_build = Rect::default();
+        app.regions.btn_split = Rect::default();
+
+        let right_total = t_w + z_w + m_w;
+        let right_start = area.x + area.width.saturating_sub(right_total);
+        app.regions.btn_think = Rect::new(right_start, area.y, t_w, 1);
+        app.regions.btn_tools = Rect::new(right_start + t_w, area.y, z_w, 1);
+        app.regions.btn_mouse = Rect::new(right_start + t_w + z_w, area.y, m_w, 1);
+
+        let gap = area.width.saturating_sub(c_w + right_total) as usize;
+        let line = RatLine::from(vec![
+            RatSpan::styled(chat_label, active_tab),
+            RatSpan::raw(" ".repeat(gap)),
+            RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }),
+            RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }),
+            RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }),
+        ]);
+        frame.render_widget(Paragraph::new(line), area);
+        return;
+    }
+
+    let design_label = tab_label(app, CircuitId::Design, "[1] Design");
+    let plan_label = tab_label(app, CircuitId::Plan, "[2] Plan");
+    let build_label = tab_label(app, CircuitId::Build, "[3] Build");
+    let split_label = if app.split {
+        " [Split:ON Alt+S] "
+    } else {
+        " [Split Alt+S] "
+    };
+
+    let d_w = design_label.chars().count() as u16;
+    let p_w = plan_label.chars().count() as u16;
+    let b_w = build_label.chars().count() as u16;
+    let s_w = split_label.chars().count() as u16;
+
     let mut x = area.x;
     app.regions.tab_design = Rect::new(x, area.y, d_w.min(area.width), 1);
     x = x.saturating_add(d_w + 1);
+    app.regions.tab_plan = Rect::new(x, area.y, p_w.min(area.width.saturating_sub(x - area.x)), 1);
+    x = x.saturating_add(p_w + 1);
     app.regions.tab_build = Rect::new(x, area.y, b_w.min(area.width.saturating_sub(x - area.x)), 1);
 
     let right_total = s_w + t_w + z_w + m_w;
@@ -256,6 +304,14 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     } else {
         dim
     };
+    let plan_pending = app.queued_prompt_count(CircuitId::Plan) > 0;
+    let plan_style = if app.active == CircuitId::Plan {
+        active_tab
+    } else if plan_pending {
+        warn
+    } else {
+        dim
+    };
     let build_pending = app.queued_prompt_count(CircuitId::Build) > 0;
     let build_style = if app.active == CircuitId::Build {
         active_tab
@@ -265,10 +321,12 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         dim
     };
 
-    let used_left = d_w + 1 + b_w;
+    let used_left = d_w + 1 + p_w + 1 + b_w;
     let gap = area.width.saturating_sub(used_left + right_total) as usize;
     let line = RatLine::from(vec![
         RatSpan::styled(design_label, design_style),
+        RatSpan::raw(" "),
+        RatSpan::styled(plan_label, plan_style),
         RatSpan::raw(" "),
         RatSpan::styled(build_label, build_style),
         RatSpan::raw(" ".repeat(gap)),
@@ -282,7 +340,9 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 
 fn tab_label(app: &TuiApp, circuit: CircuitId, base: &str) -> String {
     let buf = app.buffer(circuit);
-    let icon = if buf.is_active() || (circuit == CircuitId::Build && app.status.build_running) {
+    let running = (circuit == CircuitId::Plan && app.status.plan_running)
+        || (circuit == CircuitId::Build && app.status.build_running);
+    let icon = if buf.is_active() || running {
         WORKING
     } else if app.active == circuit {
         CURRENT
@@ -301,9 +361,11 @@ fn tab_label(app: &TuiApp, circuit: CircuitId, base: &str) -> String {
 
 fn draw_prompt_banner(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     app.regions.prompt_banner = area;
-    let title = app
-        .first_queued_build_title()
-        .unwrap_or("Approval needed")
+    let (who, raw_title) = app
+        .first_queued_background_prompt()
+        .map(|(c, t)| (c.label(), t))
+        .unwrap_or(("Build", "Approval needed"));
+    let title = raw_title
         .lines()
         .next()
         .unwrap_or("Approval needed");
@@ -317,7 +379,7 @@ fn draw_prompt_banner(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         &app.status.palette,
         app.status.color,
     );
-    let text = format!(" ! Build asks: {title} — press Alt+A or click to answer ");
+    let text = format!(" ! {who} asks: {title} — press Alt+A or click to answer ");
     frame.render_widget(Paragraph::new(text).style(style), area);
 }
 
@@ -333,24 +395,1043 @@ fn mascot_width(total_width: u16) -> u16 {
 
 fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w: u16) {
     app.last_view_height = area.height.saturating_sub(2) as usize;
-    if app.split {
-        let panes = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(area);
-        app.regions.pane_primary = panes[0];
-        app.regions.pane_secondary = panes[1];
-        app.regions.pane_primary_inner =
-            draw_circuit_pane(frame, app, CircuitId::Design, panes[0], input_box_w);
-        app.regions.pane_secondary_inner =
-            draw_circuit_pane(frame, app, CircuitId::Build, panes[1], input_box_w);
+    app.regions.pane_rects = [Rect::default(); CircuitId::COUNT];
+    app.regions.pane_inner_rects = [Rect::default(); CircuitId::COUNT];
+
+    let (panes_area, sidebar_area) =
+        if app.status.is_dev && app.show_progress && area.width >= 88 {
+            let sb_w = if area.width >= 155 {
+                40
+            } else if area.width >= 125 {
+                34
+            } else {
+                28
+            };
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Min(50), Constraint::Length(sb_w)])
+                .split(area);
+            (cols[0], Some(cols[1]))
+        } else {
+            app.regions.sidebar = Rect::default();
+            (area, None)
+        };
+
+    if app.status.is_dev && app.split {
+        if area.width >= 120 {
+            let panes = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Percentage(34),
+                    Constraint::Percentage(33),
+                    Constraint::Percentage(33),
+                ])
+                .split(panes_area);
+            for (idx, circuit) in CircuitId::ALL.into_iter().enumerate() {
+                app.regions.pane_rects[circuit.index()] = panes[idx];
+                app.regions.pane_inner_rects[circuit.index()] =
+                    draw_circuit_pane(frame, app, circuit, panes[idx], input_box_w);
+            }
+        } else {
+            let secondary = app.split_secondary();
+            let panes = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(panes_area);
+            app.regions.pane_rects[CircuitId::Design.index()] = panes[0];
+            app.regions.pane_inner_rects[CircuitId::Design.index()] =
+                draw_circuit_pane(frame, app, CircuitId::Design, panes[0], input_box_w);
+            app.regions.pane_rects[secondary.index()] = panes[1];
+            app.regions.pane_inner_rects[secondary.index()] =
+                draw_circuit_pane(frame, app, secondary, panes[1], input_box_w);
+        }
     } else {
-        app.regions.pane_primary = area;
-        app.regions.pane_secondary = Rect::default();
-        app.regions.pane_secondary_inner = Rect::default();
-        app.regions.pane_primary_inner =
-            draw_circuit_pane(frame, app, app.active, area, input_box_w);
+        let active = if app.status.is_dev {
+            app.active
+        } else {
+            CircuitId::Design
+        };
+        app.regions.pane_rects[active.index()] = panes_area;
+        app.regions.pane_inner_rects[active.index()] =
+            draw_circuit_pane(frame, app, active, panes_area, input_box_w);
     }
+
+    if let Some(sb) = sidebar_area {
+        draw_progress_sidebar(frame, app, sb);
+    }
+}
+
+/// Renders a synthetic Plan & Backlog sidebar listing all objectives, increments,
+/// deliverables, and tasks by human-readable name and status (scrollable with mouse wheel).
+fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    app.regions.sidebar = area;
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let border_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let accent = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::UiAccent)
+        },
+        palette,
+        color,
+    );
+    let ok = to_ratatui_style(Style::role(Role::Success), palette, color);
+    let warn = to_ratatui_style(Style::role(Role::Warning), palette, color);
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let text = to_ratatui_style(Style::role(Role::Text), palette, color);
+
+    let full_hint = if area.width >= 26 {
+        " Alt+B / click: full "
+    } else {
+        " Alt+B: full "
+    };
+    let block = Block::default()
+        .title(RatSpan::styled(" Plan & Backlog ", accent))
+        .title_bottom(RatLine::from(RatSpan::styled(full_hint, dim)).right_aligned())
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width < 10 || inner.height < 4 {
+        return;
+    }
+
+    let w = inner.width.saturating_sub(1) as usize;
+    let default_progress = HarnessProgress::default();
+    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
+    let mut lines: Vec<RatLine<'static>> = Vec::new();
+    let bar_w = w.saturating_sub(18).clamp(4, 10);
+
+    // --- OBJECTIVES (SPECS) SECTION ---
+    let (obj_done, obj_total) = progress.objectives_counts();
+    let obj_ratio = if obj_total == 0 {
+        0.0
+    } else {
+        obj_done as f32 / obj_total as f32
+    };
+    let obj_counter = if obj_total == 0 {
+        "empty".to_string()
+    } else if progress.specs_locked {
+        format!("{obj_done}/{obj_total}")
+    } else {
+        format!("{obj_done}/{obj_total} draft")
+    };
+    lines.push(progress_header_line(
+        "OBJECTIVES",
+        obj_ratio,
+        bar_w,
+        obj_counter,
+        !progress.specs_locked && obj_total > 0,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.objectives.is_empty() {
+        let note = if progress.specs_objectives == 0 {
+            format!("  {AVAILABLE} No objectives yet")
+        } else if progress.specs_locked {
+            format!("  {CURRENT} {} objectives (locked)", progress.specs_objectives)
+        } else {
+            format!("  {AVAILABLE} {} objectives (draft)", progress.specs_objectives)
+        };
+        lines.push(RatLine::from(RatSpan::styled(
+            truncate_cells(&note, w),
+            dim,
+        )));
+    } else {
+        for obj in &progress.objectives {
+            let (glyph, style) = match obj.stage {
+                ObjectiveStage::Done => (OK, ok),
+                ObjectiveStage::InProgress => (WORKING, accent),
+                ObjectiveStage::Planned => (NEXT, text),
+                ObjectiveStage::Draft => (AVAILABLE, dim),
+            };
+            let title = if obj.title.is_empty() {
+                "(untitled objective)"
+            } else {
+                obj.title.as_str()
+            };
+            let id_prefix = format!(" {glyph} {} ", obj.id);
+            let title_w = w.saturating_sub(id_prefix.width());
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!(" {glyph} "), style),
+                RatSpan::styled(format!("{} ", obj.id), dim),
+                RatSpan::styled(
+                    truncate_cells(title, title_w),
+                    if obj.stage == ObjectiveStage::Done { dim } else { text },
+                ),
+            ]));
+        }
+    }
+
+    lines.push(RatLine::default());
+
+    // --- PLAN (INCREMENTS) SECTION ---
+    let (plan_done, plan_total) = progress.plan_counts();
+    let plan_ratio = if plan_total == 0 {
+        0.0
+    } else {
+        plan_done as f32 / plan_total as f32
+    };
+    lines.push(progress_header_line(
+        "PLAN ",
+        plan_ratio,
+        bar_w,
+        if plan_total > 0 {
+            format!("{plan_done}/{plan_total}")
+        } else {
+            "draft".to_string()
+        },
+        app.status.plan_running,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.increments.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            truncate_cells(&format!("  {AVAILABLE} Lock specs with :plan to plan"), w),
+            dim,
+        )));
+    } else {
+        for inc in &progress.increments {
+            let (glyph, style, state_str) = match inc.stage {
+                IncrementStage::Planned => (OK, ok, "planned"),
+                IncrementStage::Auditing => (WORKING, accent, "auditing…"),
+                IncrementStage::Planning => (WORKING, accent, "planning…"),
+                IncrementStage::Queued => (AVAILABLE, dim, "queued"),
+            };
+            let suffix = if inc.objectives_count > 0 {
+                format!("{state_str} ({} obj)", inc.objectives_count)
+            } else {
+                state_str.to_string()
+            };
+            let head = format!("Increment {} · ", inc.id);
+            let suffix_w = w.saturating_sub(3 + head.width());
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!(" {glyph} "), style),
+                RatSpan::styled(head, text),
+                RatSpan::styled(truncate_cells(&suffix, suffix_w), style),
+            ]));
+        }
+    }
+
+    lines.push(RatLine::default());
+
+    // --- BUILD (BACKLOG: DELIVERABLES & TASKS) SECTION ---
+    let (build_done, build_total) = progress.build_counts();
+    lines.push(progress_header_line(
+        "BUILD",
+        progress.build_ratio(),
+        bar_w,
+        if build_total > 0 {
+            format!("{build_done}/{build_total}")
+        } else {
+            "idle".to_string()
+        },
+        app.status.build_running,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.deliverables.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            format!("  {AVAILABLE} Waiting for plan"),
+            dim,
+        )));
+    } else {
+        for d in &progress.deliverables {
+            let (glyph, style, label) = match d.stage {
+                DeliverableStage::Merged => (OK, ok, "merged".to_string()),
+                DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
+                DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
+                DeliverableStage::Built => (WORKING, accent, "built".to_string()),
+                DeliverableStage::Building => (
+                    WORKING,
+                    accent,
+                    if d.tasks_total > 0 {
+                        format!("build {}/{}", d.tasks_done, d.tasks_total)
+                    } else {
+                        "building…".to_string()
+                    },
+                ),
+                DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
+                DeliverableStage::Planned => (
+                    AVAILABLE,
+                    dim,
+                    if d.tasks_total > 0 {
+                        format!("planned ({})", d.tasks_total)
+                    } else {
+                        "planned".to_string()
+                    },
+                ),
+            };
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!(" {glyph} "), style),
+                RatSpan::styled(format!("{:<4} ", d.id), text),
+                RatSpan::styled(truncate_cells(&label, w.saturating_sub(8)), style),
+            ]));
+            if !d.title.is_empty() {
+                let title_line = if d.covers.is_empty() {
+                    d.title.clone()
+                } else {
+                    format!("{} [{}]", d.title, d.covers.join(","))
+                };
+                lines.push(RatLine::from(RatSpan::styled(
+                    format!("   {}", truncate_cells(&title_line, w.saturating_sub(3))),
+                    if d.stage.is_done() { dim } else { text },
+                )));
+            }
+            for t in &d.tasks {
+                let (t_glyph, t_style) = match t.stage {
+                    TaskStage::Done => (OK, ok),
+                    TaskStage::InProgress => (WORKING, accent),
+                    TaskStage::Pending => (AVAILABLE, dim),
+                };
+                let t_prefix = format!("   {t_glyph} {} ", t.id);
+                let t_w = w.saturating_sub(t_prefix.width());
+                lines.push(RatLine::from(vec![
+                    RatSpan::styled(format!("   {t_glyph} "), t_style),
+                    RatSpan::styled(format!("{} ", t.id), dim),
+                    RatSpan::styled(
+                        truncate_cells(&t.title, t_w),
+                        if t.stage == TaskStage::Done { dim } else { text },
+                    ),
+                ]));
+            }
+        }
+        let (fr_glyph, fr_style, fr_label) = match progress.final_review {
+            FinalReviewStage::Approved => (OK, ok, "Final review: approved"),
+            FinalReviewStage::ChangesRequested => (WARNING, warn, "Final review: fixes needed"),
+            FinalReviewStage::Running => (WORKING, accent, "Final review: running…"),
+            FinalReviewStage::Pending => (AVAILABLE, dim, "Final review: pending"),
+        };
+        lines.push(RatLine::from(vec![
+            RatSpan::styled(format!(" {fr_glyph} "), fr_style),
+            RatSpan::styled(truncate_cells(fr_label, w.saturating_sub(3)), fr_style),
+        ]));
+    }
+
+    let view_h = inner.height as usize;
+    let total = lines.len();
+    let max_scroll = total.saturating_sub(view_h);
+    app.progress_max_scroll = max_scroll;
+    if app.progress_scroll > max_scroll {
+        app.progress_scroll = max_scroll;
+    }
+    let visible: Vec<RatLine<'static>> = lines
+        .into_iter()
+        .skip(app.progress_scroll)
+        .take(view_h)
+        .collect();
+    frame.render_widget(Paragraph::new(visible), inner);
+
+    if total > view_h && view_h > 0 {
+        let mut sb_state = ScrollbarState::new(max_scroll).position(app.progress_scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(None),
+            inner,
+            &mut sb_state,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn progress_header_line(
+    title: &str,
+    ratio: f32,
+    bar_w: usize,
+    counter: String,
+    active: bool,
+    accent: RatStyle,
+    ok: RatStyle,
+    dim: RatStyle,
+) -> RatLine<'static> {
+    let filled = ((ratio.clamp(0.0, 1.0) * bar_w as f32).round() as usize).min(bar_w);
+    let empty = bar_w.saturating_sub(filled);
+    let bar_style = if filled == bar_w && bar_w > 0 {
+        ok
+    } else if active {
+        accent
+    } else {
+        ok
+    };
+    RatLine::from(vec![
+        RatSpan::styled(title.to_string(), if active { accent } else { dim }),
+        RatSpan::raw(" "),
+        RatSpan::styled("█".repeat(filled), bar_style),
+        RatSpan::styled("░".repeat(empty), dim),
+        RatSpan::styled(format!(" {counter}"), dim),
+    ])
+}
+
+
+/// Renders the full, untruncated, word-wrapped Plan & Backlog overlay window (opened via
+/// `Alt+B` or clicking the synthetic Plan & Backlog sidebar).
+fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    let w = ((area.width as usize * 90) / 100)
+        .clamp(40.min(area.width as usize), area.width as usize) as u16;
+    let h = ((area.height as usize * 86) / 100)
+        .clamp(12.min(area.height as usize), area.height as usize) as u16;
+    let x = area.x + area.width.saturating_sub(w) / 2;
+    let y = area.y + area.height.saturating_sub(h) / 2;
+    let rect = Rect::new(x, y, w, h);
+    app.regions.plan_window = rect;
+
+    frame.render_widget(Clear, rect);
+
+    let palette = &app.status.palette;
+    let color = app.status.color;
+    let border_style = to_ratatui_style(Style::role(Role::UiBorder), palette, color);
+    let accent = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::UiAccent)
+        },
+        palette,
+        color,
+    );
+    let bold_text = to_ratatui_style(
+        Style {
+            bold: true,
+            ..Style::role(Role::Text)
+        },
+        palette,
+        color,
+    );
+    let ok = to_ratatui_style(Style::role(Role::Success), palette, color);
+    let warn = to_ratatui_style(Style::role(Role::Warning), palette, color);
+    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let text = to_ratatui_style(Style::role(Role::Text), palette, color);
+    let code = to_ratatui_style(Style::role(Role::InlineCode), palette, color);
+
+    let inner_w = rect.width.saturating_sub(3).max(12) as usize;
+    let default_progress = HarnessProgress::default();
+    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
+    let bar_w = inner_w.saturating_sub(24).clamp(6, 18);
+
+    let mut lines: Vec<RatLine<'static>> = Vec::new();
+
+    // --- OBJECTIVES (SPECS) ---
+    let (obj_done, obj_total) = progress.objectives_counts();
+    let obj_ratio = if obj_total == 0 {
+        0.0
+    } else {
+        obj_done as f32 / obj_total as f32
+    };
+    let obj_counter = if obj_total == 0 {
+        "empty".to_string()
+    } else if progress.specs_locked {
+        format!("{obj_done}/{obj_total} locked")
+    } else {
+        format!("{obj_done}/{obj_total} draft")
+    };
+    lines.push(progress_header_line(
+        "OBJECTIVES",
+        obj_ratio,
+        bar_w,
+        obj_counter,
+        !progress.specs_locked && obj_total > 0,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.objectives.is_empty() {
+        let note = if progress.specs_objectives == 0 {
+            format!("  {AVAILABLE} No objectives yet")
+        } else if progress.specs_locked {
+            format!("  {CURRENT} {} objectives (locked)", progress.specs_objectives)
+        } else {
+            format!("  {AVAILABLE} {} objectives (draft)", progress.specs_objectives)
+        };
+        lines.push(RatLine::from(RatSpan::styled(note, dim)));
+    } else {
+        for obj in &progress.objectives {
+            let (glyph, g_style) = match obj.stage {
+                ObjectiveStage::Done => (OK, ok),
+                ObjectiveStage::InProgress => (WORKING, accent),
+                ObjectiveStage::Planned => (NEXT, text),
+                ObjectiveStage::Draft => (AVAILABLE, dim),
+            };
+            let title = if obj.title.is_empty() {
+                "(untitled objective)"
+            } else {
+                obj.title.as_str()
+            };
+            let title_style = if obj.stage == ObjectiveStage::Done {
+                dim
+            } else {
+                bold_text
+            };
+            push_wrapped_item_header(
+                &mut lines,
+                inner_w,
+                format!(" {glyph} "),
+                g_style,
+                format!("{} — ", obj.id),
+                dim,
+                title,
+                title_style,
+                "   ",
+            );
+            if !obj.given.trim().is_empty() {
+                push_wrapped_field(&mut lines, inner_w, "    ", "Given: ", &obj.given, dim, text);
+            }
+            if !obj.when.trim().is_empty() {
+                push_wrapped_field(&mut lines, inner_w, "    ", "When: ", &obj.when, dim, text);
+            }
+            if !obj.then.trim().is_empty() {
+                push_wrapped_field(&mut lines, inner_w, "    ", "Then: ", &obj.then, dim, text);
+            }
+            if !obj.examples.is_empty() {
+                lines.push(RatLine::from(RatSpan::styled("    Examples:", dim)));
+                for ex in &obj.examples {
+                    push_wrapped_field(&mut lines, inner_w, "      ", "• ", ex, dim, text);
+                }
+            }
+            if !obj.covers.is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "Covers: ",
+                    &obj.covers.join(", "),
+                    dim,
+                    dim,
+                );
+            }
+        }
+    }
+
+    lines.push(RatLine::default());
+
+    // --- PLAN (INCREMENTS) ---
+    let (plan_done, plan_total) = progress.plan_counts();
+    let plan_ratio = if plan_total == 0 {
+        0.0
+    } else {
+        plan_done as f32 / plan_total as f32
+    };
+    lines.push(progress_header_line(
+        "PLAN      ",
+        plan_ratio,
+        bar_w,
+        if plan_total > 0 {
+            format!("{plan_done}/{plan_total}")
+        } else {
+            "draft".to_string()
+        },
+        app.status.plan_running,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.increments.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            format!("  {AVAILABLE} Lock specs with :plan to plan"),
+            dim,
+        )));
+    } else {
+        for inc in &progress.increments {
+            let (glyph, g_style, state_str) = match inc.stage {
+                IncrementStage::Planned => (OK, ok, "planned"),
+                IncrementStage::Auditing => (WORKING, accent, "auditing…"),
+                IncrementStage::Planning => (WORKING, accent, "planning…"),
+                IncrementStage::Queued => (AVAILABLE, dim, "queued"),
+            };
+            let mut summary = if inc.objectives_count > 0 {
+                format!("{state_str} ({} objectives)", inc.objectives_count)
+            } else {
+                state_str.to_string()
+            };
+            if !inc.previous.is_empty() {
+                summary.push_str(&format!(" · follows {}", inc.previous));
+            }
+            push_wrapped_item_header(
+                &mut lines,
+                inner_w,
+                format!(" {glyph} "),
+                g_style,
+                format!("Increment {} · ", inc.id),
+                bold_text,
+                &summary,
+                g_style,
+                "   ",
+            );
+            if !inc.added.is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "Added: ",
+                    &inc.added.join(", "),
+                    dim,
+                    ok,
+                );
+            }
+            if !inc.changed.is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "Changed: ",
+                    &inc.changed.join(", "),
+                    dim,
+                    warn,
+                );
+            }
+            if !inc.removed.is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "Removed: ",
+                    &inc.removed.join(", "),
+                    dim,
+                    dim,
+                );
+            }
+        }
+    }
+
+    lines.push(RatLine::default());
+
+    // --- BUILD (DELIVERABLES & TASKS) ---
+    let (build_done, build_total) = progress.build_counts();
+    lines.push(progress_header_line(
+        "BUILD     ",
+        progress.build_ratio(),
+        bar_w,
+        if build_total > 0 {
+            format!("{build_done}/{build_total}")
+        } else {
+            "idle".to_string()
+        },
+        app.status.build_running,
+        accent,
+        ok,
+        dim,
+    ));
+
+    if progress.deliverables.is_empty() {
+        lines.push(RatLine::from(RatSpan::styled(
+            format!("  {AVAILABLE} Waiting for plan"),
+            dim,
+        )));
+    } else {
+        for (idx, d) in progress.deliverables.iter().enumerate() {
+            if idx > 0 {
+                lines.push(RatLine::default());
+            }
+            let (glyph, g_style, stage_label) = match d.stage {
+                DeliverableStage::Merged => (OK, ok, "merged".to_string()),
+                DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
+                DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
+                DeliverableStage::Built => (WORKING, accent, "built".to_string()),
+                DeliverableStage::Building => (
+                    WORKING,
+                    accent,
+                    if d.tasks_total > 0 {
+                        format!("building {}/{}", d.tasks_done, d.tasks_total)
+                    } else {
+                        "building…".to_string()
+                    },
+                ),
+                DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
+                DeliverableStage::Planned => (
+                    AVAILABLE,
+                    dim,
+                    if d.tasks_total > 0 {
+                        format!("planned ({} tasks)", d.tasks_total)
+                    } else {
+                        "planned".to_string()
+                    },
+                ),
+            };
+            let title_body = if d.title.is_empty() {
+                format!("[{stage_label}]")
+            } else {
+                format!("{}  [{stage_label}]", d.title)
+            };
+            let title_style = if d.stage.is_done() { dim } else { bold_text };
+            push_wrapped_item_header(
+                &mut lines,
+                inner_w,
+                format!(" {glyph} "),
+                g_style,
+                format!("{} — ", d.id),
+                g_style,
+                &title_body,
+                title_style,
+                "   ",
+            );
+
+            let mut meta_parts: Vec<String> = Vec::new();
+            if !d.increment.is_empty() {
+                meta_parts.push(format!("Increment: {}", d.increment));
+            }
+            if !d.covers.is_empty() {
+                meta_parts.push(format!("Covers: {}", d.covers.join(", ")));
+            }
+            if !d.removes.is_empty() {
+                meta_parts.push(format!("Removes: {}", d.removes.join(", ")));
+            }
+            if !d.depends_on.is_empty() {
+                meta_parts.push(format!("Depends on: {}", d.depends_on.join(", ")));
+            }
+            if !d.commit_type.is_empty() {
+                let commit_tag = if d.scope.is_empty() {
+                    d.commit_type.clone()
+                } else {
+                    format!("{}({})", d.commit_type, d.scope)
+                };
+                meta_parts.push(format!("Commit: {commit_tag}"));
+            }
+            if !meta_parts.is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "",
+                    &meta_parts.join(" · "),
+                    dim,
+                    dim,
+                );
+            }
+            if !d.description.trim().is_empty() {
+                push_wrapped_field(&mut lines, inner_w, "    ", "", &d.description, dim, text);
+            }
+            if !d.acceptance.trim().is_empty() {
+                push_wrapped_field(
+                    &mut lines,
+                    inner_w,
+                    "    ",
+                    "Acceptance: ",
+                    d.acceptance.trim(),
+                    dim,
+                    code,
+                );
+            }
+
+            for t in &d.tasks {
+                let (t_glyph, t_style) = match t.stage {
+                    TaskStage::Done => (OK, ok),
+                    TaskStage::InProgress => (WORKING, accent),
+                    TaskStage::Pending => (AVAILABLE, dim),
+                };
+                let t_title_style = if t.stage == TaskStage::Done { dim } else { text };
+                push_wrapped_item_header(
+                    &mut lines,
+                    inner_w,
+                    format!("    {t_glyph} "),
+                    t_style,
+                    format!("{} — ", t.id),
+                    dim,
+                    &t.title,
+                    t_title_style,
+                    "      ",
+                );
+                let mut t_meta: Vec<String> = Vec::new();
+                if !t.covers.is_empty() {
+                    t_meta.push(format!("Covers: {}", t.covers.join(", ")));
+                }
+                if !t.depends_on.is_empty() {
+                    t_meta.push(format!("Depends on: {}", t.depends_on.join(", ")));
+                }
+                if !t_meta.is_empty() {
+                    push_wrapped_field(
+                        &mut lines,
+                        inner_w,
+                        "        ",
+                        "",
+                        &t_meta.join(" · "),
+                        dim,
+                        dim,
+                    );
+                }
+                if !t.description.trim().is_empty() {
+                    push_wrapped_field(
+                        &mut lines,
+                        inner_w,
+                        "        ",
+                        "",
+                        &t.description,
+                        dim,
+                        text,
+                    );
+                }
+                if !t.oracle.trim().is_empty() {
+                    push_wrapped_field(
+                        &mut lines,
+                        inner_w,
+                        "        ",
+                        "Oracle: ",
+                        t.oracle.trim(),
+                        dim,
+                        code,
+                    );
+                }
+                if !t.notes.trim().is_empty() {
+                    push_wrapped_field(
+                        &mut lines,
+                        inner_w,
+                        "        ",
+                        "Notes: ",
+                        &t.notes,
+                        dim,
+                        dim,
+                    );
+                }
+            }
+        }
+
+        lines.push(RatLine::default());
+        let (fr_glyph, fr_style, fr_label) = match progress.final_review {
+            FinalReviewStage::Approved => (OK, ok, "Final review: approved"),
+            FinalReviewStage::ChangesRequested => (WARNING, warn, "Final review: fixes needed"),
+            FinalReviewStage::Running => (WORKING, accent, "Final review: running…"),
+            FinalReviewStage::Pending => (AVAILABLE, dim, "Final review: pending"),
+        };
+        lines.push(RatLine::from(vec![
+            RatSpan::styled(format!(" {fr_glyph} "), fr_style),
+            RatSpan::styled(fr_label, fr_style),
+        ]));
+    }
+
+    let inner_h = rect.height.saturating_sub(2) as usize;
+    let total = lines.len();
+    let max_scroll = total.saturating_sub(inner_h);
+    app.plan_overlay_page_h = inner_h.max(1);
+    app.plan_overlay_max_scroll = max_scroll;
+    if app.plan_overlay_scroll > max_scroll {
+        app.plan_overlay_scroll = max_scroll;
+    }
+
+    let title = if total > inner_h {
+        let top = app.plan_overlay_scroll + 1;
+        let bot = (app.plan_overlay_scroll + inner_h).min(total);
+        format!(" Plan & Backlog (Full · {top}-{bot}/{total}) ")
+    } else {
+        " Plan & Backlog (Full) ".to_string()
+    };
+    let footer = if rect.width >= 76 {
+        " ↑/↓/j/k/PgUp/PgDn/wheel: scroll · g/G: top/bottom · Esc/q/Alt+B: close "
+    } else {
+        " ↑/↓/PgUp/PgDn: scroll · Esc/q/Alt+B: close "
+    };
+
+    let block = Block::default()
+        .title(RatSpan::styled(title, accent))
+        .title_bottom(RatLine::from(RatSpan::styled(footer, dim)).centered())
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border_style);
+    let inner = block.inner(rect);
+    app.regions.plan_inner = inner;
+    frame.render_widget(block, rect);
+    if inner.width < 4 || inner.height < 1 {
+        return;
+    }
+
+    let visible: Vec<RatLine<'static>> = lines
+        .into_iter()
+        .skip(app.plan_overlay_scroll)
+        .take(inner_h)
+        .collect();
+    frame.render_widget(Paragraph::new(visible), inner);
+
+    if total > inner_h && inner_h > 0 {
+        let mut sb_state = ScrollbarState::new(max_scroll).position(app.plan_overlay_scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                .begin_symbol(None)
+                .end_symbol(None)
+                .track_symbol(None),
+            inner,
+            &mut sb_state,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_wrapped_item_header(
+    out: &mut Vec<RatLine<'static>>,
+    max_w: usize,
+    glyph: String,
+    glyph_style: RatStyle,
+    id_part: String,
+    id_style: RatStyle,
+    body: &str,
+    body_style: RatStyle,
+    cont_indent: &str,
+) {
+    let prefix_w = glyph.width() + id_part.width();
+    let first_w = max_w.saturating_sub(prefix_w).max(8);
+    let cont_w = max_w.saturating_sub(cont_indent.width()).max(8);
+    let chunks = wrap_text_cells(body, first_w, cont_w);
+    if chunks.is_empty() {
+        out.push(RatLine::from(vec![
+            RatSpan::styled(glyph, glyph_style),
+            RatSpan::styled(id_part, id_style),
+        ]));
+        return;
+    }
+    for (i, chunk) in chunks.into_iter().enumerate() {
+        if i == 0 {
+            out.push(RatLine::from(vec![
+                RatSpan::styled(glyph.clone(), glyph_style),
+                RatSpan::styled(id_part.clone(), id_style),
+                RatSpan::styled(chunk, body_style),
+            ]));
+        } else {
+            out.push(RatLine::from(vec![
+                RatSpan::raw(cont_indent.to_string()),
+                RatSpan::styled(chunk, body_style),
+            ]));
+        }
+    }
+}
+
+fn push_wrapped_field(
+    out: &mut Vec<RatLine<'static>>,
+    max_w: usize,
+    indent: &str,
+    label: &str,
+    value: &str,
+    label_style: RatStyle,
+    value_style: RatStyle,
+) {
+    let first_w = max_w
+        .saturating_sub(indent.width() + label.width())
+        .max(8);
+    let cont_indent = format!("{indent}{}", " ".repeat(label.width()));
+    let cont_w = max_w.saturating_sub(cont_indent.width()).max(8);
+    let mut is_first = true;
+    for raw_line in value.lines() {
+        let chunks = wrap_text_cells(raw_line, if is_first { first_w } else { cont_w }, cont_w);
+        if chunks.is_empty() {
+            if is_first && !label.is_empty() {
+                out.push(RatLine::from(vec![
+                    RatSpan::raw(indent.to_string()),
+                    RatSpan::styled(label.to_string(), label_style),
+                ]));
+                is_first = false;
+            }
+            continue;
+        }
+        for chunk in chunks {
+            if is_first {
+                let mut spans = vec![RatSpan::raw(indent.to_string())];
+                if !label.is_empty() {
+                    spans.push(RatSpan::styled(label.to_string(), label_style));
+                }
+                spans.push(RatSpan::styled(chunk, value_style));
+                out.push(RatLine::from(spans));
+                is_first = false;
+            } else {
+                out.push(RatLine::from(vec![
+                    RatSpan::raw(cont_indent.clone()),
+                    RatSpan::styled(chunk, value_style),
+                ]));
+            }
+        }
+    }
+}
+
+/// Word-wraps `text` into display-cell chunks without ever dropping characters.
+fn wrap_text_cells(text: &str, first_w: usize, cont_w: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
+
+    let first_w = first_w.max(1);
+    let cont_w = cont_w.max(1);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let mut rows: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_w = 0usize;
+    let mut limit = first_w;
+
+    for word in trimmed.split_whitespace() {
+        let w_cells = word.width();
+        if cur.is_empty() {
+            if w_cells <= limit {
+                cur.push_str(word);
+                cur_w = w_cells;
+            } else {
+                // Hard-break an oversized token across lines so nothing is ever truncated.
+                for ch in word.chars() {
+                    let cw = ch.width().unwrap_or(0);
+                    if cur_w + cw > limit && !cur.is_empty() {
+                        rows.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                        limit = cont_w;
+                    }
+                    cur.push(ch);
+                    cur_w += cw;
+                }
+            }
+        } else if cur_w + 1 + w_cells <= limit {
+            cur.push(' ');
+            cur.push_str(word);
+            cur_w += 1 + w_cells;
+        } else {
+            rows.push(std::mem::take(&mut cur));
+            cur_w = 0;
+            limit = cont_w;
+            if w_cells <= limit {
+                cur.push_str(word);
+                cur_w = w_cells;
+            } else {
+                for ch in word.chars() {
+                    let cw = ch.width().unwrap_or(0);
+                    if cur_w + cw > limit && !cur.is_empty() {
+                        rows.push(std::mem::take(&mut cur));
+                        cur_w = 0;
+                        limit = cont_w;
+                    }
+                    cur.push(ch);
+                    cur_w += cw;
+                }
+            }
+        }
+    }
+    if !cur.is_empty() {
+        rows.push(cur);
+    }
+    rows
+}
+
+fn truncate_cells(text: &str, max_w: usize) -> String {
+    if max_w == 0 {
+        return String::new();
+    }
+    if text.width() <= max_w {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut w = 0usize;
+    let limit = max_w.saturating_sub(1);
+    for ch in text.chars() {
+        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w + cw > limit {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out.push('…');
+    out
 }
 
 fn draw_circuit_pane(
@@ -386,40 +1467,68 @@ fn draw_circuit_pane(
 
     let buf = app.buffer_mut(circuit);
     let mut lines = buf.render_lines(inner_w, user_block_w, &palette, color, show_thinking);
-    if lines.is_empty() && circuit == CircuitId::Build {
-        lines.push(RatLine::from(RatSpan::styled(
-            "Build circuit is idle. In CODE mode, once a plan is approved, build output streams here.",
-            dim,
-        )));
+    if lines.is_empty() {
+        match circuit {
+            CircuitId::Plan => {
+                lines.push(RatLine::from(RatSpan::styled(
+                    "Plan circuit is idle. In CODE mode, once specs are locked, audit and planning stream here.",
+                    dim,
+                )));
+            }
+            CircuitId::Build => {
+                lines.push(RatLine::from(RatSpan::styled(
+                    "Build circuit is idle. In CODE mode, once a plan is approved, build output streams here.",
+                    dim,
+                )));
+            }
+            CircuitId::Design => {}
+        }
     }
-    if let Some((msg, since)) = &buf.spinner {
-        let elapsed_ms = since.elapsed().as_millis() as usize;
+    let live_activity: Option<(String, Instant)> = if let Some((msg, since)) = &buf.spinner {
+        Some((msg.clone(), *since))
+    } else if let Some((phase, since)) = buf.live_stream_status() {
+        Some((phase.to_string(), since))
+    } else {
+        buf.active_tool()
+            .map(|(tool_name, since)| (format!("Running {tool_name}"), since))
+    };
+    if let Some((msg, since)) = live_activity {
+        let elapsed = since.elapsed();
+        let elapsed_ms = elapsed.as_millis() as usize;
         let dots = ".".repeat((elapsed_ms / 420) % 3 + 1);
+        let timer = format_elapsed(elapsed);
+        let timer_style = if elapsed.as_secs() >= 30 {
+            to_ratatui_style(Style::role(Role::Warning), &palette, color)
+        } else {
+            dim
+        };
         if mascot::is_shown() {
-            lines.push(RatLine::from(RatSpan::styled(
-                format!("  {msg}{dots}"),
-                dim,
-            )));
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!("  {msg}{dots} "), dim),
+                RatSpan::styled(format!("({timer})"), timer_style),
+            ]));
         } else {
             const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
             let glyph = FRAMES[(elapsed_ms / 80) % FRAMES.len()];
-            lines.push(RatLine::from(RatSpan::styled(
-                format!("{glyph} {msg}{dots}"),
-                border_style,
-            )));
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!("{glyph} {msg}{dots} "), border_style),
+                RatSpan::styled(format!("({timer})"), timer_style),
+            ]));
         }
     }
 
     let total = lines.len();
     let max_scroll = total.saturating_sub(inner_h);
-    if buf.scroll_from_bottom > max_scroll {
-        buf.scroll_from_bottom = max_scroll;
-    }
-    let scroll_top = max_scroll.saturating_sub(buf.scroll_from_bottom);
-    buf.last_scroll_top = scroll_top;
+    let scroll_top = buf.resolve_scroll_top(total, inner_h, inner_w);
+    buf.last_rendered_lines = lines.iter().map(ToString::to_string).collect();
     let scrolled = buf.scroll_from_bottom;
 
-    let mut title = format!(" {} ", circuit.label());
+    let pane_label = if !app.status.is_dev && circuit == CircuitId::Design {
+        "Chat"
+    } else {
+        circuit.label()
+    };
+    let mut title = format!(" {pane_label} ");
     if scrolled > 0 {
         title.push_str(&format!("(↑{scrolled} lines · Alt+End bottom) "));
     }
@@ -502,7 +1611,7 @@ fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, masco
     } else {
         " · Enter: interrupt & send · Esc: edit"
     };
-    let prefix = "⏳ Queued: ";
+    let prefix = format!("{HOURGLASS} Queued: ");
     let reserved = prefix.chars().count() + hint.chars().count() + 4;
     let avail = (bar_w as usize).saturating_sub(reserved).max(8);
     let preview: String = if single_line.chars().count() > avail {
@@ -521,6 +1630,14 @@ fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, masco
     frame.render_widget(Paragraph::new(line), target);
 }
 
+/// Only tint PenPen red when knocked out by an error; every other pose stays normal color.
+fn mascot_body_role(pose: MascotPose, mood: mascot::Eye) -> Role {
+    match pose {
+        MascotPose::Still(_) if mood == mascot::Eye::KnockedOut => Role::Error,
+        _ => Role::Text,
+    }
+}
+
 fn draw_mascot(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let pose = app.update_mascot_state(Instant::now());
     let canvas_w = area.width.saturating_sub(1) as usize;
@@ -528,29 +1645,18 @@ fn draw_mascot(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         MascotPose::Walking(elapsed, eye) => (mascot::walking_scene(canvas_w, elapsed, eye), false),
         MascotPose::Asking(eye) => (mascot::asking_scene(canvas_w, eye), false),
         MascotPose::Celebrate(elapsed) => mascot::celebrate_scene(canvas_w, elapsed),
+        MascotPose::WakeUp(elapsed) => mascot::wakeup_scene(canvas_w, elapsed),
         MascotPose::Idle(elapsed) => (mascot::idle_scene(canvas_w, elapsed), false),
         MascotPose::Still(eye) => (mascot::still_scene(canvas_w, eye), false),
     };
 
     let palette = &app.status.palette;
     let color = app.status.color;
-    // Keep PenPen's normal color while active or idling; only tint on special rest moods.
-    let body_role = match pose {
-        MascotPose::Walking(..)
-        | MascotPose::Asking(_)
-        | MascotPose::Celebrate(_)
-        | MascotPose::Idle(_) => Role::Text,
-        MascotPose::Still(_) => match mascot::mood() {
-            mascot::Eye::Happy => Role::Success,
-            mascot::Eye::Surprised => Role::Warning,
-            mascot::Eye::KnockedOut => Role::Error,
-            _ => Role::Text,
-        },
-    };
+    let body_role = mascot_body_role(pose, mascot::mood());
     let body_style = to_ratatui_style(Style::role(body_role), palette, color);
     let edge_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
     let bubble_role = match pose {
-        MascotPose::Asking(_) => Role::Warning,
+        MascotPose::Asking(_) | MascotPose::WakeUp(_) => Role::Warning,
         _ => Role::UiAccent,
     };
     let dots_style = to_ratatui_style(
@@ -853,8 +1959,13 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
     let dim = to_ratatui_style(Style::role(Role::Dim), &app.status.palette, app.status.color);
     let hl = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
+    let popup_title = if app.input.lines.get(app.input.row).is_some_and(|l| l.trim_start().starts_with(':')) {
+        " Completions (Tab / Enter) "
+    } else {
+        " Paths (Tab / Enter) "
+    };
     let block = Block::default()
-        .title(RatSpan::styled(" Commands (Tab / Enter) ", accent))
+        .title(RatSpan::styled(popup_title, accent))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(accent);
@@ -1244,7 +2355,7 @@ mod tests {
         let buf = term.backend().buffer();
 
         // Main pane inner area sits inside the 1-cell border; scrollbar is at the rightmost inner column.
-        let pane = app.regions.pane_primary;
+        let pane = app.regions.pane_rects[CircuitId::Design.index()];
         let sb_x = pane.x + pane.width - 2;
         let sb_cells: Vec<&str> = ((pane.y + 1)..(pane.y + pane.height - 1))
             .map(|y| buf[(sb_x, y)].symbol())
@@ -1337,4 +2448,286 @@ mod tests {
         assert!(app.input.scroll_top > 0, "expected input box to scroll down");
     }
 
+    #[test]
+    fn renders_three_circuit_tabs_plan_banner_and_three_way_split_on_wide_terminal() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.status.plan_running = true;
+        let (tx, _rx) = std::sync::mpsc::sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Plan,
+            request: PromptRequest::Confirm {
+                prompt: "Audit verdict (I-1): GO?".into(),
+                default_yes: true,
+                reply: tx,
+            },
+        });
+        app.split = true;
+
+        let mut term = Terminal::new(TestBackend::new(130, 30)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+
+        // All 3 tabs and all 3 split panes have non-zero widths on a wide terminal.
+        assert!(app.regions.tab_design.width > 0);
+        assert!(app.regions.tab_plan.width > 0);
+        assert!(app.regions.tab_build.width > 0);
+        for circuit in CircuitId::ALL {
+            assert!(
+                app.regions.pane_rects[circuit.index()].width > 0,
+                "pane {circuit:?} should be drawn in 3-way split"
+            );
+        }
+
+        // Banner says "! Plan asks: ..."
+        let buf = term.backend().buffer();
+        let banner_y = app.regions.prompt_banner.y;
+        let banner_text: String = (0..130)
+            .map(|x| buf[(x, banner_y)].symbol())
+            .collect();
+        assert!(
+            banner_text.contains("! Plan asks: Audit verdict (I-1): GO?"),
+            "unexpected banner: {banner_text:?}"
+        );
+
+        // On a narrower terminal (< 120 cols), split shows Design + Plan (since Plan is running).
+        let mut narrow = Terminal::new(TestBackend::new(90, 30)).unwrap();
+        narrow.draw(|f| draw(f, &mut app)).unwrap();
+        assert!(app.regions.pane_rects[CircuitId::Design.index()].width > 0);
+        assert!(app.regions.pane_rects[CircuitId::Plan.index()].width > 0);
+        assert_eq!(app.regions.pane_rects[CircuitId::Build.index()].width, 0);
+    }
+
+    #[test]
+    fn chat_mode_renders_only_chat_tab_and_no_progress_sidebar() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = false;
+
+        let mut term = Terminal::new(TestBackend::new(110, 24)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let top_row: String = (0..110).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(top_row.contains("CHAT"), "expected CHAT tab in {top_row:?}");
+        assert!(!top_row.contains("Plan"), "unexpected Plan tab in CHAT mode: {top_row:?}");
+        assert!(!top_row.contains("Build"), "unexpected Build tab in CHAT mode: {top_row:?}");
+        assert!(!top_row.contains("Split"), "unexpected Split button in CHAT mode: {top_row:?}");
+        assert_eq!(app.regions.tab_plan.width, 0);
+        assert_eq!(app.regions.tab_build.width, 0);
+    }
+
+    #[test]
+    fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
+        use crate::harness::progress::{
+            DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
+            IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
+            TaskStage,
+        };
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.status.plan_running = true;
+        app.status.build_running = true;
+        app.status.progress = Some(HarnessProgress {
+            specs_objectives: 2,
+            specs_locked: true,
+            objectives: vec![
+                ObjectiveProgress {
+                    id: "OBJ-1".into(),
+                    title: "Greet user".into(),
+                    stage: ObjectiveStage::Done,
+                    ..Default::default()
+                },
+                ObjectiveProgress {
+                    id: "OBJ-2".into(),
+                    title: "Accept name".into(),
+                    stage: ObjectiveStage::InProgress,
+                    ..Default::default()
+                },
+            ],
+            increments: vec![
+                IncrementProgress {
+                    id: "I-1".into(),
+                    stage: IncrementStage::Planned,
+                    objectives_count: 1,
+                    ..Default::default()
+                },
+                IncrementProgress {
+                    id: "I-2".into(),
+                    stage: IncrementStage::Planning,
+                    objectives_count: 1,
+                    ..Default::default()
+                },
+            ],
+            deliverables: vec![
+                DeliverableProgress {
+                    id: "D-1".into(),
+                    title: "Hello world".into(),
+                    covers: vec!["OBJ-1".into()],
+                    stage: DeliverableStage::Reviewed,
+                    tasks_done: 1,
+                    tasks_total: 1,
+                    tasks: vec![TaskProgress {
+                        id: "T-1".into(),
+                        title: "Print greeting".into(),
+                        stage: TaskStage::Done,
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+                DeliverableProgress {
+                    id: "D-2".into(),
+                    title: "Name argument".into(),
+                    covers: vec!["OBJ-2".into()],
+                    stage: DeliverableStage::Building,
+                    tasks_done: 1,
+                    tasks_total: 2,
+                    tasks: vec![
+                        TaskProgress {
+                            id: "T-2".into(),
+                            title: "Parse CLI flag".into(),
+                            stage: TaskStage::Done,
+                            ..Default::default()
+                        },
+                        TaskProgress {
+                            id: "T-3".into(),
+                            title: "Format output".into(),
+                            stage: TaskStage::InProgress,
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+            ],
+            final_review: FinalReviewStage::Pending,
+        });
+
+        let mut term = Terminal::new(TestBackend::new(140, 34)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let rendered: String = (0..34)
+            .map(|y| (0..140).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("Plan & Backlog"), "{rendered}");
+        assert!(rendered.contains("OBJECTIVES"), "{rendered}");
+        assert!(rendered.contains("OBJ-1"), "{rendered}");
+        assert!(rendered.contains("Greet user"), "{rendered}");
+        assert!(rendered.contains("PLAN"), "{rendered}");
+        assert!(rendered.contains("Increment I-1"), "{rendered}");
+        assert!(rendered.contains("BUILD"), "{rendered}");
+        assert!(rendered.contains("D-1"), "{rendered}");
+        assert!(rendered.contains("Hello world"), "{rendered}");
+        assert!(rendered.contains("T-2"), "{rendered}");
+        assert!(rendered.contains("Parse CLI flag"), "{rendered}");
+        assert!(rendered.contains("build 1/2"), "{rendered}");
+        assert!(rendered.contains("Final review"), "{rendered}");
+    }
+
+    #[test]
+    fn mascot_only_turns_red_on_error_and_stays_normal_when_celebrating_or_happy() {
+        use super::{MascotPose, mascot_body_role};
+        use crate::utils::mascot::Eye;
+        use crate::utils::style::Role;
+        use std::time::Duration;
+
+        assert_eq!(
+            mascot_body_role(MascotPose::Celebrate(Duration::from_millis(200)), Eye::Happy),
+            Role::Text,
+            "celebrating jump must not turn green"
+        );
+        assert_eq!(
+            mascot_body_role(MascotPose::Still(Eye::Happy), Eye::Happy),
+            Role::Text,
+            "happy rest must not turn green"
+        );
+        assert_eq!(
+            mascot_body_role(MascotPose::Still(Eye::Surprised), Eye::Surprised),
+            Role::Text,
+            "surprised rest must stay normal color"
+        );
+        assert_eq!(
+            mascot_body_role(MascotPose::Still(Eye::Open), Eye::Open),
+            Role::Text
+        );
+        assert_eq!(
+            mascot_body_role(MascotPose::Still(Eye::KnockedOut), Eye::KnockedOut),
+            Role::Error,
+            "knocked out error state may turn red"
+        );
+    }
+
+    #[test]
+    fn plan_overlay_renders_full_untruncated_objectives_deliverables_and_tasks() {
+        use crate::harness::progress::{
+            DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
+            IncrementProgress, IncrementStage, ObjectiveProgress, ObjectiveStage, TaskProgress,
+            TaskStage,
+        };
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.is_dev = true;
+        app.plan_overlay_open = true;
+        app.status.progress = Some(HarnessProgress {
+            specs_objectives: 1,
+            specs_locked: true,
+            objectives: vec![ObjectiveProgress {
+                id: "OBJ-1".into(),
+                title: "A very long objective title that would normally be truncated in the narrow sidebar".into(),
+                given: "An initialized workspace".into(),
+                when: "The user opens the full plan view".into(),
+                then: "Every word of every specification is visible without ellipsis".into(),
+                examples: vec!["Alt+B opens full view".into()],
+                stage: ObjectiveStage::InProgress,
+                ..Default::default()
+            }],
+            increments: vec![IncrementProgress {
+                id: "I-1".into(),
+                added: vec!["OBJ-1".into()],
+                stage: IncrementStage::Planned,
+                objectives_count: 1,
+                ..Default::default()
+            }],
+            deliverables: vec![DeliverableProgress {
+                id: "D-1".into(),
+                title: "Full untruncated deliverable title with complete acceptance command".into(),
+                increment: "I-1".into(),
+                description: "Renders the full plan overlay with word wrapping.".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "cargo test plan_overlay_renders_full".into(),
+                commit_type: "feat".into(),
+                scope: "tui".into(),
+                stage: DeliverableStage::Building,
+                tasks_done: 0,
+                tasks_total: 1,
+                tasks: vec![TaskProgress {
+                    id: "T-1".into(),
+                    title: "Render wrapped deliverable and task details cleanly".into(),
+                    description: "Ensure zero truncation for titles, oracles and notes.".into(),
+                    oracle: "cargo test --lib tui::view".into(),
+                    notes: "Keep the synthetic sidebar alongside.".into(),
+                    stage: TaskStage::InProgress,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            final_review: FinalReviewStage::Pending,
+        });
+
+        let mut term = Terminal::new(TestBackend::new(110, 42)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let rendered: String = (0..42)
+            .map(|y| (0..110).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(rendered.contains("Plan & Backlog (Full"), "{rendered}");
+        assert!(rendered.contains("narrow sidebar"), "{rendered}");
+        assert!(rendered.contains("Given: An initialized workspace"), "{rendered}");
+        assert!(rendered.contains("Alt+B opens full view"), "{rendered}");
+        assert!(rendered.contains("complete acceptance command"), "{rendered}");
+        assert!(rendered.contains("cargo test plan_overlay_renders_full"), "{rendered}");
+        assert!(rendered.contains("cargo test --lib tui::view"), "{rendered}");
+        assert!(rendered.contains("Keep the synthetic sidebar alongside."), "{rendered}");
+        assert!(app.regions.plan_window.width > 60);
+    }
 }

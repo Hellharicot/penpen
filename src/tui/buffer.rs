@@ -3,7 +3,9 @@
 use super::event::StreamChunk;
 use super::style::{ansi_to_lines, to_ratatui_lines, to_ratatui_style};
 use crate::render::{MarkdownRender, RenderOptions, highlight_code_lines};
-use crate::utils::icons::{FAILED, NEXT, OK, PAUSED, REASONING, TOOLS, WARNING};
+use crate::utils::icons::{
+    ARCHIVE, CLOCK, FAILED, HOURGLASS, NEXT, OK, PAUSED, REASONING, TOOLS, WARNING,
+};
 use crate::utils::mascot;
 use crate::utils::style::{Color, Line as StyledLine, Palette, Role, Style};
 use crate::utils::ui::{Kind, Message};
@@ -12,7 +14,19 @@ use ratatui::style::{Modifier, Style as RatStyle};
 use ratatui::text::{Line as RatLine, Span as RatSpan};
 use unicode_width::UnicodeWidthChar;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Formats an elapsed duration compactly (`0.4s`, `12s`, `1m 05s`).
+pub fn format_elapsed(d: Duration) -> String {
+    let secs = d.as_secs();
+    if secs < 10 {
+        format!("{:.1}s", d.as_secs_f64())
+    } else if secs < 60 {
+        format!("{secs}s")
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
+}
 
 #[derive(Debug, Clone)]
 struct ReplyCache {
@@ -22,24 +36,46 @@ struct ReplyCache {
     palette: Palette,
     thinking_len: usize,
     answer_len: usize,
-    lines: Vec<RatLine<'static>>,
+    thinking_body: Vec<RatLine<'static>>,
+    answer_lines: Vec<RatLine<'static>>,
 }
 
 #[derive(Debug, Clone)]
 enum Entry {
-    User(String),
+    User {
+        text: String,
+        compressed: bool,
+    },
     Command(String),
     Reply {
         thinking: String,
         answer: String,
         streaming: bool,
         thinking_folded: Option<bool>,
+        started_at: Instant,
+        thinking_started: Option<Instant>,
+        thinking_duration: Option<Duration>,
+        finished_duration: Option<Duration>,
+        compressed: bool,
+        historical: bool,
         cache: Option<ReplyCache>,
     },
     ToolCall {
         name: String,
         detail: String,
         folded: bool,
+        started_at: Instant,
+        duration: Option<Duration>,
+        compressed: bool,
+        historical: bool,
+    },
+    CompressedSummary {
+        summary: String,
+        folded: bool,
+    },
+    HistoryDivider {
+        label: String,
+        compressed: bool,
     },
     Styled(Vec<StyledLine>),
     Message(Message),
@@ -52,6 +88,9 @@ pub struct CircuitBuffer {
     entries: Vec<Entry>,
     pub scroll_from_bottom: usize,
     pub last_scroll_top: usize,
+    pub last_total_lines: usize,
+    pub last_render_width: u16,
+    pub last_rendered_lines: Vec<String>,
     pub fold_anchors: Vec<(usize, usize)>,
     pub default_fold_tools: bool,
     pub spinner: Option<(String, Instant)>,
@@ -82,8 +121,21 @@ impl CircuitBuffer {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.scroll_from_bottom = 0;
+        self.last_scroll_top = 0;
+        self.last_total_lines = 0;
+        self.last_rendered_lines.clear();
+        self.fold_anchors.clear();
+        self.unread = 0;
+    }
+
     pub fn push_user(&mut self, text: String) {
-        self.entries.push(Entry::User(text));
+        self.entries.push(Entry::User {
+            text,
+            compressed: false,
+        });
         self.scroll_from_bottom = 0;
     }
 
@@ -99,9 +151,131 @@ impl CircuitBuffer {
                     name,
                     detail,
                     folded: self.default_fold_tools,
+                    started_at: Instant::now(),
+                    duration: None,
+                    compressed: false,
+                    historical: false,
                 });
             }
+            Message::HistoryUser { text, compressed } => {
+                self.entries.push(Entry::User { text, compressed });
+            }
+            Message::HistoryAssistant {
+                thinking,
+                answer,
+                compressed,
+            } => {
+                self.entries.push(Entry::Reply {
+                    thinking,
+                    answer,
+                    streaming: false,
+                    thinking_folded: None,
+                    started_at: Instant::now(),
+                    thinking_started: None,
+                    thinking_duration: None,
+                    finished_duration: None,
+                    compressed,
+                    historical: true,
+                    cache: None,
+                });
+            }
+            Message::HistoryToolCall {
+                name,
+                detail,
+                compressed,
+            } => {
+                self.entries.push(Entry::ToolCall {
+                    name,
+                    detail,
+                    folded: compressed || self.default_fold_tools,
+                    started_at: Instant::now(),
+                    duration: None,
+                    compressed,
+                    historical: true,
+                });
+            }
+            Message::HistoryCompressedSummary(summary) => {
+                self.entries.push(Entry::CompressedSummary {
+                    summary,
+                    folded: false,
+                });
+            }
+            Message::HistoryDivider { label, compressed } => {
+                self.entries
+                    .push(Entry::HistoryDivider { label, compressed });
+            }
             other => self.entries.push(Entry::Message(other)),
+        }
+    }
+
+    /// Freezes the elapsed duration of the most recent unfinished tool call (LIFO for nested calls).
+    pub fn tool_end(&mut self) {
+        for entry in self.entries.iter_mut().rev() {
+            if let Entry::ToolCall {
+                started_at,
+                duration,
+                historical: false,
+                ..
+            } = entry
+                && duration.is_none()
+            {
+                *duration = Some(started_at.elapsed());
+                return;
+            }
+        }
+    }
+
+    /// Safety net when a turn ends: ensures no tool call remains stuck in the running state.
+    pub fn finish_active_tools(&mut self) {
+        for entry in &mut self.entries {
+            if let Entry::ToolCall {
+                started_at,
+                duration,
+                historical: false,
+                ..
+            } = entry
+                && duration.is_none()
+            {
+                *duration = Some(started_at.elapsed());
+            }
+        }
+    }
+
+    /// Returns the innermost currently running tool call `(name, started_at)`, if any.
+    pub fn active_tool(&self) -> Option<(&str, Instant)> {
+        self.entries.iter().rev().find_map(|entry| match entry {
+            Entry::ToolCall {
+                name,
+                started_at,
+                duration: None,
+                historical: false,
+                ..
+            } => Some((name.as_str(), *started_at)),
+            _ => None,
+        })
+    }
+
+    /// Returns live streaming phase label and start time when a reply is actively streaming.
+    pub fn live_stream_status(&self) -> Option<(&'static str, Instant)> {
+        match self.entries.last()? {
+            Entry::Reply {
+                streaming: true,
+                answer,
+                started_at,
+                thinking_started,
+                ..
+            } => {
+                if answer.is_empty() {
+                    if let Some(ts) = thinking_started {
+                        Some(("Thinking", *ts))
+                    } else {
+                        Some(("Generating", *started_at))
+                    }
+                } else {
+                    Some(("Responding", *started_at))
+                }
+            }
+            _ => None,
         }
     }
 
@@ -118,8 +292,25 @@ impl CircuitBuffer {
     }
 
     pub fn start_line(&mut self) {
-        if let Some(Entry::Reply { streaming, .. }) = self.entries.last_mut() {
+        if let Some(Entry::Reply {
+            streaming,
+            started_at,
+            thinking_started,
+            thinking_duration,
+            finished_duration,
+            ..
+        }) = self.entries.last_mut()
+            && *streaming
+        {
             *streaming = false;
+            if thinking_duration.is_none()
+                && let Some(ts) = *thinking_started
+            {
+                *thinking_duration = Some(ts.elapsed());
+            }
+            if finished_duration.is_none() {
+                *finished_duration = Some(started_at.elapsed());
+            }
         }
     }
 
@@ -129,6 +320,12 @@ impl CircuitBuffer {
             answer: String::new(),
             streaming: true,
             thinking_folded: None,
+            started_at: Instant::now(),
+            thinking_started: None,
+            thinking_duration: None,
+            finished_duration: None,
+            compressed: false,
+            historical: false,
             cache: None,
         });
     }
@@ -141,21 +338,39 @@ impl CircuitBuffer {
             thinking,
             answer,
             streaming,
+            started_at,
+            thinking_started,
+            thinking_duration,
+            finished_duration,
             cache,
             ..
         }) = self.entries.last_mut()
         {
             match chunk {
                 StreamChunk::Thinking(text) => {
+                    thinking_started.get_or_insert_with(Instant::now);
                     thinking.push_str(&text);
                     *cache = None;
                 }
                 StreamChunk::Text(text) => {
+                    if thinking_duration.is_none()
+                        && let Some(ts) = *thinking_started
+                    {
+                        *thinking_duration = Some(ts.elapsed());
+                    }
                     answer.push_str(&text);
                     *cache = None;
                 }
                 StreamChunk::Done => {
                     *streaming = false;
+                    if thinking_duration.is_none()
+                        && let Some(ts) = *thinking_started
+                    {
+                        *thinking_duration = Some(ts.elapsed());
+                    }
+                    if finished_duration.is_none() {
+                        *finished_duration = Some(started_at.elapsed());
+                    }
                     *cache = None;
                 }
             }
@@ -167,11 +382,23 @@ impl CircuitBuffer {
             thinking,
             answer,
             streaming,
+            started_at,
+            thinking_started,
+            thinking_duration,
+            finished_duration,
             cache,
             ..
         }) = self.entries.last_mut()
         {
             *streaming = false;
+            if thinking_duration.is_none()
+                && let Some(ts) = *thinking_started
+            {
+                *thinking_duration = Some(ts.elapsed());
+            }
+            if finished_duration.is_none() {
+                *finished_duration = Some(started_at.elapsed());
+            }
             *cache = None;
             if thinking.is_empty() && answer.is_empty() {
                 self.entries.pop();
@@ -197,6 +424,33 @@ impl CircuitBuffer {
 
     pub fn scroll_to_top(&mut self, total_lines: usize, view_height: usize) {
         self.scroll_from_bottom = total_lines.saturating_sub(view_height);
+    }
+
+    /// Computes `scroll_top` for the current frame while anchoring the viewport whenever the
+    /// user has scrolled up: new lines streaming in below never pull the view downward.
+    pub fn resolve_scroll_top(
+        &mut self,
+        total_lines: usize,
+        view_height: usize,
+        width: u16,
+    ) -> usize {
+        if self.scroll_from_bottom > 0
+            && self.last_render_width == width
+            && total_lines > self.last_total_lines
+        {
+            self.scroll_from_bottom = self
+                .scroll_from_bottom
+                .saturating_add(total_lines - self.last_total_lines);
+        }
+        let max_scroll = total_lines.saturating_sub(view_height);
+        if self.scroll_from_bottom > max_scroll {
+            self.scroll_from_bottom = max_scroll;
+        }
+        let scroll_top = max_scroll.saturating_sub(self.scroll_from_bottom);
+        self.last_scroll_top = scroll_top;
+        self.last_total_lines = total_lines;
+        self.last_render_width = width;
+        scroll_top
     }
 
     /// Toggles the fold state of a reasoning or tool-call header rendered at `visual_line`.
@@ -227,6 +481,10 @@ impl CircuitBuffer {
                 let currently_shown = thinking_folded.map(|f| !f).unwrap_or(global_show_thinking);
                 *thinking_folded = Some(currently_shown);
                 *cache = None;
+                true
+            }
+            Some(Entry::CompressedSummary { folded, .. }) => {
+                *folded = !*folded;
                 true
             }
             _ => false,
@@ -280,11 +538,19 @@ impl CircuitBuffer {
         let mut out = Vec::new();
         for (entry_idx, entry) in self.entries.iter_mut().enumerate() {
             match entry {
-                Entry::User(text) => {
+                Entry::User { text, compressed } => {
                     if !out.is_empty() {
                         out.push(RatLine::default());
                     }
-                    out.extend(render_user_block(text, max_w, user_w, palette, color));
+                    if *compressed {
+                        let inner_w = max_w.saturating_sub(2).max(10);
+                        let c_user_w = user_w.min(inner_w);
+                        let lines =
+                            render_user_block(text, inner_w, c_user_w, palette, color);
+                        out.extend(with_compressed_gutter(lines, palette, color));
+                    } else {
+                        out.extend(render_user_block(text, max_w, user_w, palette, color));
+                    }
                     out.push(RatLine::default());
                 }
                 Entry::Command(text) => {
@@ -299,16 +565,28 @@ impl CircuitBuffer {
                 Entry::Reply {
                     thinking,
                     answer,
-                    streaming: _,
+                    streaming,
                     thinking_folded,
+                    started_at: _,
+                    thinking_started,
+                    thinking_duration,
+                    finished_duration,
+                    compressed,
+                    historical,
                     cache,
                 } => {
                     let effective_show = thinking_folded.map(|f| !f).unwrap_or(show_thinking);
-                    if !thinking.trim().is_empty() {
+                    let trimmed_think = thinking.trim();
+                    if !trimmed_think.is_empty() {
                         self.fold_anchors.push((out.len(), entry_idx));
                     }
+                    let body_w = if *compressed {
+                        max_w.saturating_sub(2).max(10)
+                    } else {
+                        max_w
+                    };
                     let hit = cache.as_ref().is_some_and(|c| {
-                        c.width == width
+                        c.width == body_w as u16
                             && c.effective_show_thinking == effective_show
                             && c.color == color
                             && c.palette == *palette
@@ -316,37 +594,183 @@ impl CircuitBuffer {
                             && c.answer_len == answer.len()
                     });
                     if !hit {
-                        let rendered = render_reply(
-                            thinking,
+                        let (thinking_body, answer_lines) = render_reply_bodies(
+                            trimmed_think,
                             answer,
-                            max_w,
+                            body_w,
                             palette,
                             color,
                             effective_show,
                         );
                         *cache = Some(ReplyCache {
-                            width,
+                            width: body_w as u16,
                             effective_show_thinking: effective_show,
                             color,
                             palette: palette.clone(),
                             thinking_len: thinking.len(),
                             answer_len: answer.len(),
-                            lines: rendered,
+                            thinking_body,
+                            answer_lines,
                         });
                     }
+                    let mut reply_lines = Vec::new();
+                    if !trimmed_think.is_empty() {
+                        let think_dur = thinking_duration
+                            .or_else(|| thinking_started.map(|ts| ts.elapsed()));
+                        let dur_str = think_dur
+                            .map(|d| format_elapsed(d))
+                            .unwrap_or_default();
+                        let dim = to_ratatui_style(
+                            Style {
+                                italic: true,
+                                ..Style::role(Role::Dim)
+                            },
+                            palette,
+                            color,
+                        );
+                        if effective_show {
+                            let label = if dur_str.is_empty() {
+                                format!("▾ {REASONING} Reasoning")
+                            } else {
+                                format!("▾ {REASONING} Reasoning ({dur_str})")
+                            };
+                            reply_lines.push(RatLine::from(RatSpan::styled(label, dim)));
+                            if let Some(c) = cache.as_ref() {
+                                reply_lines.extend(c.thinking_body.iter().cloned());
+                            }
+                            reply_lines.push(RatLine::default());
+                        } else {
+                            let count = trimmed_think.lines().count();
+                            let label = if dur_str.is_empty() {
+                                format!("▸ {REASONING} Reasoning ({count} lines — Alt+R to show)")
+                            } else {
+                                format!(
+                                    "▸ {REASONING} Reasoning ({count} lines · {dur_str} — Alt+R to show)"
+                                )
+                            };
+                            reply_lines.push(RatLine::from(RatSpan::styled(label, dim)));
+                        }
+                    }
                     if let Some(c) = cache.as_ref() {
-                        out.extend(c.lines.iter().cloned());
+                        reply_lines.extend(c.answer_lines.iter().cloned());
+                    }
+                    if !*streaming
+                        && !*historical
+                        && !answer.is_empty()
+                        && let Some(total) = *finished_duration
+                    {
+                        let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+                        let summary = match *thinking_duration {
+                            Some(td) => format!(
+                                "  {CLOCK} {} (thinking {})",
+                                format_elapsed(total),
+                                format_elapsed(td)
+                            ),
+                            None => format!("  {CLOCK} {}", format_elapsed(total)),
+                        };
+                        reply_lines.push(RatLine::from(RatSpan::styled(summary, dim)));
+                    }
+                    if *compressed {
+                        out.extend(with_compressed_gutter(reply_lines, palette, color));
+                    } else {
+                        out.extend(reply_lines);
                     }
                 }
                 Entry::ToolCall {
                     name,
                     detail,
                     folded,
+                    started_at,
+                    duration,
+                    compressed,
+                    historical,
                 } => {
                     if !detail.is_empty() {
                         self.fold_anchors.push((out.len(), entry_idx));
                     }
-                    out.extend(render_tool_call(name, detail, *folded, max_w, palette, color));
+                    let tool_w = if *compressed {
+                        max_w.saturating_sub(2).max(10)
+                    } else {
+                        max_w
+                    };
+                    let lines = render_tool_call(
+                        name,
+                        detail,
+                        *folded,
+                        *started_at,
+                        *duration,
+                        *historical,
+                        tool_w,
+                        palette,
+                        color,
+                    );
+                    if *compressed {
+                        out.extend(with_compressed_gutter(lines, palette, color));
+                    } else {
+                        out.extend(lines);
+                    }
+                }
+                Entry::CompressedSummary { summary, folded } => {
+                    if !out.is_empty() {
+                        out.push(RatLine::default());
+                    }
+                    self.fold_anchors.push((out.len(), entry_idx));
+                    let header_style = to_ratatui_style(
+                        Style {
+                            bold: true,
+                            ..Style::role(Role::Warning)
+                        },
+                        palette,
+                        color,
+                    );
+                    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+                    let count = summary.lines().filter(|l| !l.trim().is_empty()).count();
+                    if *folded {
+                        out.push(RatLine::from(vec![
+                            RatSpan::styled(
+                                format!("▸ {ARCHIVE} Compressed summary ({count} items — click to expand)"),
+                                header_style,
+                            ),
+                        ]));
+                    } else {
+                        out.push(RatLine::from(RatSpan::styled(
+                            format!("▾ {ARCHIVE} Compressed summary"),
+                            header_style,
+                        )));
+                        render_indented_block(summary, max_w, dim, dim, &mut out);
+                    }
+                    out.push(RatLine::default());
+                }
+                Entry::HistoryDivider { label, compressed } => {
+                    if !out.is_empty() {
+                        out.push(RatLine::default());
+                    }
+                    let style = if *compressed {
+                        to_ratatui_style(
+                            Style {
+                                italic: true,
+                                ..Style::role(Role::Dim)
+                            },
+                            palette,
+                            color,
+                        )
+                    } else {
+                        to_ratatui_style(
+                            Style {
+                                bold: true,
+                                ..Style::role(Role::UiAccent)
+                            },
+                            palette,
+                            color,
+                        )
+                    };
+                    let text = if *compressed {
+                        format!("───── {ARCHIVE} {label} ─────")
+                    } else {
+                        format!("───── {label} ─────")
+                    };
+                    out.push(RatLine::from(RatSpan::styled(text, style)));
+                    out.push(RatLine::default());
                 }
                 Entry::Styled(lines) => {
                     for line in to_ratatui_lines(lines, palette, color) {
@@ -380,17 +804,16 @@ impl CircuitBuffer {
     }
 }
 
-fn render_reply(
-    thinking: &str,
+fn render_reply_bodies(
+    trimmed_think: &str,
     answer: &str,
     max_w: usize,
     palette: &Palette,
     color: bool,
     show_thinking: bool,
-) -> Vec<RatLine<'static>> {
-    let mut lines = Vec::new();
-    let trimmed_think = thinking.trim();
-    if !trimmed_think.is_empty() {
+) -> (Vec<RatLine<'static>>, Vec<RatLine<'static>>) {
+    let mut thinking_body = Vec::new();
+    if !trimmed_think.is_empty() && show_thinking {
         let dim = to_ratatui_style(
             Style {
                 italic: true,
@@ -400,25 +823,13 @@ fn render_reply(
             color,
         );
         let border = to_ratatui_style(Style::role(Role::Dim), palette, color);
-        if show_thinking {
-            lines.push(RatLine::from(RatSpan::styled(
-                format!("▾ {REASONING} Reasoning"),
-                dim,
-            )));
-            render_indented_block(trimmed_think, max_w, border, dim, &mut lines);
-            lines.push(RatLine::default());
-        } else {
-            let count = trimmed_think.lines().count();
-            lines.push(RatLine::from(RatSpan::styled(
-                format!("▸ {REASONING} Reasoning ({count} lines — Ctrl+T to show)"),
-                dim,
-            )));
-        }
+        render_indented_block(trimmed_think, max_w, border, dim, &mut thinking_body);
     }
+    let mut answer_lines = Vec::new();
     if !answer.is_empty() {
-        render_markdown_with_code_boxes(answer, max_w, palette, color, &mut lines);
+        render_markdown_with_code_boxes(answer, max_w, palette, color, &mut answer_lines);
     }
-    lines
+    (thinking_body, answer_lines)
 }
 
 
@@ -637,34 +1048,61 @@ fn render_code_box(
     out.push(bottom_line);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_tool_call(
     name: &str,
     detail: &str,
     folded: bool,
+    started_at: Instant,
+    duration: Option<Duration>,
+    historical: bool,
     max_w: usize,
     palette: &Palette,
     color: bool,
 ) -> Vec<RatLine<'static>> {
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    let (timer_text, timer_style) = if historical {
+        (String::new(), dim)
+    } else {
+        match duration {
+            Some(d) => (format!(" ({})", format_elapsed(d)), dim),
+            None => {
+                let elapsed = started_at.elapsed();
+                let role = if elapsed >= Duration::from_secs(30) {
+                    Role::Warning
+                } else {
+                    Role::UiAccent
+                };
+                let style = to_ratatui_style(Style::role(role), palette, color);
+                (format!("  {HOURGLASS} {}", format_elapsed(elapsed)), style)
+            }
+        }
+    };
     let mut out = Vec::new();
     if detail.is_empty() {
         out.extend(wrap_line(
-            RatLine::from(RatSpan::styled(format!("  {TOOLS} {name}"), dim)),
+            RatLine::from(vec![
+                RatSpan::styled(format!("  {TOOLS} {name}"), dim),
+                RatSpan::styled(timer_text, timer_style),
+            ]),
             max_w,
         ));
     } else if folded {
         let count = detail.lines().count();
         let unit = if count == 1 { "line" } else { "lines" };
         out.extend(wrap_line(
-            RatLine::from(RatSpan::styled(
-                format!("▸ {TOOLS} {name} ({count} {unit})"),
-                dim,
-            )),
+            RatLine::from(vec![
+                RatSpan::styled(format!("▸ {TOOLS} {name} ({count} {unit})"), dim),
+                RatSpan::styled(timer_text, timer_style),
+            ]),
             max_w,
         ));
     } else {
         out.extend(wrap_line(
-            RatLine::from(RatSpan::styled(format!("▾ {TOOLS} {name}"), dim)),
+            RatLine::from(vec![
+                RatSpan::styled(format!("▾ {TOOLS} {name}"), dim),
+                RatSpan::styled(timer_text, timer_style),
+            ]),
             max_w,
         ));
         render_indented_block(detail, max_w, dim, dim, &mut out);
@@ -679,7 +1117,17 @@ fn render_message(
     color: bool,
 ) -> Vec<RatLine<'static>> {
     if let Message::ToolCall { name, detail } = msg {
-        return render_tool_call(name, detail, false, max_w, palette, color);
+        return render_tool_call(
+            name,
+            detail,
+            false,
+            Instant::now(),
+            Some(Duration::ZERO),
+            false,
+            max_w,
+            palette,
+            color,
+        );
     }
     let raw_lines = match msg {
         Message::Note(Kind::Dim, text) => {
@@ -734,24 +1182,19 @@ fn render_message(
             if text.is_empty() {
                 return Vec::new();
             }
-            let role = match eye {
-                mascot::Eye::Happy => Role::Success,
-                mascot::Eye::Surprised => Role::Warning,
-                mascot::Eye::KnockedOut => Role::Error,
-                _ => Role::UiAccent,
+            let (default_icon, role) = match eye {
+                mascot::Eye::Happy => (OK, Role::Success),
+                mascot::Eye::Surprised => (WARNING, Role::Warning),
+                mascot::Eye::KnockedOut => (FAILED, Role::Error),
+                _ => (NEXT, Role::UiAccent),
+            };
+            let icon = if fallback.is_whitespace() {
+                default_icon
+            } else {
+                *fallback
             };
             let style = to_ratatui_style(Style::role(role), palette, color);
-            let prefix = if mascot::is_shown() {
-                format!("( {} > ", match eye {
-                    mascot::Eye::Open => 'o',
-                    mascot::Eye::Closed => '-',
-                    mascot::Eye::Happy => '^',
-                    mascot::Eye::Surprised => '@',
-                    mascot::Eye::KnockedOut => 'x',
-                })
-            } else {
-                format!("{fallback} ")
-            };
+            let prefix = format!("{icon} ");
             let mut out = Vec::new();
             for (idx, raw) in text.split('\n').enumerate() {
                 if idx == 0 {
@@ -784,19 +1227,46 @@ fn render_message(
                 out.push(RatLine::from(RatSpan::styled(raw.clone(), style)));
             }
             out.push(RatLine::from(RatSpan::styled(
-                "Keys: Shift+Tab mode · Alt+1/2 tabs · Alt+S split · Alt+T thinking · Alt+Z tools · Alt+A prompt · Drag to copy",
+                "Keys: Shift+Tab mode · Alt+1/2/3 tabs · Alt+S split · Alt+R reasoning · Alt+T tools · Alt+A prompt · Drag to copy",
                 RatStyle::default().add_modifier(Modifier::DIM),
             )));
             out.push(RatLine::default());
             out
         }
-        Message::ToolCall { .. } => unreachable!(),
+        Message::ToolCall { .. }
+        | Message::HistoryUser { .. }
+        | Message::HistoryAssistant { .. }
+        | Message::HistoryToolCall { .. }
+        | Message::HistoryCompressedSummary(_)
+        | Message::HistoryDivider { .. } => unreachable!(),
     };
     let mut wrapped = Vec::with_capacity(raw_lines.len());
     for line in raw_lines {
         wrapped.extend(wrap_line(line, max_w));
     }
     wrapped
+}
+
+/// Prefixes every visual line of a compressed history entry with a dimmed gutter (`"┆ "`)
+/// and applies `Modifier::DIM` so compressed history stands apart from active context.
+fn with_compressed_gutter(
+    lines: Vec<RatLine<'static>>,
+    palette: &Palette,
+    color: bool,
+) -> Vec<RatLine<'static>> {
+    let gutter_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
+    lines
+        .into_iter()
+        .map(|line| {
+            let mut spans = Vec::with_capacity(line.spans.len() + 1);
+            spans.push(RatSpan::styled("┆ ", gutter_style));
+            for mut span in line.spans {
+                span.style = span.style.add_modifier(Modifier::DIM);
+                spans.push(span);
+            }
+            RatLine::from(spans)
+        })
+        .collect()
 }
 
 fn display_width(text: &str) -> usize {
@@ -1104,10 +1574,10 @@ mod tests {
         assert!(r_body.len() >= 2, "expected wrapped reasoning: {r_body:?}");
         assert!(r_body.iter().all(|l| l.starts_with("  │ ")), "{r_body:?}");
 
-        // Tool call header on its own line, followed by wrapped command lines all indented with "  │ ".
+        // Tool call header on its own line (with live timer), followed by wrapped command lines all indented with "  │ ".
         let t_idx = texts
             .iter()
-            .position(|l| l == &format!("▾ {TOOLS} run_read"))
+            .position(|l| l.starts_with(&format!("▾ {TOOLS} run_read")))
             .expect("tool header line");
         let t_body: Vec<&str> = texts[t_idx + 1..].iter().map(String::as_str).collect();
         assert!(t_body.len() >= 2, "expected wrapped tool detail: {t_body:?}");
@@ -1140,13 +1610,13 @@ line 2".into(),
         let texts: Vec<String> = lines.iter().map(ToString::to_string).collect();
         let r_line = texts
             .iter()
-            .position(|l| l == &format!("▾ {REASONING} Reasoning"))
+            .position(|l| l.starts_with(&format!("▾ {REASONING} Reasoning")))
             .expect("reasoning header");
         let t_line = texts
             .iter()
-            .position(|l| l == &format!("▾ {TOOLS} run_read"))
+            .position(|l| l.starts_with(&format!("▾ {TOOLS} run_read")))
             .expect("tool header");
-        assert!(texts.iter().any(|l| l == &format!("  {TOOLS} ping")));
+        assert!(texts.iter().any(|l| l.starts_with(&format!("  {TOOLS} ping"))));
 
         // Toggle tool call -> folded with ▸ and line count.
         assert!(buf.toggle_fold_at_visual_line(t_line, true));
@@ -1155,7 +1625,11 @@ line 2".into(),
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert!(after_tool_fold.iter().any(|l| l == &format!("▸ {TOOLS} run_read (2 lines)")));
+        assert!(
+            after_tool_fold
+                .iter()
+                .any(|l| l.starts_with(&format!("▸ {TOOLS} run_read (2 lines)")))
+        );
         assert!(!after_tool_fold.iter().any(|l| l.contains("line 1")));
 
         // Toggle reasoning -> folded independently while tool stays folded.
@@ -1167,7 +1641,11 @@ line 2".into(),
             .collect();
         assert!(after_both.iter().any(|l| l.starts_with(&format!("▸ {REASONING} Reasoning"))));
         assert!(!after_both.iter().any(|l| l.contains("step A")));
-        assert!(after_both.iter().any(|l| l == &format!("▸ {TOOLS} run_read (2 lines)")));
+        assert!(
+            after_both
+                .iter()
+                .any(|l| l.starts_with(&format!("▸ {TOOLS} run_read (2 lines)")))
+        );
     }
 
     #[test]
@@ -1197,4 +1675,157 @@ line 2".into(),
         assert_eq!(custom_lines[0].spans[2].style.fg, Some(ratatui::style::Color::Yellow));
     }
 
+
+    #[test]
+    fn tracks_reply_and_tool_elapsed_durations() {
+        use super::format_elapsed;
+        use crate::utils::ui::Message;
+        use std::time::Duration;
+
+        assert_eq!(format_elapsed(Duration::from_millis(450)), "0.5s");
+        assert_eq!(format_elapsed(Duration::from_secs(14)), "14s");
+        assert_eq!(format_elapsed(Duration::from_secs(75)), "1m 15s");
+
+        let mut buf = CircuitBuffer::default();
+        buf.stream_start();
+        buf.stream_chunk(StreamChunk::Thinking("hmm".into()));
+        assert_eq!(buf.live_stream_status().map(|(s, _)| s), Some("Thinking"));
+        buf.stream_chunk(StreamChunk::Text("answer".into()));
+        assert_eq!(buf.live_stream_status().map(|(s, _)| s), Some("Responding"));
+        buf.stream_end();
+        assert!(buf.live_stream_status().is_none());
+
+        buf.push_message(Message::ToolCall {
+            name: "run_read".into(),
+            detail: "ls".into(),
+        });
+        assert_eq!(buf.active_tool().map(|(n, _)| n), Some("run_read"));
+        let palette = Palette::default();
+        let running_lines: Vec<String> = buf
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let hourglass = crate::utils::icons::HOURGLASS.to_string();
+        let clock = crate::utils::icons::CLOCK.to_string();
+        assert!(
+            running_lines
+                .iter()
+                .any(|l| l.contains("run_read") && l.contains(&hourglass)),
+            "{running_lines:?}"
+        );
+        assert!(
+            running_lines.iter().any(|l| l.contains(&clock)),
+            "{running_lines:?}"
+        );
+
+        buf.tool_end();
+        assert!(buf.active_tool().is_none());
+        let done_lines: Vec<String> = buf
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(
+            done_lines
+                .iter()
+                .any(|l| l.contains("run_read") && !l.contains(&hourglass) && l.contains("s)")),
+            "{done_lines:?}"
+        );
+    }
+
+    #[test]
+    fn mood_message_uses_icon_without_mascot_head_in_events() {
+        use crate::utils::icons::OK;
+        use crate::utils::mascot::Eye;
+        use crate::utils::ui::Message;
+
+        let mut buf = CircuitBuffer::default();
+        buf.push_message(Message::Mood {
+            eye: Eye::Happy,
+            fallback: OK,
+            text: "deliverable D-1 reviewed.".into(),
+        });
+        let palette = Palette::default();
+        let rendered: String = buf
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains(&format!("{OK} deliverable D-1 reviewed.")), "{rendered}");
+        assert!(!rendered.contains(",,,"), "must not draw mascot crest: {rendered}");
+        assert!(!rendered.contains("( ^ >"), "must not draw mascot head: {rendered}");
+    }
+
+    #[test]
+    fn scroll_stays_anchored_when_scrolled_up_and_new_lines_arrive() {
+        let mut buf = CircuitBuffer::default();
+        // Start at bottom with 50 lines in a 20-line viewport (max_scroll = 30).
+        assert_eq!(buf.resolve_scroll_top(50, 20, 80), 30);
+        // Auto-follows bottom when at scroll_from_bottom == 0.
+        assert_eq!(buf.resolve_scroll_top(55, 20, 80), 35);
+
+        // User scrolls up 10 lines -> scroll_top = 25.
+        buf.scroll_up(10);
+        assert_eq!(buf.resolve_scroll_top(55, 20, 80), 25);
+
+        // Streaming adds 7 new lines -> viewport MUST NOT move down (stays at 25).
+        assert_eq!(buf.resolve_scroll_top(62, 20, 80), 25);
+        assert_eq!(buf.scroll_from_bottom, 17);
+
+        // Another 12 lines arrive -> viewport still pinned at 25.
+        assert_eq!(buf.resolve_scroll_top(74, 20, 80), 25);
+        assert_eq!(buf.scroll_from_bottom, 29);
+
+        // Returning to bottom resumes auto-follow.
+        buf.scroll_to_bottom();
+        assert_eq!(buf.resolve_scroll_top(74, 20, 80), 54);
+        assert_eq!(buf.resolve_scroll_top(80, 20, 80), 60);
+    }
+
+    #[test]
+    fn compressed_history_renders_with_distinct_gutter_and_foldable_summary() {
+        use crate::utils::ui::Message;
+
+        let mut buf = CircuitBuffer::default();
+        buf.push_message(Message::HistoryDivider {
+            label: "Compressed history (1 turn)".into(),
+            compressed: true,
+        });
+        buf.push_message(Message::HistoryUser {
+            text: "old prompt".into(),
+            compressed: true,
+        });
+        buf.push_message(Message::HistoryAssistant {
+            thinking: String::new(),
+            answer: "old reply".into(),
+            compressed: true,
+        });
+        buf.push_message(Message::HistoryCompressedSummary("- INTENT: keep history".into()));
+        buf.push_message(Message::HistoryDivider {
+            label: "Active context (1 turn)".into(),
+            compressed: false,
+        });
+        buf.push_message(Message::HistoryUser {
+            text: "active prompt".into(),
+            compressed: false,
+        });
+
+        let palette = Palette::default();
+        let lines: Vec<String> = buf
+            .render_lines(60, 40, &palette, true, true)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert!(lines.iter().any(|l| l.starts_with("┆ ") && l.contains("old prompt")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("┆ ") && l.contains("old reply")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.contains("Compressed summary")), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| !l.starts_with("┆ ") && l.contains("active prompt")),
+            "{lines:?}"
+        );
+    }
 }

@@ -1,8 +1,10 @@
-//! Who gets a message: the pilot of the current phase for the user's, the calling agent for
-//! the questions of a sub-agent. Also the state to forget between phases.
+//! Who gets a message: the pilot of the Design lane (`%specifier%`) for the user's free
+//! messages, and the calling agent (per lane) for the questions of a sub-agent. Also the
+//! state to forget between phases.
 use crate::chat::AppContext;
 use crate::harness::attempts;
 use crate::harness::dev_state::dev_state_mut;
+use crate::harness::lane::{self, Lane};
 use crate::harness::state::{Phase, current_phase};
 use crate::utils::AbortSignal;
 
@@ -11,51 +13,56 @@ use anyhow::{Result, bail};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-/// The user is only asked once whether to move to the next phase.
-static NEXT_PROMPTED: Mutex<bool> = Mutex::new(false);
+/// The user is only asked once per lane whether to move to the next phase.
+static NEXT_PROMPTED: Mutex<[bool; Lane::COUNT]> = Mutex::new([false; Lane::COUNT]);
 
-/// The questions of the running sub-agent for the agent that called it. `None` when no
-/// agent is there to answer.
-static QUESTIONS: Mutex<Option<Vec<String>>> = Mutex::new(None);
+/// The questions of the running sub-agent for the agent that called it, isolated per lane
+/// so concurrent sub-agents in Design, Plan, and Build never interfere.
+static QUESTIONS: Mutex<[Option<Vec<String>>; Lane::COUNT]> = Mutex::new([None, None, None]);
 
-fn questions() -> MutexGuard<'static, Option<Vec<String>>> {
+fn questions() -> MutexGuard<'static, [Option<Vec<String>>; Lane::COUNT]> {
     QUESTIONS.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-/// Held by an agent while its sub-agent runs, to get its questions.
-pub struct Caller(());
+/// Held by an agent while its sub-agent runs, to get its questions on the current lane.
+pub struct Caller {
+    lane: usize,
+}
 
 impl Caller {
     pub fn listen() -> Self {
-        *questions() = Some(vec![]);
-        Self(())
+        let lane = lane::current().index();
+        questions()[lane] = Some(vec![]);
+        Self { lane }
     }
 
     /// The questions asked, if any.
     pub fn take_question(self) -> Option<String> {
-        let asked = questions().take()?.join("\n\n");
+        let asked = questions()[self.lane].take()?.join("\n\n");
         (!asked.is_empty()).then_some(asked)
     }
 }
 
 impl Drop for Caller {
     fn drop(&mut self) {
-        *questions() = None;
+        questions()[self.lane] = None;
     }
 }
 
-/// Returns `false` when there is no calling agent to answer.
+/// Returns `false` when there is no calling agent on this lane to answer.
 pub fn ask_caller(question: &str) -> bool {
-    let mut questions = questions();
-    if let Some(asked) = questions.as_mut() {
+    let lane = lane::current().index();
+    let mut all = questions();
+    if let Some(asked) = all[lane].as_mut() {
         asked.push(question.trim().to_string());
     }
-    questions.is_some()
+    all[lane].is_some()
 }
 
 /// The sub-agent must then end its turn: its caller only answers once it has returned.
 pub fn is_caller_asked() -> bool {
-    questions().as_ref().is_some_and(|v| !v.is_empty())
+    let lane = lane::current().index();
+    questions()[lane].as_ref().is_some_and(|v| !v.is_empty())
 }
 
 /// Whether `%specifier%` said so since the user was last asked. Its specs are only locked by
@@ -71,23 +78,24 @@ pub fn specs_finished() -> bool {
 }
 
 pub fn next_prompted() -> bool {
-    NEXT_PROMPTED.lock().map(|b| *b).unwrap_or(false)
+    let lane = lane::current().index();
+    NEXT_PROMPTED
+        .lock()
+        .map(|arr| arr[lane])
+        .unwrap_or(false)
 }
 
 pub fn set_next_prompted(prompted: bool) {
-    if let Ok(mut b) = NEXT_PROMPTED.lock() {
-        *b = prompted;
+    let lane = lane::current().index();
+    if let Ok(mut arr) = NEXT_PROMPTED.lock() {
+        arr[lane] = prompted;
     }
 }
 
-/// At the end of the pipeline, a new message starts over with the specs.
-/// What the user types goes to the design: the build runs in its own lane, and asks with
-/// `:answer`.
-pub fn route_target_pilot(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Phase4Exec | Phase::Phase5Review | Phase::EndOfPipeline => Phase::Phase1Spec.pilot(),
-        other => other.pilot(),
-    }
+/// What the user types in the Design lane always goes to `%specifier%`:
+/// audit and plan run in the Plan lane, and exec and review run in the Build lane.
+pub fn route_target_pilot(_phase: Phase) -> &'static str {
+    Phase::Phase1Spec.pilot()
 }
 
 pub fn route_free_message(config: &AppContext, message: &str) -> Result<(String, String)> {
@@ -114,8 +122,25 @@ pub fn is_aborted(abort_signal: &AbortSignal) -> bool {
     abort_signal.aborted_ctrlc()
 }
 
+/// Forgets the RAM session and on-disk pilot session of a single `phase_name` (such as
+/// `"audit"` or `"plan"`) without disturbing Build's task attempts/tester or Design's specs state.
+pub fn purge_phase_ram(config: &AppContext, phase_name: &str) -> Result<()> {
+    config.conversation.write().exit_session()?;
+    if let Ok(dir) = crate::harness::project_harness_dir()
+        && !phase_name.is_empty()
+    {
+        let _ = crate::harness::pilot_session::delete_pilot_session(&dir, phase_name);
+        let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, phase_name);
+    }
+    let mut conversation = config.conversation.write();
+    let state = dev_state_mut(&mut conversation);
+    state.pilot_session = None;
+    state.subagent_sessions.clear();
+    Ok(())
+}
+
 /// Forgets everything but the blackboard, from which the work then resumes. Called on
-/// every phase change.
+/// feature reset or full phase reset.
 pub fn purge_ram(config: &AppContext) -> Result<()> {
     config.conversation.write().exit_session()?;
     if let Ok(dir) = crate::harness::project_harness_dir()
@@ -137,13 +162,39 @@ pub fn purge_ram(config: &AppContext) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Phase, attempts, purge_ram, route_target_pilot};
+    use super::{
+        Caller, Phase, ask_caller, attempts, is_caller_asked, purge_ram, route_target_pilot,
+    };
     use crate::chat::AppContext;
     use crate::harness::dev_state::dev_state;
 
     #[test]
     fn end_of_pipeline_routes_to_specs_phase1() {
         assert_eq!(route_target_pilot(Phase::EndOfPipeline), "%specifier%");
+        assert_eq!(route_target_pilot(Phase::Phase2Audit), "%specifier%");
+        assert_eq!(route_target_pilot(Phase::Phase3Plan), "%specifier%");
+    }
+
+    #[test]
+    fn caller_questions_are_isolated_per_lane() {
+        let design_caller = Caller::listen();
+        assert!(ask_caller("design question"));
+        assert!(is_caller_asked());
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = crate::harness::lane::spawn_plan(&AppContext::default(), move |_| async move {
+            assert!(!is_caller_asked(), "plan lane has no caller yet");
+            let plan_caller = Caller::listen();
+            assert!(ask_caller("plan question"));
+            tx.send(plan_caller.take_question()).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(rx.recv().unwrap().as_deref(), Some("plan question"));
+        assert_eq!(
+            design_caller.take_question().as_deref(),
+            Some("design question")
+        );
     }
 
     #[test]

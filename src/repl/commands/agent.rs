@@ -2,11 +2,11 @@
 //! to call.
 use super::menu::{Choice, choose};
 use super::reply::ask;
-use super::{Flow, Invocation};
+use super::{Flow, Invocation, show_data_window};
 use crate::chat::{
     AppContext, Conversation, Input, Kind, agent_description, is_internal_agent_name, list_agents,
 };
-use crate::utils::ui::{say, show};
+use crate::utils::ui::say;
 
 use anyhow::{Result, bail};
 use futures_util::future::LocalBoxFuture;
@@ -75,9 +75,14 @@ fn choose_agent(call: &Invocation) -> Result<Option<String>> {
 }
 
 pub fn show(call: &Invocation) -> Result<Flow> {
-    let info = call.config.conversation.read().agent_info()?;
-    show!("{}", info.trim_end());
-    Ok(Flow::Continue)
+    let conv = call.config.conversation.read();
+    let title = conv
+        .agent_name()
+        .map(|n| format!("Agent: {n}"))
+        .unwrap_or_else(|| "Agent".to_string());
+    let info = conv.agent_info()?;
+    drop(conv);
+    Ok(show_data_window(&title, &info))
 }
 
 pub fn edit(call: &Invocation) -> Result<Flow> {

@@ -7,7 +7,7 @@
 //! names of their own after their command, `:role short`: those of the actions win.
 
 mod agent;
-mod dev;
+pub(crate) mod dev;
 mod general;
 mod menu;
 mod reply;
@@ -27,14 +27,29 @@ use std::sync::LazyLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flow {
     Continue,
+    /// Displayed in a floating viewer window or external editor: omit trailing blank line in chat.
+    Silent,
     Exit,
+}
+
+/// Displays read-only command output in a floating scrollable window in TUI mode (returning
+/// `Flow::Silent` so the conversation stays clean), or prints inline in plain mode.
+pub(super) fn show_data_window(title: &str, text: &str) -> Flow {
+    let trimmed = text.trim_end_matches('\n');
+    let lines: Vec<String> = trimmed.lines().map(ToString::to_string).collect();
+    if crate::utils::ui::show_window(title, &lines) {
+        Flow::Silent
+    } else {
+        show!("{trimmed}");
+        Flow::Continue
+    }
 }
 
 /// One use of a command: what it was typed with, and what it acts on.
 pub struct Invocation {
     pub config: AppContext,
     pub abort_signal: AbortSignal,
-    /// Such as `:phase plan`, for functions that serve several commands.
+    /// Such as `:plan skip-audit`, for functions that serve several commands.
     pub name: String,
     /// What follows the command, or its subcommand.
     pub args: Option<String>,
@@ -131,14 +146,17 @@ fn commands() -> Vec<ReplCommand> {
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
-        c(":next", "Go to the next phase, when this one is finished", True(S::DEV), Async(dev::next)),
-        c(":phase", "Choose the phase of the design to start or resume", True(S::DEV), Async(dev::choose_phase)),
-        c(":phase specs", "1. Write the specs", True(S::DEV), Async(dev::phase)),
-        c(":phase audit", "2. Lock the specs, and audit them", True(S::DEV), Async(dev::phase)),
-        c(":phase plan", "3. Plan the tasks", True(S::DEV), Async(dev::phase)),
-        c(":answer", "Answer what the build asks", True(S::DEV), Async(dev::answer)),
-        c(":stop", "Stop the build", True(S::DEV), Plain(dev::stop)),
-        c(":resume", "Start the build again from where it was", True(S::DEV), Plain(dev::resume)),
+        c(":plan", "Lock specs and send them to the Plan lane", True(S::DEV), Async(dev::plan)),
+        c(":plan skip-audit", "Lock specs and plan directly without auditing", True(S::DEV), Async(dev::plan)),
+        c(":finish", "Finish or merge the reviewed feature", True(S::DEV), Async(dev::finish)),
+        c(":open", "Open a blackboard file in $EDITOR", True(S::DEV), Plain(dev::open)),
+        c(":answer", "Answer what the plan or build lane asks", True(S::DEV), Async(dev::answer)),
+        c(":stop", "Stop background lanes (plan and/or build)", True(S::DEV), Plain(dev::stop)),
+        c(":stop plan", "Stop the plan lane (audit/planner)", True(S::DEV), Plain(dev::stop)),
+        c(":stop build", "Stop the build lane", True(S::DEV), Plain(dev::stop)),
+        c(":resume", "Resume paused background lanes (plan and/or build)", True(S::DEV), Plain(dev::resume)),
+        c(":resume plan", "Resume the plan lane (audit/planner)", True(S::DEV), Plain(dev::resume)),
+        c(":resume build", "Resume the build lane", True(S::DEV), Plain(dev::resume)),
         c(":archive delete", "Delete archived runs of this project", always, Plain(dev::delete_archives)),
         c(":exit", "Leave PenPen", always, Plain(general::exit)).shortcut(":q"),
         c(":wq", "Save the session, then leave PenPen", TrueFalse(session, S::DEV), Plain(session::save_and_exit)).shortcut(":wq"),
@@ -166,7 +184,9 @@ pub async fn run_repl_command(
     if flow == Flow::Exit {
         return Ok(true);
     }
-    show!();
+    if flow == Flow::Continue {
+        show!();
+    }
     Ok(false)
 }
 
@@ -325,7 +345,7 @@ mod tests {
             Some((":agent", Some("coder hello")))
         );
         for old in [
-            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev", ":role",
+            ":edit", ":save", ":delete", ":history", ":specs", ":prompt", ":dev", ":role", ":next", ":phase",
         ] {
             assert_eq!(found(old, Some("agent")), None, "{old}");
         }
@@ -342,7 +362,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 22, "few enough to know them all");
+        assert_eq!(count, 23, "few enough to know them all");
     }
 
     #[test]
@@ -368,9 +388,10 @@ mod tests {
         }
         for name in [
             ":chat",
-            ":next",
-            ":phase",
-            ":phase plan",
+            ":plan",
+            ":plan skip-audit",
+            ":finish",
+            ":open",
             ":answer",
             ":stop",
             ":resume",
@@ -400,7 +421,7 @@ mod tests {
         };
         let none = StateFlags::empty();
         assert!(why(":agent edit", none).contains("`:agent` chooses one"));
-        assert!(why(":phase plan", none).contains("`:code`"));
+        assert!(why(":plan", none).contains("`:code`"));
         assert!(why(":wq", none).contains("no session"));
         assert!(why(":agent save", StateFlags::SESSION_EMPTY).contains("`:session leave`"));
         assert!(why(":agent", StateFlags::SESSION).contains("has messages"));

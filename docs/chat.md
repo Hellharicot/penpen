@@ -12,11 +12,11 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | ---------------------- | -------------------------------------------------------------- |
 | `:agent`               | `show`, `edit`, `save`, `leave`, `delete`                      |
 | `:session`             | `show`, `edit`, `save`, `clear`, `compress`, `leave`, `delete` |
-| `:phase`, in CODE mode | `specs`, `audit`, `plan`, `exec`, `review`                     |
+| `:plan`, in CODE mode  | `(no args)`, `skip-audit`                                      |
 
 - **Messages:** `:file`, `:retry`, `:copy`
 - **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:auto`, `:stats`, `:exit`
-- **CODE mode:** `:code`, `:chat`, `:next`, `:answer`, `:stop`, `:resume`, `:archive delete`
+- **CODE mode:** `:code`, `:chat`, `:plan`, `:finish`, `:open`, `:answer`, `:stop`, `:resume`, `:archive delete`
 - **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
 
 ### Keyboard and Mouse Shortcuts
@@ -26,11 +26,13 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `Shift+Tab` | Cycle session auto-approval mode (`normal` → `test` → `yes_man`, configurable via `tui.auto_modes`) |
 | `Shift+Enter` | Insert a newline in the input box |
 | `Ctrl+O` | Open the current draft in `$VISUAL` / `$EDITOR` / `tui.editor` |
-| `Alt+1` / `Alt+2` | Switch between Design and Build circuits |
-| `Alt+S` | Toggle side-by-side split view |
-| `Alt+T` / `Ctrl+T` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
-| `Alt+Z` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
-| `Alt+A` | Open the next pending Build prompt |
+| `Alt+1` / `Alt+2` / `Alt+3` | Switch between Design, Plan, and Build circuits (`Alt+Tab` cycles) |
+| `Alt+S` | Toggle side-by-side split view (3 panes on wide terminals, 2 panes on narrower ones) |
+| `Alt+P` | Toggle the synthetic Plan & Backlog sidebar in CODE mode |
+| `Alt+B` | Open the full untruncated Plan & Backlog view in CODE mode (or click the sidebar) |
+| `Alt+R` / `Ctrl+T` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
+| `Alt+T` / `Alt+Z` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
+| `Alt+A` | Open the next pending Plan or Build prompt |
 | `Alt+M` | Toggle mouse capture (for native terminal selection) |
 | Click & drag | Select text directly in panes or diffs and copy automatically (clipboard + OSC 52 fallback) |
 | `Ctrl+C` / `Ctrl+D` | Abort current reply or clear input / exit PenPen |

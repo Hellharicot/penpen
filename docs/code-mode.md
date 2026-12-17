@@ -14,15 +14,15 @@ penpen -c        # or :code in the TUI
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
-CODE mode has two lanes, shown as separate tabs (`Alt+1` Design, `Alt+2` Build, or side-by-side with `Alt+S`). **The design** is the one you talk to: what you type goes to its pilot, shown in the status bar. **The build** runs in the background once a plan is approved, and surfaces its questions in a banner (`Alt+A` or `:answer`). `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode has three lanes, shown as separate tabs (`Alt+1` Design, `Alt+2` Plan, `Alt+3` Build, or side-by-side with `Alt+S`). **Design** is the foreground lane you talk to (`%specifier%`): you can keep drafting and refining specs at any time. **Plan** runs `%auditor%` and `%planner%` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Build** runs in the background once a plan is approved, building and reviewing deliverables one at a time. `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
 | Lane | Phase | Pilot | Helped by | It writes |
 | --- | --- | --- | --- | --- |
 | Design | 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
-| Design | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the specs can be built on this code |
-| Design | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
+| Plan | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the locked increment's specs can be built on this code |
+| Plan | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
 | Build | Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary and a review per deliverable |
 | Build | Review | `%reviewer%` | `%tester%` | `review.md`: whether the whole branch does what the specs say |
 
@@ -49,11 +49,11 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 ### Between the Phases
 
-When an agent of the design has finished its phase, PenPen asks before it goes on. `:next` goes on at once, without asking, and `:phase` starts a phase of your choice: `specs`, `audit` or `plan`. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
+When `%specifier%` finishes drafting specs, PenPen asks whether to lock them and send them to the Plan lane. `:plan` sends them at once without asking (or `:plan skip-audit` to skip the audit), `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
 The same menu opens what the phase wrote in your editor (`tui.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
-When the specs are finished, the menu also offers to skip the audit. It is recorded as skipped, as it is when `:phase plan` starts the plan before the audit has a verdict.
+When the specs are finished, the menu also offers to skip the audit. It is recorded as skipped, as it is when `:plan skip-audit` starts the plan directly.
 
 ## Checking the Work
 
@@ -120,23 +120,19 @@ Whatever the level or auto-mode, PenPen never auto-approves:
 - a change to a file that Git ignores, such as `.env`, as Git could not undo it, and before Git starts to track such a file (outside `yolo`);
 - a change to an approved backlog: a deliverable or a task added or removed, a success or acceptance command changed, or an objective taken out of a deliverable.
 
-## The Build in the Background
+## Plan and Build in the Background
 
-Once the plan is approved, the build starts in the background: you keep talking to the design, such as to `%specifier%` about the next increment. What the build does shows as one line per step, above the line you type:
+Once you lock the specs, the **Plan** lane starts in the background (`Alt+2`) on that snapshotted increment (`I-n`): `%auditor%` and `%planner%` read the frozen increment snapshot while you keep talking to `%specifier%` in **Design** (`Alt+1`) about the next increment. At most one increment is audited or planned at a time.
 
-```
-  build │ deliverable D-1: Cart totals
-  build │ task T-1 done.
-  build │ waits for you: Commit feat(cart): totals with discounts? — `:answer`
-```
+Once a plan is approved, the **Build** lane (`Alt+3`) starts in the background and builds and reviews its deliverables one at a time — while **Plan** can already prepare the next increment and **Design** stays open for `%specifier%`.
 
-- `:answer` hands the terminal over to the build for its first question, as a whole: a commit with its diff, a task that failed, a review that waits for you. Then it is yours again.
-- `:stop` stops the build where it is, and `:resume` starts it again from there.
-- When you stop a task, the build asks you how `%lead%` should go on: answer with `:answer`, or leave it empty to keep it stopped.
-- When PenPen starts again, a plan left half built goes on in the background by itself.
+- `Alt+A` or `:answer` opens the first waiting question from **Plan** or **Build** (an audit gate, a question from `%auditor%` or `%planner%`, a commit with its diff, a task that failed, or a review).
+- `:stop [plan|build]` stops one or both background lanes where they are, and `:resume [plan|build]` starts them again from there.
+- When you stop a task, the build asks you how `%lead%` should go on: answer with `Alt+A` / `:answer`, or leave it empty to keep it stopped.
+- When PenPen starts again, an interrupted Plan lane and a plan left half built resume in the background by themselves.
 - While the planner of the next increment works, a change to a deliverable that the build has started, or to one of its tasks, needs your approval, as it did once its plan was approved.
 - When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `%outliner%` checks its tasks against the code as it is now.
-- `%explorer%` reads what the lane that called it sees: the specs you are working on for the design, the increment of the deliverable for the build.
+- `%explorer%` reads what the lane that called it sees: live specs in Design, the locked increment's specs in Plan, and the deliverable's increment in Build.
 
 The rest of what the agents of the build say is in the activity log, and in their conversations.
 

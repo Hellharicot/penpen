@@ -47,7 +47,7 @@ The harness is the answer to both: a fixed pipeline of narrow agents. They share
 
    | Document | Locked by | With |
    |---|---|---|
-   | `specs.yaml` | the user | the end-of-specs menu, or `:next` |
+   | `specs.yaml` | the user | the end-of-specs menu, or `:plan` |
    | `audit.md` (gate) | the user | approves it, or skips the audit |
    | `architecture.md` | the planner | `finish_architecture` |
    | `backlog.yaml` | the planner | `finish_backlog` (covers every `OBJ-x`) |
@@ -78,7 +78,7 @@ user ⇄ specifier ──► [auditor] ──► planner ──► exec loop ─
 
 **Specs.** A free discussion: the specifier asks for concrete examples, proposes the ambiguous cases (the same item twice, nothing at all, equal values), and never decides them. Each objective is a binary Given/When/Then with the user's examples. It learns about the project from the explorer, never from the code, and writes what the user gets, never how it is built.
 
-**Audit.** Optional. A skeptical check of the specs against the real repository: feasibility, violated invariants, blind spots. The end-of-specs menu offers to audit or to skip. A skipped audit is recorded as `gate: SKIPPED`, and `:phase plan` records the same when these specs have no verdict. An `audit.md` from earlier specs is never taken for an audit of these ones.
+**Audit.** Optional. A skeptical check of the specs against the real repository: feasibility, violated invariants, blind spots. The end-of-specs menu offers to audit or to skip. A skipped audit is recorded as `gate: SKIPPED`, and `:plan skip-audit` records the same. An `audit.md` from earlier specs is never taken for an audit of these ones.
 
 **Plan.** The planner measures the gap between the specs and the code and designs the delta in `architecture.md`. It gets the macro view from the explorer, which has the language servers, and the micro view from reading code itself. The backlogger only turns the architecture into atomic tasks, each covering objectives and having a success command. The planner checks that coverage and locks the backlog.
 

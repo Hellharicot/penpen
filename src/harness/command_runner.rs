@@ -136,7 +136,34 @@ fn run_blocking(
     Ok(result)
 }
 
+/// Translates bash-only `${PIPESTATUS[n]}` into zsh's 1-based `${pipestatus[n+1]}` when
+/// running under `zsh`, avoiding `bad substitution` on LLM-generated oracle commands.
+fn normalize_shell_line(shell_name: &str, line: String) -> String {
+    if shell_name != "zsh" || !line.contains("${PIPESTATUS[") {
+        return line;
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(pos) = rest.find("${PIPESTATUS[") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + "${PIPESTATUS[".len()..];
+        if let Some(close) = after.find("]}") {
+            let idx_str = &after[..close];
+            if let Ok(idx) = idx_str.trim().parse::<usize>() {
+                out.push_str(&format!("${{pipestatus[{}]}}", idx + 1));
+                rest = &after[close + 2..];
+                continue;
+            }
+        }
+        out.push_str("${PIPESTATUS[");
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 fn shell_plan(line: String, cwd: PathBuf, env: Vec<(String, String)>) -> Plan {
+    let line = normalize_shell_line(&SHELL.name, line);
     let step = Step {
         argv: vec![SHELL.cmd.clone(), SHELL.arg.clone(), line],
         stdout: Stream::Out,
@@ -661,5 +688,21 @@ mod tests {
         };
         let result = run(job, Duration::from_secs(5), 1000, None).await.unwrap();
         assert_eq!(result["output"], "3\n");
+    }
+
+    #[test]
+    fn normalizes_bash_pipestatus_for_zsh_only() {
+        assert_eq!(
+            super::normalize_shell_line("zsh", "cargo test | tail; exit ${PIPESTATUS[0]}".into()),
+            "cargo test | tail; exit ${pipestatus[1]}"
+        );
+        assert_eq!(
+            super::normalize_shell_line("zsh", "echo ${PIPESTATUS[1]} ${PIPESTATUS[0]}".into()),
+            "echo ${pipestatus[2]} ${pipestatus[1]}"
+        );
+        assert_eq!(
+            super::normalize_shell_line("bash", "exit ${PIPESTATUS[0]}".into()),
+            "exit ${PIPESTATUS[0]}"
+        );
     }
 }

@@ -37,7 +37,14 @@ pub fn fix_file(dir: &Path) -> String {
     working_file(dir, "fix.md")
 }
 
+pub fn plan_explorations_dir(dir: &Path) -> PathBuf {
+    dir.join("explorations").join("plan")
+}
+
 pub fn explorations_dir(dir: &Path) -> PathBuf {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
+        return plan_explorations_dir(dir);
+    }
     dir.join(working_file(dir, "explorations"))
 }
 
@@ -59,6 +66,15 @@ mod tests {
             dir.join("deliverables/D-2/explorations")
         );
         assert_eq!(execution_file("D-2"), "deliverables/D-2/execution.md");
+        // Plan lane uses its own explorations folder even while a deliverable is building.
+        let dir_for_plan = dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
+            tx.send(explorations_dir(&dir_for_plan)).unwrap();
+        })
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(rx.recv().unwrap(), dir.join("explorations/plan"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

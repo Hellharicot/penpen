@@ -30,13 +30,15 @@ pub const WITHOUT_PRICE: &str = ", no price";
 
 static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
-/// What the rows logged from now on are about, such as `D-2/T-5`, for each lane: the build
-/// works on a task while the user talks to the design.
-static SUBJECT: Mutex<[String; 2]> = Mutex::new([String::new(), String::new()]);
+/// What the rows logged from now on are about, such as `I-1` or `D-2/T-5`, for each lane:
+/// design (`specs`), plan (`audit`/`plan`), and build (`exec`/`review`).
+static SUBJECT: Mutex<[String; crate::harness::lane::Lane::COUNT]> =
+    Mutex::new([String::new(), String::new(), String::new()]);
 
-/// The active phase of each lane, so design (`Phase 1..3`) and build (`Phase 4..5`) do not
-/// stamp each other's rows with the other lane's phase from `state.yaml`.
-static PHASE: Mutex<[Option<crate::harness::state::Phase>; 2]> = Mutex::new([None, None]);
+/// The active phase of each lane, so design (`Phase 1`), plan (`Phase 2..3`), and build
+/// (`Phase 4..5`) do not stamp each other's rows with another lane's phase from `state.yaml`.
+static PHASE: Mutex<[Option<crate::harness::state::Phase>; crate::harness::lane::Lane::COUNT]> =
+    Mutex::new([None, None, None]);
 
 pub fn set_subject(subject: &str) {
     let lane = crate::harness::lane::current().index();
@@ -451,5 +453,35 @@ mod tests {
         // row keeps exactly the header's field count (the detail has no comma here).
         assert_eq!(line.split(',').count(), ACTIVITY_HEADER.split(',').count());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn three_lanes_isolate_subject_phase_and_lane_label() {
+        use super::{current_phase, current_subject, set_phase, set_subject};
+        use crate::harness::state::Phase;
+        set_subject("");
+        set_phase(Phase::Phase1Spec);
+
+        let (tx_p, rx_p) = std::sync::mpsc::channel();
+        let plan_h = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
+            set_subject("I-2");
+            set_phase(Phase::Phase2Audit);
+            tx_p.send((current_subject(), current_phase(), crate::harness::lane::current().as_str())).unwrap();
+        })
+        .unwrap();
+        let (tx_b, rx_b) = std::sync::mpsc::channel();
+        let build_h = crate::harness::lane::spawn_build(&crate::chat::AppContext::default(), move |_| async move {
+            set_subject("D-1/T-3");
+            set_phase(Phase::Phase4Exec);
+            tx_b.send((current_subject(), current_phase(), crate::harness::lane::current().as_str())).unwrap();
+        })
+        .unwrap();
+        plan_h.join().unwrap();
+        build_h.join().unwrap();
+
+        assert_eq!(rx_p.recv().unwrap(), ("I-2".to_string(), Some(Phase::Phase2Audit), "plan"));
+        assert_eq!(rx_b.recv().unwrap(), ("D-1/T-3".to_string(), Some(Phase::Phase4Exec), "build"));
+        assert_eq!(current_subject(), "");
+        assert_eq!(current_phase(), Some(Phase::Phase1Spec));
     }
 }

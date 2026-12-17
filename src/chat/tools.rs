@@ -103,6 +103,8 @@ async fn eval_calls(
         }
         if let Some(editor) = &context.editor {
             editor.show(Shown::ToolEnded(&output));
+        } else {
+            crate::utils::ui::tool_end();
         }
         results.push(ToolResult::new(call, output));
     }

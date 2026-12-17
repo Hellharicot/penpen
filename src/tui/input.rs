@@ -1,7 +1,7 @@
 //! Multi-line input box supporting Emacs and Vi (Normal/Insert) keybindings,
 //! history navigation, bracketed paste, and `:command` completion.
 use crate::chat::StateFlags;
-use crate::repl::{CompletionCandidate, REPL_COMMANDS};
+use crate::repl::{CompletionCandidate, REPL_COMMANDS, complete_inline_path};
 
 use crate::config::paths;
 
@@ -309,10 +309,16 @@ impl InputBox {
             (KeyCode::Char('f'), KeyModifiers::CONTROL) | (KeyCode::Right, KeyModifiers::NONE) => {
                 self.move_right();
             }
-            (KeyCode::Char('b'), KeyModifiers::ALT) | (KeyCode::Left, KeyModifiers::CONTROL) => {
+            (KeyCode::Char('b'), KeyModifiers::ALT) => self.move_word_left(),
+            (KeyCode::Char('f'), KeyModifiers::ALT) => self.move_word_right(),
+            (KeyCode::Left, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
                 self.move_word_left();
             }
-            (KeyCode::Char('f'), KeyModifiers::ALT) | (KeyCode::Right, KeyModifiers::CONTROL) => {
+            (KeyCode::Right, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
                 self.move_word_right();
             }
             (KeyCode::Char('p'), KeyModifiers::CONTROL) => self.history_prev(),
@@ -327,7 +333,14 @@ impl InputBox {
                 self.push_undo();
                 self.kill_to_start();
             }
-            (KeyCode::Char('w'), KeyModifiers::CONTROL) => {
+            (KeyCode::Char('w'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('h'), KeyModifiers::CONTROL) => {
+                self.push_undo();
+                self.kill_word_back();
+            }
+            (KeyCode::Backspace, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
                 self.push_undo();
                 self.kill_word_back();
             }
@@ -362,7 +375,8 @@ impl InputBox {
                 self.insert_newline();
             }
             (KeyCode::Tab, KeyModifiers::NONE) => return self.request_completion(),
-            (KeyCode::Char('w'), KeyModifiers::CONTROL) => {
+            (KeyCode::Char('w'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('h'), KeyModifiers::CONTROL) => {
                 self.push_undo();
                 self.kill_word_back();
             }
@@ -370,12 +384,28 @@ impl InputBox {
                 self.push_undo();
                 self.kill_to_start();
             }
+            (KeyCode::Left, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                self.move_word_left();
+            }
+            (KeyCode::Right, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                self.move_word_right();
+            }
             (KeyCode::Left, KeyModifiers::NONE) => self.move_left(),
             (KeyCode::Right, KeyModifiers::NONE) => self.move_right(),
             (KeyCode::Up, KeyModifiers::NONE) => self.move_up_or_history(),
             (KeyCode::Down, KeyModifiers::NONE) => self.move_down_or_history(),
             (KeyCode::Home, _) => self.col = 0,
             (KeyCode::End, _) => self.col = self.line_len(self.row),
+            (KeyCode::Backspace, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                self.push_undo();
+                self.kill_word_back();
+            }
             (KeyCode::Backspace, _) => {
                 self.push_undo();
                 self.backspace();
@@ -462,7 +492,18 @@ impl InputBox {
                 self.move_word_right();
                 self.clamp_col_normal();
             }
+            (KeyCode::Right, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                self.move_word_right();
+                self.clamp_col_normal();
+            }
             (KeyCode::Char('b'), KeyModifiers::NONE) => self.move_word_left(),
+            (KeyCode::Left, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                self.move_word_left();
+            }
             (KeyCode::Char('x'), KeyModifiers::NONE) | (KeyCode::Delete, _) => {
                 self.push_undo();
                 self.delete_forward();
@@ -521,35 +562,44 @@ impl InputBox {
         }
     }
 
-    /// Returns `(line, cursor_byte_pos)` when completion applies to the current single-line `:cmd`.
+    /// Returns `(line, cursor_byte_pos)` for the active line when completion can run
+    /// (`:command` on the first line, or any inline filesystem path on any line).
     pub fn completion_query(&self) -> Option<(&str, usize)> {
-        if self.lines.len() != 1 || !self.lines[0].trim_start().starts_with(':') {
+        let line = self.lines.get(self.row)?;
+        let byte_pos = self.byte_index(self.row, self.col);
+        let before = &line[..byte_pos];
+        if before.trim().is_empty() {
             return None;
         }
-        let byte_pos = self.byte_index(0, self.col);
-        Some((&self.lines[0], byte_pos))
+        Some((line.as_str(), byte_pos))
     }
 
-    /// Fallback static completion (used by unit tests without a `Conversation`).
+    /// Fallback static completion (used by unit tests or when `Conversation` is busy).
     pub fn fallback_completions(&self, flags: StateFlags) -> Vec<CompletionCandidate> {
         let Some((line, pos)) = self.completion_query() else {
             return vec![];
         };
-        let prefix = line[..pos].trim_start();
-        let start = line.len() - line.trim_start().len();
-        REPL_COMMANDS
-            .iter()
-            .filter(|cmd| cmd.is_valid(flags))
-            .filter(|cmd| cmd.name.starts_with(prefix) || cmd.shortcut.starts_with(prefix))
-            .map(|cmd| CompletionCandidate {
-                display: cmd.name.to_string(),
-                value: format!("{} ", cmd.name),
-                description: cmd.description.to_string(),
-                span_start: start,
-                span_end: pos,
-                append_whitespace: false,
-            })
-            .collect()
+        if self.row == 0 && line.trim_start().starts_with(':') {
+            let prefix = line[..pos].trim_start();
+            let start = line.len() - line.trim_start().len();
+            let cmds: Vec<CompletionCandidate> = REPL_COMMANDS
+                .iter()
+                .filter(|cmd| cmd.is_valid(flags))
+                .filter(|cmd| cmd.name.starts_with(prefix) || cmd.shortcut.starts_with(prefix))
+                .map(|cmd| CompletionCandidate {
+                    display: cmd.name.to_string(),
+                    value: format!("{} ", cmd.name),
+                    description: cmd.description.to_string(),
+                    span_start: start,
+                    span_end: pos,
+                    append_whitespace: false,
+                })
+                .collect();
+            if !cmds.is_empty() {
+                return cmds;
+            }
+        }
+        complete_inline_path(line, pos)
     }
 
     /// Populates the completion popup, or inserts immediately if only one candidate matches.
@@ -575,11 +625,11 @@ impl InputBox {
     }
 
     fn apply_completion(&mut self, cand: &CompletionCandidate) {
-        if self.lines.is_empty() {
+        if self.row >= self.lines.len() {
             return;
         }
         self.push_undo();
-        let line = &mut self.lines[0];
+        let line = &mut self.lines[self.row];
         let start = cand.span_start.min(line.len());
         let end = cand.span_end.min(line.len()).max(start);
         let mut replacement = cand.value.clone();
@@ -588,7 +638,6 @@ impl InputBox {
         }
         let new_byte_col = start + replacement.len();
         line.replace_range(start..end, &replacement);
-        self.row = 0;
         self.col = line[..new_byte_col].chars().count();
     }
 
@@ -682,11 +731,20 @@ impl InputBox {
     }
 
     fn kill_word_back(&mut self) {
-        let orig = self.col;
+        if self.col == 0 {
+            if self.row > 0 {
+                self.backspace();
+            }
+            return;
+        }
+        let orig_row = self.row;
+        let orig_col = self.col;
         self.move_word_left();
-        let start = self.byte_index(self.row, self.col);
-        let end = self.byte_index(self.row, orig);
-        self.lines[self.row].replace_range(start..end, "");
+        if self.row == orig_row {
+            let start = self.byte_index(self.row, self.col);
+            let end = self.byte_index(self.row, orig_col);
+            self.lines[self.row].replace_range(start..end, "");
+        }
     }
 
     fn move_left(&mut self) {
@@ -708,6 +766,11 @@ impl InputBox {
     }
 
     fn move_word_left(&mut self) {
+        if self.col == 0 && self.row > 0 {
+            self.row -= 1;
+            self.col = self.line_len(self.row);
+            return;
+        }
         let chars: Vec<char> = self.lines[self.row].chars().collect();
         let mut i = self.col.min(chars.len());
         while i > 0 && chars[i - 1].is_whitespace() {
@@ -722,6 +785,11 @@ impl InputBox {
     fn move_word_right(&mut self) {
         let chars: Vec<char> = self.lines[self.row].chars().collect();
         let mut i = self.col.min(chars.len());
+        if i == chars.len() && self.row + 1 < self.lines.len() {
+            self.row += 1;
+            self.col = 0;
+            return;
+        }
         while i < chars.len() && !chars[i].is_whitespace() {
             i += 1;
         }
@@ -1167,5 +1235,61 @@ mod tests {
         input.handle_key(key(KeyCode::Up), StateFlags::empty());
         input.handle_key(key(KeyCode::Up), StateFlags::empty());
         assert_eq!(input.text(), "older entry");
+    }
+
+    #[test]
+    fn ctrl_backspace_and_ctrl_arrows_work_in_both_emacs_and_vi_insert() {
+        for style in [EditStyle::Emacs, EditStyle::Vi] {
+            let mut input = InputBox::new(style);
+            input.load_text("one two three");
+            // Ctrl+Left moves one word back ("three").
+            input.handle_key(
+                KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL),
+                StateFlags::empty(),
+            );
+            assert_eq!(input.col, 8, "style={style:?}");
+            // Ctrl+Left again moves to "two".
+            input.handle_key(
+                KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL),
+                StateFlags::empty(),
+            );
+            assert_eq!(input.col, 4, "style={style:?}");
+            // Ctrl+Right moves forward to "three".
+            input.handle_key(
+                KeyEvent::new(KeyCode::Right, KeyModifiers::CONTROL),
+                StateFlags::empty(),
+            );
+            assert_eq!(input.col, 8, "style={style:?}");
+
+            // Ctrl+Backspace deletes previous word ("two ").
+            input.handle_key(
+                KeyEvent::new(KeyCode::Backspace, KeyModifiers::CONTROL),
+                StateFlags::empty(),
+            );
+            assert_eq!(input.text(), "one three", "style={style:?}");
+            assert_eq!(input.col, 4, "style={style:?}");
+
+            // Ctrl+H (what many terminals send for Ctrl+Backspace) also deletes previous word.
+            input.handle_key(
+                KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+                StateFlags::empty(),
+            );
+            assert_eq!(input.text(), "three", "style={style:?}");
+        }
+    }
+
+    #[test]
+    fn tab_triggers_inline_path_completion_on_any_line() {
+        let mut input = InputBox::new(EditStyle::Vi);
+        input.load_text("First line\nCheck src/mai");
+        assert_eq!(
+            input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
+            InputAction::RequestCompletion
+        );
+        let cands = input.fallback_completions(StateFlags::empty());
+        assert_eq!(cands.len(), 1);
+        input.set_completions(cands);
+        assert_eq!(input.text(), "First line\nCheck src/main.rs ");
+        assert_eq!(input.row, 1);
     }
 }

@@ -42,7 +42,7 @@ pub fn complete_line(
     }
     let (cmd, cmd_start) = parts[0];
     if !cmd.starts_with(':') {
-        return vec![];
+        return complete_inline_path(line, pos);
     }
 
     if let Some(agent_prefix) = cmd.strip_prefix(":@") {
@@ -117,6 +117,25 @@ pub fn complete_line(
             let choices = conversation.model_choices();
             out.extend(complete_models(choices, args[0], span_start, pos));
         }
+        if cmd == ":open" && args.len() == 1 && conversation.working_mode.is_dev()
+            && let Ok(dir) = crate::harness::project_harness_dir()
+        {
+            let entries = super::commands::dev::blackboard_file_entries(&dir);
+            let typed = args[0];
+            let filtered = if typed.is_empty() {
+                entries
+            } else {
+                fuzzy_filter(entries, |(name, _)| name.as_str(), typed)
+            };
+            out.extend(filtered.into_iter().map(|(name, desc)| CompletionCandidate {
+                display: name.clone(),
+                value: name,
+                description: desc,
+                span_start,
+                span_end: pos,
+                append_whitespace: false,
+            }));
+        }
         let values = conversation.repl_complete(cmd, &args, args_line);
         out.extend(values.into_iter().map(|(value, description)| {
             let display = value.trim_end().to_string();
@@ -131,6 +150,9 @@ pub fn complete_line(
         }));
     }
 
+    if out.is_empty() && parts.len() > 1 {
+        out = complete_inline_path(line, pos);
+    }
     if out.is_empty() {
         out.extend(commands.into_iter().map(|c| {
             let has_group = groups.get(c.name).copied().unwrap_or_default() > 1;
@@ -150,6 +172,58 @@ pub fn complete_line(
         }));
     }
     out
+}
+
+/// Extracts the last whitespace-delimited (or quoted) token ending at `pos` and completes
+/// matching filesystem paths. Returns empty when the token is empty so pressing Tab after
+/// a space in free text does not dump the working directory.
+pub fn complete_inline_path(line: &str, pos: usize) -> Vec<CompletionCandidate> {
+    let pos = pos.min(line.len());
+    let prefix = &line[..pos];
+    let (start, typed) = extract_inline_token(prefix);
+    if typed.is_empty() {
+        return vec![];
+    }
+    complete_path(&typed)
+        .into_iter()
+        .filter_map(|found| {
+            let is_dir = found.is_dir();
+            let value = quote_word(&found.path)?;
+            Some(CompletionCandidate {
+                display: found.name,
+                value,
+                description: String::new(),
+                span_start: start,
+                span_end: pos,
+                append_whitespace: !is_dir,
+            })
+        })
+        .collect()
+}
+
+fn extract_inline_token(text: &str) -> (usize, String) {
+    let mut start = 0;
+    let mut word = String::new();
+    let mut quote = None;
+    let mut is_escaped = false;
+    for (i, c) in text.char_indices() {
+        match quote {
+            Some(open) if open == c => quote = None,
+            Some(_) => word.push(c),
+            None if c.is_whitespace() && !is_escaped => {
+                word.clear();
+                start = i + c.len_utf8();
+            }
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if c == '\\' && !cfg!(windows) && !is_escaped => {
+                is_escaped = true;
+                continue;
+            }
+            None => word.push(c),
+        }
+        is_escaped = false;
+    }
+    (start, word)
 }
 
 /// The files for the word at the end of `args`, which start at `offset` in the line.
@@ -273,6 +347,25 @@ mod tests {
             split_line(":set highlight t"),
             vec![(":set", 0), ("highlight", 5), ("t", 15)],
         );
+    }
+
+    #[test]
+    fn inline_paths_complete_inside_free_text() {
+        let line = "Look at src/mai";
+        let found = super::complete_inline_path(line, line.len());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].value, "src/main.rs");
+        assert_eq!(found[0].span_start, 8);
+        assert_eq!(found[0].span_end, line.len());
+        assert!(found[0].append_whitespace);
+
+        // Trailing space in free text does not trigger a directory dump.
+        assert!(super::complete_inline_path("Look at ", 8).is_empty());
+
+        // Directory completion does not append trailing space so Tab can keep drilling down.
+        let dir_line = "Open sr";
+        let dir_found = super::complete_inline_path(dir_line, dir_line.len());
+        assert!(dir_found.iter().any(|c| c.value == "src/" && !c.append_whitespace));
     }
 
     #[test]

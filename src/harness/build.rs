@@ -80,6 +80,26 @@ fn is_stopped() -> bool {
     SIGNAL.lock().as_ref().is_some_and(|s| s.aborted_ctrlc())
 }
 
+fn is_current_lane_stopped() -> bool {
+    match lane::current() {
+        Lane::Plan => crate::harness::plan::is_stopped(),
+        Lane::Build => is_stopped(),
+        Lane::Design => false,
+    }
+}
+
+/// Wakes any background lane waiting for a non-TUI terminal turn.
+pub fn notify_queue() {
+    CHANGED.notify_all();
+}
+
+fn lane_step(text: &str) {
+    match lane::current() {
+        Lane::Plan => crate::harness::plan::step(text),
+        _ => step(text),
+    }
+}
+
 /// What the build leaves to the design, for the user's next message: a feature closed, or
 /// sent back to the specs.
 static FOR_DESIGN: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -149,17 +169,17 @@ impl Drop for Turn {
     }
 }
 
-/// In the build, waits until the user gives it the terminal with `:answer`. Anywhere else,
-/// or while the build has it already, it is there at once. Returns `None` if the build was
-/// stopped (`:stop`) before the turn was granted.
+/// In a background lane (`Plan` or `Build`), waits until the user gives it the terminal
+/// with `:answer`. In `Design`, or while a background lane already holds the terminal, it
+/// returns at once. Returns `None` if the lane was stopped (`:stop`) before the turn was granted.
 pub fn turn(title: &str) -> Option<Turn> {
-    if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
+    if !lane::current().is_background() || HANDED.load(Ordering::SeqCst) {
         return Some(Turn { id: None });
     }
-    if is_stopped() {
+    if is_current_lane_stopped() {
         return None;
     }
-    // Under the TUI, Build output goes to its own circuit buffer and prompts queue in the TUI.
+    // Under the TUI, background lane output goes to its own circuit buffer and prompts queue in the TUI.
     if crate::utils::ui::is_tui() {
         return Some(Turn { id: None });
     }
@@ -168,10 +188,10 @@ pub fn turn(title: &str) -> Option<Turn> {
     queue.next += 1;
     queue.waiting.push_back((id, title.to_string()));
     drop(queue);
-    step(&format!("waits for you: {} — `:answer`", first_line(title)));
+    lane_step(&format!("waits for you: {} — `:answer`", first_line(title)));
     let mut queue = QUEUE.lock();
     while queue.granted != Some(id) {
-        if is_stopped() {
+        if is_current_lane_stopped() {
             queue.waiting.retain(|(v, _)| *v != id);
             return None;
         }
@@ -180,13 +200,13 @@ pub fn turn(title: &str) -> Option<Turn> {
     Some(Turn { id: Some(id) })
 }
 
-/// Async version of [`turn`] that does not block the build's Tokio runtime thread.
+/// Async version of [`turn`] that does not block the lane's Tokio runtime thread.
 pub async fn turn_async(title: &str) -> Option<Turn> {
-    if lane::current() != Lane::Build || HANDED.load(Ordering::SeqCst) {
+    if !lane::current().is_background() || HANDED.load(Ordering::SeqCst) {
         return Some(Turn { id: None });
     }
     if crate::utils::ui::is_tui() {
-        return (!is_stopped()).then_some(Turn { id: None });
+        return (!is_current_lane_stopped()).then_some(Turn { id: None });
     }
     let title = title.to_string();
     tokio::task::spawn_blocking(move || turn(&title))
@@ -228,18 +248,18 @@ pub fn answer() -> bool {
     true
 }
 
-/// The build shows nothing but its steps, and asks only once it has the terminal.
+/// Background lanes show nothing but their steps, and ask only once they have the terminal.
 fn is_quiet() -> bool {
-    lane::current() == Lane::Build && !HANDED.load(Ordering::SeqCst)
+    lane::current().is_background() && !HANDED.load(Ordering::SeqCst)
 }
 
-/// The UI of the whole process once the build can run: as the terminal, except for the
-/// build, which shows only its steps and asks only through `turn`.
+/// The UI of the whole process once background lanes can run: as the terminal, except for
+/// background lanes (`Plan`, `Build`), which show only their steps and ask only through `turn`.
 pub struct LaneUi;
 
 impl Ui for LaneUi {
-    /// The build says one line per step: what happens next, what went well or wrong. Its
-    /// details, lists and diffs stay in the log.
+    /// Background lanes say one line per step: what happens next, what went well or wrong.
+    /// Their details, lists and diffs stay in the log.
     fn show(&self, message: Message) {
         if !is_quiet() {
             return Terminal.show(message);
@@ -247,9 +267,9 @@ impl Ui for LaneUi {
         use crate::utils::ui::Kind;
         match message {
             Message::Note(Kind::Next | Kind::Paused | Kind::Warning | Kind::Failed, text) => {
-                step(&text)
+                lane_step(&text)
             }
-            Message::Mood { text, .. } => step(&text),
+            Message::Mood { text, .. } => lane_step(&text),
             _ => {}
         }
     }

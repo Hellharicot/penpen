@@ -100,6 +100,8 @@ pub const PACE_STEP: Duration = Duration::from_millis(340);
 pub const BUBBLE_STEP: Duration = Duration::from_millis(420);
 /// Total duration of the happy victory jump when a turn finishes.
 pub const CELEBRATE_DURATION: Duration = Duration::from_millis(820);
+/// Total duration of the startled hop when PenPen wakes up from idle/sleep.
+pub const WAKEUP_DURATION: Duration = Duration::from_millis(450);
 
 const WALK_RIGHT: [[&str; 4]; 2] = [
     [" ,,, ", "( o >", "/u  )", r"\ n/_"],
@@ -687,6 +689,58 @@ pub fn asking_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
     thought_scene(canvas_w, "?", eye)
 }
 
+/// Wake-up jump scene when PenPen is roused from idle/sleep: a quick startled hop
+/// (`airborne = true`) followed by a calm landing back to its normal mug pose.
+pub fn wakeup_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
+    let ms = elapsed.as_millis();
+    let airborne = ms < 220;
+    if airborne {
+        let head_prefix = " ,,, ";
+        let show_bang = canvas_w >= head_prefix.chars().count() + 3;
+        let row0_w = if show_bang {
+            head_prefix.chars().count() + 3
+        } else {
+            7
+        };
+        let pad = canvas_w.saturating_sub(row0_w.max(7)) / 2;
+        let mut r0 = Vec::with_capacity(5);
+        if pad > 0 {
+            r0.push((" ".repeat(pad), MascotPart::Space));
+        }
+        r0.push((head_prefix.to_string(), MascotPart::Body));
+        if show_bang {
+            r0.push(("(".to_string(), MascotPart::BubbleEdge));
+            r0.push(("!".to_string(), MascotPart::BubbleDots));
+            r0.push((")".to_string(), MascotPart::BubbleEdge));
+        }
+
+        let mut r1 = Vec::with_capacity(3);
+        if pad > 0 {
+            r1.push((" ".repeat(pad), MascotPart::Space));
+        }
+        r1.push(("( @ >".to_string(), MascotPart::Body));
+        if show_bang {
+            r1.push(("°".to_string(), MascotPart::BubbleEdge));
+        }
+
+        let mut r2 = Vec::with_capacity(2);
+        if pad > 0 {
+            r2.push((" ".repeat(pad), MascotPart::Space));
+        }
+        r2.push(("/u  )".to_string(), MascotPart::Body));
+
+        let mut r3 = Vec::with_capacity(2);
+        if pad > 0 {
+            r3.push((" ".repeat(pad), MascotPart::Space));
+        }
+        r3.push((r"\ _/_".to_string(), MascotPart::Body));
+
+        ([r0, r1, r2, r3], true)
+    } else {
+        (still_scene(canvas_w, Eye::Open), false)
+    }
+}
+
 /// Victory jump scene when PenPen finishes a turn: happy `( ^ >` face and steady wing `/u  )`.
 /// Returns the 4-line scene and whether the penguin is currently airborne (to lift it 1 row).
 pub fn celebrate_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
@@ -1132,5 +1186,25 @@ mod tests {
             .collect();
         assert!(sleep_text[0].contains("(zZz)"), "expected sleep bubble: {sleep_text:?}");
         assert!(sleep_text[1].contains("( - >"), "{sleep_text:?}");
+    }
+
+    #[test]
+    fn wakeup_scene_hops_surprised_then_lands_normal() {
+        let (hop, airborne_hop) = super::wakeup_scene(18, Duration::from_millis(80));
+        let (land, airborne_land) = super::wakeup_scene(18, Duration::from_millis(320));
+        assert!(airborne_hop);
+        assert!(!airborne_land);
+        let hop_text: Vec<String> = hop
+            .iter()
+            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
+            .collect();
+        let land_text: Vec<String> = land
+            .iter()
+            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
+            .collect();
+        assert!(hop_text[0].contains("(!)"), "{hop_text:?}");
+        assert!(hop_text[1].contains("( @ >"), "{hop_text:?}");
+        assert!(land_text[1].contains("( o >"), "{land_text:?}");
+        assert!(land_text[2].contains("/u  ){}"), "{land_text:?}");
     }
 }

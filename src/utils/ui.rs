@@ -3,7 +3,7 @@
 //! terminal UI of ADR 0002 implements the same trait later.
 //!
 //! The macros mirror `println!`: `say!(Done, "task {} done.", id)`, `show!("  {}", line)`.
-use super::icons::{FAILED, NEXT, OK, PAUSED, TOOLS, WARNING};
+use super::icons::{ARCHIVE, FAILED, NEXT, OK, PAUSED, TOOLS, WARNING};
 use super::style::{Role, paint};
 
 use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
@@ -46,6 +46,30 @@ pub enum Message {
     ToolCall {
         name: String,
         detail: String,
+    },
+    /// A replayed user message from session history (`compressed` marks compacted history).
+    HistoryUser {
+        text: String,
+        compressed: bool,
+    },
+    /// A replayed assistant reply from session history.
+    HistoryAssistant {
+        thinking: String,
+        answer: String,
+        compressed: bool,
+    },
+    /// A replayed tool invocation from session history.
+    HistoryToolCall {
+        name: String,
+        detail: String,
+        compressed: bool,
+    },
+    /// The state summary produced by session compression (`<session_state>` body).
+    HistoryCompressedSummary(String),
+    /// Section divider separating compressed history from active context.
+    HistoryDivider {
+        label: String,
+        compressed: bool,
     },
 }
 
@@ -120,6 +144,8 @@ pub trait Ui {
     fn step(&self, _text: &str) -> bool {
         false
     }
+    /// Cancels any queued plan prompts (e.g. on `:stop plan`).
+    fn cancel_plan_prompts(&self) {}
     /// Cancels any queued build prompts (e.g. on `:stop`).
     fn cancel_build_prompts(&self) {}
     /// Temporarily leaves full-screen mode around an external interactive command (editor).
@@ -131,8 +157,19 @@ pub trait Ui {
     fn show_diff(&self, _title: &str, _lines: &[String]) -> bool {
         false
     }
+    /// Opens a scrollable text viewer window (blocking until the user closes it).
+    /// Returns `true` when handled by the UI; when `false`, the caller prints inline.
+    fn show_window(&self, _title: &str, _lines: &[String]) -> bool {
+        false
+    }
     /// Sets or clears a non-blocking diff preview window (e.g. beside an edit approval menu).
     fn set_diff_preview(&self, _preview: Option<(&str, &[String])>) {}
+    /// Marks the most recent running tool call on the current circuit as finished.
+    fn tool_end(&self) {}
+    /// Switches the active TUI tab back to Design (e.g. after merging/closing a feature).
+    fn select_design(&self) {}
+    /// Clears the active conversation buffer (e.g. when switching or resuming a session).
+    fn clear_history(&self) {}
 }
 
 static UI: LazyLock<RwLock<Box<dyn Ui + Send + Sync>>> =
@@ -170,6 +207,18 @@ pub fn tool_call(name: &str, detail: &str) {
             detail: detail.to_string(),
         })
     });
+}
+
+pub fn tool_end() {
+    with(|ui| ui.tool_end());
+}
+
+pub fn select_design() {
+    with(|ui| ui.select_design());
+}
+
+pub fn clear_history() {
+    with(|ui| ui.clear_history());
 }
 
 pub fn text(text: &str) {
@@ -218,6 +267,10 @@ pub fn spinner(message: Option<&str>) -> bool {
 
 pub fn step(text: &str) -> bool {
     with(|ui| ui.step(text))
+}
+
+pub fn cancel_plan_prompts() {
+    with(|ui| ui.cancel_plan_prompts());
 }
 
 pub fn cancel_build_prompts() {
@@ -295,6 +348,10 @@ pub fn show_diff(title: &str, lines: &[String]) -> bool {
     with(|ui| ui.show_diff(title, lines))
 }
 
+pub fn show_window(title: &str, lines: &[String]) -> bool {
+    with(|ui| ui.show_window(title, lines))
+}
+
 pub fn set_diff_preview(preview: Option<(&str, &[String])>) {
     with(|ui| ui.set_diff_preview(preview));
 }
@@ -343,13 +400,40 @@ impl Ui for Terminal {
                 text,
             } => super::mascot::draw_mood(eye, fallback, &text),
             Message::Hello(lines) => super::mascot::draw_hello(&lines),
-            Message::ToolCall { name, detail } => {
+            Message::ToolCall { name, detail }
+            | Message::HistoryToolCall { name, detail, .. } => {
                 println!("{}", paint(Role::Dim, &format!("{TOOLS} {name}")));
                 if !detail.is_empty() {
                     for line in detail.split('\n') {
                         println!("{}", paint(Role::Dim, &format!("  │ {line}")));
                     }
                 }
+            }
+            Message::HistoryUser { text, compressed } => {
+                let line = format!(">> {text}");
+                if compressed {
+                    println!("{}", paint(Role::Dim, &line));
+                } else {
+                    println!("{line}");
+                }
+            }
+            Message::HistoryAssistant {
+                answer, compressed, ..
+            } => {
+                if compressed {
+                    println!("{}", paint(Role::Dim, &answer));
+                } else {
+                    println!("{answer}");
+                }
+            }
+            Message::HistoryCompressedSummary(summary) => {
+                println!("{}", paint(Role::Dim, &format!("{ARCHIVE} Compressed summary")));
+                for line in summary.lines() {
+                    println!("{}", paint(Role::Dim, &format!("  │ {line}")));
+                }
+            }
+            Message::HistoryDivider { label, .. } => {
+                println!("{}", paint(Role::Dim, &format!("───── {label} ─────")));
             }
         }
     }

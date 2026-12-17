@@ -30,6 +30,7 @@ impl Status {
         }
     }
 
+    #[cfg(test)]
     pub fn as_str(&self) -> &'static str {
         match self {
             Status::Draft => "DRAFT",
@@ -105,6 +106,7 @@ impl Gate {
         }
     }
 
+    #[cfg(test)]
     pub fn as_str(&self) -> &'static str {
         match self {
             Gate::Pending => "PENDING",
@@ -307,6 +309,7 @@ fn default_simple(file: &str) -> SimpleState {
     }
 }
 
+#[cfg(test)]
 pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> {
     let state = load_state(dir)?;
     let mut out = Vec::new();
@@ -591,6 +594,7 @@ pub fn pilot_phase(pilot: &str) -> Option<Phase> {
 }
 
 /// A pilot of an earlier phase holds the phase back to its own.
+#[cfg(test)]
 pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Phase> {
     let phase = current_phase(dir)?;
     // Otherwise the closing menu would never be offered.
