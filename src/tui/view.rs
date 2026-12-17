@@ -1944,6 +1944,7 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         &context_segments,
         &app.status.style,
         &app.status.separator,
+        auto_color,
         default_status_bg,
         palette,
         color,
@@ -2163,6 +2164,10 @@ fn is_metric_segment(segment: &StatusSegment) -> bool {
             .all(|f| METRIC_FIELDS.contains(&f.as_str()))
 }
 
+fn is_mode_segment(segment: &StatusSegment) -> bool {
+    segment.fields.len() == 1 && segment.fields[0] == "mode"
+}
+
 fn split_status_segments(
     segments: &[(String, StatusSegment)],
 ) -> (Vec<(String, StatusSegment)>, Vec<(String, StatusSegment)>) {
@@ -2180,7 +2185,16 @@ fn split_status_segments(
 
 fn strip_inline_mascot_head(text: &str, separator: &str) -> String {
     let head = mascot::head();
-    if let Some(rest) = text.strip_prefix(&head) {
+    let sep = format_status_sep(separator);
+    let mut out = if !separator.is_empty() {
+        let mid = format!("{sep}{head} ");
+        let end = format!("{sep}{head}");
+        let s = text.replace(&mid, &sep);
+        s.strip_suffix(&end).unwrap_or(&s).to_string()
+    } else {
+        text.to_string()
+    };
+    if let Some(rest) = out.strip_prefix(&head) {
         let trimmed = rest.trim_start();
         let after_sep = if !separator.is_empty() {
             trimmed
@@ -2190,10 +2204,9 @@ fn strip_inline_mascot_head(text: &str, separator: &str) -> String {
         } else {
             trimmed
         };
-        after_sep.strip_prefix("│ ").unwrap_or(after_sep).to_string()
-    } else {
-        text.to_string()
+        out = after_sep.strip_prefix("│ ").unwrap_or(after_sep).to_string();
     }
+    out
 }
 
 fn format_status_sep(separator: &str) -> String {
@@ -2204,10 +2217,44 @@ fn format_status_sep(separator: &str) -> String {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BlockBg {
+    /// Inverted auto-mode badge (`CHAT` / `CODE`): dark text on `auto_color` background
+    /// (uses `Modifier::REVERSED` when `auto_color == Color::Default` so the pill fills
+    /// with the terminal's foreground color).
+    InvertedAuto,
+    /// Explicit or auto-tinted solid background color.
+    Color(Color),
+}
+
+fn push_text_with_sep(
+    spans: &mut Vec<RatSpan<'static>>,
+    text: &str,
+    sep_str: &str,
+    color_sep: bool,
+    body_style: RatStyle,
+    sep_style: RatStyle,
+) {
+    if !color_sep || sep_str.is_empty() || !text.contains(sep_str) {
+        spans.push(RatSpan::styled(text.to_string(), body_style));
+        return;
+    }
+    for (idx, part) in text.split(sep_str).enumerate() {
+        if idx > 0 {
+            spans.push(RatSpan::styled(sep_str.to_string(), sep_style));
+        }
+        if !part.is_empty() {
+            spans.push(RatSpan::styled(part.to_string(), body_style));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_status_spans(
     segments: &[(String, StatusSegment)],
     style_name: &str,
     separator: &str,
+    auto_color: Color,
     default_bg: Option<Color>,
     palette: &crate::utils::style::Palette,
     color: bool,
@@ -2215,7 +2262,8 @@ fn build_status_spans(
 ) -> Vec<RatSpan<'static>> {
     let mut spans: Vec<RatSpan<'static>> = Vec::new();
     let sep_str = format_status_sep(separator);
-    let cleaned: Vec<(String, &StatusSegment, Option<Color>)> = segments
+    let color_sep = !separator.is_empty();
+    let cleaned: Vec<(String, &StatusSegment, Option<BlockBg>)> = segments
         .iter()
         .filter_map(|(text, seg)| {
             let t = if hide_inline_head {
@@ -2224,80 +2272,176 @@ fn build_status_spans(
                 text.clone()
             };
             let bg = match seg.background() {
-                Some(Color::Auto) | None => default_bg,
-                Some(explicit) => Some(explicit),
+                Some(Color::Auto) | None => {
+                    if default_bg.is_some() && is_mode_segment(seg) {
+                        Some(BlockBg::InvertedAuto)
+                    } else {
+                        default_bg.map(BlockBg::Color)
+                    }
+                }
+                Some(explicit) => Some(BlockBg::Color(explicit)),
             };
             (!t.is_empty()).then_some((t, seg, bg))
         })
         .collect();
 
+    let bg_as_fg = |b: BlockBg| -> Color {
+        match b {
+            BlockBg::InvertedAuto => auto_color,
+            BlockBg::Color(c) => c,
+        }
+    };
+
     if style_name == "blocks" {
         let (on_blocks, after): (Vec<_>, Vec<_>) =
             cleaned.iter().partition(|v| v.2.is_some());
-        let mut previous: Option<Color> = None;
+        let mut previous: Option<BlockBg> = None;
         for (i, (text, segment, bg)) in on_blocks.iter().enumerate() {
-            let bg = *bg;
-            let same_bg = previous.is_some() && previous == bg;
-            if same_bg {
-                let sep_style = to_ratatui_style(
-                    Style {
-                        color: Some(palette.color(Role::Dim)),
-                        bg,
-                        ..Style::default()
-                    },
-                    palette,
-                    color,
-                );
-                spans.push(RatSpan::styled(sep_str.clone(), sep_style));
-            } else {
-                let edge_style = match previous {
-                    None => to_ratatui_style(
-                        Style {
-                            color: bg,
-                            ..Style::default()
-                        },
-                        palette,
-                        color,
-                    ),
-                    Some(before) => to_ratatui_style(
-                        Style {
-                            color: Some(before),
-                            bg,
-                            ..Style::default()
-                        },
-                        palette,
-                        color,
-                    ),
-                };
-                let edge = if previous.is_none() { "░▒▓" } else { "▓▒░" };
-                spans.push(RatSpan::styled(edge, edge_style));
-            }
-            let text_color = segment.text().or(Some(Color::Default));
-            let body_style = to_ratatui_style(
+            let bg = bg.expect("partitioned on Some");
+            let same_bg = previous == Some(bg);
+            let sep_bg = match bg {
+                BlockBg::InvertedAuto => None,
+                BlockBg::Color(c) => Some(c),
+            };
+            let sep_style = to_ratatui_style(
                 Style {
-                    color: text_color,
-                    bg,
-                    bold: i == 0,
+                    color: Some(auto_color),
+                    bg: sep_bg,
                     ..Style::default()
                 },
                 palette,
                 color,
             );
+            if same_bg {
+                spans.push(RatSpan::styled(sep_str.clone(), sep_style));
+            } else {
+                let (edge, edge_style) = match (previous, bg) {
+                    (None, curr) => (
+                        "░▒▓",
+                        to_ratatui_style(
+                            Style {
+                                color: Some(bg_as_fg(curr)),
+                                ..Style::default()
+                            },
+                            palette,
+                            color,
+                        ),
+                    ),
+                    (Some(before), BlockBg::Color(curr_c)) => (
+                        "▓▒░",
+                        to_ratatui_style(
+                            Style {
+                                color: Some(bg_as_fg(before)),
+                                bg: Some(curr_c),
+                                ..Style::default()
+                            },
+                            palette,
+                            color,
+                        ),
+                    ),
+                    (Some(before), BlockBg::InvertedAuto) => {
+                        if auto_color == Color::Default {
+                            (
+                                "░▒▓",
+                                to_ratatui_style(
+                                    Style {
+                                        color: Some(Color::Default),
+                                        bg: Some(bg_as_fg(before)),
+                                        ..Style::default()
+                                    },
+                                    palette,
+                                    color,
+                                ),
+                            )
+                        } else {
+                            (
+                                "▓▒░",
+                                to_ratatui_style(
+                                    Style {
+                                        color: Some(bg_as_fg(before)),
+                                        bg: Some(auto_color),
+                                        ..Style::default()
+                                    },
+                                    palette,
+                                    color,
+                                ),
+                            )
+                        }
+                    }
+                };
+                spans.push(RatSpan::styled(edge, edge_style));
+            }
+            let body_style = match bg {
+                BlockBg::InvertedAuto => {
+                    if auto_color == Color::Default {
+                        let mut st = to_ratatui_style(
+                            Style {
+                                color: Some(Color::Default),
+                                bold: true,
+                                ..Style::default()
+                            },
+                            palette,
+                            color,
+                        );
+                        if color {
+                            st = st.add_modifier(Modifier::REVERSED);
+                        }
+                        st
+                    } else {
+                        let inverted_fg = crate::utils::style::detected_terminal_bg()
+                            .map(|(r, g, b)| Color::Rgb(r, g, b))
+                            .unwrap_or(Color::Ansi(0));
+                        to_ratatui_style(
+                            Style {
+                                color: Some(segment.text().unwrap_or(inverted_fg)),
+                                bg: Some(auto_color),
+                                bold: true,
+                                ..Style::default()
+                            },
+                            palette,
+                            color,
+                        )
+                    }
+                }
+                BlockBg::Color(c) => {
+                    let text_color = segment.text().or(Some(Color::Default));
+                    to_ratatui_style(
+                        Style {
+                            color: text_color,
+                            bg: Some(c),
+                            bold: i == 0,
+                            ..Style::default()
+                        },
+                        palette,
+                        color,
+                    )
+                }
+            };
             let pad_left = if same_bg { "" } else { " " };
-            let next_same_bg = on_blocks.get(i + 1).is_some_and(|n| n.2 == bg);
+            let next_same_bg = on_blocks.get(i + 1).is_some_and(|n| n.2 == Some(bg));
             let pad_right = if next_same_bg { "" } else { " " };
-            spans.push(RatSpan::styled(
-                format!("{pad_left}{text}{pad_right}"),
+            let padded = format!("{pad_left}{text}{pad_right}");
+            let inner_sep_style = if matches!(bg, BlockBg::InvertedAuto) {
+                body_style
+            } else {
+                sep_style
+            };
+            push_text_with_sep(
+                &mut spans,
+                &padded,
+                &sep_str,
+                color_sep,
                 body_style,
-            ));
-            previous = bg;
+                inner_sep_style,
+            );
+            previous = Some(bg);
         }
         if let Some(last) = previous {
             spans.push(RatSpan::styled(
                 "▓▒░",
                 to_ratatui_style(
                     Style {
-                        color: Some(last),
+                        color: Some(bg_as_fg(last)),
                         ..Style::default()
                     },
                     palette,
@@ -2305,6 +2449,14 @@ fn build_status_spans(
                 ),
             ));
         }
+        let plain_sep = to_ratatui_style(
+            Style {
+                color: Some(auto_color),
+                ..Style::default()
+            },
+            palette,
+            color,
+        );
         for (text, segment, _) in &after {
             let st = to_ratatui_style(
                 Style {
@@ -2314,23 +2466,52 @@ fn build_status_spans(
                 palette,
                 color,
             );
-            spans.push(RatSpan::styled(format!(" {text}"), st));
+            push_text_with_sep(
+                &mut spans,
+                &format!(" {text}"),
+                &sep_str,
+                color_sep,
+                st,
+                plain_sep,
+            );
         }
     } else {
-        let sep = to_ratatui_style(Style::role(Role::Dim), palette, color);
+        let sep = to_ratatui_style(
+            Style {
+                color: Some(auto_color),
+                ..Style::default()
+            },
+            palette,
+            color,
+        );
         for (i, (text, segment, _)) in cleaned.iter().enumerate() {
             if i > 0 {
                 spans.push(RatSpan::styled(sep_str.clone(), sep));
             }
-            let st = to_ratatui_style(
-                Style {
-                    color: segment.background().or(segment.text()),
-                    ..Style::default()
-                },
-                palette,
-                color,
-            );
-            spans.push(RatSpan::styled(text.clone(), st));
+            let st = if is_mode_segment(segment)
+                && segment.background().is_none()
+                && segment.text().is_none()
+            {
+                to_ratatui_style(
+                    Style {
+                        color: Some(auto_color),
+                        bold: true,
+                        ..Style::default()
+                    },
+                    palette,
+                    color,
+                )
+            } else {
+                to_ratatui_style(
+                    Style {
+                        color: segment.background().or(segment.text()),
+                        ..Style::default()
+                    },
+                    palette,
+                    color,
+                )
+            };
+            push_text_with_sep(&mut spans, text, &sep_str, color_sep, st, sep);
         }
     }
     spans
@@ -2339,11 +2520,13 @@ fn build_status_spans(
 fn draw_metrics_bar(frame: &mut Frame, app: &TuiApp, area: Rect) {
     let palette = &app.status.palette;
     let color = app.status.color;
+    let auto_color = auto_mode_color(app.status.auto_mode, palette);
     let (_, metric_segments) = split_status_segments(&app.status.segments);
     let mut spans = build_status_spans(
         &metric_segments,
         &app.status.style,
         &app.status.separator,
+        auto_color,
         None,
         palette,
         color,
@@ -2910,5 +3093,122 @@ mod tests {
         assert!(rendered.contains("cargo test --lib tui::view"), "{rendered}");
         assert!(rendered.contains("Keep the synthetic sidebar alongside."), "{rendered}");
         assert!(app.regions.plan_window.width > 60);
+    }
+
+    #[test]
+    fn default_status_bar_omits_penpen_inverts_mode_and_colors_separators_with_auto_mode() {
+        use super::strip_inline_mascot_head;
+        use crate::config::settings::{AutoMode, StatusSegment, TuiSettings};
+        use crate::utils::mascot;
+        use ratatui::style::{Color as RatColor, Modifier};
+
+        let seg = |fields: &[&str], text: Option<&str>| StatusSegment {
+            fields: fields.iter().map(|s| (*s).into()).collect(),
+            background: None,
+            text: text.map(str::to_string),
+        };
+
+        let defaults = TuiSettings::default();
+        assert_eq!(defaults.status[0].fields, ["mode"]);
+        assert!(
+            !defaults
+                .status
+                .iter()
+                .any(|s| s.fields.iter().any(|f| f == "penpen")),
+            "default status bar must not include penpen head: {:?}",
+            defaults.status
+        );
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.style = "blocks".into();
+        app.status.separator = "·".into();
+        app.status.segments = vec![
+            ("CHAT".into(), seg(&["mode"], None)),
+            ("claude · high".into(), seg(&["model", "reasoning"], None)),
+            ("coder".into(), seg(&["agent"], Some("yellow"))),
+            ("1.2k tok · $0.05".into(), seg(&["tokens", "cost"], None)),
+        ];
+
+        for (mode, expected_fg) in [
+            (AutoMode::Normal, RatColor::Reset),
+            (AutoMode::Test, RatColor::Blue),
+            (AutoMode::YesMan, RatColor::Magenta),
+            (AutoMode::Yolo, RatColor::Red),
+        ] {
+            app.status.auto_mode = mode;
+            let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            term.draw(|f| draw(f, &mut app)).unwrap();
+            let buf = term.backend().buffer();
+
+            let top_border_y = 18u16;
+            let row_text: String = (0..100)
+                .map(|x| buf[(x, top_border_y)].symbol())
+                .collect();
+            assert!(
+                row_text.contains("░▒▓ CHAT ▓▒░ claude · high · coder ▓▒░"),
+                "unexpected status layout for {mode:?}: {row_text:?}"
+            );
+
+            let open_col = row_text[..row_text.find("░▒▓").unwrap()].chars().count() as u16;
+            let chat_col = row_text[..row_text.find("CHAT").unwrap()].chars().count() as u16;
+            let mid_col = row_text[..row_text.find("▓▒░ claude").unwrap()].chars().count() as u16;
+
+            assert_eq!(buf[(open_col, top_border_y)].fg, expected_fg, "open edge mode={mode:?}");
+            assert_eq!(buf[(mid_col, top_border_y)].fg, expected_fg, "mid edge mode={mode:?}");
+            assert!(
+                buf[(chat_col, top_border_y)].modifier.contains(Modifier::BOLD),
+                "CHAT must be bold for {mode:?}"
+            );
+            if mode == AutoMode::Normal {
+                assert!(
+                    buf[(chat_col, top_border_y)].modifier.contains(Modifier::REVERSED),
+                    "CHAT must invert terminal colors in Normal mode"
+                );
+            } else {
+                assert_eq!(
+                    buf[(chat_col, top_border_y)].bg,
+                    expected_fg,
+                    "CHAT bg must match auto mode color for {mode:?}"
+                );
+                assert_ne!(
+                    buf[(chat_col, top_border_y)].fg,
+                    expected_fg,
+                    "CHAT text must contrast against bg for {mode:?}"
+                );
+            }
+
+            // Every `·` separator in the top status bar (both intra- and inter-segment) uses auto_color.
+            let dot_cols: Vec<u16> = (0..100u16)
+                .filter(|&x| buf[(x, top_border_y)].symbol() == "·")
+                .collect();
+            assert_eq!(dot_cols.len(), 2, "expected 2 status dots in {row_text:?}");
+            for x in dot_cols {
+                assert_eq!(
+                    buf[(x, top_border_y)].fg,
+                    expected_fg,
+                    "status dot at col {x} must match auto mode color for {mode:?}"
+                );
+            }
+
+            // Metrics bar separator (`1.2k tok · $0.05`) also uses auto_color.
+            let metrics_y = 23u16;
+            let metrics_dot = (0..100u16)
+                .find(|&x| buf[(x, metrics_y)].symbol() == "·")
+                .expect("expected metrics separator dot");
+            assert_eq!(
+                buf[(metrics_dot, metrics_y)].fg,
+                expected_fg,
+                "metrics dot must match auto mode color for {mode:?}"
+            );
+        }
+
+        // Inline mascot head is stripped regardless of position when mascot is shown.
+        let head = mascot::head();
+        assert_eq!(strip_inline_mascot_head(&format!("{head} claude"), "·"), "claude");
+        assert_eq!(
+            strip_inline_mascot_head(&format!("CHAT · {head} claude"), "·"),
+            "CHAT · claude"
+        );
+        assert_eq!(strip_inline_mascot_head(&format!("CHAT · {head}"), "·"), "CHAT");
     }
 }

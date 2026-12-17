@@ -140,19 +140,15 @@ Above the input, a status line shows the segments of `tui.status`, in order. Eac
 tui:
   status:
     - fields: [mode]
-      background: blue
-      text: black
-    - fields: [penpen, model, reasoning, agent, session]
-      background: bright_black
-      text: bright_white
-    - fields: [tokens, cost]      # No background: plain text, after the others
+    - fields: [model, reasoning, agent, session]
+    - fields: [tokens, cost]      # No background: plain text, on the metrics bar
 ```
 
-The fields are `penpen`, `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached` and `cost`. With `tui.status_style: blocks`, the default, the segments stand on blocks, and lines link them to the input:
+The fields are `mode`, `model`, `reasoning`, `agent`, `session`, `branch`, `tokens`, `context`, `cached`, `cost` (and optional `penpen`). With `tui.status_style: blocks`, the default, `mode` stands on an inverted block tinted by the active auto-approval mode, the remaining context fields share an auto-tinted background with auto-colored separators, and metrics appear below the input:
 
 ```
-╭─░▒▓ CHAT ▓▒░ ( o > mistral-small-latest │ coder │ work ▓▒░ 12.4k tok · $0.003
-╰─❯
+╭─ ░▒▓ CHAT ▓▒░ mistral-small-latest · coder · work ▓▒░
+│ ❯
 ```
 
 `plain` puts them on one line, each in the color of its background.

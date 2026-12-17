@@ -33,8 +33,10 @@ tui:
   # mode, model, reasoning, agent, session, branch (that of CODE mode), tokens, context (how
   # full the last request left it), cached (the share of input read from the cache), cost.
   status:
-    - fields: [mode, penpen, model, reasoning, agent, session]
-      # Unset background blends the active input border color with the terminal background.
+    - fields: [mode]
+      # Unset background uses inverted auto-mode colors for `mode` and blends the active
+      # input border color with the terminal background for the other context segments.
+    - fields: [model, reasoning, agent, session]
     - fields: [tokens, cost]
   status_style: blocks            # Segments on blocks, linked to the input. Or plain: one line
   status_separator: '·'           # Separator between status bar items (e.g. '·', '⋅', '│')

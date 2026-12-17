@@ -477,8 +477,9 @@ impl Default for TuiSettings {
             keybindings: "emacs".into(),
             editor: None,
             status: vec![
+                StatusSegment::new(&["mode"], None, None),
                 StatusSegment::new(
-                    &["mode", "penpen", "model", "reasoning", "agent", "session"],
+                    &["model", "reasoning", "agent", "session"],
                     None,
                     None,
                 ),
