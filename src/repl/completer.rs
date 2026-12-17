@@ -1,5 +1,5 @@
 use super::parse::{last_word, quote_word};
-use super::REPL_COMMANDS;
+use super::{REPL_COMMANDS, canonical_command};
 use crate::chat::{Conversation, ModelChoice, ModelStatus};
 use crate::utils::{complete_path, fuzzy_filter, resolve_home_dir};
 
@@ -22,8 +22,9 @@ pub struct CompletionCandidate {
     pub append_whitespace: bool,
 }
 
-/// Computes full REPL completions (commands, subcommands, `:set` keys/values, `:model`,
-/// `:files`/`:f` paths, `:session`, `:agent`/`:a`, `:auto`) at byte offset `pos` in `line`.
+/// Computes full REPL completions (commands, subcommands, `:set` keys/values, `:model`/`:m`,
+/// `:files`/`:f` paths, `:session`/`:s`, `:tab`/`:t`, `:agent`/`:a`, `:open`/`:o`, `:auto`)
+/// at byte offset `pos` in `line`.
 pub fn complete_line(
     conversation: &Conversation,
     line: &str,
@@ -45,8 +46,9 @@ pub fn complete_line(
     if !cmd.starts_with(':') {
         return complete_inline_path(line, pos);
     }
+    let canonical_cmd = canonical_command(cmd);
 
-    if matches!(cmd, ":files" | ":f" | ":file") && parts.len() > 1 {
+    if canonical_cmd == ":files" && parts.len() > 1 {
         let start = parts[1].1;
         return complete_files(&line[start..], start, pos);
     }
@@ -81,7 +83,10 @@ pub fn complete_line(
         let args: Vec<&str> = parts.iter().skip(1).map(|(v, _)| *v).collect();
         if args.len() == 1 {
             for command in REPL_COMMANDS.iter() {
-                if let Some(action) = command.name.strip_prefix(cmd).and_then(|s| s.strip_prefix(' '))
+                if let Some(action) = command
+                    .name
+                    .strip_prefix(canonical_cmd)
+                    .and_then(|s| s.strip_prefix(' '))
                     && action.starts_with(args[0])
                     && command.is_valid(state)
                 {
@@ -96,11 +101,11 @@ pub fn complete_line(
                 }
             }
         }
-        if cmd == ":model" && args.len() == 1 {
+        if canonical_cmd == ":model" && args.len() == 1 {
             let choices = conversation.model_choices();
             out.extend(complete_models(choices, args[0], span_start, pos));
         }
-        if cmd == ":open" && args.len() == 1 && conversation.working_mode.is_dev()
+        if canonical_cmd == ":open" && args.len() == 1 && conversation.working_mode.is_dev()
             && let Ok(dir) = crate::harness::project_harness_dir()
         {
             let entries = super::commands::dev::blackboard_file_entries(&dir);
@@ -119,7 +124,7 @@ pub fn complete_line(
                 append_whitespace: false,
             }));
         }
-        let values = conversation.repl_complete(cmd, &args, args_line);
+        let values = conversation.repl_complete(canonical_cmd, &args, args_line);
         out.extend(values.into_iter().map(|(value, description)| {
             let display = value.trim_end().to_string();
             CompletionCandidate {

@@ -18,7 +18,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - **Messages:** `:file`, `:retry`, `:copy`
 - **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:auto`, `:stats`, `:exit`
 - **CODE mode:** `:code`, `:chat`, `:plan`, `:finish`, `:open`, `:answer`, `:stop`, `:resume`, `:archive delete`
-- **Shortcuts:** `:w` is `:session save`, `:wq` also leaves, `:q` is `:exit`, `:@name` is `:agent name`
+- **Shortcuts:** `:a` (`:agent`), `:f` (`:files`), `:m` (`:model`), `:s` (`:session`), `:n` (`:new`), `:t` (`:tab`), `:to` (`:tab new`), `:tc` (`:tab close`), `:tn` (`:tab next`), `:tp` (`:tab prev`), `:y` (`:copy`), `:o` (`:open`), `:w` (`:save`), `:wq` (save and exit), `:q` (`:exit`)
 
 ### Keyboard and Mouse Shortcuts
 
@@ -66,10 +66,10 @@ A temporary session saved without a name is `temp`. When the next one starts, it
 
 In CHAT mode, you can open multiple independent chat tabs side by side in the top tab bar and run conversations in parallel:
 
-- Press `Alt+N`, click `[+]`, or run `:tab` / `:tab new` to open a fresh chat tab.
-- Run `:tab <session>` to open a saved session in a new tab (or switch to it if it is already open in another tab).
-- Switch tabs with `Alt+1`..`Alt+9` (`F1`..`F9`), `Alt+Tab` / `Alt+Shift+Tab`, `Alt+]` / `Alt+[`, `Ctrl+PageDown` / `Ctrl+PageUp`, `:tab next` / `:tab prev`, or by clicking any tab.
-- Close the active tab with `Alt+W`, `:tab close`, or middle-clicking a tab (unsaved conversations follow your `sessions.save_session` rules).
+- Press `Alt+N`, click `[+]`, or run `:tab` / `:tab new` (`:t` / `:to`) to open a fresh chat tab.
+- Run `:tab <session>` (`:t <session>`) to open a saved session in a new tab (or switch to it if it is already open in another tab).
+- Switch tabs with `Alt+1`..`Alt+9` (`F1`..`F9`), `Alt+Tab` / `Alt+Shift+Tab`, `Alt+]` / `Alt+[`, `Ctrl+PageDown` / `Ctrl+PageUp`, `:tab next` / `:tab prev` (`:tn` / `:tp`), or by clicking any tab.
+- Close the active tab with `Alt+W`, `:tab close` (`:tc`), or middle-clicking a tab (unsaved conversations follow your `sessions.save_session` rules).
 - Each tab keeps its own session, agent, attachments, loaded toolkits, unsent input draft, queued follow-up prompt, and `Ctrl+C` abort signal. Background tabs stream concurrently, show unread counts `(N)`, and queue approval prompts (`[1!]`, answered with `Alt+A` or clicking the banner). Switching to CODE mode (`:code`) and back (`:chat`) preserves all open chat tabs.
 
 ## Agents

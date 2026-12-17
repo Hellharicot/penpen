@@ -125,12 +125,12 @@ fn commands() -> Vec<ReplCommand> {
         c(":clients", "Edit clients.yaml: your providers and models", always, Plain(general::clients)),
         c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
         c(":auto", "Show or switch auto-approval mode (Shift+Tab)", always, Plain(general::auto)),
-        c(":model", "Choose the model, or switch to one", always, Plain(general::model)),
+        c(":model", "Choose the model, or switch to one", always, Plain(general::model)).shortcut(":m"),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
         // Messages
         c(":files", "Show attached files, or attach files, dirs, URLs or `commands`", always, Async(reply::file)).shortcut(":f"),
         c(":retry", "Ask for the last reply again", False(S::DEV), Async(reply::retry)),
-        c(":copy", "Copy the last reply", always, Plain(reply::copy)),
+        c(":copy", "Copy the last reply", always, Plain(reply::copy)).shortcut(":y"),
         // Agents
         c(":agent", "Choose an agent, switch to one, or ask it once", False(S::DEV), Async(agent::agent)).shortcut(":a"),
         c(":agent show", "Show the current agent", True(S::AGENT), Plain(agent::show)),
@@ -139,24 +139,24 @@ fn commands() -> Vec<ReplCommand> {
         c(":agent leave", "Go on without it", TrueFalse(S::AGENT, S::SESSION | S::DEV), Plain(agent::leave)),
         c(":agent delete", "Delete agents", False(S::DEV), Plain(agent::delete)),
         // Sessions
-        c(":session", "Choose or switch to a saved session", False(S::DEV), Plain(session::session)),
-        c(":new", "Start a fresh unnamed session", False(S::DEV), Plain(session::new_session)),
+        c(":session", "Choose or switch to a saved session", False(S::DEV), Plain(session::session)).shortcut(":s"),
+        c(":new", "Start a fresh unnamed session", False(S::DEV), Plain(session::new_session)).shortcut(":n"),
         c(":save", "Save the current session, under another name if given", TrueFalse(session, S::DEV), Plain(session::save)).shortcut(":w"),
         c(":clear", "Clear messages of the current session", TrueFalse(S::SESSION, S::DEV), Plain(session::clear)),
         c(":compress", "Summarize older messages of the current session", TrueFalse(S::SESSION, S::DEV), Async(session::compress)),
         c(":session delete", "Delete saved sessions", False(S::DEV), Plain(session::delete)),
-        c(":tab", "Open a new chat tab, or open a session in one", False(S::DEV), Plain(session::tab)),
-        c(":tab new", "Open a fresh unnamed chat tab", False(S::DEV), Plain(session::tab)),
-        c(":tab close", "Close the current chat tab", False(S::DEV), Plain(session::tab)),
-        c(":tab next", "Switch to the next chat tab", False(S::DEV), Plain(session::tab)),
-        c(":tab prev", "Switch to the previous chat tab", False(S::DEV), Plain(session::tab)),
+        c(":tab", "Open a new chat tab, or open a session in one", False(S::DEV), Plain(session::tab)).shortcut(":t"),
+        c(":tab new", "Open a fresh unnamed chat tab", False(S::DEV), Plain(session::tab)).shortcut(":to"),
+        c(":tab close", "Close the current chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tc"),
+        c(":tab next", "Switch to the next chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tn"),
+        c(":tab prev", "Switch to the previous chat tab", False(S::DEV), Plain(session::tab)).shortcut(":tp"),
         // CODE mode: the orchestration harness
         c(":code", "Go to CODE mode", False(S::DEV), Async(dev::dev)),
         c(":chat", "Go back to CHAT mode", True(S::DEV), Plain(dev::chat)),
         c(":plan", "Lock specs and send them to the Plan lane", True(S::DEV), Async(dev::plan)),
         c(":plan skip-audit", "Lock specs and plan directly without auditing", True(S::DEV), Async(dev::plan)),
         c(":finish", "Finish or merge the reviewed feature", True(S::DEV), Async(dev::finish)),
-        c(":open", "Open a blackboard file in $EDITOR", True(S::DEV), Plain(dev::open)),
+        c(":open", "Open a blackboard file in $EDITOR", True(S::DEV), Plain(dev::open)).shortcut(":o"),
         c(":answer", "Answer what the plan or build lane asks", True(S::DEV), Async(dev::answer)),
         c(":stop", "Stop background lanes (plan and/or build)", True(S::DEV), Plain(dev::stop)),
         c(":stop plan", "Stop the plan lane (audit/planner)", True(S::DEV), Plain(dev::stop)),
@@ -270,17 +270,29 @@ async fn run_command(
     }
 }
 
+/// Resolves a command shortcut (or backward-compatible alias like `:file`) to its canonical
+/// command name (e.g. `:s` -> `:session`, `:a` -> `:agent`, `:tc` -> `:tab close`).
+/// Returns `cmd` unchanged if it is already canonical or unknown.
+pub fn canonical_command(cmd: &str) -> &str {
+    if cmd == ":file" {
+        return ":files";
+    }
+    if let Some(command) = REPL_COMMANDS
+        .iter()
+        .find(|v| !v.shortcut.is_empty() && v.shortcut == cmd)
+    {
+        return command.name;
+    }
+    cmd
+}
+
 /// The command typed, with what follows it: `:save role x` is `:save role` with `x`,
 /// `:save x` would be `:save` with `x`.
 fn find_command<'a>(
     cmd: &str,
     args: Option<&'a str>,
 ) -> Option<(&'static ReplCommand, Option<&'a str>)> {
-    // Backward-compatible alias: `:file` -> `:files`.
-    let cmd = match cmd {
-        ":file" => ":files",
-        other => other,
-    };
+    let cmd = canonical_command(cmd);
     if let Some((subcommand, rest)) = split_first_arg(args) {
         let full_name = format!("{cmd} {subcommand}");
         if let Some(command) = REPL_COMMANDS.iter().find(|v| v.name == full_name) {
@@ -299,8 +311,7 @@ fn find_command<'a>(
             return Some((command, rest));
         }
     }
-    let mut commands = REPL_COMMANDS.iter();
-    let command = commands.find(|v| v.name == cmd || v.shortcut == cmd)?;
+    let command = REPL_COMMANDS.iter().find(|v| v.name == cmd)?;
     Some((command, args))
 }
 
@@ -400,12 +411,40 @@ mod tests {
 
     #[test]
     fn shortcuts_run_like_their_command() {
-        let found = |cmd| find_command(cmd, Some("x")).map(|(command, args)| (command.name, args));
-        assert_eq!(found(":w"), Some((":save", Some("x"))));
-        assert_eq!(found(":q"), Some((":exit", Some("x"))));
-        assert_eq!(found(":wq"), Some((":wq", Some("x"))));
-        assert_eq!(found(":f"), Some((":files", Some("x"))));
-        assert_eq!(found(":a"), Some((":agent", Some("x"))));
+        let found = |cmd, args: Option<&'static str>| {
+            find_command(cmd, args).map(|(command, args)| (command.name, args))
+        };
+        assert_eq!(found(":w", Some("x")), Some((":save", Some("x"))));
+        assert_eq!(found(":q", Some("x")), Some((":exit", Some("x"))));
+        assert_eq!(found(":wq", Some("x")), Some((":wq", Some("x"))));
+        assert_eq!(found(":f", Some("x")), Some((":files", Some("x"))));
+        assert_eq!(found(":a", Some("x")), Some((":agent", Some("x"))));
+        assert_eq!(found(":m", Some("x")), Some((":model", Some("x"))));
+        assert_eq!(found(":s", Some("x")), Some((":session", Some("x"))));
+        assert_eq!(found(":n", None), Some((":new", None)));
+        assert_eq!(found(":y", None), Some((":copy", None)));
+        assert_eq!(found(":o", Some("plan.md")), Some((":open", Some("plan.md"))));
+        assert_eq!(found(":t", Some("work")), Some((":tab", Some("work"))));
+        assert_eq!(found(":to", None), Some((":tab new", None)));
+        assert_eq!(found(":tc", None), Some((":tab close", None)));
+        assert_eq!(found(":tn", None), Some((":tab next", None)));
+        assert_eq!(found(":tp", None), Some((":tab prev", None)));
+        // Subcommands resolve through command shortcuts too.
+        assert_eq!(found(":a", Some("show")), Some((":agent show", None)));
+        assert_eq!(
+            found(":a", Some("save my-agent")),
+            Some((":agent save", Some("my-agent")))
+        );
+        assert_eq!(
+            found(":s", Some("delete old")),
+            Some((":session delete", Some("old")))
+        );
+        assert_eq!(
+            found(":s", Some("save snap")),
+            Some((":save", Some("snap")))
+        );
+        assert_eq!(found(":t", Some("close")), Some((":tab close", None)));
+        assert_eq!(found(":t", Some("next")), Some((":tab next", None)));
         let shortcuts = REPL_COMMANDS.iter().map(|v| v.shortcut);
         let mut shortcuts: Vec<_> = shortcuts.filter(|v| !v.is_empty()).collect();
         let count = shortcuts.len();
