@@ -110,7 +110,7 @@ code:
   ask_before: commit
   # When the work reaches your branch: after each `deliverable` once it is reviewed, or
   # after the whole `feature` and its final review. With `deliverable`, each review also
-  # runs the `test_commands`, and there is no final review.
+  # requires the tester to have run a test, and there is no final review.
   merge_after: feature
   # What your branch gets: one commit for each `deliverables`, made from its tasks, or the
   # commit of each of the `tasks`, with a merge commit.
@@ -139,8 +139,10 @@ code:
   # needs your approval, unless you list it here. Each entry is the start of a command:
   # `cargo test` allows `cargo test --lib`, but not `cargo publish`.
   read_commands: []
-  # Commands that check the work. They run the code agents wrote, as your user: PenPen does not isolate them.
-  # All must pass, as listed here, before a review can approve the branch.
+  # Commands that check the work, such as `cargo test`. They run the code agents wrote, as
+  # your user: PenPen does not isolate them. `run_oracle` runs them without asking you:
+  # purely an allowlist of convenience, any test the tester runs counts in a review.
+  # A command whose success is required is stated in the specs' success criteria.
   test_commands: []
   oracle_timeout_secs: 600        # The longest a command can run
   # Language servers, with which agents trace the code instead of reading whole files, and

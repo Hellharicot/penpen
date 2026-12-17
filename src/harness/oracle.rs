@@ -14,7 +14,7 @@ use crate::utils::icons::WORKING;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, confirm, dimmed_text};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use std::path::Path;
@@ -55,48 +55,6 @@ pub fn decide(settings: &HarnessSettings, project: &Path, tool: &str, line: &str
         (_, Err(_)) if line.trim().is_empty() => Decision::Refuse("the command is empty".into()),
         (_, Err(reason)) => Decision::Ask(reason.replace(TRY_LISTED, "")),
     }
-}
-
-/// Whether this is one of the `test_commands` of the user. Any check is when they list none.
-/// Also recognizes approved shell lines (e.g. `ENV=1 cargo test ...` or pipelines with shell
-/// variables) when one of their segments directly invokes a listed test command.
-pub fn is_listed_check(settings: &HarnessSettings, project: &Path, line: &str) -> bool {
-    if settings.test_commands.is_empty() {
-        return true;
-    }
-    if CommandPolicy::new(settings, project)
-        .and_then(|v| v.check(line))
-        .is_ok_and(|v| v.has_oracle())
-    {
-        return true;
-    }
-    let listed_prefixes: Vec<Vec<String>> = settings
-        .test_commands
-        .iter()
-        .map(|cmd| tokenize_shell_words(cmd))
-        .filter(|words| !words.is_empty())
-        .collect();
-    if listed_prefixes.is_empty() {
-        return false;
-    }
-    for segment in split_shell_segments(line) {
-        let tokens = tokenize_shell_words(&segment);
-        let mut i = 0;
-        while i < tokens.len() && is_env_assignment(&tokens[i]) {
-            i += 1;
-        }
-        let cmd = &tokens[i..];
-        if listed_prefixes.iter().any(|prefix| {
-            cmd.len() >= prefix.len()
-                && prefix
-                    .iter()
-                    .enumerate()
-                    .all(|(k, expected)| cmd[k] == *expected)
-        }) {
-            return true;
-        }
-    }
-    false
 }
 
 pub async fn run_command(
@@ -214,34 +172,6 @@ async fn run_check(
         false => say!(Failed, "`{line}` fails."),
     }
     Ok(result)
-}
-
-/// Runs all the `test_commands` as they are listed, so on the whole project. Returns why the
-/// branch cannot be approved, if so.
-pub async fn verify_branch(
-    settings: &Settings,
-    project: &Path,
-    abort_signal: Option<AbortSignal>,
-) -> Result<Option<Value>> {
-    let lines = settings.harness.read().test_commands.clone();
-    for line in lines {
-        let plan = CommandPolicy::new(&settings.harness.read(), project)
-            .and_then(|v| v.with_dotfiles().check(&line))
-            .map_err(|reason| anyhow!("Unable to check the branch with `{line}`: {reason}"))?;
-        let signal = abort_signal.clone();
-        let result = run_check(settings, "the branch", &line, plan, signal).await?;
-        if result["exit_code"] != 0 {
-            return Ok(Some(json!({
-                "error": format!(
-                    "not approved: `{line}` fails, and must pass on the whole branch. Say what \
-                     fails in `review.md` and finish with `CHANGES_REQUESTED`: the user can still \
-                     decide to merge."
-                ),
-                "result": result,
-            })));
-        }
-    }
-    Ok(None)
 }
 
 /// Returns why the task is not done, if so. Trusts the report when there is no check.
@@ -681,7 +611,7 @@ fn is_readonly_git_tag(args: &[String]) -> bool {
 mod tests {
     use super::{Decision, HarnessSettings, decide, get_git_diff_in, git_in};
     #[cfg(unix)]
-    use super::{Settings, json, verify_branch, verify_task};
+    use super::{Settings, json, verify_task};
     #[cfg(unix)]
     use crate::harness::backlog::PlannedTask;
     use std::fs;
@@ -745,27 +675,6 @@ mod tests {
             let task = serde_json::from_value::<PlannedTask>(yaml).unwrap().into();
             let refusal = verify_task(&settings, &std::env::temp_dir(), &task, None).await;
             assert_eq!(refusal.unwrap().is_none(), is_done, "{oracle}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn every_listed_test_command_must_pass_on_the_branch() {
-        for (commands, failing) in [
-            (vec![], None),
-            (vec!["sh -c 'exit 0'"], None),
-            (vec!["sh -c 'exit 0'", "sh -c 'exit 3'"], Some("exit 3")),
-            (vec!["penpen-no-such-program"], Some("no-such-program")),
-        ] {
-            let settings = Settings::default();
-            settings.harness.write().test_commands =
-                commands.iter().map(|v| v.to_string()).collect();
-            let refusal = verify_branch(&settings, &std::env::temp_dir(), None).await;
-            let error = refusal.unwrap().map(|v| v["error"].to_string());
-            match failing {
-                Some(name) => assert!(error.unwrap().contains(name), "{commands:?}"),
-                None => assert_eq!(error, None, "{commands:?}"),
-            }
         }
     }
 
@@ -842,21 +751,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn is_listed_check_recognizes_env_prefixed_and_piped_test_commands() {
-        let settings = HarnessSettings {
-            test_commands: vec!["cargo test".into()],
-            ..Default::default()
-        };
-        let dir = std::env::temp_dir();
-        assert!(super::is_listed_check(&settings, &dir, "cargo test"));
-        assert!(super::is_listed_check(&settings, &dir, "RUST_LOG=debug cargo test --lib"));
-        assert!(super::is_listed_check(
-            &settings,
-            &dir,
-            "cargo test --lib | tail -20; exit ${PIPESTATUS[0]}"
-        ));
-        assert!(!super::is_listed_check(&settings, &dir, "bash -c true"));
-        assert!(!super::is_listed_check(&settings, &dir, "echo cargo test"));
-    }
 }

@@ -272,8 +272,50 @@ pub fn log_event(
     );
 }
 
-/// A step of the harness, not of an agent.
+/// The resident memory of this process, in KiB, when the system says it.
+pub fn current_rss_kb() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        status.lines().find_map(|line| {
+            line.strip_prefix("VmRSS:")
+                .and_then(|v| v.split_whitespace().next())
+                .and_then(|v| v.parse().ok())
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // On macOS, `ru_maxrss` is in bytes; on Linux, in KiB.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0 {
+            Some(usage.ru_maxrss as u64 / 1024)
+        } else {
+            None
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
+/// A step of the harness, not of an agent. The resident memory of the process is
+/// recorded with it, so a run can be profiled from `activity.csv` alone.
 pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &str) {
+    if let Some(rss_kb) = current_rss_kb() {
+        log_event(
+            harness,
+            "harness",
+            "rss_kb",
+            "",
+            &format!("{event}: {rss_kb}"),
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
+    }
     log_event(harness, "harness", event, "", detail, "", 0, 0, 0, 0.0);
 }
 
@@ -292,6 +334,12 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn rss_is_known_on_linux() {
+        #[cfg(target_os = "linux")]
+        assert!(super::current_rss_kb().is_some_and(|kb| kb > 0));
     }
 
     #[test]

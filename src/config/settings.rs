@@ -767,7 +767,10 @@ pub struct HarnessSettings {
     /// Commands agents may use to read, besides the built-in ones. Each entry is the start
     /// of a command, such as `cargo tree`.
     pub read_commands: Vec<String>,
-    /// Commands that check the work, such as `cargo test`, and may run without asking.
+    /// Commands that check the work, such as `cargo test`: `run_oracle` runs them without
+    /// asking the user. Purely an allowlist of convenience — any test the tester runs counts
+    /// in a review, listed or not. A command whose success is required is stated in the
+    /// specs' success criteria.
     pub test_commands: Vec<String>,
     pub oracle_timeout_secs: u64,
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
