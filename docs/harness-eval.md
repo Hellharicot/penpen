@@ -137,3 +137,32 @@ Optimization candidates, in order:
    re-reads the branch copy and specs.
 3. Review already overlaps Exec (started 17:09 while Exec ran until 17:21):
    good, keep it.
+
+### Run 2 — review phase, session by session
+
+9 `ask_tester` sessions, 248 tester rounds (41% of all rounds), $0.103. Per session:
+
+| start | dur | rounds | tool calls | policy errors | input tokens |
+| ----- | --- | ------ | ---------- | ------------- | ------------ |
+| 17:09:23 (D-1) | 1.4m | 39 | 39 | 7 | 416k |
+| 17:10:54 (D-1 answer) | 0.1m | 1 | 0 | 0 | 21k |
+| 17:12:45 (D-2) | 0.7m | 31 | 30 | 8 | 240k |
+| 17:13:29 (D-2 again) | 0.6m | 25 | 25 | 2 | 162k |
+| 17:14:08 (D-2 answer) | 0.2m | 1 | 0 | 0 | 11k |
+| 17:14:23 (D-2 acceptance) | 0.0m | 2 | 1 | 0 | 4k |
+| 17:15:47 (D-3) | 0.9m | 28 | 27 | 2 | 339k |
+| 17:18:21 (D-4) | 2.7m | 65 | 64 | 12 | 1600k |
+| 17:21:28 (final E2E) | 1.1m | 54 | 53 | 11 | 397k |
+| 17:22:48 (final confirm) | 0.1m | 2 | 6 | 0 | 5k |
+
+Reviewer side: 5 reviews, 5-13 rounds each (37 total, $0.11) — not the problem.
+
+What the tester actually did: mostly **micro** tests — one `cargo test --test
+delete_additional` per case, repeated `env CARGO_TARGET_DIR=...` retries, and in
+the final E2E session ~12 identical refused commands with shell variables
+(`TMPFILE=$(mktemp) && export TODO_FILE=...`) before falling back to fixed paths.
+The D-4 session alone burned 1.6M input tokens (65 rounds) on delete edge cases.
+
+Direction agreed with the user: the review must stay a **macro end-to-end check**
+of the deliverable (fresh tester context per call is intentional), not a battery
+of micro tests — the per-task oracle runs already cover the micro level.
