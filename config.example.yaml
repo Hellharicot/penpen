@@ -115,8 +115,15 @@ code:
   # What your branch gets: one commit for each `deliverables`, made from its tasks, or the
   # commit of each of the `tasks`, with a merge commit.
   history: deliverables
-  # Each deliverable is reviewed as soon as it is built. `true` asks you first.
-  ask_before_review: false
+  # Whether `%auditor%` runs on locked specs before `%planner%`: `never` skips straight to
+  # plan, `ask` (default) offers audit or skip at the spec gate, `always` runs the audit.
+  audit: ask
+  # Review each deliverable after its acceptance passes (default: `true`). Skipped when there
+  # is only one deliverable and `review_global` will run instead, to avoid reviewing twice.
+  review_deliverables: true
+  # Run a global review of the whole branch once all deliverables finish (default: `true`).
+  # Ignored with a warning when `merge_after: deliverable`.
+  review_global: true
   # What the final review finds is corrected in a new deliverable. `true` asks you first.
   ask_before_corrections: false
   # Commits follow Conventional Commits: `feat(cart): totals with discounts`. When your

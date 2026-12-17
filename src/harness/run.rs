@@ -69,8 +69,10 @@ pub enum DeliverableStatus {
     Stale,
     /// Its tasks are being built, or its acceptance command checked.
     Building,
-    /// Its acceptance passed, or the user accepted it: it waits for its review.
+    /// Its acceptance passed, or the user accepted it: waiting for its review or completion.
     Built,
+    /// Finished without a per-deliverable review (acceptance passed or accepted by the user).
+    Done,
     /// The reviewer judges it.
     Reviewing,
     /// The review approved it, or the user accepted it after the last round.
@@ -84,14 +86,15 @@ impl DeliverableStatus {
             Self::Stale => "stale",
             Self::Building => "building",
             Self::Built => "built",
+            Self::Done => "done",
             Self::Reviewing => "reviewing",
             Self::Reviewed => "reviewed",
         }
     }
 
-    /// Reviewed: what depends on it can start.
+    /// Finished (`done` or `reviewed`): what depends on it can start, and it can be merged.
     pub fn is_finished(self) -> bool {
-        self == Self::Reviewed
+        matches!(self, Self::Done | Self::Reviewed)
     }
 }
 
@@ -336,6 +339,13 @@ pub fn finish_deliverable(dir: &Path, id: &str, accepted: bool, head: &str) -> R
     )
 }
 
+/// Finishes a built deliverable without running a per-deliverable review: it becomes
+/// `done` (never `reviewed`), so commits honestly record that no deliverable review ran.
+pub fn finish_without_review(dir: &Path, id: &str) -> Result<()> {
+    let (from, to) = (DeliverableStatus::Built, DeliverableStatus::Done);
+    set_deliverable_status(dir, id, from, to, |_| {})
+}
+
 pub fn start_review(dir: &Path, id: &str) -> Result<()> {
     let (from, to) = (DeliverableStatus::Built, DeliverableStatus::Reviewing);
     set_deliverable_status(dir, id, from, to, |_| {})
@@ -552,6 +562,20 @@ mod tests {
         let runs = load_runs(&dir).unwrap();
         assert!(!runs.contains_key("T-1"));
         assert_eq!(runs["T-2"].status, TaskStatus::Accepted);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finishing_without_review_marks_done_not_reviewed() {
+        let dir = tmp_dir("done-no-review");
+        super::start_deliverable(&dir, "D-1", "base").unwrap();
+        super::finish_deliverable(&dir, "D-1", false, "head").unwrap();
+        assert!(!super::deliverable_run(&dir, "D-1").unwrap().status.is_finished());
+        super::finish_without_review(&dir, "D-1").unwrap();
+        let run = super::deliverable_run(&dir, "D-1").unwrap();
+        assert_eq!(run.status, super::DeliverableStatus::Done);
+        assert!(run.status.is_finished());
+        assert_ne!(run.status, super::DeliverableStatus::Reviewed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

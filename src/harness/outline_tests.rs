@@ -227,8 +227,10 @@ async fn in_its_own_process() {
     let url = serve(steps_left.clone(), problems.clone());
     let config = AppContext::default().with_native_tools(Arc::new(HarnessTools));
     config.settings.harness.write().test_commands = vec!["git grep".into()];
-    // There is no one to ask.
+    // There is no one to ask; disable global review for `run_deliverables` so the single
+    // deliverable exercises its per-deliverable review, then re-enable before `check_approval`.
     config.settings.harness.write().ask_before = AskBefore::Merge;
+    config.settings.harness.write().review_global = false;
     config.settings.providers.write().clients = serde_json::from_value(json!([{
         "type": "openai", "name": "fake", "api_base": url, "api_key": "x",
         "models": [{"name": "model", "supports_function_calling": true}],
@@ -260,6 +262,7 @@ async fn in_its_own_process() {
     assert_eq!(log[2..6], first, "{log:?}");
 
     // Entering the final review starts its own tests.
+    config.settings.harness.write().review_global = true;
     crate::harness::state::set_tester_ran_tests(&dir, false).unwrap();
     check_approval(&config, &dir).await;
     let found = problems.lock().unwrap().clone();

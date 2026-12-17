@@ -3,7 +3,7 @@
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{
-    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, MergeAfter, Settings,
+    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
 };
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
@@ -508,11 +508,12 @@ async fn check_review(context: &AppContext, call: &ToolCall) -> Result<Option<Va
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }
-    // A deliverable is checked by its own review, except when each deliverable is merged:
-    // the final review of the whole branch then requires the tester to have run a test.
-    let merges_each = context.settings.harness.read().merge_after == MergeAfter::Deliverable;
+    // When a global review will run at the end, the tester requirement is enforced there;
+    // when there is no global review (`merge_after: deliverable` or `review_global: false`),
+    // each deliverable review is the only review and requires the tester to have run a test.
+    let has_global_review = context.settings.harness.read().effective_review_global();
     let reviewing = crate::harness::run::reviewing_deliverable(&project_harness_dir()?)?;
-    if reviewing.is_some() && !merges_each {
+    if reviewing.is_some() && has_global_review {
         return Ok(None);
     }
     if load_state(&project_harness_dir()?)?.tester_ran_tests {

@@ -100,18 +100,8 @@ fn lane_step(text: &str) {
     }
 }
 
-/// What the build leaves to the design, for the user's next message: a feature closed, or
-/// sent back to the specs.
-static FOR_DESIGN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The feature was closed by the build: the design starts a new one on the next message.
 static NEW_FEATURE: AtomicBool = AtomicBool::new(false);
-
-pub fn tell_design(text: &str) {
-    FOR_DESIGN.lock().push(text.to_string());
-}
-
-pub fn take_for_design() -> Vec<String> {
-    std::mem::take(&mut *FOR_DESIGN.lock())
-}
 
 /// The feature is closed: the design starts a new one with the user's next message.
 pub fn request_new_feature() {

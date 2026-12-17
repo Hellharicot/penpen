@@ -2,7 +2,7 @@
 //! closing menu.
 use crate::chat::{AppContext, internal_agent_role};
 use crate::client::{Message, MessageContent, MessageRole};
-use crate::config::settings::{AskBefore, MergeAfter};
+use crate::config::settings::{AskBefore, AuditMode, MergeAfter};
 use crate::function::truncate_tool_output_with;
 use crate::harness::approval::{Decision, ask_commit, print_diff, print_files, printable};
 use crate::harness::attempts;
@@ -15,10 +15,9 @@ use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
     CloseAction, CloseOutcome, Feature, apply_close_action, current_review_verdict,
 };
-use crate::harness::control::{ReplPrompter, UserPrompter};
 use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
-use crate::harness::folders::{execution_file, fix_file};
+use crate::harness::folders::{execution_file, fix_file, review_file};
 use crate::harness::gate::{Answer, ask_gate, open_document, read_label};
 use crate::harness::lead::{self, Route};
 use crate::harness::oracle::{run_acceptance_command, run_success_command};
@@ -33,7 +32,7 @@ use crate::harness::{
     CommitType, conventional_subject, git_commit_task, is_git_dirty, project_harness_dir,
     repo_root, workbench_branch,
 };
-use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, MERGE, NEXT, OK, PAUSED};
+use crate::utils::icons::{COMMENT, DELETE, DIFF, EDIT, MERGE, NEXT, OK, PAUSED, READ};
 use crate::utils::mascot::{self, Eye};
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, confirm, dimmed_text, edit_text, select_menu};
@@ -115,17 +114,10 @@ async fn run_pilot_message(
 ) -> Result<()> {
     // What the build left to the design: a feature closed, or sent back to the specs.
     let mut pilot = pilot.to_string();
-    let mut message = message.to_string();
     if sync_new_feature(config)? {
         pilot = "%specifier%".to_string();
     }
-    let left = crate::harness::build::take_for_design();
-    if !left.is_empty() {
-        pilot = "%specifier%".to_string();
-        crate::harness::set_dev_pilot(config, &pilot);
-        message = format!("{}\n\n## The user says\n\n{message}", left.join("\n\n"));
-    }
-    let (pilot, message) = (pilot.as_str(), message.as_str());
+    let pilot = pilot.as_str();
     // Only the build has a deliverable or a task to be about.
     if !matches!(pilot, "%lead%" | "%reviewer%") {
         about("");
@@ -906,7 +898,7 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
     let dir = project_harness_dir()?;
     if merges_each(config) {
         finish_deliverables(config)?;
-    } else if current_review_verdict(&dir)? == Verdict::Pending {
+    } else if effective_review_global(config) && current_review_verdict(&dir)? == Verdict::Pending {
         if !final_review(config, &dir, abort_signal).await? {
             crate::harness::build::step("the final review waits — `:resume` goes on");
             return Ok(false);
@@ -956,18 +948,16 @@ async fn final_review(config: &AppContext, dir: &Path, abort_signal: &AbortSigna
     }
 }
 
-/// Each deliverable is reviewed. With `merge_after: deliverable`, each one was merged too,
+/// Each deliverable is finished. With `merge_after: deliverable`, each one was merged too,
 /// so there is no final review.
 fn finish_deliverables(config: &AppContext) -> Result<()> {
     if merges_each(config) {
-        let dir = project_harness_dir()?;
-        let approved = [("verdict", "APPROVED")];
-        crate::harness::state::update_state_typed(&dir, "review.md", &approved)?;
-        note(
-            config,
-            "feature_merged",
-            "each deliverable was reviewed and merged",
-        );
+        let detail = if config.settings.harness.read().review_deliverables {
+            "each deliverable was reviewed and merged"
+        } else {
+            "each deliverable was built and merged without review"
+        };
+        note(config, "feature_merged", detail);
     }
     crate::harness::routing::set_next_prompted(false);
     Ok(())
@@ -1074,17 +1064,38 @@ pub async fn run_deliverables(
                     correct_defects(config, &dir, id, &run, &abort_signal).await?
                         && build_deliverable(config, &dir, id, &mut route, &abort_signal).await?
                 }
-                DeliverableStatus::Built => start_review(config, &dir, id).await?,
+                DeliverableStatus::Built => {
+                    if should_review_deliverable(config, &dir)? {
+                        start_review(config, &dir, id).await?
+                    } else {
+                        run::finish_without_review(&dir, id)?;
+                        note(config, "review_skipped", id);
+                        if !config.settings.harness.read().review_deliverables {
+                            say!(
+                                Dim,
+                                "{id} is built — `code.review_deliverables: false`: done, no deliverable review."
+                            );
+                        } else {
+                            say!(
+                                Dim,
+                                "{id} is built — single deliverable: skipping per-deliverable review in favour of the global review."
+                            );
+                        }
+                        true
+                    }
+                }
                 DeliverableStatus::Reviewing => {
                     review_deliverable(config, &dir, id, &abort_signal).await?
                 }
-                DeliverableStatus::Reviewed if !run.merged && merges_each(config) => {
+                DeliverableStatus::Reviewed | DeliverableStatus::Done
+                    if !run.merged && merges_each(config) =>
+                {
                     if !merge_reviewed(config, &dir, &deliverable).await? {
                         return Ok(false);
                     }
                     break;
                 }
-                DeliverableStatus::Reviewed => break,
+                DeliverableStatus::Reviewed | DeliverableStatus::Done => break,
             };
             if !goes_on {
                 return Ok(false);
@@ -1108,9 +1119,33 @@ fn merges_each(config: &AppContext) -> bool {
     config.settings.harness.read().merge_after == MergeAfter::Deliverable
 }
 
-/// Merges what `penpen` has into the branch of the user, once the deliverable is reviewed.
-/// When the user declines, the next merge carries it. Returns whether to go on: not after a
-/// conflict.
+/// Whether the global review of the whole branch runs after all deliverables finish.
+fn effective_review_global(config: &AppContext) -> bool {
+    config.settings.harness.read().effective_review_global()
+}
+
+/// Whether the audit of locked specs (Phase 2) runs before planning (Phase 3).
+fn audit_mode(config: &AppContext) -> AuditMode {
+    config.settings.harness.read().audit
+}
+
+/// Whether a built deliverable should go through a per-deliverable review.
+/// Skipped when `review_deliverables: false`, OR when there is only a single deliverable in the
+/// backlog and the global review will run instead (avoiding reviewing the exact same diff twice).
+fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
+    let harness = config.settings.harness.read();
+    if !harness.review_deliverables {
+        return Ok(false);
+    }
+    if harness.effective_review_global() && load_deliverables(dir)?.len() == 1 {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Merges what `penpen` has into the branch of the user, once the deliverable is finished
+/// (`reviewed` or `done`). When the user declines, the next merge carries it. Returns whether
+/// to go on: not after a conflict.
 async fn merge_reviewed(
     config: &AppContext,
     dir: &Path,
@@ -1118,12 +1153,13 @@ async fn merge_reviewed(
 ) -> Result<bool> {
     let id = &deliverable.id;
     let parent = crate::harness::close::parent_branch(dir)?;
+    let state = run::deliverable_run(dir, id)?.status.as_str();
     // Merges into the user's branch are never auto-approved; when task commits were
     // auto-approved, ask before merging even if `ask_before` is not `merge`.
     let asks = config.settings.harness.read().ask_before == AskBefore::Merge
         || config.settings.auto_mode().auto_approves_commits();
     if asks {
-        let question = format!("{id} is reviewed. Merge it into `{parent}`?");
+        let question = format!("{id} is {state}. Merge it into `{parent}`?");
         let answer = spawn_blocking(move || confirm(&question, true)).await?;
         if answer != Some(true) {
             note(config, "user_decision", "merge later");
@@ -1152,34 +1188,15 @@ async fn merge_reviewed(
             say!(Warning, "{err:#}");
             say!(
                 Paused,
-                "{id} is reviewed, not merged — `:resume` tries again."
+                "{id} is {state}, not merged — `:resume` tries again."
             );
             Ok(false)
         }
     }
 }
 
-/// Starts its review, or asks first when the user wants to. Returns whether to go on.
+/// Starts the review of a built deliverable. Returns whether to go on.
 async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
-    if config.settings.harness.read().ask_before_review {
-        let mode = config.settings.auto_mode();
-        if mode.auto_approves_commits() {
-            say!(Dim, "Auto-approved ({}): start review for {id}.", mode.badge());
-            note(
-                config,
-                "auto_approved",
-                &format!("{}: start review {id}", mode.name()),
-            );
-        } else {
-            let question = format!("{id} is built. Review it now?");
-            let answer = spawn_blocking(move || confirm(&question, true)).await?;
-            if answer != Some(true) {
-                note(config, "user_decision", "review later");
-                say!(Paused, "{id} waits for its review — `:resume` goes on.");
-                return Ok(false);
-            }
-        }
-    }
     run::start_review(dir, id)?;
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
@@ -2195,17 +2212,70 @@ fn with_document(reply: String, document: Result<Option<Value>>) -> String {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Closing {
+    ReadReview,
     ShowDiff,
     Merge,
-    AskForChanges,
-    Abandon,
+    /// Keeps the repo as it is and goes straight back to the specs, without asking anything.
+    Continue,
+    /// Deletes the work branch (kept in the archive), then leaves PenPen.
+    Quit,
     Later,
 }
 
+/// Collects the review document(s) to display for `Read the review`, if any review ran:
+/// prefers the global `review.md` when a global review produced a verdict, otherwise gathers
+/// any per-deliverable `deliverables/D-x/review.md` files in backlog order.
+fn collect_review_text(dir: &Path, global_review_ran: bool) -> Option<(String, String)> {
+    if global_review_ran {
+        let path = dir.join("review.md");
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && !text.trim().is_empty()
+        {
+            return Some(("review.md".to_string(), text));
+        }
+    }
+    let deliverables = load_deliverables(dir).unwrap_or_default();
+    let mut found: Vec<(String, String, String)> = Vec::new();
+    for d in deliverables {
+        let rel = review_file(&d.id);
+        let path = dir.join(&rel);
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && !text.trim().is_empty()
+        {
+            found.push((d.id, d.title, text));
+        }
+    }
+    match found.len() {
+        0 => None,
+        1 => {
+            let (id, _, text) = found.pop().unwrap();
+            Some((format!("{id}/review.md"), text))
+        }
+        _ => {
+            let combined = found
+                .into_iter()
+                .map(|(id, title, text)| {
+                    if title.is_empty() {
+                        format!("# {id}\n\n{}", text.trim())
+                    } else {
+                        format!("# {id} — {title}\n\n{}", text.trim())
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n---\n\n");
+            Some(("Deliverable reviews".to_string(), combined))
+        }
+    }
+}
+
 /// With `merge_after: deliverable`, each deliverable is already merged: the feature is
-/// closed, or more is added to it. `left` says whether commits are not merged yet.
-fn closing_choices_merged(parent: &str, left: bool) -> Vec<(Closing, String)> {
+/// closed, or the work goes on without merging what is left. `left` says whether commits
+/// are not merged yet.
+fn closing_choices_merged(has_review: bool, parent: &str, left: bool) -> Vec<(Closing, String)> {
     let mut choices = Vec::new();
+    if has_review {
+        choices.push((Closing::ReadReview, format!("{READ} Read the review")));
+    }
     if left {
         choices.push((
             Closing::Merge,
@@ -2216,40 +2286,55 @@ fn closing_choices_merged(parent: &str, left: bool) -> Vec<(Closing, String)> {
         choices.push((Closing::Merge, format!("{OK} Close feature")));
     }
     choices.push((
-        Closing::AskForChanges,
-        format!("{COMMENT} Add to this feature"),
+        Closing::Continue,
+        format!("{COMMENT} Continue without merging"),
     ));
     choices
 }
 
-/// Compact closing menu: `Merge` first when approved, `Show diff` / `Ask for changes` first
-/// when changes were requested. Pressing Esc defers (`Closing::Later`).
-fn closing_choices(verdict: Verdict, parent: &str) -> Vec<(Closing, String)> {
-    if verdict == Verdict::Approved {
-        vec![
-            (Closing::Merge, format!("{MERGE} Merge into {parent}")),
-            (Closing::ShowDiff, format!("{DIFF} Show diff")),
-            (Closing::AskForChanges, format!("{COMMENT} Ask for changes")),
-            (Closing::Abandon, format!("{DELETE} Abandon")),
-        ]
-    } else {
-        vec![
-            (Closing::ShowDiff, format!("{DIFF} Show diff")),
-            (Closing::AskForChanges, format!("{COMMENT} Ask for changes")),
-            (
-                Closing::Merge,
-                format!("{MERGE} Merge into {parent} anyway"),
-            ),
-            (Closing::Abandon, format!("{DELETE} Abandon")),
-        ]
+/// The end-of-work menu. `has_review` enables `Read the review` when either a global review
+/// or deliverable review(s) ran. `global_verdict` is the global review verdict when one ran.
+/// Pressing Esc defers (`Closing::Later`).
+fn closing_choices(
+    has_review: bool,
+    global_verdict: Option<Verdict>,
+    parent: &str,
+) -> Vec<(Closing, String)> {
+    let mut choices = Vec::new();
+    if has_review {
+        choices.push((Closing::ReadReview, format!("{READ} Read the review")));
     }
+    let changes_requested = global_verdict.is_some_and(|v| v != Verdict::Approved);
+    if changes_requested {
+        choices.push((Closing::ShowDiff, format!("{DIFF} Show diff")));
+    } else {
+        choices.push((Closing::Merge, format!("{MERGE} Merge into {parent}")));
+        choices.push((Closing::ShowDiff, format!("{DIFF} Show diff")));
+    }
+    choices.push((
+        Closing::Continue,
+        format!("{COMMENT} Continue without merging"),
+    ));
+    if changes_requested {
+        choices.push((
+            Closing::Merge,
+            format!("{MERGE} Merge into {parent} anyway"),
+        ));
+    }
+    choices.push((Closing::Quit, format!("{DELETE} Abandon and quit")));
+    choices
 }
 
-/// What becomes of the feature, once it is reviewed.
+/// The end-of-work menu, once the build (and any configured review) is done: read the review
+/// when there was one, merge into the user's branch, inspect the diff, continue working
+/// without merging, or abandon everything and quit.
 pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     let dir = project_harness_dir()?;
-    let verdict = current_review_verdict(&dir)?;
-    if verdict == Verdict::Pending {
+    let global_verdict = current_review_verdict(&dir).unwrap_or(Verdict::Pending);
+    let global_review_ran = global_verdict != Verdict::Pending;
+    let ready_without_global =
+        !effective_review_global(config) && all_deliverables_finished(&dir)?;
+    if !global_review_ran && !ready_without_global {
         bail!("The review has no verdict yet");
     }
     let history = config.settings.harness.read().history;
@@ -2261,9 +2346,14 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         let feature = Feature::read(&dir)?;
         let parent = feature.parent.as_str();
         let merges_each = merges_each(config);
-        let heading = match merges_each {
-            true => "Each deliverable is reviewed and merged".to_string(),
-            false => format!("Review finished: {}", verdict.as_str()),
+        let review_doc = collect_review_text(&dir, global_review_ran);
+        let has_review = review_doc.is_some();
+        let heading = match (merges_each, global_review_ran, has_review) {
+            (true, _, true) => "Each deliverable is reviewed and merged".to_string(),
+            (true, _, false) => "Each deliverable is built and merged".to_string(),
+            (false, true, _) => format!("Review finished: {}", global_verdict.as_str()),
+            (false, false, true) => "Deliverables built and reviewed".to_string(),
+            (false, false, false) => "The work is finished — no review configured".to_string(),
         };
         crate::utils::ui::heading(&heading);
         show!(
@@ -2280,17 +2370,40 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             say!(Warning, "Some changes are not committed.");
         }
         let choices = match merges_each {
-            true => closing_choices_merged(parent, !feature.commits.is_empty()),
-            false => closing_choices(verdict, parent),
+            true => closing_choices_merged(has_review, parent, !feature.commits.is_empty()),
+            false => closing_choices(
+                has_review,
+                global_review_ran.then_some(global_verdict),
+                parent,
+            ),
         };
         let labels = choices.iter().map(|(_, label)| label.clone()).collect();
-        let title = "Feature finished — what next? (Esc: decide later)";
+        let title = "Work finished — what next? (Esc: decide later)";
         let picked = spawn_blocking(move || select_menu(title, labels)).await?;
         let closing = picked.map_or(Closing::Later, |v| choices[v].0);
-        if closing != Closing::ShowDiff {
+        if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
             note(config, "user_decision", &format!("closing: {closing:?}"));
         }
+        let quit = closing == Closing::Quit;
         let action = match closing {
+            Closing::ReadReview => {
+                if let Some((doc_title, text)) = review_doc {
+                    let lines: Vec<String> =
+                        text.trim_end().lines().map(|v| v.to_string()).collect();
+                    let for_ui = lines.clone();
+                    let handled = spawn_blocking(move || {
+                        crate::utils::ui::show_window(&doc_title, &for_ui)
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !handled {
+                        for line in &lines {
+                            show!("{line}");
+                        }
+                    }
+                }
+                continue;
+            }
             Closing::ShowDiff => {
                 let diff = feature.before.diff(&feature.after)?;
                 let diff_for_ui = diff.clone();
@@ -2308,28 +2421,28 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 say!(Paused, "Nothing was changed — `:finish` to decide.");
                 return Ok(());
             }
-            Closing::AskForChanges => {
-                let Some(comment) = ask_for_changes().await else {
-                    continue;
-                };
+            Closing::Continue => {
                 crate::harness::plan::stop();
                 apply_close_action(&dir, CloseAction::BackToSpecs, history, None)?;
-                say!(Done, "Back to the specs, with the review.");
+                say!(
+                    Done,
+                    "Nothing was merged — back to the specs, no questions asked."
+                );
                 crate::utils::ui::select_design();
-                return restart_from_specs(config, &dir, &comment, abort_signal).await;
+                return back_to_specs(config, &dir);
             }
             Closing::Merge => {
                 let question =
                     format!("The review asks for changes. Merge into `{parent}` anyway?");
-                if verdict != Verdict::Approved && !is_sure(question).await {
+                if global_review_ran && global_verdict != Verdict::Approved && !is_sure(question).await {
                     continue;
                 }
                 CloseAction::Merge
             }
-            Closing::Abandon => {
+            Closing::Quit => {
                 let count = count_commits(feature.commits.len());
                 let workbench = workbench_branch(parent);
-                let question = format!("Delete `{workbench}`? You lose {count}.");
+                let question = format!("Delete `{workbench}` and quit PenPen? You lose {count}.");
                 if !is_sure(question).await {
                     continue;
                 }
@@ -2338,8 +2451,8 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         };
         crate::harness::plan::stop();
         crate::harness::stamp::use_settings(&config.settings.harness.read());
-        // With `merge_after: deliverable`, there is no final review.
-        let final_review = (!merges_each).then_some(verdict == Verdict::Approved);
+        // Only record a global review verdict on commits when a global review actually ran.
+        let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
         match apply_close_action(&dir, action, history, final_review) {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 match action {
@@ -2352,6 +2465,11 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     _ => say!(Done, "Abandoned. `{parent}` is as it was."),
                 }
                 say!(Done, "Its documents are in `{}`.", archive.display());
+                if quit {
+                    say!(Done, "Quitting PenPen.");
+                    crate::utils::ui::request_quit();
+                    return Ok(());
+                }
                 return start_new_feature(config, abort_signal).await;
             }
             Ok(CloseOutcome::BackToPhase1) => return Ok(()),
@@ -2370,13 +2488,6 @@ fn count_commits(count: usize) -> String {
 async fn is_sure(question: String) -> bool {
     let answer = spawn_blocking(move || confirm(&question, false)).await;
     matches!(answer, Ok(Some(true)))
-}
-
-/// Can be empty, when the review says it all. `None` if the user changes their mind.
-async fn ask_for_changes() -> Option<String> {
-    let question = "What should change? (Enter: what the review says)";
-    let answer = spawn_blocking(move || ReplPrompter.prompt(question)).await;
-    answer.ok()?.ok().map(|v| v.trim().to_string())
 }
 
 /// Applies a pending feature close signaled by the build lane so the design lane and REPL
@@ -2519,13 +2630,9 @@ pub fn phase_completion_blocker_with_pilot(
     }
 }
 
-/// The locks already say Phase 1: hands over from the reviewer to the specifier.
-async fn restart_from_specs(
-    config: &AppContext,
-    dir: &Path,
-    comment: &str,
-    abort_signal: AbortSignal,
-) -> Result<()> {
+/// The locks already say Phase 1: hands over to `%specifier%`, without asking anything —
+/// the user's next message goes straight to `%specifier%`.
+fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     // The next review must not resume this one.
     let _ = crate::harness::pilot_session::delete_pilot_session(dir, "review");
     let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "review");
@@ -2534,24 +2641,7 @@ async fn restart_from_specs(
     crate::harness::routing::set_next_prompted(false);
     let start = crate::harness::phases::start_phase_pilot("specs")?;
     crate::harness::set_dev_pilot(config, start.pilot);
-    let wanted = match comment {
-        "" => String::new(),
-        comment => format!(" They say:\n\n{comment}\n\n"),
-    };
-    let message = format!(
-        "The feature was made and reviewed, and the user asks for changes.{wanted} Read the specs \
-         and the review (`read_review`), then update the specs with the user. Keep the objectives \
-         that still hold."
-    );
-    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
-        crate::harness::build::tell_design(&message);
-        say!(
-            Next,
-            "Back to the specs: %specifier% has it with your next message."
-        );
-        return Ok(());
-    }
-    run_pilot_message(config, abort_signal, start.pilot, &message, false).await
+    Ok(())
 }
 
 /// The verdict of an audit that only waits for the user: its gate is their decision.
@@ -2673,7 +2763,16 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
             start_plan(config, "plan", false)?;
             return Ok(());
         }
-        let target = if gate_passed { "plan" } else { "audit" };
+        let target = if gate_passed || audit_mode(config) == AuditMode::Never {
+            if !gate_passed {
+                crate::harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
+                say!(Done, "Audit skipped (`code.audit: never`).");
+                crate::harness::prepare_plan_phase(&dir, "plan")?;
+            }
+            "plan"
+        } else {
+            "audit"
+        };
         start_plan(config, target, false)?;
         return Ok(());
     }
@@ -2682,6 +2781,11 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
         Answer::SkipAudit => {
             crate::harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
             say!(Done, "Audit skipped.");
+            "plan"
+        }
+        _ if audit_mode(config) == AuditMode::Never => {
+            crate::harness::state::update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")])?;
+            say!(Done, "Audit skipped (`code.audit: never`).");
             "plan"
         }
         _ => "audit",
@@ -2796,18 +2900,135 @@ mod tests {
     }
 
     #[test]
-    fn the_feature_goes_back_to_its_own_branch() {
-        let choices = closing_choices(Verdict::Approved, "work/login");
-        assert_eq!(choices.len(), 4);
-        assert_eq!(choices[0].0, Closing::Merge);
-        assert!(choices[0].1.contains("Merge into work/login"));
-        assert_eq!(choices[1].0, Closing::ShowDiff);
-        let choices = closing_choices(Verdict::ChangesRequested, "work/login");
-        assert_eq!(choices.len(), 4);
-        assert_eq!(choices[0].0, Closing::ShowDiff);
-        assert_eq!(choices[1].0, Closing::AskForChanges);
-        assert_eq!(choices[2].0, Closing::Merge);
-        assert!(choices[2].1.contains("Merge into work/login anyway"));
+    fn the_end_of_work_menu_offers_the_review_only_when_there_was_one() {
+        let choices = closing_choices(true, Some(Verdict::Approved), "work/login");
+        assert_eq!(
+            choices.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            [
+                Closing::ReadReview,
+                Closing::Merge,
+                Closing::ShowDiff,
+                Closing::Continue,
+                Closing::Quit,
+            ]
+        );
+        assert!(choices[0].1.contains("Read the review"));
+        assert!(choices[1].1.contains("Merge into work/login"));
+        assert!(choices[3].1.contains("Continue without merging"));
+        assert!(choices[4].1.contains("Abandon and quit"));
+
+        let choices = closing_choices(true, Some(Verdict::ChangesRequested), "work/login");
+        assert_eq!(
+            choices.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            [
+                Closing::ReadReview,
+                Closing::ShowDiff,
+                Closing::Continue,
+                Closing::Merge,
+                Closing::Quit,
+            ]
+        );
+        assert!(choices[3].1.contains("Merge into work/login anyway"));
+
+        // Deliverable reviews only (no global verdict): ReadReview is still offered, Merge is first after it.
+        let choices = closing_choices(true, None, "work/login");
+        assert_eq!(
+            choices.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            [
+                Closing::ReadReview,
+                Closing::Merge,
+                Closing::ShowDiff,
+                Closing::Continue,
+                Closing::Quit,
+            ]
+        );
+
+        // No review ran at all: no ReadReview entry.
+        let choices = closing_choices(false, None, "work/login");
+        assert_eq!(
+            choices.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            [
+                Closing::Merge,
+                Closing::ShowDiff,
+                Closing::Continue,
+                Closing::Quit,
+            ]
+        );
+    }
+
+    #[test]
+    fn single_deliverable_skips_deliverable_review_when_global_review_runs() {
+        use super::should_review_deliverable;
+        use crate::chat::AppContext;
+        use crate::config::settings::MergeAfter;
+        use crate::harness::backlog::{Deliverable, save_deliverables};
+
+        let dir = tmp_bb("single-deliv-review");
+        let make = |id: &str| Deliverable {
+            id: id.into(),
+            title: id.into(),
+            ..Default::default()
+        };
+        let config = AppContext::default();
+
+        // Single deliverable + both reviews on -> skip per-deliverable review (global runs instead).
+        save_deliverables(&dir, &[make("D-1")]).unwrap();
+        assert!(!should_review_deliverable(&config, &dir).unwrap());
+
+        // Single deliverable + global review off -> per-deliverable review runs.
+        config.settings.harness.write().review_global = false;
+        assert!(should_review_deliverable(&config, &dir).unwrap());
+
+        // Single deliverable + merge_after: deliverable (no global review) -> per-deliverable review runs.
+        config.settings.harness.write().review_global = true;
+        config.settings.harness.write().merge_after = MergeAfter::Deliverable;
+        assert!(should_review_deliverable(&config, &dir).unwrap());
+
+        // Two deliverables + both reviews on -> per-deliverable review runs.
+        config.settings.harness.write().merge_after = MergeAfter::Feature;
+        save_deliverables(&dir, &[make("D-1"), make("D-2")]).unwrap();
+        assert!(should_review_deliverable(&config, &dir).unwrap());
+
+        // review_deliverables: false -> never runs per-deliverable review.
+        config.settings.harness.write().review_deliverables = false;
+        assert!(!should_review_deliverable(&config, &dir).unwrap());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collect_review_text_falls_back_to_deliverable_reviews() {
+        use super::collect_review_text;
+        use crate::harness::backlog::{Deliverable, save_deliverables};
+
+        let dir = tmp_bb("collect-review");
+        let make = |id: &str, title: &str| Deliverable {
+            id: id.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        save_deliverables(&dir, &[make("D-1", "First"), make("D-2", "Second")]).unwrap();
+
+        assert!(collect_review_text(&dir, false).is_none());
+
+        std::fs::create_dir_all(dir.join("deliverables/D-1")).unwrap();
+        std::fs::write(dir.join("deliverables/D-1/review.md"), "D-1 looks good\n").unwrap();
+        let (title, body) = collect_review_text(&dir, false).unwrap();
+        assert_eq!(title, "D-1/review.md");
+        assert!(body.contains("D-1 looks good"));
+
+        std::fs::create_dir_all(dir.join("deliverables/D-2")).unwrap();
+        std::fs::write(dir.join("deliverables/D-2/review.md"), "D-2 looks good\n").unwrap();
+        let (title, body) = collect_review_text(&dir, false).unwrap();
+        assert_eq!(title, "Deliverable reviews");
+        assert!(body.contains("# D-1 — First") && body.contains("# D-2 — Second"));
+
+        std::fs::write(dir.join("review.md"), "Global review ok\n").unwrap();
+        let (title, body) = collect_review_text(&dir, true).unwrap();
+        assert_eq!(title, "review.md");
+        assert!(body.contains("Global review ok"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

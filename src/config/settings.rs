@@ -747,15 +747,34 @@ impl HarnessLimits {
     }
 }
 
-/// Limits of the DEV orchestration harness.
+/// Whether `%auditor%` runs on locked specs before `%planner%`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditMode {
+    /// Never run the audit: skip straight to planning.
+    Never,
+    /// Offer to audit or skip at the spec-lock gate (default).
+    #[default]
+    Ask,
+    /// Always run the audit when specs are locked.
+    Always,
+}
+
+/// Limits and pipeline options of the DEV orchestration harness.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
     pub ask_before: AskBefore,
     pub merge_after: MergeAfter,
     pub history: History,
-    /// Asks before the review of each deliverable, instead of starting it at once.
-    pub ask_before_review: bool,
+    /// Whether `%auditor%` runs before `%planner%`: `never`, `ask` (default), or `always`.
+    pub audit: AuditMode,
+    /// Review each deliverable after its acceptance passes (default: `true`).
+    /// Skipped when there is only one deliverable and `review_global` will run instead.
+    pub review_deliverables: bool,
+    /// Run a global review of the whole branch once all deliverables finish (default: `true`).
+    /// Ignored with a warning when `merge_after: deliverable`.
+    pub review_global: bool,
     /// Asks before a deliverable corrects what the final review found.
     pub ask_before_corrections: bool,
     /// The scopes that commits may have, as in `feat(cart): …`. Empty: any, or none.
@@ -783,13 +802,36 @@ pub struct HarnessSettings {
     pub max_command_length: usize,
 }
 
+impl HarnessSettings {
+    /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
+    #[allow(dead_code)]
+    pub fn reviews_enabled(&self) -> bool {
+        self.review_deliverables || self.effective_review_global()
+    }
+
+    /// Whether a global review of the whole branch will run at the end.
+    /// Always `false` with `merge_after: deliverable` (deliverables are merged one by one).
+    pub fn effective_review_global(&self) -> bool {
+        self.review_global && self.merge_after != MergeAfter::Deliverable
+    }
+
+    /// Warning when `merge_after: deliverable` and `review_global: true` are both set.
+    pub fn merge_review_warning(&self) -> Option<&'static str> {
+        (self.merge_after == MergeAfter::Deliverable && self.review_global).then_some(
+            "`code.review_global: true` has no effect with `code.merge_after: deliverable` —              each deliverable is merged as it finishes, so no global review runs.",
+        )
+    }
+}
+
 impl Default for HarnessSettings {
     fn default() -> Self {
         Self {
             ask_before: AskBefore::default(),
             merge_after: MergeAfter::default(),
             history: History::default(),
-            ask_before_review: false,
+            audit: AuditMode::default(),
+            review_deliverables: true,
+            review_global: true,
             ask_before_corrections: false,
             commit_scopes: vec![],
             commit_signature: CommitSignature::default(),

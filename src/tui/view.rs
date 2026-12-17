@@ -803,6 +803,7 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             let (glyph, style, label) = match d.stage {
                 DeliverableStage::Merged => (OK, ok, "merged".to_string()),
                 DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
+                DeliverableStage::Done => (OK, ok, "done".to_string()),
                 DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
                 DeliverableStage::Built => (WORKING, accent, "built".to_string()),
                 DeliverableStage::Building => (
@@ -1190,6 +1191,7 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             let (glyph, g_style, stage_label) = match d.stage {
                 DeliverableStage::Merged => (OK, ok, "merged".to_string()),
                 DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
+                DeliverableStage::Done => (OK, ok, "done".to_string()),
                 DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
                 DeliverableStage::Built => (WORKING, accent, "built".to_string()),
                 DeliverableStage::Building => (
