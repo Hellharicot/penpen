@@ -43,7 +43,7 @@ code:
     - jq
 ```
 
-Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of Git. Each entry of `test_commands` must also work as it is, on the whole project, as PenPen runs it before a review can approve your branch.
+Each entry is the start of a command: `cargo test` allows `cargo test --lib`, but not `cargo publish`. An entry accepts any arguments after it, so `git` alone would allow all of Git. Entries of `test_commands` are only an allowlist of convenience: `run_oracle` runs them without asking you. Any test the tester runs counts in a review, listed or not; a command whose success is required belongs in the specs' success criteria.
 
 PenPen also runs the success command of a task before accepting it as done, when all of it is allowed, such as `cargo test && ! grep -rn old_name src`. Otherwise it trusts the agent's report.
 

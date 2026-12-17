@@ -3,7 +3,7 @@
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{
-    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, HarnessSettings, MergeAfter, Settings,
+    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, MergeAfter, Settings,
 };
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
@@ -23,8 +23,8 @@ use crate::harness::lsp::{
     CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
 };
 use crate::harness::oracle::{
-    Decision, decide, describe_listed_commands, eval_git_diff, is_listed_check, is_oracle_tool,
-    names_branch, run_command, touches_git_branch, verify_branch, verify_task,
+    Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, names_branch,
+    run_command, touches_git_branch, verify_task,
 };
 use crate::harness::outline::check_scope;
 use crate::harness::routing::{Caller, ask_caller};
@@ -162,7 +162,7 @@ async fn eval_tool(
     if is_question(call) {
         print_intervention_banner(context, "has a question for you.");
     }
-    match check_review(context, call, abort_signal.clone()).await {
+    match check_review(context, call).await {
         Ok(None) => {}
         Ok(Some(refusal)) => return Some(refusal),
         Err(err) => return Some(error_output(&err)),
@@ -504,44 +504,32 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
 
 /// The tests of the developer have the same blind spots as the code, and those that an agent
 /// chooses to run may not be all of them. Returns why the review cannot approve it yet, if so.
-async fn check_review(
-    context: &AppContext,
-    call: &ToolCall,
-    abort_signal: Option<AbortSignal>,
-) -> Result<Option<Value>> {
+async fn check_review(context: &AppContext, call: &ToolCall) -> Result<Option<Value>> {
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }
-    // A deliverable is checked by its own review: the listed tests run at the final one,
-    // or at each review when each deliverable is merged.
+    // A deliverable is checked by its own review, except when each deliverable is merged:
+    // the final review of the whole branch then requires the tester to have run a test.
     let merges_each = context.settings.harness.read().merge_after == MergeAfter::Deliverable;
     let reviewing = crate::harness::run::reviewing_deliverable(&project_harness_dir()?)?;
     if reviewing.is_some() && !merges_each {
         return Ok(None);
     }
-    let project = std::env::current_dir().context("Unable to read current directory")?;
     if load_state(&project_harness_dir()?)?.tester_ran_tests {
-        return verify_branch(&context.settings, &project, abort_signal).await;
+        return Ok(None);
     }
     Ok(Some(json!({
-        "error": "not approved: the tester has run no listed test in this review. Ask it with \
+        "error": "not approved: the tester has run no test in this review. Ask it with \
                   `ask_tester` to try what the existing tests do not, objective by objective, \
                   then decide from its report."
     })))
 }
 
-/// Any other command proves nothing, as `bash -c true` runs without asking too. A test that
-/// fails is a result: the reviewer decides.
-fn is_test_run(
-    settings: &HarnessSettings,
-    project: &Path,
-    tool: &str,
-    line: &str,
-    output: &Value,
-) -> bool {
-    tool == "run_oracle"
-        && output["exit_code"].is_number()
-        && is_listed_check(settings, project, line)
+/// Any oracle run by the tester counts, listed in `test_commands` or not: the allowlist only
+/// spares the user from approving each command. A test that fails is a result: the reviewer
+/// decides.
+fn is_test_run(tool: &str, output: &Value) -> bool {
+    tool == "run_oracle" && output["exit_code"].is_number()
 }
 
 /// An agent saying that a task is done is not enough. Returns why it is refused, if so.
@@ -899,10 +887,7 @@ async fn eval_shell_command(
         && call.name == "run_oracle"
     {
         copy.record_run(&line, &output);
-        let is_run = {
-            let harness = context.settings.harness.read();
-            is_test_run(&harness, &cwd, &call.name, &line, &output)
-        };
+        let is_run = is_test_run(&call.name, &output);
         if is_run {
             set_tester_ran_tests(&project_harness_dir()?, true)?;
         }
@@ -1007,7 +992,7 @@ mod tests {
     };
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::client::ToolCall;
-    use crate::config::settings::{AskBefore, HarnessSettings, Settings};
+    use crate::config::settings::{AskBefore, Settings};
     use crate::harness::CWD_TEST_LOCK;
     use crate::harness::dev_state::dev_state_mut;
     use crate::harness::routing::is_caller_asked;
@@ -1719,31 +1704,17 @@ mod tests {
 
     #[test]
     fn a_review_needs_tests_that_really_ran() {
-        let settings = |listed: &[&str]| HarnessSettings {
-            test_commands: listed.iter().map(|v| v.to_string()).collect(),
-            ..Default::default()
-        };
-        let has_run = |tool: &str, line: &str, output: Value, listed: &[&str]| {
-            let project = std::env::temp_dir();
-            is_test_run(&settings(listed), &project, tool, line, &output)
-        };
-        let listed = &["cargo test"][..];
+        // Any oracle run counts, listed in `test_commands` or not: the allowlist only
+        // spares the user from approving each command.
+        let has_run = |tool: &str, output: Value| is_test_run(tool, &output);
         let passed = || json!({"exit_code": 0});
-        assert!(has_run(
-            "run_oracle",
-            "cargo test a | tail",
-            passed(),
-            listed
-        ));
+        assert!(has_run("run_oracle", passed()));
+        assert!(has_run("run_oracle", json!({"exit_code": 0, "line": "make check"})));
         // Failing tests are a result too: the reviewer decides.
-        let failed = json!({"exit_code": 101});
-        assert!(has_run("run_oracle", "cargo test", failed, listed));
+        assert!(has_run("run_oracle", json!({"exit_code": 101})));
         let denied = json!({"error": "denied"});
-        assert!(!has_run("run_oracle", "cargo test", denied, listed));
-        assert!(!has_run("run_read", "ls", passed(), listed));
-        assert!(!has_run("run_oracle", "bash -c true", passed(), listed));
-        // There is nothing better to ask for.
-        assert!(has_run("run_oracle", "make check", passed(), &[]));
+        assert!(!has_run("run_oracle", denied));
+        assert!(!has_run("run_read", passed()));
     }
 
     #[test]
