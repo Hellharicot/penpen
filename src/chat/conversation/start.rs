@@ -3,6 +3,28 @@ use crate::chat::Conversation;
 use anyhow::{Context, Result};
 
 impl Conversation {
+    /// Applies `start.agent` from config when in CHAT mode with an empty session that
+    /// does not already have an agent.
+    pub fn apply_start_agent(&mut self) -> Result<()> {
+        if self.working_mode.is_dev() {
+            return Ok(());
+        }
+        self.ensure_session();
+        let can_apply = self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.is_empty() && s.role_name().is_none());
+        if !can_apply {
+            return Ok(());
+        }
+        let agent = self.settings.start.read().agent.clone();
+        if let Some(name) = agent {
+            self.use_agent(&name)
+                .with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
+        }
+        Ok(())
+    }
+
     /// Enters the session and the agent of `start`, unless something else was chosen,
     /// and ensures CHAT mode always has an active session.
     pub fn apply_start(&mut self) -> Result<()> {
@@ -23,13 +45,6 @@ impl Conversation {
         } else {
             self.ensure_session();
         }
-        let has_messages = self.session.as_ref().is_some_and(|v| !v.is_empty());
-        if let Some(name) = start.agent
-            && !has_messages
-        {
-            let agent = self.use_agent(&name);
-            agent.with_context(|| format!("Invalid `start.agent`: '{name}'"))?;
-        }
-        Ok(())
+        self.apply_start_agent()
     }
 }

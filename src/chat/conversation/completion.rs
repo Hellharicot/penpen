@@ -22,7 +22,7 @@ impl Conversation {
         let filter = args.last().unwrap_or(&"");
         if args.len() == 1 {
             values = match cmd {
-                ":session" => {
+                ":session" | ":tab" => {
                     if args[0].starts_with("_/") {
                         map_completion_values(
                             self.list_saved_temp_sessions()

@@ -116,3 +116,9 @@ pub fn delete(call: &Invocation) -> Result<Flow> {
     Conversation::delete(&call.config, Kind::Session, call.args())?;
     Ok(Flow::Continue)
 }
+
+/// `:tab [new|close|next|prev|<session>]`: handled directly by the TUI tab manager.
+pub fn tab(_call: &Invocation) -> Result<Flow> {
+    say!(Dim, "Chat tabs are only available in the interactive TUI.");
+    Ok(Flow::Continue)
+}

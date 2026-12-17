@@ -40,7 +40,7 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     app.input.set_wrap_width(wrap_w);
 
     let has_banner = app.active_modal.is_none() && app.first_queued_background_prompt().is_some();
-    let has_pending = app.pending_input.is_some();
+    let has_pending = app.active_pending_input().is_some();
     let attached_list = collect_attached_preview(app);
     let has_attachments = !attached_list.is_empty();
     let inline_prompt_h = app
@@ -258,12 +258,12 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let m_w = mouse_label.chars().count() as u16;
 
     if !app.status.is_dev {
-        let chat_label = tab_label(app, CircuitId::Design, "CHAT");
-        let c_w = chat_label.chars().count() as u16;
-        app.regions.tab_design = Rect::new(area.x, area.y, c_w.min(area.width), 1);
+        app.regions.tab_design = Rect::default();
         app.regions.tab_plan = Rect::default();
         app.regions.tab_build = Rect::default();
         app.regions.btn_split = Rect::default();
+        app.regions.chat_tabs.clear();
+        app.regions.btn_new_tab = Rect::default();
 
         let right_total = t_w + z_w + m_w;
         let right_start = area.x + area.width.saturating_sub(right_total);
@@ -271,18 +271,154 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         app.regions.btn_tools = Rect::new(right_start + t_w, area.y, z_w, 1);
         app.regions.btn_mouse = Rect::new(right_start + t_w + z_w, area.y, m_w, 1);
 
-        let gap = area.width.saturating_sub(c_w + right_total) as usize;
-        let line = RatLine::from(vec![
-            RatSpan::styled(chat_label, active_tab),
-            RatSpan::raw(" ".repeat(gap)),
-            RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }),
-            RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }),
-            RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }),
-        ]);
-        frame.render_widget(Paragraph::new(line), area);
+        let left_avail = area.width.saturating_sub(right_total) as usize;
+        let pills: Vec<(crate::tui::event::ChatTabId, String, RatStyle, usize)> = app
+            .chat_tabs
+            .iter()
+            .enumerate()
+            .map(|(idx, tab)| {
+                let circuit = CircuitId::Chat(tab.id);
+                let short_title = truncate_cells(&tab.title, 16);
+                let base = format!("[{}] {}", idx + 1, short_title);
+                let label = tab_label(app, circuit, &base);
+                let w = label.chars().count();
+                let pending = app.queued_prompt_count(circuit) > 0;
+                let style = if tab.id == app.active_chat_tab {
+                    active_tab
+                } else if pending {
+                    warn
+                } else {
+                    dim
+                };
+                (tab.id, label, style, w)
+            })
+            .collect();
+
+        let new_btn = "[+]";
+        let new_btn_w = new_btn.chars().count();
+        let active_idx = app
+            .chat_tabs
+            .iter()
+            .position(|t| t.id == app.active_chat_tab)
+            .unwrap_or(0);
+
+        // Select a contiguous window of chat tabs containing `active_idx` that fits in `left_avail`.
+        let mut start = active_idx;
+        let mut end = (active_idx + 1).min(pills.len());
+        let window_width = |s: usize, e: usize| -> usize {
+            let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
+            let seps = e.saturating_sub(s).saturating_sub(1);
+            let left_ovf = if s > 0 { 2 } else { 0 };
+            let right_ovf = if e < pills.len() { 2 } else { 0 };
+            let plus = if left_avail >= tabs_w + seps + left_ovf + right_ovf + 1 + new_btn_w {
+                1 + new_btn_w
+            } else {
+                0
+            };
+            tabs_w + seps + left_ovf + right_ovf + plus
+        };
+        let tabs_budget = left_avail.saturating_sub(new_btn_w + 1);
+        loop {
+            let mut grew = false;
+            if end < pills.len() {
+                let cand_w = {
+                    let s = start;
+                    let e = end + 1;
+                    let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
+                    let seps = e.saturating_sub(s).saturating_sub(1);
+                    let ovf = (if s > 0 { 2 } else { 0 }) + (if e < pills.len() { 2 } else { 0 });
+                    tabs_w + seps + ovf
+                };
+                if cand_w <= tabs_budget {
+                    end += 1;
+                    grew = true;
+                }
+            }
+            if start > 0 {
+                let cand_w = {
+                    let s = start - 1;
+                    let e = end;
+                    let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
+                    let seps = e.saturating_sub(s).saturating_sub(1);
+                    let ovf = (if s > 0 { 2 } else { 0 }) + (if e < pills.len() { 2 } else { 0 });
+                    tabs_w + seps + ovf
+                };
+                if cand_w <= tabs_budget {
+                    start -= 1;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        let _ = window_width(start, end);
+
+        let mut spans: Vec<RatSpan<'static>> = Vec::new();
+        let mut used_left: usize = 0;
+        if start > 0 && used_left + 2 <= left_avail {
+            spans.push(RatSpan::styled("◀ ", dim));
+            used_left += 2;
+        }
+        for (offset, (id, label, style, w)) in pills[start..end].iter().enumerate() {
+            if offset > 0 {
+                if used_left + 1 > left_avail {
+                    break;
+                }
+                spans.push(RatSpan::raw(" "));
+                used_left += 1;
+            }
+            let remaining = left_avail.saturating_sub(used_left);
+            if remaining == 0 {
+                break;
+            }
+            let (shown, shown_w) = if *w <= remaining {
+                (label.clone(), *w)
+            } else {
+                let t = truncate_cells(label, remaining);
+                let tw = t.chars().count();
+                (t, tw)
+            };
+            let rect_x = area.x.saturating_add(used_left as u16);
+            app.regions
+                .chat_tabs
+                .push((*id, Rect::new(rect_x, area.y, shown_w as u16, 1)));
+            spans.push(RatSpan::styled(shown, *style));
+            used_left += shown_w;
+        }
+        if end < pills.len() && used_left + 2 <= left_avail {
+            spans.push(RatSpan::styled(" ▶", dim));
+            used_left += 2;
+        }
+        if used_left + 1 + new_btn_w <= left_avail {
+            spans.push(RatSpan::raw(" "));
+            used_left += 1;
+            let btn_x = area.x.saturating_add(used_left as u16);
+            app.regions.btn_new_tab = Rect::new(btn_x, area.y, new_btn_w as u16, 1);
+            spans.push(RatSpan::styled(new_btn, dim));
+            used_left += new_btn_w;
+        }
+
+        let gap = left_avail.saturating_sub(used_left);
+        spans.push(RatSpan::raw(" ".repeat(gap)));
+        spans.push(RatSpan::styled(
+            think_label,
+            if app.show_thinking { accent } else { dim },
+        ));
+        spans.push(RatSpan::styled(
+            tools_label,
+            if !app.fold_tools { accent } else { dim },
+        ));
+        spans.push(RatSpan::styled(
+            mouse_label,
+            if app.mouse_enabled { dim } else { warn },
+        ));
+        frame.render_widget(Paragraph::new(RatLine::from(spans)), area);
         return;
     }
 
+    app.regions.chat_tabs.clear();
+    app.regions.btn_new_tab = Rect::default();
     let design_label = tab_label(app, CircuitId::Design, "[1] Design");
     let plan_label = tab_label(app, CircuitId::Plan, "[2] Plan");
     let build_label = tab_label(app, CircuitId::Build, "[3] Build");
@@ -375,8 +511,8 @@ fn draw_prompt_banner(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     app.regions.prompt_banner = area;
     let (who, raw_title) = app
         .first_queued_background_prompt()
-        .map(|(c, t)| (c.label(), t))
-        .unwrap_or(("Build", "Approval needed"));
+        .map(|(c, t)| (app.circuit_display_label(c), t.to_string()))
+        .unwrap_or_else(|| ("Build".to_string(), "Approval needed".to_string()));
     let title = raw_title
         .lines()
         .next()
@@ -409,6 +545,8 @@ fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w:
     app.last_view_height = area.height.saturating_sub(2) as usize;
     app.regions.pane_rects = [Rect::default(); CircuitId::COUNT];
     app.regions.pane_inner_rects = [Rect::default(); CircuitId::COUNT];
+    app.regions.chat_pane_rect = Rect::default();
+    app.regions.chat_pane_inner_rect = Rect::default();
 
     let (panes_area, sidebar_area) =
         if app.status.is_dev && app.show_progress && area.width >= 88 {
@@ -457,11 +595,16 @@ fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w:
             app.regions.pane_inner_rects[secondary.index()] =
                 draw_circuit_pane(frame, app, secondary, panes[1], input_box_w);
         }
+    } else if !app.status.is_dev {
+        let active = CircuitId::Chat(app.active_chat_tab);
+        app.regions.chat_pane_rect = panes_area;
+        app.regions.chat_pane_inner_rect =
+            draw_circuit_pane(frame, app, active, panes_area, input_box_w);
     } else {
-        let active = if app.status.is_dev {
-            app.active
-        } else {
+        let active = if app.active.is_chat() {
             CircuitId::Design
+        } else {
+            app.active
         };
         app.regions.pane_rects[active.index()] = panes_area;
         app.regions.pane_inner_rects[active.index()] =
@@ -1493,7 +1636,7 @@ fn draw_circuit_pane(
                     dim,
                 )));
             }
-            CircuitId::Design => {}
+            CircuitId::Design | CircuitId::Chat(_) => {}
         }
     }
     let live_activity: Option<(String, Instant)> = if let Some((msg, since)) = &buf.spinner {
@@ -1535,11 +1678,7 @@ fn draw_circuit_pane(
     buf.last_rendered_lines = lines.iter().map(ToString::to_string).collect();
     let scrolled = buf.scroll_from_bottom;
 
-    let pane_label = if !app.status.is_dev && circuit == CircuitId::Design {
-        "Chat"
-    } else {
-        circuit.label()
-    };
+    let pane_label = app.circuit_display_label(circuit);
     let mut title = format!(" {pane_label} ");
     if scrolled > 0 {
         title.push_str(&format!("(↑{scrolled} lines · Alt+End bottom) "));
@@ -1596,7 +1735,7 @@ fn draw_input_row(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 }
 
 fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, mascot_w: u16) {
-    let Some(pending) = app.pending_input.as_deref() else {
+    let Some(pending) = app.active_pending_input() else {
         return;
     };
     let palette = &app.status.palette;
@@ -1618,7 +1757,7 @@ fn draw_pending_input_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect, masco
     let target = Rect::new(bar_x, area.y, bar_w, 1);
     app.regions.pending_bar = target;
 
-    let hint = if app.pending_interrupt_requested {
+    let hint = if app.active_pending_interrupt_requested() {
         " · interrupting..."
     } else {
         " · Enter: interrupt & send · Esc: edit"
@@ -2703,23 +2842,20 @@ mod tests {
             .map(|i| format!("line {i}"))
             .collect::<Vec<_>>()
             .join("\n");
-        app.apply_event(TuiEvent::StreamStart {
-            circuit: CircuitId::Design,
-        });
+        let chat = CircuitId::Chat(crate::tui::event::FIRST_CHAT_TAB);
+        app.apply_event(TuiEvent::StreamStart { circuit: chat });
         app.apply_event(TuiEvent::StreamChunk {
-            circuit: CircuitId::Design,
+            circuit: chat,
             chunk: StreamChunk::Text(body),
         });
-        app.apply_event(TuiEvent::StreamEnd {
-            circuit: CircuitId::Design,
-        });
+        app.apply_event(TuiEvent::StreamEnd { circuit: chat });
 
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
         term.draw(|f| draw(f, &mut app)).unwrap();
         let buf = term.backend().buffer();
 
         // Main pane inner area sits inside the 1-cell border; scrollbar is at the rightmost inner column.
-        let pane = app.regions.pane_rects[CircuitId::Design.index()];
+        let pane = app.regions.chat_pane_rect;
         let sb_x = pane.x + pane.width - 2;
         let sb_cells: Vec<&str> = ((pane.y + 1)..(pane.y + pane.height - 1))
             .map(|y| buf[(sb_x, y)].symbol())
@@ -2870,12 +3006,80 @@ mod tests {
         term.draw(|f| draw(f, &mut app)).unwrap();
         let buf = term.backend().buffer();
         let top_row: String = (0..110).map(|x| buf[(x, 0)].symbol()).collect();
-        assert!(top_row.contains("CHAT"), "expected CHAT tab in {top_row:?}");
+        assert!(top_row.contains("[1] Chat"), "expected [1] Chat tab in {top_row:?}");
+        assert!(top_row.contains("[+]"), "expected [+] new tab button in {top_row:?}");
         assert!(!top_row.contains("Plan"), "unexpected Plan tab in CHAT mode: {top_row:?}");
         assert!(!top_row.contains("Build"), "unexpected Build tab in CHAT mode: {top_row:?}");
         assert!(!top_row.contains("Split"), "unexpected Split button in CHAT mode: {top_row:?}");
         assert_eq!(app.regions.tab_plan.width, 0);
         assert_eq!(app.regions.tab_build.width, 0);
+        assert_eq!(app.regions.chat_tabs.len(), 1);
+        assert!(app.regions.btn_new_tab.width > 0);
+    }
+
+    #[test]
+    fn chat_mode_renders_multiple_tabs_badges_banner_and_handles_narrow_overflow() {
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 2,
+            title: "work".into(),
+            select: false,
+        });
+        app.apply_event(TuiEvent::AddChatTab {
+            id: 3,
+            title: "@coder".into(),
+            select: false,
+        });
+        app.apply_event(TuiEvent::Show {
+            circuit: CircuitId::Chat(2),
+            message: crate::utils::ui::Message::Text("background reply".into()),
+        });
+        let (tx, _rx) = sync_channel(1);
+        app.apply_event(TuiEvent::Prompt {
+            circuit: CircuitId::Chat(3),
+            request: PromptRequest::Confirm {
+                prompt: "Run tests?".into(),
+                default_yes: true,
+                reply: tx,
+            },
+        });
+
+        let mut term = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        term.draw(|f| draw(f, &mut app)).unwrap();
+        let buf = term.backend().buffer();
+        let top_row: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(top_row.contains("[1] Chat"), "{top_row:?}");
+        assert!(top_row.contains("[2] work"), "{top_row:?}");
+        assert!(top_row.contains("(1)"), "expected unread badge in {top_row:?}");
+        assert!(top_row.contains("[3] @coder"), "{top_row:?}");
+        assert!(top_row.contains("[1!]"), "expected prompt badge in {top_row:?}");
+        assert!(top_row.contains("[+]"), "{top_row:?}");
+        assert_eq!(app.regions.chat_tabs.len(), 3);
+
+        let banner_row: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(
+            banner_row.contains("! @coder asks: Run tests?"),
+            "unexpected chat prompt banner: {banner_row:?}"
+        );
+
+        // Narrow terminal with 6 tabs keeps active tab visible with overflow indicators and right controls.
+        for id in 4..=6 {
+            app.apply_event(TuiEvent::AddChatTab {
+                id,
+                title: format!("session-{id}"),
+                select: id == 4,
+            });
+        }
+        let mut narrow = Terminal::new(TestBackend::new(82, 24)).unwrap();
+        narrow.draw(|f| draw(f, &mut app)).unwrap();
+        let nbuf = narrow.backend().buffer();
+        let narrow_top: String = (0..82).map(|x| nbuf[(x, 0)].symbol()).collect();
+        assert!(narrow_top.contains("[4] session-4"), "{narrow_top:?}");
+        assert!(narrow_top.contains("[Mouse:ON]"), "{narrow_top:?}");
+        assert!(
+            narrow_top.contains('◀') || narrow_top.contains('▶'),
+            "expected overflow arrow in {narrow_top:?}"
+        );
     }
 
     #[test]

@@ -127,6 +127,20 @@ impl Conversation {
         }
     }
 
+    /// Short display title for this conversation's chat tab:
+    /// session name if named, else `@<agent>` when an agent is active, else `"Chat"`.
+    pub fn tab_title(&self) -> String {
+        if let Some(session) = &self.session {
+            if let Some(name) = session.name() {
+                return name.to_string();
+            }
+            if let Some(agent) = session.role_name() {
+                return format!("@{agent}");
+            }
+        }
+        "Chat".to_string()
+    }
+
     /// Switch the working mode of the current process only (never persisted on disk).
     /// Leaving DEV mode also exits any active session cleanly.
     pub fn set_working_mode(&mut self, mode: WorkingMode) -> Result<()> {

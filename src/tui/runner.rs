@@ -1,19 +1,21 @@
 //! Top-level TUI runner: owns the dedicated OS render/input thread and connects it to the
-//! async Design command loop on the main Tokio runtime.
+//! async CODE-mode loop and per-tab CHAT-mode worker runtimes.
 use super::app::{AppCommand, DisplayPrefs, StatusSnapshot, TuiApp};
-use super::bridge::activate;
-use super::event::{CircuitId, TuiEvent};
+use super::bridge::{self, TuiHandle, activate};
+use super::event::{ChatTabId, CircuitId, FIRST_CHAT_TAB, TuiEvent};
 use super::input::EditStyle;
 use super::terminal::TuiTerminal;
 use super::view;
 use crate::chat::{AppContext, Input};
+use crate::config::WorkingMode;
 use crate::config::paths;
 use crate::config::ui_state::UiState;
 use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::harness;
 use crate::render::render_error;
 use crate::repl::{
-    complete_at_mention, complete_line, manage_attachments, run_repl_command, send_message,
+    complete_at_mention, complete_line, manage_attachments, parse_command, run_repl_command,
+    send_message,
 };
 use crate::utils::mascot;
 use crate::utils::ui::{say, show};
@@ -21,14 +23,204 @@ use crate::utils::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
 
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyEventKind};
+use parking_lot::RwLock;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 enum UserAction {
+    Submit { target: CircuitId, line: String },
+    OpenFiles { target: CircuitId },
+    NewChatTab(Option<String>),
+    CloseChatTab(ChatTabId),
+    Quit,
+}
+
+enum TabWork {
     Submit(String),
     OpenFiles,
-    Quit,
+}
+
+/// Shared registry of open chat tabs and the CODE-mode context, read non-blockingly by the
+/// render thread for instant status bar updates, Tab completion, and per-tab `Ctrl+C` aborts.
+struct TabRegistry {
+    is_dev: bool,
+    active_chat_tab: ChatTabId,
+    code_config: AppContext,
+    chat_tabs: Vec<(ChatTabId, AppContext, AbortSignal)>,
+}
+
+impl TabRegistry {
+    fn active_config(&self) -> AppContext {
+        if self.is_dev {
+            return self.code_config.clone();
+        }
+        self.config_for(self.active_chat_tab)
+            .unwrap_or_else(|| self.chat_tabs[0].1.clone())
+    }
+
+    fn config_for(&self, id: ChatTabId) -> Option<AppContext> {
+        self.chat_tabs
+            .iter()
+            .find(|(tab_id, _, _)| *tab_id == id)
+            .map(|(_, cfg, _)| cfg.clone())
+    }
+
+    fn abort_for(&self, id: ChatTabId) -> Option<AbortSignal> {
+        self.chat_tabs
+            .iter()
+            .find(|(tab_id, _, _)| *tab_id == id)
+            .map(|(_, _, sig)| sig.clone())
+    }
+
+    fn chat_tab_titles(&self) -> Vec<(ChatTabId, String)> {
+        self.chat_tabs
+            .iter()
+            .filter_map(|(id, cfg, _)| cfg.conversation.try_read().map(|c| (*id, c.tab_title())))
+            .collect()
+    }
+
+    fn find_open_session(&self, name: &str) -> Option<ChatTabId> {
+        self.chat_tabs.iter().find_map(|(id, cfg, _)| {
+            let conv = cfg.conversation.read();
+            let matches = conv
+                .session
+                .as_ref()
+                .and_then(|s| s.name())
+                .is_some_and(|n| n == name);
+            matches.then_some(*id)
+        })
+    }
+}
+
+struct ChatTabWorker {
+    id: ChatTabId,
+    config: AppContext,
+    abort_signal: AbortSignal,
+    tx: Option<UnboundedSender<TabWork>>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl ChatTabWorker {
+    fn spawn(
+        id: ChatTabId,
+        config: AppContext,
+        abort_signal: AbortSignal,
+        handle: TuiHandle,
+        action_tx: UnboundedSender<UserAction>,
+    ) -> Result<Self> {
+        let (tx, mut rx) = unbounded_channel::<TabWork>();
+        let worker_cfg = config.clone();
+        let worker_abort = abort_signal.clone();
+        let join = std::thread::Builder::new()
+            .name(format!("penpen-chat-{id}"))
+            .spawn(move || {
+                bridge::set_current_chat_tab(Some(id));
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .on_thread_start(move || bridge::set_current_chat_tab(Some(id)))
+                    .build();
+                let Ok(runtime) = runtime else {
+                    handle.error(CircuitId::Chat(id), "Unable to start chat tab worker");
+                    return;
+                };
+                runtime.block_on(async move {
+                    while let Some(work) = rx.recv().await {
+                        match work {
+                            TabWork::OpenFiles => {
+                                worker_abort.reset();
+                                if let Err(err) =
+                                    manage_attachments(&worker_cfg, worker_abort.clone()).await
+                                {
+                                    render_error(err);
+                                }
+                            }
+                            TabWork::Submit(line) => {
+                                worker_abort.reset();
+                                mascot::set_mood(mascot::Eye::Open);
+                                handle.set_busy(CircuitId::Chat(id), true);
+                                let result = run_repl_command(
+                                    &worker_cfg,
+                                    worker_abort.clone(),
+                                    &line,
+                                )
+                                .await;
+                                let should_quit = match result {
+                                    Ok(true) => true,
+                                    Ok(false) => false,
+                                    Err(err) => {
+                                        if worker_abort.aborted_ctrlc()
+                                            && err.to_string().to_lowercase().starts_with("aborted")
+                                        {
+                                            say!(Dim, "Interrupted.");
+                                        } else {
+                                            render_error(err);
+                                            show!();
+                                        }
+                                        false
+                                    }
+                                };
+                                handle.set_busy(CircuitId::Chat(id), false);
+                                if should_quit {
+                                    let _ = action_tx.send(UserAction::Quit);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            })?;
+        Ok(Self {
+            id,
+            config,
+            abort_signal,
+            tx: Some(tx),
+            join: Some(join),
+        })
+    }
+
+    fn send(&self, work: TabWork) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(work);
+        }
+    }
+
+    async fn stop(mut self, handle: &TuiHandle) -> AppContext {
+        self.abort_signal.set_ctrlc();
+        handle.cancel_prompts(CircuitId::Chat(self.id));
+        self.tx.take();
+        if let Some(join) = self.join.take() {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = join.join();
+            })
+            .await;
+        }
+        self.config
+    }
+}
+
+fn session_will_prompt_on_exit(config: &AppContext) -> bool {
+    let conv = config.conversation.read();
+    let Some(session) = &conv.session else {
+        return false;
+    };
+    !session.is_empty() && session.save_session().is_none()
+}
+
+/// Builds a fresh CHAT tab context from `base`, optionally opening `session_name`,
+/// and applies `start.agent` when starting a fresh (not loaded from disk) session.
+fn create_chat_tab_context(base: &AppContext, session_name: Option<&str>) -> Result<AppContext> {
+    let tab_config = base.fork_chat_tab();
+    let mut loaded_existing = false;
+    if let Some(name) = session_name {
+        loaded_existing = tab_config.conversation.read().session_file(name).exists();
+        tab_config.conversation.write().use_session(Some(name))?;
+    }
+    if !loaded_existing {
+        tab_config.conversation.write().apply_start_agent()?;
+    }
+    Ok(tab_config)
 }
 
 const FRAME_POLL: Duration = Duration::from_millis(16);
@@ -39,7 +231,7 @@ pub async fn run(
     enter_code: bool,
     first_message: Option<String>,
 ) -> Result<()> {
-    let abort_signal = create_abort_signal();
+    let code_abort = create_abort_signal();
     let files = ConfigFiles {
         config: paths::config_file(),
         clients: paths::clients_file(),
@@ -49,51 +241,81 @@ pub async fn run(
     let (handle, event_rx, _ui_guard) = activate();
     let (action_tx, mut action_rx) = unbounded_channel::<UserAction>();
 
+    let (tab1_config, code_config, mut tab1_needs_start) = if enter_code {
+        (config.fork_chat_tab(), config.clone(), true)
+    } else {
+        (config.clone(), config.fork_code_context(), false)
+    };
+    let tab1_abort = create_abort_signal();
+    let tab1_title = tab1_config.conversation.read().tab_title();
+
+    let registry = Arc::new(RwLock::new(TabRegistry {
+        is_dev: false,
+        active_chat_tab: FIRST_CHAT_TAB,
+        code_config: code_config.clone(),
+        chat_tabs: vec![(FIRST_CHAT_TAB, tab1_config.clone(), tab1_abort.clone())],
+    }));
+
+    let mut workers: Vec<ChatTabWorker> = vec![ChatTabWorker::spawn(
+        FIRST_CHAT_TAB,
+        tab1_config.clone(),
+        tab1_abort,
+        handle.clone(),
+        action_tx.clone(),
+    )?];
+    let mut next_tab_id: ChatTabId = FIRST_CHAT_TAB + 1;
+
     let initial_style = EditStyle::from_config(&config.settings.tui.read().keybindings);
     let initial_prefs = load_initial_display_prefs(config, &paths::ui_state_file());
-    let initial_status = read_status_snapshot(config);
+    let initial_status = read_status_snapshot(&registry.read());
 
-    let thread_config = config.clone();
-    let thread_abort = abort_signal.clone();
+    let thread_registry = registry.clone();
+    let thread_code_abort = code_abort.clone();
+    let thread_action_tx = action_tx.clone();
     let tui_thread = std::thread::Builder::new()
         .name("penpen-tui".into())
         .spawn(move || {
             run_ui_thread(
-                thread_config,
-                thread_abort,
+                thread_registry,
+                thread_code_abort,
                 event_rx,
-                action_tx,
+                thread_action_tx,
                 initial_style,
                 initial_prefs,
                 initial_status,
+                tab1_title,
             )
         })?;
 
     let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
-    mascot::hello(&["", &welcome, "Type \":help\" for help."]);
-
-    // If PenPen started with an existing session (`-s <name>` or `start.session`), replay it.
-    if !enter_code {
-        let conv = config.conversation.read();
-        if let Some(session) = &conv.session
-            && !session.is_empty()
-        {
-            say!(Done, "Session: {}.", session.display_name());
-            session.replay_history();
-        }
+    if enter_code {
+        mascot::hello(&["", &welcome, "Type \":help\" for help."]);
+    } else {
+        bridge::with_chat_tab(FIRST_CHAT_TAB, || {
+            mascot::hello(&["", &welcome, "Type \":help\" for help."]);
+            let conv = tab1_config.conversation.read();
+            if let Some(session) = &conv.session
+                && !session.is_empty()
+            {
+                say!(Done, "Session: {}.", session.display_name());
+                session.replay_history();
+            }
+        });
     }
 
     let mut startup_ok = true;
     if enter_code {
         handle.set_busy(CircuitId::Design, true);
-        if let Err(err) = harness::enter_dev_mode(config).await {
+        if let Err(err) = harness::enter_dev_mode(&code_config).await {
             render_error(err);
             startup_ok = false;
-        } else if config.conversation.read().working_mode.is_dev() {
-            if let Err(err) = harness::repl::resume_plan_if_needed(config) {
+        } else if code_config.conversation.read().working_mode.is_dev() {
+            registry.write().is_dev = true;
+            handle.select_circuit(CircuitId::Design);
+            if let Err(err) = harness::repl::resume_plan_if_needed(&code_config) {
                 render_error(err);
             }
-            if let Err(err) = harness::repl::resume_build_if_needed(config) {
+            if let Err(err) = harness::repl::resume_build_if_needed(&code_config) {
                 render_error(err);
             }
         } else if first_message.is_some() {
@@ -106,66 +328,329 @@ pub async fn run(
     if startup_ok
         && let Some(text) = first_message
     {
-        let input = Input::from_str(config, &text, None);
-        handle.user_message(CircuitId::Design, input.summary());
-        handle.set_busy(CircuitId::Design, true);
-        if let Err(err) = send_message(config, abort_signal.clone(), &text).await {
-            render_error(err);
+        if registry.read().is_dev {
+            let input = Input::from_str(&code_config, &text, None);
+            handle.user_message(CircuitId::Design, input.summary());
+            handle.set_busy(CircuitId::Design, true);
+            if let Err(err) = send_message(&code_config, code_abort.clone(), &text).await {
+                render_error(err);
+            }
+            show!();
+            handle.set_busy(CircuitId::Design, false);
+        } else {
+            let input = Input::from_str(&tab1_config, &text, None);
+            handle.user_message(CircuitId::Chat(FIRST_CHAT_TAB), input.summary());
+            workers[0].send(TabWork::Submit(text));
         }
-        show!();
-        handle.set_busy(CircuitId::Design, false);
     }
 
     while let Some(action) = action_rx.recv().await {
         match action {
             UserAction::Quit => break,
-            UserAction::OpenFiles => {
-                abort_signal.reset();
-                if let Err(err) = manage_attachments(config, abort_signal.clone()).await {
-                    render_error(err);
+            UserAction::OpenFiles { target } => match target {
+                CircuitId::Chat(id) => {
+                    if let Some(worker) = workers.iter().find(|w| w.id == id) {
+                        worker.send(TabWork::OpenFiles);
+                    }
                 }
-            }
-            UserAction::Submit(line) => {
-                abort_signal.reset();
-                mascot::set_mood(mascot::Eye::Open);
-                if config.conversation.read().working_mode.is_dev() {
-                    let _ = harness::repl::sync_new_feature(config);
+                _ => {
+                    code_abort.reset();
+                    if let Err(err) = manage_attachments(&code_config, code_abort.clone()).await {
+                        render_error(err);
+                    }
                 }
-                handle.set_busy(CircuitId::Design, true);
-                let result = run_repl_command(config, abort_signal.clone(), &line).await;
-                let should_break = match result {
-                    Ok(true) => true,
-                    Ok(false) => false,
-                    Err(err) => {
-                        if abort_signal.aborted_ctrlc()
-                            && err.to_string().to_lowercase().starts_with("aborted")
-                        {
-                            say!(Dim, "Interrupted.");
-                        } else {
-                            render_error(err);
-                            show!();
+            },
+            UserAction::NewChatTab(opt_arg) => {
+                let active_id = registry.read().active_chat_tab;
+                if let Some(arg) = opt_arg.as_deref() {
+                    if let Some(existing_id) = registry.read().find_open_session(arg) {
+                        registry.write().active_chat_tab = existing_id;
+                        handle.select_chat_tab(existing_id);
+                        handle.notice(format!("Switched to open tab: {arg}"));
+                        continue;
+                    }
+                    if let Ok(index) = arg.parse::<usize>()
+                        && index >= 1
+                        && index <= workers.len()
+                    {
+                        let exists_on_disk = workers[0]
+                            .config
+                            .conversation
+                            .read()
+                            .session_file(arg)
+                            .exists();
+                        if !exists_on_disk {
+                            let target_id = workers[index - 1].id;
+                            registry.write().active_chat_tab = target_id;
+                            handle.select_chat_tab(target_id);
+                            continue;
                         }
-                        false
+                    }
+                }
+
+                let tab_config = match create_chat_tab_context(&workers[0].config, opt_arg.as_deref()) {
+                    Ok(cfg) => cfg,
+                    Err(err) => {
+                        handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
+                        continue;
                     }
                 };
-                handle.set_busy(CircuitId::Design, false);
-                if should_break {
-                    break;
+
+                let new_id = next_tab_id;
+                next_tab_id += 1;
+                let title = tab_config.conversation.read().tab_title();
+                let tab_abort = create_abort_signal();
+                let worker = match ChatTabWorker::spawn(
+                    new_id,
+                    tab_config.clone(),
+                    tab_abort.clone(),
+                    handle.clone(),
+                    action_tx.clone(),
+                ) {
+                    Ok(w) => w,
+                    Err(err) => {
+                        handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
+                        continue;
+                    }
+                };
+                workers.push(worker);
+                {
+                    let mut reg = registry.write();
+                    reg.chat_tabs.push((new_id, tab_config.clone(), tab_abort));
+                    reg.active_chat_tab = new_id;
+                }
+                handle.add_chat_tab(new_id, title, true);
+                bridge::with_chat_tab(new_id, || {
+                    if let Some(name) = opt_arg.as_deref() {
+                        say!(Done, "Session: {name}.");
+                        let conv = tab_config.conversation.read();
+                        if let Some(session) = &conv.session
+                            && !session.is_empty()
+                        {
+                            session.replay_history();
+                        }
+                    } else {
+                        say!(Done, "New chat tab.");
+                    }
+                });
+            }
+            UserAction::CloseChatTab(id) => {
+                if workers.len() <= 1 {
+                    handle.notice("Last chat tab — use :new to reset or :exit to quit");
+                    continue;
+                }
+                let Some(pos) = workers.iter().position(|w| w.id == id) else {
+                    continue;
+                };
+                let worker = workers.remove(pos);
+                let tab_config = worker.stop(&handle).await;
+                if session_will_prompt_on_exit(&tab_config) {
+                    registry.write().active_chat_tab = id;
+                    handle.select_chat_tab(id);
+                }
+                let exit_cfg = tab_config.clone();
+                let exit_res = tokio::task::spawn_blocking(move || {
+                    bridge::with_chat_tab(id, || exit_cfg.conversation.write().exit_session())
+                })
+                .await;
+                if let Ok(Err(err)) = exit_res {
+                    log::warn!("Failed to close session for tab {id}: {err:#}");
+                }
+                {
+                    let mut reg = registry.write();
+                    if let Some(rpos) = reg.chat_tabs.iter().position(|(tid, _, _)| *tid == id) {
+                        reg.chat_tabs.remove(rpos);
+                        if reg.active_chat_tab == id {
+                            let next_idx = rpos.saturating_sub(1).min(reg.chat_tabs.len() - 1);
+                            reg.active_chat_tab = reg.chat_tabs[next_idx].0;
+                        }
+                    }
+                }
+                handle.remove_chat_tab(id);
+            }
+            UserAction::Submit { target, line } => {
+                let parsed = parse_command(&line);
+                if let CircuitId::Chat(cur_id) = target {
+                    // Entering CODE mode from CHAT keeps all open chat tabs alive.
+                    if matches!(parsed, Some((":code", None))) {
+                        handle.set_busy(target, false);
+                        code_abort.reset();
+                        mascot::set_mood(mascot::Eye::Open);
+                        handle.set_busy(CircuitId::Design, true);
+                        match harness::enter_dev_mode(&code_config).await {
+                            Ok(()) => {
+                                if code_config.conversation.read().working_mode.is_dev() {
+                                    registry.write().is_dev = true;
+                                    handle.clear(CircuitId::Design);
+                                    handle.select_circuit(CircuitId::Design);
+                                    harness::set_dev_pilot(&code_config, "%specifier%");
+                                    let plan_resumed =
+                                        harness::repl::resume_plan_if_needed(&code_config)
+                                            .unwrap_or_else(|err| {
+                                                render_error(err);
+                                                false
+                                            });
+                                    if let Err(err) =
+                                        harness::repl::resume_build_if_needed(&code_config)
+                                    {
+                                        render_error(err);
+                                    }
+                                    if !plan_resumed && !harness::build::is_running() {
+                                        let kickoff = harness::phase_kickoff("specs");
+                                        if let Err(err) = harness::repl::start_pilot_session(
+                                            &code_config,
+                                            code_abort.clone(),
+                                            "%specifier%",
+                                            kickoff,
+                                        )
+                                        .await
+                                        {
+                                            render_error(err);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) => {
+                                bridge::with_chat_tab(cur_id, || {
+                                    render_error(err);
+                                    show!();
+                                });
+                            }
+                        }
+                        handle.set_busy(CircuitId::Design, false);
+                        continue;
+                    }
+                    // Switching to a session that is already open in another tab jumps to it.
+                    if let Some((":session", Some(name))) = parsed {
+                        let trimmed = name.trim();
+                        if let Some(other_id) = registry.read().find_open_session(trimmed)
+                            && other_id != cur_id
+                        {
+                            handle.set_busy(target, false);
+                            registry.write().active_chat_tab = other_id;
+                            handle.select_chat_tab(other_id);
+                            handle.notice(format!("Switched to open tab: {trimmed}"));
+                            continue;
+                        }
+                    }
+                    if let Some(worker) = workers.iter().find(|w| w.id == cur_id) {
+                        worker.send(TabWork::Submit(line));
+                    } else {
+                        handle.set_busy(target, false);
+                    }
+                } else {
+                    // Leaving CODE mode returns directly to the active CHAT tab with all tabs intact.
+                    if matches!(parsed, Some((":chat", None))) {
+                        let usage = harness::dev_state::dev_state(&code_config.conversation.read())
+                            .usage_snapshot();
+                        harness::record_repo_state();
+                        if let Err(err) = code_config
+                            .conversation
+                            .write()
+                            .set_working_mode(WorkingMode::Repl)
+                        {
+                            render_error(err);
+                            handle.set_busy(CircuitId::Design, false);
+                            continue;
+                        }
+                        handle.clear(CircuitId::Design);
+                        handle.set_busy(CircuitId::Design, false);
+                        let active_id = {
+                            let mut reg = registry.write();
+                            reg.is_dev = false;
+                            reg.active_chat_tab
+                        };
+                        if tab1_needs_start {
+                            tab1_needs_start = false;
+                            if let Some(tab1_cfg) = registry.read().config_for(FIRST_CHAT_TAB) {
+                                let _ = tab1_cfg.conversation.write().apply_start();
+                                bridge::with_chat_tab(FIRST_CHAT_TAB, || {
+                                    let conv = tab1_cfg.conversation.read();
+                                    if let Some(session) = &conv.session
+                                        && !session.is_empty()
+                                    {
+                                        session.replay_history();
+                                    }
+                                });
+                            }
+                        }
+                        handle.select_chat_tab(active_id);
+                        bridge::with_chat_tab(active_id, || {
+                            say!(
+                                Done,
+                                "Switched back to CHAT mode. CODE harness usage: {:.1}k/{:.1}k tok ~${:.3}",
+                                usage.input_tokens as f64 / 1000.0,
+                                usage.output_tokens as f64 / 1000.0,
+                                usage.cost_usd
+                            );
+                        });
+                        continue;
+                    }
+
+                    code_abort.reset();
+                    mascot::set_mood(mascot::Eye::Open);
+                    if code_config.conversation.read().working_mode.is_dev() {
+                        let _ = harness::repl::sync_new_feature(&code_config);
+                    }
+                    handle.set_busy(CircuitId::Design, true);
+                    let result = run_repl_command(&code_config, code_abort.clone(), &line).await;
+                    let should_break = match result {
+                        Ok(true) => true,
+                        Ok(false) => false,
+                        Err(err) => {
+                            if code_abort.aborted_ctrlc()
+                                && err.to_string().to_lowercase().starts_with("aborted")
+                            {
+                                say!(Dim, "Interrupted.");
+                            } else {
+                                render_error(err);
+                                show!();
+                            }
+                            false
+                        }
+                    };
+                    handle.set_busy(CircuitId::Design, false);
+                    if should_break {
+                        break;
+                    }
                 }
             }
         }
     }
 
-    if config.conversation.read().working_mode.is_dev() {
+    if code_config.conversation.read().working_mode.is_dev() {
         harness::plan::stop();
         harness::build::stop();
         harness::record_repo_state();
     }
-    let exit_config = config.clone();
-    let exit_result = tokio::task::spawn_blocking(move || {
-        exit_config.conversation.write().exit_session()
+    let mut exit_result: Result<()> = Ok(());
+    for worker in workers {
+        let tab_id = worker.id;
+        let tab_config = worker.stop(&handle).await;
+        if session_will_prompt_on_exit(&tab_config) {
+            {
+                let mut reg = registry.write();
+                reg.is_dev = false;
+                reg.active_chat_tab = tab_id;
+            }
+            handle.select_chat_tab(tab_id);
+        }
+        let res = tokio::task::spawn_blocking(move || {
+            bridge::with_chat_tab(tab_id, || tab_config.conversation.write().exit_session())
+        })
+        .await?;
+        if exit_result.is_ok() {
+            exit_result = res;
+        }
+    }
+    let code_exit = code_config.clone();
+    let code_res = tokio::task::spawn_blocking(move || {
+        code_exit.conversation.write().exit_session()
     })
     .await?;
+    if exit_result.is_ok() {
+        exit_result = code_res;
+    }
 
     handle.shutdown();
     if let Ok(Err(err)) = tui_thread.join() {
@@ -228,18 +713,23 @@ fn persist_display_prefs_diff(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_ui_thread(
-    config: AppContext,
-    abort_signal: AbortSignal,
+    registry: Arc<RwLock<TabRegistry>>,
+    code_abort: AbortSignal,
     mut event_rx: UnboundedReceiver<TuiEvent>,
     action_tx: UnboundedSender<UserAction>,
     initial_style: EditStyle,
     initial_prefs: DisplayPrefs,
     initial_status: StatusSnapshot,
+    initial_tab_title: String,
 ) -> Result<()> {
     let mut terminal = TuiTerminal::enter(initial_prefs.mouse)?;
     let mut app = TuiApp::new(initial_style, initial_prefs.show_thinking, initial_prefs.mouse);
     app.input.set_history_file(paths::history_file());
+    if let Some(first) = app.chat_tab_mut(FIRST_CHAT_TAB) {
+        first.title = initial_tab_title;
+    }
     app.status = initial_status;
     app.apply_display_prefs(initial_prefs);
     app.trigger_mascot_speech(mascot::SpeechTrigger::Startup, Instant::now());
@@ -257,15 +747,27 @@ fn run_ui_thread(
                     need_status_refresh = true;
                 }
                 other => {
-                    if matches!(
+                    let sync_tab = matches!(
                         other,
-                        TuiEvent::StreamEnd { .. }
-                            | TuiEvent::Busy { busy: false, .. }
-                            | TuiEvent::Show { .. }
-                    ) {
+                        TuiEvent::AddChatTab { .. }
+                            | TuiEvent::RemoveChatTab { .. }
+                            | TuiEvent::SelectChatTab { .. }
+                    );
+                    if sync_tab
+                        || matches!(
+                            other,
+                            TuiEvent::StreamEnd { .. }
+                                | TuiEvent::Busy { busy: false, .. }
+                                | TuiEvent::Show { .. }
+                                | TuiEvent::SelectCircuit { .. }
+                        )
+                    {
                         need_status_refresh = true;
                     }
                     app.apply_event(other);
+                    if sync_tab {
+                        registry.write().active_chat_tab = app.active_chat_tab;
+                    }
                 }
             }
         }
@@ -274,18 +776,24 @@ fn run_ui_thread(
             break;
         }
 
-        if let Some(line) = app.take_ready_pending_input() {
-            let _ = action_tx.send(UserAction::Submit(line));
+        for (target, line) in app.take_ready_pending_inputs() {
+            let _ = action_tx.send(UserAction::Submit { target, line });
         }
 
         if need_status_refresh || last_status.elapsed() >= STATUS_REFRESH {
-            if let Some(snapshot) = try_read_status_snapshot(&config) {
-                app.set_status(snapshot);
-            } else {
-                refresh_settings_into_status(&config, &mut app.status);
-            }
-            if let Some(tui) = config.settings.tui.try_read() {
-                app.input.set_style(EditStyle::from_config(&tui.keybindings));
+            if let Some(reg) = registry.try_read() {
+                if let Some(snapshot) = try_read_status_snapshot(&reg) {
+                    app.set_status(snapshot);
+                } else {
+                    let active = reg.active_config();
+                    refresh_settings_into_status(&active, &mut app.status);
+                    app.status.is_dev = reg.is_dev;
+                    app.status.chat_tab_titles = reg.chat_tab_titles();
+                }
+                let active = reg.active_config();
+                if let Some(tui) = active.settings.tui.try_read() {
+                    app.input.set_style(EditStyle::from_config(&tui.keybindings));
+                }
             }
             last_status = Instant::now();
         }
@@ -300,8 +808,9 @@ fn run_ui_thread(
                 Event::Key(key) if key.kind != KeyEventKind::Release => {
                     let prefs_before = app.display_prefs();
                     let cmd = app.handle_key(key);
+                    let active_cfg = registry.read().active_config();
                     persist_display_prefs_diff(
-                        &config,
+                        &active_cfg,
                         &paths::ui_state_file(),
                         prefs_before,
                         app.display_prefs(),
@@ -309,11 +818,12 @@ fn run_ui_thread(
                     match cmd {
                         AppCommand::None => {}
                         AppCommand::Submit(line) => {
-                            let _ = action_tx.send(UserAction::Submit(line));
+                            let target = app.submit_target();
+                            let _ = action_tx.send(UserAction::Submit { target, line });
                         }
                         AppCommand::Complete => {
                             if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates = if let Some(conv) = config.conversation.try_read() {
+                                let candidates = if let Some(conv) = active_cfg.conversation.try_read() {
                                     complete_line(&conv, line, byte_pos)
                                 } else {
                                     app.input.fallback_completions(app.status.flags)
@@ -330,21 +840,22 @@ fn run_ui_thread(
                             }
                         }
                         AppCommand::OpenFiles => {
-                            let _ = action_tx.send(UserAction::OpenFiles);
+                            let target = app.submit_target();
+                            let _ = action_tx.send(UserAction::OpenFiles { target });
                         }
                         AppCommand::OpenEditor => {
-                            open_input_in_editor(&config, &mut terminal, &mut app);
+                            open_input_in_editor(&active_cfg, &mut terminal, &mut app);
                             last_status = Instant::now();
                         }
                         AppCommand::Abort => {
                             if app.status.is_dev {
-                                harness::routing::trigger_global_abort(&abort_signal);
-                            } else {
-                                abort_signal.set_ctrlc();
+                                harness::routing::trigger_global_abort(&code_abort);
+                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab) {
+                                sig.set_ctrlc();
                             }
                         }
                         AppCommand::Quit => {
-                            abort_signal.set_ctrld();
+                            code_abort.set_ctrld();
                             if action_tx.send(UserAction::Quit).is_err() {
                                 break;
                             }
@@ -353,11 +864,24 @@ fn run_ui_thread(
                             let _ = terminal.set_mouse(enabled);
                         }
                         AppCommand::SetAutoMode(mode) => {
-                            config.settings.set_auto_mode(mode);
+                            active_cfg.settings.set_auto_mode(mode);
                         }
                         AppCommand::Copy(text) => {
                             if let Err(err) = crate::utils::set_text(&text) {
                                 app.set_notice(format!("Copy failed: {err}"));
+                            }
+                        }
+                        AppCommand::NewChatTab(arg) => {
+                            let _ = action_tx.send(UserAction::NewChatTab(arg));
+                        }
+                        AppCommand::CloseChatTab(id) => {
+                            let _ = action_tx.send(UserAction::CloseChatTab(id));
+                        }
+                        AppCommand::SelectChatTab(id) => {
+                            registry.write().active_chat_tab = id;
+                            if let Some(snapshot) = try_read_status_snapshot(&registry.read()) {
+                                app.set_status(snapshot);
+                                last_status = Instant::now();
                             }
                         }
                     }
@@ -368,35 +892,50 @@ fn run_ui_thread(
                 Event::Mouse(mouse) => {
                     let prefs_before = app.display_prefs();
                     let cmd = app.handle_mouse(mouse);
+                    let active_cfg = registry.read().active_config();
                     persist_display_prefs_diff(
-                        &config,
+                        &active_cfg,
                         &paths::ui_state_file(),
                         prefs_before,
                         app.display_prefs(),
                     );
                     match cmd {
-                    AppCommand::ToggleMouse(enabled) => {
-                        let _ = terminal.set_mouse(enabled);
-                    }
-                    AppCommand::Submit(line) => {
-                        let _ = action_tx.send(UserAction::Submit(line));
-                    }
-                    AppCommand::Abort => {
-                        if app.status.is_dev {
-                            harness::routing::trigger_global_abort(&abort_signal);
-                        } else {
-                            abort_signal.set_ctrlc();
+                        AppCommand::ToggleMouse(enabled) => {
+                            let _ = terminal.set_mouse(enabled);
                         }
-                    }
-                    AppCommand::SetAutoMode(mode) => {
-                        config.settings.set_auto_mode(mode);
-                    }
-                    AppCommand::Copy(text) => {
-                        if let Err(err) = crate::utils::set_text(&text) {
-                            app.set_notice(format!("Copy failed: {err}"));
+                        AppCommand::Submit(line) => {
+                            let target = app.submit_target();
+                            let _ = action_tx.send(UserAction::Submit { target, line });
                         }
-                    }
-                    _ => {}
+                        AppCommand::Abort => {
+                            if app.status.is_dev {
+                                harness::routing::trigger_global_abort(&code_abort);
+                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab) {
+                                sig.set_ctrlc();
+                            }
+                        }
+                        AppCommand::SetAutoMode(mode) => {
+                            active_cfg.settings.set_auto_mode(mode);
+                        }
+                        AppCommand::Copy(text) => {
+                            if let Err(err) = crate::utils::set_text(&text) {
+                                app.set_notice(format!("Copy failed: {err}"));
+                            }
+                        }
+                        AppCommand::NewChatTab(arg) => {
+                            let _ = action_tx.send(UserAction::NewChatTab(arg));
+                        }
+                        AppCommand::CloseChatTab(id) => {
+                            let _ = action_tx.send(UserAction::CloseChatTab(id));
+                        }
+                        AppCommand::SelectChatTab(id) => {
+                            registry.write().active_chat_tab = id;
+                            if let Some(snapshot) = try_read_status_snapshot(&registry.read()) {
+                                app.set_status(snapshot);
+                                last_status = Instant::now();
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 Event::Resize(_, _) => {}
@@ -428,11 +967,12 @@ fn compact_attachment_names(conv: &crate::chat::Conversation) -> Vec<String> {
         .collect()
 }
 
-fn read_status_snapshot(config: &AppContext) -> StatusSnapshot {
+fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
+    let config = registry.active_config();
     let conv = config.conversation.read();
     let tui = config.settings.tui.read();
     let display = config.settings.display.read();
-    let is_dev = conv.working_mode.is_dev();
+    let is_dev = registry.is_dev;
     StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -448,15 +988,17 @@ fn read_status_snapshot(config: &AppContext) -> StatusSnapshot {
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
         attachments: compact_attachment_names(&conv),
+        chat_tab_titles: registry.chat_tab_titles(),
     }
 }
 
-fn try_read_status_snapshot(config: &AppContext) -> Option<StatusSnapshot> {
+fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
+    let config = registry.active_config();
     let conv = config.conversation.try_read()?;
     let tui = config.settings.tui.try_read()?;
     let display = config.settings.display.try_read()?;
     let auto_mode = config.settings.run.try_read()?.auto_mode;
-    let is_dev = conv.working_mode.is_dev();
+    let is_dev = registry.is_dev;
     Some(StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -472,6 +1014,7 @@ fn try_read_status_snapshot(config: &AppContext) -> Option<StatusSnapshot> {
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
         attachments: compact_attachment_names(&conv),
+        chat_tab_titles: registry.chat_tab_titles(),
     })
 }
 
@@ -548,11 +1091,13 @@ fn trim_trailing_editor_newline(text: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::{
-        DisplayPrefs, load_initial_display_prefs, persist_display_prefs_diff,
-        trim_trailing_editor_newline,
+        DisplayPrefs, TabRegistry, create_chat_tab_context, load_initial_display_prefs,
+        persist_display_prefs_diff, trim_trailing_editor_newline,
     };
     use crate::chat::AppContext;
     use crate::config::ui_state::UiState;
+    use crate::tui::event::FIRST_CHAT_TAB;
+    use crate::utils::create_abort_signal;
 
     #[test]
     fn persist_display_prefs_diff_only_writes_changed_toggles_and_reloads() {
@@ -607,5 +1152,84 @@ mod tests {
             trim_trailing_editor_newline(&mut buf);
             assert_eq!(buf, expected, "input={input:?}");
         }
+    }
+
+    #[test]
+    fn tab_registry_isolates_chat_tabs_tracks_titles_and_finds_open_sessions() {
+        let tab1 = AppContext::default();
+        tab1.conversation.write().ensure_session();
+        tab1.conversation.write().use_session(Some("alpha")).unwrap();
+        let tab2 = tab1.fork_chat_tab();
+        tab2.conversation.write().use_session(Some("beta")).unwrap();
+        let tab3 = tab1.fork_chat_tab();
+        // Toolkit activation in tab1 must not leak to tab2/tab3.
+        tab1.tool_registry
+            .write()
+            .active_toolkits
+            .insert("web".into());
+        assert!(!tab2.tool_registry.read().active_toolkits.contains("web"));
+
+        let reg = TabRegistry {
+            is_dev: false,
+            active_chat_tab: 2,
+            code_config: tab1.fork_code_context(),
+            chat_tabs: vec![
+                (FIRST_CHAT_TAB, tab1, create_abort_signal()),
+                (2, tab2, create_abort_signal()),
+                (3, tab3, create_abort_signal()),
+            ],
+        };
+        assert_eq!(
+            reg.chat_tab_titles(),
+            vec![
+                (1, "alpha".to_string()),
+                (2, "beta".to_string()),
+                (3, "Chat".to_string()),
+            ]
+        );
+        assert_eq!(reg.find_open_session("alpha"), Some(1));
+        assert_eq!(reg.find_open_session("beta"), Some(2));
+        assert_eq!(reg.find_open_session("gamma"), None);
+        assert_eq!(
+            reg.active_config()
+                .conversation
+                .read()
+                .session
+                .as_ref()
+                .and_then(|s| s.name()),
+            Some("beta")
+        );
+    }
+
+    #[test]
+    fn new_chat_tab_applies_start_agent_and_preserves_existing_roles() {
+        let base = AppContext::default();
+        base.settings.start.write().agent = Some("reviewer".into());
+
+        // Fresh unnamed tab inherits `start.agent`.
+        let tab = create_chat_tab_context(&base, None).unwrap();
+        assert_eq!(tab.conversation.read().agent_name(), Some("reviewer"));
+        assert_eq!(tab.conversation.read().tab_title(), "@reviewer");
+
+        // Fresh named tab (not on disk) also inherits `start.agent`.
+        let named = create_chat_tab_context(&base, Some("fresh-default-agent-tab")).unwrap();
+        assert_eq!(named.conversation.read().agent_name(), Some("reviewer"));
+        assert_eq!(named.conversation.read().tab_title(), "fresh-default-agent-tab");
+
+        // Re-applying `apply_start_agent` must not overwrite an explicitly chosen agent.
+        named.conversation.write().use_agent("coder").unwrap();
+        named.conversation.write().apply_start_agent().unwrap();
+        assert_eq!(named.conversation.read().agent_name(), Some("coder"));
+
+        // Without `start.agent`, new tabs start plain.
+        base.settings.start.write().agent = None;
+        let plain = create_chat_tab_context(&base, None).unwrap();
+        assert_eq!(plain.conversation.read().agent_name(), None);
+        assert_eq!(plain.conversation.read().tab_title(), "Chat");
+
+        // Invalid `start.agent` surfaces a clear error.
+        base.settings.start.write().agent = Some("no-such-agent-xyz".into());
+        let err = create_chat_tab_context(&base, None).unwrap_err();
+        assert!(format!("{err:#}").contains("Invalid `start.agent`"));
     }
 }

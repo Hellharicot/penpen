@@ -1,11 +1,12 @@
 //! Sync/async bridge between PenPen's `Ui` trait and the Ratatui event loop.
-use super::event::{CircuitId, PromptRequest, StreamChunk, TuiEvent};
+use super::event::{ChatTabId, CircuitId, PromptRequest, StreamChunk, TuiEvent};
 use crate::harness::lane;
 use crate::utils::style::Line;
 use crate::utils::ui::{Message, Pick, Terminal, Ui};
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use std::cell::Cell;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 /// Sender side of the TUI channel. Cheap to clone and safe to use from sync or async code.
@@ -97,6 +98,26 @@ impl TuiHandle {
         self.send(TuiEvent::Clear { circuit });
     }
 
+    pub fn add_chat_tab(&self, id: ChatTabId, title: impl Into<String>, select: bool) {
+        self.send(TuiEvent::AddChatTab {
+            id,
+            title: title.into(),
+            select,
+        });
+    }
+
+    pub fn remove_chat_tab(&self, id: ChatTabId) {
+        self.send(TuiEvent::RemoveChatTab { id });
+    }
+
+    pub fn select_chat_tab(&self, id: ChatTabId) {
+        self.send(TuiEvent::SelectChatTab { id });
+    }
+
+    pub fn notice(&self, text: impl Into<String>) {
+        self.send(TuiEvent::Notice(text.into()));
+    }
+
     pub fn open_build_prompt(&self) {
         self.send(TuiEvent::OpenBuildPrompt);
     }
@@ -150,8 +171,40 @@ impl Drop for ResumeOnDrop {
     }
 }
 
+thread_local! {
+    static CHAT_TAB: Cell<Option<ChatTabId>> = const { Cell::new(None) };
+}
+
+/// Binds the calling thread (and any Tokio runtime threads initialized via `on_thread_start`)
+/// to a specific CHAT tab so all `Ui` calls automatically route to `CircuitId::Chat(tab_id)`.
+pub fn set_current_chat_tab(tab_id: Option<ChatTabId>) {
+    CHAT_TAB.with(|v| v.set(tab_id));
+}
+
+/// Runs `f` with the calling thread temporarily bound to `tab_id`, restoring the previous
+/// binding on return or panic.
+pub fn with_chat_tab<R>(tab_id: ChatTabId, f: impl FnOnce() -> R) -> R {
+    struct Reset(Option<ChatTabId>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            set_current_chat_tab(self.0);
+        }
+    }
+    let prev = CHAT_TAB.with(Cell::get);
+    set_current_chat_tab(Some(tab_id));
+    let _guard = Reset(prev);
+    f()
+}
+
 pub fn current_circuit() -> CircuitId {
-    CircuitId::from(lane::current())
+    let lane = lane::current();
+    if lane != lane::Lane::Design {
+        return CircuitId::from(lane);
+    }
+    match CHAT_TAB.with(Cell::get) {
+        Some(id) => CircuitId::Chat(id),
+        None => CircuitId::Design,
+    }
 }
 
 /// `Ui` implementation that routes all messages, streams, spinners, editor handoffs and
@@ -513,5 +566,38 @@ mod tests {
             }
             other => panic!("unexpected event: {other:?}"),
         }
+    }
+
+    #[test]
+    fn tui_ui_routes_chat_tab_events_independently_of_code_lanes() {
+        let (handle, mut rx) = TuiHandle::channel();
+        let ui = TuiUi::new(handle);
+
+        assert_eq!(super::current_circuit(), CircuitId::Design);
+        super::with_chat_tab(2, || {
+            assert_eq!(super::current_circuit(), CircuitId::Chat(2));
+            ui.show(Message::Text("hello tab 2".into()));
+            super::with_chat_tab(5, || {
+                assert_eq!(super::current_circuit(), CircuitId::Chat(5));
+                ui.stream_text("chunk 5");
+            });
+            assert_eq!(super::current_circuit(), CircuitId::Chat(2));
+        });
+        assert_eq!(super::current_circuit(), CircuitId::Design);
+
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            TuiEvent::Show {
+                circuit: CircuitId::Chat(2),
+                ..
+            }
+        ));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            TuiEvent::StreamChunk {
+                circuit: CircuitId::Chat(5),
+                ..
+            }
+        ));
     }
 }

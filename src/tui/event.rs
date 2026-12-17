@@ -5,16 +5,24 @@ use crate::utils::ui::{Message, Pick};
 
 use std::sync::mpsc::{Receiver, SyncSender};
 
-/// Which execution circuit an event or prompt belongs to.
+/// Stable identifier for an open chat tab in CHAT mode (starts at `1`).
+pub type ChatTabId = u64;
+
+/// The initial chat tab created when PenPen starts.
+pub const FIRST_CHAT_TAB: ChatTabId = 1;
+
+/// Which execution circuit or chat tab an event or prompt belongs to.
 ///
-/// PenPen runs three lanes in CODE mode (`Design`, `Plan`, `Build`), each with an
-/// independent TUI buffer and prompt queue.
+/// PenPen runs three lanes in CODE mode (`Design`, `Plan`, `Build`), and any number of
+/// independent chat tabs (`Chat(id)`) in CHAT mode, each with its own TUI buffer and
+/// prompt queue.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum CircuitId {
     #[default]
     Design,
     Plan,
     Build,
+    Chat(ChatTabId),
 }
 
 impl CircuitId {
@@ -26,7 +34,28 @@ impl CircuitId {
             Self::Design => 0,
             Self::Plan => 1,
             Self::Build => 2,
+            Self::Chat(_) => 0,
         }
+    }
+
+    pub fn code_index(self) -> Option<usize> {
+        match self {
+            Self::Design => Some(0),
+            Self::Plan => Some(1),
+            Self::Build => Some(2),
+            Self::Chat(_) => None,
+        }
+    }
+
+    pub fn chat_id(self) -> Option<ChatTabId> {
+        match self {
+            Self::Chat(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn is_chat(self) -> bool {
+        matches!(self, Self::Chat(_))
     }
 
     pub fn label(self) -> &'static str {
@@ -34,11 +63,12 @@ impl CircuitId {
             Self::Design => "Design",
             Self::Plan => "Plan",
             Self::Build => "Build",
+            Self::Chat(_) => "Chat",
         }
     }
 
     pub fn is_background(self) -> bool {
-        self != Self::Design
+        matches!(self, Self::Plan | Self::Build)
     }
 }
 
@@ -224,6 +254,22 @@ pub enum TuiEvent {
     Clear {
         circuit: CircuitId,
     },
+    /// Adds a new chat tab to the CHAT mode tab bar (optionally focusing it).
+    AddChatTab {
+        id: ChatTabId,
+        title: String,
+        select: bool,
+    },
+    /// Removes a closed chat tab and cancels any queued prompts belonging to it.
+    RemoveChatTab {
+        id: ChatTabId,
+    },
+    /// Switches the active CHAT mode tab.
+    SelectChatTab {
+        id: ChatTabId,
+    },
+    /// Displays a transient notice in the status bar.
+    Notice(String),
     /// Opens the next queued Build prompt modal (triggered by `:answer`).
     OpenBuildPrompt,
     /// Signals the TUI event loop to exit cleanly and restore the terminal.
