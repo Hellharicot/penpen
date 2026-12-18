@@ -1371,7 +1371,9 @@ fn render_message(
             }
             let (default_icon, role) = match eye {
                 mascot::Eye::Happy => (OK, Role::Success),
-                mascot::Eye::Surprised => (WARNING, Role::Warning),
+                mascot::Eye::Surprised | mascot::Eye::PokerFace | mascot::Eye::Annoyed => {
+                    (WARNING, Role::Warning)
+                }
                 mascot::Eye::KnockedOut => (FAILED, Role::Error),
                 _ => (NEXT, Role::UiAccent),
             };
@@ -1991,7 +1993,7 @@ line 2".into(),
             .collect::<Vec<_>>()
             .join("\n");
         assert!(rendered.contains(&format!("{OK} deliverable D-1 reviewed.")), "{rendered}");
-        assert!(!rendered.contains(",,,"), "must not draw mascot crest: {rendered}");
+        assert!(!rendered.contains("*;;,"), "must not draw mascot crest: {rendered}");
         assert!(!rendered.contains("( ^ >"), "must not draw mascot head: {rendered}");
     }
 

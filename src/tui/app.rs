@@ -54,10 +54,10 @@ pub enum AppCommand {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MascotPose {
     Still(mascot::Eye),
-    Idle(Duration),
+    Idle(mascot::IdleFrame),
     WakeUp(Duration),
     Asking(mascot::Eye),
-    Walking(Duration, mascot::Eye),
+    Walking(mascot::WalkFrame),
     Celebrate(Duration),
 }
 
@@ -449,12 +449,16 @@ pub struct TuiApp {
     pub status: StatusSnapshot,
     pub regions: LayoutRegions,
     pub blink: mascot::BlinkSchedule,
+    pub idle: mascot::IdleSchedule,
+    pub walk: mascot::WalkSchedule,
+    pub celebrate_style: mascot::CelebrateStyle,
+    pub mascot_offset: i8,
     pub speech: Option<mascot::SpeechBubble>,
     pub walking_since: Option<Instant>,
     pub celebrate_since: Option<Instant>,
     pub wakeup_since: Option<Instant>,
     pub last_activity: Instant,
-    pub last_idle_quip: Option<Instant>,
+    pub next_idle_quip_at: Option<Instant>,
     pub pending_input: Option<String>,
     pub pending_interrupt_requested: bool,
     pub notice: Option<(String, Instant)>,
@@ -495,12 +499,16 @@ impl TuiApp {
             status: StatusSnapshot::default(),
             regions: LayoutRegions::default(),
             blink: mascot::BlinkSchedule::new(now),
+            idle: mascot::IdleSchedule::new(now),
+            walk: mascot::WalkSchedule::new(now),
+            celebrate_style: mascot::CelebrateStyle::default(),
+            mascot_offset: 0,
             speech: None,
             walking_since: None,
             celebrate_since: None,
             wakeup_since: None,
             last_activity: now,
-            last_idle_quip: None,
+            next_idle_quip_at: None,
             pending_input: None,
             pending_interrupt_requested: false,
             notice: None,
@@ -782,7 +790,8 @@ impl TuiApp {
         let was_idle =
             now.saturating_duration_since(self.last_activity) >= mascot::IDLE_FIRST_DELAY;
         self.last_activity = now;
-        self.last_idle_quip = None;
+        self.next_idle_quip_at = None;
+        self.idle.reset_at(self.mascot_offset);
         if was_idle {
             // Waking up from idle triggers PenPen's hop and resets any lingering mood to normal.
             mascot::set_mood(mascot::Eye::Open);
@@ -812,14 +821,28 @@ impl TuiApp {
             let started_walking = self.walking_since.is_none();
             let since = *self.walking_since.get_or_insert(now);
             if started_walking {
+                self.walk.reset_at(now, self.mascot_offset);
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Thinking, now);
             }
-            let eye = self.blink.eye_at(now, mascot::Eye::Open);
-            return MascotPose::Walking(now.saturating_duration_since(since), eye);
+            let walk_eye = match mascot::mood() {
+                mascot::Eye::PokerFace => mascot::Eye::PokerFace,
+                _ => self.blink.eye_at(now, mascot::Eye::Open),
+            };
+            let walked = now.saturating_duration_since(since);
+            let frame = self.walk.frame_at(now, walked, walk_eye);
+            self.mascot_offset = frame.pos_offset();
+            return MascotPose::Walking(frame);
         }
         if let Some(since) = self.walking_since.take() {
             let walked = now.saturating_duration_since(since);
-            if walked >= Duration::from_millis(150) && mascot::mood() != mascot::Eye::KnockedOut {
+            let mood = mascot::mood();
+            if walked >= Duration::from_millis(150)
+                && !matches!(
+                    mood,
+                    mascot::Eye::KnockedOut | mascot::Eye::PokerFace | mascot::Eye::Annoyed
+                )
+            {
+                self.celebrate_style = mascot::CelebrateStyle::random();
                 self.celebrate_since = Some(now);
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Celebrate, now);
             }
@@ -845,14 +868,16 @@ impl TuiApp {
                 mascot::set_mood(mascot::Eye::Open);
             }
             let due_quip = self.speech.is_none()
-                && self
-                    .last_idle_quip
-                    .is_none_or(|last| now.saturating_duration_since(last) >= mascot::IDLE_QUIP_INTERVAL);
+                && self.next_idle_quip_at.is_none_or(|due| now >= due);
             if due_quip {
-                self.last_idle_quip = Some(now);
+                self.next_idle_quip_at = Some(now + mascot::random_idle_quip_delay());
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Idle, now);
             }
-            return MascotPose::Idle(idle_elapsed);
+            self.idle.sync_offset(self.mascot_offset);
+            let blink_eye = self.blink.eye_at(now, mascot::Eye::Open);
+            let frame = self.idle.frame_at(now, idle_elapsed, blink_eye);
+            self.mascot_offset = frame.pos_offset;
+            return MascotPose::Idle(frame);
         }
         let mood = mascot::mood();
         let eye = self.blink.eye_at(now, mood);
@@ -861,6 +886,9 @@ impl TuiApp {
 
     fn record_submitted_entry(&mut self, target: CircuitId, line: &str) {
         self.speech = None;
+        if !line.trim_start().starts_with(':') {
+            mascot::set_mood(mascot::Eye::Open);
+        }
         if self.status.is_dev && target == CircuitId::Design {
             self.active = CircuitId::Design;
         }
@@ -1227,6 +1255,32 @@ impl TuiApp {
                 if !self.has_circuit(circuit) {
                     return;
                 }
+                match &message {
+                    crate::utils::ui::Message::Note(crate::utils::ui::Kind::Warning, _) => {
+                        if mascot::mood() != mascot::Eye::KnockedOut {
+                            mascot::set_mood(mascot::Eye::PokerFace);
+                        }
+                        self.trigger_mascot_speech(mascot::SpeechTrigger::Warning, Instant::now());
+                    }
+                    crate::utils::ui::Message::Note(crate::utils::ui::Kind::Failed, _) => {
+                        if mascot::mood() != mascot::Eye::KnockedOut {
+                            mascot::set_mood(mascot::Eye::PokerFace);
+                        }
+                        self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
+                    }
+                    crate::utils::ui::Message::Note(crate::utils::ui::Kind::Dim, text)
+                        if text.trim() == "Interrupted." =>
+                    {
+                        if mascot::mood() != mascot::Eye::KnockedOut {
+                            mascot::set_mood(mascot::Eye::Annoyed);
+                        }
+                        self.trigger_mascot_speech(
+                            mascot::SpeechTrigger::Interrupted,
+                            Instant::now(),
+                        );
+                    }
+                    _ => {}
+                }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_message(message);
@@ -1286,6 +1340,9 @@ impl TuiApp {
             TuiEvent::Error { circuit, text } => {
                 if !self.has_circuit(circuit) {
                     return;
+                }
+                if mascot::mood() != mascot::Eye::KnockedOut {
+                    mascot::set_mood(mascot::Eye::PokerFace);
                 }
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
@@ -1362,6 +1419,12 @@ impl TuiApp {
                 self.select_chat_tab(id);
             }
             TuiEvent::Notice(text) => {
+                if text.starts_with("Error:") {
+                    if mascot::mood() != mascot::Eye::KnockedOut {
+                        mascot::set_mood(mascot::Eye::PokerFace);
+                    }
+                    self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
+                }
                 self.set_notice(text);
             }
             TuiEvent::OpenBuildPrompt => {
@@ -2690,6 +2753,63 @@ mod tests {
     }
 
     #[test]
+    fn mascot_shows_pokerface_on_warning_or_failure_and_annoyed_on_interrupt() {
+        use super::MascotPose;
+        use crate::utils::mascot::{self, Eye};
+        use crate::utils::ui::{Kind, Message};
+        use std::time::{Duration, Instant};
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        let t0 = Instant::now();
+        mascot::set_mood(Eye::Open);
+
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: true,
+        });
+        assert!(matches!(app.update_mascot_state(t0), MascotPose::Walking(..)));
+
+        // Warning during a turn gives PenPen a pokerface and suppresses celebration at turn end.
+        app.apply_event(TuiEvent::Show {
+            circuit: chat,
+            message: Message::Note(Kind::Warning, "careful".into()),
+        });
+        assert_eq!(mascot::mood(), Eye::PokerFace);
+
+        let t1 = t0 + Duration::from_millis(400);
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: false,
+        });
+        assert!(matches!(
+            app.update_mascot_state(t1),
+            MascotPose::Still(Eye::PokerFace)
+        ));
+
+        // Interrupting mid-turn makes PenPen look annoyed `( = >` instead of celebrating.
+        mascot::set_mood(Eye::Open);
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: true,
+        });
+        let _ = app.update_mascot_state(t1);
+        app.apply_event(TuiEvent::Show {
+            circuit: chat,
+            message: Message::Note(Kind::Dim, "Interrupted.".into()),
+        });
+        assert_eq!(mascot::mood(), Eye::Annoyed);
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: false,
+        });
+        assert!(matches!(
+            app.update_mascot_state(t1 + Duration::from_millis(400)),
+            MascotPose::Still(Eye::Annoyed)
+        ));
+    }
+
+    #[test]
     fn mascot_shows_asking_pose_for_modals_and_queued_prompts() {
         use super::MascotPose;
         use std::time::Instant;
@@ -2921,6 +3041,84 @@ mod tests {
         assert!(!app.show_thinking);
         app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
         assert!(app.show_thinking);
+    }
+
+    #[test]
+    fn mascot_keeps_horizontal_position_across_pose_transitions() {
+        use super::MascotPose;
+        use crate::utils::mascot::{self, Eye};
+        use std::time::{Duration, Instant};
+
+        let head_col = |rows: &[mascot::SceneRow; 4]| -> usize {
+            let line: String = rows[1].iter().map(|(s, _)| s.as_str()).collect();
+            line.chars()
+                .position(|c| c == '(' || c == '<')
+                .expect("expected head in row 1")
+        };
+
+        mascot::set_mood(Eye::Open);
+        let mut app = TuiApp::new(EditStyle::Emacs, false, true);
+        let chat = CircuitId::Chat(FIRST_CHAT_TAB);
+        let t0 = Instant::now();
+        app.last_activity = t0;
+        let MascotPose::Still(e0) = app.update_mascot_state(t0) else {
+            panic!("expected Still");
+        };
+        let mut prev_col = head_col(&mascot::still_scene_at(20, e0, app.mascot_offset));
+
+        // Start walking: must start from current position without teleporting.
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: true,
+        });
+        for i in 0..40 {
+            let now = t0 + Duration::from_millis(i * 150);
+            let MascotPose::Walking(wf) = app.update_mascot_state(now) else {
+                panic!("expected Walking");
+            };
+            let col = head_col(&mascot::walking_frame_scene(20, wf));
+            assert!(col.abs_diff(prev_col) <= 1, "walk jumped {prev_col} -> {col}");
+            prev_col = col;
+        }
+
+        // Stop walking: Celebrate / Still stay right where PenPen stopped.
+        let t_stop = t0 + Duration::from_millis(40 * 150);
+        app.apply_event(TuiEvent::Busy {
+            circuit: chat,
+            busy: false,
+        });
+        let stop_col = match app.update_mascot_state(t_stop) {
+            MascotPose::Celebrate(ce) => head_col(
+                &mascot::celebrate_scene_with_at(20, ce, app.celebrate_style, app.mascot_offset).0,
+            ),
+            MascotPose::Still(se) => head_col(&mascot::still_scene_at(20, se, app.mascot_offset)),
+            other => panic!("expected Celebrate or Still, got {other:?}"),
+        };
+        assert_eq!(stop_col, prev_col, "stop pose must not teleport back to center");
+
+        let t_still = t_stop + mascot::CELEBRATE_DURATION + Duration::from_millis(20);
+        let MascotPose::Still(se) = app.update_mascot_state(t_still) else {
+            panic!("expected Still");
+        };
+        let still_col = head_col(&mascot::still_scene_at(20, se, app.mascot_offset));
+        assert_eq!(still_col, prev_col, "still must stay where PenPen stopped");
+
+        // Enter Idle and WakeUp: position stays continuous across Idle and WakeUp -> Still.
+        app.last_activity = t_still;
+        let t_idle = t_still + mascot::IDLE_FIRST_DELAY + Duration::from_millis(100);
+        let MascotPose::Idle(iframe) = app.update_mascot_state(t_idle) else {
+            panic!("expected Idle");
+        };
+        let idle_col = head_col(&mascot::idle_scene(20, iframe));
+        assert_eq!(idle_col, still_col, "idle must start where Still was");
+
+        let t_wake = t_idle + Duration::from_millis(50);
+        app.note_activity(t_wake);
+        let MascotPose::WakeUp(we) = app.update_mascot_state(t_wake) else {
+            panic!("expected WakeUp");
+        };
+        let wake_col = head_col(&mascot::wakeup_scene_at(20, we, app.mascot_offset).0);
+        assert_eq!(wake_col, idle_col, "wakeup must hop in place");
     }
 
     #[test]

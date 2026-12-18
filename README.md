@@ -1,9 +1,9 @@
 # PenPen
 
 ```text
- ,,,
+*;;,
 ( o >
-/u  ){}
+/u  )]
 \ _/_
 ```
 
@@ -34,9 +34,9 @@ PenPen is also the mascot: a penguin with its drink, who keeps you company in
 the terminal.
 
 ```text
- ,,,      ,,,      ,,,
+*;;,     *;;,     *;;,
 ( o >    ( - >    ( x >
-/u  ){}  /u  ){}  /u  ){}
+/u  )]   /u  )]   /u  )]
 \ _/_    \ _/_    \ _/_
 ```
 
