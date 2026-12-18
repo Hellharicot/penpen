@@ -615,9 +615,9 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let text = to_ratatui_style(Style::role(Role::Text), palette, color);
 
     let full_hint = if area.width >= 26 {
-        " Alt+B / click: full "
+        " Alt+P / click: full "
     } else {
-        " Alt+B: full "
+        " Alt+P: full "
     };
     let block = Block::default()
         .title(RatSpan::styled(" Plan & Backlog ", accent))
@@ -908,7 +908,7 @@ fn progress_header_line(
 
 
 /// Renders the full, untruncated, word-wrapped Plan & Backlog overlay window (opened via
-/// `Alt+B` or clicking the synthetic Plan & Backlog sidebar).
+/// `Alt+P` or clicking the synthetic Plan & Backlog sidebar).
 fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let w = ((area.width as usize * 90) / 100)
         .clamp(40.min(area.width as usize), area.width as usize) as u16;
@@ -1359,9 +1359,9 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         " Plan & Backlog (Full) ".to_string()
     };
     let footer = if rect.width >= 76 {
-        " ↑/↓/j/k/PgUp/PgDn/wheel: scroll · g/G: top/bottom · Esc/q/Alt+B: close "
+        " ↑/↓/j/k/PgUp/PgDn/wheel: scroll · g/G: top/bottom · Esc/q/Alt+P: close "
     } else {
-        " ↑/↓/PgUp/PgDn: scroll · Esc/q/Alt+B: close "
+        " ↑/↓/PgUp/PgDn: scroll · Esc/q/Alt+P: close "
     };
 
     let block = Block::default()
@@ -3268,7 +3268,7 @@ mod tests {
                 given: "An initialized workspace".into(),
                 when: "The user opens the full plan view".into(),
                 then: "Every word of every specification is visible without ellipsis".into(),
-                examples: vec!["Alt+B opens full view".into()],
+                examples: vec!["Alt+P opens full view".into()],
                 stage: ObjectiveStage::InProgress,
                 ..Default::default()
             }],
@@ -3316,7 +3316,7 @@ mod tests {
         assert!(rendered.contains("Plan & Backlog (Full"), "{rendered}");
         assert!(rendered.contains("narrow sidebar"), "{rendered}");
         assert!(rendered.contains("Given: An initialized workspace"), "{rendered}");
-        assert!(rendered.contains("Alt+B opens full view"), "{rendered}");
+        assert!(rendered.contains("Alt+P opens full view"), "{rendered}");
         assert!(rendered.contains("complete acceptance command"), "{rendered}");
         assert!(rendered.contains("cargo test plan_overlay_renders_full"), "{rendered}");
         assert!(rendered.contains("cargo test --lib tui::view"), "{rendered}");

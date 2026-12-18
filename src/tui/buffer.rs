@@ -590,7 +590,7 @@ impl CircuitBuffer {
         }
     }
 
-    /// Folds or unfolds all tool-call detail blocks and sets the default for new tool calls (`Alt+Z`).
+    /// Folds or unfolds all tool-call detail blocks and sets the default for new tool calls (`Alt+T`).
     pub fn set_all_tools_folded(&mut self, folded: bool) {
         self.default_fold_tools = folded;
         for entry in &mut self.entries {
@@ -606,7 +606,7 @@ impl CircuitBuffer {
         }
     }
 
-    /// Resets per-reply reasoning fold overrides when the user toggles global `Alt+T` / `Ctrl+T`.
+    /// Resets per-reply reasoning fold overrides when the user toggles global `Alt+R`.
     pub fn clear_thinking_fold_overrides(&mut self) {
         for entry in &mut self.entries {
             if let Entry::Reply {

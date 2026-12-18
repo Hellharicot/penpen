@@ -119,7 +119,7 @@ fn commands() -> Vec<ReplCommand> {
     let session = S::SESSION_EMPTY | S::SESSION;
     let c = ReplCommand::new;
     vec![
-        c(":help", "Show this help", always, Plain(general::help)),
+        c(":help", "Show this help", always, Plain(general::help)).shortcut(":h"),
         c(":info", "Show the settings and where things are", always, Plain(general::info)),
         c(":config", "Edit config.yaml: how PenPen behaves", always, Plain(general::config)),
         c(":clients", "Edit clients.yaml: your providers and models", always, Plain(general::clients)),
@@ -502,6 +502,7 @@ mod tests {
         );
         assert_eq!(found(":t", Some("close")), Some((":tab close", None)));
         assert_eq!(found(":t", Some("next")), Some((":tab next", None)));
+        assert_eq!(found(":h", None), Some((":help", None)));
         let shortcuts = REPL_COMMANDS.iter().map(|v| v.shortcut);
         let mut shortcuts: Vec<_> = shortcuts.filter(|v| !v.is_empty()).collect();
         let count = shortcuts.len();

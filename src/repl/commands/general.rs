@@ -37,13 +37,13 @@ In the TUI:
   Alt+N / Alt+W    open a new chat tab / close the current chat tab (CHAT mode)
   Alt+1..9         switch chat tabs (CHAT mode) or Design/Plan/Build circuits (CODE mode, Alt+S split)
   Alt+Tab / Alt+[] cycle next / previous chat tab (CHAT mode) or circuits (CODE mode)
-  Alt+P            toggle synthetic Plan & Backlog sidebar (CODE mode)
-  Alt+B            open full untruncated Plan & Backlog view (CODE mode, or click sidebar)
+  Alt+P            open full untruncated Plan & Backlog view (CODE mode, or click sidebar)
+  Alt+B            toggle synthetic Plan & Backlog sidebar (CODE mode)
   Ctrl+←/→         move cursor by word · Ctrl+Backspace delete previous word
   Tab              complete :commands, @files or filesystem paths
   Alt+F            fuzzy-pick or manage attached files
-  Alt+R / Ctrl+T   toggle reasoning blocks
-  Alt+T / Alt+Z    fold / unfold tool call details
+  Alt+R            toggle reasoning blocks
+  Alt+T            fold / unfold tool call details
   Alt+A            answer a pending Plan or Build prompt
   Click & drag     select text directly and auto-copy to clipboard (Alt+M toggles mouse)
   Ctrl+C / Ctrl+D  cancel current turn or clear input / exit PenPen"###,
