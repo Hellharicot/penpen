@@ -12,6 +12,11 @@ pub trait DevMode: Debug + Send + Sync {
     /// The model DEV mode runs, shown as `{model}`, when it is not the DEV model.
     fn model_id(&self) -> Option<&str>;
 
+    /// The reasoning override of the active DEV agent, shown as `{reasoning}`.
+    fn reasoning(&self) -> Option<&serde_json::Value> {
+        None
+    }
+
     /// Tokens and cost spent in DEV mode.
     fn usage(&self) -> TokenUsage;
 
@@ -40,6 +45,7 @@ pub trait DevMode: Debug + Send + Sync {
 pub struct FakeDevMode {
     pub pilot: Option<String>,
     pub model: Option<String>,
+    pub reasoning: Option<serde_json::Value>,
     pub usage: TokenUsage,
 }
 
@@ -52,6 +58,10 @@ impl DevMode for FakeDevMode {
 
     fn model_id(&self) -> Option<&str> {
         self.model.as_deref()
+    }
+
+    fn reasoning(&self) -> Option<&serde_json::Value> {
+        self.reasoning.as_ref()
     }
 
     fn usage(&self) -> TokenUsage {

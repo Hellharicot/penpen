@@ -81,6 +81,7 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     config.dev = Some(Box::new(FakeDevMode {
+        reasoning: Some(json!("high")),
         usage: crate::chat::TokenUsage {
             input_tokens: 50,
             cached_tokens: 40,
@@ -94,7 +95,30 @@ fn prompt_exposes_the_same_variables_in_dev_mode() {
     assert_eq!(vars.get("cache_hit_rate").map(|s| s.as_str()), Some("80%"));
     assert_eq!(vars.get("cached_tokens").map(|s| s.as_str()), Some("40"));
     assert_eq!(vars.get("round").map(|s| s.as_str()), Some("0"));
+    assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("high"));
     assert_eq!(vars.get("mode.code").map(|s| s.as_str()), Some("true"));
+}
+
+#[test]
+fn prompt_dev_model_uses_client_reasoning_without_an_agent_override() {
+    use crate::chat::FakeDevMode;
+    use crate::config::providers::{ModelData, ProviderEntry};
+
+    let mut config = Conversation::default();
+    let mut listed = ModelData::new("base");
+    listed.reasoning = Some(json!("low"));
+    config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
+    config.working_mode = WorkingMode::Dev;
+    config.code_model = Some("mock:base".to_string());
+    config.model = Model::new("mock", "base");
+    config.model.data_mut().reasoning = Some(json!("high"));
+    config.dev = Some(Box::new(FakeDevMode {
+        model: Some("mock:base".to_string()),
+        ..Default::default()
+    }));
+
+    let vars = config.generate_prompt_context();
+    assert_eq!(vars.get("reasoning").map(|s| s.as_str()), Some("low"));
 }
 
 #[test]
@@ -312,6 +336,29 @@ fn test_set_working_mode_resolves_base_model() {
 
     config.set_working_mode(WorkingMode::Repl).unwrap();
     assert_eq!(config.current_model().id(), "openai:gpt-4o");
+}
+
+#[test]
+fn entering_code_with_the_same_model_restores_client_reasoning() {
+    use crate::config::providers::{ModelData, ProviderEntry};
+
+    let mut config = Conversation::default();
+    let mut listed = ModelData::new("base");
+    listed.reasoning = Some(json!("low"));
+    config.settings.providers.write().clients =
+        vec![ProviderEntry::new("mock", vec![listed])];
+    config.chat_model = "mock:base".to_string();
+    config.code_model = Some("mock:base".to_string());
+    config.model = Model::new("mock", "base");
+    config.model.data_mut().reasoning = Some(json!("high"));
+
+    config.set_working_mode(WorkingMode::Dev).unwrap();
+    assert_eq!(config.current_model().reasoning(), Some(&json!("low")));
+
+    // Returning to CHAT keeps the existing same-id behavior.
+    config.set_working_mode(WorkingMode::Repl).unwrap();
+    config.set_reasoning("high");
+    assert_eq!(config.current_model().reasoning(), Some(&json!("high")));
 }
 
 #[test]
@@ -899,7 +946,7 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
 }
 
 #[test]
-fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
+fn code_model_default_uses_the_client_model_reasoning() {
     use crate::config::providers::{ModelData, ProviderEntry};
     use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
 
@@ -910,14 +957,13 @@ fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
         Some("mistral:mistral-large-latest")
     );
 
-    // In CODE/dev mode, setup_model uses the pinned code model and applies reasoning=high.
+    // In CODE/dev mode, setup_model keeps the reasoning configured for the selected model.
+    let mut large = ModelData::new("mistral-large-latest");
+    large.reasoning = Some(json!("low"));
     let mut config = Conversation::from_parts((Settings::default(), ModelDefaults::default()));
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
-        vec![
-            ModelData::new("mistral-small-latest"),
-            ModelData::new("mistral-large-latest"),
-        ],
+        vec![ModelData::new("mistral-small-latest"), large],
     )];
     config.working_mode = WorkingMode::Dev;
     config.setup_model().unwrap();
@@ -925,14 +971,14 @@ fn code_model_default_is_mistral_large_latest_with_reasoning_high() {
     assert_eq!(config.model.id(), "mistral:mistral-large-latest");
     assert_eq!(
         config.current_model().reasoning(),
-        Some(&json!("high")),
-        "the CODE/harness model must reason at the high level"
+        Some(&json!("low")),
+        "the CODE/harness model must use its clients.yaml reasoning"
     );
 }
 
-// OBJ-2: Code/harness model reasoning is forced to high
+// OBJ-2: CODE does not invent a reasoning level absent from clients.yaml
 #[test]
-fn obj_2_code_mode_default_model_reasoning_high() {
+fn obj_2_code_mode_default_model_reasoning() {
     use crate::chat::conversation::Conversation;
     use crate::config::providers::{ModelData, ProviderEntry};
     use crate::config::settings::{DEFAULT_CODE_MODEL, ModelDefaults, Settings};
@@ -943,15 +989,15 @@ fn obj_2_code_mode_default_model_reasoning_high() {
         vec![ModelData::new("mistral-large-latest")],
     )];
     config.working_mode = WorkingMode::Dev;
-    // default code model is pinned to mistral-large-latest and reasoning high
+    // The default code model is pinned, but its reasoning is not.
     assert_eq!(DEFAULT_CODE_MODEL, "mistral:mistral-large-latest");
     config.setup_model().unwrap();
     assert_eq!(config.code_model_id(), "mistral:mistral-large-latest");
     assert_eq!(config.model.id(), "mistral:mistral-large-latest");
     assert_eq!(
         config.current_model().reasoning(),
-        Some(&json!("high")),
-        "CODE/harness model reasoning must be high"
+        None,
+        "CODE must not force a reasoning level absent from clients.yaml"
     );
 }
 

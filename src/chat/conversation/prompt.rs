@@ -135,15 +135,20 @@ impl Conversation {
         }
         let role = self.extract_role();
         // The model the harness runs, never that of a CHAT session left active.
-        let prompt_model = if self.working_mode.is_dev() {
-            match self.dev.as_ref().and_then(|v| v.model_id()) {
-                Some(model_id) => Model::retrieve_model(&self.settings.providers.read(), model_id)
-                    .unwrap_or_else(|_| self.base_model()),
-                None => self.base_model(),
-            }
+        let mut prompt_model = if self.working_mode.is_dev() {
+            let model_id = self
+                .dev
+                .as_ref()
+                .and_then(|v| v.model_id())
+                .unwrap_or_else(|| self.code_model_id());
+            Model::retrieve_model(&self.settings.providers.read(), model_id)
+                .unwrap_or_else(|_| self.base_model())
         } else {
             role.model().clone()
         };
+        if let Some(reasoning) = self.dev.as_ref().and_then(|v| v.reasoning()) {
+            prompt_model.data_mut().reasoning = Some(reasoning.clone());
+        }
         output.insert("model", prompt_model.id());
         output.insert(
             "reasoning",

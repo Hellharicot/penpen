@@ -12,7 +12,7 @@ From the root of a Git repository:
 penpen -c        # or :code in the TUI
 ```
 
-The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
+The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Configuring the Agents](#configuring-the-agents).
 
 CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Exec, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`_specifier`): you can keep drafting and refining specs at any time. **Plan** runs `_auditor` (optional, configured by `code.audit`) and `_planner` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `_lead` builds deliverables one at a time in **Exec**, while `_reviewer` and `_tester` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
 
@@ -249,14 +249,20 @@ The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `
 
 `run.yaml`, next to it, keeps the status and history of each deliverable and task, and `deliverables/D-x/` the summary, the review, the fix and the explorations of each deliverable.
 
-## Overriding the Agents
+## Configuring the Agents
 
-Each agent of CODE mode can have its own model, in the front matter of `~/.config/penpen/agents/_<role>_.md`. For example, to have `_specifier` use Mistral Small:
+The API parameters of the internal agents are grouped under `code.agents` in `~/.config/penpen/config.yaml`. Role names do not have the underscore used in their display names. For example, to have `_specifier` use Mistral Small with high reasoning:
 
-```markdown
----
-model: mistral:mistral-small-latest
----
+```yaml
+code:
+  agents:
+    specifier:
+      model: mistral:mistral-small-latest
+      reasoning: high
+      temperature: 0.2
+      top_p: 0.9
 ```
 
-Only `model`, `temperature` and `top_p` are read there, and the rest of the file is ignored. The instructions and tools of each agent are built in: they are what keeps it to its mission.
+The roles are `auditor`, `backlogger`, `dev`, `explorer`, `fixer`, `lead`, `outliner`, `planner`, `reviewer`, `specifier` and `tester`. Each accepts only `model`, `reasoning`, `temperature` and `top_p`; an unknown role or field is a configuration error. A missing or `null` `model` uses `models.code`. Other missing or `null` fields use the selected model's defaults from `clients.yaml`: in particular, CODE never forces `reasoning: high`. An explicit agent `reasoning` overrides that default for this agent only and accepts the same efforts, budgets and provider-specific fields as a CHAT agent.
+
+The instructions and tools of each agent are built in: they are what keeps it to its mission. CODE mode does not read `agents/_*.md`; Markdown agent files are only used for [CHAT agents](chat.md#agents). Changes to `code.agents` are reloaded while PenPen runs and apply to the next agent turn.

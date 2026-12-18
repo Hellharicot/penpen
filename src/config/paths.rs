@@ -133,7 +133,7 @@ pub fn toolkits_file() -> PathBuf {
     tools_dir().join(TOOLKITS_FILE_NAME)
 }
 
-/// The agents of the user, one Markdown file each, and the settings of those of CODE mode.
+/// The CHAT agents of the user, one Markdown file each.
 pub fn agents_dir() -> PathBuf {
     match env::var(get_env_name("agents_dir")) {
         Ok(value) => PathBuf::from(value),

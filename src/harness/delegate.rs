@@ -455,16 +455,53 @@ async fn subagent_chat_completions(
     }
 }
 
+/// The pilot identity and API parameters to restore after a nested agent turn.
+struct SavedPilot {
+    pilot: Option<String>,
+    model: Option<String>,
+    reasoning: Option<Value>,
+    temperature: Option<f64>,
+    top_p: Option<f64>,
+}
+
+impl SavedPilot {
+    fn capture(config: &AppContext) -> Self {
+        let cfg = config.conversation.read();
+        let state = dev_state(&cfg);
+        Self {
+            pilot: state.pilot.clone(),
+            model: state.pilot_model.clone(),
+            reasoning: state.pilot_reasoning.clone(),
+            temperature: state.pilot_temperature,
+            top_p: state.pilot_top_p,
+        }
+    }
+
+    fn restore(&self, config: &AppContext) {
+        let Some(pilot) = self.pilot.as_deref() else {
+            dev_state_mut(&mut config.conversation.write()).clear_pilot();
+            return;
+        };
+        crate::harness::restore_dev_pilot(config, pilot);
+        let mut cfg = config.conversation.write();
+        let state = dev_state_mut(&mut cfg);
+        state.pilot_model = self.model.clone();
+        state.pilot_reasoning = self.reasoning.clone();
+        state.pilot_temperature = self.temperature;
+        state.pilot_top_p = self.top_p;
+    }
+}
+
 /// Makes the sub-agent the active pilot, and restores the previous one on drop, so also
 /// when `?` leaves the async function early.
 struct SubagentPilotGuard {
     config: AppContext,
-    saved_pilot: Option<String>,
+    saved_pilot: SavedPilot,
 }
 
 impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
-        let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
+        let saved_pilot = SavedPilot::capture(config);
         crate::harness::set_dev_pilot(config, &format!("_{role}"));
         Self {
             config: config.clone(),
@@ -475,11 +512,7 @@ impl SubagentPilotGuard {
 
 impl Drop for SubagentPilotGuard {
     fn drop(&mut self) {
-        match &self.saved_pilot {
-            // With its model and temperature, which the sub-agent replaced.
-            Some(pilot) => crate::harness::set_dev_pilot(&self.config, pilot),
-            None => dev_state_mut(&mut self.config.conversation.write()).pilot = None,
-        }
+        self.saved_pilot.restore(&self.config);
     }
 }
 
@@ -492,6 +525,22 @@ pub fn note_interruption(messages: &mut Vec<Message>) {
     ));
 }
 
+/// The active pilot's model from the provider settings, with its optional reasoning override.
+fn resolve_subagent_model(config: &AppContext) -> Result<Model> {
+    let cfg = config.conversation.read();
+    let state = dev_state(&cfg);
+    let model_id = state
+        .pilot_model
+        .clone()
+        .unwrap_or_else(|| cfg.code_model_id().to_string());
+    let mut model = Model::retrieve_model(&cfg.settings.providers.read(), &model_id)
+        .context("Unable to resolve dev model for sub-agent")?;
+    if let Some(reasoning) = state.pilot_reasoning.clone() {
+        model.data_mut().reasoning = Some(reasoning);
+    }
+    Ok(model)
+}
+
 /// Returns the final text, the usage, and the messages to add to the session.
 pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
@@ -500,16 +549,8 @@ pub(crate) async fn run_subagent_session_inner(
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
-    crate::harness::load_pilot_agent_override(config, &format!("_{role}"));
-    let model = {
-        let cfg = config.conversation.read();
-        let model_id = dev_state(&cfg)
-            .pilot_model
-            .clone()
-            .unwrap_or_else(|| cfg.code_model_id().to_string());
-        Model::retrieve_model(&cfg.settings.providers.read(), &model_id)
-            .context("Unable to resolve dev model for sub-agent")?
-    };
+    let _pilot_guard = SubagentPilotGuard::new(config, role);
+    let model = resolve_subagent_model(config)?;
     let client = init_client(&config.settings.providers, model.clone())?;
 
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
@@ -532,7 +573,6 @@ pub(crate) async fn run_subagent_session_inner(
     let mut total_cost = 0.0f64;
     let mut final_text = String::new();
 
-    let _pilot_guard = SubagentPilotGuard::new(config, role);
     let mut round: i64 = 0;
     let mut completed = false;
     loop {
@@ -923,7 +963,7 @@ mod tests {
         Result, SseHandler, SubagentPilotGuard, bail, build_subagent_completion_data,
         build_subagent_functions, build_subagent_system_prompt, eval_tool_calls,
         harness_role_tool_cap, is_aborted, is_delegate_tool, json, patch_messages,
-        subagent_chat_completions,
+        resolve_subagent_model, subagent_chat_completions,
     };
     use crate::client::FunctionDeclaration;
     use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
@@ -1312,6 +1352,172 @@ mod tests {
             final_text = format!("{final_text}\n\nWarning: {warning}");
         }
         Ok((final_text, total_in, total_cached, total_out, new_messages))
+    }
+
+    fn agent_model_config() -> AppContext {
+        use crate::config::providers::{ModelData, ProviderEntry};
+
+        let config = AppContext::default();
+        let mut base = ModelData::new("base");
+        base.reasoning = Some(json!("low"));
+        let mut other = ModelData::new("other");
+        other.reasoning = Some(json!("low"));
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("mock", vec![base, other])];
+        {
+            let mut conversation = config.conversation.write();
+            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.code_model = Some("mock:base".to_string());
+        }
+        config
+    }
+
+    #[test]
+    fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaults() {
+        use crate::config::settings::AgentSettings;
+
+        let config = agent_model_config();
+        let reasoning = json!({ "reasoning_effort": "high", "prompt_mode": "reasoning" });
+        config.settings.harness.write().agents.insert(
+            "reviewer".to_string(),
+            AgentSettings {
+                model: Some("mock:other".to_string()),
+                reasoning: Some(reasoning.clone()),
+                temperature: Some(0.2),
+                top_p: Some(0.8),
+            },
+        );
+        config
+            .settings
+            .harness
+            .write()
+            .agents
+            .insert("specifier".to_string(), AgentSettings::default());
+
+        crate::harness::set_dev_pilot(&config, "_reviewer");
+        let model = resolve_subagent_model(&config).unwrap();
+        assert_eq!(model.id(), "mock:other");
+        assert_eq!(model.reasoning(), Some(&reasoning));
+        let data = build_subagent_completion_data(&config, &[], &[]);
+        assert_eq!(data.temperature, Some(0.2));
+        assert_eq!(data.top_p, Some(0.8));
+
+        crate::harness::set_dev_pilot(&config, "_specifier");
+        let inherited = resolve_subagent_model(&config).unwrap();
+        assert_eq!(inherited.id(), "mock:base");
+        assert_eq!(inherited.reasoning(), Some(&json!("low")));
+        let data = build_subagent_completion_data(&config, &[], &[]);
+        assert_eq!(data.temperature, None);
+        assert_eq!(data.top_p, None);
+    }
+
+    #[test]
+    fn empty_agent_reasoning_uses_the_client_model_default() {
+        use crate::config::WorkingMode;
+        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::config::settings::AgentSettings;
+
+        let config = AppContext::default();
+        let mut listed = ModelData::new("base");
+        listed.reasoning = Some(json!("low"));
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("mock", vec![listed])];
+        {
+            let mut conversation = config.conversation.write();
+            conversation.working_mode = WorkingMode::Dev;
+            conversation.code_model = Some("mock:base".to_string());
+            conversation.model = Model::new("mock", "base");
+            // A live conversation override must not become the agent's default.
+            conversation.model.data_mut().reasoning = Some(json!("high"));
+        }
+        for model_id in [None, Some("mock:base".to_string())] {
+            config.settings.harness.write().agents.insert(
+                "specifier".to_string(),
+                AgentSettings {
+                    model: model_id,
+                    ..Default::default()
+                },
+            );
+            crate::harness::set_dev_pilot(&config, "_specifier");
+            let model = resolve_subagent_model(&config).unwrap();
+            assert_eq!(model.id(), "mock:base");
+            assert_eq!(model.reasoning(), Some(&json!("low")));
+        }
+    }
+
+    #[test]
+    fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
+        use crate::config::settings::AgentSettings;
+        use crate::harness::dev_state::{dev_state, dev_state_mut};
+
+        let config = agent_model_config();
+        config.settings.harness.write().agents.insert(
+            "reviewer".to_string(),
+            AgentSettings {
+                model: Some("mock:base".to_string()),
+                reasoning: Some(json!("high")),
+                temperature: Some(0.1),
+                top_p: Some(0.9),
+            },
+        );
+        config.settings.harness.write().agents.insert(
+            "dev".to_string(),
+            AgentSettings {
+                model: Some("mock:other".to_string()),
+                reasoning: Some(json!("medium")),
+                temperature: Some(0.7),
+                top_p: Some(0.2),
+            },
+        );
+        crate::harness::set_dev_pilot(&config, "_reviewer");
+        {
+            let guard = SubagentPilotGuard::new(&config, "dev");
+            assert_eq!(
+                resolve_subagent_model(&config).unwrap().reasoning(),
+                Some(&json!("medium"))
+            );
+            // A reload during the child turn must not change the parent turn being restored.
+            config.settings.harness.write().agents.insert(
+                "reviewer".to_string(),
+                AgentSettings {
+                    model: Some("mock:other".to_string()),
+                    reasoning: Some(json!("low")),
+                    temperature: Some(0.2),
+                    top_p: Some(0.3),
+                },
+            );
+            drop(guard);
+        }
+        {
+            let conversation = config.conversation.read();
+            let state = dev_state(&conversation);
+            assert_eq!(state.pilot.as_deref(), Some("_reviewer"));
+            assert_eq!(state.pilot_model.as_deref(), Some("mock:base"));
+            assert_eq!(state.pilot_reasoning, Some(json!("high")));
+            assert_eq!(state.pilot_temperature, Some(0.1));
+            assert_eq!(state.pilot_top_p, Some(0.9));
+        }
+
+        // The next complete parent turn loads the reloaded YAML.
+        crate::harness::set_dev_pilot(&config, "_reviewer");
+        let next_turn = resolve_subagent_model(&config).unwrap();
+        assert_eq!(next_turn.id(), "mock:other");
+        assert_eq!(next_turn.reasoning(), Some(&json!("low")));
+        let data = build_subagent_completion_data(&config, &[], &[]);
+        assert_eq!(data.temperature, Some(0.2));
+        assert_eq!(data.top_p, Some(0.3));
+
+        dev_state_mut(&mut config.conversation.write()).clear_pilot();
+        {
+            let _guard = SubagentPilotGuard::new(&config, "dev");
+        }
+        let conversation = config.conversation.read();
+        let state = dev_state(&conversation);
+        assert_eq!(state.pilot, None);
+        assert_eq!(state.pilot_model, None);
+        assert_eq!(state.pilot_reasoning, None);
+        assert_eq!(state.pilot_temperature, None);
+        assert_eq!(state.pilot_top_p, None);
     }
 
     #[test]

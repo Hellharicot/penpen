@@ -16,8 +16,9 @@ use std::sync::{Arc, LazyLock};
 pub struct DevState {
     /// Active pilot of the current phase (e.g. `_specifier`), exposed to the prompt.
     pub pilot: Option<String>,
-    /// Model of the active pilot, from its `agents/_role/config.yaml` override.
+    /// API parameters of the active pilot, from `code.agents` in `config.yaml`.
     pub pilot_model: Option<String>,
+    pub pilot_reasoning: Option<serde_json::Value>,
     pub pilot_temperature: Option<f64>,
     pub pilot_top_p: Option<f64>,
     /// Tokens, cost and requests across all agents of both lanes, reset with a new blackboard.
@@ -46,6 +47,15 @@ impl DevState {
         *self.usage.lock() = TokenUsage::default();
     }
 
+    /// No pilot API parameters apply outside its turn.
+    pub fn clear_pilot(&mut self) {
+        self.pilot = None;
+        self.pilot_model = None;
+        self.pilot_reasoning = None;
+        self.pilot_temperature = None;
+        self.pilot_top_p = None;
+    }
+
     /// Another pilot would go on as the one whose system prompt the session holds.
     pub fn forget_session_of_other_pilots(&mut self, pilot: &str) {
         if self.pilot_session_owner.as_deref() != Some(pilot) {
@@ -71,6 +81,10 @@ impl DevMode for DevState {
         self.pilot_model.as_deref()
     }
 
+    fn reasoning(&self) -> Option<&serde_json::Value> {
+        self.pilot_reasoning.as_ref()
+    }
+
     fn usage(&self) -> TokenUsage {
         self.usage_snapshot()
     }
@@ -85,10 +99,7 @@ impl DevMode for DevState {
 
     /// The caps and approvals of a pilot are those of CODE mode. The totals stay.
     fn leave(&mut self) {
-        self.pilot = None;
-        self.pilot_model = None;
-        self.pilot_temperature = None;
-        self.pilot_top_p = None;
+        self.clear_pilot();
     }
 
     fn clone_box(&self) -> Box<dyn DevMode> {

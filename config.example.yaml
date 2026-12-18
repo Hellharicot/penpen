@@ -118,6 +118,17 @@ code:
   # What your branch gets: one commit for each `deliverables`, made from its tasks, or the
   # commit of each of the `tasks`, with a merge commit.
   history: deliverables
+  # API parameters of the internal agents, by role name without its display underscore.
+  # A missing or null model uses models.code. Other missing or null fields use the selected
+  # model's defaults from clients.yaml. Prompts and tools stay built in. To customize
+  # `_specifier`, replace the empty map with the example below.
+  agents: {}
+  # agents:
+  #   specifier:
+  #     model: mistral:mistral-small-latest
+  #     reasoning: high                 # An effort, a budget, or the provider's API fields
+  #     temperature: 0.2
+  #     top_p: 0.9
   # Whether `_auditor` runs on locked specs before `_planner`: `never` skips straight to
   # plan, `ask` (default) offers audit or skip at the spec gate, `always` runs the audit.
   audit: ask
