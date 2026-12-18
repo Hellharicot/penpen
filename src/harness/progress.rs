@@ -57,6 +57,7 @@ pub enum TaskStage {
     Pending,
     InProgress,
     Done,
+    Superseded,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,9 +74,11 @@ pub struct TaskProgress {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DeliverableStage {
+    Drafting,
     #[default]
     Planned,
     Stale,
+    Superseded,
     Building,
     Built,
     Done,
@@ -86,7 +89,10 @@ pub enum DeliverableStage {
 
 impl DeliverableStage {
     pub fn is_done(self) -> bool {
-        matches!(self, Self::Done | Self::Reviewed | Self::Merged)
+        matches!(
+            self,
+            Self::Done | Self::Reviewed | Self::Merged | Self::Superseded
+        )
     }
 
     pub fn is_active(self) -> bool {
@@ -169,12 +175,15 @@ impl HarnessProgress {
             units_done += match d.stage {
                 DeliverableStage::Done
                 | DeliverableStage::Reviewed
-                | DeliverableStage::Merged => weight,
+                | DeliverableStage::Merged
+                | DeliverableStage::Superseded => weight,
                 DeliverableStage::Reviewing | DeliverableStage::Built => {
                     d.tasks_total.max(1) as f32 + 0.5
                 }
                 DeliverableStage::Building => d.tasks_done.min(d.tasks_total) as f32,
-                DeliverableStage::Planned | DeliverableStage::Stale => 0.0,
+                DeliverableStage::Drafting
+                | DeliverableStage::Planned
+                | DeliverableStage::Stale => 0.0,
             };
         }
         if units_total == 0.0 {
@@ -262,8 +271,10 @@ pub fn snapshot_from(
             let stage = match deliv_runs.get(&d.id) {
                 Some(r) if r.merged => DeliverableStage::Merged,
                 Some(r) => match r.status {
+                    DeliverableStatus::Drafting => DeliverableStage::Drafting,
                     DeliverableStatus::Planned => DeliverableStage::Planned,
                     DeliverableStatus::Stale => DeliverableStage::Stale,
+                    DeliverableStatus::Superseded => DeliverableStage::Superseded,
                     DeliverableStatus::Building => DeliverableStage::Building,
                     DeliverableStatus::Built => DeliverableStage::Built,
                     DeliverableStatus::Done => DeliverableStage::Done,
@@ -277,7 +288,12 @@ pub fn snapshot_from(
                 .tasks
                 .iter()
                 .map(|t| {
-                    let t_stage = if task_runs.get(&t.id).is_some_and(|r| r.status.is_closed()) {
+                    let t_stage = if task_runs
+                        .get(&t.id)
+                        .is_some_and(|r| r.status.is_superseded())
+                    {
+                        TaskStage::Superseded
+                    } else if task_runs.get(&t.id).is_some_and(|r| r.status.is_closed()) {
                         TaskStage::Done
                     } else if stage == DeliverableStage::Building && !marked_active {
                         marked_active = true;

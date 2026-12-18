@@ -16,12 +16,22 @@ use anyhow::Result;
 use parking_lot::{Condvar, Mutex};
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static FINAL_REVIEW_INCREMENT: Mutex<Option<String>> = Mutex::new(None);
 static SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
 /// The task or deliverable whose work the user stopped: the lead asks how to go on.
 static STOPPED_ON: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_final_review_increment(increment: Option<String>) {
+    *FINAL_REVIEW_INCREMENT.lock() = increment;
+}
+
+pub fn final_review_increment() -> Option<String> {
+    FINAL_REVIEW_INCREMENT.lock().clone()
+}
 
 /// One line in the Build circuit of the TUI, or plain text outside it.
 pub fn step(text: &str) {
@@ -36,9 +46,14 @@ pub fn is_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
 
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
 /// Starts the build in the background with `work`, unless it runs already. Returns whether
-/// it started.
-pub fn start<F, Fut>(config: &AppContext, work: F) -> Result<bool>
+/// it started. `on_exit` runs after `RUNNING` is false, so a queued lane can start without the
+/// previous lane clearing its new `RUNNING` flag when it returns.
+pub fn start<F, Fut>(config: &AppContext, work: F, on_exit: fn()) -> Result<bool>
 where
     F: FnOnce(AppContext, AbortSignal) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()>,
@@ -46,6 +61,7 @@ where
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(false);
     }
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     if !crate::utils::ui::is_tui() {
         crate::utils::ui::set_ui(Box::new(LaneUi));
     }
@@ -54,6 +70,8 @@ where
     let started = lane::spawn_build(config, move |build| async move {
         work(build, signal).await;
         RUNNING.store(false, Ordering::SeqCst);
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        on_exit();
     });
     if let Err(err) = started {
         RUNNING.store(false, Ordering::SeqCst);

@@ -1,0 +1,14 @@
+name: release_deliverable
+description: >-
+  Marks a drafting deliverable as ready for execution (`planned`) once its tasks
+  and acceptance command are complete. Call this right after `dispatch_backlogger`
+  for each deliverable so Exec can start building it immediately without waiting
+  for later deliverables.
+parameters:
+  type: object
+  properties:
+    deliverable:
+      type: string
+      description: ID of the deliverable to release (e.g. "D-1").
+  required:
+    - deliverable

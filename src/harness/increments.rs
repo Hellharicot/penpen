@@ -8,7 +8,7 @@
 use crate::harness::specs::{SPECS_FILE, SpecObjective, SpecsYaml, load_specs_yaml};
 use crate::harness::yaml_text::to_spaced_yaml;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::fs::{copy, create_dir_all, read_dir, read_to_string};
 use std::path::{Path, PathBuf};
@@ -68,6 +68,41 @@ pub fn increment_folder(dir: &Path, id: &str) -> PathBuf {
     dir.join(INCREMENTS_DIR).join(id)
 }
 
+/// The Plan-scoped `architecture.md` path while Plan runs, or the live document otherwise.
+/// Already-scoped increment folders are accepted without being nested again.
+pub fn document_path(dir: &Path, file: &str) -> PathBuf {
+    if file == "architecture.md"
+        && crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        && let Some(increment) = crate::harness::plan::active_increment()
+    {
+        if dir.ends_with(Path::new(INCREMENTS_DIR).join(&increment)) {
+            return dir.join(file);
+        }
+        return increment_folder(dir, &increment).join(file);
+    }
+    dir.join(file)
+}
+
+/// Ensures `increments/<id>/architecture.md` exists so Plan edits do not overwrite
+/// earlier increments' architecture snapshots while Exec reads them.
+pub fn ensure_increment_architecture(dir: &Path, id: &str) -> Result<()> {
+    let folder = increment_folder(dir, id);
+    create_dir_all(&folder)
+        .with_context(|| format!("Unable to create `{}`", folder.display()))?;
+    let target = folder.join("architecture.md");
+    let source = dir.join("architecture.md");
+    if !target.exists() && source.exists() {
+        copy(&source, &target).with_context(|| {
+            format!(
+                "Unable to initialize `{}` from `{}`",
+                target.display(),
+                source.display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
 fn number(id: &str) -> u64 {
     id.strip_prefix("I-")
         .and_then(|v| v.parse().ok())
@@ -101,6 +136,33 @@ pub fn current(dir: &Path) -> Result<Option<Increment>> {
     Ok(load_increments(dir)?.pop())
 }
 
+pub(crate) fn get(dir: &Path, id: &str) -> Result<Increment> {
+    load_increments(dir)?
+        .into_iter()
+        .find(|increment| increment.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Increment `{id}` not found"))
+}
+
+/// The increment owned by the active Plan draft, or the latest locked one outside Plan.
+pub fn planning_id(dir: &Path) -> Result<Option<String>> {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        && let Some(increment) = crate::harness::plan::active_increment()
+    {
+        return Ok(Some(increment));
+    }
+    Ok(current(dir)?.map(|increment| increment.id))
+}
+
+/// Whether a snapshot is mandatory: approved or currently being planned.
+pub fn is_active_increment(dir: &Path, id: &str) -> Result<bool> {
+    if crate::harness::plan::active_increment().as_deref() == Some(id) {
+        return Ok(true);
+    }
+    Ok(load_increments(dir)?
+        .into_iter()
+        .any(|increment| increment.id == id && increment.planned))
+}
+
 /// The specs as `id` locked them.
 pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
     load_specs_yaml(&increment_folder(dir, id))
@@ -108,15 +170,21 @@ pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
 
 /// The specs of `id` when it has a snapshot, or else the live ones.
 pub fn specs_for(dir: &Path, id: &str) -> Result<SpecsYaml> {
-    match !id.is_empty() && increment_folder(dir, id).join(SPECS_FILE).is_file() {
-        true => specs_of(dir, id),
-        false => load_specs_yaml(dir),
+    if !id.is_empty() {
+        let path = increment_folder(dir, id).join(SPECS_FILE);
+        if path.is_file() {
+            return specs_of(dir, id);
+        }
+        if is_active_increment(dir, id)? {
+            bail!("Approved specs snapshot is missing for `{id}` at `{}`", path.display());
+        }
     }
+    load_specs_yaml(dir)
 }
 
 /// The specs of the increment being designed, or the live ones before the first lock.
 pub fn current_specs(dir: &Path) -> Result<SpecsYaml> {
-    let id = current(dir)?.map(|v| v.id).unwrap_or_default();
+    let id = planning_id(dir)?.unwrap_or_default();
     specs_for(dir, &id)
 }
 
@@ -202,14 +270,52 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
+/// Creates a fresh increment for review corrections, even when specs did not change.
+pub fn create_followup(dir: &Path) -> Result<String> {
+    let _backlog = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _state = crate::harness::lock::hold(&crate::harness::lock::STATE);
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
+    if let Some(current) = current(dir)?
+        && !current.planned
+    {
+        bail!(
+            "Cannot create follow-up work while `{}` is an unplanned draft; finish or cancel it first",
+            current.id
+        );
+    }
+    let last = last_planned(dir)?.ok_or_else(|| anyhow::anyhow!("No increment to follow up"))?;
+    let next = load_increments(dir)?
+        .iter()
+        .map(|increment| number(&increment.id))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let id = format!("I-{next}");
+    let increment = Increment {
+        id: id.clone(),
+        previous: last.id.clone(),
+        ..Default::default()
+    };
+    save(dir, &increment)?;
+    let specs = specs_for(dir, &last.id)?;
+    crate::harness::specs::persist_specs_yaml(&increment_folder(dir, &id), &specs)?;
+    ensure_increment_architecture(dir, &id)?;
+    Ok(id)
+}
+
 /// Keeps `file` of the blackboard with the current increment, once approved.
 pub fn keep(dir: &Path, file: &str) -> Result<()> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
-    let (Some(increment), true) = (current(dir)?, dir.join(file).is_file()) else {
+    let source = document_path(dir, file);
+    let (Some(id), true) = (planning_id(dir)?, source.is_file()) else {
         return Ok(());
     };
-    let folder = increment_folder(dir, &increment.id);
-    copy(dir.join(file), folder.join(file))
+    let increment = get(dir, &id)?;
+    let target = increment_folder(dir, &increment.id).join(file);
+    if source == target {
+        return Ok(());
+    }
+    copy(&source, &target)
         .with_context(|| format!("Unable to keep `{file}` with {}", increment.id))?;
     Ok(())
 }
@@ -217,9 +323,10 @@ pub fn keep(dir: &Path, file: &str) -> Result<()> {
 /// The current increment, the first time it is asked for after its lock: to log it once.
 pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
-    let Some(mut increment) = current(dir)? else {
+    let Some(id) = planning_id(dir)? else {
         return Ok(None);
     };
+    let mut increment = get(dir, &id)?;
     if increment.logged {
         return Ok(None);
     }
@@ -230,9 +337,10 @@ pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
 
 pub fn mark_planned(dir: &Path) -> Result<()> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
-    let Some(mut increment) = current(dir)? else {
+    let Some(id) = planning_id(dir)? else {
         return Ok(());
     };
+    let mut increment = get(dir, &id)?;
     if !increment.planned {
         increment.planned = true;
         save(dir, &increment)?;
@@ -253,8 +361,65 @@ pub fn on_lock(dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{current, lock, on_lock, specs_of};
+    use super::{
+        create_followup, current, current_specs, get, lock, mark_planned, on_lock, specs_of,
+    };
     use crate::harness::specs::{add_spec, remove_spec, update_spec};
+
+    #[test]
+    fn followup_refuses_unplanned_draft_and_follows_last_planned() {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-followup-draft-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        lock(&dir).unwrap();
+        mark_planned(&dir).unwrap();
+        add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        lock(&dir).unwrap();
+
+        let err = create_followup(&dir).unwrap_err();
+        assert!(err.to_string().contains("unplanned draft"), "{err}");
+        assert_eq!(current(&dir).unwrap().unwrap().id, "I-2");
+
+        mark_planned(&dir).unwrap();
+        let id = create_followup(&dir).unwrap();
+        assert_eq!(id, "I-3");
+        let followup = get(&dir, &id).unwrap();
+        assert_eq!(followup.previous, "I-2");
+        assert_eq!(specs_of(&dir, &id).unwrap().objectives.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn design_can_edit_live_specs_while_plan_works_on_its_snapshot() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-concurrent-specs-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        lock(&dir).unwrap();
+        crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        let _reset = Reset;
+
+        // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
+        add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        assert_eq!(current_specs(&dir).unwrap().objectives.len(), 1);
+        assert_eq!(specs_of(&dir, "I-1").unwrap().objectives.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn each_lock_of_changed_specs_makes_an_increment() {
@@ -319,8 +484,15 @@ mod tests {
     }
 
     #[test]
-    fn the_build_takes_only_what_an_approved_plan_has() {
+    fn the_build_takes_only_released_deliverables() {
         use crate::harness::backlog::{Deliverable, add_deliverable, next_deliverable};
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
         let dir = std::env::temp_dir().join(format!("penpen-planned-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -332,27 +504,39 @@ mod tests {
         };
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
+        crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        let _reset = Reset;
+
         add_deliverable(&dir, deliverable("first")).unwrap();
         assert!(
             next_deliverable(&dir).unwrap().is_none(),
-            "I-1 is not planned"
+            "D-1 is still drafting"
         );
-        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
-        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+        crate::harness::run::release_deliverable(&dir, "D-1").unwrap();
+        assert_eq!(
+            next_deliverable(&dir).unwrap().unwrap().id,
+            "D-1",
+            "D-1 can start as soon as it is released, even before I-1 finishes planning"
+        );
 
-        // The design plans I-2 while the build has D-1.
+        // The design plans I-2 while the build builds D-1.
         crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::run::finish_deliverable(&dir, "D-1", true, "head").unwrap();
         crate::harness::run::start_review(&dir, "D-1").unwrap();
         crate::harness::run::approve_deliverable(&dir, "D-1").unwrap();
+        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::plan::set_active_increment_for_test(None);
         lock(&dir).unwrap();
+        crate::harness::plan::set_active_increment_for_test(Some("I-2".into()));
         add_deliverable(&dir, deliverable("second")).unwrap();
         assert!(
             next_deliverable(&dir).unwrap().is_none(),
-            "I-2 is not planned"
+            "D-2 is still drafting"
         );
-        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        crate::harness::run::release_deliverable(&dir, "D-2").unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
         let _ = std::fs::remove_dir_all(&dir);
     }

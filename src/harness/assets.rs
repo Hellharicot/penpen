@@ -83,7 +83,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 60] = [
+pub const HARNESS_TOOLS: [&str; 61] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -142,6 +142,7 @@ pub const HARNESS_TOOLS: [&str; 60] = [
     "web_fetch",
     "read_activity",
     "finish_backlog",
+    "release_deliverable",
     "route_task",
     "read_execution",
 ];
@@ -204,6 +205,7 @@ harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
 harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.yaml");
 harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
 harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
+harness_asset!(TOOL_RELEASE_DELIVERABLE, "tools/release_deliverable.yaml");
 harness_asset!(TOOL_ROUTE_TASK, "tools/route_task.yaml");
 harness_asset!(TOOL_READ_EXECUTION, "tools/read_execution.yaml");
 
@@ -267,6 +269,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "web_fetch" => Some(TOOL_WEB_FETCH),
         "read_activity" => Some(TOOL_READ_ACTIVITY),
         "finish_backlog" => Some(TOOL_FINISH_BACKLOG),
+        "release_deliverable" => Some(TOOL_RELEASE_DELIVERABLE),
         "route_task" => Some(TOOL_ROUTE_TASK),
         "read_execution" => Some(TOOL_READ_EXECUTION),
         _ => None,
@@ -356,6 +359,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "dispatch_backlogger",
             "finish_architecture",
             "finish_backlog",
+            "release_deliverable",
             "run_read",
         ],
         "backlogger" => &[
@@ -565,6 +569,7 @@ mod tests {
             ("report_task", &["dev"]),
             ("finish_architecture", &["planner"]),
             ("finish_backlog", &["planner"]),
+            ("release_deliverable", &["planner"]),
             // Only a pilot talks to the user: the others ask who called them.
             ("escalate_user", &["lead"]),
             ("request_info", &["fixer", "tester"]),

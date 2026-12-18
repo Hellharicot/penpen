@@ -92,6 +92,14 @@ pub fn set_next_prompted(prompted: bool) {
     }
 }
 
+/// Resets the Design lane's prompt/specs-finished flags even when called from a background lane.
+pub fn reset_design_prompt_state() {
+    set_specs_finished(false);
+    if let Ok(mut arr) = NEXT_PROMPTED.lock() {
+        arr[Lane::Design.index()] = false;
+    }
+}
+
 /// What the user types in the Design lane always goes to `_specifier`:
 /// audit and plan run in the Plan lane, and exec and review run in the Build lane.
 pub fn route_target_pilot(_phase: Phase) -> &'static str {

@@ -793,7 +793,17 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                         "building…".to_string()
                     },
                 ),
+                DeliverableStage::Drafting => (
+                    WORKING,
+                    dim,
+                    if d.tasks_total > 0 {
+                        format!("drafting ({})", d.tasks_total)
+                    } else {
+                        "drafting".to_string()
+                    },
+                ),
                 DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
+                DeliverableStage::Superseded => (WARNING, warn, "superseded".to_string()),
                 DeliverableStage::Planned => (
                     AVAILABLE,
                     dim,
@@ -823,6 +833,7 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             for t in &d.tasks {
                 let (t_glyph, t_style) = match t.stage {
                     TaskStage::Done => (OK, ok),
+                    TaskStage::Superseded => (WARNING, warn),
                     TaskStage::InProgress => (WORKING, accent),
                     TaskStage::Pending => (AVAILABLE, dim),
                 };
@@ -833,7 +844,7 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                     RatSpan::styled(format!("{} ", t.id), dim),
                     RatSpan::styled(
                         truncate_cells(&t.title, t_w),
-                        if t.stage == TaskStage::Done { dim } else { text },
+                        if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) { dim } else { text },
                     ),
                 ]));
             }
@@ -1181,7 +1192,17 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                         "building…".to_string()
                     },
                 ),
+                DeliverableStage::Drafting => (
+                    WORKING,
+                    dim,
+                    if d.tasks_total > 0 {
+                        format!("drafting ({})", d.tasks_total)
+                    } else {
+                        "drafting".to_string()
+                    },
+                ),
                 DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
+                DeliverableStage::Superseded => (WARNING, warn, "superseded".to_string()),
                 DeliverableStage::Planned => (
                     AVAILABLE,
                     dim,
@@ -1260,10 +1281,11 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
             for t in &d.tasks {
                 let (t_glyph, t_style) = match t.stage {
                     TaskStage::Done => (OK, ok),
+                    TaskStage::Superseded => (WARNING, warn),
                     TaskStage::InProgress => (WORKING, accent),
                     TaskStage::Pending => (AVAILABLE, dim),
                 };
-                let t_title_style = if t.stage == TaskStage::Done { dim } else { text };
+                let t_title_style = if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) { dim } else { text };
                 push_wrapped_item_header(
                     &mut lines,
                     inner_w,

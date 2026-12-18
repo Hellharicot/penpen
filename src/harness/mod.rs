@@ -431,6 +431,11 @@ fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Res
 /// Remembers how the harness leaves the repository, to recognize it on resume. To be
 /// called whenever control goes back to the user: the agents commit and edit files.
 pub fn record_repo_state() {
+    // A merge may have the worktree checked out on its parent branch. Skip this snapshot
+    // rather than recording that transient HEAD; a later turn will record the workbench.
+    let Ok(_worktree) = crate::harness::lock::WORKTREE.try_lock() else {
+        return;
+    };
     if let Ok(dir) = project_harness_dir()
         && dir.join("specs.yaml").exists()
         && let Ok(fingerprint) = current_repo_fingerprint(&dir)
@@ -954,7 +959,10 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
                 update_state_typed(dir, "audit.md", &[("gate", gate)])?;
             }
             update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
-            if dir.join("review.md").exists() {
+            if let Some(id) = crate::harness::increments::planning_id(dir)? {
+                crate::harness::increments::ensure_increment_architecture(dir, &id)?;
+            }
+            if dir.join("review.md").exists() && !crate::harness::build::is_running() {
                 update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
             }
         }

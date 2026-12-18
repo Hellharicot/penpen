@@ -202,12 +202,26 @@ pub fn all_tasks_done(dir: &Path) -> Result<bool> {
 pub fn all_deliverables_finished(dir: &Path) -> Result<bool> {
     let deliverables = load_deliverables(dir)?;
     let runs = run::load_deliverable_runs(dir)?;
-    let is_finished = |d: &Deliverable| runs.get(&d.id).is_some_and(|v| v.status.is_finished());
+    let is_finished = |d: &Deliverable| runs.get(&d.id).is_some_and(|v| v.status.is_closed());
     Ok(!deliverables.is_empty() && deliverables.iter().all(is_finished))
 }
 
-fn is_closed(id: &str, tasks: &[BacklogTask]) -> bool {
-    tasks.iter().any(|o| o.id == id && o.status().is_closed())
+/// Whether Plan still has unreleased (`drafting`) or invalidated (`stale`) deliverables.
+pub fn has_pending_plan_deliverables(dir: &Path) -> Result<bool> {
+    let deliverables = load_deliverables(dir)?;
+    let runs = run::load_deliverable_runs(dir)?;
+    Ok(deliverables.iter().any(|d| {
+        runs.get(&d.id).is_some_and(|r| {
+            matches!(
+                r.status,
+                DeliverableStatus::Drafting | DeliverableStatus::Stale
+            )
+        })
+    }))
+}
+
+fn is_successful(id: &str, tasks: &[BacklogTask]) -> bool {
+    tasks.iter().any(|o| o.id == id && o.status().is_successful())
 }
 
 /// The deliverables, among `ids`, that are neither built nor accepted.
@@ -229,7 +243,7 @@ fn waits_for(
     let mut waits: Vec<String> = task
         .depends_on
         .iter()
-        .filter(|dep| !is_closed(dep, tasks))
+        .filter(|dep| !is_successful(dep, tasks))
         .cloned()
         .collect();
     if let Some(deliverable) = deliverables.iter().find(|d| d.id == task.deliverable) {
@@ -240,28 +254,26 @@ fn waits_for(
 }
 
 /// The deliverable to work on: the one being built or reviewed, or else the first one
-/// planned whose deliverables are reviewed.
+/// released (`planned`) whose dependencies are finished.
 pub fn next_deliverable(dir: &Path) -> Result<Option<Deliverable>> {
     let runs = run::load_deliverable_runs(dir)?;
     let status = |d: &Deliverable| runs.get(&d.id).map(|v| v.status).unwrap_or_default();
     let deliverables = load_deliverables(dir)?;
     let in_progress = |d: &&Deliverable| {
         let status = status(d);
-        status != DeliverableStatus::Planned && !status.is_finished()
+        !matches!(
+            status,
+            DeliverableStatus::Drafting
+                | DeliverableStatus::Planned
+                | DeliverableStatus::Stale
+                | DeliverableStatus::Superseded
+        ) && !status.is_finished()
     };
     if let Some(current) = deliverables.iter().find(in_progress) {
         return Ok(Some(current.clone()));
     }
-    // Only what an approved plan has: the planner may be at work on the next increment.
-    let planned: Vec<String> = crate::harness::increments::load_increments(dir)?
-        .into_iter()
-        .filter(|v| v.planned)
-        .map(|v| v.id)
-        .collect();
     let ready = deliverables.iter().find(|d| {
-        status(d) == DeliverableStatus::Planned
-            && (d.increment.is_empty() || planned.contains(&d.increment))
-            && unfinished(&d.depends_on, &runs).is_empty()
+        status(d) == DeliverableStatus::Planned && unfinished(&d.depends_on, &runs).is_empty()
     });
     Ok(ready.cloned())
 }
@@ -274,6 +286,14 @@ pub fn next_task_in(dir: &Path, deliverable: Option<&str>) -> Result<Option<Back
     let next = tasks.iter().find(|t| {
         deliverable.is_none_or(|id| t.deliverable == id)
             && t.status() == TaskStatus::Pending
+            && runs.get(&t.deliverable).is_none_or(|run| {
+                !matches!(
+                    run.status,
+                    DeliverableStatus::Drafting
+                        | DeliverableStatus::Stale
+                        | DeliverableStatus::Superseded
+                )
+            })
             && waits_for(t, &tasks, &deliverables, &runs).is_empty()
     });
     Ok(next.cloned())
@@ -295,12 +315,106 @@ pub fn waiting_tasks(dir: &Path) -> Result<Vec<(String, Vec<String>)>> {
     Ok(waiting.collect())
 }
 
-fn next_id(prefix: &str, ids: impl Iterator<Item = String>) -> String {
-    let max = ids
-        .filter_map(|id| id.strip_prefix(prefix).and_then(|r| r.parse::<u64>().ok()))
+fn id_max(prefix: &str, ids: impl Iterator<Item = String>) -> u64 {
+    ids.filter_map(|id| id.strip_prefix(prefix).and_then(|r| r.parse::<u64>().ok()))
         .max()
-        .unwrap_or(0);
-    format!("{prefix}{}", max + 1)
+        .unwrap_or(0)
+}
+
+struct MutationLocks {
+    _backlog: crate::harness::lock::Guard,
+    _state: crate::harness::lock::Guard,
+    _increments: crate::harness::lock::Guard,
+    _run: crate::harness::lock::Guard,
+}
+
+/// One consistent order for plan mutation and checksum/increment/run updates.
+fn mutation_locks() -> MutationLocks {
+    let backlog = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let state = crate::harness::lock::hold(&crate::harness::lock::STATE);
+    let increments = crate::harness::lock::hold(&crate::harness::lock::INCREMENTS);
+    let run = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    MutationLocks {
+        _backlog: backlog,
+        _state: state,
+        _increments: increments,
+        _run: run,
+    }
+}
+
+fn ensure_plan_target(
+    dir: &Path,
+    id: &str,
+    status: crate::harness::run::DeliverableStatus,
+) -> Result<()> {
+    match crate::harness::lane::current() {
+        crate::harness::lane::Lane::Plan => {
+            if !matches!(
+                status,
+                DeliverableStatus::Drafting
+                    | DeliverableStatus::Planned
+                    | DeliverableStatus::Stale
+            ) {
+                bail!(
+                    "Deliverable `{id}` is {}: active or completed EXEC work is frozen; create follow-up work in the new increment",
+                    status.as_str()
+                );
+            }
+        }
+        crate::harness::lane::Lane::Build => {
+            if matches!(
+                status,
+                DeliverableStatus::Drafting
+                    | DeliverableStatus::Stale
+                    | DeliverableStatus::Superseded
+            ) {
+                bail!(
+                    "Deliverable `{id}` is {}: Exec cannot mutate deliverables owned by Plan",
+                    status.as_str()
+                );
+            }
+            if let Some(active) = crate::harness::run::building_deliverable(dir)?
+                && active != id
+            {
+                bail!("Deliverable `{id}` is not the active Exec deliverable (`{active}`)");
+            }
+        }
+        crate::harness::lane::Lane::Design => {}
+    }
+    Ok(())
+}
+
+fn ensure_supersensible(
+    dir: &Path,
+    id: &str,
+    status: crate::harness::run::DeliverableStatus,
+) -> Result<()> {
+    if status == DeliverableStatus::Superseded
+        && crate::harness::lane::current() != crate::harness::lane::Lane::Build
+    {
+        return Ok(());
+    }
+    ensure_plan_target(dir, id, status)?;
+    if !matches!(
+        status,
+        DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) {
+        bail!(
+            "Deliverable `{id}` is {}: only drafting, planned, or stale work can be superseded",
+            status.as_str()
+        );
+    }
+    Ok(())
+}
+
+fn ensure_new_increment(increment: &str) -> Result<()> {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        && let Some(active) = crate::harness::plan::active_increment()
+        && active != increment
+    {
+        bail!("New deliverables belong to {active}, not {increment}");
+    }
+    Ok(())
 }
 
 fn deliverable_mut<'a>(
@@ -312,6 +426,7 @@ fn deliverable_mut<'a>(
 }
 
 fn check_deliverable_dependencies(
+    dir: &Path,
     deliverables: &[Deliverable],
     id: &str,
     depends_on: &[String],
@@ -323,6 +438,9 @@ fn check_deliverable_dependencies(
         if !deliverables.iter().any(|d| d.id == *dep) {
             bail!("Deliverable `{dep}` not found in `backlog.yaml`");
         }
+        if run::deliverable_run(dir, dep)?.status.is_superseded() {
+            bail!("Deliverable `{dep}` is superseded and cannot satisfy a dependency");
+        }
     }
     Ok(())
 }
@@ -330,7 +448,25 @@ fn check_deliverable_dependencies(
 /// Returns the id it gets. `deliverable.id` and `deliverable.tasks` are ignored: the
 /// backlogger adds the tasks.
 pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    add_deliverable_inner(dir, deliverable, true)
+}
+
+/// Harness-owned follow-up work, assigned explicitly to its new increment.
+pub fn add_followup_deliverable(
+    dir: &Path,
+    mut deliverable: Deliverable,
+    increment: String,
+) -> Result<String> {
+    deliverable.increment = increment;
+    add_deliverable_inner(dir, deliverable, false)
+}
+
+fn add_deliverable_inner(
+    dir: &Path,
+    deliverable: Deliverable,
+    check_owner: bool,
+) -> Result<String> {
+    let _locks = mutation_locks();
     if deliverable.title.trim().is_empty() {
         bail!("`add_deliverable` requires a non-empty `title`");
     }
@@ -345,11 +481,12 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
     };
     // The increment being planned, unless the harness gives one: agents cannot.
     let increment = match deliverable.increment.is_empty() {
-        true => crate::harness::increments::current(dir)?
-            .map(|v| v.id)
-            .unwrap_or_default(),
+        true => crate::harness::increments::planning_id(dir)?.unwrap_or_default(),
         false => deliverable.increment.clone(),
     };
+    if check_owner {
+        ensure_new_increment(&increment)?;
+    }
     let deliverable = Deliverable {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
@@ -358,14 +495,20 @@ pub fn add_deliverable(dir: &Path, deliverable: Deliverable) -> Result<String> {
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;
-    let id = next_id("D-", deliverables.iter().map(|d| d.id.clone()));
-    check_deliverable_dependencies(&deliverables, &id, &deliverable.depends_on)?;
+    let id = run::allocate_deliverable_id(
+        dir,
+        id_max("D-", deliverables.iter().map(|d| d.id.clone())),
+        |id| check_deliverable_dependencies(dir, &deliverables, id, &deliverable.depends_on),
+    )?;
     deliverables.push(Deliverable {
         id: id.clone(),
         tasks: Vec::new(),
         ..deliverable
     });
     save_deliverables(dir, &deliverables)?;
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
+        run::set_deliverable_drafting(dir, &id)?;
+    }
     Ok(id)
 }
 
@@ -382,10 +525,12 @@ pub struct DeliverableChange {
 }
 
 pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _locks = mutation_locks();
+    let status = run::deliverable_run(dir, id)?.status;
+    ensure_plan_target(dir, id, status)?;
     let mut deliverables = load_deliverables(dir)?;
     if let Some(depends_on) = &change.depends_on {
-        check_deliverable_dependencies(&deliverables, id, depends_on)?;
+        check_deliverable_dependencies(dir, &deliverables, id, depends_on)?;
     }
     let deliverable = deliverable_mut(&mut deliverables, id)?;
     if let Some(title) = change.title.filter(|v| !v.trim().is_empty()) {
@@ -411,16 +556,20 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     if let Some(removes) = change.removes {
         deliverable.removes = removes;
     }
-    // Planned again: from the increment being designed.
-    let status = run::deliverable_run(dir, id)?.status;
+    // Plan and direct planning callers replan; Build preserves ownership.
     if matches!(
         status,
-        DeliverableStatus::Planned | DeliverableStatus::Stale
-    ) {
-        let increment = crate::harness::increments::current(dir)?;
-        deliverable.increment = increment.map(|v| v.id).unwrap_or_default();
+        DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) && crate::harness::lane::current() != crate::harness::lane::Lane::Build
+    {
+        let increment = crate::harness::increments::planning_id(dir)?;
+        deliverable.increment = increment.unwrap_or_default();
         deliverable.planned_at = crate::harness::outline::head_commit();
-        run::refresh(dir, id)?;
+        if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
+            run::set_deliverable_drafting(dir, id)?;
+        } else {
+            run::refresh(dir, id)?;
+        }
     }
     let mut event = None;
     let acceptance = change.acceptance.map(|v| v.trim().to_string());
@@ -438,51 +587,83 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     }
 }
 
-/// Refused once one of its tasks is closed, or while another deliverable depends on it.
-pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+/// Releases a drafted deliverable so Exec can pick it up immediately without waiting for
+/// the rest of the increment's deliverables.
+pub fn release_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _locks = mutation_locks();
     let mut deliverables = load_deliverables(dir)?;
-    let deliverable = deliverable_mut(&mut deliverables, id)?.clone();
-    let status = run::deliverable_run(dir, id)?.status;
-    if !matches!(
-        status,
-        DeliverableStatus::Planned | DeliverableStatus::Stale
-    ) {
+    let deliverable_runs = run::load_deliverable_runs(dir)?;
+    let task_runs = run::load_runs(dir)?;
+    let deliverable = deliverables
+        .iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+    let status = deliverable_runs
+        .get(id)
+        .map(|v| v.status)
+        .unwrap_or_default();
+    if status == DeliverableStatus::Planned {
+        return Ok(());
+    }
+    if status != DeliverableStatus::Drafting {
         bail!(
-            "Deliverable `{id}` locked: it is {}, removal forbidden",
+            "Deliverable `{id}` is {}: only a drafting deliverable can be released (call `update_deliverable` first if it is stale)",
             status.as_str()
         );
     }
+    let errors = check_deliverable_ready(&deliverables, deliverable, &deliverable_runs, &task_runs);
+    if !errors.is_empty() {
+        bail!(
+            "`release_deliverable` rejected for `{id}`:\n- {}",
+            errors.join("\n- ")
+        );
+    }
+    let deliverable = deliverable_mut(&mut deliverables, id)?;
+    deliverable.planned_at = crate::harness::outline::head_commit();
+    save_deliverables(dir, &deliverables)?;
+    run::release_deliverable(dir, id)?;
+    if !crate::harness::build::is_running()
+        && dir.join("review.md").exists()
+        && crate::harness::state::simple_state(dir, "review.md")?.verdict
+            != Some(crate::harness::state::Verdict::Pending)
+    {
+        crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+    }
+    Ok(())
+}
+
+/// Supersedes a not-started deliverable and its pending tasks, preserving every entry.
+pub fn remove_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _locks = mutation_locks();
+    let deliverables = load_deliverables(dir)?;
+    let deliverable = deliverables
+        .iter()
+        .find(|d| d.id == id)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+    let status = run::deliverable_run(dir, id)?.status;
+    ensure_supersensible(dir, id, status)?;
     let tasks = load_backlog(dir)?;
     if let Some(task) = tasks
         .iter()
-        .find(|t| t.deliverable == id && t.status().is_closed())
+        .find(|t| t.deliverable == id && t.status().is_closed() && !t.status().is_superseded())
     {
         bail!(
-            "Deliverable `{id}` locked: its task `{}` is `{}`, removal forbidden",
+            "Deliverable `{id}` locked: its task `{}` is `{}`, supersession forbidden",
             task.id,
             task.status().as_str()
         );
     }
-    if let Some(other) = deliverables
-        .iter()
-        .find(|d| d.depends_on.iter().any(|v| v == id))
-    {
-        bail!(
-            "Deliverable `{id}` referenced in the `depends_on` of `{}`, removal forbidden",
-            other.id
-        );
-    }
-    deliverables.retain(|d| d.id != id);
-    save_deliverables(dir, &deliverables)?;
     for task in &deliverable.tasks {
-        run::forget(dir, &task.id)?;
-        crate::harness::lead::forget(dir, &task.id);
+        if run::task_run(dir, &task.id)?.status == TaskStatus::Pending {
+            run::supersede_task(dir, &task.id)?;
+        }
     }
-    run::forget_deliverable(dir, id)
+    run::supersede_deliverable(dir, id)
 }
 
 fn check_task_dependencies(
+    dir: &Path,
     deliverable: &Deliverable,
     task_id: &str,
     depends_on: &[String],
@@ -498,39 +679,53 @@ fn check_task_dependencies(
                 deliverable.id
             );
         }
+        if run::task_run(dir, dep)?.status.is_superseded() {
+            bail!("Task `{dep}` is superseded and cannot satisfy a dependency");
+        }
     }
     Ok(())
 }
 
 /// Returns the id it gets, unique across deliverables. `task.id` is ignored.
 pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<String> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _locks = mutation_locks();
     if task.title.trim().is_empty() {
         bail!("`add_task` requires a non-empty `title`");
+    }
+    let status = run::deliverable_run(dir, deliverable_id)?.status;
+    ensure_plan_target(dir, deliverable_id, status)?;
+    let plan_lane = crate::harness::lane::current() == crate::harness::lane::Lane::Plan;
+    let allowed = match (plan_lane, status) {
+        (
+            true,
+            DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale,
+        ) => true,
+        (false, DeliverableStatus::Planned | DeliverableStatus::Building) => true,
+        _ => false,
+    };
+    if !allowed {
+        bail!(
+            "Deliverable `{deliverable_id}` is {}: it cannot take a task in this lane and state",
+            status.as_str()
+        );
     }
     let mut deliverables = load_deliverables(dir)?;
     let all_ids = deliverables
         .iter()
         .flat_map(|d| d.tasks.iter().map(|t| t.id.clone()));
-    let id = next_id("T-", all_ids.collect::<Vec<_>>().into_iter());
-    let status = run::deliverable_run(dir, deliverable_id)?.status;
-    if !matches!(
-        status,
-        DeliverableStatus::Planned | DeliverableStatus::Building
-    ) {
-        bail!(
-            "Deliverable `{deliverable_id}` is {}: it takes a task only while planned or \
-             building, as a review that asks for changes reopens it",
-            status.as_str()
-        );
-    }
+    let minimum = id_max("T-", all_ids);
     let deliverable = deliverable_mut(&mut deliverables, deliverable_id)?;
-    check_task_dependencies(deliverable, &id, &task.depends_on)?;
+    let id = run::allocate_task_id(dir, minimum, |id| {
+        check_task_dependencies(dir, deliverable, id, &task.depends_on)
+    })?;
     deliverable.tasks.push(PlannedTask {
         id: id.clone(),
         ..task
     });
     save_deliverables(dir, &deliverables)?;
+    if plan_lane && status != DeliverableStatus::Drafting {
+        run::set_deliverable_drafting(dir, deliverable_id)?;
+    }
     Ok(id)
 }
 
@@ -556,122 +751,221 @@ pub fn update_task(
     notes: Option<&str>,
     oracle: Option<&str>,
 ) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _locks = mutation_locks();
+    let task = read_task(dir, task_id)?;
+    let status = run::deliverable_run(dir, &task.deliverable)?.status;
+    ensure_plan_target(dir, &task.deliverable, status)?;
     let mut deliverables = load_deliverables(dir)?;
     let (d, t) = locate(&deliverables, task_id)?;
     if let Some(depends_on) = depends_on {
-        check_task_dependencies(&deliverables[d], task_id, depends_on)?;
+        check_task_dependencies(dir, &deliverables[d], task_id, depends_on)?;
     }
-    let task = &mut deliverables[d].tasks[t];
+    let task_entry = &mut deliverables[d].tasks[t];
     if let Some(depends_on) = depends_on {
-        task.depends_on = depends_on.to_vec();
+        task_entry.depends_on = depends_on.to_vec();
     }
     if let Some(c) = covers {
-        task.covers = c.to_vec();
+        task_entry.covers = c.to_vec();
     }
     if let Some(n) = notes
         && !n.trim().is_empty()
     {
-        task.notes = n.to_string();
+        task_entry.notes = n.to_string();
     }
     let mut event = None;
-    if let Some(o) = oracle.filter(|v| !v.trim().is_empty() && v.trim() != task.oracle) {
-        event = Some(format!("oracle `{}` -> `{}`", task.oracle, o.trim()));
-        task.oracle = o.trim().to_string();
+    if let Some(o) = oracle.filter(|v| !v.trim().is_empty() && v.trim() != task_entry.oracle) {
+        event = Some(format!("oracle `{}` -> `{}`", task_entry.oracle, o.trim()));
+        task_entry.oracle = o.trim().to_string();
     }
     save_deliverables(dir, &deliverables)?;
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        && status != DeliverableStatus::Drafting
+    {
+        run::set_deliverable_drafting(dir, &task.deliverable)?;
+    }
     match event {
         Some(event) => run::record(dir, task_id, &event),
         None => Ok(()),
     }
 }
 
-/// Refused for a closed task, or one that another task depends on.
+/// Supersedes a pending task without removing it or its execution history.
 pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _locks = mutation_locks();
     let task = read_task(dir, task_id)?;
-    if task.status().is_closed() {
+    let live_status = run::task_run(dir, task_id)?.status;
+    if live_status.is_closed() && !live_status.is_superseded() {
         bail!(
-            "Task `{task_id}` locked: status `{}`, removal forbidden",
-            task.status().as_str()
+            "Task `{task_id}` locked: status `{}`, supersession forbidden",
+            live_status.as_str()
         );
     }
-    let mut deliverables = load_deliverables(dir)?;
-    let (d, _) = locate(&deliverables, task_id)?;
-    let tasks = &mut deliverables[d].tasks;
-    if tasks
-        .iter()
-        .any(|t| t.id != task_id && t.depends_on.iter().any(|v| v == task_id))
-    {
-        bail!("Task `{task_id}` referenced in the `depends_on` of another task, removal forbidden");
+    let status = run::deliverable_run(dir, &task.deliverable)?.status;
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        if status != DeliverableStatus::Building {
+            ensure_supersensible(dir, &task.deliverable, status)?;
+        }
+    } else {
+        ensure_supersensible(dir, &task.deliverable, status)?;
+        if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+            && !matches!(
+                status,
+                DeliverableStatus::Drafting | DeliverableStatus::Superseded
+            )
+        {
+            run::set_deliverable_drafting(dir, &task.deliverable)?;
+        }
     }
-    tasks.retain(|t| t.id != task_id);
-    save_deliverables(dir, &deliverables)?;
-    run::forget(dir, task_id)?;
-    crate::harness::lead::forget(dir, task_id);
-    Ok(())
+    run::supersede_task(dir, task_id)
 }
 
 /// What keeps the plan from being locked, each as a sentence. Empty when it can be.
+#[cfg(test)]
 pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<String> {
+    check_plan_with_status(
+        deliverables,
+        objectives,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+    )
+}
+
+/// As `check_plan`, with execution statuses so superseded work does not count as coverage.
+fn check_deliverable_fields(
+    deliverable: &Deliverable,
+    known: &BTreeSet<&str>,
+    deliverable_runs: &BTreeMap<String, DeliverableRun>,
+    task_runs: &BTreeMap<String, TaskRun>,
+    errors: &mut Vec<String>,
+) {
+    let id = &deliverable.id;
+    if !deliverable.tasks.iter().any(|task| {
+        !task_runs
+            .get(&task.id)
+            .is_some_and(|run| run.status.is_superseded())
+    }) {
+        errors.push(format!("{id} has no task"));
+    }
+    if deliverable.acceptance_command().is_empty() {
+        errors.push(format!("{id} has no `acceptance` command"));
+    }
+    if deliverable.covers.is_empty() && deliverable.removes.is_empty() {
+        errors.push(format!("{id} covers no objective"));
+    }
+    for dep in &deliverable.depends_on {
+        if !known.contains(dep.as_str()) {
+            errors.push(format!("{id} depends on `{dep}`, which does not exist"));
+        }
+        if deliverable_runs
+            .get(dep)
+            .is_some_and(|run| run.status.is_superseded())
+        {
+            errors.push(format!("{id} depends on superseded `{dep}`"));
+        }
+    }
+    let ids: BTreeSet<&str> = deliverable.tasks.iter().map(|t| t.id.as_str()).collect();
+    for task in deliverable.tasks.iter().filter(|task| {
+        !task_runs
+            .get(&task.id)
+            .is_some_and(|run| run.status.is_superseded())
+    }) {
+        for dep in task.depends_on.iter().filter(|v| !ids.contains(v.as_str())) {
+            errors.push(format!(
+                "{} depends on `{dep}`, which is not a task of {id}",
+                task.id
+            ));
+        }
+        for dep in &task.depends_on {
+            if task_runs
+                .get(dep)
+                .is_some_and(|run| run.status.is_superseded())
+            {
+                errors.push(format!("{} depends on superseded `{dep}`", task.id));
+            }
+        }
+        let outside: Vec<&str> = task
+            .covers
+            .iter()
+            .filter(|v| !deliverable.covers.contains(v) && !deliverable.removes.contains(v))
+            .map(String::as_str)
+            .collect();
+        if !outside.is_empty() {
+            errors.push(format!(
+                "{} covers {}, which {id} does not",
+                task.id,
+                outside.join(", ")
+            ));
+        }
+    }
+    for objective in deliverable.covers.iter().chain(&deliverable.removes) {
+        let is_covered = deliverable.tasks.iter().any(|t| {
+            !task_runs
+                .get(&t.id)
+                .is_some_and(|run| run.status.is_superseded())
+                && t.covers.contains(objective)
+                && t.covers.len() <= MAX_COVERS_PER_TASK
+        });
+        if !is_covered {
+            errors.push(format!("no task of {id} covers {objective}"));
+        }
+    }
+}
+
+fn check_deliverable_ready(
+    deliverables: &[Deliverable],
+    deliverable: &Deliverable,
+    deliverable_runs: &BTreeMap<String, DeliverableRun>,
+    task_runs: &BTreeMap<String, TaskRun>,
+) -> Vec<String> {
+    let known: BTreeSet<&str> = deliverables.iter().map(|d| d.id.as_str()).collect();
     let mut errors = Vec::new();
-    if deliverables.is_empty() {
+    check_deliverable_fields(
+        deliverable,
+        &known,
+        deliverable_runs,
+        task_runs,
+        &mut errors,
+    );
+    if let Some(cycle) = dependency_cycle(deliverables) {
+        errors.push(format!("the deliverables depend on each other: {cycle}"));
+    }
+    errors
+}
+
+/// As `check_plan`, with execution statuses so superseded work does not count as coverage.
+pub fn check_plan_with_status(
+    deliverables: &[Deliverable],
+    objectives: &[String],
+    deliverable_runs: &BTreeMap<String, DeliverableRun>,
+    task_runs: &BTreeMap<String, TaskRun>,
+) -> Vec<String> {
+    let active: Vec<&Deliverable> = deliverables
+        .iter()
+        .filter(|d| {
+            !deliverable_runs
+                .get(&d.id)
+                .is_some_and(|run| run.status.is_superseded())
+        })
+        .collect();
+    let mut errors = Vec::new();
+    if active.is_empty() {
         errors.push("there is no deliverable: add them with `add_deliverable`".to_string());
     }
     let known: BTreeSet<&str> = deliverables.iter().map(|d| d.id.as_str()).collect();
-    for deliverable in deliverables {
-        let id = &deliverable.id;
-        if deliverable.tasks.is_empty() {
-            errors.push(format!("{id} has no task"));
-        }
-        if deliverable.acceptance_command().is_empty() {
-            errors.push(format!("{id} has no `acceptance` command"));
-        }
-        if deliverable.covers.is_empty() && deliverable.removes.is_empty() {
-            errors.push(format!("{id} covers no objective"));
-        }
-        for dep in &deliverable.depends_on {
-            if !known.contains(dep.as_str()) {
-                errors.push(format!("{id} depends on `{dep}`, which does not exist"));
-            }
-        }
-        let ids: BTreeSet<&str> = deliverable.tasks.iter().map(|t| t.id.as_str()).collect();
-        for task in &deliverable.tasks {
-            for dep in task.depends_on.iter().filter(|v| !ids.contains(v.as_str())) {
-                errors.push(format!(
-                    "{} depends on `{dep}`, which is not a task of {id}",
-                    task.id
-                ));
-            }
-            let outside: Vec<&str> = task
-                .covers
-                .iter()
-                .filter(|v| !deliverable.covers.contains(v) && !deliverable.removes.contains(v))
-                .map(String::as_str)
-                .collect();
-            if !outside.is_empty() {
-                errors.push(format!(
-                    "{} covers {}, which {id} does not",
-                    task.id,
-                    outside.join(", ")
-                ));
-            }
-        }
-        for objective in deliverable.covers.iter().chain(&deliverable.removes) {
-            let is_covered = deliverable
-                .tasks
-                .iter()
-                .any(|t| t.covers.contains(objective) && t.covers.len() <= MAX_COVERS_PER_TASK);
-            if !is_covered {
-                errors.push(format!("no task of {id} covers {objective}"));
-            }
-        }
+    for deliverable in &active {
+        check_deliverable_fields(
+            deliverable,
+            &known,
+            deliverable_runs,
+            task_runs,
+            &mut errors,
+        );
     }
     if let Some(cycle) = dependency_cycle(deliverables) {
         errors.push(format!("the deliverables depend on each other: {cycle}"));
     }
     for objective in objectives {
-        if !deliverables.iter().any(|d| d.covers.contains(objective)) {
+        if !active.iter().any(|d| d.covers.contains(objective)) {
             errors.push(format!("no deliverable covers {objective}"));
         }
     }
@@ -694,13 +988,27 @@ pub fn check_increment(
     {
         errors.push(format!(
             "{} is stale, as {} changed some of its objectives: plan it again with \
-             `update_deliverable`, or remove it",
+             `update_deliverable` (then `release_deliverable`), or remove it",
             deliverable.id, increment.id
+        ));
+    }
+    for deliverable in deliverables
+        .iter()
+        .filter(|d| d.increment == increment.id && status(d) == DeliverableStatus::Drafting)
+    {
+        errors.push(format!(
+            "{} is still drafting: call `release_deliverable` once its tasks are ready",
+            deliverable.id
         ));
     }
     let of_it: Vec<&Deliverable> = deliverables
         .iter()
-        .filter(|d| d.increment == increment.id)
+        .filter(|d| {
+            d.increment == increment.id
+                && !runs
+                    .get(&d.id)
+                    .is_some_and(|run| run.status.is_superseded())
+        })
         .collect();
     for objective in increment.added.iter().chain(&increment.changed) {
         if !of_it.iter().any(|d| d.covers.contains(objective)) {
@@ -712,10 +1020,11 @@ pub fn check_increment(
         }
     }
     let started = |d: &&Deliverable| {
-        !matches!(
-            status(d),
-            DeliverableStatus::Planned | DeliverableStatus::Stale
-        )
+        !status(d).is_superseded()
+            && !matches!(
+                status(d),
+                DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+            )
     };
     for objective in &increment.removed {
         let delivered = deliverables
@@ -733,7 +1042,7 @@ pub fn check_increment(
     errors
 }
 
-/// The planned deliverables whose objectives `increment` changed or removed.
+/// The planned or drafting deliverables whose objectives `increment` changed or removed.
 pub fn outdated_by(
     deliverables: &[Deliverable],
     increment: &crate::harness::increments::Increment,
@@ -743,12 +1052,15 @@ pub fn outdated_by(
         let changed = increment.changed.iter().chain(&increment.removed);
         changed.into_iter().any(|v| d.covers.contains(v))
     };
-    let planned = |d: &&Deliverable| {
-        runs.get(&d.id).map(|v| v.status).unwrap_or_default() == DeliverableStatus::Planned
+    let not_started = |d: &&Deliverable| {
+        matches!(
+            runs.get(&d.id).map(|v| v.status).unwrap_or_default(),
+            DeliverableStatus::Drafting | DeliverableStatus::Planned
+        )
     };
     deliverables
         .iter()
-        .filter(planned)
+        .filter(not_started)
         .filter(touched)
         .map(|d| d.id.clone())
         .collect()
@@ -812,6 +1124,18 @@ pub fn validate_dispatch_task(dir: &Path, task_id: &str) -> Result<BacklogTask> 
         bail!(
             "Task `{task_id}` already `{}` — not dispatchable",
             task.status().as_str()
+        );
+    }
+    if runs.get(&task.deliverable).is_some_and(|run| {
+        matches!(
+            run.status,
+            DeliverableStatus::Drafting | DeliverableStatus::Stale | DeliverableStatus::Superseded
+        )
+    }) {
+        bail!(
+            "Task `{task_id}` belongs to {} deliverable `{}` — not dispatchable",
+            runs[&task.deliverable].status.as_str(),
+            task.deliverable
         );
     }
     let unresolved = waits_for(task, &tasks, &deliverables, &runs);
@@ -953,9 +1277,10 @@ pub fn planned(id: &str, title: &str, depends_on: &[&str]) -> PlannedTask {
 mod tests {
     use super::{
         Deliverable, PlannedTask, accept_task, add_deliverable, add_task,
-        all_deliverables_finished, all_tasks_done, build_task_context, check_plan, load_backlog,
-        load_deliverables, mark_task_done, next_deliverable, next_pending_task, planned,
-        remove_deliverable, remove_task, seed_backlog, validate_dispatch_task,
+        all_deliverables_finished, all_tasks_done, build_task_context, check_plan,
+        has_pending_plan_deliverables, load_backlog, load_deliverables, mark_task_done,
+        next_deliverable, next_pending_task, planned, release_deliverable, remove_deliverable,
+        remove_task, seed_backlog, update_deliverable, update_task, validate_dispatch_task,
     };
     use crate::harness::run::{self, TaskStatus};
     use std::env;
@@ -1048,8 +1373,217 @@ mod tests {
         assert!(remove_task(&dir, "T-1").is_err());
         remove_task(&dir, "T-2").unwrap();
         let tasks = load_backlog(&dir).unwrap();
-        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks.len(), 2, "supersession retains the plan entry");
         assert_eq!(tasks[0].status(), TaskStatus::Done);
+        assert_eq!(tasks[1].status(), TaskStatus::Superseded);
+        let run = fs::read_to_string(dir.join("run.yaml")).unwrap();
+        assert!(run.contains("superseded"), "{run}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plan_cannot_mutate_active_exec_work_and_supersession_retains_ids() {
+        struct ResetLane;
+        impl Drop for ResetLane {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+            }
+        }
+
+        let dir = tmp_dir("active-mutation");
+        add_deliverable(&dir, deliverable("active", &["OBJ-1"], &[])).unwrap();
+        add_deliverable(&dir, deliverable("pending", &["OBJ-2"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("active task", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-2", covering("pending task", &["OBJ-2"], &[])).unwrap();
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        let _reset = ResetLane;
+        let change = super::DeliverableChange {
+            title: Some("changed by I-2".into()),
+            ..Default::default()
+        };
+        assert!(update_deliverable(&dir, "D-1", change).is_err());
+        assert!(update_task(&dir, "T-1", None, Some(&["OBJ-2".into()]), None, None).is_err());
+        assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
+        assert!(remove_task(&dir, "T-1").is_err());
+        assert!(remove_deliverable(&dir, "D-1").is_err());
+        assert_eq!(load_deliverables(&dir).unwrap()[0].title, "active");
+
+        remove_deliverable(&dir, "D-2").unwrap();
+        remove_task(&dir, "T-2").unwrap();
+        remove_deliverable(&dir, "D-2").unwrap();
+        assert_eq!(
+            run::deliverable_run(&dir, "D-2").unwrap().status,
+            run::DeliverableStatus::Superseded
+        );
+        assert_eq!(load_backlog(&dir).unwrap()[1].status(), TaskStatus::Superseded);
+        assert_eq!(
+            run::deliverable_run(&dir, "D-2")
+                .unwrap()
+                .history
+                .iter()
+                .filter(|event| event.as_str() == "superseded")
+                .count(),
+            1
+        );
+        assert!(validate_dispatch_task(&dir, "T-2").is_err());
+        assert_eq!(load_deliverables(&dir).unwrap().len(), 2);
+
+        let deliverable_runs = run::load_deliverable_runs(&dir).unwrap();
+        let task_runs = run::load_runs(&dir).unwrap();
+        let objectives = vec!["OBJ-1".to_string(), "OBJ-2".to_string()];
+        let errors = super::check_plan_with_status(
+            &load_deliverables(&dir).unwrap(),
+            &objectives,
+            &deliverable_runs,
+            &task_runs,
+        );
+        assert!(errors.iter().any(|error| error.contains("OBJ-2")), "{errors:?}");
+
+        add_deliverable(&dir, deliverable("replacement", &["OBJ-2"], &[])).unwrap();
+        assert_eq!(
+            add_task(&dir, "D-3", covering("replacement task", &["OBJ-2"], &[])).unwrap(),
+            "T-3",
+            "failed mutations and supersession never reuse or burn IDs"
+        );
+        run::finish_deliverable(&dir, "D-1", false, "head").unwrap();
+        run::start_review(&dir, "D-1").unwrap();
+        run::approve_deliverable(&dir, "D-1").unwrap();
+        assert!(next_deliverable(&dir).unwrap().is_none(), "D-3 is drafting");
+        release_deliverable(&dir, "D-3").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-3");
+
+        let deliverable_runs = run::load_deliverable_runs(&dir).unwrap();
+        let task_runs = run::load_runs(&dir).unwrap();
+        let errors = super::check_plan_with_status(
+            &load_deliverables(&dir).unwrap(),
+            &objectives,
+            &deliverable_runs,
+            &task_runs,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn drafting_deliverables_wait_for_release_then_start_while_plan_continues() {
+        struct ResetLanes;
+        impl Drop for ResetLanes {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
+
+        let dir = tmp_dir("early-release");
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
+        let _reset = ResetLanes;
+
+        // D-1 starts in Drafting and cannot be released until it has a covering task.
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        assert_eq!(
+            run::deliverable_run(&dir, "D-1").unwrap().status,
+            run::DeliverableStatus::Drafting
+        );
+        assert!(next_deliverable(&dir).unwrap().is_none());
+        assert!(has_pending_plan_deliverables(&dir).unwrap());
+        assert!(release_deliverable(&dir, "D-1").is_err());
+
+        add_task(&dir, "D-1", covering("task one", &["OBJ-1"], &[])).unwrap();
+        release_deliverable(&dir, "D-1").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+
+        // D-2 is still drafting while Exec starts D-1.
+        add_deliverable(&dir, deliverable("second", &["OBJ-2"], &[])).unwrap();
+        assert!(has_pending_plan_deliverables(&dir).unwrap());
+        run::start_deliverable(&dir, "D-1", "base").unwrap();
+        assert!(update_deliverable(
+            &dir,
+            "D-1",
+            super::DeliverableChange {
+                title: Some("frozen".into()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+
+        run::build_and_approve(&dir, "D-1").unwrap();
+        // D-1 finished while D-2 is still drafting: Exec must wait, not run D-2.
+        assert!(next_deliverable(&dir).unwrap().is_none());
+        assert!(!all_deliverables_finished(&dir).unwrap());
+        assert!(has_pending_plan_deliverables(&dir).unwrap());
+
+        add_task(&dir, "D-2", covering("task two", &["OBJ-2"], &[])).unwrap();
+        release_deliverable(&dir, "D-2").unwrap();
+        assert!(!has_pending_plan_deliverables(&dir).unwrap());
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replanning_or_editing_a_released_deliverable_in_plan_returns_it_to_drafting() {
+        struct ResetLanes;
+        impl Drop for ResetLanes {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
+
+        let dir = tmp_dir("replan-drafting");
+        add_deliverable(&dir, deliverable("original", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("t1", &["OBJ-1"], &[])).unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        let _reset = ResetLanes;
+        update_deliverable(
+            &dir,
+            "D-1",
+            super::DeliverableChange {
+                title: Some("updated".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            run::deliverable_run(&dir, "D-1").unwrap().status,
+            run::DeliverableStatus::Drafting
+        );
+        assert!(next_deliverable(&dir).unwrap().is_none());
+
+        release_deliverable(&dir, "D-1").unwrap();
+        assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn superseded_dependencies_never_satisfy_dependents() {
+        let dir = tmp_dir("superseded-dependency");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("first task", &["OBJ-1"], &[])).unwrap();
+        add_task(
+            &dir,
+            "D-1",
+            covering("dependent", &["OBJ-1"], &["T-1"]),
+        )
+        .unwrap();
+        remove_task(&dir, "T-1").unwrap();
+
+        assert!(next_pending_task(&dir).unwrap().is_none());
+        assert!(validate_dispatch_task(&dir, "T-2").is_err());
+        let err = add_task(
+            &dir,
+            "D-1",
+            covering("another dependent", &["OBJ-1"], &["T-1"]),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("superseded"), "{err}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1125,12 +1659,6 @@ mod tests {
         add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
         add_deliverable(&dir, deliverable("second", &["OBJ-2"], &["D-1"])).unwrap();
         add_task(&dir, "D-1", covering("a", &["OBJ-1"], &[])).unwrap();
-        assert!(
-            remove_deliverable(&dir, "D-1")
-                .unwrap_err()
-                .to_string()
-                .contains("D-2")
-        );
         mark_task_done(&dir, "T-1").unwrap();
         remove_deliverable(&dir, "D-2").unwrap();
         assert!(
@@ -1139,7 +1667,12 @@ mod tests {
                 .to_string()
                 .contains("done")
         );
-        assert_eq!(load_deliverables(&dir).unwrap().len(), 1);
+        let retained = load_deliverables(&dir).unwrap();
+        assert_eq!(retained.len(), 2, "supersession retains the deliverable");
+        assert_eq!(
+            run::deliverable_run(&dir, "D-2").unwrap().status,
+            run::DeliverableStatus::Superseded
+        );
         let missing = Deliverable {
             acceptance: " ".into(),
             ..deliverable("third", &["OBJ-3"], &[])
@@ -1237,6 +1770,20 @@ mod tests {
         assert!(text.contains("\n\n- id: D-2"), "{text}");
         assert!(text.contains("\n\n  - id: T-2"), "{text}");
         assert!(text.contains("tasks:\n  - id: T-1"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn release_deliverable_rejects_unknown_id_and_try_start_skips_reclaimed_work() {
+        let dir = tmp_dir("unknown-release");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        let err = release_deliverable(&dir, "D-999").unwrap_err();
+        assert!(err.to_string().contains("D-999"), "{err}");
+        let run_err = run::release_deliverable(&dir, "D-999").unwrap_err();
+        assert!(run_err.to_string().contains("D-999"), "{run_err}");
+
+        run::set_deliverable_drafting(&dir, "D-1").unwrap();
+        assert!(!run::try_start_deliverable(&dir, "D-1", "base").unwrap());
         let _ = fs::remove_dir_all(&dir);
     }
 }

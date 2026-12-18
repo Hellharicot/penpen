@@ -112,6 +112,13 @@ impl NativeTools for HarnessTools {
         call: &ToolCall,
         abort_signal: Option<AbortSignal>,
     ) -> Option<Value> {
+        // A delegation waits for its subagent, whose own tools take this lock: taking it here
+        // too would deadlock. Every other harness tool is serialized with Git checkouts.
+        let _worktree = if is_delegate_tool(&call.name) {
+            None
+        } else {
+            Some(crate::harness::lock::WORKTREE.lock().await)
+        };
         let output = eval_tool(context, call, abort_signal).await?;
         // Now, as the user may change the documents while the next tools run.
         // The backlogger may have written before it failed.
@@ -170,11 +177,15 @@ async fn eval_tool(
     if is_control_tool(&call.name) {
         crate::harness::attempts::use_limits(&context.settings.harness_limits());
         crate::harness::stamp::use_settings(&context.settings.harness.read());
-        return Some(match check_report(context, call, abort_signal).await {
+        let output = match check_report(context, call, abort_signal).await {
             Ok(None) => eval_control(call),
             Ok(Some(refusal)) => refusal,
             Err(err) => error_output(&err),
-        });
+        };
+        if call.name == "release_deliverable" && output.get("error").is_none() {
+            crate::harness::repl::wake_build_on_release(context);
+        }
+        return Some(output);
     }
     if is_blackboard_tool(&call.name) {
         let role = current_pilot(context);
@@ -407,7 +418,7 @@ fn touches_started(dir: &Path, call: &ToolCall) -> bool {
     runs.get(&deliverable).is_some_and(|v| {
         !matches!(
             v.status,
-            DeliverableStatus::Planned | DeliverableStatus::Stale
+            DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
         )
     })
 }
@@ -1010,6 +1021,32 @@ mod tests {
 
     fn call(name: &str, args: Value) -> ToolCall {
         ToolCall::new(name.to_string(), args, Some(format!("id-{name}")))
+    }
+
+    #[tokio::test]
+    async fn harness_tools_wait_for_the_worktree_lock() {
+        let worktree = crate::harness::lock::WORKTREE.lock().await;
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            started_tx.send(()).unwrap();
+            let output = HarnessTools
+                .try_eval(&AppContext::default(), &call("read_specs", json!({})), None)
+                .await;
+            done_tx.send(output.is_some()).unwrap();
+        });
+        started_rx.await.unwrap();
+        tokio::task::yield_now().await;
+        assert!(matches!(
+            done_rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        drop(worktree);
+        let completed = tokio::time::timeout(std::time::Duration::from_secs(2), done_rx)
+            .await
+            .expect("the tool did not resume after the worktree lock was released");
+        assert!(completed.unwrap());
+        task.await.unwrap();
     }
 
     #[tokio::test]

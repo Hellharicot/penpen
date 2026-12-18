@@ -3,7 +3,7 @@
 //! its lock, and written whole, so that a reader never sees half of it.
 //!
 //! The locks are taken in one order, so that two of them never wait for each other:
-//! backlog, specs, state, increments, run, inbox. A function may take a later one while it
+//! worktree, then backlog, specs, state, increments, run, inbox. A function may take a later one while it
 //! holds an earlier one, never the other way round. The same thread may take a lock it
 //! holds again.
 use anyhow::{Context, Result};
@@ -20,6 +20,10 @@ pub static STATE: ReentrantMutex<()> = ReentrantMutex::new(());
 pub static INCREMENTS: ReentrantMutex<()> = ReentrantMutex::new(());
 pub static RUN: ReentrantMutex<()> = ReentrantMutex::new(());
 pub static INBOX: ReentrantMutex<()> = ReentrantMutex::new(());
+
+/// The process has one worktree: checkouts and merges wait for tools reading or writing it.
+/// Async so a lane can hold it across an awaited tool without blocking its runtime thread.
+pub static WORKTREE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn hold(lock: &'static ReentrantMutex<()>) -> Guard {
     lock.lock()

@@ -123,7 +123,7 @@ pub async fn open_document(settings: &Settings, dir: &Path, file: &str) {
 }
 
 /// Whether PenPen can still read it.
-fn check_document(dir: &Path, file: &str) -> Result<()> {
+pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
     match file {
         "specs.yaml" => read_specs(dir).map(|_| ()),
         "backlog.yaml" => load_backlog(dir).map(|_| ()),

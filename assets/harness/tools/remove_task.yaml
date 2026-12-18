@@ -1,5 +1,8 @@
 name: remove_task
-description: Removes a task from backlog.yaml.
+description: >-
+  Marks a pending task as superseded while preserving its backlog entry and
+  execution history. Refused for active or completed EXEC work. Dependents stay
+  pending and must be replanned; a superseded prerequisite never satisfies them.
 parameters:
   type: object
   properties:

@@ -6,7 +6,7 @@
 //! It only says what PenPen knows: approving a commit is not proof that it was read.
 use crate::config::settings::{AskBefore, CommitSignature, HarnessSettings};
 use crate::harness::approval::Decision;
-use crate::harness::backlog::{BacklogTask, load_backlog};
+use crate::harness::backlog::BacklogTask;
 use crate::harness::run::{DeliverableRun, DeliverableStatus, deliverable_run};
 use crate::utils::mascot::{Eye, still};
 
@@ -115,7 +115,7 @@ pub fn deliverable_stamp(
     final_review: Option<bool>,
 ) -> Result<Stamp> {
     let run = deliverable_run(dir, id)?;
-    let tasks: Vec<BacklogTask> = load_backlog(dir)?
+    let tasks: Vec<BacklogTask> = crate::harness::backlog::load_backlog(dir)?
         .into_iter()
         .filter(|t| t.deliverable == id)
         .collect();
