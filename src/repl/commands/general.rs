@@ -32,7 +32,7 @@ pub fn help(_call: &Invocation) -> Result<Flow> {
 
 In the TUI:
   Shift+Tab        cycle auto-approval mode (configured via tui.auto_modes)
-  Shift+Enter      insert a newline
+  Alt+Enter        insert a newline
   Ctrl+O           open the input buffer in $EDITOR
   Alt+N / Alt+W    open a new chat tab / close the current chat tab (CHAT mode)
   Alt+1..9         switch chat tabs (CHAT mode) or Design/Plan/Build circuits (CODE mode, Alt+S split)

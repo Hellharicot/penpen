@@ -2,7 +2,7 @@
 
 In CHAT mode, PenPen runs in a full-screen terminal UI: you talk with a model, or with an agent, which can use tools on your machine when you allow them. It suits questions and small tasks. For a whole feature, see [CODE Mode](code-mode.md).
 
-The input box completes commands, paths and models with Tab, persists input history in `~/.config/penpen/history.txt`, grows across multiple lines (`Shift+Enter`), opens in `$EDITOR` (`Ctrl+O`), and supports emacs or vi keybindings (`tui.keybindings` in `config.yaml`).
+The input box completes commands, paths and models with Tab, persists input history in `~/.config/penpen/history.txt`, grows across multiple lines (`Alt+Enter`), opens in `$EDITOR` (`Ctrl+O`), and supports emacs or vi keybindings (`tui.keybindings` in `config.yaml`).
 
 ## Commands
 
@@ -25,7 +25,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | Shortcut | Action |
 | --- | --- |
 | `Shift+Tab` | Cycle session auto-approval mode (`normal` → `test` → `yes_man`, configurable via `tui.auto_modes`) |
-| `Shift+Enter` | Insert a newline in the input box |
+| `Alt+Enter` | Insert a newline in the input box |
 | `Ctrl+O` | Open the current draft in `$VISUAL` / `$EDITOR` / `tui.editor` |
 | `Alt+N` / `Alt+W` | Open a new chat tab / close the active chat tab in CHAT mode (or click `[+]` / middle-click a tab) |
 | `Alt+1`..`Alt+9` (`F1`..`F9`) | Switch chat tabs in CHAT mode, or Design/Plan/Build circuits in CODE mode |
