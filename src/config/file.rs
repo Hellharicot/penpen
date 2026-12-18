@@ -223,6 +223,7 @@ impl ConfigFile {
                 stream: self.requests.stream,
                 system_prompt_date: self.requests.date,
                 auto_mode: AutoMode::Normal,
+                sync_on_startup: models.sync_on_startup,
             }),
             start: shared(self.start),
             search: shared(search),

@@ -16,7 +16,7 @@ mod stream_handler;
 mod tool;
 mod transport;
 
-pub use self::available_models::sync_models;
+pub use self::available_models::{sync_models, sync_models_report};
 pub use self::client_io::{ChatCompletionsData, ChatCompletionsOutput};
 pub use self::known_models::{check_clients, list_available_models, list_models};
 pub use self::message::{

@@ -501,6 +501,31 @@ pub async fn run(
         });
     }
 
+    // `models.sync_on_startup`: ask the configured providers for their models in the
+    // background, and offer to update `clients.yaml` when some changed. Never in ACP mode:
+    // `penpen acp` does not come here.
+    if config.settings.run.read().sync_on_startup {
+        let settings = config.settings.clone();
+        std::thread::Builder::new()
+            .name("penpen-sync-models".into())
+            .spawn(move || {
+                bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB));
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .on_thread_start(|| bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB)))
+                    .build()
+                else {
+                    log::warn!("Unable to start the model sync thread");
+                    return;
+                };
+                runtime.block_on(async move {
+                    if let Err(err) = crate::model_picker::sync_on_startup(&settings).await {
+                        log::warn!("Could not sync the models: {err:#}");
+                    }
+                });
+            })?;
+    }
+
     let mut startup_ok = true;
     if enter_code {
         handle.set_busy(CircuitId::Design, true);

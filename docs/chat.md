@@ -16,7 +16,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `:plan`, in CODE mode  | `(no args)`, `skip-audit`                                      |
 
 - **Messages:** `:file`, `:retry`, `:copy`
-- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:auto`, `:stats`, `:exit`
+- **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:sync`, `:auto`, `:stats`, `:exit`
 - **CODE mode:** `:code`, `:chat`, `:plan`, `:finish`, `:open`, `:answer`, `:stop`, `:resume`, `:archive delete`
 - **Shortcuts:** `:a` (`:agent`), `:f` (`:files`), `:h` (`:help`), `:m` (`:model`), `:s` (`:session`), `:n` (`:new`), `:t` (`:tab`), `:to` (`:tab new`), `:tc` (`:tab close`), `:tn` (`:tab next`), `:tp` (`:tab prev`), `:y` (`:copy`), `:o` (`:open`), `:w` (`:save`), `:wq` (save and exit), `:q` (`:exit`)
 

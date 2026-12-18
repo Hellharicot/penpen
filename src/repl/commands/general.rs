@@ -8,6 +8,7 @@ use crate::config::ui_state::UiState;
 use crate::utils::ui::say;
 
 use anyhow::{Result, bail};
+use futures_util::future::LocalBoxFuture;
 
 pub fn unknown_command() -> Result<Flow> {
     bail!(r#"Unknown command. Type ":help" for additional help."#);
@@ -81,6 +82,15 @@ pub fn model(call: &Invocation) -> Result<Flow> {
         say!(Done, "Model set to {name}.");
     }
     Ok(Flow::Continue)
+}
+
+/// `:sync`: like `--sync-models`, from inside PenPen — asks the providers for their models,
+/// then lets you choose the active ones and writes them in `clients.yaml`.
+pub fn sync(_call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
+    Box::pin(async move {
+        crate::model_picker::choose_models().await?;
+        Ok(Flow::Continue)
+    })
 }
 
 /// `:set <key> <value>`, or `:set` alone for what can be set.

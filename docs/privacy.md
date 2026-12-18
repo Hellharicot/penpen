@@ -2,7 +2,7 @@
 
 PenPen runs on your machine and has no server: it collects nothing about you. Under the GDPR, you, or the organisation you work for, decide what goes to which provider. PenPen helps by design:
 
-- **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` asks before it queries a provider.
+- **No telemetry**: PenPen only contacts the providers, search APIs and pages you configure. `--sync-models` and `:sync` ask before they query a provider. `models.sync_on_startup: true` is the standing consent for launch: at each start of the interactive TUI, PenPen then queries only the clients of your `clients.yaml` for their model list — a request that carries your API key but no conversation and no identifier of you — keeps the answer in `~/.cache/penpen/models.yaml`, and only shows you what changed. It never runs in ACP mode, nor in piped non-interactive runs.
 - **Stateless calls**: each request carries the whole conversation, so PenPen needs nothing stored on the side of the provider. PenPen always sends `store: false` to the OpenAI Responses API, which otherwise keeps requests 30 days. It sends no identifier of you.
 - **Local and private**: your tools run here, and your sessions, keys, logs and caches stay in `~/.config/penpen/`, `~/.cache/penpen/` and the `.penpen/` folder of each project. PenPen makes these folders readable by you only.
 - **Minimal by default**: a conversation is only saved when you ask, only the last 500 input lines are kept locally in `~/.config/penpen/history.txt` (readable by you only), and the debug log is off. CODE mode keeps what it needs to diagnose a run, as said [below](#code-mode).
