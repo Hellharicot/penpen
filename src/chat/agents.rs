@@ -100,6 +100,20 @@ pub fn internal_agent_role(name: &str) -> Option<&str> {
         .filter(|role| !role.is_empty())
 }
 
+/// A legacy agent file or folder, and the setting that replaces it.
+fn legacy_agent_file(path: &Path, name: &str) -> Option<String> {
+    if let Some(role) = internal_agent_role(name)
+        && (path.join("agent_card.yaml").is_file() || path.join("config.yaml").is_file())
+    {
+        return Some(format!(
+            "agents/{name}/: API parameters now code.agents.{role} in config.yaml"
+        ));
+    }
+    path.join("agent_card.yaml")
+        .is_file()
+        .then(|| format!("agents/{name}/: now agents/{name}.md"))
+}
+
 /// What versions before the merge of roles and agents left, which PenPen no longer reads: each
 /// file or folder, and what replaces it.
 pub fn legacy_agent_files() -> Vec<String> {
@@ -121,12 +135,8 @@ pub fn legacy_agent_files() -> Vec<String> {
     {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
-        if path.join("agent_card.yaml").is_file() {
-            found.push(format!("agents/{name}/: now agents/{name}.md"));
-        } else if is_internal_agent_name(&name) && path.join("config.yaml").is_file() {
-            found.push(format!(
-                "agents/{name}/config.yaml: now the front matter of agents/{name}.md"
-            ));
+        if let Some(message) = legacy_agent_file(&path, &name) {
+            found.push(message);
         }
     }
     found.sort();
@@ -135,7 +145,7 @@ pub fn legacy_agent_files() -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BUILT_IN, agent_text_in, internal_agent_role, list_agents_in};
+    use super::{BUILT_IN, agent_text_in, internal_agent_role, legacy_agent_file, list_agents_in};
     use crate::chat::Role;
 
     #[test]
@@ -155,6 +165,20 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(internal_agent_role("_dev"), Some("dev"));
         assert_eq!(internal_agent_role("dev"), None);
+    }
+
+    #[test]
+    fn legacy_code_agents_point_to_code_agents_not_markdown() {
+        let dir = std::env::temp_dir().join(format!("penpen-legacy-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agent = dir.join("_reviewer");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("config.yaml"), "model: old").unwrap();
+
+        let message = legacy_agent_file(&agent, "_reviewer").unwrap();
+        assert!(message.contains("code.agents.reviewer"), "{message}");
+        assert!(!message.contains("agents/_reviewer.md"), "{message}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// As the agents of CODE mode: their sections, and a description for `delegate`.

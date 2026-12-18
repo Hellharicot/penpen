@@ -686,6 +686,16 @@ pub fn clear_role_for_dev(config: &AppContext) {
 }
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
+    select_dev_pilot(config, pilot);
+    load_pilot_agent_override(config, pilot);
+}
+
+/// Restores the pilot identity and UI context without reloading its API parameters.
+pub(crate) fn restore_dev_pilot(config: &AppContext, pilot: &str) {
+    select_dev_pilot(config, pilot);
+}
+
+fn select_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
     if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
         crate::harness::lane::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
@@ -693,22 +703,18 @@ pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     if let Some(phase) = crate::harness::state::pilot_phase(pilot) {
         crate::harness::activity::set_phase(phase);
     }
-    load_pilot_agent_override(config, pilot);
 }
 
-/// The model and sampling of the front matter of `agents/_role.md`, or none. Its prompt is
-/// ignored: the mission of each agent is built in.
+/// The API parameters of `code.agents.<role>`, or none. Prompts and tools stay built in.
 pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
-    use crate::chat::RoleLike;
-    let path = crate::config::paths::agent_file(pilot);
-    let agent = std::fs::read_to_string(path)
-        .ok()
-        .map(|text| crate::chat::Role::new(pilot, &text));
+    let role = pilot.strip_prefix('_').unwrap_or(pilot);
+    let agent = config.settings.harness.read().agents.get(role).cloned();
     let mut cfg = config.conversation.write();
     let state = dev_state_mut(&mut cfg);
-    state.pilot_model = agent.as_ref().and_then(|v| v.model_id().map(Into::into));
-    state.pilot_temperature = agent.as_ref().and_then(|v| v.temperature());
-    state.pilot_top_p = agent.as_ref().and_then(|v| v.top_p());
+    state.pilot_model = agent.as_ref().and_then(|v| v.model.clone());
+    state.pilot_reasoning = agent.as_ref().and_then(|v| v.reasoning.clone());
+    state.pilot_temperature = agent.as_ref().and_then(|v| v.temperature);
+    state.pilot_top_p = agent.as_ref().and_then(|v| v.top_p);
 }
 
 /// So that agents are shown live, even with `stream: false` in the config.
@@ -1476,6 +1482,46 @@ mod tests {
         commit("more work");
         assert_eq!(guard.restore().unwrap(), None);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn pilot_api_parameters_follow_code_agents_on_reload() {
+        use crate::config::settings::AgentSettings;
+
+        let config = crate::chat::AppContext::default();
+        config.settings.harness.write().agents.insert(
+            "reviewer".to_string(),
+            AgentSettings {
+                model: Some("mock:review".to_string()),
+                reasoning: Some(serde_json::json!("high")),
+                temperature: Some(0.2),
+                top_p: Some(0.8),
+            },
+        );
+        super::load_pilot_agent_override(&config, "_reviewer");
+        {
+            let conversation = config.conversation.read();
+            let state = crate::harness::dev_state::dev_state(&conversation);
+            assert_eq!(state.pilot_model.as_deref(), Some("mock:review"));
+            assert_eq!(state.pilot_reasoning, Some(serde_json::json!("high")));
+            assert_eq!(state.pilot_temperature, Some(0.2));
+            assert_eq!(state.pilot_top_p, Some(0.8));
+        }
+
+        // A config reload replaces the shared harness settings; the next turn reloads its pilot.
+        config
+            .settings
+            .harness
+            .write()
+            .agents
+            .insert("reviewer".to_string(), AgentSettings::default());
+        super::load_pilot_agent_override(&config, "_reviewer");
+        let conversation = config.conversation.read();
+        let state = crate::harness::dev_state::dev_state(&conversation);
+        assert_eq!(state.pilot_model, None);
+        assert_eq!(state.pilot_reasoning, None);
+        assert_eq!(state.pilot_temperature, None);
+        assert_eq!(state.pilot_top_p, None);
     }
 
     #[test]

@@ -2,19 +2,7 @@
 //! role may use.
 
 #[cfg(test)]
-pub const HARNESS_ROLES: [&str; 11] = [
-    "auditor",
-    "backlogger",
-    "dev",
-    "explorer",
-    "fixer",
-    "lead",
-    "outliner",
-    "planner",
-    "reviewer",
-    "specifier",
-    "tester",
-];
+pub use crate::config::settings::HARNESS_AGENT_ROLES as HARNESS_ROLES;
 
 macro_rules! harness_asset {
     ($name:ident, $path:literal) => {

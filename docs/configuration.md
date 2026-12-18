@@ -22,6 +22,8 @@ llm:
 
 PenPen speaks the own API of each provider: Mistral, OpenAI, Azure OpenAI, Anthropic (`claude`) and Gemini (Google AI Studio). Any other server with the chat completions API of OpenAI, such as Ollama, works with `type: openai` and its `api_base`.
 
+A model's `reasoning` in `clients.yaml` is its default in both CHAT and CODE. A CHAT `agent.md` or a CODE `code.agents.<role>.reasoning` entry overrides it for that agent only, so the same model can use different reasoning levels in different agents.
+
 `endpoint` is the address PenPen contacts, where a provider has several:
 
 | Provider | Endpoints |
@@ -57,10 +59,10 @@ In the TUI, `:model` lists them all: the current one in green, the active ones, 
 | `tools` | Whether tools are on, which ones outside of agents, and their limits |
 | `history` | What is kept of conversations, and when sessions are compressed |
 | `files` | The programs that read PDF, Word and other files |
-| `code` | CODE mode: audit/review layers (`audit`, `review_deliverables`, `review_global`), split view (`split`), approvals, trusted commands, language servers, limits |
+| `code` | CODE mode: agent API parameters (`agents`), audit/review layers, split view, approvals, trusted commands, language servers, limits |
 | `requests` | Streaming, whether the model gets the date, the user agent |
 
-[config.example.yaml](../config.example.yaml) describes each setting.
+[config.example.yaml](../config.example.yaml) describes each setting. The model, reasoning and sampling parameters of the internal CODE agents are grouped in [`code.agents`](code-mode.md#configuring-the-agents), not in their CHAT Markdown files.
 
 ## Environment Variables
 

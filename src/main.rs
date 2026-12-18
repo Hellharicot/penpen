@@ -80,8 +80,8 @@ async fn main() -> Result<()> {
     if !legacy.is_empty() {
         let dir = crate::config::paths::config_dir();
         let title = format!(
-            "PenPen no longer reads these files of '{}', made before roles and agents became \
-             one Markdown file each (see docs/chat.md):",
+            "PenPen no longer reads these legacy files of '{}' \
+             (see docs/chat.md and docs/code-mode.md):",
             dir.display()
         );
         crate::utils::ui::note(crate::utils::ui::Kind::Warning, &title);

@@ -159,10 +159,11 @@ impl Conversation {
         self.settings.apply_default_auto_mode(mode);
         self.forget_turn();
         // Re-resolve the base model for the new mode when no role/session/agent
-        // overrides it, so `:info` reflects the mode's model immediately.
+        // overrides it, so `:info` reflects the mode's model immediately. Entering CODE
+        // also refreshes an unchanged model id, to restore its provider reasoning default.
         if self.role_like_mut().is_none() {
             let model_id = self.base_model_id().to_string();
-            if !model_id.is_empty() && self.model.id() != model_id {
+            if !model_id.is_empty() && (mode.is_dev() || self.model.id() != model_id) {
                 self.set_model(&model_id)?;
             } else {
                 *self.base_model_cache.write().unwrap() = None;

@@ -237,6 +237,34 @@ mod tests {
         watcher.stop();
     }
     #[test]
+    fn reload_updates_code_agent_settings() {
+        let (files, _guard) = temp_config(
+            "code:\n  agents:\n    reviewer:\n      model: mock:review\n      reasoning: high\n      temperature: 0.2\n",
+        );
+        let settings = Settings::default();
+        reload_config(&files, &settings);
+        {
+            let harness = settings.harness.read();
+            let reviewer = &harness.agents["reviewer"];
+            assert_eq!(reviewer.model.as_deref(), Some("mock:review"));
+            assert_eq!(reviewer.reasoning, Some(serde_json::json!("high")));
+            assert_eq!(reviewer.temperature, Some(0.2));
+        }
+
+        std::fs::write(
+            &files.config,
+            "code:\n  agents:\n    reviewer:\n      model: null\n      reasoning: null\n      temperature: null\n",
+        )
+        .unwrap();
+        reload_config(&files, &settings);
+        let harness = settings.harness.read();
+        assert_eq!(
+            harness.agents["reviewer"],
+            crate::config::settings::AgentSettings::default()
+        );
+    }
+
+    #[test]
     fn reload_preserves_session_auto_mode_and_updates_cycle() {
         use crate::config::settings::AutoMode;
 

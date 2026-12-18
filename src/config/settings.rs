@@ -779,6 +779,31 @@ pub enum AuditMode {
     Always,
 }
 
+/// The internal agents of CODE mode, without the underscore used in their display names.
+pub const HARNESS_AGENT_ROLES: [&str; 11] = [
+    "auditor",
+    "backlogger",
+    "dev",
+    "explorer",
+    "fixer",
+    "lead",
+    "outliner",
+    "planner",
+    "reviewer",
+    "specifier",
+    "tester",
+];
+
+/// API parameters of one internal agent. Missing and `null` values keep the configured defaults.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentSettings {
+    pub model: Option<String>,
+    pub reasoning: Option<serde_json::Value>,
+    pub temperature: Option<f64>,
+    pub top_p: Option<f64>,
+}
+
 /// Limits and pipeline options of the DEV orchestration harness.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -786,6 +811,8 @@ pub struct HarnessSettings {
     pub ask_before: AskBefore,
     pub merge_after: MergeAfter,
     pub history: History,
+    /// API parameters by internal role name, such as `specifier` or `reviewer`.
+    pub agents: HashMap<String, AgentSettings>,
     /// Whether `_auditor` runs before `_planner`: `never`, `ask` (default), or `always`.
     pub audit: AuditMode,
     /// Review each deliverable after its acceptance passes (default: `true`).
@@ -825,6 +852,19 @@ pub struct HarnessSettings {
 }
 
 impl HarnessSettings {
+    /// Only the built-in internal agents can have API parameters.
+    pub fn check_agents(&self) -> Result<()> {
+        for role in self.agents.keys() {
+            if !HARNESS_AGENT_ROLES.contains(&role.as_str()) {
+                bail!(
+                    "Unknown agent `{role}` in `code.agents`; expected one of: {}",
+                    HARNESS_AGENT_ROLES.join(", ")
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Validates and deduplicates `code.split`, preserving the configured order.
     pub fn check_split(&mut self) -> Result<()> {
         if self.split.is_empty() {
@@ -865,6 +905,7 @@ impl Default for HarnessSettings {
             ask_before: AskBefore::default(),
             merge_after: MergeAfter::default(),
             history: History::default(),
+            agents: HashMap::new(),
             audit: AuditMode::default(),
             review_deliverables: true,
             review_global: true,

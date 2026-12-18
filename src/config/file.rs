@@ -169,6 +169,7 @@ impl ConfigFile {
         }
         file.tui.auto_modes = unique_modes;
         file.code.limits.check()?;
+        file.code.check_agents()?;
         file.code.check_split()?;
         for (extension, command) in [("pdf", "pdftotext $1 -"), ("docx", "pandoc --to plain $1")] {
             let loaders = file.files.loaders.entry(extension.to_string());

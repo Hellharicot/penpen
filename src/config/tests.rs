@@ -148,6 +148,55 @@ fn unknown_settings_are_errors_that_say_where() {
 }
 
 #[test]
+fn code_agent_settings_are_strict_and_nullable_fields_inherit() {
+    use crate::config::settings::AgentSettings;
+
+    let (settings, _) = load(
+        r#"
+code:
+  agents:
+    reviewer:
+      model: a:review
+      reasoning: { effort: high }
+      temperature: 0.25
+      top_p: 0.75
+    specifier:
+      model: null
+      reasoning: null
+      temperature: null
+      top_p: null
+"#,
+    );
+    let code = settings.harness.read();
+    let reviewer = &code.agents["reviewer"];
+    assert_eq!(reviewer.model.as_deref(), Some("a:review"));
+    assert_eq!(
+        reviewer.reasoning,
+        Some(serde_json::json!({ "effort": "high" }))
+    );
+    assert_eq!(reviewer.temperature, Some(0.25));
+    assert_eq!(reviewer.top_p, Some(0.75));
+    assert_eq!(code.agents["specifier"], AgentSettings::default());
+    drop(code);
+
+    for (config, expected) in [
+        ("code:\n  agents:\n    unknown: {}\n", "unknown"),
+        ("code:\n  agents:\n    _reviewer: {}\n", "_reviewer"),
+        (
+            "code:\n  agents:\n    reviewer:\n      prompt: nope\n",
+            "prompt",
+        ),
+        (
+            "code:\n  agents:\n    reviewer:\n      temperature: hot\n",
+            "temperature",
+        ),
+    ] {
+        let error = format!("{:#}", ConfigFile::parse(config).unwrap_err());
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
 fn environment_variables_win_over_the_file() {
     let with = |name: &str, value: &str, config: &str| {
         unsafe { std::env::set_var(name, value) };
