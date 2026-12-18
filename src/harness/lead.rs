@@ -327,18 +327,6 @@ pub fn build_message(
     Ok((parts.join("\n\n"), events.len()))
 }
 
-/// For a removed task: its id can be given to another.
-pub fn forget(dir: &Path, task_id: &str) {
-    let session = subagent_session_path(dir, PHASE, &session_name(task_id));
-    for path in [
-        session,
-        unread_path(dir, task_id),
-        history_path(dir, task_id),
-    ] {
-        let _ = fs::remove_file(path);
-    }
-}
-
 fn unread(dir: &Path, task_id: &str) -> Result<Vec<String>> {
     read_events(&unread_path(dir, task_id))
 }
@@ -446,7 +434,7 @@ pub fn plain_summary(
 
 #[cfg(test)]
 mod tests {
-    use super::{Subject, build_message, forget, load_session, save_session, tell};
+    use super::{Subject, build_message, load_session, save_session, tell};
     use crate::chat::session::Session;
     use crate::harness::backlog::BacklogTask;
     use crate::harness::backlog::PlannedTask;
@@ -529,13 +517,10 @@ mod tests {
         assert_eq!((text.as_str(), read), ("hello", 0));
         assert!(load_session(&dir, "T-2").is_none());
 
-        forget(&dir, "T-1");
-        assert!(load_session(&dir, "T-1").is_none());
-        assert_eq!(
-            build_message(&dir, &Subject::task(&task("T-1")), false, "x")
-                .unwrap()
-                .1,
-            0
+        crate::harness::run::supersede_task(&dir, "T-1").unwrap();
+        assert!(
+            load_session(&dir, "T-1").is_some(),
+            "supersession preserves task memory"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

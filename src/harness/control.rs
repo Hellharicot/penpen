@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::path::Path;
 
-pub const CONTROL_TOOLS: [&str; 11] = [
+pub const CONTROL_TOOLS: [&str; 12] = [
     "route_task",
     "finish_specs",
     "finish_audit",
@@ -20,6 +20,7 @@ pub const CONTROL_TOOLS: [&str; 11] = [
     "request_info",
     "finish_architecture",
     "finish_backlog",
+    "release_deliverable",
     "add_task",
 ];
 
@@ -245,6 +246,18 @@ pub fn eval_control_tool_in(
             let id = add_task(dir, &deliverable, task)?;
             Ok(json!({"tool": tool, "task_id": id, "deliverable": deliverable, "covers": covers}))
         }
+        "release_deliverable" => {
+            let deliverable = arguments
+                .get("deliverable")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if deliverable.is_empty() {
+                bail!("`release_deliverable` requires `deliverable`");
+            }
+            crate::harness::backlog::release_deliverable(dir, deliverable)?;
+            Ok(json!({"tool": tool, "deliverable": deliverable, "status": "released"}))
+        }
         "finish_backlog" => {
             let notes = arguments
                 .get("notes")
@@ -339,7 +352,10 @@ pub fn finish_final_review(
 ) -> Result<Value> {
     use serde_json::json;
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
-    let specs = crate::harness::increments::planned_specs(dir)?;
+    let specs = match crate::harness::build::final_review_increment() {
+        Some(id) => crate::harness::increments::specs_for(dir, &id)?,
+        None => crate::harness::increments::planned_specs(dir)?,
+    };
     for defect in defects {
         if defect.finding.is_empty() {
             bail!("A defect has no `finding`: say what is wrong, with the input and the result");
@@ -392,17 +408,25 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
         return Ok(None);
     }
     let defects: Vec<Defect> = pending
-        .into_iter()
+        .iter()
+        .cloned()
         .map(|(objective, finding)| Defect { objective, finding })
         .collect();
-    let id = add_corrections(dir, &defects)?;
-    crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
-    Ok(Some(id))
+    match add_corrections(dir, &defects) {
+        Ok(id) => {
+            crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+            Ok(Some(id))
+        }
+        Err(err) => {
+            crate::harness::run::set_final_defects(dir, &pending)?;
+            Err(err)
+        }
+    }
 }
 
 /// Adds the deliverable that corrects what the final review found, and starts it.
 fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
-    use crate::harness::backlog::{Deliverable, add_deliverable, load_deliverables};
+    use crate::harness::backlog::{Deliverable, add_followup_deliverable, load_deliverables};
     let mut covers: Vec<String> = defects.iter().map(|v| v.objective.clone()).collect();
     covers.sort();
     covers.dedup();
@@ -438,6 +462,14 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         [one] => one.to_string(),
         _ => String::new(),
     };
+    let increment = match crate::harness::increments::current(dir)? {
+        Some(inc) if !inc.planned => {
+            crate::harness::increments::last_planned(dir)?
+                .ok_or_else(|| anyhow::anyhow!("No increment to follow up"))?
+                .id
+        }
+        _ => crate::harness::increments::create_followup(dir)?,
+    };
     let deliverable = Deliverable {
         commit_type: "fix".to_string(),
         scope,
@@ -448,15 +480,17 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         ),
         covers,
         acceptance: commands.join(" && "),
-        // What the build built: the design may be planning a newer increment meanwhile.
-        increment: crate::harness::increments::last_planned(dir)?
-            .map(|v| v.id)
-            .unwrap_or_default(),
+        // Corrections are follow-up work and wait for their own future EXEC lease.
+        increment: increment.clone(),
         ..Default::default()
     };
-    let id = add_deliverable(dir, deliverable)?;
+    let id = add_followup_deliverable(dir, deliverable, increment.clone())?;
     let base = crate::harness::outline::head_commit();
-    crate::harness::run::start_corrections(dir, &id, &base, &defects)?;
+    crate::harness::run::plan_corrections(dir, &id, &base, &defects)?;
+    if crate::harness::increments::planning_id(dir)?.as_deref() == Some(increment.as_str()) {
+        crate::harness::increments::keep(dir, crate::harness::backlog::BACKLOG_FILE)?;
+        crate::harness::increments::mark_planned(dir)?;
+    }
     Ok(id)
 }
 
@@ -534,7 +568,7 @@ pub fn finish_deliverable_review(
 
 /// Set by the planner, it unlocks `add_task`. Requires a non-empty `architecture.md`.
 pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
-    let path = dir.join("architecture.md");
+    let path = crate::harness::increments::document_path(dir, "architecture.md");
     if !path.exists() {
         bail!("`finish_architecture` requires `architecture.md` to have been created (Phase 3)");
     }
@@ -544,6 +578,16 @@ pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
         bail!(
             "`finish_architecture` requires a non-empty `architecture.md` — call `write_architecture` first"
         );
+    }
+    if path != dir.join("architecture.md") {
+        let user_edited = dir.join("architecture.md").exists()
+            && crate::harness::state::changed_files(dir)?
+                .iter()
+                .any(|file| file == "architecture.md");
+        if !user_edited {
+            crate::harness::seen::write_document(dir, "architecture.md", &body)?;
+            crate::harness::state::record_checksum(dir, "architecture.md")?;
+        }
     }
     update_state_typed(dir, "architecture.md", &[("status", "APPROVED")])?;
     Ok(Vec::new())
@@ -612,6 +656,8 @@ pub fn backlog_approved(dir: &Path) -> Result<bool> {
 ///
 /// [`check_plan`]: crate::harness::backlog::check_plan
 pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
+    let _backlog = crate::harness::lock::hold(&crate::harness::lock::BACKLOG);
+    let _specs = crate::harness::lock::hold(&crate::harness::lock::SPECS);
     let spec = crate::harness::state::spec_state(dir)?;
     if spec.status != Some(Status::Locked) {
         bail!("`finish_backlog` locked: requires `specs: LOCKED` in `state.yaml`");
@@ -630,13 +676,24 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     let deliverables = crate::harness::backlog::load_deliverables(dir)?;
     let specs = crate::harness::increments::current_specs(dir)?;
     let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
-    let mut errors = crate::harness::backlog::check_plan(&deliverables, &objectives);
-    if let Some(increment) = crate::harness::increments::current(dir)? {
-        let runs = crate::harness::run::load_deliverable_runs(dir)?;
+    let approval_id = crate::harness::increments::planning_id(dir)?;
+    let deliverable_runs = crate::harness::run::load_deliverable_runs(dir)?;
+    let task_runs = crate::harness::run::load_runs(dir)?;
+    let mut errors = crate::harness::backlog::check_plan_with_status(
+        &deliverables,
+        &objectives,
+        &deliverable_runs,
+        &task_runs,
+    );
+    if let Some(id) = approval_id.as_deref() {
+        let increment = crate::harness::increments::get(dir, id)?;
+        if increment.planned {
+            bail!("Increment `{}` is already approved and frozen", increment.id);
+        }
         errors.extend(crate::harness::backlog::check_increment(
             &deliverables,
             &increment,
-            &runs,
+            &deliverable_runs,
         ));
     }
     if !errors.is_empty() {
@@ -838,9 +895,10 @@ pub fn request_info(prompter: &mut dyn UserPrompter, question: &str) -> Result<B
 #[cfg(test)]
 mod tests {
     use super::{
-        Path, ReplPrompter, TaskStatus, UserPrompter, backlog_approved, finish_backlog,
-        finish_execution, report_task, update_state_typed,
+        Path, ReplPrompter, TaskStatus, UserPrompter, backlog_approved, finish_architecture,
+        finish_backlog, finish_execution, report_task, update_state_typed,
     };
+    use crate::harness::backlog::{Deliverable, add_task};
 
     use crate::harness::state::write_blackboard_file;
     use std::env;
@@ -1005,6 +1063,8 @@ mod tests {
         for title in ["one", "two"] {
             crate::harness::specs::add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
         }
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::increments::mark_planned(&dir).unwrap();
         // `phase4_blackboard` already has D-1, which covers nothing of these.
         add_deliverable(&dir, deliverable(&["OBJ-1"], "cargo test a")).unwrap();
         add_deliverable(&dir, deliverable(&["OBJ-1", "OBJ-2"], "cargo test b")).unwrap();
@@ -1029,8 +1089,9 @@ mod tests {
         assert_eq!(added.covers, ["OBJ-1", "OBJ-2"]);
         assert_eq!(added.acceptance, "cargo test a && cargo test b");
         let started = run::deliverable_run(&dir, "D-4").unwrap();
-        assert_eq!(started.status, DeliverableStatus::Building);
+        assert_eq!(started.status, DeliverableStatus::Planned);
         assert_eq!(started.defects.len(), 2);
+        assert_eq!(added.increment, "I-2");
         assert_eq!(run::final_rejections(&dir).unwrap(), 1);
         let review = crate::harness::state::simple_state(&dir, "review.md").unwrap();
         assert_eq!(
@@ -1058,6 +1119,91 @@ mod tests {
             Some(crate::harness::state::Verdict::ChangesRequested)
         );
         assert_eq!(crate::harness::inbox::load_gaps(&dir).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_backlog_rejects_drafting_or_superseded_coverage() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
+        let dir = temp_dir("approval-superseded");
+        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
+        update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")]).unwrap();
+        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::state::write_body(&dir, "architecture.md", "# Architecture\n").unwrap();
+        finish_architecture(&dir).unwrap();
+        crate::harness::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
+        let _reset = Reset;
+        crate::harness::backlog::add_deliverable(
+            &dir,
+            Deliverable {
+                title: "only coverage".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        add_task(
+            &dir,
+            "D-1",
+            crate::harness::backlog::PlannedTask {
+                title: "only task".into(),
+                covers: vec!["OBJ-1".into()],
+                oracle: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Still drafting: finish_backlog rejects until released.
+        let err = finish_backlog(&dir).unwrap_err();
+        assert!(err.to_string().contains("still drafting"), "{err}");
+
+        crate::harness::backlog::release_deliverable(&dir, "D-1").unwrap();
+        crate::harness::backlog::remove_task(&dir, "T-1").unwrap();
+
+        let err = finish_backlog(&dir).unwrap_err();
+        assert!(err.to_string().contains("OBJ-1"), "{err}");
+        assert!(!crate::harness::increments::current(&dir)
+            .unwrap()
+            .unwrap()
+            .planned);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_correction_creation_restores_pending_defects() {
+        use super::settle_final_defects;
+        use crate::harness::backlog::{Deliverable, add_deliverable};
+        let dir = temp_dir("correction-restore");
+        phase4_blackboard(&dir);
+        add_deliverable(
+            &dir,
+            Deliverable {
+                title: "covered".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let pending = vec![("OBJ-1".to_string(), "wrong result".to_string())];
+        crate::harness::run::set_final_defects(&dir, &pending).unwrap();
+
+        let err = settle_final_defects(&dir, true).unwrap_err();
+        assert!(err.to_string().contains("No increment"), "{err}");
+        assert_eq!(crate::harness::run::take_final_defects(&dir).unwrap(), pending);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1325,6 +1471,110 @@ mod tests {
 
         // Unknown / unapproved deliverable remains locked.
         assert!(!architecture_approved_for_deliverable(&dir, "D-99").unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_architecture_preserves_user_edited_live_architecture() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+                crate::harness::plan::set_active_increment_for_test(None);
+            }
+        }
+        let dir = temp_dir("arch-user-edit");
+        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::state::write_body(&dir, "architecture.md", "# Initial\n").unwrap();
+        crate::harness::state::record_checksum(&dir, "architecture.md").unwrap();
+        crate::harness::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
+
+        // Simulate user editing the live architecture while Plan edits the increment copy.
+        std::fs::write(dir.join("architecture.md"), "# User Edited Live\n").unwrap();
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
+        let _reset = Reset;
+        let inc_arch = crate::harness::increments::increment_folder(&dir, "I-1").join("architecture.md");
+        std::fs::write(&inc_arch, "# Planned Snapshot\n").unwrap();
+
+        finish_architecture(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("architecture.md")).unwrap(),
+            "# User Edited Live\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn final_review_uses_pinned_increment_and_creates_corrections_while_next_plans() {
+        use super::{Defect, finish_final_review, settle_final_defects};
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::build::set_final_review_increment(None);
+            }
+        }
+        let dir = temp_dir("pinned-review");
+        phase4_blackboard(&dir);
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::increments::mark_planned(&dir).unwrap();
+        crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "first".into(),
+                increment: "I-1".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // While I-1 is under final review, I-2 is locked & unplanned.
+        crate::harness::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::build::set_final_review_increment(Some("I-1".into()));
+        let _reset = Reset;
+
+        // OBJ-2 belongs to unplanned I-2, not pinned I-1 -> rejected!
+        let err = finish_final_review(
+            &dir,
+            "CHANGES_REQUESTED",
+            &[Defect {
+                objective: "OBJ-2".into(),
+                finding: "wrong scope".into(),
+            }],
+            &[],
+            2,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("OBJ-2"), "{err}");
+
+        // OBJ-1 belongs to pinned I-1 -> accepted, and corrections attach without breaking I-2.
+        finish_final_review(
+            &dir,
+            "CHANGES_REQUESTED",
+            &[Defect {
+                objective: "OBJ-1".into(),
+                finding: "broken".into(),
+            }],
+            &[],
+            2,
+        )
+        .unwrap();
+        let correction = settle_final_defects(&dir, true).unwrap().unwrap();
+        let deliverables = crate::harness::backlog::load_deliverables(&dir).unwrap();
+        let fix = deliverables.iter().find(|d| d.id == correction).unwrap();
+        assert_eq!(fix.increment, "I-1");
+        assert!(
+            !crate::harness::increments::get(&dir, "I-2")
+                .unwrap()
+                .planned
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

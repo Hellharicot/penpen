@@ -233,7 +233,11 @@ pub async fn close_if_already_done(
     }
     let project = std::env::current_dir()?;
     // Without a command to run, nothing confirms it.
-    let Some(result) = run_success_command(settings, &project, task, abort_signal).await? else {
+    let result = {
+        let _worktree = crate::harness::lock::WORKTREE.lock().await;
+        run_success_command(settings, &project, task, abort_signal).await?
+    };
+    let Some(result) = result else {
         return Ok(None);
     };
     let command = task.success_command();

@@ -139,6 +139,51 @@ pub fn integrate(
         bail!("There are changes that are not committed: commit, stash or remove them first");
     }
     let workbench = workbench_branch(&parent);
+    let parent_ref = format!("refs/heads/{parent}");
+    let workbench_ref = format!("refs/heads/{workbench}");
+    let parent_head = run(&["rev-parse", &parent])?;
+    let workbench_head = run(&["rev-parse", &workbench])?;
+    let original_branch = run(&["branch", "--show-current"])?;
+    let original_head = run(&["rev-parse", "HEAD"])?;
+    let run_before = crate::harness::run::backup_integration(dir)?;
+    let result = integrate_inner(dir, history, merge_approved, keep_working, final_review);
+    let err = match result {
+        Ok(merged) => return Ok(merged),
+        Err(err) => err,
+    };
+    let restored = (|| -> Result<()> {
+        // A failed cherry-pick or merge can leave either branch checked out. The caller
+        // holds WORKTREE in production, so resetting to the clean backups is safe.
+        let _ = git(&["merge", "--abort"]);
+        let _ = git(&["cherry-pick", "--abort"]);
+        run(&["update-ref", &workbench_ref, workbench_head.trim()])?;
+        run(&["update-ref", &parent_ref, parent_head.trim()])?;
+        if original_branch.trim().is_empty() {
+            run(&["checkout", "-f", original_head.trim()])?;
+        } else {
+            run(&["checkout", "-f", original_branch.trim()])?;
+        }
+        run(&["reset", "--hard", original_head.trim()])?;
+        crate::harness::run::restore_integration(dir, &run_before)?;
+        Ok(())
+    })();
+    match restored {
+        Ok(()) => Err(err),
+        Err(restore) => Err(err.context(format!(
+            "Unable to restore the repository after the failed merge: {restore:#}"
+        ))),
+    }
+}
+
+fn integrate_inner(
+    dir: &Path,
+    history: History,
+    merge_approved: bool,
+    keep_working: bool,
+    final_review: Option<bool>,
+) -> Result<Vec<String>> {
+    let parent = parent_branch(dir)?;
+    let workbench = workbench_branch(&parent);
     let ids = deliverables_to_bring(dir)?;
     match history {
         History::Tasks => {
@@ -161,7 +206,21 @@ pub fn integrate(
         if history == History::Deliverables {
             // So that the next deliverable is taken from here.
             let message = format!("Merge branch '{parent}' into {workbench}");
-            run(&["merge", "--no-edit", "-m", &message, &parent])?;
+            if let Err(err) = run(&["merge", "--no-edit", "-m", &message, &parent]) {
+                let files = run(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+                let _ = git(&["merge", "--abort"]);
+                if !files.trim().is_empty() {
+                    let files = files
+                        .lines()
+                        .map(|v| format!("  {v}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    bail!(
+                        "`{workbench}` and `{parent}` change the same lines. In conflict:\n{files}"
+                    );
+                }
+                return Err(err);
+            }
         }
         let head = run(&["rev-parse", "HEAD"])?;
         crate::harness::run::set_integrated(dir, head.trim())?;
@@ -575,6 +634,7 @@ mod tests {
             deliverable("the login", "feat", "auth"),
             "a.txt",
         );
+        let specs_before = fs::read_to_string(dir.join("specs.yaml")).unwrap();
         let brought = with_cwd(&repo, || {
             integrate(&dir, History::Deliverables, false, true, None)
         });
@@ -583,6 +643,13 @@ mod tests {
             git_in(&repo, &["branch", "--show-current"]).1,
             workbench_branch("work/login")
         );
+        assert_eq!(
+            fs::read_to_string(dir.join("specs.yaml")).unwrap(),
+            specs_before,
+            "a partial merge keeps the live session"
+        );
+        assert!(dir.join("backlog.yaml").exists());
+        assert!(!dir.join("archive").exists());
         build(
             &repo,
             &dir,
@@ -684,6 +751,81 @@ mod tests {
         assert_eq!(git_in(&repo, &["status", "--porcelain"]).1, "");
         assert_eq!(git_in(&repo, &["show", "main:f.txt"]).1, "user");
         assert_eq!(current_phase(&dir).unwrap(), Phase::EndOfPipeline);
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_return_merge_restores_refs_worktree_and_run() {
+        let (repo, dir) = feature("return-conflict", "main");
+        crate::harness::specs::add_spec(&dir, "Log in", "g", "w", "t", &[], &[]).unwrap();
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
+        );
+        let base = crate::harness::run::deliverable_run(&dir, "D-1")
+            .unwrap()
+            .base;
+        crate::harness::run::set_integrated(&dir, &base).unwrap();
+        assert!(git_in(&repo, &["checkout", "-q", "main"]).0);
+        commit(&repo, "f.txt", "user\n");
+        assert!(git_in(&repo, &["checkout", "-q", "penpen/main"]).0);
+        let parent_before = git_in(&repo, &["rev-parse", "main"]).1;
+        let workbench_before = git_in(&repo, &["rev-parse", "penpen/main"]).1;
+
+        let err = with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, true, true, None)
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("f.txt"), "{err}");
+        assert_eq!(
+            git_in(&repo, &["branch", "--show-current"]).1,
+            "penpen/main"
+        );
+        assert_eq!(git_in(&repo, &["status", "--porcelain"]).1, "");
+        assert_eq!(git_in(&repo, &["rev-parse", "main"]).1, parent_before);
+        assert_eq!(
+            git_in(&repo, &["rev-parse", "penpen/main"]).1,
+            workbench_before
+        );
+        assert!(!git_in(&repo, &["show", "main:a.txt"]).0);
+        assert_eq!(git_in(&repo, &["show", "penpen/main:a.txt"]).1, "two");
+        assert_eq!(crate::harness::run::integrated(&dir).unwrap(), base);
+        assert!(
+            !crate::harness::run::deliverable_run(&dir, "D-1")
+                .unwrap()
+                .merged
+        );
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failure_before_checkout_restores_the_original_branch() {
+        let (repo, dir) = feature("before-checkout", "main");
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
+        );
+        fs::write(dir.join("backlog.yaml"), "not: [valid").unwrap();
+        assert!(git_in(&repo, &["checkout", "-q", "main"]).0);
+        let parent_before = git_in(&repo, &["rev-parse", "HEAD"]).1;
+        let workbench_before = git_in(&repo, &["rev-parse", "penpen/main"]).1;
+
+        let err =
+            with_cwd(&repo, || integrate(&dir, History::Tasks, true, false, None)).unwrap_err();
+        assert!(!err.to_string().is_empty());
+        assert_eq!(git_in(&repo, &["branch", "--show-current"]).1, "main");
+        assert_eq!(git_in(&repo, &["rev-parse", "HEAD"]).1, parent_before);
+        assert_eq!(
+            git_in(&repo, &["rev-parse", "penpen/main"]).1,
+            workbench_before
+        );
+        assert_eq!(git_in(&repo, &["status", "--porcelain"]).1, "");
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }

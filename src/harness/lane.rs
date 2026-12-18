@@ -15,7 +15,7 @@ use parking_lot::RwLock;
 use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,6 +61,7 @@ thread_local! {
 /// (`_reviewer` or `_tester`), visible from every thread of the lane (including
 /// blocking prompt threads) so the TUI routes events to the Review tab.
 static BUILD_IN_REVIEW: AtomicBool = AtomicBool::new(false);
+static BUILD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn set_build_in_review(in_review: bool) {
     BUILD_IN_REVIEW.store(in_review, Ordering::Relaxed);
@@ -108,6 +109,11 @@ pub fn current() -> Lane {
 
 fn mark(lane: Lane) {
     LANE.with(|v| v.set(lane));
+}
+
+#[cfg(test)]
+pub fn set_current_for_test(lane: Lane) {
+    mark(lane);
 }
 
 /// What a background lane works with: the same settings, tools and blackboard, and a copy
@@ -171,15 +177,19 @@ where
     F: FnOnce(AppContext) -> Fut + Send + 'static,
     Fut: Future<Output = ()>,
 {
-    struct ResetReview;
+    let generation = BUILD_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    struct ResetReview(u64);
     impl Drop for ResetReview {
         fn drop(&mut self) {
-            set_build_in_review(false);
+            // A queued Build may already have started Review when the previous lane exits.
+            if BUILD_GENERATION.load(Ordering::SeqCst) == self.0 {
+                set_build_in_review(false);
+            }
         }
     }
     spawn_lane(Lane::Build, "penpen-build", config, move |ctx| async move {
         set_build_in_review(false);
-        let _reset = ResetReview;
+        let _reset = ResetReview(generation);
         work(ctx).await;
     })
 }

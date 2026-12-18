@@ -20,6 +20,8 @@ pub enum TaskStatus {
     Done,
     /// The user accepted it without its check.
     Accepted,
+    /// A newer increment replaced it before it started. Kept visible, never forgotten.
+    Superseded,
 }
 
 impl TaskStatus {
@@ -28,12 +30,22 @@ impl TaskStatus {
             Self::Pending => "pending",
             Self::Done => "done",
             Self::Accepted => "accepted",
+            Self::Superseded => "superseded",
         }
     }
 
-    /// Done or accepted: nothing more runs for it.
+    /// Done, accepted or superseded: nothing more runs for it.
     pub fn is_closed(self) -> bool {
         self != Self::Pending
+    }
+
+    pub fn is_superseded(self) -> bool {
+        self == Self::Superseded
+    }
+
+    /// Only successful work satisfies another task's dependency.
+    pub fn is_successful(self) -> bool {
+        matches!(self, Self::Done | Self::Accepted)
     }
 }
 
@@ -63,10 +75,14 @@ pub struct TaskRun {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeliverableStatus {
+    /// Being drafted or replanned by Plan: invisible to Exec until `release_deliverable`.
+    Drafting,
     #[default]
     Planned,
     /// Planned, but an objective it covers changed since: the planner plans it again.
     Stale,
+    /// A newer increment replaced it before it started. Kept visible, never forgotten.
+    Superseded,
     /// Its tasks are being built, or its acceptance command checked.
     Building,
     /// Its acceptance passed, or the user accepted it: waiting for its review or completion.
@@ -82,8 +98,10 @@ pub enum DeliverableStatus {
 impl DeliverableStatus {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Drafting => "drafting",
             Self::Planned => "planned",
             Self::Stale => "stale",
+            Self::Superseded => "superseded",
             Self::Building => "building",
             Self::Built => "built",
             Self::Done => "done",
@@ -95,6 +113,15 @@ impl DeliverableStatus {
     /// Finished (`done` or `reviewed`): what depends on it can start, and it can be merged.
     pub fn is_finished(self) -> bool {
         matches!(self, Self::Done | Self::Reviewed)
+    }
+
+    pub fn is_superseded(self) -> bool {
+        self == Self::Superseded
+    }
+
+    /// Finished or deliberately skipped: nothing more runs for it.
+    pub fn is_closed(self) -> bool {
+        self.is_finished() || self.is_superseded()
     }
 }
 
@@ -136,8 +163,17 @@ fn is_zero(v: &usize) -> bool {
     *v == 0
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Run {
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Run {
+    /// High-water marks: IDs are never reused, even after supersession.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    deliverable_serial: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    task_serial: u64,
     /// Final reviews that asked for changes.
     #[serde(default, skip_serializing_if = "is_zero")]
     final_rejections: usize,
@@ -156,6 +192,135 @@ struct Run {
 
 pub fn run_path(dir: &Path) -> PathBuf {
     dir.join(RUN_FILE)
+}
+
+fn id_number(prefix: &str, id: &str) -> u64 {
+    id.strip_prefix(prefix)
+        .and_then(|rest| rest.parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// Allocates a deliverable ID above both the persistent serial and every retained ID.
+pub fn allocate_deliverable_id(
+    dir: &Path,
+    minimum: u64,
+    validate: impl FnOnce(&str) -> Result<()>,
+) -> Result<String> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let retained = run
+        .deliverables
+        .keys()
+        .map(|id| id_number("D-", id))
+        .max()
+        .unwrap_or(0);
+    run.deliverable_serial = run.deliverable_serial.max(minimum).max(retained) + 1;
+    let id = format!("D-{}", run.deliverable_serial);
+    validate(&id)?;
+    save(dir, &run)?;
+    Ok(id)
+}
+
+/// Allocates a task ID above both the persistent serial and every retained ID.
+pub fn allocate_task_id(
+    dir: &Path,
+    minimum: u64,
+    validate: impl FnOnce(&str) -> Result<()>,
+) -> Result<String> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let retained = run
+        .tasks
+        .keys()
+        .map(|id| id_number("T-", id))
+        .max()
+        .unwrap_or(0);
+    run.task_serial = run.task_serial.max(minimum).max(retained) + 1;
+    let id = format!("T-{}", run.task_serial);
+    validate(&id)?;
+    save(dir, &run)?;
+    Ok(id)
+}
+
+/// Marks a not-started deliverable as replaced, preserving its plan and history.
+pub fn supersede_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    if deliverable.status == DeliverableStatus::Superseded {
+        return Ok(());
+    }
+    if !matches!(
+        deliverable.status,
+        DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) {
+        bail!(
+            "Deliverable `{id}` is {}: only drafting, planned, or stale work can be superseded",
+            deliverable.status.as_str()
+        );
+    }
+    deliverable.status = DeliverableStatus::Superseded;
+    deliverable.history.push("superseded".to_string());
+    save(dir, &run)
+}
+
+/// Marks a deliverable as drafting so Exec cannot pick it up while Plan edits it.
+pub fn set_deliverable_drafting(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    if deliverable.status == DeliverableStatus::Drafting {
+        return Ok(());
+    }
+    if !matches!(
+        deliverable.status,
+        DeliverableStatus::Planned | DeliverableStatus::Stale
+    ) {
+        bail!(
+            "Deliverable `{id}` is {}: only planned or stale work can return to drafting",
+            deliverable.status.as_str()
+        );
+    }
+    deliverable.status = DeliverableStatus::Drafting;
+    deliverable.history.push("status -> drafting".to_string());
+    save(dir, &run)
+}
+
+/// Releases a drafted deliverable to Exec (`drafting` -> `planned`).
+pub fn release_deliverable(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let Some(deliverable) = run.deliverables.get_mut(id) else {
+        bail!("Deliverable `{id}` has no run entry to release");
+    };
+    match deliverable.status {
+        DeliverableStatus::Planned => return Ok(()),
+        DeliverableStatus::Drafting => {
+            deliverable.status = DeliverableStatus::Planned;
+            deliverable.history.push("status -> planned".to_string());
+            save(dir, &run)
+        }
+        other => bail!(
+            "Deliverable `{id}` is {}: only a drafting deliverable can be released",
+            other.as_str()
+        ),
+    }
+}
+
+/// Marks a pending task as replaced, preserving its plan and history.
+pub fn supersede_task(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    let task = run.tasks.entry(id.to_string()).or_default();
+    if task.status == TaskStatus::Superseded {
+        return Ok(());
+    }
+    if task.status != TaskStatus::Pending {
+        bail!("Task `{id}` is {}: only pending work can be superseded", task.status.as_str());
+    }
+    task.status = TaskStatus::Superseded;
+    task.history.push("superseded".to_string());
+    save(dir, &run)
 }
 
 fn load(dir: &Path) -> Result<Run> {
@@ -184,6 +349,10 @@ fn update(dir: &Path, task_id: &str, change: impl FnOnce(&mut TaskRun)) -> Resul
 /// Every task, by id. A task the harness never touched is missing, and is pending.
 pub fn load_runs(dir: &Path) -> Result<BTreeMap<String, TaskRun>> {
     Ok(load(dir)?.tasks)
+}
+
+pub fn task_run(dir: &Path, id: &str) -> Result<TaskRun> {
+    Ok(load(dir)?.tasks.remove(id).unwrap_or_default())
 }
 
 /// Closing a task twice changes nothing: the loop closes it again after `report_task`.
@@ -282,20 +451,35 @@ pub fn deliverable_run(dir: &Path, id: &str) -> Result<DeliverableRun> {
     Ok(load(dir)?.deliverables.remove(id).unwrap_or_default())
 }
 
-/// Starts it from `base`, unless it had already started: its changes go on from there.
-pub fn start_deliverable(dir: &Path, id: &str, base: &str) -> Result<()> {
+/// Starts it from `base` unless Plan reclaimed/superseded it before Build locked `RUN`.
+/// Returns `Ok(false)` when Plan moved it to `drafting`/`stale`/`superseded` in the meantime.
+pub fn try_start_deliverable(dir: &Path, id: &str, base: &str) -> Result<bool> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
     match deliverable.status {
-        DeliverableStatus::Building => return Ok(()),
+        DeliverableStatus::Building => return Ok(true),
         DeliverableStatus::Planned => {}
+        DeliverableStatus::Drafting | DeliverableStatus::Stale | DeliverableStatus::Superseded => {
+            return Ok(false);
+        }
         finished => bail!("Deliverable `{id}` is already {}", finished.as_str()),
     }
     deliverable.status = DeliverableStatus::Building;
     deliverable.base = base.to_string();
     deliverable.history.push("status -> building".to_string());
-    save(dir, &run)
+    save(dir, &run)?;
+    Ok(true)
+}
+
+/// Starts it from `base`, unless it had already started: its changes go on from there.
+#[cfg(test)]
+pub fn start_deliverable(dir: &Path, id: &str, base: &str) -> Result<()> {
+    if !try_start_deliverable(dir, id, base)? {
+        let status = deliverable_run(dir, id)?.status;
+        bail!("Deliverable `{id}` is already {}", status.as_str());
+    }
+    Ok(())
 }
 
 fn set_deliverable_status(
@@ -377,14 +561,13 @@ pub fn build_and_approve(dir: &Path, id: &str) -> Result<()> {
 }
 
 /// The corrective deliverable that a final review asked for: it starts building from
-/// `base`, with `defects` for the backlogger. Returns how many final reviews asked for
-/// changes so far.
-pub fn start_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -> Result<usize> {
+/// Records correction metadata while the deliverable stays planned for a future lease.
+pub fn plan_corrections(dir: &Path, id: &str, base: &str, defects: &[String]) -> Result<usize> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
-    start_deliverable(dir, id, base)?;
     let mut run = load(dir)?;
     run.final_rejections += 1;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
+    deliverable.base = base.to_string();
     deliverable.defects = defects.to_vec();
     save(dir, &run)?;
     Ok(run.final_rejections)
@@ -398,6 +581,38 @@ pub fn set_integrated(dir: &Path, commit: &str) -> Result<()> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     run.integrated = commit.to_string();
+    save(dir, &run)
+}
+
+/// The fields a merge changes, saved without freezing unrelated task/deliverable updates.
+pub struct IntegrationBackup {
+    integrated: String,
+    merged: BTreeMap<String, bool>,
+}
+
+pub fn backup_integration(dir: &Path) -> Result<IntegrationBackup> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let run = load(dir)?;
+    Ok(IntegrationBackup {
+        integrated: run.integrated,
+        merged: run
+            .deliverables
+            .into_iter()
+            .map(|(id, deliverable)| (id, deliverable.merged))
+            .collect(),
+    })
+}
+
+/// Restores only the merge fields, under RUN, preserving updates made while Git was busy.
+pub fn restore_integration(dir: &Path, backup: &IntegrationBackup) -> Result<()> {
+    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
+    let mut run = load(dir)?;
+    run.integrated = backup.integrated.clone();
+    for (id, merged) in &backup.merged {
+        if let Some(deliverable) = run.deliverables.get_mut(id) {
+            deliverable.merged = *merged;
+        }
+    }
     save(dir, &run)
 }
 
@@ -484,29 +699,9 @@ fn deliverable_in(dir: &Path, status: DeliverableStatus) -> Result<Option<String
     Ok(found.next().map(|(id, _)| id))
 }
 
-/// When the deliverable leaves the plan.
-pub fn forget_deliverable(dir: &Path, id: &str) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
-    let mut run = load(dir)?;
-    if run.deliverables.remove(id).is_some() {
-        save(dir, &run)?;
-    }
-    Ok(())
-}
-
-/// When the task leaves the plan.
-pub fn forget(dir: &Path, task_id: &str) -> Result<()> {
-    let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
-    let mut run = load(dir)?;
-    if run.tasks.remove(task_id).is_some() {
-        save(dir, &run)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{TaskStatus, forget, load_runs, record, set_lead_notes, set_status};
+    use super::{TaskStatus, load_runs, record, set_lead_notes, set_status};
     use std::path::PathBuf;
 
     fn tmp_dir(tag: &str) -> PathBuf {
@@ -550,18 +745,42 @@ mod tests {
     }
 
     #[test]
-    fn the_run_of_a_task_goes_with_it() {
-        let dir = tmp_dir("forget");
+    fn superseding_a_task_preserves_its_run() {
+        let dir = tmp_dir("supersede");
         set_lead_notes(&dir, "T-1", "  look in src/a.rs \n").unwrap();
         record(&dir, "T-1", "oracle `a` -> `b`").unwrap();
         set_status(&dir, "T-2", TaskStatus::Accepted).unwrap();
+        super::supersede_task(&dir, "T-1").unwrap();
         let runs = load_runs(&dir).unwrap();
         assert_eq!(runs["T-1"].lead_notes, "look in src/a.rs");
-        assert_eq!(runs["T-1"].status, TaskStatus::Pending);
-        forget(&dir, "T-1").unwrap();
-        let runs = load_runs(&dir).unwrap();
-        assert!(!runs.contains_key("T-1"));
+        assert_eq!(runs["T-1"].status, TaskStatus::Superseded);
+        assert_eq!(
+            runs["T-1"].history,
+            ["oracle `a` -> `b`", "superseded"]
+        );
         assert_eq!(runs["T-2"].status, TaskStatus::Accepted);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_integration_preserves_unrelated_updates() {
+        let dir = tmp_dir("restore-integration");
+        super::start_deliverable(&dir, "D-1", "base").unwrap();
+        super::build_and_approve(&dir, "D-1").unwrap();
+        super::set_integrated(&dir, "before").unwrap();
+        let backup = super::backup_integration(&dir).unwrap();
+
+        super::mark_merged(&dir).unwrap();
+        super::set_integrated(&dir, "during").unwrap();
+        record(&dir, "T-1", "concurrent update").unwrap();
+        super::restore_integration(&dir, &backup).unwrap();
+
+        assert_eq!(super::integrated(&dir).unwrap(), "before");
+        assert!(!super::deliverable_run(&dir, "D-1").unwrap().merged);
+        assert_eq!(
+            load_runs(&dir).unwrap()["T-1"].history,
+            ["concurrent update"]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

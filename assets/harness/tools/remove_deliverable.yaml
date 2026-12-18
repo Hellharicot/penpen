@@ -1,5 +1,8 @@
 name: remove_deliverable
-description: Removes a deliverable and its tasks from backlog.yaml. Refused once one of its tasks is done or accepted, or while another deliverable depends on it.
+description: >-
+  Marks a planned or stale deliverable and its pending tasks as superseded,
+  preserving every entry and its history. Refused for active or completed EXEC
+  work and closed tasks. Dependents stay pending and must be replanned.
 parameters:
   type: object
   properties:

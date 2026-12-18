@@ -15,9 +15,10 @@ use crate::utils::{AbortSignal, create_abort_signal};
 use anyhow::Result;
 use parking_lot::Mutex;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 static SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
 static ACTIVE_INCREMENT: Mutex<Option<String>> = Mutex::new(None);
 
@@ -34,8 +35,17 @@ pub fn is_running() -> bool {
     RUNNING.load(Ordering::SeqCst)
 }
 
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
 pub fn active_increment() -> Option<String> {
     ACTIVE_INCREMENT.lock().clone()
+}
+
+#[cfg(test)]
+pub fn set_active_increment_for_test(increment: Option<String>) {
+    *ACTIVE_INCREMENT.lock() = increment;
 }
 
 pub fn is_stopped() -> bool {
@@ -43,8 +53,13 @@ pub fn is_stopped() -> bool {
 }
 
 /// Starts the plan lane in the background with `work`, unless it runs already.
-/// Returns whether it started.
-pub fn start<F, Fut>(config: &AppContext, increment: Option<String>, work: F) -> Result<bool>
+/// Returns whether it started. `on_exit` runs after the lane and its increment are released.
+pub fn start<F, Fut>(
+    config: &AppContext,
+    increment: Option<String>,
+    work: F,
+    on_exit: fn(),
+) -> Result<bool>
 where
     F: FnOnce(AppContext, AbortSignal) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()>,
@@ -52,6 +67,7 @@ where
     if RUNNING.swap(true, Ordering::SeqCst) {
         return Ok(false);
     }
+    GENERATION.fetch_add(1, Ordering::SeqCst);
     if !crate::utils::ui::is_tui() {
         crate::utils::ui::set_ui(Box::new(LaneUi));
     }
@@ -62,6 +78,8 @@ where
         work(plan, signal).await;
         *ACTIVE_INCREMENT.lock() = None;
         RUNNING.store(false, Ordering::SeqCst);
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        on_exit();
     });
     if let Err(err) = started {
         *ACTIVE_INCREMENT.lock() = None;
@@ -94,10 +112,15 @@ mod tests {
     #[test]
     fn plan_lane_tracks_running_increment_and_stop_wakes_waiting_question() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let started = start(&AppContext::default(), Some("I-1".into()), move |_, _| async move {
-            let got = turn_async("Audit verdict: GO. Proceed to Plan?").await;
-            tx.send(got.is_some()).unwrap();
-        })
+        let started = start(
+            &AppContext::default(),
+            Some("I-1".into()),
+            move |_, _| async move {
+                let got = turn_async("Audit verdict: GO. Proceed to Plan?").await;
+                tx.send(got.is_some()).unwrap();
+            },
+            || {},
+        )
         .unwrap();
         assert!(started);
         assert!(is_running());

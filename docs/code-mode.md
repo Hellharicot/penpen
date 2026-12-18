@@ -49,7 +49,7 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 ### Between the Phases
 
-When `_specifier` finishes drafting specs, PenPen asks whether to lock them and send them to the Plan lane. `:plan` sends them at once without asking (or `:plan skip-audit` to skip the audit), `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
+When `_specifier` finishes drafting specs, PenPen shows one menu to lock them and send them to the Plan lane (with audit / skip-audit options). When Plan and/or Exec are already running, that same menu offers to queue behind Plan (running in parallel with Exec if Exec is active), send to Plan now alongside Exec, or wait until Plan/Exec finish. A deferred request starts automatically once the selected lanes finish; it is cancelled with a warning if the project or specs change while waiting. `:plan` (or `:plan skip-audit` to skip the audit) sends immediately when both lanes are idle, or opens the timing menu when Plan or Exec is still working; `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. Plan releases each deliverable to Exec as soon as its tasks are ready, without waiting for later deliverables in the increment. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
 The same menu opens what the phase wrote in your editor (`tui.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
@@ -212,7 +212,8 @@ Once the review is finished, the build waits for you (`:answer`): you see the co
 | Choice | What happens | Then |
 | --- | --- | --- |
 | Read the review *(only when a review ran)* | Opens `review.md` (or deliverable reviews) in the viewer | The same menu |
-| Merge into your branch | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
+| Merge finished work into your branch & keep working *(only when Plan is running and commits are not merged yet)* | Merges the finished deliverables without archiving the blackboard or stopping Plan and Design | The other lanes keep working; `:finish` can close the feature later |
+| Merge into your branch & close feature | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
 | Show diff | Opens the full feature diff in the viewer | The same menu |
 | Continue without merging | Keeps the repo as it is and returns straight to `_specifier` | The specs of this feature |
 | Discard and quit | Deletes the work branch (archived first), once you confirm, and exits PenPen | PenPen exits |
@@ -220,7 +221,7 @@ Once the review is finished, the build waits for you (`:answer`): you see the co
 
 If the merge has conflicts, nothing is merged, and PenPen lists the files.
 
-With `merge_after: deliverable`, each deliverable is already merged when the last one is reviewed, so the menu is shorter: close the feature (merging what is left, if you declined a merge), add to this feature from the specs, or decide later.
+With `merge_after: deliverable`, each deliverable is already merged when the last one is reviewed, so the menu is shorter: close the feature (merging what is left, if you declined a merge), add to this feature from the specs, or decide later. If Plan is still running and declined merges left commits behind, the menu also offers to merge that finished work and keep the session open.
 
 ## Where CODE Mode Keeps Its Work
 

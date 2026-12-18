@@ -108,9 +108,10 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         return eval_read_execution_in(dir, arguments);
     }
     if tool == "read_increment" {
-        let Some(increment) = crate::harness::increments::current(dir)? else {
+        let Some(id) = crate::harness::increments::planning_id(dir)? else {
             return Ok(json!({"missing": "No increment yet: the specs were never locked."}));
         };
+        let increment = crate::harness::increments::get(dir, &id)?;
         return Ok(json!({
             "increment": increment.id,
             "previous": increment.previous,
@@ -133,7 +134,7 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
         return crate::harness::outline::eval_write_outline(dir, &project, arguments);
     }
     let file = blackboard_file(tool)?;
-    let path = dir.join(file);
+    let path = crate::harness::increments::document_path(dir, file);
 
     if tool == "read_audit"
         && crate::harness::state::audit_state(dir)?.gate
@@ -175,7 +176,13 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
             .get("body")
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
-        write_body(dir, file, body)
+        let parent = path.parent().unwrap_or(dir);
+        let file_name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        write_body(parent, &file_name, body)
             .with_context(|| format!("Unable to write body of `{}`", path.display()))?;
         Ok(json!({"file": file, "status": "written", "state": "preserved"}))
     }
@@ -646,15 +653,34 @@ fn eval_versioned_in(
     role: Option<&str>,
 ) -> Result<Value> {
     if let Some(increment) = version_read_by(dir, tool, role)? {
+        if tool.starts_with("write_")
+            && crate::harness::lane::current() == crate::harness::lane::Lane::Build
+        {
+            bail!("Approved increment `{increment}` is frozen; create follow-up work instead");
+        }
         let folder = crate::harness::increments::increment_folder(dir, &increment);
         let file = match tool {
-            "read_architecture" => "architecture.md",
+            "read_architecture" | "write_architecture" => "architecture.md",
             _ => crate::harness::specs::SPECS_FILE,
         };
         if folder.join(file).is_file() {
             let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
             output["increment"] = increment.into();
             return Ok(output);
+        }
+        if tool == "write_architecture"
+            && crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        {
+            crate::harness::increments::ensure_increment_architecture(dir, &increment)?;
+            let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
+            output["increment"] = increment.into();
+            return Ok(output);
+        }
+        if crate::harness::increments::is_active_increment(dir, &increment)? {
+            bail!(
+                "Approved snapshot `{file}` is missing for `{increment}` at `{}`",
+                folder.join(file).display()
+            );
         }
     }
     eval_blackboard_tool_in(dir, tool, arguments)
@@ -675,7 +701,8 @@ pub fn version_read_by(
     use crate::harness::increments::current;
     let role = role.unwrap_or_default();
     let is_specs = matches!(tool, "read_spec" | "read_specs");
-    if !is_specs && tool != "read_architecture" {
+    let is_architecture = matches!(tool, "read_architecture" | "write_architecture");
+    if !is_specs && !is_architecture {
         return Ok(None);
     }
     // The explorer answers its caller:
@@ -689,15 +716,14 @@ pub fn version_read_by(
         "specifier" => Ok(None),
         "explorer" if lane == crate::harness::lane::Lane::Design => Ok(None),
         "explorer" if lane == crate::harness::lane::Lane::Plan => {
-            if is_specs {
-                Ok(current(dir)?.map(|v| v.id))
-            } else {
-                Ok(None)
-            }
+            Ok(crate::harness::plan::active_increment().or(current(dir)?.map(|v| v.id)))
         }
-        "auditor" | "planner" | "backlogger" if is_specs => Ok(current(dir)?.map(|v| v.id)),
-        "auditor" | "planner" | "backlogger" => Ok(None),
-        "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer" | "tester" => {
+        "auditor" | "planner" => crate::harness::increments::planning_id(dir),
+        "backlogger" if lane == crate::harness::lane::Lane::Plan => {
+            crate::harness::increments::planning_id(dir)
+        }
+        "backlogger" | "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer"
+        | "tester" => {
             let active = crate::harness::run::building_deliverable(dir)?;
             let active = active.or(crate::harness::run::reviewing_deliverable(dir)?);
             if let Some(id) = active {
@@ -707,6 +733,9 @@ pub fn version_read_by(
                 if increment.is_some() {
                     return Ok(increment);
                 }
+            }
+            if let Some(increment) = crate::harness::build::final_review_increment() {
+                return Ok(Some(increment));
             }
             Ok(crate::harness::increments::last_planned(dir)?.map(|v| v.id))
         }
@@ -889,7 +918,46 @@ mod tests {
     }
 
     #[test]
-    fn explorer_in_plan_lane_reads_locked_increment_specs_and_live_architecture() {
+    fn build_backlogger_reads_the_active_deliverable_not_the_newest_lock() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+            }
+        }
+        let dir = temp_harness_dir("build-backlogger-version");
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "first".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::harness::increments::mark_planned(&dir).unwrap();
+        crate::harness::run::start_deliverable(&dir, "D-1", "base").unwrap();
+        crate::harness::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::lock(&dir).unwrap();
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Build);
+        let _reset = Reset;
+
+        assert_eq!(
+            super::version_read_by(&dir, "read_specs", Some("_backlogger")).unwrap(),
+            Some("I-1".to_string())
+        );
+        assert_eq!(
+            super::version_read_by(&dir, "read_architecture", Some("_backlogger")).unwrap(),
+            Some("I-1".to_string())
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_in_plan_lane_reads_locked_increment_specs_and_draft_architecture() {
         let dir = temp_harness_dir("plan-explorer-version");
         crate::harness::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(crate::harness::increments::lock(&dir).unwrap().as_deref(), Some("I-1"));
@@ -897,7 +965,7 @@ mod tests {
         // In Design, explorer reads live specs (`None`).
         assert_eq!(super::version_read_by(&dir, "read_specs", Some("_explorer")).unwrap(), None);
 
-        // In Plan, explorer reads locked increment `I-1` for specs and live (`None`) for architecture.
+        // In Plan, explorer reads locked increment `I-1` for specs and its draft architecture.
         let dir_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
@@ -907,7 +975,10 @@ mod tests {
         })
         .unwrap();
         handle.join().unwrap();
-        assert_eq!(rx.recv().unwrap(), (Some("I-1".to_string()), None));
+        assert_eq!(
+            rx.recv().unwrap(),
+            (Some("I-1".to_string()), Some("I-1".to_string()))
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
