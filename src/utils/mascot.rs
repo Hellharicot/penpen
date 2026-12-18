@@ -124,6 +124,9 @@ pub const PACE_STEP: Duration = Duration::from_millis(340);
 /// Wing flap cadence when PenPen flaps its wings.
 #[allow(dead_code)]
 pub const FLAP_STEP: Duration = Duration::from_millis(140);
+/// Head-shake cadence when PenPen shakes off water droplets.
+#[allow(dead_code)]
+pub const SHAKE_STEP: Duration = Duration::from_millis(95);
 /// Foot-tapping (trépignement) cadence when PenPen taps its feet in place.
 #[allow(dead_code)]
 pub const TAP_STEP: Duration = Duration::from_millis(140);
@@ -319,6 +322,54 @@ pub fn head_turn_art(head_dir: Direction, eye: Eye, with_mug: bool) -> [String; 
     ]
 }
 
+/// 4-line penguin rapidly shaking its head left and right (`< - )` <-> `( - >`) while its
+/// torso and feet remain anchored facing `body_dir`.
+pub fn shake_head_art(step: usize, body_dir: Direction, eye: Eye, with_mug: bool) -> [String; 4] {
+    let head_dir = if step.is_multiple_of(2) {
+        Direction::Left
+    } else {
+        Direction::Right
+    };
+    match body_dir {
+        Direction::Right => [
+            match head_dir {
+                Direction::Left => " ,;;*".to_string(),
+                Direction::Right => "*;;, ".to_string(),
+            },
+            head_facing(eye, head_dir),
+            if with_mug { "/u  )]" } else { "/u  )" }.to_string(),
+            r"\ _/_".to_string(),
+        ],
+        Direction::Left if with_mug => [
+            match head_dir {
+                Direction::Left => "  ,;;*".to_string(),
+                Direction::Right => " *;;,".to_string(),
+            },
+            format!(" {}", head_facing(eye, head_dir)),
+            r"[]c  \".to_string(),
+            r" _\_ /".to_string(),
+        ],
+        Direction::Left => [
+            match head_dir {
+                Direction::Left => " ,;;*".to_string(),
+                Direction::Right => "*;;, ".to_string(),
+            },
+            head_facing(eye, head_dir),
+            r"(  u\".to_string(),
+            r"_\_ /".to_string(),
+        ],
+    }
+}
+
+fn shake_droplets(step: usize) -> (&'static str, &'static str) {
+    match step % 4 {
+        0 => (" ·'", " ·"),
+        1 => (" '", "  ·"),
+        2 => (" ·", " '"),
+        _ => ("  ·", " '"),
+    }
+}
+
 /// 4-line penguin with its wing down (`u`) or raised (`^`) for wing-flapping animations.
 pub fn flap_art(wing_up: bool, eye: Eye) -> [String; 4] {
     [
@@ -426,6 +477,11 @@ pub enum IdleAction {
         burst_ms: u64,
         pause_ms: u64,
     },
+    /// Rapidly shaking its head left and right to flick off excess water.
+    ShakeHead {
+        step_ms: u64,
+        with_mug: bool,
+    },
     /// Tapping its feet in place (`trépigner`) looking annoyed (`( = >`).
     TapFeet {
         eye: Eye,
@@ -522,29 +578,31 @@ impl IdleSchedule {
         let late_idle = idle_elapsed >= IDLE_FIRST_DELAY + Duration::from_secs(35);
 
         // Weighted action table:
-        // 0 = SipCoffee, 1 = HeadTurnLeft, 2 = BodyTurnLeft, 3 = FlapWings, 4 = TapFeet, 5 = Rest, 6 = Pace
-        let weights: [u32; 7] = match prev {
-            None => [26, 22, 8, 12, 8, 16, 8],
+        // 0 = SipCoffee, 1 = HeadTurnLeft, 2 = BodyTurnLeft, 3 = FlapWings,
+        // 4 = TapFeet, 5 = Rest, 6 = Pace, 7 = ShakeHead
+        let weights: [u32; 8] = match prev {
+            None => [24, 20, 8, 10, 8, 14, 8, 8],
             Some(IdleAction::Rest) => {
                 if late_idle {
-                    [18, 16, 10, 12, 22, 10, 12]
+                    [16, 14, 10, 10, 20, 10, 10, 10]
                 } else {
-                    [26, 20, 12, 14, 10, 6, 12]
+                    [24, 18, 12, 12, 10, 6, 10, 8]
                 }
             }
-            Some(IdleAction::HeadTurnLeft) => [16, 0, 30, 10, 10, 22, 12],
-            Some(IdleAction::BodyTurnLeft { .. }) => [20, 12, 0, 12, 10, 34, 12],
+            Some(IdleAction::HeadTurnLeft) => [15, 0, 26, 10, 10, 20, 10, 9],
+            Some(IdleAction::BodyTurnLeft { .. }) => [18, 12, 0, 12, 10, 30, 10, 8],
             Some(IdleAction::SipCoffee { .. }) => {
                 if late_idle {
-                    [6, 18, 12, 14, 18, 22, 10]
+                    [6, 16, 10, 12, 18, 20, 10, 8]
                 } else {
-                    [6, 22, 12, 14, 10, 26, 10]
+                    [6, 20, 10, 12, 10, 24, 10, 8]
                 }
             }
-            Some(IdleAction::FlapWings { .. }) => [22, 18, 10, 0, 12, 28, 10],
-            Some(IdleAction::TapFeet { .. }) => [18, 18, 12, 14, 0, 26, 12],
-            Some(IdleAction::Pace { .. }) => [22, 18, 12, 12, 14, 22, 0],
-            Some(IdleAction::Sleep) => [0, 0, 0, 0, 0, 100, 0],
+            Some(IdleAction::FlapWings { .. }) => [20, 16, 10, 0, 10, 24, 10, 10],
+            Some(IdleAction::ShakeHead { .. }) => [20, 14, 10, 14, 10, 22, 10, 0],
+            Some(IdleAction::TapFeet { .. }) => [16, 16, 10, 12, 0, 24, 12, 10],
+            Some(IdleAction::Pace { .. }) => [20, 16, 10, 12, 12, 20, 0, 10],
+            Some(IdleAction::Sleep) => [0, 0, 0, 0, 0, 100, 0, 0],
         };
 
         let total: u32 = weights.iter().sum();
@@ -649,6 +707,15 @@ impl IdleSchedule {
                         steps,
                     },
                     Duration::from_millis(u64::from(steps) * step_ms),
+                )
+            }
+            7 => {
+                let step_ms = self.rng.range_u64(80, 115);
+                let with_mug = self.rng.chance(65);
+                let dur = self.rng.range_u64(700, 1250);
+                (
+                    IdleAction::ShakeHead { step_ms, with_mug },
+                    Duration::from_millis(dur),
                 )
             }
             _ => (
@@ -878,6 +945,45 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
                 frame.pos_offset,
             )
         }
+        IdleAction::ShakeHead { step_ms, with_mug } => {
+            let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))) as usize;
+            let art = shake_head_art(step, Direction::Right, Eye::Closed, with_mug);
+            let (drop_top, drop_head) = shake_droplets(step);
+            let pad = scene_x(canvas_w, 8, frame.pos_offset);
+            let can_spray = pad + 5 + drop_top.chars().count().max(drop_head.chars().count()) <= canvas_w;
+
+            let mut r0 = Vec::with_capacity(3);
+            if pad > 0 {
+                r0.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r0.push((art[0].clone(), MascotPart::Body));
+            if can_spray {
+                r0.push((drop_top.to_string(), MascotPart::BubbleDots));
+            }
+
+            let mut r1 = Vec::with_capacity(3);
+            if pad > 0 {
+                r1.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r1.push((art[1].clone(), MascotPart::Body));
+            if can_spray {
+                r1.push((drop_head.to_string(), MascotPart::BubbleEdge));
+            }
+
+            let mut r2 = Vec::with_capacity(2);
+            if pad > 0 {
+                r2.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r2.push((art[2].clone(), MascotPart::Body));
+
+            let mut r3 = Vec::with_capacity(2);
+            if pad > 0 {
+                r3.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r3.push((art[3].clone(), MascotPart::Body));
+
+            [r0, r1, r2, r3]
+        }
         IdleAction::TapFeet {
             eye,
             with_mug,
@@ -981,6 +1087,11 @@ pub enum WalkAction {
     },
     /// Quick wing stretch while thinking.
     FlapStretch {
+        step_ms: u64,
+    },
+    /// Rapid head shake to clear its head while thinking.
+    ShakeHead {
+        dir: Direction,
         step_ms: u64,
     },
 }
@@ -1126,26 +1237,27 @@ impl WalkSchedule {
         }
 
         let long_wait = walk_elapsed >= Duration::from_secs(10);
-        // 0 = Pace, 1 = Pause, 2 = SipCoffee, 3 = TapFeet, 4 = FlapStretch
-        let weights: [u32; 5] = match prev {
+        // 0 = Pace, 1 = Pause, 2 = SipCoffee, 3 = TapFeet, 4 = FlapStretch, 5 = ShakeHead
+        let weights: [u32; 6] = match prev {
             Some(WalkAction::Pace { .. }) => {
                 if long_wait {
-                    [26, 32, 12, 20, 10]
+                    [24, 30, 10, 18, 8, 10]
                 } else {
-                    [34, 42, 14, 0, 10]
+                    [32, 38, 12, 0, 8, 10]
                 }
             }
             Some(WalkAction::Pause { .. }) => {
                 if long_wait {
-                    [68, 8, 8, 10, 6]
+                    [62, 8, 8, 10, 6, 6]
                 } else {
-                    [74, 10, 10, 0, 6]
+                    [68, 10, 10, 0, 6, 6]
                 }
             }
             Some(WalkAction::SipCoffee { .. })
             | Some(WalkAction::TapFeet { .. })
-            | Some(WalkAction::FlapStretch { .. }) => [80, 20, 0, 0, 0],
-            None => [100, 0, 0, 0, 0],
+            | Some(WalkAction::FlapStretch { .. })
+            | Some(WalkAction::ShakeHead { .. }) => [80, 20, 0, 0, 0, 0],
+            None => [100, 0, 0, 0, 0, 0],
         };
 
         let total: u32 = weights.iter().sum();
@@ -1197,6 +1309,13 @@ impl WalkSchedule {
                     step_ms: self.rng.range_u64(110, 175),
                 },
                 Duration::from_millis(self.rng.range_u64(750, 1350)),
+            ),
+            5 => (
+                WalkAction::ShakeHead {
+                    dir: self.dir,
+                    step_ms: self.rng.range_u64(80, 110),
+                },
+                Duration::from_millis(self.rng.range_u64(650, 1100)),
             ),
             _ => self.pick_pace(true),
         }
@@ -1861,7 +1980,7 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
                         " ,;;*".to_string(),
                         head_facing(frame.eye, Direction::Left),
                         r"(  u\".to_string(),
-                        r"\ _/_".to_string(),
+                        r"_\_ /".to_string(),
                     ];
                     left_thought_scene(art)
                 } else {
@@ -1869,7 +1988,7 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
                         "*;;, ".to_string(),
                         head_facing(frame.eye, Direction::Right),
                         r"(  u\".to_string(),
-                        r"\ _/_".to_string(),
+                        r"_\_ /".to_string(),
                     ];
                     right_thought_scene(art)
                 }
@@ -1942,6 +2061,55 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
             let wing_up = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60)))
                 .is_multiple_of(2);
             right_thought_scene(flap_art(wing_up, frame.eye))
+        }
+        WalkAction::ShakeHead { dir, step_ms } => {
+            let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))) as usize;
+            let body_dir = if allow_left_bubble {
+                dir
+            } else {
+                Direction::Right
+            };
+            let eye = if frame.eye == Eye::PokerFace {
+                Eye::PokerFace
+            } else {
+                Eye::Closed
+            };
+            let art = shake_head_art(step, body_dir, eye, false);
+            let (drop_top, drop_head) = shake_droplets(step);
+            let can_spray_right =
+                x + STILL_WIDTH + drop_top.chars().count().max(drop_head.chars().count()) <= canvas_w;
+
+            let mut r0 = Vec::with_capacity(3);
+            if x > 0 {
+                r0.push((" ".repeat(x), MascotPart::Space));
+            }
+            r0.push((art[0].clone(), MascotPart::Body));
+            if can_spray_right {
+                r0.push((drop_top.to_string(), MascotPart::BubbleDots));
+            }
+
+            let mut r1 = Vec::with_capacity(3);
+            if x > 0 {
+                r1.push((" ".repeat(x), MascotPart::Space));
+            }
+            r1.push((art[1].clone(), MascotPart::Body));
+            if can_spray_right {
+                r1.push((drop_head.to_string(), MascotPart::BubbleEdge));
+            }
+
+            let mut r2 = Vec::with_capacity(2);
+            if x > 0 {
+                r2.push((" ".repeat(x), MascotPart::Space));
+            }
+            r2.push((art[2].clone(), MascotPart::Body));
+
+            let mut r3 = Vec::with_capacity(2);
+            if x > 0 {
+                r3.push((" ".repeat(x), MascotPart::Space));
+            }
+            r3.push((art[3].clone(), MascotPart::Body));
+
+            [r0, r1, r2, r3]
         }
     }
 }
@@ -2315,6 +2483,7 @@ mod tests {
             WalkAction::SipCoffee { .. } => "sip",
             WalkAction::TapFeet { .. } => "tap",
             WalkAction::FlapStretch { .. } => "flap",
+            WalkAction::ShakeHead { .. } => "shake",
         };
 
         let trace = |seed: u64| -> Vec<&'static str> {
@@ -2685,6 +2854,15 @@ mod tests {
                 pos_offset: 0,
             },
             IdleFrame {
+                action: IdleAction::ShakeHead {
+                    step_ms: 95,
+                    with_mug: true,
+                },
+                action_elapsed: Duration::from_millis(120),
+                blink_eye: Eye::Open,
+                pos_offset: 2,
+            },
+            IdleFrame {
                 action: IdleAction::Sleep,
                 action_elapsed: Duration::from_millis(1600),
                 blink_eye: Eye::Open,
@@ -2715,6 +2893,7 @@ mod tests {
             IdleAction::HeadTurnLeft => "head_left",
             IdleAction::BodyTurnLeft { .. } => "body_left",
             IdleAction::FlapWings { .. } => "flap",
+            IdleAction::ShakeHead { .. } => "shake",
             IdleAction::TapFeet { .. } => "tap",
             IdleAction::Pace { .. } => "pace",
             IdleAction::Sleep => "sleep",
@@ -2875,5 +3054,147 @@ mod tests {
         assert!(hop_text[2].contains("/^  )"), "{hop_text:?}");
         assert!(land_text[1].contains("( o >"), "{land_text:?}");
         assert!(land_text[2].contains("/u  )]"), "{land_text:?}");
+    }
+
+    #[test]
+    fn torso_and_feet_always_face_the_same_direction_and_shake_head_sprays_droplets() {
+        use super::{IdleAction, IdleFrame, WalkAction, WalkFrame, idle_scene, walking_frame_scene};
+
+        let render = |rows: [super::SceneRow; 4]| -> Vec<String> {
+            rows.iter()
+                .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
+                .collect()
+        };
+        let assert_body_feet_aligned = |lines: &[String], context: &str| {
+            let torso = lines[2].trim();
+            let feet = lines[3].trim();
+            let torso_right = torso.starts_with("/u") || torso.starts_with("/^");
+            let torso_left = torso.starts_with("(  u") || torso.starts_with("[]c");
+            assert!(
+                torso_right ^ torso_left,
+                "ambiguous torso `{torso}` in {context}: {lines:?}"
+            );
+            if torso_right {
+                assert!(
+                    feet.starts_with('\\'),
+                    "torso faces right `{torso}` but feet do not `{feet}` in {context}: {lines:?}"
+                );
+            } else {
+                assert!(
+                    feet.ends_with('/'),
+                    "torso faces left `{torso}` but feet do not `{feet}` in {context}: {lines:?}"
+                );
+            }
+        };
+
+        // Check left-facing WalkAction::Pause both looking left and glancing right.
+        for look in [Direction::Left, Direction::Right] {
+            let lines = render(walking_frame_scene(
+                20,
+                WalkFrame {
+                    action: WalkAction::Pause {
+                        dir: Direction::Left,
+                        look,
+                    },
+                    action_elapsed: Duration::from_millis(200),
+                    col_offset: 2,
+                    dots: 2,
+                    eye: Eye::Open,
+                },
+            ));
+            assert_body_feet_aligned(&lines, &format!("WalkAction::Pause look={look:?}"));
+            if look == Direction::Right {
+                assert!(lines[1].contains("( o >"), "head should glance right: {lines:?}");
+            }
+        }
+
+        // Check ShakeHead alternates head left/right with droplets while keeping body/feet steady.
+        let shake_0 = render(idle_scene(
+            20,
+            IdleFrame {
+                action: IdleAction::ShakeHead {
+                    step_ms: 95,
+                    with_mug: true,
+                },
+                action_elapsed: Duration::from_millis(10),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        let shake_1 = render(idle_scene(
+            20,
+            IdleFrame {
+                action: IdleAction::ShakeHead {
+                    step_ms: 95,
+                    with_mug: true,
+                },
+                action_elapsed: Duration::from_millis(110),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(shake_0[1].contains("< - )"), "{shake_0:?}");
+        assert!(shake_1[1].contains("( - >"), "{shake_1:?}");
+        assert!(
+            shake_0[0].contains('·') || shake_0[1].contains('·'),
+            "expected water droplets during shake: {shake_0:?}"
+        );
+        assert_body_feet_aligned(&shake_0, "IdleAction::ShakeHead step 0");
+        assert_body_feet_aligned(&shake_1, "IdleAction::ShakeHead step 1");
+
+        // Check left-facing WalkAction::ShakeHead keeps torso and feet facing left.
+        for ms in [10, 110] {
+            let lines = render(walking_frame_scene(
+                20,
+                WalkFrame {
+                    action: WalkAction::ShakeHead {
+                        dir: Direction::Left,
+                        step_ms: 95,
+                    },
+                    action_elapsed: Duration::from_millis(ms),
+                    col_offset: 2,
+                    dots: 1,
+                    eye: Eye::Open,
+                },
+            ));
+            assert_body_feet_aligned(&lines, "WalkAction::ShakeHead left");
+        }
+
+        // Check all IdleAction variants stay aligned.
+        for frame in [
+            IdleFrame {
+                action: IdleAction::Rest,
+                action_elapsed: Duration::from_millis(100),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+            IdleFrame {
+                action: IdleAction::HeadTurnLeft,
+                action_elapsed: Duration::from_millis(100),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+            IdleFrame {
+                action: IdleAction::BodyTurnLeft {
+                    glance_right_at_ms: Some(900),
+                },
+                action_elapsed: Duration::from_millis(1000),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+            IdleFrame {
+                action: IdleAction::Pace {
+                    dir: Direction::Left,
+                    step_ms: 340,
+                    start_offset: 1,
+                    steps: 2,
+                },
+                action_elapsed: Duration::from_millis(200),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ] {
+            assert_body_feet_aligned(&render(idle_scene(20, frame)), &format!("{frame:?}"));
+        }
     }
 }
