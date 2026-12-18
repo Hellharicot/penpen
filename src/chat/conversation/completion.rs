@@ -97,9 +97,12 @@ impl Conversation {
                 // Common reasoning levels; arbitrary provider values remain accepted.
                 "reasoning" => vec![
                     "none".to_string(),
+                    "minimal".to_string(),
                     "low".to_string(),
                     "medium".to_string(),
                     "high".to_string(),
+                    "xhigh".to_string(),
+                    "max".to_string(),
                     "null".to_string(),
                 ],
                 "temperature" | "top_p" => vec!["null".to_string()],
@@ -108,8 +111,14 @@ impl Conversation {
             values = candidates.into_iter().map(|v| (v, None)).collect();
         } else if cmd == ":auto" && args[0] == "default" && args.len() == 2 {
             values = vec![
-                ("chat ".to_string(), Some("default for CHAT mode".to_string())),
-                ("code ".to_string(), Some("default for CODE mode".to_string())),
+                (
+                    "chat ".to_string(),
+                    Some("default for CHAT mode".to_string()),
+                ),
+                (
+                    "code ".to_string(),
+                    Some("default for CODE mode".to_string()),
+                ),
                 (
                     "all ".to_string(),
                     Some("default for both CHAT and CODE".to_string()),
