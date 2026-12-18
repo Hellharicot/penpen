@@ -2,7 +2,7 @@
 //! replace a built-in one of the same name. An agent is a system prompt, with its settings in
 //! the front matter: see `Role::new`.
 //!
-//! Names such as `%dev%` belong to the agents of CODE mode, which users can neither list nor
+//! Names such as `_dev` belong to the agents of CODE mode, which users can neither list nor
 //! select.
 use crate::chat::Role;
 use crate::config::paths;
@@ -94,11 +94,10 @@ pub fn is_internal_agent_name(name: &str) -> bool {
     internal_agent_role(name).is_some()
 }
 
-/// The role of an agent of CODE mode: `dev` for `%dev%`. `None` for any other name.
+/// The role of an agent of CODE mode: `dev` for `_dev`. `None` for any other name.
 pub fn internal_agent_role(name: &str) -> Option<&str> {
-    name.strip_prefix('%')
-        .and_then(|s| s.strip_suffix('%'))
-        .filter(|role| !role.is_empty() && !role.contains('%'))
+    name.strip_prefix('_')
+        .filter(|role| !role.is_empty())
 }
 
 /// What versions before the merge of roles and agents left, which PenPen no longer reads: each
@@ -146,7 +145,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("folder")).unwrap();
         std::fs::write(dir.join("coder.md"), "Mine.").unwrap();
         std::fs::write(dir.join("short.md"), "Answer briefly.").unwrap();
-        std::fs::write(dir.join("%dev%.md"), "model: x").unwrap();
+        std::fs::write(dir.join("_dev.md"), "model: x").unwrap();
         let names = list_agents_in(&dir);
         assert_eq!(names, ["coder", "researcher", "reviewer", "short"]);
         assert_eq!(agent_text_in(&dir, "coder").as_deref(), Some("Mine."));
@@ -154,7 +153,7 @@ mod tests {
         assert_eq!(agent_text_in(&dir, "../short"), None);
         assert_eq!(agent_text_in(&dir, "unknown"), None);
         std::fs::remove_dir_all(dir).unwrap();
-        assert_eq!(internal_agent_role("%dev%"), Some("dev"));
+        assert_eq!(internal_agent_role("_dev"), Some("dev"));
         assert_eq!(internal_agent_role("dev"), None);
     }
 

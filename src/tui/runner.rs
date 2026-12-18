@@ -272,7 +272,7 @@ impl CodeWorker {
                                             registry.write().is_dev = true;
                                             handle.clear(CircuitId::Design);
                                             handle.select_circuit(CircuitId::Design);
-                                            harness::set_dev_pilot(&config, "%specifier%");
+                                            harness::set_dev_pilot(&config, "_specifier");
                                             let plan_resumed =
                                                 harness::repl::resume_plan_if_needed(&config)
                                                     .unwrap_or_else(|err| {
@@ -290,7 +290,7 @@ impl CodeWorker {
                                                     harness::repl::start_pilot_session(
                                                         &config,
                                                         worker_abort.clone(),
-                                                        "%specifier%",
+                                                        "_specifier",
                                                         kickoff,
                                                     )
                                                     .await

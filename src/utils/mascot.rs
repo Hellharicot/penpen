@@ -2403,7 +2403,7 @@ mod tests {
             // 0% never speaks, 100% always speaks.
             assert!(maybe_pick_speech_seed(trigger, 0, 0).is_none());
             assert!(maybe_pick_speech_seed(trigger, 100, 99).is_some());
-            // 5% speaks for seeds with seed % 100 < 5 and stays silent otherwise.
+            // 5 speaks for seeds with seed % 100 < 5 and stays silent otherwise.
             let mut hits = 0usize;
             for seed in 0..100u64 {
                 if maybe_pick_speech_seed(trigger, 5, seed).is_some() {

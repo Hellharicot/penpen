@@ -251,7 +251,7 @@ fn approval(context: &AppContext) -> AskBefore {
 /// Who is asking something of the user.
 fn speaker(context: &AppContext) -> String {
     if is_code_mode(context) {
-        return current_pilot(context).unwrap_or_else(|| "%lead%".to_string());
+        return current_pilot(context).unwrap_or_else(|| "_lead".to_string());
     }
     let conversation = context.conversation.read();
     let agent = conversation.agent_name().map(|v| v.to_string());
@@ -273,7 +273,7 @@ fn log_tool_event(context: &AppContext, event: &str, call: &ToolCall, detail: &s
     let pilot = current_pilot(context).unwrap_or_default();
     log_event(
         &context.settings.harness,
-        pilot.trim_matches('%'),
+        &pilot,
         event,
         &call.name,
         detail,
@@ -293,7 +293,7 @@ fn log_auto_approved(context: &AppContext, tool: &str, detail: &str, mode: AutoM
     let entry = format!("{}: {}", mode.name(), detail);
     log_event(
         &context.settings.harness,
-        pilot.trim_matches('%'),
+        &pilot,
         "auto_approved",
         tool,
         &entry,
@@ -348,10 +348,10 @@ fn refuse_outside_role_cap(context: &AppContext, call: &ToolCall) -> Option<Valu
     let name = call.name.as_str();
     let pilot = current_pilot(context)?;
     // The tools of the user would run in the project, not in the copy of the tester.
-    if !HARNESS_TOOLS.contains(&name) && pilot != "%tester%" {
+    if !HARNESS_TOOLS.contains(&name) && pilot != "_tester" {
         return None;
     }
-    let tools = harness_role_tool_cap(pilot.trim_matches('%'));
+    let tools = harness_role_tool_cap(&pilot);
     if tools.contains(&name) {
         return None;
     }
@@ -872,7 +872,7 @@ async fn eval_shell_command(
     if let Some(files) = &undone {
         say!(
             Warning,
-            "%tester% may only add tests. Put back in its copy: {files}"
+            "_tester may only add tests. Put back in its copy: {files}"
         );
         log_tool_event(context, "outside_tests", call, files);
     }
@@ -1015,7 +1015,7 @@ mod tests {
     #[tokio::test]
     async fn harness_tool_outside_role_cap_is_refused() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
         let results = eval_tool_calls(
             &config,
             vec![call("ask_explorer", json!({"question": "x"}))],
@@ -1027,7 +1027,7 @@ mod tests {
         let err = results[0].output["error"].as_str().unwrap();
         assert!(err.contains("is not a tool of"), "err: {err}");
         assert!(err.contains("ask_explorer"), "err: {err}");
-        assert!(err.contains("%dev%"), "err: {err}");
+        assert!(err.contains("_dev"), "err: {err}");
         assert!(err.contains("Its tools are"), "err: {err}");
     }
 
@@ -1046,17 +1046,17 @@ mod tests {
             };
             let spec =
                 |title: &str| json!({"title": title, "given": "g", "when": "w", "then": "t"});
-            let added = run("%specifier%", "add_spec", spec("mine"));
+            let added = run("_specifier", "add_spec", spec("mine"));
             assert!(added["error"].is_null(), "{added}");
             let path = dir.join("specs.yaml");
             let text = std::fs::read_to_string(&path).unwrap();
             std::fs::write(&path, text.replace("mine", "yours")).unwrap();
-            let refused = run("%specifier%", "add_spec", spec("more"));
+            let refused = run("_specifier", "add_spec", spec("more"));
             assert!(
                 refused["changes"].as_str().unwrap().contains("yours"),
                 "{refused}"
             );
-            let added = run("%specifier%", "add_spec", spec("more"));
+            let added = run("_specifier", "add_spec", spec("more"));
             assert!(added["error"].is_null(), "{added}");
             let specs = std::fs::read_to_string(&path).unwrap();
             assert!(specs.contains("yours") && specs.contains("more"), "{specs}");
@@ -1067,7 +1067,7 @@ mod tests {
     #[tokio::test]
     async fn other_commands_always_need_the_user() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
         for approval in [AskBefore::Edit, AskBefore::Commit, AskBefore::Merge] {
             config.settings.harness.write().ask_before = approval;
             for tool in ["run_write", "run_oracle"] {
@@ -1085,7 +1085,7 @@ mod tests {
             std::fs::write(dir.join("a.rs"), "one();\none();\n").unwrap();
             let config = test_config();
             config.settings.harness.write().ask_before = AskBefore::Merge;
-            dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let error = |tool: &str, args: Value| {
                 let calls = vec![call(tool, args)];
@@ -1130,7 +1130,7 @@ mod tests {
             std::fs::write(dir.join("m.txt"), "middle\n").unwrap();
             std::fs::write(dir.join("z.txt"), "the end\n").unwrap();
             let config = test_config();
-            dev_state_mut(&mut config.conversation.write()).pilot = Some("%fixer%".to_string());
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("_fixer".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let read = |args: Value| {
                 let calls = vec![call("get_git_diff", args)];
@@ -1180,18 +1180,18 @@ mod tests {
                 let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
                 runtime.block_on(results).unwrap().remove(0).output
             };
-            let read = run("%reviewer%", "read_audit", json!({}));
+            let read = run("_reviewer", "read_audit", json!({}));
             assert!(read["content"].is_null(), "an old audit: {read}");
             assert!(read["skipped"].is_string(), "{read}");
 
             update_state_typed(&dir, "architecture.md", &[("status", "APPROVED")]).unwrap();
             let deliverable = json!({"title": "all", "covers": ["OBJ-1"], "acceptance": "true"});
-            let added = run("%planner%", "add_deliverable", deliverable);
+            let added = run("_planner", "add_deliverable", deliverable);
             assert_eq!(added["deliverable"], "D-1", "{added}");
             let task =
                 json!({"deliverable": "D-1", "title": "t", "oracle": "true", "covers": ["OBJ-1"]});
-            assert!(run("%backlogger%", "add_task", task)["error"].is_null());
-            let finished = run("%planner%", "finish_backlog", json!({}));
+            assert!(run("_backlogger", "add_task", task)["error"].is_null());
+            let finished = run("_planner", "finish_backlog", json!({}));
             assert!(finished["error"].is_null(), "{finished}");
 
             std::fs::remove_file(dir.join("audit.md")).unwrap();
@@ -1254,34 +1254,34 @@ mod tests {
             };
             let route = |next: &str| json!({"next": next, "instructions": "look at the parser"});
 
-            let refused = run("%dev%", "route_task", route("user"))["error"].to_string();
+            let refused = run("_dev", "route_task", route("user"))["error"].to_string();
             assert!(refused.contains("not a tool of"), "{refused}");
-            let unknown = run("%lead%", "route_task", route("tester"))["error"].to_string();
+            let unknown = run("_lead", "route_task", route("tester"))["error"].to_string();
             assert!(unknown.contains("`next`"), "{unknown}");
             assert_eq!(lead::take_route(), None);
-            let chosen = run("%lead%", "route_task", route("fixer"));
+            let chosen = run("_lead", "route_task", route("fixer"));
             assert!(chosen["error"].is_null(), "{chosen}");
             assert_eq!(lead::take_route().unwrap().next, lead::Next::Fixer);
             assert_eq!(lead::take_route(), None);
             for delegation in ["dispatch_dev", "dispatch_fixer"] {
                 let error =
-                    run("%lead%", delegation, json!({"task_id": "T-1"}))["error"].to_string();
+                    run("_lead", delegation, json!({"task_id": "T-1"}))["error"].to_string();
                 assert!(error.contains("not a tool of"), "{delegation}: {error}");
             }
 
             use crate::harness::run;
             let summary = json!({"summary": "# Execution of D-1\n\nT-1 was hard."});
             run::start_deliverable(&dir, "D-1", "base").unwrap();
-            let early = run("%lead%", "finish_execution", summary.clone())["error"].to_string();
+            let early = run("_lead", "finish_execution", summary.clone())["error"].to_string();
             assert!(early.contains("T-1"), "{early}");
             let none = run(
-                "%reviewer%",
+                "_reviewer",
                 "read_execution",
                 json!({"deliverable": "D-1"}),
             );
             assert!(none["missing"].is_string(), "{none}");
             mark_task_done(&dir, "T-1").unwrap();
-            let done = run("%lead%", "finish_execution", summary);
+            let done = run("_lead", "finish_execution", summary);
             assert_eq!(done["file"], "deliverables/D-1/execution.md", "{done}");
             assert!(!crate::harness::control::execution_approved(&dir).unwrap());
             run::build_and_approve(&dir, "D-1").unwrap();
@@ -1289,10 +1289,10 @@ mod tests {
             // Entering the execution again keeps what is finished.
             crate::harness::apply_phase_command("exec").unwrap();
             assert!(crate::harness::control::execution_approved(&dir).unwrap());
-            let listed = run("%specifier%", "read_execution", json!({}));
+            let listed = run("_specifier", "read_execution", json!({}));
             assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
             let read = run(
-                "%specifier%",
+                "_specifier",
                 "read_execution",
                 json!({"deliverable": "D-1"}),
             );
@@ -1319,7 +1319,7 @@ mod tests {
             crate::harness::init_blackboard(&dir, "main").unwrap();
             crate::harness::backlog::ensure_backlog_file(&dir).unwrap();
             let config = test_config();
-            dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".to_string());
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("_planner".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let calls = vec![call("read_tasks", json!({}))];
             let read = runtime
@@ -1327,7 +1327,7 @@ mod tests {
                 .unwrap();
             assert!(read[0].output["error"].is_null(), "{}", read[0].output);
 
-            let seen = crate::harness::seen::Seen::by(&dir, "%planner%").unwrap();
+            let seen = crate::harness::seen::Seen::by(&dir, "_planner").unwrap();
             let path = dir.join("backlog.yaml");
             let write = |line: &str| {
                 let text = std::fs::read_to_string(&path).unwrap();
@@ -1377,14 +1377,14 @@ mod tests {
             };
             // Tests have no terminal, so what asks is refused.
             for (pilot, approval, path, expected) in [
-                (Some("%dev%"), AskBefore::Edit, "a.rs", false),
-                (Some("%dev%"), AskBefore::Commit, "a.rs", true),
-                (Some("%dev%"), AskBefore::Merge, "a.rs", true),
-                (Some("%dev%"), AskBefore::Merge, ".env", false),
+                (Some("_dev"), AskBefore::Edit, "a.rs", false),
+                (Some("_dev"), AskBefore::Commit, "a.rs", true),
+                (Some("_dev"), AskBefore::Merge, "a.rs", true),
+                (Some("_dev"), AskBefore::Merge, ".env", false),
                 // Without its copy, it changes nothing, not even tests.
-                (Some("%tester%"), AskBefore::Merge, "a.rs", false),
-                (Some("%tester%"), AskBefore::Commit, "tests/a.rs", false),
-                (Some("%reviewer%"), AskBefore::Merge, "a.rs", false),
+                (Some("_tester"), AskBefore::Merge, "a.rs", false),
+                (Some("_tester"), AskBefore::Commit, "tests/a.rs", false),
+                (Some("_reviewer"), AskBefore::Merge, "a.rs", false),
                 // A chat.
                 (None, AskBefore::Merge, "a.rs", false),
             ] {
@@ -1461,7 +1461,7 @@ mod tests {
     #[tokio::test]
     async fn a_command_runs_or_says_why_not() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%dev%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_dev".to_string());
         for (line, key, expected) in [
             ("echo ok | cat", "output", "ok\n"),
             (
@@ -1545,7 +1545,7 @@ mod tests {
             config.settings.harness.write().test_commands = vec!["sh -c".into()];
             crate::harness::project::keep_out_of_git(dir).unwrap();
             let turn = crate::harness::tester::TesterTurn::start(&config).unwrap();
-            dev_state_mut(&mut config.conversation.write()).pilot = Some("%tester%".to_string());
+            dev_state_mut(&mut config.conversation.write()).pilot = Some("_tester".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let run = |tool: &str, arguments: Value| {
                 let results = eval_tool_calls(&config, vec![call(tool, arguments)], None);
@@ -1608,8 +1608,8 @@ mod tests {
     async fn code_tools_are_for_the_roles_that_look_for_code() {
         let config = test_config();
         for (pilot, expected) in [
-            ("%explorer%", "No language server is listed"),
-            ("%dev%", "is not a tool of"),
+            ("_explorer", "No language server is listed"),
+            ("_dev", "is not a tool of"),
         ] {
             dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
             let calls = vec![call("find_symbol", json!({"symbol": "x"}))];
@@ -1736,7 +1736,7 @@ mod tests {
     #[tokio::test]
     async fn a_question_goes_to_the_calling_agent_if_there_is_one() {
         let config = test_config();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%fixer%".to_string());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_fixer".to_string());
         let ask = async || {
             let calls = vec![call("request_info", json!({"question": "which file?"}))];
             let results = eval_tool_calls(&config, calls, None).await.unwrap();

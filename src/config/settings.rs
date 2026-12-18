@@ -761,7 +761,7 @@ impl CodePane {
     pub const DEFAULT_SPLIT: [Self; 3] = [Self::Spec, Self::Plan, Self::Exec];
 }
 
-/// Whether `%auditor%` runs on locked specs before `%planner%`.
+/// Whether `_auditor` runs on locked specs before `_planner`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AuditMode {
@@ -781,7 +781,7 @@ pub struct HarnessSettings {
     pub ask_before: AskBefore,
     pub merge_after: MergeAfter,
     pub history: History,
-    /// Whether `%auditor%` runs before `%planner%`: `never`, `ask` (default), or `always`.
+    /// Whether `_auditor` runs before `_planner`: `never`, `ask` (default), or `always`.
     pub audit: AuditMode,
     /// Review each deliverable after its acceptance passes (default: `true`).
     /// Skipped when there is only one deliverable and `review_global` will run instead.

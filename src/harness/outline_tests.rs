@@ -274,7 +274,7 @@ async fn in_its_own_process() {
 /// allowlist, not a gate.
 async fn check_approval(config: &AppContext, dir: &Path) {
     let call = |name: &str, args: Value| ToolCall::new(name.into(), args, Some("id".into()));
-    dev_state_mut(&mut config.conversation.write()).pilot = Some("%reviewer%".into());
+    dev_state_mut(&mut config.conversation.write()).pilot = Some("_reviewer".into());
     let approve = async |commands: &[&str]| {
         config.settings.harness.write().test_commands =
             commands.iter().map(|v| v.to_string()).collect();

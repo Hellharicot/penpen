@@ -1,4 +1,4 @@
-//! The outline of a task: where the code has to change, and what it affects. `%outliner%`
+//! The outline of a task: where the code has to change, and what it affects. `_outliner`
 //! writes it just before the task starts, as the previous ones have changed the code.
 use crate::config::settings::Settings;
 use crate::harness::attempts;
@@ -49,7 +49,7 @@ pub fn is_outlined(task: &BacklogTask) -> bool {
     attempts::scope_gap(&task.id).is_none() && task.run.outline.as_ref().is_some_and(is_current)
 }
 
-/// What `%outliner%` is asked. `changed` are the files that the build changed after the
+/// What `_outliner` is asked. `changed` are the files that the build changed after the
 /// deliverable of the task was planned.
 pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
     let mut task = task.clone();
@@ -208,7 +208,7 @@ pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
             "error": format!(
                 "{} is not done: these files are changed but not in its outline: {}. Either:\n\
                  - undo them with `run_write`: `git checkout -- <those files>`, then report `done` again;\n\
-                 - or report `blocked` with `missing_scope` naming exactly those files, so %outliner% adds them to the outline.",
+                 - or report `blocked` with `missing_scope` naming exactly those files, so _outliner adds them to the outline.",
                 task.id,
                 outside.join(", ")
             ),
@@ -218,7 +218,7 @@ pub fn check_scope(task: &BacklogTask) -> Result<Option<Value>> {
 }
 
 /// Closes a task that its outline says is already done, if its success command agrees.
-/// Otherwise returns `None`, and the task needs an agent: `%outliner%` again if the command
+/// Otherwise returns `None`, and the task needs an agent: `_outliner` again if the command
 /// fails, as the outline has then a gap.
 pub async fn close_if_already_done(
     settings: &Settings,

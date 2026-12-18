@@ -337,7 +337,7 @@ fn providers_do_not_use_transport() {
 }
 
 /// `chat` offers DEV mode a socket (`chat::DevMode`) and an agent namespace
-/// (`%role%`); what runs DEV mode is not its business.
+/// (`_role`); what runs DEV mode is not its business.
 #[test]
 fn chat_does_not_name_the_harness() {
     let mut files = Vec::new();

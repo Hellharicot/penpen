@@ -1,5 +1,5 @@
 name: add_task
-description: Adds an atomic task to a deliverable of the backlog (backlog.yaml), with an automatic T-N id unique across deliverables. Locked until architecture.md is APPROVED (finish_architecture). Reserved for %backlogger%.
+description: Adds an atomic task to a deliverable of the backlog (backlog.yaml), with an automatic T-N id unique across deliverables. Locked until architecture.md is APPROVED (finish_architecture). Reserved for _backlogger.
 parameters:
   type: object
   properties:

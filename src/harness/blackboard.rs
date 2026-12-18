@@ -673,16 +673,18 @@ pub fn version_read_by(
     role: Option<&str>,
 ) -> Result<Option<String>> {
     use crate::harness::increments::current;
-    let role = role.unwrap_or_default().trim_matches('%');
+    let role = role.unwrap_or_default();
     let is_specs = matches!(tool, "read_spec" | "read_specs");
     if !is_specs && tool != "read_architecture" {
         return Ok(None);
     }
     // The explorer answers its caller:
-    // - in Design, the live specs being drafted by `%specifier%`;
-    // - in Plan, the snapshotted increment specs for `%auditor%`/`%planner%`, and live `architecture.md`;
+    // - in Design, the live specs being drafted by `_specifier`;
+    // - in Plan, the snapshotted increment specs for `_auditor`/`_planner`, and live `architecture.md`;
     // - in Build, the deliverable's increment.
     let lane = crate::harness::lane::current();
+    // Extraire le rôle après le préfixe `_` si présent
+    let role = role.strip_prefix('_').unwrap_or(role);
     match role {
         "specifier" => Ok(None),
         "explorer" if lane == crate::harness::lane::Lane::Design => Ok(None),
@@ -829,17 +831,17 @@ mod tests {
                 out["increment"].clone(),
             )
         };
-        assert_eq!(count("%specifier%"), (2, serde_json::Value::Null));
-        assert_eq!(count("%planner%"), (2, json!("I-2")));
-        assert_eq!(count("%dev%"), (1, json!("I-1")));
+        assert_eq!(count("_specifier"), (2, serde_json::Value::Null));
+        assert_eq!(count("_planner"), (2, json!("I-2")));
+        assert_eq!(count("_dev"), (1, json!("I-1")));
         let design = |role: &str| {
             let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some(role)).unwrap();
             out["content"].as_str().unwrap_or_default().to_string()
         };
-        assert_eq!(design("%planner%"), "second design");
-        assert_eq!(design("%lead%"), "first design");
+        assert_eq!(design("_planner"), "second design");
+        assert_eq!(design("_lead"), "first design");
         // The explorer answers its caller: the design here, the build on its thread.
-        assert_eq!(design("%explorer%"), "second design");
+        assert_eq!(design("_explorer"), "second design");
         let (sender, receiver) = std::sync::mpsc::channel();
         let build_dir = dir.clone();
         let config = crate::chat::AppContext::default();
@@ -848,7 +850,7 @@ mod tests {
                 &build_dir,
                 "read_architecture",
                 &json!({}),
-                Some("%explorer%"),
+                Some("_explorer"),
             );
             let out = out.unwrap()["content"]
                 .as_str()
@@ -893,14 +895,14 @@ mod tests {
         assert_eq!(crate::harness::increments::lock(&dir).unwrap().as_deref(), Some("I-1"));
 
         // In Design, explorer reads live specs (`None`).
-        assert_eq!(super::version_read_by(&dir, "read_specs", Some("%explorer%")).unwrap(), None);
+        assert_eq!(super::version_read_by(&dir, "read_specs", Some("_explorer")).unwrap(), None);
 
         // In Plan, explorer reads locked increment `I-1` for specs and live (`None`) for architecture.
         let dir_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
-            let specs_ver = super::version_read_by(&dir_plan, "read_specs", Some("%explorer%")).unwrap();
-            let arch_ver = super::version_read_by(&dir_plan, "read_architecture", Some("%explorer%")).unwrap();
+            let specs_ver = super::version_read_by(&dir_plan, "read_specs", Some("_explorer")).unwrap();
+            let arch_ver = super::version_read_by(&dir_plan, "read_architecture", Some("_explorer")).unwrap();
             tx.send((specs_ver, arch_ver)).unwrap();
         })
         .unwrap();

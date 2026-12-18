@@ -65,7 +65,7 @@ A repository can have settings that make Git run programs. When Git runs without
 
 PenPen does not isolate what it runs. Your `test_commands`, your language servers, your Git hooks and Git itself, when it does more than [read](#git-without-asking), can run code that agents wrote, as your user: with your files, your network and your API keys. Taking `*_API_KEY` out of their environment, as PenPen does for commands that you are not asked about, only avoids accidents: a program can still read `~/.config/penpen/.env`, or the environment of your processes.
 
-The rules above, and the copy in which `%tester%` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
+The rules above, and the copy in which `_tester` works, protect your work from mistakes of agents. They are not a security boundary. If you need one, run PenPen in a container or a virtual machine that only has what you accept to expose, and list only commands that you would run yourself.
 
 ## Language Servers
 
@@ -84,12 +84,12 @@ In CODE mode, only the agents that need them get these tools:
 
 | Tool              | Agents                     | Use |
 | ----------------- | -------------------------- | --- |
-| `outline_file`    | `%explorer%`, `%outliner%` | What is in this file, and on which lines? |
-| `find_symbol`     | `%explorer%`, `%outliner%` | Where is this defined? With its code, if asked. |
-| `find_references` | `%explorer%`, `%outliner%` | What uses it, function by function? |
-| `trace_calls`     | `%outliner%`               | What does this function call, and what calls it? |
-| `rename_symbol`   | `%dev%`                    | Renames it everywhere. |
+| `outline_file`    | `_explorer`, `_outliner` | What is in this file, and on which lines? |
+| `find_symbol`     | `_explorer`, `_outliner` | Where is this defined? With its code, if asked. |
+| `find_references` | `_explorer`, `_outliner` | What uses it, function by function? |
+| `trace_calls`     | `_outliner`               | What does this function call, and what calls it? |
+| `rename_symbol`   | `_dev`                    | Renames it everywhere. |
 
 A server starts when an agent first needs it and stops when that agent is done, to free its memory. It then has to index the project again for the next one. Outside of CODE mode, it stops when you leave PenPen. An agent waits for that up to `language_server_timeout_secs` (120 by default).
 
-No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [config.example.yaml](../config.example.yaml) has examples for other languages. Without any, `%outliner%` works with text searches.
+No server runs unless you list it, as it may run code of the project (`build.rs` and macros for rust-analyzer). PenPen starts `command` itself, without any editor: it must be in the `PATH`, or be a full path. [config.example.yaml](../config.example.yaml) has examples for other languages. Without any, `_outliner` works with text searches.

@@ -1,4 +1,4 @@
-//! Where `%tester%` works: a copy of the branch, which is thrown away with the tests it added.
+//! Where `_tester` works: a copy of the branch, which is thrown away with the tests it added.
 //! Only its report goes back, with those tests as text and what the harness saw it run.
 //!
 //! The copy is a repository of its own, rather than a worktree: that would share the branches,
@@ -233,12 +233,12 @@ fn state_of(project: &Path) -> Result<String> {
 pub fn current_copy(config: &AppContext) -> Result<Option<Arc<TesterCopy>>> {
     let conversation = config.conversation.read();
     let state = dev_state(&conversation);
-    if state.pilot.as_deref() != Some("%tester%") {
+    if state.pilot.as_deref() != Some("_tester") {
         return Ok(None);
     }
     let copy = state.tester_copy.clone();
     copy.map(Some)
-        .context("%tester% has no copy of the branch to work in, so nothing was done")
+        .context("_tester has no copy of the branch to work in, so nothing was done")
 }
 
 #[cfg(all(test, unix))]

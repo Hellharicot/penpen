@@ -1,6 +1,6 @@
 # Exploration: [Subject explored]
 
-Produced by `%explorer%`.
+Produced by `_explorer`.
 
 ## 1. Scope explored
 

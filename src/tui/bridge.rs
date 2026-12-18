@@ -683,13 +683,13 @@ mod tests {
         let ui_clone = ui.clone();
         let thread =
             crate::harness::lane::spawn_build(&AppContext::default(), move |ctx| async move {
-                crate::harness::set_dev_pilot(&ctx, "%lead%");
+                crate::harness::set_dev_pilot(&ctx, "_lead");
                 ui_clone.show(Message::Text("from exec".into()));
-                crate::harness::set_dev_pilot(&ctx, "%reviewer%");
+                crate::harness::set_dev_pilot(&ctx, "_reviewer");
                 ui_clone.show(Message::Text("from review".into()));
-                crate::harness::set_dev_pilot(&ctx, "%tester%");
+                crate::harness::set_dev_pilot(&ctx, "_tester");
                 ui_clone.step("testing E2E");
-                crate::harness::set_dev_pilot(&ctx, "%lead%");
+                crate::harness::set_dev_pilot(&ctx, "_lead");
                 ui_clone.cancel_build_prompts();
             })
             .unwrap();
