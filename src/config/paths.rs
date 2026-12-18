@@ -150,7 +150,7 @@ pub fn available_models_file() -> PathBuf {
     cache_dir().join("models.yaml")
 }
 
-/// The copies in which `%tester%` works, and what it builds. Can be deleted.
+/// The copies in which `_tester` works, and what it builds. Can be deleted.
 pub fn tester_dir() -> PathBuf {
     cache_dir().join("tester")
 }

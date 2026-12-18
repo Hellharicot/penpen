@@ -63,17 +63,17 @@ git diff | penpen -a reviewer
 **CODE mode** is for features. Instead of one agent that does everything, it
 runs a pipeline:
 
-1. **Specs**: you describe what you want, and `%specifier%` asks questions until
+1. **Specs**: you describe what you want, and `_specifier` asks questions until
    it is clear and testable.
-2. **Audit**, optional: `%auditor%` checks that the specs can be built on your
+2. **Audit**, optional: `_auditor` checks that the specs can be built on your
    code.
-3. **Plan**: `%planner%` designs the change, and `%backlogger%` breaks it into
+3. **Plan**: `_planner` designs the change, and `_backlogger` breaks it into
    small tasks.
-4. **Exec**: each task is scoped by `%outliner%`, built by `%dev%`, checked by
-   its success command, and committed. When one fails, `%lead%` chooses who
+4. **Exec**: each task is scoped by `_outliner`, built by `_dev`, checked by
+   its success command, and committed. When one fails, `_lead` chooses who
    helps.
-5. **Review**: `%reviewer%` checks the whole branch against the specs, with
-   `%tester%` trying the cases the tests miss. Then you merge, ask for changes,
+5. **Review**: `_reviewer` checks the whole branch against the specs, with
+   `_tester` trying the cases the tests miss. Then you merge, ask for changes,
    or abandon.
 
 Each agent knows only its mission and has only the tools it needs, and they

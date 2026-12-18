@@ -48,7 +48,7 @@ From the root of a Git repository:
 penpen -c
 ```
 
-Then tell `%specifier%` what you want. It asks questions until the specs are clear, and PenPen asks you before moving to each next phase. See [CODE Mode](code-mode.md).
+Then tell `_specifier` what you want. It asks questions until the specs are clear, and PenPen asks you before moving to each next phase. See [CODE Mode](code-mode.md).
 
 ## Shell Completion
 

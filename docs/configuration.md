@@ -67,7 +67,7 @@ Each setting of `config.yaml` can also be given by an environment variable, such
 | Variable | What it changes |
 | --- | --- |
 | `PENPEN_CONFIG_DIR` | The folder of the configuration, sessions and agents |
-| `PENPEN_CACHE_DIR` | The folder of the model list and the copies of `%tester%` |
+| `PENPEN_CACHE_DIR` | The folder of the model list and the copies of `_tester` |
 | `PENPEN_CONFIG_FILE`, `PENPEN_ENV_FILE` | `config.yaml` and `.env` |
 | `PENPEN_SESSIONS_DIR`, `PENPEN_AGENTS_DIR`, `PENPEN_TOOLS_DIR` | Where these are |
 | `PENPEN_LOG_LEVEL`, `PENPEN_LOG_PATH` | Logs, off by default |

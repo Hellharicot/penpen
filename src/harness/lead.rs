@@ -1,4 +1,4 @@
-//! `%lead%` has one conversation for each task, and one for the acceptance of each
+//! `_lead` has one conversation for each task, and one for the acceptance of each
 //! deliverable, kept until the phase changes: it remembers why the developer was blocked,
 //! why the acceptance command failed, and what the helpers answered.
 //!
@@ -46,7 +46,7 @@ pub enum SubjectKind {
     Task,
     /// The acceptance command of a deliverable whose tasks are all closed.
     Acceptance,
-    /// The review of a built deliverable, by `%reviewer%`.
+    /// The review of a built deliverable, by `_reviewer`.
     Review,
 }
 
@@ -127,7 +127,7 @@ impl Subject {
 /// Who goes on with a task, or an acceptance, that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
-    /// `%dev%` again, with the advice of the lead.
+    /// `_dev` again, with the advice of the lead.
     Retry,
     Explorer,
     Fixer,
@@ -198,7 +198,7 @@ pub fn choose(dir: &Path, next: &str, instructions: &str) -> Result<Route> {
         instructions: instructions.to_string(),
     };
     *route() = Some(chosen.clone());
-    let event = format!("%lead% chose `{}`:\n\n{instructions}", next.as_str());
+    let event = format!("_lead chose `{}`:\n\n{instructions}", next.as_str());
     remember(dir, &subject.id, &event);
     Ok(chosen)
 }
@@ -275,7 +275,7 @@ pub fn tell(dir: &Path, task_id: &str, event: &str) {
     if let Err(err) = kept {
         say!(
             Warning,
-            "%lead% will not know of this on {task_id}: {err:#}"
+            "_lead will not know of this on {task_id}: {err:#}"
         );
     }
     remember(dir, task_id, event);

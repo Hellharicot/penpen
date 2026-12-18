@@ -1,4 +1,4 @@
-//! `%tester%` only adds tests: no line of the branch changes, even in its copy, or what it
+//! `_tester` only adds tests: no line of the branch changes, even in its copy, or what it
 //! reports would be about other code, or weaker tests, than those of the branch.
 use crate::harness::outline::is_always_in_scope;
 use crate::harness::snapshot::Snapshot;

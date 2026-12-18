@@ -156,9 +156,12 @@ impl Conversation {
         };
         let mut name = name.unwrap_or(agent.name()).to_string();
         if name == TEMP_AGENT_NAME {
-            let answer = ui::ask_valid("Agent name:", |input| match input.contains('%') {
-                true => Err("Use letters, digits, `-` or `_`".to_string()),
-                false => check_agent_name(input),
+            let answer = ui::ask_valid("Agent name:", |input| {
+                if input.contains(['/', '\\']) || (cfg!(windows) && input.contains(':')) {
+                    Err("Use letters, digits, `-` or `_`".to_string())
+                } else {
+                    check_agent_name(input)
+                }
             });
             name = answer.ok_or_else(|| anyhow!("The agent was not saved"))?;
         }

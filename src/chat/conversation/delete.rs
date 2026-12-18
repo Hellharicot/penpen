@@ -71,7 +71,7 @@ impl Conversation {
         Ok(())
     }
 
-    /// Those of CODE mode (`%dev%`...) are settings, not agents to delete.
+    /// Those of CODE mode (`_dev`...) are settings, not agents to delete.
     fn names_of(&self, kind: Kind) -> Vec<String> {
         match kind {
             Kind::Session => self.list_sessions(),

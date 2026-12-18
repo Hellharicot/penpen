@@ -14,9 +14,9 @@ use std::sync::{Arc, LazyLock};
 
 #[derive(Debug, Clone, Default)]
 pub struct DevState {
-    /// Active pilot of the current phase (e.g. `%specifier%`), exposed to the prompt.
+    /// Active pilot of the current phase (e.g. `_specifier`), exposed to the prompt.
     pub pilot: Option<String>,
-    /// Model of the active pilot, from its `agents/%role%/config.yaml` override.
+    /// Model of the active pilot, from its `agents/_role/config.yaml` override.
     pub pilot_model: Option<String>,
     pub pilot_temperature: Option<f64>,
     pub pilot_top_p: Option<f64>,
@@ -26,7 +26,7 @@ pub struct DevState {
     /// `false`, so it never reaches `sessions/` and stays invisible to `:session`.
     pub pilot_session: Option<Session>,
 
-    /// Only during the turn of `%tester%`.
+    /// Only during the turn of `_tester`.
     pub tester_copy: Option<Arc<TesterCopy>>,
     /// The pilot that `pilot_session` belongs to.
     pub pilot_session_owner: Option<String>,
@@ -136,7 +136,7 @@ mod tests {
         state.usage.lock().requests = 3;
         let variables = state.prompt_variables();
         assert!(variables.contains(&("round", "3".to_string())));
-        state.pilot = Some("%lead%".to_string());
+        state.pilot = Some("_lead".to_string());
         let variables = state.prompt_variables();
         assert!(variables.contains(&("session", "exec".to_string())));
     }
@@ -145,7 +145,7 @@ mod tests {
     fn a_chat_after_code_mode_has_no_pilot() {
         let mut conversation = crate::chat::Conversation::default();
         conversation.working_mode = crate::config::WorkingMode::Dev;
-        super::dev_state_mut(&mut conversation).pilot = Some("%specifier%".to_string());
+        super::dev_state_mut(&mut conversation).pilot = Some("_specifier".to_string());
         conversation
             .set_working_mode(crate::config::WorkingMode::Repl)
             .unwrap();
@@ -155,11 +155,11 @@ mod tests {
     #[test]
     fn a_pilot_never_takes_over_the_session_of_another() {
         let mut state = DevState::default();
-        state.forget_session_of_other_pilots("%reviewer%");
+        state.forget_session_of_other_pilots("_reviewer");
         state.pilot_session = Some(Session::default());
-        state.forget_session_of_other_pilots("%reviewer%");
+        state.forget_session_of_other_pilots("_reviewer");
         assert!(state.pilot_session.is_some());
-        state.forget_session_of_other_pilots("%specifier%");
+        state.forget_session_of_other_pilots("_specifier");
         assert!(state.pilot_session.is_none());
     }
 }

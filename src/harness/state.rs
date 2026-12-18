@@ -156,7 +156,7 @@ pub struct BlackboardState {
     /// Last phase started by a command. Only moves the deduced phase forward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_phase: Option<String>,
-    /// The harness saw `%tester%` run tests in this review. Its conversation is not kept.
+    /// The harness saw `_tester` run tests in this review. Its conversation is not kept.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tester_ran_tests: bool,
     /// See `current_repo_fingerprint`. Missing from sessions of older versions.
@@ -480,11 +480,11 @@ impl Phase {
 
     pub fn pilot(&self) -> &'static str {
         match self {
-            Phase::Phase1Spec => "%specifier%",
-            Phase::Phase2Audit => "%auditor%",
-            Phase::Phase3Plan => "%planner%",
-            Phase::Phase4Exec => "%lead%",
-            Phase::Phase5Review => "%reviewer%",
+            Phase::Phase1Spec => "_specifier",
+            Phase::Phase2Audit => "_auditor",
+            Phase::Phase3Plan => "_planner",
+            Phase::Phase4Exec => "_lead",
+            Phase::Phase5Review => "_reviewer",
             Phase::EndOfPipeline => "",
         }
     }
@@ -581,14 +581,14 @@ pub fn current_phase(dir: &Path) -> Result<Phase> {
     Ok(deduced)
 }
 
-/// `None` for `%dev%`, which has no phase of its own.
+/// `None` for `_dev`, which has no phase of its own.
 pub fn pilot_phase(pilot: &str) -> Option<Phase> {
     match pilot {
-        "%specifier%" => Some(Phase::Phase1Spec),
-        "%auditor%" => Some(Phase::Phase2Audit),
-        "%planner%" => Some(Phase::Phase3Plan),
-        "%lead%" => Some(Phase::Phase4Exec),
-        "%reviewer%" => Some(Phase::Phase5Review),
+        "_specifier" => Some(Phase::Phase1Spec),
+        "_auditor" => Some(Phase::Phase2Audit),
+        "_planner" => Some(Phase::Phase3Plan),
+        "_lead" => Some(Phase::Phase4Exec),
+        "_reviewer" => Some(Phase::Phase5Review),
         _ => None,
     }
 }
@@ -762,11 +762,11 @@ mod tests {
         save_state(&dir, &state).unwrap();
         assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
         assert_eq!(
-            current_phase_with_pilot(&dir, Some("%specifier%")).unwrap(),
+            current_phase_with_pilot(&dir, Some("_specifier")).unwrap(),
             Phase::Phase1Spec
         );
         assert_eq!(
-            current_phase_with_pilot(&dir, Some("%planner%")).unwrap(),
+            current_phase_with_pilot(&dir, Some("_planner")).unwrap(),
             Phase::Phase3Plan
         );
         assert_eq!(

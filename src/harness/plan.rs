@@ -1,9 +1,9 @@
-//! The plan lane in the background: runs `%auditor%` and `%planner%` on a locked increment
-//! while the user continues talking to `%specifier%` in the Design lane, and while the Build
+//! The plan lane in the background: runs `_auditor` and `_planner` on a locked increment
+//! while the user continues talking to `_specifier` in the Design lane, and while the Build
 //! lane builds earlier deliverables.
 //!
 //! - What it does shows in the Plan circuit of the TUI, or as `plan │ ...` steps outside it.
-//! - What it asks (audit gate, or questions from `%auditor%` / `%planner%`) queues like the
+//! - What it asks (audit gate, or questions from `_auditor` / `_planner`) queues like the
 //!   build lane (`Alt+A` / `:answer`).
 //! - `:stop plan` stops it, and `:resume plan` starts it again from where it was.
 use crate::chat::AppContext;

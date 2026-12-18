@@ -1,5 +1,5 @@
 //! CODE mode: the orchestration harness, its three lanes (Design / Plan / Build), and
-//! messages to its Design pilot (`%specifier%`).
+//! messages to its Design pilot (`_specifier`).
 use super::menu::{Choice, choose};
 use super::{Flow, Invocation};
 use crate::chat::AppContext;
@@ -23,8 +23,8 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             return Ok(Flow::Continue);
         }
         ui::clear_history();
-        // Design always talks to `%specifier%`; Plan and Build resume in their own lanes.
-        harness::set_dev_pilot(config, "%specifier%");
+        // Design always talks to `_specifier`; Plan and Build resume in their own lanes.
+        harness::set_dev_pilot(config, "_specifier");
         let plan_resumed = harness::repl::resume_plan_if_needed(config)?;
         harness::repl::resume_build_if_needed(config)?;
         if plan_resumed || harness::build::is_running() {
@@ -32,7 +32,7 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         }
         let kickoff = harness::phase_kickoff("specs");
         let abort_signal = call.abort_signal.clone();
-        harness::repl::start_pilot_session(config, abort_signal, "%specifier%", kickoff).await?;
+        harness::repl::start_pilot_session(config, abort_signal, "_specifier", kickoff).await?;
         Ok(Flow::Continue)
     })
 }
@@ -67,7 +67,7 @@ pub fn chat(call: &Invocation) -> Result<Flow> {
 }
 
 /// `:plan` locks specs and sends them to the background Plan lane (audit → plan);
-/// `:plan skip-audit` sends them straight to `%planner%` without auditing.
+/// `:plan skip-audit` sends them straight to `_planner` without auditing.
 pub fn plan(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
         let sub = call
@@ -281,7 +281,7 @@ pub fn delete_archives(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// A message that is no command, in CODE mode, goes to the Design pilot (`%specifier%`).
+/// A message that is no command, in CODE mode, goes to the Design pilot (`_specifier`).
 /// Its errors are shown here, so the REPL goes on.
 pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: &str) {
     if line.trim().is_empty() {

@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn an_agent_is_told_once_and_only_of_what_it_saw() {
         let dir = blackboard("told");
-        let specifier = Seen::by(&dir, "%specifier%").unwrap();
+        let specifier = Seen::by(&dir, "_specifier").unwrap();
         edit(&dir, "specs.yaml", "first", "never seen");
         assert_eq!(specifier.take_changes().unwrap(), None);
 
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(specifier.take_changes().unwrap(), None);
         edit(&dir, "specs.yaml", "never seen", "by the user");
         // The next phase starts afresh: it costs nothing.
-        let auditor = Seen::by(&dir, "%auditor%").unwrap();
+        let auditor = Seen::by(&dir, "_auditor").unwrap();
         assert_eq!(auditor.take_changes().unwrap(), None);
         let note = specifier.take_changes().unwrap().unwrap();
         assert!(
@@ -213,14 +213,14 @@ mod tests {
         edit(&dir, "specs.yaml", "xxx", "y");
         specifier.forget();
         assert_eq!(specifier.take_changes().unwrap(), None);
-        assert!(Seen::by(&dir, "%backlogger%").is_none());
+        assert!(Seen::by(&dir, "_backlogger").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn an_agent_does_not_erase_what_the_user_changed() {
         let dir = blackboard("erase");
-        let auditor = Seen::by(&dir, "%auditor%").unwrap();
+        let auditor = Seen::by(&dir, "_auditor").unwrap();
         assert!(auditor.refuse("write_audit").unwrap().is_none());
         write_body(&dir, "audit.md", "by the agent\n").unwrap();
         auditor.record("write_audit").unwrap();
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn what_other_agents_write_is_not_the_doing_of_the_user() {
         let dir = blackboard("others");
-        let specifier = Seen::by(&dir, "%specifier%").unwrap();
+        let specifier = Seen::by(&dir, "_specifier").unwrap();
         specifier.record("read_specs").unwrap();
         add_spec(&dir, "by another", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(specifier.take_changes().unwrap(), None);
@@ -261,8 +261,8 @@ mod tests {
     #[test]
     fn non_spec_pilots_ignore_live_specs_edits_in_seen() {
         let dir = blackboard("plan-ignores-live-specs");
-        let auditor = Seen::by(&dir, "%auditor%").unwrap();
-        let planner = Seen::by(&dir, "%planner%").unwrap();
+        let auditor = Seen::by(&dir, "_auditor").unwrap();
+        let planner = Seen::by(&dir, "_planner").unwrap();
         auditor.record("read_specs").unwrap();
         planner.record("read_specs").unwrap();
         write_body(&dir, "audit.md", "initial audit\n").unwrap();
@@ -273,7 +273,7 @@ mod tests {
         assert!(auditor.take_changes().unwrap().is_none());
         assert!(planner.take_changes().unwrap().is_none());
 
-        // Manual edit to audit.md IS still reported to %auditor%.
+        // Manual edit to audit.md IS still reported to _auditor.
         edit(&dir, "audit.md", "initial", "user edited");
         let note = auditor.take_changes().unwrap().unwrap();
         assert!(note.contains("audit.md") && note.contains("user edited"), "{note}");

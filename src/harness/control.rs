@@ -170,7 +170,7 @@ pub fn eval_control_tool_in(
                 && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
             {
                 let event =
-                    format!("%dev% stopped, and %outliner% completes the outline. {summary}");
+                    format!("_dev stopped, and _outliner completes the outline. {summary}");
                 crate::harness::lead::tell(dir, task_id, &event);
                 return Ok(json!({
                     "tool": tool,
@@ -764,7 +764,7 @@ pub fn report_task(
         }
         TaskStatus::Blocked => {
             let failures = record_failure(task_id, summary);
-            let event = format!("%dev% reported {task_id} as blocked:\n\n{summary}");
+            let event = format!("_dev reported {task_id} as blocked:\n\n{summary}");
             crate::harness::lead::tell(dir, task_id, &event);
             Ok(TaskReport {
                 task_id: task_id.to_string(),

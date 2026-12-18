@@ -1,5 +1,5 @@
 name: add_deliverable
-description: Adds a deliverable to the backlog (backlog.yaml) with an automatic D-N id. A deliverable is a slice of the feature that can be tested and reviewed on its own. The backlogger then adds its tasks. Locked until architecture.md is APPROVED (finish_architecture). Reserved for %planner%.
+description: Adds a deliverable to the backlog (backlog.yaml) with an automatic D-N id. A deliverable is a slice of the feature that can be tested and reviewed on its own. The backlogger then adds its tasks. Locked until architecture.md is APPROVED (finish_architecture). Reserved for _planner.
 parameters:
   type: object
   properties:

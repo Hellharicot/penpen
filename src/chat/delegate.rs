@@ -183,7 +183,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_listed_agents_can_be_called() {
         with_agents(async |context| {
-            for name in ["boss", "gone", "%dev%"] {
+            for name in ["boss", "gone", "_dev"] {
                 let arguments = json!({"agent": name, "task": "x"});
                 let error = delegate(&context, &arguments, None).await.unwrap_err();
                 assert!(error.to_string().contains("Can be: worker"), "{error}");

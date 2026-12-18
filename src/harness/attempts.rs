@@ -192,11 +192,11 @@ mod tests {
     fn advice_goes_with_the_last_failure() {
         let mut attempts = Attempts::default();
         attempts.record("T-1", "reason");
-        attempts.advise("T-1", "%explorer%", "look in src");
+        attempts.advise("T-1", "_explorer", "look in src");
         attempts.record("T-1", "other reason");
         let text = attempts.describe("T-1");
         let advice = text
-            .find("**Advice from** %explorer%:\nlook in src")
+            .find("**Advice from** _explorer:\nlook in src")
             .unwrap();
         assert!(advice < text.find("## Failed attempt 2").unwrap());
         assert_eq!(attempts.describe("T-2"), "");

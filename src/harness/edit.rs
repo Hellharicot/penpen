@@ -94,7 +94,7 @@ impl Edit {
         })
     }
 
-    /// Whether it only adds tests to the original, as `%tester%` may. It can then change what
+    /// Whether it only adds tests to the original, as `_tester` may. It can then change what
     /// it added.
     pub fn adds_tests(&self, original: &Snapshot) -> Result<bool> {
         let name = &self.target.name;

@@ -1,4 +1,4 @@
-//! Who gets a message: the pilot of the Design lane (`%specifier%`) for the user's free
+//! Who gets a message: the pilot of the Design lane (`_specifier`) for the user's free
 //! messages, and the calling agent (per lane) for the questions of a sub-agent. Also the
 //! state to forget between phases.
 use crate::chat::AppContext;
@@ -65,7 +65,7 @@ pub fn is_caller_asked() -> bool {
     questions()[lane].as_ref().is_some_and(|v| !v.is_empty())
 }
 
-/// Whether `%specifier%` said so since the user was last asked. Its specs are only locked by
+/// Whether `_specifier` said so since the user was last asked. Its specs are only locked by
 /// the user, so nothing else tells.
 static SPECS_FINISHED: AtomicBool = AtomicBool::new(false);
 
@@ -92,7 +92,7 @@ pub fn set_next_prompted(prompted: bool) {
     }
 }
 
-/// What the user types in the Design lane always goes to `%specifier%`:
+/// What the user types in the Design lane always goes to `_specifier`:
 /// audit and plan run in the Plan lane, and exec and review run in the Build lane.
 pub fn route_target_pilot(_phase: Phase) -> &'static str {
     Phase::Phase1Spec.pilot()
@@ -170,9 +170,9 @@ mod tests {
 
     #[test]
     fn end_of_pipeline_routes_to_specs_phase1() {
-        assert_eq!(route_target_pilot(Phase::EndOfPipeline), "%specifier%");
-        assert_eq!(route_target_pilot(Phase::Phase2Audit), "%specifier%");
-        assert_eq!(route_target_pilot(Phase::Phase3Plan), "%specifier%");
+        assert_eq!(route_target_pilot(Phase::EndOfPipeline), "_specifier");
+        assert_eq!(route_target_pilot(Phase::Phase2Audit), "_specifier");
+        assert_eq!(route_target_pilot(Phase::Phase3Plan), "_specifier");
     }
 
     #[test]

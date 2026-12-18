@@ -13,7 +13,7 @@ PENPEN_LOG_LEVEL=debug penpen -c
 ```
 
 Give the harness the `objective` below verbatim, as the first message. Do not add
-anything: no spec structure, no hints. The point is to see what `%specifier%`
+anything: no spec structure, no hints. The point is to see what `_specifier`
 understands on its own.
 
 For a harbor-style run (specs clear from the start), the objective ends with:

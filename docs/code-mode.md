@@ -14,34 +14,34 @@ penpen -c        # or :code in the TUI
 
 The agents work on their own branch, `penpen/` and the name of the branch you are on, such as `penpen/main`. Instances of PenPen that start from different branches never meet. When your project has no `.gitignore`, PenPen offers to create one, so that what builds produce is not committed with the tasks, and never changes it without asking. The model they use is `models.code` in `config.yaml`, or the one you chat with. Each agent can have its own: see [Overriding the Agents](#overriding-the-agents).
 
-CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Exec, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`%specifier%`): you can keep drafting and refining specs at any time. **Plan** runs `%auditor%` (optional, configured by `code.audit`) and `%planner%` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `%lead%` builds deliverables one at a time in **Exec**, while `%reviewer%` and `%tester%` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
+CODE mode runs three lanes shown across up to four tabs (`Alt+1` Spec, `Alt+2` Plan, `Alt+3` Exec, and `Alt+4` Review when review is enabled; side-by-side with `Alt+S`, configurable via `code.split`). **Spec** is the foreground lane you talk to (`_specifier`): you can keep drafting and refining specs at any time. **Plan** runs `_auditor` (optional, configured by `code.audit`) and `_planner` in the background on each locked increment, surfacing its audit gate and questions in the banner (`Alt+A` or `:answer`). **Exec** and **Review** share the sequential background Build lane: `_lead` builds deliverables one at a time in **Exec**, while `_reviewer` and `_tester` stream in **Review** (hidden when both `code.review_deliverables` and `code.review_global` are `false`). `:chat` leaves CODE mode, and the work stays where it is.
 
 ## The Phases
 
 | Lane | Phase | Pilot | Helped by | It writes |
 | --- | --- | --- | --- | --- |
-| Design | 1. Specs | `%specifier%` | `%explorer%` | `specs.yaml`: what you want, as testable objectives with examples |
-| Plan | 2. Audit, optional | `%auditor%` | `%explorer%` | `audit.md`: whether the locked increment's specs can be built on this code |
-| Plan | 3. Plan | `%planner%` | `%explorer%`, `%backlogger%` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
-| Build | Exec | `%lead%` | `%outliner%`, `%dev%`, `%explorer%`, `%fixer%`, `%backlogger%` | the code, one commit per task, and a summary and a review per deliverable |
-| Build | Review | `%reviewer%` | `%tester%` | `review.md`: whether the whole branch does what the specs say |
+| Design | 1. Specs | `_specifier` | `_explorer` | `specs.yaml`: what you want, as testable objectives with examples |
+| Plan | 2. Audit, optional | `_auditor` | `_explorer` | `audit.md`: whether the locked increment's specs can be built on this code |
+| Plan | 3. Plan | `_planner` | `_explorer`, `_backlogger` | `architecture.md` and `backlog.yaml`: the design, then the deliverables and their tasks |
+| Build | Exec | `_lead` | `_outliner`, `_dev`, `_explorer`, `_fixer`, `_backlogger` | the code, one commit per task, and a summary and a review per deliverable |
+| Build | Review | `_reviewer` | `_tester` | `review.md`: whether the whole branch does what the specs say |
 
-**Specs.** A discussion: `%specifier%` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
+**Specs.** A discussion: `_specifier` asks what you want, for examples, and about the cases you did not think of. It never decides them for you. Everything after is only as good as the specs, so this is where to spend time.
 
 **Audit.** A critical check of the specs against the real code. When the specs are finished, you can have them audited, or skip to the plan.
 
-**Plan.** `%planner%` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `%backlogger%` breaks each deliverable into small tasks, each with a success command. `%planner%` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
+**Plan.** `_planner` measures the gap between the specs and the code, and designs how to fill it. It cuts the work into deliverables: slices that you could try on their own, each covering whole objectives, with an acceptance command that passes only when all of them work. `_backlogger` breaks each deliverable into small tasks, each with a success command. `_planner` checks that every objective belongs to a deliverable, and that the tasks of each deliverable cover its objectives. A task depends only on tasks of its own deliverable, and a deliverable on other deliverables.
 
 **Exec.** As soon as you approve a plan, its deliverables are built one at a time, in the background: their tasks one by one, then their acceptance command. The design goes back to the specs, for the next increment, and the build takes only what an approved plan has. See [The Build in the Background](#the-build-in-the-background) and [Each Deliverable](#each-deliverable).
 
-**Review.** Once every deliverable is reviewed, the build reviews the whole branch by itself: `%reviewer%` reads the specs, what happened during the execution and the whole diff, and has `%tester%` try the cases the tests never cover. Its questions wait for `:answer`. See [The Review](#the-review).
+**Review.** Once every deliverable is reviewed, the build reviews the whole branch by itself: `_reviewer` reads the specs, what happened during the execution and the whole diff, and has `_tester` try the cases the tests never cover. Its questions wait for `:answer`. See [The Review](#the-review).
 
 ### Changing the Specs: Increments
 
 Each time you lock the specs, they become an increment: a version of the design, kept in `increments/I-1/`, `I-2/` and so on, with the audit and the architecture that were approved for it. Only what changed since the one before is designed and built again:
 
-- `%auditor%` audits the objectives added or changed, with the others as context.
-- `%planner%` updates the architecture for what changed, and plans deliverables for it. A planned deliverable whose objectives changed is planned again. One that has started is never planned again: new work brings it to the new version.
+- `_auditor` audits the objectives added or changed, with the others as context.
+- `_planner` updates the architecture for what changed, and plans deliverables for it. A planned deliverable whose objectives changed is planned again. One that has started is never planned again: new work brings it to the new version.
 - Removing an objective that a deliverable built is new work too: a deliverable that `removes` it, with a task that proves its behavior is gone. Its reviewer gets the objective as it was, and the commits that built it.
 - Each deliverable is built and reviewed against the increment it was planned from, whatever you change in the specs meanwhile.
 
@@ -49,7 +49,7 @@ Each time you lock the specs, they become an increment: a version of the design,
 
 ### Between the Phases
 
-When `%specifier%` finishes drafting specs, PenPen asks whether to lock them and send them to the Plan lane. `:plan` sends them at once without asking (or `:plan skip-audit` to skip the audit), `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
+When `_specifier` finishes drafting specs, PenPen asks whether to lock them and send them to the Plan lane. `:plan` sends them at once without asking (or `:plan skip-audit` to skip the audit), `:open` opens any blackboard file in `$EDITOR` (e.g. `:open specs`), and `:finish` opens the feature closing menu once reviewed. An approved plan goes to the build without a question. Locking specs that did not change since a planned increment is refused: there is nothing new to design.
 
 The same menu opens what the phase wrote in your editor (`tui.editor` in `config.yaml`, or `$VISUAL` or `$EDITOR`). You can change the documents there, or at any time with another editor. If you then go on with the same agent, it gets what you changed with your next message, and it cannot write over it before it knows. The agent of the next phase reads the documents anyway.
 
@@ -70,7 +70,7 @@ When the work reaches your branch is `code.merge_after`:
 | `merge_after` | Your branch gets |
 | ------------- | ---------------- |
 | `feature`     | The whole feature, after its final review, from the menu at the end. This is the default. |
-| `deliverable` | Each deliverable, as soon as its review approves it. Its review then also requires `%tester%` to have run a test, and there is no final review. |
+| `deliverable` | Each deliverable, as soon as its review approves it. Its review then also requires `_tester` to have run a test, and there is no final review. |
 
 With `merge_after: deliverable` and `ask_before: merge`, you are asked before each merge. If you decline, the work goes on, and the next merge carries what was not merged. A merge with conflicts merges nothing, and the work stops until you have resolved them.
 
@@ -92,7 +92,7 @@ feat(cart): totals with discounts
 
 More and more code is written by AI, often with nothing to say so. Whoever reads a commit should be able to know how it was made and checked, to trust it with open eyes. So PenPen says it, by default, of the code: the version that built it, and what the AI review concluded. What you did is about you, so it is yours to share: with `code.commit_signature: full`, the penguin adds it on its last line, as in `Human: decided the specs; viewed and approved each commit`.
 
-- The type and scope are given by `%planner%` for each deliverable. When your project allows only some scopes, list them in `code.commit_scopes`.
+- The type and scope are given by `_planner` for each deliverable. When your project allows only some scopes, list them in `code.commit_scopes`.
 - Only the commits that reach your branch are signed: the commits of the tasks stay on the work branch, unsigned.
 - The penguin says what PenPen recorded, and nothing more. The AI line says what the reviews concluded: `approved`, `approved, after 2 corrections`, or `rejected after 2 round(s), accepted by the human`, then `final review approved` when there was one. The human line says what you did: `decided the specs`, `approved each change` or `each commit` (`viewed and approved` when you opened each diff), `edited T-3`, what you accepted without its check, and `approved the merge`. An approval is an action, not proof that you read the code.
 - The commits are yours, made with your Git identity, as you answer for what you merge.
@@ -122,17 +122,17 @@ Whatever the level or auto-mode, PenPen never auto-approves:
 
 ## Plan and Build in the Background
 
-Once you lock the specs, the **Plan** lane starts in the background (`Alt+2`) on that snapshotted increment (`I-n`): `%auditor%` and `%planner%` read the frozen increment snapshot while you keep talking to `%specifier%` in **Design** (`Alt+1`) about the next increment. At most one increment is audited or planned at a time.
+Once you lock the specs, the **Plan** lane starts in the background (`Alt+2`) on that snapshotted increment (`I-n`): `_auditor` and `_planner` read the frozen increment snapshot while you keep talking to `_specifier` in **Design** (`Alt+1`) about the next increment. At most one increment is audited or planned at a time.
 
-Once a plan is approved, the **Build** lane (`Alt+3`) starts in the background and builds and reviews its deliverables one at a time — while **Plan** can already prepare the next increment and **Design** stays open for `%specifier%`.
+Once a plan is approved, the **Build** lane (`Alt+3`) starts in the background and builds and reviews its deliverables one at a time — while **Plan** can already prepare the next increment and **Design** stays open for `_specifier`.
 
-- `Alt+A` or `:answer` opens the first waiting question from **Plan** or **Build** (an audit gate, a question from `%auditor%` or `%planner%`, a commit with its diff, a task that failed, or a review).
+- `Alt+A` or `:answer` opens the first waiting question from **Plan** or **Build** (an audit gate, a question from `_auditor` or `_planner`, a commit with its diff, a task that failed, or a review).
 - `:stop [plan|build]` stops one or both background lanes where they are, and `:resume [plan|build]` starts them again from there.
-- When you stop a task, the build asks you how `%lead%` should go on: answer with `Alt+A` / `:answer`, or leave it empty to keep it stopped.
+- When you stop a task, the build asks you how `_lead` should go on: answer with `Alt+A` / `:answer`, or leave it empty to keep it stopped.
 - When PenPen starts again, an interrupted Plan lane and a plan left half built resume in the background by themselves.
 - While the planner of the next increment works, a change to a deliverable that the build has started, or to one of its tasks, needs your approval, as it did once its plan was approved.
-- When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `%outliner%` checks its tasks against the code as it is now.
-- `%explorer%` reads what the lane that called it sees: live specs in Design, the locked increment's specs in Plan, and the deliverable's increment in Build.
+- When a deliverable starts, the files that the build changed since it was planned are shown as one step, and `_outliner` checks its tasks against the code as it is now.
+- `_explorer` reads what the lane that called it sees: live specs in Design, the locked increment's specs in Plan, and the deliverable's increment in Build.
 
 The rest of what the agents of the build say is in the activity log, and in their conversations.
 
@@ -140,15 +140,15 @@ The rest of what the agents of the build say is in the activity log, and in thei
 
 A deliverable starts once the deliverables it depends on are built. Its tasks run one by one, as in [Each Task](#each-task). Once they are all closed, PenPen runs its acceptance command. If you did not list that command, you are asked before it runs.
 
-When the acceptance command passes, the deliverable is built. When it fails, no developer works on it: `%lead%` gets the output in a conversation of its own for the deliverable, and chooses who goes on:
+When the acceptance command passes, the deliverable is built. When it fails, no developer works on it: `_lead` gets the output in a conversation of its own for the deliverable, and chooses who goes on:
 
-- `%explorer%` or `%fixer%`, to find the cause: they answer `%lead%`, which then chooses again;
-- `%backlogger%`, to add corrective tasks to the deliverable, which you accept. They are built, then the acceptance command runs again;
+- `_explorer` or `_fixer`, to find the cause: they answer `_lead`, which then chooses again;
+- `_backlogger`, to add corrective tasks to the deliverable, which you accept. They are built, then the acceptance command runs again;
 - you, when only you can decide.
 
-Each failure counts as a failed attempt (`code.limits.task_failures`). After the last one, you decide: tell `%lead%` how to go on, change the acceptance command, accept the deliverable without it, or stop.
+Each failure counts as a failed attempt (`code.limits.task_failures`). After the last one, you decide: tell `_lead` how to go on, change the acceptance command, accept the deliverable without it, or stop.
 
-Once a deliverable is built or accepted, `%lead%` writes its summary: what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `%reviewer%` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
+Once a deliverable is built or accepted, `_lead` writes its summary: what each task changed, what failed, who helped, what you accepted without its check, how the acceptance went, and what stays fragile. `_reviewer` reads it first. It is in the folder of the deliverable, with the `fix.md` and the explorations of its tasks.
 
 ### Its Review
 
@@ -159,49 +159,49 @@ Review is an optional assurance layer controlled by two independent settings in 
 
 When a deliverable finishes without a per-deliverable review, its status is recorded as `done` (not `reviewed`) and commits omit any AI review line unless a review actually ran.
 
-When a deliverable is reviewed, `%reviewer%` gets its objectives in full, its changes since it started, and the summary of `%lead%`, and has `%tester%` try what its tests never vary, as in [the review](#the-review).
+When a deliverable is reviewed, `_reviewer` gets its objectives in full, its changes since it started, and the summary of `_lead`, and has `_tester` try what its tests never vary, as in [the review](#the-review).
 
 It sorts each finding with one test: can it be stated against one of the objectives of the deliverable?
 
-- **Yes, a defect.** The deliverable is reopened: `%backlogger%` writes corrective tasks, which you accept, then they are built, the acceptance command runs again, and a new review follows.
-- **No, a spec gap**, such as a case nobody decided. It goes to the inbox of `%specifier%`, who brings it up with you. It does not block the deliverable, which does what its objectives say.
+- **Yes, a defect.** The deliverable is reopened: `_backlogger` writes corrective tasks, which you accept, then they are built, the acceptance command runs again, and a new review follows.
+- **No, a spec gap**, such as a case nobody decided. It goes to the inbox of `_specifier`, who brings it up with you. It does not block the deliverable, which does what its objectives say.
 
-After `code.limits.review_rounds` reviews that asked for changes, you decide: have corrective tasks written once more, accept the deliverable as it is, or stop. When `%reviewer%` has a question for you during a review, it waits for your answer: type it.
+After `code.limits.review_rounds` reviews that asked for changes, you decide: have corrective tasks written once more, accept the deliverable as it is, or stop. When `_reviewer` has a question for you during a review, it waits for your answer: type it.
 
 ## Each Task
 
-Before a task starts, `%outliner%` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `%dev%` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
+Before a task starts, `_outliner` traces its scope in the current code: the critical path, the symbols to change, what they affect, and the files to change. `_dev` gets this outline with the task, and reads and changes only what it lists. A task cannot be finished while files outside its outline are changed, except `.gitignore` and lock files such as `Cargo.lock`.
 
-When `%dev%` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task (`code.limits.outline_gaps`), then it counts as a failed attempt.
+When `_dev` finds that the outline misses something, it stops and says what. The outline is completed, and the task goes on. This can happen twice per task (`code.limits.outline_gaps`), then it counts as a failed attempt.
 
-When `%outliner%` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `%dev%`.
+When `_outliner` finds that an earlier task already did the work, PenPen runs the success command of the task, if it is allowed, and closes it without starting `_dev`.
 
 ### When a Task Fails
 
-`%lead%` has one conversation for each task, which keeps each report of `%dev%`, the answers of the helpers and your decisions, also after a restart. When you type a message during the tasks, it goes to the conversation of the task in progress, or of the deliverable once its tasks are closed.
+`_lead` has one conversation for each task, which keeps each report of `_dev`, the answers of the helpers and your decisions, also after a restart. When you type a message during the tasks, it goes to the conversation of the task in progress, or of the deliverable once its tasks are closed.
 
-After each failed attempt, `%lead%` chooses who goes on:
+After each failed attempt, `_lead` chooses who goes on:
 
-- `%dev%` again, with its advice;
-- `%explorer%`, when facts about the code are missing;
-- `%fixer%`, when the cause has to be found with commands;
+- `_dev` again, with its advice;
+- `_explorer`, when facts about the code are missing;
+- `_fixer`, when the cause has to be found with commands;
 - you, when only you can decide.
 
-After the third failure (`code.limits.task_failures`), you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `%lead%` how to go on, and the task starts again from its choice.
+After the third failure (`code.limits.task_failures`), you decide: give advice, change the success command, accept the task, or stop. After you stop, tell `_lead` how to go on, and the task starts again from its choice.
 
 ## The Review
 
-`%tester%` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed.
+`_tester` works in a copy of the branch, in `~/.cache/penpen/tester/`, which is deleted when it ends. It may only add tests there: PenPen refuses to change or remove a line of the branch, its tests included, and puts back what its commands change. None of it is committed.
 
-When `%tester%` has a question, it asks `%reviewer%`, who answers from the specs or asks you, and it keeps its copy until the answer. `%reviewer%` gets its report, the exit codes that PenPen saw and the tests as text.
+When `_tester` has a question, it asks `_reviewer`, who answers from the specs or asks you, and it keeps its copy until the answer. `_reviewer` gets its report, the exit codes that PenPen saw and the tests as text.
 
-The review of a deliverable gives no verdict before `%tester%` has run a test — any check, whether or not it is one of the listed `test_commands`. The final review of the whole branch has the same requirement. The `test_commands` are only a convenience allowlist: `run_oracle` runs them without asking you. A command whose success is required is stated in the specs' success criteria, and `%tester%` verifies it objective by objective.
+The review of a deliverable gives no verdict before `_tester` has run a test — any check, whether or not it is one of the listed `test_commands`. The final review of the whole branch has the same requirement. The `test_commands` are only a convenience allowlist: `run_oracle` runs them without asking you. A command whose success is required is stated in the specs' success criteria, and `_tester` verifies it objective by objective.
 
 The copy has the files of the branch, committed or not, but neither what Git ignores, such as `node_modules/` and `.env`, nor the history. Cargo builds are kept next to it from one time to the next, in a `build-` folder that you can delete. Tests are known by the usual names, such as `tests/`, `test_cart.py`, `cart_test.go` or `cart.spec.ts`, and the `#[cfg(test)]` modules of Rust files count too.
 
 ### What the Final Review Finds
 
-The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections: true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `%backlogger%` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `%specifier%`.
+The final review sorts its findings as the review of a deliverable does. A defect, stated against an objective, is corrected in a new deliverable, "Corrections from the final review". With `code.ask_before_corrections: true`, you are asked first: if you decline, you decide with the menu below. It covers the objectives of the defects, and its acceptance command runs those of the deliverables that already cover them. `_backlogger` writes its tasks from the defects, which you accept, then it is built and reviewed like any deliverable, and the final review comes again. A spec gap goes to the inbox of `_specifier`.
 
 After `code.limits.review_rounds` final reviews that asked for changes, there is no new deliverable: you decide, with the menu below.
 
@@ -214,7 +214,7 @@ Once the review is finished, the build waits for you (`:answer`): you see the co
 | Read the review *(only when a review ran)* | Opens `review.md` (or deliverable reviews) in the viewer | The same menu |
 | Merge into your branch | The run is archived, and the work branch starts again from your branch | A new feature, with your next message |
 | Show diff | Opens the full feature diff in the viewer | The same menu |
-| Continue without merging | Keeps the repo as it is and returns straight to `%specifier%` | The specs of this feature |
+| Continue without merging | Keeps the repo as it is and returns straight to `_specifier` | The specs of this feature |
 | Discard and quit | Deletes the work branch (archived first), once you confirm, and exits PenPen | PenPen exits |
 | Esc (decide later) | Nothing changes | `:finish` shows the menu again |
 
@@ -251,7 +251,7 @@ The steps of PenPen tell the story of a run: `deliverable_start`, `task_done`, `
 
 ## Overriding the Agents
 
-Each agent of CODE mode can have its own model, in the front matter of `~/.config/penpen/agents/%<role>%.md`. For example, to have `%specifier%` use Mistral Small:
+Each agent of CODE mode can have its own model, in the front matter of `~/.config/penpen/agents/_<role>_.md`. For example, to have `_specifier` use Mistral Small:
 
 ```markdown
 ---

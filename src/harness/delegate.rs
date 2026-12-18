@@ -465,7 +465,7 @@ struct SubagentPilotGuard {
 impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = dev_state(&config.conversation.read()).pilot.clone();
-        crate::harness::set_dev_pilot(config, &format!("%{role}%"));
+        crate::harness::set_dev_pilot(config, &format!("_{role}"));
         Self {
             config: config.clone(),
             saved_pilot,
@@ -500,7 +500,7 @@ pub(crate) async fn run_subagent_session_inner(
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
-    crate::harness::load_pilot_agent_override(config, &format!("%{role}%"));
+    crate::harness::load_pilot_agent_override(config, &format!("_{role}"));
     let model = {
         let cfg = config.conversation.read();
         let model_id = dev_state(&cfg)
@@ -544,7 +544,7 @@ pub(crate) async fn run_subagent_session_inner(
         if let Some(ref signal) = abort_signal
             && is_aborted(signal)
         {
-            bail!("Sub-agent `%{role}%` interrupted (CTRL+C)");
+            bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
         }
         let system_prompt_date = config.settings.run.read().system_prompt_date;
         patch_messages(messages, &model, system_prompt_date);
@@ -553,13 +553,13 @@ pub(crate) async fn run_subagent_session_inner(
         let output = tokio::select! {
             biased;
             _ = wait_optional_abort(&abort_signal) => {
-                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
             }
             _ = tokio::signal::ctrl_c(), if is_design => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
-                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
             }
             ret = subagent_chat_completions(&*client, config, role, data, abort_signal.clone()) => {
                 ret.context("Sub-agent chat-completions call failed")?
@@ -620,13 +620,13 @@ pub(crate) async fn run_subagent_session_inner(
         let results = tokio::select! {
             biased;
             _ = wait_optional_abort(&abort_signal), if !handles_ctrl_c => {
-                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
             }
             _ = tokio::signal::ctrl_c(), if is_design && !handles_ctrl_c => {
                 if let Some(ref signal) = abort_signal {
                     signal.set_ctrlc();
                 }
-                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)")
+                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
             }
             ret = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone()) => {
                 ret.context("Sub-agent tool call evaluation failed")?
@@ -670,7 +670,7 @@ pub(crate) async fn run_subagent_session_inner(
 
     if !completed && max_rounds >= 0 {
         let warning = format!(
-            "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
+            "Sub-agent _{role}_ reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
         );
         say!(Warning, "{warning}");
         crate::harness::activity::log_event(
@@ -715,7 +715,7 @@ pub async fn eval_delegate_tool(
         if let Some(closed) = outline_task(config, &task_id, &abort_signal).await? {
             say!(Done, "{closed}");
             return Ok(Some(
-                json!({"agent": "%outliner%", "tool": tool, "response": closed}),
+                json!({"agent": "_outliner", "tool": tool, "response": closed}),
             ));
         }
     }
@@ -798,7 +798,7 @@ async fn write_outline(
     if is_outlined(&task) {
         return Ok(task);
     }
-    say!(Next, "%outliner% traces the scope of {task_id}");
+    say!(Next, "_outliner traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let run = crate::harness::run::deliverable_run(dir, &task.deliverable)?;
     let mut request = describe_request(&task, &run.changed_since_plan);
@@ -822,7 +822,7 @@ async fn write_outline(
         }
         request = format!("The outline of {task_id} is not recorded: call `write_outline`.");
     }
-    bail!("%outliner% did not record the outline of {task_id}, so the task was not started")
+    bail!("_outliner did not record the outline of {task_id}, so the task was not started")
 }
 
 async fn run_delegate(
@@ -840,7 +840,7 @@ async fn run_delegate(
         role,
         "delegate_start",
         tool,
-        &format!("delegation start to %{role}%"),
+        &format!("delegation start to _{role}_"),
         "",
         0,
         0,
@@ -884,7 +884,7 @@ async fn run_delegate(
         "delegate_end",
         tool,
         &format!(
-            "delegation end, back from %{role}%, in={in_tok} cached={cached_tok} out={out_tok}"
+            "delegation end, back from _{role}_, in={in_tok} cached={cached_tok} out={out_tok}"
         ),
         "",
         // Each of its rounds has its own row.
@@ -903,7 +903,7 @@ async fn run_delegate(
         .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".to_string());
     Ok(json!({
-        "agent": format!("%{role}%"),
+        "agent": format!("_{role}"),
         "tool": tool,
         "response": text,
         "usage": {
@@ -976,7 +976,7 @@ mod tests {
 
     #[test]
     fn unknown_role_yields_no_functions_fail_closed() {
-        let fns = build_subagent_functions("%nope%", &["read_spec", "run_read", "run_oracle"], &[]);
+        let fns = build_subagent_functions("_nope", &["read_spec", "run_read", "run_oracle"], &[]);
         assert!(fns.is_empty());
     }
 
@@ -1250,7 +1250,7 @@ mod tests {
             if let Some(ref signal) = abort_signal
                 && is_aborted(signal)
             {
-                bail!("Sub-agent `%{role}%` interrupted (CTRL+C)");
+                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
             }
             let system_prompt_date = config.settings.run.read().system_prompt_date;
             patch_messages(messages, &model, system_prompt_date);
@@ -1294,7 +1294,7 @@ mod tests {
         }
         if !completed && max_rounds >= 0 {
             let warning = format!(
-                "Sub-agent %{role}% reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
+                "Sub-agent _{role}_ reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
             );
             say!(Warning, "{warning}");
             crate::harness::activity::log_event(

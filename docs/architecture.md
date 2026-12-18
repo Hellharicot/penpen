@@ -38,7 +38,7 @@ In CODE mode, the TUI sends messages to the pilot of the current phase (`harness
 | --- | --- |
 | Settings | `~/.config/penpen/config.yaml`, `clients.yaml`, and an optional `.env` for keys |
 | Agents, sessions, your tools | `~/.config/penpen/agents/`, `sessions/`, `tools/` |
-| The list of models, the copies of `%tester%` | `~/.cache/penpen/` |
+| The list of models, the copies of `_tester` | `~/.cache/penpen/` |
 | CODE mode: documents, approvals, conversations, archives | `.penpen/harness/` in the project, ignored by Git |
 | The models PenPen knows | `models.yaml` in this repository, built into the binary |
 | Prompts of the agents, tool schemas, built-in agents | `assets/`, built into the binary |

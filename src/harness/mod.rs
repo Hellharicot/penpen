@@ -688,7 +688,7 @@ pub fn clear_role_for_dev(config: &AppContext) {
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
     if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
-        crate::harness::lane::set_build_in_review(matches!(pilot, "%reviewer%" | "%tester%"));
+        crate::harness::lane::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
     }
     if let Some(phase) = crate::harness::state::pilot_phase(pilot) {
         crate::harness::activity::set_phase(phase);
@@ -696,7 +696,7 @@ pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     load_pilot_agent_override(config, pilot);
 }
 
-/// The model and sampling of the front matter of `agents/%role%.md`, or none. Its prompt is
+/// The model and sampling of the front matter of `agents/_role.md`, or none. Its prompt is
 /// ignored: the mission of each agent is built in.
 pub fn load_pilot_agent_override(config: &AppContext, pilot: &str) {
     use crate::chat::RoleLike;
@@ -761,8 +761,8 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             start_afresh(config);
             let dir = crate::harness::project_harness_dir()?;
             let _ = dir;
-            // The Design lane always talks to `%specifier%`; Plan and Build run in their own lanes.
-            set_dev_pilot(config, "%specifier%");
+            // The Design lane always talks to `_specifier`; Plan and Build run in their own lanes.
+            set_dev_pilot(config, "_specifier");
             say!(Done, "CODE mode active. Phase 1 (Spec) started.");
             if let Some(msg) = config.settings.harness.read().merge_review_warning() {
                 say!(Warning, "{msg}");
@@ -778,8 +778,8 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             clear_role_for_dev(config);
             let dir = crate::harness::project_harness_dir()?;
             restore_usage(config, &dir);
-            set_dev_pilot(config, "%specifier%");
-            say!(Done, "CODE mode active. Design lane ready (%specifier%).");
+            set_dev_pilot(config, "_specifier");
+            say!(Done, "CODE mode active. Design lane ready (_specifier).");
             if let Some(msg) = config.settings.harness.read().merge_review_warning() {
                 say!(Warning, "{msg}");
             }
@@ -859,7 +859,7 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
             "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
         }
         "exec" => {
-            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `%dev%` until the backlog is exhausted."
+            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `_dev` until the backlog is exhausted."
         }
         "review" => {
             "From `specs.yaml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."

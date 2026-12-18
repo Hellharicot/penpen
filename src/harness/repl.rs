@@ -62,11 +62,11 @@ pub async fn start_pilot_session(
     // A pilot whose files have not changed since its last run has nothing to do.
     if let Ok(dir) = project_harness_dir() {
         let phase_name = match pilot {
-            "%specifier%" => "specs",
-            "%auditor%" => "audit",
-            "%planner%" => "plan",
-            "%lead%" => "exec",
-            "%reviewer%" => "review",
+            "_specifier" => "specs",
+            "_auditor" => "audit",
+            "_planner" => "plan",
+            "_lead" => "exec",
+            "_reviewer" => "review",
             _ => "",
         };
         if !phase_name.is_empty() {
@@ -115,11 +115,11 @@ async fn run_pilot_message(
     // What the build left to the design: a feature closed, or sent back to the specs.
     let mut pilot = pilot.to_string();
     if sync_new_feature(config)? {
-        pilot = "%specifier%".to_string();
+        pilot = "_specifier".to_string();
     }
     let pilot = pilot.as_str();
     // Only the build has a deliverable or a task to be about.
-    if !matches!(pilot, "%lead%" | "%reviewer%") {
+    if !matches!(pilot, "_lead" | "_reviewer") {
         about("");
     }
     log_new_increment(config)?;
@@ -131,7 +131,7 @@ async fn run_pilot_message(
         );
     }
     // The build asks through `:answer`, while the user talks to the design.
-    if crate::harness::build::is_running() && matches!(pilot, "%lead%" | "%reviewer%") {
+    if crate::harness::build::is_running() && matches!(pilot, "_lead" | "_reviewer") {
         say!(
             Next,
             "The build runs in the background: `:answer` answers its questions, and `:stop` \
@@ -140,7 +140,7 @@ async fn run_pilot_message(
         return Ok(());
     }
     // During the review of a deliverable, the reviewer has the user's answer.
-    if pilot == "%lead%" {
+    if pilot == "_lead" {
         let dir = project_harness_dir()?;
         if let Some(id) = run::reviewing_deliverable(&dir)? {
             let subject = review_subject(&dir, &id)?;
@@ -151,7 +151,7 @@ async fn run_pilot_message(
                 Ok(true) => start_build(config, None),
                 Ok(false) => Ok(()),
                 Err(_) if is_aborted(&abort_signal) => {
-                    say!(Paused, "%reviewer% interrupted — type a message to go on.");
+                    say!(Paused, "_reviewer interrupted — type a message to go on.");
                     Ok(())
                 }
                 Err(err) => Err(err),
@@ -159,7 +159,7 @@ async fn run_pilot_message(
         }
     }
     let subject = match pilot {
-        "%lead%" => lead::current_subject(&project_harness_dir()?)?,
+        "_lead" => lead::current_subject(&project_harness_dir()?)?,
         _ => None,
     };
     let signal = abort_signal.clone();
@@ -175,7 +175,7 @@ async fn run_pilot_message(
         return start_build(config, Some(route));
     }
     // The final review asked for corrections: they are built at once.
-    if pilot == "%reviewer%"
+    if pilot == "_reviewer"
         && let Some(id) = correct_final_review(config, &project_harness_dir()?).await?
     {
         say!(Next, "{id} corrects what the final review found");
@@ -232,7 +232,7 @@ async fn correct_final_review(config: &AppContext, dir: &Path) -> Result<Option<
 }
 
 /// Returns the reply of the pilot, or `None` if the user interrupted it. `subject` is what
-/// `%lead%` talks about.
+/// `_lead` talks about.
 async fn run_pilot_turn(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -251,11 +251,11 @@ async fn run_pilot_turn(
     // to this line.
     show!();
     let phase_name = match pilot {
-        "%specifier%" => "specs",
-        "%auditor%" => "audit",
-        "%planner%" => "plan",
-        "%lead%" => "exec",
-        "%reviewer%" => "review",
+        "_specifier" => "specs",
+        "_auditor" => "audit",
+        "_planner" => "plan",
+        "_lead" => "exec",
+        "_reviewer" => "review",
         _ => "",
     };
     let harness_dir = project_harness_dir().ok();
@@ -263,7 +263,7 @@ async fn run_pilot_turn(
         let mut conversation = config.conversation.write();
         let state = dev_state_mut(&mut conversation);
         state.forget_session_of_other_pilots(pilot);
-        if pilot == "%lead%" {
+        if pilot == "_lead" {
             // It has one for each task: the one in RAM may be of another.
             state.pilot_session = None;
             // Only a choice made in this turn is followed.
@@ -387,12 +387,12 @@ async fn run_pilot_turn(
             match subject {
                 Some(subject) if subject.kind == lead::SubjectKind::Review => {
                     if let Err(err) = lead::save_review_session(dir, &subject.id, session) {
-                        say!(Warning, "%reviewer% will forget this turn: {err:#}");
+                        say!(Warning, "_reviewer will forget this turn: {err:#}");
                     }
                 }
                 Some(subject) => {
                     if let Err(err) = lead::save_session(dir, &subject.id, session, read_events) {
-                        say!(Warning, "%lead% will forget this turn: {err:#}");
+                        say!(Warning, "_lead will forget this turn: {err:#}");
                     }
                 }
                 None => {
@@ -433,8 +433,8 @@ async fn run_pilot_turn(
     }
     let (text, ..) = result?;
     // The design session may have moved to another phase: the prompt shows its pilot. After
-    // `finish_backlog` it stays `%planner%` until the build takes the plan. The build manages
-    // its own pilot (`%lead%` / `%reviewer%`).
+    // `finish_backlog` it stays `_planner` until the build takes the plan. The build manages
+    // its own pilot (`_lead` / `_reviewer`).
     if crate::harness::lane::current() == crate::harness::lane::Lane::Design
         && let Ok(dir) = project_harness_dir()
         && let Ok(phase) = crate::harness::state::current_phase(&dir)
@@ -517,8 +517,8 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
     }
 }
 
-/// Starts the Plan lane (`%auditor%` -> `%planner%`) in the background on a locked
-/// increment, leaving the Design lane on `%specifier%` so the user can keep refining specs.
+/// Starts the Plan lane (`_auditor` -> `_planner`) in the background on a locked
+/// increment, leaving the Design lane on `_specifier` so the user can keep refining specs.
 ///
 /// When `fresh` is true, locks `specs.yaml` (snapshotting a new increment if changed) and
 /// resets the target phase (`"audit"` or `"plan"`). When `fresh` is false, resumes an
@@ -561,7 +561,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
     if crate::harness::lane::current() == crate::harness::lane::Lane::Design {
         crate::harness::routing::set_specs_finished(false);
         crate::harness::routing::set_next_prompted(false);
-        crate::harness::set_dev_pilot(config, "%specifier%");
+        crate::harness::set_dev_pilot(config, "_specifier");
     }
     let phase_owned = start_phase.to_string();
     let started = crate::harness::plan::start(config, increment_id.clone(), move |plan, signal| async move {
@@ -572,7 +572,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
         say!(
             Next,
             "Increment {label} sent to the Plan lane ({start_phase}). You can keep working with \
-             %specifier% here — `Alt+2` to watch Plan, `Alt+A` / `:answer` for its questions, \
+             _specifier here — `Alt+2` to watch Plan, `Alt+A` / `:answer` for its questions, \
              `:stop plan` to stop."
         );
     }
@@ -719,19 +719,19 @@ async fn run_plan_audit(
     {
         return true;
     }
-    step(&format!("{increment_id}: auditing specs (%auditor%)"));
-    crate::harness::set_dev_pilot(config, "%auditor%");
+    step(&format!("{increment_id}: auditing specs (_auditor)"));
+    crate::harness::set_dev_pilot(config, "_auditor");
     let has_session = !fresh && load_pilot_session(dir, "audit").is_some();
     let mut message = match has_session {
         true => "Continue the audit from where you were.".to_string(),
         false => crate::harness::phase_kickoff("audit").to_string(),
     };
     loop {
-        crate::harness::set_dev_pilot(config, "%auditor%");
+        crate::harness::set_dev_pilot(config, "_auditor");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
-            "%auditor%",
+            "_auditor",
             None,
             &message,
             false,
@@ -760,12 +760,12 @@ async fn run_plan_audit(
         {
             return true;
         }
-        let Some(_turn) = crate::harness::build::turn_async("%auditor% asks").await else {
+        let Some(_turn) = crate::harness::build::turn_async("_auditor asks").await else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
         let question = format!(
-            "%auditor% asks ({increment_id}):\n\n{}\n\nYour answer:",
+            "_auditor asks ({increment_id}):\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, ""))
@@ -794,19 +794,19 @@ async fn run_plan_planner(
     use crate::harness::plan::step;
     use crate::harness::state::{Status, simple_state};
 
-    step(&format!("{increment_id}: planning deliverables (%planner%)"));
-    crate::harness::set_dev_pilot(config, "%planner%");
+    step(&format!("{increment_id}: planning deliverables (_planner)"));
+    crate::harness::set_dev_pilot(config, "_planner");
     let has_session = !fresh && load_pilot_session(dir, "plan").is_some();
     let mut message = match has_session {
         true => "Continue planning from where you were.".to_string(),
         false => crate::harness::phase_kickoff("plan").to_string(),
     };
     loop {
-        crate::harness::set_dev_pilot(config, "%planner%");
+        crate::harness::set_dev_pilot(config, "_planner");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
-            "%planner%",
+            "_planner",
             None,
             &message,
             false,
@@ -835,12 +835,12 @@ async fn run_plan_planner(
         {
             return true;
         }
-        let Some(_turn) = crate::harness::build::turn_async("%planner% asks").await else {
+        let Some(_turn) = crate::harness::build::turn_async("_planner asks").await else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
         let question = format!(
-            "%planner% asks ({increment_id}):\n\n{}\n\nYour answer:",
+            "_planner asks ({increment_id}):\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, ""))
@@ -870,7 +870,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
     crate::harness::open_next_increment(&dir)?;
     if crate::harness::lane::current() == crate::harness::lane::Lane::Design {
         crate::harness::routing::set_next_prompted(false);
-        crate::harness::set_dev_pilot(config, "%specifier%");
+        crate::harness::set_dev_pilot(config, "_specifier");
         say!(
             Done,
             "The plan of {increment} is approved, and the build starts on it. The specs are yours \
@@ -918,18 +918,18 @@ async fn final_review(config: &AppContext, dir: &Path, abort_signal: &AbortSigna
     crate::harness::ensure_blackboard_file(dir, "review.md")?;
     crate::harness::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
     crate::harness::state::set_tester_ran_tests(dir, false)?;
-    crate::harness::set_dev_pilot(config, "%reviewer%");
+    crate::harness::set_dev_pilot(config, "_reviewer");
     about("");
     note(config, "final_review_start", "");
-    say!(Next, "%reviewer% reviews the whole branch");
+    say!(Next, "_reviewer reviews the whole branch");
     let mut message = crate::harness::phase_kickoff("review").to_string();
     if crate::harness::increments::current(dir)?.is_some_and(|v| !v.planned) {
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
     loop {
-        crate::harness::set_dev_pilot(config, "%reviewer%");
+        crate::harness::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
-        let reply = run_pilot_turn(config, signal, "%reviewer%", None, &message, false).await?;
+        let reply = run_pilot_turn(config, signal, "_reviewer", None, &message, false).await?;
         let Some(reply) = reply else {
             bail!("interrupted (CTRL+C)");
         };
@@ -937,7 +937,7 @@ async fn final_review(config: &AppContext, dir: &Path, abort_signal: &AbortSigna
             return Ok(true);
         }
         let question = format!(
-            "%reviewer% asks, in the final review:\n\n{}\n\nYour answer:",
+            "_reviewer asks, in the final review:\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, "")).await?;
@@ -970,7 +970,7 @@ async fn ask_lead_how(
     abort_signal: &AbortSignal,
     id: &str,
 ) -> Result<Option<Route>> {
-    let question = format!("How should %lead% go on with {id}? (empty: stay stopped)");
+    let question = format!("How should _lead go on with {id}? (empty: stay stopped)");
     let answer = spawn_blocking(move || edit_text(&question, "")).await?;
     let Some(answer) = answer.filter(|v| !v.trim().is_empty()) else {
         bail!("stopped");
@@ -985,7 +985,7 @@ async fn ask_lead_how(
     let message =
         format!("{answer}\n\nChoose who goes on with `route_task`, from what the user says.");
     let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "%lead%", subject.as_ref(), &message, false).await?;
+    run_pilot_turn(config, signal, "_lead", subject.as_ref(), &message, false).await?;
     Ok(lead::take_route())
 }
 
@@ -1026,7 +1026,7 @@ pub async fn run_deliverables(
     abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
-    crate::harness::set_dev_pilot(config, "%lead%");
+    crate::harness::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
@@ -1054,7 +1054,7 @@ pub async fn run_deliverables(
                         note(config, "changed_since_plan", &changed.join(" "));
                         say!(
                             Warning,
-                            "{id}: {} file(s) changed since its plan, which %outliner% checks",
+                            "{id}: {} file(s) changed since its plan, which _outliner checks",
                             changed.len()
                         );
                     }
@@ -1198,7 +1198,7 @@ async fn merge_reviewed(
 /// Starts the review of a built deliverable. Returns whether to go on.
 async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::start_review(dir, id)?;
-    crate::harness::set_dev_pilot(config, "%reviewer%");
+    crate::harness::set_dev_pilot(config, "_reviewer");
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.
@@ -1252,7 +1252,7 @@ fn describe_removals(
     Ok(text)
 }
 
-/// A turn of `%reviewer%` on the deliverable. Returns whether to go on: not while it waits
+/// A turn of `_reviewer` on the deliverable. Returns whether to go on: not while it waits
 /// for an answer of the user.
 async fn review_deliverable(
     config: &AppContext,
@@ -1261,7 +1261,7 @@ async fn review_deliverable(
     abort_signal: &AbortSignal,
 ) -> Result<bool> {
     let subject = review_subject(dir, id)?;
-    say!(Next, "%reviewer% reviews {id}");
+    say!(Next, "_reviewer reviews {id}");
     let message = format!(
         "Review the deliverable {id}, from the context above. Have the tester run one \
          end-to-end scenario per objective against the real deliverable. \
@@ -1286,11 +1286,11 @@ async fn run_reviewer_turn(
     let id = &subject.id;
     let mut message = message.to_string();
     loop {
-        crate::harness::set_dev_pilot(config, "%reviewer%");
+        crate::harness::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
         let reply =
-            run_pilot_turn(config, signal, "%reviewer%", Some(subject), &message, false).await;
-        crate::harness::set_dev_pilot(config, "%lead%");
+            run_pilot_turn(config, signal, "_reviewer", Some(subject), &message, false).await;
+        crate::harness::set_dev_pilot(config, "_lead");
         let Some(reply) = reply? else {
             bail!("interrupted (CTRL+C)");
         };
@@ -1305,7 +1305,7 @@ async fn run_reviewer_turn(
             "no verdict: the reviewer asks the user",
         );
         let question = format!(
-            "%reviewer% asks, on {id}:\n\n{}\n\nYour answer:",
+            "_reviewer asks, on {id}:\n\n{}\n\nYour answer:",
             reply.trim()
         );
         let answer = spawn_blocking(move || edit_text(&question, "")).await?;
@@ -1323,7 +1323,7 @@ async fn run_reviewer_turn(
             );
             say!(
                 Paused,
-                "%reviewer% waits for you on {id}: type your answer."
+                "_reviewer waits for you on {id}: type your answer."
             );
             Ok(false)
         }
@@ -1412,7 +1412,7 @@ async fn correct_defects(
             }
         }
     }
-    say!(Next, "%backlogger% writes corrective tasks for {id}");
+    say!(Next, "_backlogger writes corrective tasks for {id}");
     let question = format!(
         "The review of {id} found these defects, each against one of its objectives:\n\n\
          {defects}\n\nAdd to {id} the corrective tasks that fix them, each with a success \
@@ -1548,7 +1548,7 @@ async fn settle_acceptance(
                 note(config, "helper_repeated", chosen.next.as_str());
                 say!(
                     Warning,
-                    "%{}% already answered: the user decides.",
+                    "{} already answered: the user decides.",
                     chosen.next.as_str()
                 );
                 Next::AskUser
@@ -1603,7 +1603,7 @@ pub async fn run_tasks(
     route: &mut Option<Route>,
     deliverable: Option<&str>,
 ) -> Result<bool> {
-    crate::harness::set_dev_pilot(config, "%lead%");
+    crate::harness::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
     while let Some(task) = next_task_in(&dir, deliverable)? {
@@ -1658,7 +1658,7 @@ pub async fn run_tasks(
         }
         let unreported = format!("Nothing was reported with `report_task`. Last message:\n{reply}");
         if !is_new_failure {
-            lead::tell(&dir, &task.id, &format!("%dev% failed. {unreported}"));
+            lead::tell(&dir, &task.id, &format!("_dev failed. {unreported}"));
         }
         let failures = attempts::close_attempt(&task.id, failures_before, &unreported);
         note(config, "task_failed", &format!("attempt {failures}"));
@@ -1729,7 +1729,7 @@ async fn settle(
             attempts::forget_task(&task.id);
             say!(
                 Paused,
-                "stopped on {} — `:answer` tells %lead% how to go on, or `:resume` tries \
+                "stopped on {} — `:answer` tells _lead how to go on, or `:resume` tries \
                  again",
                 task.id
             );
@@ -1756,10 +1756,10 @@ async fn summarize_deliverable(
     let commits = commits_since(&base);
     let max_chars = config.settings.tools.read().max_tool_output_chars;
     let request = lead::build_summary_request(dir, id, &commits, max_chars)?;
-    say!(Next, "%lead% sums up {id}");
+    say!(Next, "_lead sums up {id}");
     // Interrupted, it may still have written it.
     let signal = abort_signal.clone();
-    run_pilot_turn(config, signal, "%lead%", Some(subject), &request, false).await?;
+    run_pilot_turn(config, signal, "_lead", Some(subject), &request, false).await?;
     if dir.join(&file).exists() {
         note(config, "summary_written", &file);
         return Ok(());
@@ -1767,7 +1767,7 @@ async fn summarize_deliverable(
     note(config, "summary_plain", "the lead wrote none");
     say!(
         Warning,
-        "%lead% wrote no summary: `{file}` only has the facts."
+        "_lead wrote no summary: `{file}` only has the facts."
     );
     let plain = lead::plain_summary(dir, id, accepted, &commits)?;
     crate::harness::control::finish_execution(dir, &plain).map(|_| ())
@@ -1870,7 +1870,7 @@ async fn choose_route(
         ),
     };
     let signal = abort_signal.clone();
-    let Some(_) = run_pilot_turn(config, signal, "%lead%", Some(subject), &message, false).await?
+    let Some(_) = run_pilot_turn(config, signal, "_lead", Some(subject), &message, false).await?
     else {
         bail!("interrupted (CTRL+C)");
     };
@@ -1890,7 +1890,7 @@ async fn choose_route(
         None => {
             let next = lead::Next::by_default(failures, task_failures);
             note(config, "route_default", next.as_str());
-            say!(Warning, "%lead% chose no one: `{}` goes on.", next.as_str());
+            say!(Warning, "_lead chose no one: `{}` goes on.", next.as_str());
             Route {
                 next,
                 instructions: String::new(),
@@ -1930,15 +1930,15 @@ async fn follow_route(
         lead::Next::Retry => {
             match subject.kind {
                 lead::SubjectKind::Task => {
-                    say!(Next, "%dev% tries again, with the advice of %lead%")
+                    say!(Next, "_dev tries again, with the advice of _lead")
                 }
                 lead::SubjectKind::Acceptance => say!(Next, "{id} is checked again"),
                 lead::SubjectKind::Review => unreachable!("only the lead chooses who goes on"),
             }
-            ("%lead%", focus.to_string())
+            ("_lead", focus.to_string())
         }
         lead::Next::Explorer => {
-            say!(Next, "%explorer% looks for the cause");
+            say!(Next, "_explorer looks for the cause");
             let ask = match focus.is_empty() {
                 true => {
                     "Find in the repository the facts that explain why, and what the next \
@@ -1962,10 +1962,10 @@ async fn follow_route(
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
             // The reply is only a summary: the facts are in the files.
             let files = eval_blackboard_tool("read_exploration", &json!({}), None);
-            ("%explorer%", with_document(reply, files))
+            ("_explorer", with_document(reply, files))
         }
         lead::Next::Fixer => {
-            say!(Next, "%fixer% looks for a fix");
+            say!(Next, "_fixer looks for a fix");
             let path = dir.join(fix_file(dir));
             let before = std::fs::read_to_string(&path).unwrap_or_default();
             let reply = dispatch_fixer(config, subject, focus, abort_signal).await?;
@@ -1974,11 +1974,11 @@ async fn follow_route(
                 true => eval_blackboard_tool("read_fix", &json!({}), None),
                 false => Ok(None),
             };
-            ("%fixer%", with_document(reply, file))
+            ("_fixer", with_document(reply, file))
         }
         lead::Next::User => {
             if !focus.is_empty() {
-                say!(Next, "%lead%: {focus}");
+                say!(Next, "_lead: {focus}");
             }
             return Ok(Next::AskUser);
         }
@@ -2019,7 +2019,7 @@ async fn ask_user_acceptance(
     };
     let title = format!("{id} failed its acceptance. What do you want to do?");
     let options = vec![
-        format!("{COMMENT} Tell %lead% how to go on"),
+        format!("{COMMENT} Tell _lead how to go on"),
         format!(
             "{EDIT} Change its acceptance command (`{}`)",
             deliverable.acceptance_command()
@@ -2045,7 +2045,7 @@ async fn ask_user_acceptance(
     note(config, "user_decision", choice);
     match picked {
         Some(0) => {
-            let question = format!("How should %lead% go on with {id}?");
+            let question = format!("How should _lead go on with {id}?");
             let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
                 return Ok(Next::Stop);
             };
@@ -2075,7 +2075,7 @@ async fn ask_user_acceptance(
             crate::harness::build::stopped_on(id);
             say!(
                 Paused,
-                "stopped on {id} — `:answer` tells %lead% how to go on, or `:resume` tries \
+                "stopped on {id} — `:answer` tells _lead how to go on, or `:resume` tries \
                  again"
             );
             Ok(Next::Stop)
@@ -2098,14 +2098,14 @@ async fn ask_user(
     show!("{}", attempts::describe_failures(&task.id));
     let title = format!("{} failed. What do you want to do?", task.id);
     let options = vec![
-        format!("{COMMENT} Give advice to %dev% and try again"),
+        format!("{COMMENT} Give advice to _dev and try again"),
         format!(
             "{EDIT} Change its success command (`{}`)",
             task.success_command()
         ),
         format!("{OK} Accept the task as done"),
         format!("{PAUSED} Stop here"),
-        // What %fixer% found.
+        // What _fixer found.
         read_label(&fix_file(dir)),
     ];
     let picked = loop {
@@ -2125,12 +2125,12 @@ async fn ask_user(
     note(config, "user_decision", choice);
     match picked {
         Some(0) => {
-            let question = format!("How should %dev% go on with {}?", task.id);
+            let question = format!("How should _dev go on with {}?", task.id);
             let Some(advice) = spawn_blocking(move || edit_text(&question, "")).await? else {
                 return Ok(Next::Stop);
             };
             attempts::advise(&task.id, "the user", &advice);
-            let event = format!("The user advised %dev%:\n\n{advice}");
+            let event = format!("The user advised _dev:\n\n{advice}");
             lead::tell(dir, &task.id, &event);
             attempts::allow_scope_gaps(&task.id);
             Ok(Next::Retry)
@@ -2181,7 +2181,7 @@ async fn dispatch_fixer(
         let Some(question) = caller.take_question() else {
             return Ok(reply);
         };
-        say!(Next, "%lead% answers: {question}");
+        say!(Next, "_lead answers: {question}");
         let message = format!(
             "The fixer works on {id} and asks:\n\n{question}\n\nFind the answer in what \
              happened on it, on the blackboard, with `ask_explorer`, or from the user with \
@@ -2192,7 +2192,7 @@ async fn dispatch_fixer(
         );
         let signal = abort_signal.clone();
         let Some(answer) =
-            run_pilot_turn(config, signal, "%lead%", Some(subject), &message, false).await?
+            run_pilot_turn(config, signal, "_lead", Some(subject), &message, false).await?
         else {
             bail!("interrupted (CTRL+C)");
         };
@@ -2511,7 +2511,7 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
     crate::harness::routing::purge_ram(config)?;
     crate::harness::routing::set_next_prompted(false);
     crate::harness::start_afresh(config);
-    crate::harness::set_dev_pilot(config, "%specifier%");
+    crate::harness::set_dev_pilot(config, "_specifier");
     Ok(true)
 }
 
@@ -2622,7 +2622,7 @@ pub fn phase_completion_blocker_with_pilot(
             } else if !crate::harness::control::execution_approved(dir)? {
                 Ok(Some(
                     "Phase 4 not finished: each deliverable must be built or accepted, with the \
-                     summary of %lead% — `:resume` goes on"
+                     summary of _lead — `:resume` goes on"
                         .to_string(),
                 ))
             } else {
@@ -2642,8 +2642,8 @@ pub fn phase_completion_blocker_with_pilot(
     }
 }
 
-/// The locks already say Phase 1: hands over to `%specifier%`, without asking anything —
-/// the user's next message goes straight to `%specifier%`.
+/// The locks already say Phase 1: hands over to `_specifier`, without asking anything —
+/// the user's next message goes straight to `_specifier`.
 fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     // The next review must not resume this one.
     let _ = crate::harness::pilot_session::delete_pilot_session(dir, "review");
@@ -2806,7 +2806,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     Ok(())
 }
 
-/// Asks only once in the Design lane when `%specifier%` signals `finish_specs`.
+/// Asks only once in the Design lane when `_specifier` signals `finish_specs`.
 #[async_recursion::async_recursion]
 pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     use crate::harness::routing::{
@@ -2886,27 +2886,27 @@ mod tests {
         let dir = tmp_bb("lock");
         seed_state(&dir, "specs:\n  status: DRAFT\n  base_branch: main\n");
         let lock = |phase, pilot| lock_phase(&dir, phase, Some(pilot)).unwrap();
-        let missing = lock(Phase::Phase1Spec, "%specifier%").unwrap();
+        let missing = lock(Phase::Phase1Spec, "_specifier").unwrap();
         assert!(missing.contains("no objective"), "{missing}");
         assert!(crate::harness::control::finish_specs(&dir).is_err());
         crate::harness::specs::add_spec(&dir, "t", "g", "w", "t", &[], &[]).unwrap();
-        assert_eq!(lock(Phase::Phase1Spec, "%specifier%"), None);
+        assert_eq!(lock(Phase::Phase1Spec, "_specifier"), None);
         let specs = spec_state(&dir).unwrap().status;
         assert_eq!(specs, Some(crate::harness::state::Status::Locked));
 
-        assert_eq!(lock(Phase::Phase2Audit, "%auditor%"), None);
+        assert_eq!(lock(Phase::Phase2Audit, "_auditor"), None);
         let gate = audit_state(&dir).unwrap().gate;
         assert_eq!(gate, Some(crate::harness::state::Gate::Approved));
 
         // There is nothing to do yet: it stays open.
         update_state_typed(&dir, "backlog.yaml", &[("status", "DRAFT")]).unwrap();
-        let missing = lock(Phase::Phase3Plan, "%planner%").unwrap();
+        let missing = lock(Phase::Phase3Plan, "_planner").unwrap();
         assert!(missing.contains("non-empty backlog"), "{missing}");
         let backlog = simple_state(&dir, "backlog.yaml").unwrap().status;
         assert_eq!(backlog, Some(crate::harness::state::Status::Draft));
 
         // Used to panic.
-        let missing = lock(Phase::Phase5Review, "%reviewer%");
+        let missing = lock(Phase::Phase5Review, "_reviewer");
         assert!(missing.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3090,7 +3090,7 @@ mod tests {
         let set = |updates: &[(&str, &str)]| {
             crate::harness::state::update_state_typed(&dir, "audit.md", updates).unwrap();
         };
-        let waiting = || audit_to_approve(&dir, Some("%auditor%")).unwrap();
+        let waiting = || audit_to_approve(&dir, Some("_auditor")).unwrap();
         assert_eq!(waiting(), None);
         set(&[("verdict", "GO")]);
         assert_eq!(waiting(), Some(Verdict::Go));
@@ -3199,7 +3199,7 @@ mod tests {
             Phase::Phase3Plan
         );
         assert_eq!(
-            crate::harness::state::current_phase_with_pilot(&dir, Some("%planner%")).unwrap(),
+            crate::harness::state::current_phase_with_pilot(&dir, Some("_planner")).unwrap(),
             Phase::Phase3Plan
         );
         crate::harness::state::write_blackboard_file(
@@ -3223,7 +3223,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            phase_completion_blocker_with_pilot(&dir, Some("%planner%"))
+            phase_completion_blocker_with_pilot(&dir, Some("_planner"))
                 .unwrap()
                 .is_none()
         );
@@ -3233,7 +3233,7 @@ mod tests {
             Phase::Phase4Exec
         );
         assert_eq!(
-            crate::harness::state::current_phase_with_pilot(&dir, Some("%lead%")).unwrap(),
+            crate::harness::state::current_phase_with_pilot(&dir, Some("_lead")).unwrap(),
             Phase::Phase4Exec
         );
         let _ = std::fs::remove_dir_all(&dir);

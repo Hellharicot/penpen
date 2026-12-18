@@ -115,7 +115,7 @@ code:
   # What your branch gets: one commit for each `deliverables`, made from its tasks, or the
   # commit of each of the `tasks`, with a merge commit.
   history: deliverables
-  # Whether `%auditor%` runs on locked specs before `%planner%`: `never` skips straight to
+  # Whether `_auditor` runs on locked specs before `_planner`: `never` skips straight to
   # plan, `ask` (default) offers audit or skip at the spec gate, `always` runs the audit.
   audit: ask
   # Review each deliverable after its acceptance passes (default: `true`). Skipped when there

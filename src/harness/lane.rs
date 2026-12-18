@@ -1,7 +1,7 @@
 //! The three lanes of CODE mode:
-//! - `Design` (foreground): the specs, which the user talks to (`%specifier%`).
-//! - `Plan` (background): audit and planning of a locked increment (`%auditor%`, `%planner%`).
-//! - `Build` (background): the deliverables, built and reviewed one at a time (`%lead%`, `%reviewer%`).
+//! - `Design` (foreground): the specs, which the user talks to (`_specifier`).
+//! - `Plan` (background): audit and planning of a locked increment (`_auditor`, `_planner`).
+//! - `Build` (background): the deliverables, built and reviewed one at a time (`_lead`, `_reviewer`).
 //!
 //! Each thread knows its lane, so the UI can route output and prompts to the right circuit,
 //! and the activity log knows what each row is about. Each background lane gets its own copy
@@ -20,10 +20,10 @@ use std::thread::JoinHandle;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Lane {
-    /// The specs: the user talks to `%specifier%`.
+    /// The specs: the user talks to `_specifier`.
     #[default]
     Design,
-    /// Audit and planning of a locked increment (`%auditor%`, `%planner%`).
+    /// Audit and planning of a locked increment (`_auditor`, `_planner`).
     Plan,
     /// The deliverables, built and reviewed one at a time.
     Build,
@@ -58,7 +58,7 @@ thread_local! {
 }
 
 /// Whether the single sequential `Build` lane is currently running the review phase
-/// (`%reviewer%` or `%tester%`), visible from every thread of the lane (including
+/// (`_reviewer` or `_tester`), visible from every thread of the lane (including
 /// blocking prompt threads) so the TUI routes events to the Review tab.
 static BUILD_IN_REVIEW: AtomicBool = AtomicBool::new(false);
 
@@ -234,11 +234,11 @@ mod tests {
     #[test]
     fn the_build_has_its_own_conversation_and_knows_its_lane() {
         let config = AppContext::default();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%specifier%".into());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_specifier".into());
         let build = build_context(&config);
-        dev_state_mut(&mut build.conversation.write()).pilot = Some("%lead%".into());
+        dev_state_mut(&mut build.conversation.write()).pilot = Some("_lead".into());
         let pilot = dev_state(&config.conversation.read()).pilot.clone();
-        assert_eq!(pilot.as_deref(), Some("%specifier%"));
+        assert_eq!(pilot.as_deref(), Some("_specifier"));
 
         assert_eq!(current(), Lane::Design);
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -252,17 +252,17 @@ mod tests {
         handle.join().unwrap();
         let (lane, waiting, pilot) = receiver.recv().unwrap();
         assert_eq!((lane, waiting), (Lane::Build, Lane::Build));
-        assert_eq!(pilot.as_deref(), Some("%specifier%"), "a copy, as it was");
+        assert_eq!(pilot.as_deref(), Some("_specifier"), "a copy, as it was");
         assert_eq!(current(), Lane::Design);
     }
 
     #[test]
     fn plan_lane_has_its_own_conversation_and_knows_its_lane() {
         let config = AppContext::default();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%specifier%".into());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_specifier".into());
         let (sender, receiver) = std::sync::mpsc::channel();
         let handle = spawn_plan(&config, move |plan| async move {
-            dev_state_mut(&mut plan.conversation.write()).pilot = Some("%auditor%".into());
+            dev_state_mut(&mut plan.conversation.write()).pilot = Some("_auditor".into());
             let waiting = tokio::task::spawn_blocking(current).await.unwrap();
             let pilot = dev_state(&plan.conversation.read()).pilot.clone();
             sender.send((current(), waiting, pilot)).unwrap();
@@ -271,10 +271,10 @@ mod tests {
         handle.join().unwrap();
         let (lane, waiting, pilot) = receiver.recv().unwrap();
         assert_eq!((lane, waiting), (Lane::Plan, Lane::Plan));
-        assert_eq!(pilot.as_deref(), Some("%auditor%"));
+        assert_eq!(pilot.as_deref(), Some("_auditor"));
         assert_eq!(
             dev_state(&config.conversation.read()).pilot.as_deref(),
-            Some("%specifier%"),
+            Some("_specifier"),
             "design pilot is untouched"
         );
         assert_eq!(current(), Lane::Design);
@@ -283,7 +283,7 @@ mod tests {
     #[test]
     fn usage_is_shared_between_design_and_build_and_resets_on_new_feature() {
         let config = AppContext::default();
-        dev_state_mut(&mut config.conversation.write()).pilot = Some("%planner%".into());
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_planner".into());
         let build = build_context(&config);
         dev_state_mut(&mut build.conversation.write())
             .usage
@@ -310,7 +310,7 @@ mod tests {
         );
         assert_eq!(
             dev_state(&config.conversation.read()).pilot.as_deref(),
-            Some("%specifier%")
+            Some("_specifier")
         );
     }
 }

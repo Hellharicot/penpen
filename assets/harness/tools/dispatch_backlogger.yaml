@@ -1,5 +1,5 @@
 name: dispatch_backlogger
-description: "Asks the %backlogger% agent to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
+description: "Asks the _backlogger agent to write the tasks of one deliverable of backlog.yaml from `architecture.md`, or to correct one of its tasks, such as a wrong success command. It gets the deliverable with your request."
 parameters:
   type: object
   properties:

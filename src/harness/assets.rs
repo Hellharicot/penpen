@@ -292,7 +292,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 /// - only pilots delegate, so a sub-agent can never start another one;
 /// - the specifier knows the project through the explorer only: it says what is wanted, not how.
 ///   It reads the whole blackboard, to discuss with the user where the feature stands;
-/// - no agent runs `%dev%` or `%fixer%`: the harness does, one task at a time, and after a
+/// - no agent runs `_dev` or `_fixer`: the harness does, one task at a time, and after a
 ///   failure the lead chooses who goes on (`route_task`);
 /// - the fixer sees neither specs nor backlog: it asks the lead with `request_info`, and the
 ///   tester asks the reviewer the same way. Only pilots talk to the user;
@@ -301,6 +301,8 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
 /// - the backlogger writes tasks, but the planner checks and locks the backlog. The lead
 ///   can have a task corrected, which the user then has to accept.
 pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
+    // Extraire le rôle après le préfixe `_` si présent
+    let role = role.strip_prefix('_').unwrap_or(role);
     match role {
         "specifier" => &[
             "read_spec",
