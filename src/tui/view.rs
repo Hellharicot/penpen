@@ -2083,7 +2083,7 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 
     let edit_badge_style = auto_badge_style;
     let hint_text = if area.width >= 98 {
-        " · Shift+Tab: mode · Enter: send · Shift+Enter: newline · ^O: edit · Tab: :cmd "
+        " · Shift+Tab: mode · Enter: send · Alt+Enter: newline · ^O: edit · Tab: :cmd "
     } else if area.width >= 76 {
         " · Shift+Tab: mode · Enter: send · ^O: edit · Tab: :cmd "
     } else {
