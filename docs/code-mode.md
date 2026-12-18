@@ -84,9 +84,9 @@ feat(cart): totals with discounts
 - Total of a cart (OBJ-1)
 - Discount codes (OBJ-3)
 
- ,,,
+*;;,
 ( ^ >    Built with PenPen 0.1.0
-/u  ){}  AI review: approved, after 1 correction; final review approved
+/u  )]   AI review: approved, after 1 correction; final review approved
 \ _/_
 ```
 

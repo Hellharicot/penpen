@@ -8,14 +8,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Lines of each drawing.
 pub const HEIGHT: u16 = 4;
+/// Width of the still right-facing penguin (head/torso/feet).
+pub const STILL_WIDTH: usize = 5;
 /// One step of the walk.
 pub const STEP: Duration = Duration::from_millis(450);
 /// Where the text next to the penguin starts.
 const SIDE: usize = 9;
 
 const WALK: [[&str; 4]; 2] = [
-    [" ,,,", "( o >", "/u  )", "\\ n/_"],
-    [" ,,,", "( o >", "/u  )", "\\ _/n"],
+    ["*;;,", "( o >", "/u  )", r"\ n/_"],
+    ["*;;,", "( o >", "/u  )", r"\ _/n"],
 ];
 
 static IS_ON: AtomicBool = AtomicBool::new(true);
@@ -49,6 +51,13 @@ pub fn is_shown() -> bool {
     IS_ON.load(Ordering::Relaxed) && *IS_STDOUT_TERMINAL
 }
 
+/// Which direction PenPen (or its head) is facing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Right,
+    Left,
+}
+
 /// What its eye says. The penguin is drawn in profile: one eye does all the acting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Eye {
@@ -57,17 +66,32 @@ pub enum Eye {
     Happy,
     Surprised,
     KnockedOut,
+    #[allow(dead_code)]
+    Money,
+    PokerFace,
+    Annoyed,
 }
 
 impl Eye {
-    fn char(self) -> char {
+    pub fn char(self) -> char {
         match self {
             Eye::Open => 'o',
             Eye::Closed => '-',
             Eye::Happy => '^',
             Eye::Surprised => '@',
             Eye::KnockedOut => 'x',
+            Eye::Money => '$',
+            Eye::PokerFace => '⋅',
+            Eye::Annoyed => '=',
         }
+    }
+}
+
+/// Formats PenPen's head facing `dir` with `eye`.
+pub fn head_facing(eye: Eye, dir: Direction) -> String {
+    match dir {
+        Direction::Right => format!("( {} >", eye.char()),
+        Direction::Left => format!("< {} )", eye.char()),
     }
 }
 
@@ -95,8 +119,16 @@ pub fn face(elapsed: Duration) -> String {
 }
 
 /// Step cadence for the TUI pacing animation.
+#[allow(dead_code)]
 pub const PACE_STEP: Duration = Duration::from_millis(340);
+/// Wing flap cadence when PenPen flaps its wings.
+#[allow(dead_code)]
+pub const FLAP_STEP: Duration = Duration::from_millis(140);
+/// Foot-tapping (trépignement) cadence when PenPen taps its feet in place.
+#[allow(dead_code)]
+pub const TAP_STEP: Duration = Duration::from_millis(140);
 /// Dot cadence for the `. .. ...` thought bubble next to the penguin's head.
+#[allow(dead_code)]
 pub const BUBBLE_STEP: Duration = Duration::from_millis(420);
 /// Total duration of the happy victory jump when a turn finishes.
 pub const CELEBRATE_DURATION: Duration = Duration::from_millis(820);
@@ -104,13 +136,13 @@ pub const CELEBRATE_DURATION: Duration = Duration::from_millis(820);
 pub const WAKEUP_DURATION: Duration = Duration::from_millis(450);
 
 const WALK_RIGHT: [[&str; 4]; 2] = [
-    [" ,,, ", "( o >", "/u  )", r"\ n/_"],
-    [" ,,, ", "( o >", "/u  )", r"\ _/n"],
+    ["*;;, ", "( o >", "/u  )", r"\ n/_"],
+    ["*;;, ", "( o >", "/u  )", r"\ _/n"],
 ];
 
 const WALK_LEFT: [[&str; 4]; 2] = [
-    [" ,,, ", "< o )", r"(  u\", r"_\n /"],
-    [" ,,, ", "< o )", r"(  u\", r"n\_ /"],
+    [" ,;;*", "< o )", r"(  u\", r"_\n /"],
+    [" ,;;*", "< o )", r"(  u\", r"n\_ /"],
 ];
 
 /// Styled role for each fragment in a TUI mascot scene row.
@@ -125,11 +157,71 @@ pub enum MascotPart {
 /// One row of the 4-line TUI mascot scene.
 pub type SceneRow = Vec<(String, MascotPart)>;
 
+#[derive(Debug, Clone)]
+struct Rng {
+    state: u64,
+}
+
+impl Rng {
+    fn from_entropy(nonce: &AtomicU64, salt: u64) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x5A17_C0DE);
+        let pid = u64::from(std::process::id());
+        let n = nonce.fetch_add(1, Ordering::Relaxed);
+        let seed = nanos
+            ^ pid.rotate_left(23)
+            ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ salt;
+        Self::from_seed(seed)
+    }
+
+    fn from_seed(seed: u64) -> Self {
+        let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        Self {
+            state: if z == 0 { 0xD1B5_4A32_D192_ED03 } else { z },
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.state = x;
+        x
+    }
+
+    fn range_u64(&mut self, min: u64, max: u64) -> u64 {
+        if max <= min {
+            return min;
+        }
+        min + (self.next_u64() % (max - min + 1))
+    }
+
+    fn range_usize(&mut self, min: usize, max: usize) -> usize {
+        if max <= min {
+            return min;
+        }
+        min + (self.next_u64() as usize % (max - min + 1))
+    }
+
+    fn chance(&mut self, pct: u8) -> bool {
+        pct >= 100 || (pct > 0 && (self.next_u64() % 100) < u64::from(pct))
+    }
+}
+
+static BLINK_NONCE: AtomicU64 = AtomicU64::new(1);
+
 /// Irregular, natural blink rhythm: alternates between quick double-blinks, brisk pauses,
 /// and longer calm stares so the penguin feels alive instead of metronomic.
 #[derive(Debug, Clone)]
 pub struct BlinkSchedule {
-    rng: u64,
+    rng: Rng,
     closed: bool,
     next_change: Instant,
     can_double_blink: bool,
@@ -137,38 +229,23 @@ pub struct BlinkSchedule {
 
 impl BlinkSchedule {
     pub fn new(now: Instant) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0x5A17_C0DE);
-        let pid = u64::from(std::process::id());
-        let seed = nanos ^ pid.rotate_left(29) ^ 0x9E37_79B9_7F4A_7C15;
-        Self::from_seed(seed, now)
+        let rng = Rng::from_entropy(&BLINK_NONCE, 0xB11A_C5EED);
+        Self::from_rng(rng, now)
     }
 
+    #[cfg(test)]
     pub fn from_seed(seed: u64, now: Instant) -> Self {
-        let mut sched = Self {
-            rng: if seed == 0 { 0xD1B5_4A32_D192_ED03 } else { seed },
+        Self::from_rng(Rng::from_seed(seed), now)
+    }
+
+    fn from_rng(mut rng: Rng, now: Instant) -> Self {
+        let initial = rng.range_u64(1100, 3200);
+        Self {
+            rng,
             closed: false,
-            next_change: now,
+            next_change: now + Duration::from_millis(initial),
             can_double_blink: true,
-        };
-        let initial = sched.range_ms(1100, 3200);
-        sched.next_change = now + Duration::from_millis(initial);
-        sched
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.rng = x;
-        x
-    }
-
-    fn range_ms(&mut self, min_ms: u64, max_ms: u64) -> u64 {
-        min_ms + (self.next_u64() % (max_ms - min_ms + 1))
+        }
     }
 
     /// Advances the blink state to `now` and returns the eye to draw.
@@ -179,23 +256,22 @@ impl BlinkSchedule {
         if now >= self.next_change {
             if !self.closed {
                 self.closed = true;
-                let close_ms = self.range_ms(110, 200);
+                let close_ms = self.rng.range_u64(105, 200);
                 self.next_change = now + Duration::from_millis(close_ms);
             } else {
                 self.closed = false;
-                let roll = self.next_u64() % 100;
-                let open_ms = if self.can_double_blink && roll < 28 {
+                let open_ms = if self.can_double_blink && self.rng.chance(28) {
                     self.can_double_blink = false;
-                    self.range_ms(130, 230)
+                    self.rng.range_u64(130, 230)
                 } else {
                     self.can_double_blink = true;
-                    let pace = self.next_u64() % 100;
+                    let pace = self.rng.next_u64() % 100;
                     if pace < 28 {
-                        self.range_ms(650, 1750)
+                        self.rng.range_u64(650, 1750)
                     } else if pace < 68 {
-                        self.range_ms(2000, 4100)
+                        self.rng.range_u64(2000, 4100)
                     } else {
-                        self.range_ms(4400, 7400)
+                        self.rng.range_u64(4400, 7400)
                     }
                 };
                 self.next_change = now + Duration::from_millis(open_ms);
@@ -205,20 +281,84 @@ impl BlinkSchedule {
     }
 }
 
-/// Full 4-line still penguin (with its mug) for the TUI left gutter.
+/// Full 4-line still penguin (with its mug in its left wing) for the TUI left gutter.
 pub fn still_art(eye: Eye) -> [String; 4] {
+    still_facing_art(eye, Direction::Right)
+}
+
+/// 4-line penguin holding its mug `[]` in its left wing, facing `dir`.
+pub fn still_facing_art(eye: Eye, dir: Direction) -> [String; 4] {
+    match dir {
+        Direction::Right => [
+            "*;;,".to_string(),
+            head_facing(eye, Direction::Right),
+            "/u  )]".to_string(),
+            r"\ _/_".to_string(),
+        ],
+        Direction::Left => [
+            "  ,;;*".to_string(),
+            format!(" {}", head_facing(eye, Direction::Left)),
+            r"[]c  \".to_string(),
+            r" _\_ /".to_string(),
+        ],
+    }
+}
+
+/// 4-line penguin turning only its head (`< o )` or `( o >`) without moving its body.
+pub fn head_turn_art(head_dir: Direction, eye: Eye, with_mug: bool) -> [String; 4] {
+    let crest = match head_dir {
+        Direction::Right => "*;;,",
+        Direction::Left => " ,;;*",
+    };
+    let body = if with_mug { "/u  )]" } else { "/u  )" };
     [
-        " ,,,".to_string(),
-        format!("( {} >", eye.char()),
-        "/u  ){}".to_string(),
+        crest.to_string(),
+        head_facing(eye, head_dir),
+        body.to_string(),
         r"\ _/_".to_string(),
     ]
 }
 
-/// Idle 4-line TUI scene: the penguin centered inside `canvas_w` with its mug.
-pub fn still_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
-    let pad = canvas_w.saturating_sub(7) / 2;
-    let art = still_art(eye);
+/// 4-line penguin with its wing down (`u`) or raised (`^`) for wing-flapping animations.
+pub fn flap_art(wing_up: bool, eye: Eye) -> [String; 4] {
+    [
+        "*;;,".to_string(),
+        head_facing(eye, Direction::Right),
+        if wing_up { "/^  )" } else { "/u  )" }.to_string(),
+        r"\ _/_".to_string(),
+    ]
+}
+
+/// 4-line penguin tapping its feet in place (`trépigner`: alternating `\ n/_` and `\ _/n`).
+pub fn tap_feet_art(step: usize, eye: Eye, with_mug: bool) -> [String; 4] {
+    [
+        "*;;,".to_string(),
+        head_facing(eye, Direction::Right),
+        if with_mug { "/u  )]" } else { "/u  )" }.to_string(),
+        if step.is_multiple_of(2) {
+            r"\ n/_"
+        } else {
+            r"\ _/n"
+        }
+        .to_string(),
+    ]
+}
+
+/// Horizontal starting column for a mascot row of `width` chars at `pos_offset` from center.
+pub fn scene_x(canvas_w: usize, width: usize, pos_offset: i8) -> usize {
+    let center = canvas_w.saturating_sub(STILL_WIDTH) / 2;
+    (center as isize + isize::from(pos_offset))
+        .clamp(0, canvas_w.saturating_sub(width) as isize) as usize
+}
+
+fn art_scene_at(canvas_w: usize, art: [String; 4], width: usize, pos_offset: i8) -> [SceneRow; 4] {
+    let max_w = art
+        .iter()
+        .map(|s| s.chars().count())
+        .max()
+        .unwrap_or(width)
+        .max(width);
+    let pad = scene_x(canvas_w, max_w, pos_offset);
     std::array::from_fn(|i| {
         let mut row = Vec::with_capacity(2);
         if pad > 0 {
@@ -229,121 +369,887 @@ pub fn still_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
     })
 }
 
-/// 4-line TUI scene when the user has been idle for a while:
-/// - `IDLE_FIRST_DELAY..IDLE_SLEEP_DELAY`: alternates sipping steaming coffee and looking around.
-/// - `>= IDLE_SLEEP_DELAY`: dozes off with an animated `(z)` / `(zz)` / `(zZz)` thought bubble.
-pub fn idle_scene(canvas_w: usize, idle_elapsed: Duration) -> [SceneRow; 4] {
-    if idle_elapsed >= IDLE_SLEEP_DELAY {
-        let step = ((idle_elapsed.saturating_sub(IDLE_SLEEP_DELAY).as_millis() / 750) % 3) as usize;
-        let zzz = match step {
-            0 => "z",
-            1 => "zz",
-            _ => "zZz",
-        };
-        let pad = canvas_w.saturating_sub(10) / 2;
-        let mut r0 = Vec::with_capacity(5);
-        if pad > 0 {
-            r0.push((" ".repeat(pad), MascotPart::Space));
-        }
-        r0.push((" ,,, ".to_string(), MascotPart::Body));
-        r0.push(("(".to_string(), MascotPart::BubbleEdge));
-        r0.push((zzz.to_string(), MascotPart::BubbleDots));
-        r0.push((")".to_string(), MascotPart::BubbleEdge));
+fn center_art_scene(canvas_w: usize, art: [String; 4], width: usize) -> [SceneRow; 4] {
+    art_scene_at(canvas_w, art, width, 0)
+}
 
-        let mut r1 = Vec::with_capacity(3);
-        if pad > 0 {
-            r1.push((" ".repeat(pad), MascotPart::Space));
-        }
-        r1.push(("( - >".to_string(), MascotPart::Body));
-        r1.push(("°".to_string(), MascotPart::BubbleEdge));
+/// Idle 4-line TUI scene: the penguin centered inside `canvas_w` with its mug.
+#[allow(dead_code)]
+pub fn still_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
+    still_scene_at(canvas_w, eye, 0)
+}
 
-        let mut r2 = Vec::with_capacity(2);
-        if pad > 0 {
-            r2.push((" ".repeat(pad), MascotPart::Space));
-        }
-        r2.push(("/u  ){}".to_string(), MascotPart::Body));
+/// Idle 4-line TUI scene at `pos_offset` columns from center.
+pub fn still_scene_at(canvas_w: usize, eye: Eye, pos_offset: i8) -> [SceneRow; 4] {
+    art_scene_at(canvas_w, still_art(eye), STILL_WIDTH, pos_offset)
+}
 
-        let mut r3 = Vec::with_capacity(2);
-        if pad > 0 {
-            r3.push((" ".repeat(pad), MascotPart::Space));
-        }
-        r3.push((r"\ _/_".to_string(), MascotPart::Body));
+/// Wing-flapping 4-line TUI scene (`u` <-> `^`).
+#[allow(dead_code)]
+pub fn flap_scene(canvas_w: usize, elapsed: Duration, eye: Eye) -> [SceneRow; 4] {
+    let wing_up = (elapsed.as_millis() / FLAP_STEP.as_millis()).is_multiple_of(2);
+    center_art_scene(canvas_w, flap_art(wing_up, eye), STILL_WIDTH)
+}
 
-        return [r0, r1, r2, r3];
+/// Foot-tapping (`trépigner`) 4-line TUI scene in place.
+#[allow(dead_code)]
+pub fn tapping_scene(
+    canvas_w: usize,
+    elapsed: Duration,
+    eye: Eye,
+    with_mug: bool,
+) -> [SceneRow; 4] {
+    let step = (elapsed.as_millis() / TAP_STEP.as_millis()) as usize;
+    center_art_scene(canvas_w, tap_feet_art(step, eye, with_mug), STILL_WIDTH)
+}
+
+/// What PenPen is doing while idle (between `IDLE_FIRST_DELAY` and `IDLE_SLEEP_DELAY`,
+/// or `Sleep` once `IDLE_SLEEP_DELAY` is reached).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdleAction {
+    /// Standing calmly with its mug, blinking naturally.
+    Rest,
+    /// Sipping steaming coffee (`~` rising above the mug).
+    SipCoffee {
+        happy_ms: u64,
+        steam_ms: u64,
+        start_closed: bool,
+    },
+    /// Turning only its head left without moving its body.
+    HeadTurnLeft,
+    /// Turning its whole body left, holding the mug in its left wing.
+    BodyTurnLeft { glance_right_at_ms: Option<u64> },
+    /// Stretching and flapping its wings (`u` <-> `^`) in natural bursts.
+    FlapWings {
+        eye: Eye,
+        step_ms: u64,
+        burst_ms: u64,
+        pause_ms: u64,
+    },
+    /// Tapping its feet in place (`trépigner`) looking annoyed (`( = >`).
+    TapFeet {
+        eye: Eye,
+        with_mug: bool,
+        step_ms: u64,
+        burst_ms: u64,
+        pause_ms: u64,
+    },
+    /// Taking a couple casual steps during idle and staying where it stops.
+    Pace {
+        dir: Direction,
+        step_ms: u64,
+        start_offset: i8,
+        steps: u8,
+    },
+    /// Dozing off with `,;;* zZz` after `IDLE_SLEEP_DELAY`.
+    Sleep,
+}
+
+/// Snapshot of PenPen's current idle state for rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IdleFrame {
+    pub action: IdleAction,
+    pub action_elapsed: Duration,
+    pub blink_eye: Eye,
+    pub pos_offset: i8,
+}
+
+static IDLE_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn idle_pace_offset(
+    start_offset: i8,
+    dir: Direction,
+    steps: u8,
+    step_ms: u64,
+    elapsed: Duration,
+) -> i8 {
+    let done = (elapsed.as_millis() / u128::from(step_ms.max(1)))
+        .min(u128::from(steps.saturating_sub(1))) as i8;
+    let delta = match dir {
+        Direction::Right => done,
+        Direction::Left => -done,
+    };
+    (start_offset + delta).clamp(-2, 2)
+}
+
+/// Weighted-random idle director so PenPen's idle motions (sipping coffee, glancing around,
+/// turning around, flapping wings, tapping feet annoyed, strolling, and resting) vary in
+/// order, pacing, and duration instead of repeating a predictable fixed loop.
+#[derive(Debug, Clone)]
+pub struct IdleSchedule {
+    rng: Rng,
+    pos_offset: i8,
+    current: Option<(IdleAction, Instant, Instant)>,
+}
+
+impl IdleSchedule {
+    pub fn new(now: Instant) -> Self {
+        let _ = now;
+        Self {
+            rng: Rng::from_entropy(&IDLE_NONCE, 0x71DE_5EED),
+            pos_offset: 0,
+            current: None,
+        }
     }
 
-    // Before sleep: cycle every 8 seconds between steaming coffee sip and looking around.
-    let phase_ms = idle_elapsed
-        .saturating_sub(IDLE_FIRST_DELAY)
-        .as_millis()
-        % 8000;
-    let pad = canvas_w.saturating_sub(7) / 2;
-    if phase_ms < 4000 {
-        // Steaming coffee sip: steam drifts above `{}` and eye smiles gently.
-        let puff = (phase_ms / 600) % 2 == 0;
-        let eye = if phase_ms % 4000 < 1800 {
-            Eye::Happy
-        } else {
-            Eye::Closed
+    #[cfg(test)]
+    pub fn from_seed(seed: u64) -> Self {
+        Self {
+            rng: Rng::from_seed(seed),
+            pos_offset: 0,
+            current: None,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn reset(&mut self) {
+        self.current = None;
+    }
+
+    pub fn reset_at(&mut self, pos_offset: i8) {
+        self.pos_offset = pos_offset.clamp(-2, 2);
+        self.current = None;
+    }
+
+    pub fn sync_offset(&mut self, pos_offset: i8) {
+        if self.current.is_none() {
+            self.pos_offset = pos_offset.clamp(-2, 2);
+        }
+    }
+
+    fn pick_next(&mut self, prev: Option<IdleAction>, idle_elapsed: Duration) -> (IdleAction, Duration) {
+        // As idle drags on toward sleep, PenPen gets a bit more restless (taps feet) or drowsy (longer rests).
+        let late_idle = idle_elapsed >= IDLE_FIRST_DELAY + Duration::from_secs(35);
+
+        // Weighted action table:
+        // 0 = SipCoffee, 1 = HeadTurnLeft, 2 = BodyTurnLeft, 3 = FlapWings, 4 = TapFeet, 5 = Rest, 6 = Pace
+        let weights: [u32; 7] = match prev {
+            None => [26, 22, 8, 12, 8, 16, 8],
+            Some(IdleAction::Rest) => {
+                if late_idle {
+                    [18, 16, 10, 12, 22, 10, 12]
+                } else {
+                    [26, 20, 12, 14, 10, 6, 12]
+                }
+            }
+            Some(IdleAction::HeadTurnLeft) => [16, 0, 30, 10, 10, 22, 12],
+            Some(IdleAction::BodyTurnLeft { .. }) => [20, 12, 0, 12, 10, 34, 12],
+            Some(IdleAction::SipCoffee { .. }) => {
+                if late_idle {
+                    [6, 18, 12, 14, 18, 22, 10]
+                } else {
+                    [6, 22, 12, 14, 10, 26, 10]
+                }
+            }
+            Some(IdleAction::FlapWings { .. }) => [22, 18, 10, 0, 12, 28, 10],
+            Some(IdleAction::TapFeet { .. }) => [18, 18, 12, 14, 0, 26, 12],
+            Some(IdleAction::Pace { .. }) => [22, 18, 12, 12, 14, 22, 0],
+            Some(IdleAction::Sleep) => [0, 0, 0, 0, 0, 100, 0],
         };
-        let mut r0 = Vec::with_capacity(3);
-        if pad > 0 {
-            r0.push((" ".repeat(pad), MascotPart::Space));
-        }
-        r0.push((" ,,, ".to_string(), MascotPart::Body));
-        r0.push((if puff { " ~" } else { "~ " }.to_string(), MascotPart::BubbleDots));
 
-        let mut r1 = Vec::with_capacity(3);
-        if pad > 0 {
-            r1.push((" ".repeat(pad), MascotPart::Space));
+        let total: u32 = weights.iter().sum();
+        let mut roll = (self.rng.next_u64() % u64::from(total)) as u32;
+        let mut kind = 5usize;
+        for (idx, &w) in weights.iter().enumerate() {
+            if roll < w {
+                kind = idx;
+                break;
+            }
+            roll -= w;
         }
-        r1.push((format!("( {} >", eye.char()), MascotPart::Body));
-        r1.push((if puff { "~ " } else { " ~" }.to_string(), MascotPart::BubbleEdge));
 
-        let mut r2 = Vec::with_capacity(2);
-        if pad > 0 {
-            r2.push((" ".repeat(pad), MascotPart::Space));
+        match kind {
+            0 => {
+                let dur = self.rng.range_u64(2100, 4900);
+                let happy_ms = self.rng.range_u64(900, dur.saturating_sub(650).max(1000));
+                let steam_ms = self.rng.range_u64(480, 760);
+                let start_closed = self.rng.chance(35);
+                (
+                    IdleAction::SipCoffee {
+                        happy_ms,
+                        steam_ms,
+                        start_closed,
+                    },
+                    Duration::from_millis(dur),
+                )
+            }
+            1 => (
+                IdleAction::HeadTurnLeft,
+                Duration::from_millis(self.rng.range_u64(750, 2400)),
+            ),
+            2 => {
+                let dur = self.rng.range_u64(1300, 3500);
+                let glance_right_at_ms = if dur >= 1800 && self.rng.chance(45) {
+                    Some(self.rng.range_u64(900, dur - 700))
+                } else {
+                    None
+                };
+                (
+                    IdleAction::BodyTurnLeft { glance_right_at_ms },
+                    Duration::from_millis(dur),
+                )
+            }
+            3 => {
+                let eye = if self.rng.chance(65) {
+                    Eye::Happy
+                } else {
+                    Eye::Open
+                };
+                let step_ms = self.rng.range_u64(110, 185);
+                let burst_ms = self.rng.range_u64(450, 1050);
+                let pause_ms = self.rng.range_u64(260, 680);
+                (
+                    IdleAction::FlapWings {
+                        eye,
+                        step_ms,
+                        burst_ms,
+                        pause_ms,
+                    },
+                    Duration::from_millis(self.rng.range_u64(1000, 2600)),
+                )
+            }
+            4 => {
+                let with_mug = self.rng.chance(60);
+                let step_ms = self.rng.range_u64(115, 200);
+                let burst_ms = self.rng.range_u64(520, 1200);
+                let pause_ms = self.rng.range_u64(240, 620);
+                (
+                    IdleAction::TapFeet {
+                        eye: Eye::Annoyed,
+                        with_mug,
+                        step_ms,
+                        burst_ms,
+                        pause_ms,
+                    },
+                    Duration::from_millis(self.rng.range_u64(1200, 3100)),
+                )
+            }
+            6 => {
+                let dir = if self.pos_offset <= -2 {
+                    Direction::Right
+                } else if self.pos_offset >= 2 {
+                    Direction::Left
+                } else if self.rng.chance(50) {
+                    Direction::Right
+                } else {
+                    Direction::Left
+                };
+                let max_steps = match dir {
+                    Direction::Right => (2 - self.pos_offset).max(1) as u8,
+                    Direction::Left => (self.pos_offset + 2).max(1) as u8,
+                };
+                let steps = self.rng.range_usize(1, usize::from(max_steps.min(3))) as u8;
+                let step_ms = self.rng.range_u64(300, 440);
+                let start_offset = self.pos_offset;
+                (
+                    IdleAction::Pace {
+                        dir,
+                        step_ms,
+                        start_offset,
+                        steps,
+                    },
+                    Duration::from_millis(u64::from(steps) * step_ms),
+                )
+            }
+            _ => (
+                IdleAction::Rest,
+                Duration::from_millis(self.rng.range_u64(1400, 5800)),
+            ),
         }
-        r2.push(("/u  ){}".to_string(), MascotPart::Body));
+    }
 
-        let mut r3 = Vec::with_capacity(2);
-        if pad > 0 {
-            r3.push((" ".repeat(pad), MascotPart::Space));
+    /// Advances the randomized idle state to `now` and returns the frame to render.
+    pub fn frame_at(
+        &mut self,
+        now: Instant,
+        idle_elapsed: Duration,
+        blink_eye: Eye,
+    ) -> IdleFrame {
+        if idle_elapsed >= IDLE_SLEEP_DELAY {
+            if let Some((
+                IdleAction::Pace {
+                    dir,
+                    step_ms,
+                    start_offset,
+                    steps,
+                },
+                started_at,
+                _,
+            )) = self.current
+            {
+                self.pos_offset = idle_pace_offset(
+                    start_offset,
+                    dir,
+                    steps,
+                    step_ms,
+                    now.saturating_duration_since(started_at),
+                );
+            }
+            self.current = None;
+            return IdleFrame {
+                action: IdleAction::Sleep,
+                action_elapsed: idle_elapsed.saturating_sub(IDLE_SLEEP_DELAY),
+                blink_eye,
+                pos_offset: self.pos_offset,
+            };
         }
-        r3.push((r"\ _/_".to_string(), MascotPart::Body));
 
-        [r0, r1, r2, r3]
-    } else {
-        // Looking around: turns left then right, keeping the body anchored on the same columns.
-        let look_left = phase_ms < 6000;
-        if look_left {
-            let body_pad = pad.max(2);
-            let cup_pad = body_pad - 2;
-            let rows: [(usize, &str); 4] = [
-                (body_pad, " ,,, "),
-                (body_pad, "< o )"),
-                (cup_pad, r"{}(  u\"),
-                (body_pad, r"_\_ /"),
+        let need_next = match self.current {
+            None => true,
+            Some((_, _, ends_at)) => now >= ends_at,
+        };
+        if need_next {
+            let prev = self.current.map(|(a, _, _)| a);
+            if let Some(IdleAction::Pace {
+                dir,
+                start_offset,
+                steps,
+                ..
+            }) = prev
+            {
+                let delta = match dir {
+                    Direction::Right => steps as i8,
+                    Direction::Left => -(steps as i8),
+                };
+                self.pos_offset = (start_offset + delta).clamp(-2, 2);
+            }
+            let (action, dur) = self.pick_next(prev, idle_elapsed);
+            self.current = Some((action, now, now + dur));
+        }
+
+        let (action, started_at, _) = self.current.expect("idle action initialized");
+        let action_elapsed = now.saturating_duration_since(started_at);
+        let pos_offset = match action {
+            IdleAction::Pace {
+                dir,
+                step_ms,
+                start_offset,
+                steps,
+            } => idle_pace_offset(start_offset, dir, steps, step_ms, action_elapsed),
+            _ => self.pos_offset,
+        };
+        IdleFrame {
+            action,
+            action_elapsed,
+            blink_eye,
+            pos_offset,
+        }
+    }
+}
+
+/// 4-line TUI scene for the current `IdleFrame` (sipping coffee, looking around, flapping wings,
+/// tapping feet annoyed, strolling, resting calmly, or sleeping with `,;;* zZz`).
+pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
+    match frame.action {
+        IdleAction::Sleep => {
+            let step = ((frame.action_elapsed.as_millis() / 750) % 3) as usize;
+            let zzz = match step {
+                0 => "z",
+                1 => "zz",
+                _ => "zZz",
+            };
+            let pad = scene_x(canvas_w, 9, frame.pos_offset);
+            let mut r0 = Vec::with_capacity(3);
+            if pad > 0 {
+                r0.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r0.push((" ,;;* ".to_string(), MascotPart::Body));
+            r0.push((zzz.to_string(), MascotPart::BubbleDots));
+
+            let mut r1 = Vec::with_capacity(3);
+            if pad > 0 {
+                r1.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r1.push(("( - >".to_string(), MascotPart::Body));
+            r1.push(("°".to_string(), MascotPart::BubbleEdge));
+
+            let mut r2 = Vec::with_capacity(2);
+            if pad > 0 {
+                r2.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r2.push(("/u  )".to_string(), MascotPart::Body));
+
+            let mut r3 = Vec::with_capacity(2);
+            if pad > 0 {
+                r3.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r3.push((r"\ _/_".to_string(), MascotPart::Body));
+
+            [r0, r1, r2, r3]
+        }
+        IdleAction::Rest => still_scene_at(canvas_w, frame.blink_eye, frame.pos_offset),
+        IdleAction::SipCoffee {
+            happy_ms,
+            steam_ms,
+            start_closed,
+        } => {
+            let elapsed_ms = frame.action_elapsed.as_millis();
+            let puff = (elapsed_ms / u128::from(steam_ms.max(200))).is_multiple_of(2);
+            let eye = if elapsed_ms < u128::from(happy_ms) {
+                if start_closed { Eye::Closed } else { Eye::Happy }
+            } else if start_closed {
+                Eye::Happy
+            } else {
+                Eye::Closed
+            };
+            let pad = scene_x(canvas_w, 7, frame.pos_offset);
+            let mut r0 = Vec::with_capacity(3);
+            if pad > 0 {
+                r0.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r0.push(("*;;, ".to_string(), MascotPart::Body));
+            r0.push((if puff { " ~" } else { "~ " }.to_string(), MascotPart::BubbleDots));
+
+            let mut r1 = Vec::with_capacity(3);
+            if pad > 0 {
+                r1.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r1.push((head_facing(eye, Direction::Right), MascotPart::Body));
+            r1.push((if puff { "~ " } else { " ~" }.to_string(), MascotPart::BubbleEdge));
+
+            let mut r2 = Vec::with_capacity(2);
+            if pad > 0 {
+                r2.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r2.push(("/u  )]".to_string(), MascotPart::Body));
+
+            let mut r3 = Vec::with_capacity(2);
+            if pad > 0 {
+                r3.push((" ".repeat(pad), MascotPart::Space));
+            }
+            r3.push((r"\ _/_".to_string(), MascotPart::Body));
+
+            [r0, r1, r2, r3]
+        }
+        IdleAction::HeadTurnLeft => art_scene_at(
+            canvas_w,
+            head_turn_art(Direction::Left, frame.blink_eye, true),
+            STILL_WIDTH,
+            frame.pos_offset,
+        ),
+        IdleAction::BodyTurnLeft { glance_right_at_ms } => {
+            let pad = scene_x(canvas_w, 6, frame.pos_offset);
+            let left_pad = pad.saturating_sub(1);
+            let glancing_right = glance_right_at_ms.is_some_and(|t| {
+                let ms = frame.action_elapsed.as_millis();
+                ms >= u128::from(t) && ms < u128::from(t + 620)
+            });
+            let art = if glancing_right {
+                [
+                    " *;;,".to_string(),
+                    format!(" {}", head_facing(frame.blink_eye, Direction::Right)),
+                    r"[]c  \".to_string(),
+                    r" _\_ /".to_string(),
+                ]
+            } else {
+                still_facing_art(frame.blink_eye, Direction::Left)
+            };
+            std::array::from_fn(|i| {
+                let mut row = Vec::with_capacity(2);
+                if left_pad > 0 {
+                    row.push((" ".repeat(left_pad), MascotPart::Space));
+                }
+                row.push((art[i].clone(), MascotPart::Body));
+                row
+            })
+        }
+        IdleAction::FlapWings {
+            eye,
+            step_ms,
+            burst_ms,
+            pause_ms,
+        } => {
+            let cycle = u128::from((burst_ms + pause_ms).max(1));
+            let in_cycle = frame.action_elapsed.as_millis() % cycle;
+            let wing_up = if in_cycle < u128::from(burst_ms) {
+                (in_cycle / u128::from(step_ms.max(60))).is_multiple_of(2)
+            } else {
+                false
+            };
+            let shown_eye = if eye == Eye::Open {
+                frame.blink_eye
+            } else {
+                eye
+            };
+            art_scene_at(
+                canvas_w,
+                flap_art(wing_up, shown_eye),
+                STILL_WIDTH,
+                frame.pos_offset,
+            )
+        }
+        IdleAction::TapFeet {
+            eye,
+            with_mug,
+            step_ms,
+            burst_ms,
+            pause_ms,
+        } => {
+            let cycle = u128::from((burst_ms + pause_ms).max(1));
+            let in_cycle = frame.action_elapsed.as_millis() % cycle;
+            let art = if in_cycle < u128::from(burst_ms) {
+                let step = (in_cycle / u128::from(step_ms.max(60))) as usize;
+                tap_feet_art(step, eye, with_mug)
+            } else {
+                [
+                    "*;;,".to_string(),
+                    head_facing(eye, Direction::Right),
+                    if with_mug { "/u  )]" } else { "/u  )" }.to_string(),
+                    r"\ _/_".to_string(),
+                ]
+            };
+            art_scene_at(canvas_w, art, STILL_WIDTH, frame.pos_offset)
+        }
+        IdleAction::Pace { dir, step_ms, .. } => {
+            let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(120))) as usize;
+            let foot = step % 2;
+            let x = scene_x(canvas_w, STILL_WIDTH, frame.pos_offset);
+            let base = match dir {
+                Direction::Right => WALK_RIGHT[foot],
+                Direction::Left => WALK_LEFT[foot],
+            };
+            let head = head_facing(frame.blink_eye, dir);
+            let lines = [
+                base[0].to_string(),
+                head,
+                base[2].to_string(),
+                base[3].to_string(),
             ];
             std::array::from_fn(|i| {
-                let (p, text) = rows[i];
                 let mut row = Vec::with_capacity(2);
-                if p > 0 {
-                    row.push((" ".repeat(p), MascotPart::Space));
+                if x > 0 {
+                    row.push((" ".repeat(x), MascotPart::Space));
                 }
-                row.push((text.to_string(), MascotPart::Body));
+                row.push((lines[i].clone(), MascotPart::Body));
                 row
             })
+        }
+    }
+}
+
+/// Randomized variation for PenPen's victory celebration jump.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CelebrateStyle {
+    pub hops: u8,
+    pub flap_ms: u64,
+}
+
+impl Default for CelebrateStyle {
+    fn default() -> Self {
+        Self {
+            hops: 2,
+            flap_ms: 110,
+        }
+    }
+}
+
+static CELEBRATE_NONCE: AtomicU64 = AtomicU64::new(1);
+
+impl CelebrateStyle {
+    pub fn random() -> Self {
+        let mut rng = Rng::from_entropy(&CELEBRATE_NONCE, 0xCE1E_B2A7);
+        Self {
+            hops: if rng.chance(35) { 1 } else { 2 },
+            flap_ms: rng.range_u64(95, 145),
+        }
+    }
+}
+
+/// Actions PenPen can perform while pacing/waiting for a model (`WalkSchedule`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalkAction {
+    /// Walking step-by-step with a `. .. ...` thought bubble.
+    Pace {
+        dir: Direction,
+        steps: u8,
+        step_ms: u64,
+        start_col: u8,
+    },
+    /// Stopping mid-walk to ponder (and optionally glance the other way).
+    Pause {
+        dir: Direction,
+        look: Direction,
+    },
+    /// Stopping for a quick sip of coffee while thinking.
+    SipCoffee {
+        happy_ms: u64,
+        steam_ms: u64,
+    },
+    /// Tapping feet impatiently (`( = >`) during longer model waits.
+    TapFeet {
+        step_ms: u64,
+    },
+    /// Quick wing stretch while thinking.
+    FlapStretch {
+        step_ms: u64,
+    },
+}
+
+/// Snapshot of PenPen's randomized thinking/walking state for rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WalkFrame {
+    pub action: WalkAction,
+    pub action_elapsed: Duration,
+    pub col_offset: u8,
+    pub dots: u8,
+    pub eye: Eye,
+}
+
+impl WalkFrame {
+    /// Horizontal offset relative to the centered still position (`-2..=+2`).
+    pub fn pos_offset(self) -> i8 {
+        (self.col_offset as i8).clamp(0, 4) - 2
+    }
+}
+
+static WALK_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn step_walk_pos(mut col: u8, mut dir: Direction, steps: u8) -> (u8, Direction) {
+    for _ in 0..steps {
+        match dir {
+            Direction::Right => {
+                if col < 4 {
+                    col += 1;
+                } else {
+                    dir = Direction::Left;
+                    col = 3;
+                }
+            }
+            Direction::Left => {
+                if col > 0 {
+                    col -= 1;
+                } else {
+                    dir = Direction::Right;
+                    col = 1;
+                }
+            }
+        }
+    }
+    (col, dir)
+}
+
+/// Non-deterministic pacing director while a model is working, replacing the rigid
+/// back-and-forth metronome with organic steps, thinking pauses, glances, coffee sips,
+/// and occasional impatient foot-taps on long waits.
+#[derive(Debug, Clone)]
+pub struct WalkSchedule {
+    rng: Rng,
+    dir: Direction,
+    col_offset: u8,
+    dots_step_ms: u64,
+    dots_started: Option<Instant>,
+    current: Option<(WalkAction, Instant, Instant)>,
+}
+
+impl WalkSchedule {
+    pub fn new(now: Instant) -> Self {
+        let mut sched = Self {
+            rng: Rng::from_entropy(&WALK_NONCE, 0xCA1C_5EED),
+            dir: Direction::Right,
+            col_offset: 2,
+            dots_step_ms: 420,
+            dots_started: Some(now),
+            current: None,
+        };
+        sched.reset(now);
+        sched
+    }
+
+    #[cfg(test)]
+    pub fn from_seed(seed: u64, now: Instant) -> Self {
+        let mut sched = Self {
+            rng: Rng::from_seed(seed),
+            dir: Direction::Right,
+            col_offset: 2,
+            dots_step_ms: 420,
+            dots_started: Some(now),
+            current: None,
+        };
+        sched.reset(now);
+        sched
+    }
+
+    pub fn reset(&mut self, now: Instant) {
+        self.reset_at(now, 0);
+    }
+
+    pub fn reset_at(&mut self, now: Instant, pos_offset: i8) {
+        self.current = None;
+        self.col_offset = (pos_offset.clamp(-2, 2) + 2) as u8;
+        self.dir = if self.col_offset == 0 {
+            Direction::Right
+        } else if self.col_offset >= 4 {
+            Direction::Left
+        } else if self.rng.chance(60) {
+            Direction::Right
         } else {
-            let art = [" ,,, ", "( o >", "/u  ){}", r"\ _/_"];
-            std::array::from_fn(|i| {
-                let mut row = Vec::with_capacity(2);
-                if pad > 0 {
-                    row.push((" ".repeat(pad), MascotPart::Space));
+            Direction::Left
+        };
+        self.dots_step_ms = self.rng.range_u64(340, 520);
+        self.dots_started = Some(now);
+    }
+
+    fn pick_pace(&mut self, can_flip: bool) -> (WalkAction, Duration) {
+        if self.col_offset == 0 {
+            self.dir = Direction::Right;
+        } else if self.col_offset >= 4 {
+            self.dir = Direction::Left;
+        } else if can_flip && self.rng.chance(30) {
+            self.dir = match self.dir {
+                Direction::Right => Direction::Left,
+                Direction::Left => Direction::Right,
+            };
+        }
+        let max_steps = match self.dir {
+            Direction::Right => 4 - self.col_offset,
+            Direction::Left => self.col_offset,
+        }
+        .max(1);
+        let steps = self.rng.range_usize(1, usize::from(max_steps.min(3))) as u8;
+        let step_ms = self.rng.range_u64(280, 410);
+        let action = WalkAction::Pace {
+            dir: self.dir,
+            steps,
+            step_ms,
+            start_col: self.col_offset,
+        };
+        (action, Duration::from_millis(u64::from(steps) * step_ms))
+    }
+
+    fn pick_next(
+        &mut self,
+        prev: Option<WalkAction>,
+        walk_elapsed: Duration,
+    ) -> (WalkAction, Duration) {
+        if prev.is_none() {
+            return self.pick_pace(false);
+        }
+
+        let long_wait = walk_elapsed >= Duration::from_secs(10);
+        // 0 = Pace, 1 = Pause, 2 = SipCoffee, 3 = TapFeet, 4 = FlapStretch
+        let weights: [u32; 5] = match prev {
+            Some(WalkAction::Pace { .. }) => {
+                if long_wait {
+                    [26, 32, 12, 20, 10]
+                } else {
+                    [34, 42, 14, 0, 10]
                 }
-                row.push((art[i].to_string(), MascotPart::Body));
-                row
-            })
+            }
+            Some(WalkAction::Pause { .. }) => {
+                if long_wait {
+                    [68, 8, 8, 10, 6]
+                } else {
+                    [74, 10, 10, 0, 6]
+                }
+            }
+            Some(WalkAction::SipCoffee { .. })
+            | Some(WalkAction::TapFeet { .. })
+            | Some(WalkAction::FlapStretch { .. }) => [80, 20, 0, 0, 0],
+            None => [100, 0, 0, 0, 0],
+        };
+
+        let total: u32 = weights.iter().sum();
+        let mut roll = (self.rng.next_u64() % u64::from(total)) as u32;
+        let mut kind = 0usize;
+        for (idx, &w) in weights.iter().enumerate() {
+            if roll < w {
+                kind = idx;
+                break;
+            }
+            roll -= w;
+        }
+
+        match kind {
+            1 => {
+                let look = if self.rng.chance(45) {
+                    match self.dir {
+                        Direction::Right => Direction::Left,
+                        Direction::Left => Direction::Right,
+                    }
+                } else {
+                    self.dir
+                };
+                (
+                    WalkAction::Pause {
+                        dir: self.dir,
+                        look,
+                    },
+                    Duration::from_millis(self.rng.range_u64(550, 1650)),
+                )
+            }
+            2 => {
+                let dur = self.rng.range_u64(1100, 2100);
+                let happy_ms = self.rng.range_u64(550, dur.saturating_sub(350).max(600));
+                let steam_ms = self.rng.range_u64(460, 700);
+                (
+                    WalkAction::SipCoffee { happy_ms, steam_ms },
+                    Duration::from_millis(dur),
+                )
+            }
+            3 => (
+                WalkAction::TapFeet {
+                    step_ms: self.rng.range_u64(120, 185),
+                },
+                Duration::from_millis(self.rng.range_u64(900, 1800)),
+            ),
+            4 => (
+                WalkAction::FlapStretch {
+                    step_ms: self.rng.range_u64(110, 175),
+                },
+                Duration::from_millis(self.rng.range_u64(750, 1350)),
+            ),
+            _ => self.pick_pace(true),
+        }
+    }
+
+    /// Advances the randomized thinking/pacing state to `now`.
+    pub fn frame_at(&mut self, now: Instant, walk_elapsed: Duration, eye: Eye) -> WalkFrame {
+        let need_next = match self.current {
+            None => true,
+            Some((_, _, ends_at)) => now >= ends_at,
+        };
+        if need_next {
+            let prev = self.current.map(|(a, _, _)| a);
+            if let Some(WalkAction::Pace {
+                dir,
+                steps,
+                start_col,
+                ..
+            }) = prev
+            {
+                let (next_col, next_dir) = step_walk_pos(start_col, dir, steps);
+                self.col_offset = next_col;
+                self.dir = next_dir;
+            }
+            let (action, dur) = self.pick_next(prev, walk_elapsed);
+            self.current = Some((action, now, now + dur));
+        }
+
+        let (action, started_at, _) = self.current.expect("walk action initialized");
+        let action_elapsed = now.saturating_duration_since(started_at);
+        let col_offset = match action {
+            WalkAction::Pace {
+                dir,
+                steps,
+                step_ms,
+                start_col,
+            } => {
+                let done = (action_elapsed.as_millis() / u128::from(step_ms.max(1)))
+                    .min(u128::from(steps.saturating_sub(1))) as u8;
+                step_walk_pos(start_col, dir, done).0
+            }
+            _ => self.col_offset,
+        };
+        let dots_origin = self.dots_started.unwrap_or(now);
+        let dots_elapsed = now.saturating_duration_since(dots_origin).as_millis();
+        let dots = ((dots_elapsed / u128::from(self.dots_step_ms.max(1))) % 3 + 1) as u8;
+
+        WalkFrame {
+            action,
+            action_elapsed,
+            col_offset,
+            dots,
+            eye,
         }
     }
 }
@@ -355,7 +1261,9 @@ pub enum SpeechTrigger {
     Thinking,
     Asking,
     Celebrate,
+    Warning,
     Error,
+    Interrupted,
     ModeChange,
     Idle,
 }
@@ -364,8 +1272,6 @@ pub enum SpeechTrigger {
 pub const IDLE_FIRST_DELAY: Duration = Duration::from_secs(45);
 /// How long without activity before PenPen dozes off with `(zZz)`.
 pub const IDLE_SLEEP_DELAY: Duration = Duration::from_secs(120);
-/// Minimum interval between idle quip rolls.
-pub const IDLE_QUIP_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Streaming cadence for comic speech bubbles (one character per interval).
 pub const SPEECH_CHAR_INTERVAL: Duration = Duration::from_millis(32);
@@ -414,6 +1320,17 @@ const CELEBRATE_QUIPS: &[&str] = &[
     "Zero warnings, pure vibes.",
 ];
 
+const WARNING_QUIPS: &[&str] = &[
+    "Well, that wasn't in the script.",
+    "Nothing to see here.",
+    "This is fine.",
+    "Slightly concerning.",
+    "Plot twist.",
+    "Uh... noted.",
+    "Cool cool cool.",
+    "Should I be worried?",
+];
+
 const ERROR_QUIPS: &[&str] = &[
     "This is fine.",
     "Blame DNS.",
@@ -422,6 +1339,14 @@ const ERROR_QUIPS: &[&str] = &[
     "Well, that escalated.",
     "Panic! At the terminal.",
     "Must be cosmic rays.",
+];
+
+const INTERRUPTED_QUIPS: &[&str] = &[
+    "Hey, I was thinking!",
+    "Rude.",
+    "Okay, stopping.",
+    "Alright, alright.",
+    "*puts coffee down*",
 ];
 
 const MODE_CHANGE_QUIPS: &[&str] = &[
@@ -450,7 +1375,9 @@ pub fn speech_pool(trigger: SpeechTrigger) -> &'static [&'static str] {
         SpeechTrigger::Thinking => THINKING_QUIPS,
         SpeechTrigger::Asking => ASKING_QUIPS,
         SpeechTrigger::Celebrate => CELEBRATE_QUIPS,
+        SpeechTrigger::Warning => WARNING_QUIPS,
         SpeechTrigger::Error => ERROR_QUIPS,
+        SpeechTrigger::Interrupted => INTERRUPTED_QUIPS,
         SpeechTrigger::ModeChange => MODE_CHANGE_QUIPS,
         SpeechTrigger::Idle => IDLE_QUIPS,
     }
@@ -477,25 +1404,34 @@ pub fn maybe_pick_speech_seed(
 }
 
 static SPEECH_NONCE: AtomicU64 = AtomicU64::new(1);
+static LAST_SPEECH: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+static IDLE_QUIP_NONCE: AtomicU64 = AtomicU64::new(1);
+
+/// Returns a randomized delay between idle quip rolls (so idle remarks aren't metronomic).
+pub fn random_idle_quip_delay() -> Duration {
+    let mut rng = Rng::from_entropy(&IDLE_QUIP_NONCE, 0x1D1E_B0B1);
+    Duration::from_millis(rng.range_u64(45_000, 105_000))
+}
 
 /// Rolls whether PenPen speaks a comic quip for `trigger` at `chance_pct`% probability.
 pub fn maybe_pick_speech(trigger: SpeechTrigger, chance_pct: u8) -> Option<&'static str> {
     if chance_pct == 0 {
         return None;
     }
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x4B45_4E4F_4249);
-    let pid = u64::from(std::process::id());
-    let nonce = SPEECH_NONCE.fetch_add(1, Ordering::Relaxed);
-    let mut x = nanos
-        ^ pid.rotate_left(17)
-        ^ nonce.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
-    maybe_pick_speech_seed(trigger, chance_pct, x)
+    let mut rng = Rng::from_entropy(&SPEECH_NONCE, 0x4B45_4E4F_4249);
+    let seed = rng.next_u64();
+    let picked = maybe_pick_speech_seed(trigger, chance_pct, seed)?;
+    let pool = speech_pool(trigger);
+    let mut last = LAST_SPEECH.lock().unwrap_or_else(|v| v.into_inner());
+    let chosen = if pool.len() > 1 && *last == Some(picked) {
+        let idx = pool.iter().position(|&s| s == picked).unwrap_or(0);
+        let alt = (idx + 1 + (rng.next_u64() as usize % (pool.len() - 1))) % pool.len();
+        pool[alt]
+    } else {
+        picked
+    };
+    *last = Some(chosen);
+    Some(chosen)
 }
 
 /// Active comic-book speech bubble streaming above PenPen.
@@ -629,8 +1565,18 @@ pub fn comic_bubble_lines(
 
 /// 4-line TUI scene: the penguin with its mug and a `(text)` thought bubble beside its head.
 /// Falls back to a shorter form if `canvas_w` is too narrow to fit `text`.
+#[allow(dead_code)]
 pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
-    let head_prefix = " ,,, ";
+    thought_scene_at(canvas_w, text, eye, 0)
+}
+
+pub fn thought_scene_at(
+    canvas_w: usize,
+    text: &str,
+    eye: Eye,
+    pos_offset: i8,
+) -> [SceneRow; 4] {
+    let head_prefix = "*;;, ";
     let prefix_w = head_prefix.chars().count(); // 5
     let max_text_w = canvas_w.saturating_sub(prefix_w + 2);
     let shown: String = if max_text_w == 0 {
@@ -646,12 +1592,12 @@ pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
     };
 
     if shown.is_empty() {
-        return still_scene(canvas_w, eye);
+        return still_scene_at(canvas_w, eye, pos_offset);
     }
 
     let row0_w = prefix_w + 2 + shown.chars().count();
-    let pad = canvas_w.saturating_sub(row0_w.max(7)) / 2;
-    let head = format!("( {} >", eye.char());
+    let pad = scene_x(canvas_w, row0_w.max(6), pos_offset);
+    let head = head_facing(eye, Direction::Right);
 
     let mut r0 = Vec::with_capacity(5);
     if pad > 0 {
@@ -673,7 +1619,7 @@ pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
     if pad > 0 {
         r2.push((" ".repeat(pad), MascotPart::Space));
     }
-    r2.push(("/u  ){}".to_string(), MascotPart::Body));
+    r2.push(("/u  )]".to_string(), MascotPart::Body));
 
     let mut r3 = Vec::with_capacity(2);
     if pad > 0 {
@@ -685,24 +1631,40 @@ pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
 }
 
 /// Question 4-line TUI scene: the penguin with its mug and a `(?)` thought bubble beside its head.
+#[allow(dead_code)]
 pub fn asking_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
-    thought_scene(canvas_w, "?", eye)
+    asking_scene_at(canvas_w, eye, 0)
+}
+
+/// Question 4-line TUI scene at `pos_offset` columns from center.
+pub fn asking_scene_at(canvas_w: usize, eye: Eye, pos_offset: i8) -> [SceneRow; 4] {
+    thought_scene_at(canvas_w, "?", eye, pos_offset)
 }
 
 /// Wake-up jump scene when PenPen is roused from idle/sleep: a quick startled hop
-/// (`airborne = true`) followed by a calm landing back to its normal mug pose.
+/// (`airborne = true`, wing raised `/^  )`) followed by a calm landing back to its normal mug pose.
+#[allow(dead_code)]
 pub fn wakeup_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
+    wakeup_scene_at(canvas_w, elapsed, 0)
+}
+
+/// Wake-up jump scene at `pos_offset` columns from center.
+pub fn wakeup_scene_at(
+    canvas_w: usize,
+    elapsed: Duration,
+    pos_offset: i8,
+) -> ([SceneRow; 4], bool) {
     let ms = elapsed.as_millis();
     let airborne = ms < 220;
     if airborne {
-        let head_prefix = " ,,, ";
+        let head_prefix = "*;;, ";
         let show_bang = canvas_w >= head_prefix.chars().count() + 3;
         let row0_w = if show_bang {
             head_prefix.chars().count() + 3
         } else {
-            7
+            STILL_WIDTH
         };
-        let pad = canvas_w.saturating_sub(row0_w.max(7)) / 2;
+        let pad = scene_x(canvas_w, row0_w.max(STILL_WIDTH), pos_offset);
         let mut r0 = Vec::with_capacity(5);
         if pad > 0 {
             r0.push((" ".repeat(pad), MascotPart::Space));
@@ -727,7 +1689,7 @@ pub fn wakeup_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool)
         if pad > 0 {
             r2.push((" ".repeat(pad), MascotPart::Space));
         }
-        r2.push(("/u  )".to_string(), MascotPart::Body));
+        r2.push(("/^  )".to_string(), MascotPart::Body));
 
         let mut r3 = Vec::with_capacity(2);
         if pad > 0 {
@@ -737,36 +1699,256 @@ pub fn wakeup_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool)
 
         ([r0, r1, r2, r3], true)
     } else {
-        (still_scene(canvas_w, Eye::Open), false)
+        (still_scene_at(canvas_w, Eye::Open, pos_offset), false)
     }
 }
 
-/// Victory jump scene when PenPen finishes a turn: happy `( ^ >` face and steady wing `/u  )`.
-/// Returns the 4-line scene and whether the penguin is currently airborne (to lift it 1 row).
+/// Victory jump scene when PenPen finishes a turn: happy `( ^ >` face and flapping wings
+/// (`/u  )` <-> `/^  )`). Returns the 4-line scene and whether the penguin is currently airborne.
+#[allow(dead_code)]
 pub fn celebrate_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
+    celebrate_scene_with(canvas_w, elapsed, CelebrateStyle::default())
+}
+
+/// Randomized victory jump scene using `style` for hop count and wing-flap speed.
+pub fn celebrate_scene_with(
+    canvas_w: usize,
+    elapsed: Duration,
+    style: CelebrateStyle,
+) -> ([SceneRow; 4], bool) {
+    celebrate_scene_with_at(canvas_w, elapsed, style, 0)
+}
+
+/// Randomized victory jump scene at `pos_offset` columns from center.
+pub fn celebrate_scene_with_at(
+    canvas_w: usize,
+    elapsed: Duration,
+    style: CelebrateStyle,
+    pos_offset: i8,
+) -> ([SceneRow; 4], bool) {
     let ms = elapsed.as_millis();
-    // Two quick joyful hops followed by a brief happy landing before resting.
-    let airborne = ms < 180 || (320..520).contains(&ms);
-    let pad = canvas_w.saturating_sub(7) / 2;
-    let art = [
-        " ,,,",
-        "( ^ >",
-        "/u  )",
-        r"\ _/_",
-    ];
-    let rows = std::array::from_fn(|i| {
-        let mut row = Vec::with_capacity(2);
-        if pad > 0 {
-            row.push((" ".repeat(pad), MascotPart::Space));
-        }
-        row.push((art[i].to_string(), MascotPart::Body));
-        row
-    });
+    let airborne = if style.hops <= 1 {
+        (60..340).contains(&ms)
+    } else {
+        ms < 180 || (320..520).contains(&ms)
+    };
+    let flap_ms = u128::from(style.flap_ms.max(70));
+    let wing_up = ms < 640 && (ms / flap_ms).is_multiple_of(2);
+    let rows = art_scene_at(canvas_w, flap_art(wing_up, Eye::Happy), STILL_WIDTH, pos_offset);
     (rows, airborne)
+}
+
+/// Non-deterministic loading 4-line TUI scene driven by `WalkSchedule`: paces organically,
+/// pauses to think or glance around, sips coffee, or taps its feet annoyed on long waits.
+pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
+    let dot_str = ".".repeat(usize::from(frame.dots.clamp(1, 3)));
+    let (min_x, max_x, allow_left_bubble) = if canvas_w >= 16 {
+        let min_x = 5usize;
+        let max_x = (canvas_w.saturating_sub(10)).min(9).max(min_x);
+        (min_x, max_x, true)
+    } else {
+        let min_x = usize::from(canvas_w >= 11);
+        let max_x = canvas_w.saturating_sub(10).min(3).max(min_x);
+        (min_x, max_x, false)
+    };
+    let x = (min_x + usize::from(frame.col_offset)).min(max_x);
+
+    let right_thought_scene = |art: [String; 4]| -> [SceneRow; 4] {
+        let can_bubble = x + STILL_WIDTH + dot_str.len() + 2 <= canvas_w;
+        let mut r0 = Vec::with_capacity(5);
+        if x > 0 {
+            r0.push((" ".repeat(x), MascotPart::Space));
+        }
+        r0.push((format!("{:<5}", art[0]), MascotPart::Body));
+        if can_bubble {
+            r0.push(("(".to_string(), MascotPart::BubbleEdge));
+            r0.push((dot_str.clone(), MascotPart::BubbleDots));
+            r0.push((")".to_string(), MascotPart::BubbleEdge));
+        }
+
+        let mut r1 = Vec::with_capacity(3);
+        if x > 0 {
+            r1.push((" ".repeat(x), MascotPart::Space));
+        }
+        r1.push((art[1].clone(), MascotPart::Body));
+        if can_bubble {
+            r1.push(("°".to_string(), MascotPart::BubbleEdge));
+        }
+
+        let mut r2 = Vec::with_capacity(2);
+        if x > 0 {
+            r2.push((" ".repeat(x), MascotPart::Space));
+        }
+        r2.push((art[2].clone(), MascotPart::Body));
+
+        let mut r3 = Vec::with_capacity(2);
+        if x > 0 {
+            r3.push((" ".repeat(x), MascotPart::Space));
+        }
+        r3.push((art[3].clone(), MascotPart::Body));
+
+        [r0, r1, r2, r3]
+    };
+
+    let left_thought_scene = |art: [String; 4]| -> [SceneRow; 4] {
+        let bubble_w = dot_str.len() + 2;
+        if !allow_left_bubble || x < bubble_w {
+            return right_thought_scene(art);
+        }
+        let bubble_pad = x.saturating_sub(bubble_w);
+        let mut r0 = Vec::with_capacity(5);
+        if bubble_pad > 0 {
+            r0.push((" ".repeat(bubble_pad), MascotPart::Space));
+        }
+        r0.push(("(".to_string(), MascotPart::BubbleEdge));
+        r0.push((dot_str.clone(), MascotPart::BubbleDots));
+        r0.push((")".to_string(), MascotPart::BubbleEdge));
+        r0.push((art[0].clone(), MascotPart::Body));
+
+        let mut r1 = Vec::with_capacity(3);
+        let tail_pad = x.saturating_sub(1);
+        if tail_pad > 0 {
+            r1.push((" ".repeat(tail_pad), MascotPart::Space));
+        }
+        r1.push(("°".to_string(), MascotPart::BubbleEdge));
+        r1.push((art[1].clone(), MascotPart::Body));
+
+        let mut r2 = Vec::with_capacity(2);
+        if x > 0 {
+            r2.push((" ".repeat(x), MascotPart::Space));
+        }
+        r2.push((art[2].clone(), MascotPart::Body));
+
+        let mut r3 = Vec::with_capacity(2);
+        if x > 0 {
+            r3.push((" ".repeat(x), MascotPart::Space));
+        }
+        r3.push((art[3].clone(), MascotPart::Body));
+
+        [r0, r1, r2, r3]
+    };
+
+    match frame.action {
+        WalkAction::Pace { dir, step_ms, .. } => {
+            let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(120))) as usize;
+            let foot = step % 2;
+            let facing_right = dir == Direction::Right || !allow_left_bubble;
+            if facing_right {
+                let base = WALK_RIGHT[foot];
+                let art = [
+                    base[0].to_string(),
+                    head_facing(frame.eye, Direction::Right),
+                    base[2].to_string(),
+                    base[3].to_string(),
+                ];
+                right_thought_scene(art)
+            } else {
+                let base = WALK_LEFT[foot];
+                let art = [
+                    base[0].to_string(),
+                    head_facing(frame.eye, Direction::Left),
+                    base[2].to_string(),
+                    base[3].to_string(),
+                ];
+                left_thought_scene(art)
+            }
+        }
+        WalkAction::Pause { dir, look } => {
+            let effective_look = if allow_left_bubble { look } else { Direction::Right };
+            if dir == Direction::Left && allow_left_bubble {
+                if effective_look == Direction::Left {
+                    let art = [
+                        " ,;;*".to_string(),
+                        head_facing(frame.eye, Direction::Left),
+                        r"(  u\".to_string(),
+                        r"\ _/_".to_string(),
+                    ];
+                    left_thought_scene(art)
+                } else {
+                    let art = [
+                        "*;;, ".to_string(),
+                        head_facing(frame.eye, Direction::Right),
+                        r"(  u\".to_string(),
+                        r"\ _/_".to_string(),
+                    ];
+                    right_thought_scene(art)
+                }
+            } else if effective_look == Direction::Left {
+                let art = head_turn_art(Direction::Left, frame.eye, false);
+                left_thought_scene(art)
+            } else {
+                let art = [
+                    "*;;, ".to_string(),
+                    head_facing(frame.eye, Direction::Right),
+                    "/u  )".to_string(),
+                    r"\ _/_".to_string(),
+                ];
+                right_thought_scene(art)
+            }
+        }
+        WalkAction::SipCoffee { happy_ms, steam_ms } => {
+            let ms = frame.action_elapsed.as_millis();
+            let puff = (ms / u128::from(steam_ms.max(200))).is_multiple_of(2);
+            let eye = if frame.eye == Eye::PokerFace {
+                Eye::PokerFace
+            } else if ms < u128::from(happy_ms) {
+                Eye::Happy
+            } else {
+                Eye::Closed
+            };
+            let can_steam = x + 7 <= canvas_w;
+            let mut r0 = Vec::with_capacity(3);
+            if x > 0 {
+                r0.push((" ".repeat(x), MascotPart::Space));
+            }
+            r0.push(("*;;, ".to_string(), MascotPart::Body));
+            if can_steam {
+                r0.push((if puff { " ~" } else { "~ " }.to_string(), MascotPart::BubbleDots));
+            }
+
+            let mut r1 = Vec::with_capacity(3);
+            if x > 0 {
+                r1.push((" ".repeat(x), MascotPart::Space));
+            }
+            r1.push((head_facing(eye, Direction::Right), MascotPart::Body));
+            if can_steam {
+                r1.push((if puff { "~ " } else { " ~" }.to_string(), MascotPart::BubbleEdge));
+            }
+
+            let mut r2 = Vec::with_capacity(2);
+            if x > 0 {
+                r2.push((" ".repeat(x), MascotPart::Space));
+            }
+            r2.push(("/u  )]".to_string(), MascotPart::Body));
+
+            let mut r3 = Vec::with_capacity(2);
+            if x > 0 {
+                r3.push((" ".repeat(x), MascotPart::Space));
+            }
+            r3.push((r"\ _/_".to_string(), MascotPart::Body));
+
+            [r0, r1, r2, r3]
+        }
+        WalkAction::TapFeet { step_ms } => {
+            let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))) as usize;
+            let eye = if frame.eye == Eye::PokerFace {
+                Eye::PokerFace
+            } else {
+                Eye::Annoyed
+            };
+            right_thought_scene(tap_feet_art(step, eye, false))
+        }
+        WalkAction::FlapStretch { step_ms } => {
+            let wing_up = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60)))
+                .is_multiple_of(2);
+            right_thought_scene(flap_art(wing_up, frame.eye))
+        }
+    }
 }
 
 /// Loading 4-line TUI scene: the penguin paces back and forth (turning around at each end)
 /// with a `. .. ...` thought bubble beside its head.
+#[allow(dead_code)]
 pub fn walking_scene(canvas_w: usize, elapsed: Duration, eye: Eye) -> [SceneRow; 4] {
     let step = (elapsed.as_millis() / PACE_STEP.as_millis()) as usize;
     let foot = step % 2;
@@ -887,10 +2069,10 @@ pub fn walking(step: usize, text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Standing with its beer. `side` goes next to its lines, from the top.
+/// Standing with its mug. `side` goes next to its lines, from the top.
 pub fn still(eye: Eye, side: &[&str]) -> Vec<String> {
-    let head = format!("( {} >", eye.char());
-    let art = [" ,,,", head.as_str(), "/u  ){}", "\\ _/_"];
+    let head = head_facing(eye, Direction::Right);
+    let art = ["*;;,", head.as_str(), "/u  )]", r"\ _/_"];
     let side = |i: usize| side.get(i).copied().unwrap_or_default();
     (0..art.len()).map(|i| beside(art[i], side(i))).collect()
 }
@@ -982,14 +2164,15 @@ pub(super) fn draw_hello(side: &[String]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Eye, still, walking};
+    use super::{Direction, Eye, flap_art, head_turn_art, still, still_facing_art, tap_feet_art, walking};
     use std::time::Duration;
 
     #[test]
     fn it_walks_on_two_frames_and_its_eye_says_how_things_go() {
         let (a, b) = (walking(0, "Generating"), walking(1, "Generating"));
-        assert_eq!(a[3], "\\ n/_");
-        assert_eq!(b[3], "\\ _/n");
+        assert_eq!(a[0], "*;;,");
+        assert_eq!(a[3], r"\ n/_");
+        assert_eq!(b[3], r"\ _/n");
         assert_eq!(walking(2, ""), walking(0, ""));
         let at = Duration::from_millis;
         assert_eq!(super::waiting(at(0), "Generating"), "( o > Generating");
@@ -998,11 +2181,60 @@ mod tests {
         assert!(a[2].starts_with("/u  )") && a[2].ends_with("Generating"));
         assert_eq!(a[2].find('G'), b[2].find('G'));
         let error = still(Eye::KnockedOut, &["", "Refused"]);
+        assert_eq!(error[0], "*;;,");
         assert_eq!(error[1], "( x >    Refused");
-        assert_eq!(error[2], "/u  ){}");
-        for eye in [Eye::Open, Eye::Closed, Eye::Happy, Eye::Surprised] {
+        assert_eq!(error[2], "/u  )]");
+        assert_eq!(still(Eye::Money, &[])[1], "( $ >");
+        assert_eq!(still(Eye::PokerFace, &[])[1], "( ⋅ >");
+        assert_eq!(still(Eye::Annoyed, &[])[1], "( = >");
+        for eye in [
+            Eye::Open,
+            Eye::Closed,
+            Eye::Happy,
+            Eye::Surprised,
+            Eye::KnockedOut,
+            Eye::Money,
+            Eye::PokerFace,
+            Eye::Annoyed,
+        ] {
             assert_eq!(still(eye, &[])[1].chars().count(), 5);
         }
+    }
+
+    #[test]
+    fn mascot_poses_support_mug_perspective_head_turn_wing_flap_and_trepigner() {
+        assert_eq!(
+            still_facing_art(Eye::Open, Direction::Right),
+            ["*;;,", "( o >", "/u  )]", r"\ _/_"]
+        );
+        assert_eq!(
+            still_facing_art(Eye::Open, Direction::Left),
+            ["  ,;;*", " < o )", r"[]c  \", r" _\_ /"]
+        );
+        assert_eq!(
+            head_turn_art(Direction::Left, Eye::Open, true),
+            [" ,;;*", "< o )", "/u  )]", r"\ _/_"]
+        );
+        assert_eq!(
+            head_turn_art(Direction::Right, Eye::Open, false),
+            ["*;;,", "( o >", "/u  )", r"\ _/_"]
+        );
+        assert_eq!(
+            flap_art(false, Eye::Open),
+            ["*;;,", "( o >", "/u  )", r"\ _/_"]
+        );
+        assert_eq!(
+            flap_art(true, Eye::Open),
+            ["*;;,", "( o >", "/^  )", r"\ _/_"]
+        );
+        assert_eq!(
+            tap_feet_art(0, Eye::Annoyed, true),
+            ["*;;,", "( = >", "/u  )]", r"\ n/_"]
+        );
+        assert_eq!(
+            tap_feet_art(1, Eye::Annoyed, true),
+            ["*;;,", "( = >", "/u  )]", r"\ _/n"]
+        );
     }
 
     #[test]
@@ -1072,17 +2304,82 @@ mod tests {
     }
 
     #[test]
-    fn celebrate_scene_jumps_with_happy_face_and_keeps_wing() {
-        let (hop, airborne_hop) = super::celebrate_scene(18, Duration::from_millis(80));
-        let (land, airborne_land) = super::celebrate_scene(18, Duration::from_millis(600));
+    fn walk_schedule_is_non_deterministic_and_fits_canvas() {
+        use super::{WalkAction, WalkSchedule};
+        use std::time::Instant;
+
+        let tag = |a: WalkAction| match a {
+            WalkAction::Pace { dir: Direction::Right, .. } => "pace_r",
+            WalkAction::Pace { dir: Direction::Left, .. } => "pace_l",
+            WalkAction::Pause { .. } => "pause",
+            WalkAction::SipCoffee { .. } => "sip",
+            WalkAction::TapFeet { .. } => "tap",
+            WalkAction::FlapStretch { .. } => "flap",
+        };
+
+        let trace = |seed: u64| -> Vec<&'static str> {
+            let start = Instant::now();
+            let mut sched = WalkSchedule::from_seed(seed, start);
+            let mut seq = Vec::new();
+            for step in 0..160 {
+                let elapsed = Duration::from_millis(step * 180);
+                let now = start + elapsed;
+                let frame = sched.frame_at(now, elapsed, Eye::Open);
+                if seq.is_empty() || frame.action_elapsed == Duration::ZERO {
+                    seq.push(tag(frame.action));
+                }
+                for canvas_w in [12usize, 18usize] {
+                    let rows = super::walking_frame_scene(canvas_w, frame);
+                    for row in rows {
+                        let line: String = row.into_iter().map(|(s, _)| s).collect();
+                        assert!(
+                            line.chars().count() <= canvas_w,
+                            "walk row {line:?} exceeded canvas {canvas_w}"
+                        );
+                    }
+                }
+            }
+            seq
+        };
+
+        let seq_a = trace(17);
+        let seq_b = trace(83);
+        assert_ne!(seq_a, seq_b, "different seeds must produce different walk sequences");
+        let distinct: std::collections::HashSet<&str> = seq_a.iter().copied().collect();
+        assert!(distinct.len() >= 3, "expected varied walk behaviors: {seq_a:?}");
+
+        // PokerFace mood propagates cleanly into WalkFrame rendering.
+        let start = Instant::now();
+        let mut sched = WalkSchedule::from_seed(5, start);
+        let frame = sched.frame_at(start, Duration::ZERO, Eye::PokerFace);
+        let rendered: Vec<String> = super::walking_frame_scene(18, frame)
+            .into_iter()
+            .map(|r| r.into_iter().map(|(s, _)| s).collect())
+            .collect();
+        assert!(
+            rendered[1].contains("( ⋅ >") || rendered[1].contains("< ⋅ )"),
+            "expected pokerface during thinking: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn celebrate_scene_jumps_with_happy_face_and_flaps_wings() {
+        let (hop_up, airborne_hop) = super::celebrate_scene(18, Duration::from_millis(50));
+        let (hop_down, _) = super::celebrate_scene(18, Duration::from_millis(140));
+        let (land, airborne_land) = super::celebrate_scene(18, Duration::from_millis(660));
         assert!(airborne_hop);
         assert!(!airborne_land);
-        let text: Vec<String> = hop
+        let text_up: Vec<String> = hop_up
             .iter()
             .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
             .collect();
-        assert!(text[1].contains("( ^ >"), "{text:?}");
-        assert!(text[2].contains("/u  )"), "{text:?}");
+        let text_down: Vec<String> = hop_down
+            .iter()
+            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
+            .collect();
+        assert!(text_up[1].contains("( ^ >"), "{text_up:?}");
+        assert!(text_up[2].contains("/^  )"), "{text_up:?}");
+        assert!(text_down[2].contains("/u  )"), "{text_down:?}");
         assert_eq!(land.len(), 4);
     }
 
@@ -1096,7 +2393,9 @@ mod tests {
             SpeechTrigger::Thinking,
             SpeechTrigger::Asking,
             SpeechTrigger::Celebrate,
+            SpeechTrigger::Warning,
             SpeechTrigger::Error,
+            SpeechTrigger::Interrupted,
             SpeechTrigger::ModeChange,
             SpeechTrigger::Idle,
         ] {
@@ -1150,42 +2449,411 @@ mod tests {
                     "row {line:?} exceeded canvas {canvas_w}"
                 );
             }
-            assert!(rendered[0].contains("(?)"), "{rendered:?}");
+            assert!(rendered[0].contains("*;;, (?)"), "{rendered:?}");
             assert!(rendered[1].contains("( o >°"), "{rendered:?}");
-            assert!(rendered[2].contains("/u  ){}"), "{rendered:?}");
+            assert!(rendered[2].contains("/u  )]"), "{rendered:?}");
         }
     }
 
     #[test]
-    fn idle_scene_sips_coffee_looks_around_and_sleeps() {
-        let sip = super::idle_scene(18, super::IDLE_FIRST_DELAY + Duration::from_millis(500));
-        let sip_text: Vec<String> = sip
-            .iter()
-            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
-            .collect();
+    fn idle_scene_sips_coffee_looks_around_flaps_taps_and_sleeps() {
+        use super::{IdleAction, IdleFrame};
+
+        let collect = |rows: [super::SceneRow; 4]| -> Vec<String> {
+            rows.iter()
+                .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
+                .collect()
+        };
+
+        let sip_text = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::SipCoffee {
+                    happy_ms: 1500,
+                    steam_ms: 600,
+                    start_closed: false,
+                },
+                action_elapsed: Duration::from_millis(500),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
         assert!(sip_text[0].contains('~'), "expected coffee steam: {sip_text:?}");
-        assert!(sip_text[2].contains("/u  ){}"), "{sip_text:?}");
+        assert!(sip_text[2].contains("/u  )]"), "{sip_text:?}");
 
-        let look = super::idle_scene(18, super::IDLE_FIRST_DELAY + Duration::from_millis(4500));
-        let look_text: Vec<String> = look
-            .iter()
-            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
-            .collect();
-        assert!(look_text[1].contains("< o )"), "expected look-left: {look_text:?}");
-        assert!(look_text[2].contains(r"{}(  u\"), "expected mirrored torso: {look_text:?}");
-        assert!(look_text[3].contains(r"_\_ /"), "expected mirrored feet: {look_text:?}");
-        let head_col = look_text[1].find('<').unwrap();
-        let body_col = look_text[2].find('(').unwrap();
-        let feet_col = look_text[3].find('_').unwrap();
-        assert_eq!((head_col, body_col, feet_col), (head_col, head_col, head_col));
+        // Turns head left without moving body.
+        let head_turn = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::HeadTurnLeft,
+                action_elapsed: Duration::from_millis(200),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(head_turn[0].contains(",;;*"), "{head_turn:?}");
+        assert!(head_turn[1].contains("< o )"), "{head_turn:?}");
+        assert!(head_turn[2].contains("/u  )]"), "body must stay right: {head_turn:?}");
+        assert!(head_turn[3].contains(r"\ _/_"), "feet must stay right: {head_turn:?}");
 
-        let sleep = super::idle_scene(18, super::IDLE_SLEEP_DELAY + Duration::from_millis(1600));
-        let sleep_text: Vec<String> = sleep
-            .iter()
-            .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
-            .collect();
-        assert!(sleep_text[0].contains("(zZz)"), "expected sleep bubble: {sleep_text:?}");
-        assert!(sleep_text[1].contains("( - >"), "{sleep_text:?}");
+        // Turns whole body left, holding mug in left wing (`[]c  \`).
+        let body_left = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::BodyTurnLeft {
+                    glance_right_at_ms: None,
+                },
+                action_elapsed: Duration::from_millis(200),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(body_left[0].contains("  ,;;*"), "{body_left:?}");
+        assert!(body_left[1].contains(" < o )"), "{body_left:?}");
+        assert!(body_left[2].contains(r"[]c  \"), "{body_left:?}");
+        assert!(body_left[3].contains(r" _\_ /"), "{body_left:?}");
+
+        // When body faces left (`[]c  \`) and head glances right (` ( o >`),
+        // the beanie `*;;,` aligns directly above `( o ` (1 leading space each).
+        let body_left_glance_right = collect(super::idle_scene(
+            20,
+            IdleFrame {
+                action: IdleAction::BodyTurnLeft {
+                    glance_right_at_ms: Some(900),
+                },
+                action_elapsed: Duration::from_millis(1000),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert_eq!(
+            body_left_glance_right[0].find("*;;,"),
+            body_left_glance_right[1].find("( o >"),
+            "beanie must align directly over `( o >`: {body_left_glance_right:?}"
+        );
+        assert!(body_left_glance_right[2].contains(r"[]c  \"), "{body_left_glance_right:?}");
+        assert!(body_left_glance_right[3].contains(r" _\_ /"), "{body_left_glance_right:?}");
+
+        // Flaps wings (`/^  )` <-> `/u  )`).
+        let flap_up = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::FlapWings {
+                    eye: Eye::Happy,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 350,
+                },
+                action_elapsed: Duration::from_millis(20),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        let flap_down = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::FlapWings {
+                    eye: Eye::Happy,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 350,
+                },
+                action_elapsed: Duration::from_millis(160),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(flap_up[2].contains("/^  )"), "{flap_up:?}");
+        assert!(flap_down[2].contains("/u  )"), "{flap_down:?}");
+
+        // Trépigne looking annoyed (`( = >`), never PokerFace.
+        let tap_a = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::TapFeet {
+                    eye: Eye::Annoyed,
+                    with_mug: true,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 300,
+                },
+                action_elapsed: Duration::from_millis(20),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        let tap_b = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::TapFeet {
+                    eye: Eye::Annoyed,
+                    with_mug: true,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 300,
+                },
+                action_elapsed: Duration::from_millis(160),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(tap_a[1].contains("( = >"), "{tap_a:?}");
+        assert!(tap_a[2].contains("/u  )]"), "{tap_a:?}");
+        assert!(tap_a[3].contains(r"\ n/_"), "{tap_a:?}");
+        assert!(tap_b[3].contains(r"\ _/n"), "{tap_b:?}");
+
+        // Sleeps with pompon dropped forward and unparenthesized zZz.
+        let sleep_text = collect(super::idle_scene(
+            18,
+            IdleFrame {
+                action: IdleAction::Sleep,
+                action_elapsed: Duration::from_millis(1600),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+        ));
+        assert!(sleep_text[0].contains(" ,;;* zZz"), "expected sleep zZz: {sleep_text:?}");
+        assert!(!sleep_text[0].contains("(zZz)"), "{sleep_text:?}");
+        assert!(sleep_text[1].contains("( - >°"), "{sleep_text:?}");
+        assert!(sleep_text[2].contains("/u  )"), "{sleep_text:?}");
+        assert!(sleep_text[3].contains(r"\ _/_"), "{sleep_text:?}");
+
+        // Every idle frame stays within narrow and normal canvases.
+        let samples = [
+            IdleFrame {
+                action: IdleAction::Rest,
+                action_elapsed: Duration::from_millis(300),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+            IdleFrame {
+                action: IdleAction::SipCoffee {
+                    happy_ms: 1500,
+                    steam_ms: 600,
+                    start_closed: false,
+                },
+                action_elapsed: Duration::from_millis(500),
+                blink_eye: Eye::Open,
+                pos_offset: 1,
+            },
+            IdleFrame {
+                action: IdleAction::HeadTurnLeft,
+                action_elapsed: Duration::from_millis(500),
+                blink_eye: Eye::Open,
+                pos_offset: -1,
+            },
+            IdleFrame {
+                action: IdleAction::BodyTurnLeft {
+                    glance_right_at_ms: Some(900),
+                },
+                action_elapsed: Duration::from_millis(1000),
+                blink_eye: Eye::Open,
+                pos_offset: 2,
+            },
+            IdleFrame {
+                action: IdleAction::FlapWings {
+                    eye: Eye::Happy,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 350,
+                },
+                action_elapsed: Duration::from_millis(100),
+                blink_eye: Eye::Open,
+                pos_offset: -2,
+            },
+            IdleFrame {
+                action: IdleAction::TapFeet {
+                    eye: Eye::Annoyed,
+                    with_mug: true,
+                    step_ms: 140,
+                    burst_ms: 700,
+                    pause_ms: 300,
+                },
+                action_elapsed: Duration::from_millis(100),
+                blink_eye: Eye::Open,
+                pos_offset: 2,
+            },
+            IdleFrame {
+                action: IdleAction::Pace {
+                    dir: Direction::Left,
+                    step_ms: 340,
+                    start_offset: 1,
+                    steps: 2,
+                },
+                action_elapsed: Duration::from_millis(360),
+                blink_eye: Eye::Open,
+                pos_offset: 0,
+            },
+            IdleFrame {
+                action: IdleAction::Sleep,
+                action_elapsed: Duration::from_millis(1600),
+                blink_eye: Eye::Open,
+                pos_offset: 2,
+            },
+        ];
+        for canvas_w in [12usize, 18usize] {
+            for frame in samples {
+                let rows = super::idle_scene(canvas_w, frame);
+                for line in collect(rows) {
+                    assert!(
+                        line.chars().count() <= canvas_w,
+                        "idle row {line:?} exceeded canvas {canvas_w} for {frame:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn idle_schedule_is_non_deterministic_varied_and_transitions_to_sleep() {
+        use super::{IdleAction, IdleSchedule};
+        use std::time::Instant;
+
+        let tag = |a: IdleAction| match a {
+            IdleAction::Rest => "rest",
+            IdleAction::SipCoffee { .. } => "sip",
+            IdleAction::HeadTurnLeft => "head_left",
+            IdleAction::BodyTurnLeft { .. } => "body_left",
+            IdleAction::FlapWings { .. } => "flap",
+            IdleAction::TapFeet { .. } => "tap",
+            IdleAction::Pace { .. } => "pace",
+            IdleAction::Sleep => "sleep",
+        };
+
+        let trace_seed = |seed: u64| -> (Vec<&'static str>, Vec<u128>, bool) {
+            let start = Instant::now();
+            let mut sched = IdleSchedule::from_seed(seed);
+            let mut seq = Vec::new();
+            let mut durations = Vec::new();
+            let mut prev_elapsed = 0u128;
+            let mut all_taps_annoyed = true;
+            for step in 0..360 {
+                let idle_elapsed = super::IDLE_FIRST_DELAY + Duration::from_millis(step * 200);
+                let now = start + idle_elapsed;
+                let frame = sched.frame_at(now, idle_elapsed, Eye::Open);
+                if let IdleAction::TapFeet { eye, .. } = frame.action
+                    && eye != Eye::Annoyed
+                {
+                    all_taps_annoyed = false;
+                }
+                let cur_ms = frame.action_elapsed.as_millis();
+                if seq.is_empty() || cur_ms == 0 {
+                    if !seq.is_empty() {
+                        durations.push(prev_elapsed);
+                    }
+                    seq.push(tag(frame.action));
+                }
+                prev_elapsed = cur_ms;
+            }
+            (seq, durations, all_taps_annoyed)
+        };
+
+        let (seq_a, durs_a, taps_ok_a) = trace_seed(11);
+        let (seq_b, _, taps_ok_b) = trace_seed(97);
+        assert!(taps_ok_a && taps_ok_b, "TapFeet must always look annoyed ( = >");
+        assert_ne!(seq_a, seq_b, "different seeds must yield different idle sequences");
+
+        // Visits diverse idle behaviors rather than repeating a short fixed cycle.
+        let distinct: std::collections::HashSet<&str> = seq_a.iter().copied().collect();
+        assert!(
+            distinct.len() >= 4,
+            "expected varied idle behaviors, got {seq_a:?}"
+        );
+
+        // Action durations vary rather than repeating identical intervals.
+        let min_d = *durs_a.iter().min().unwrap();
+        let max_d = *durs_a.iter().max().unwrap();
+        assert!(
+            max_d > min_d + 600,
+            "expected varied action durations, got {durs_a:?}"
+        );
+
+        // No identical 3-action sub-sequence repeats back-to-back.
+        let has_immediate_cycle = seq_a.windows(6).any(|w| w[0..3] == w[3..6]);
+        assert!(
+            !has_immediate_cycle,
+            "idle sequence should not repeat a fixed 3-step loop: {seq_a:?}"
+        );
+
+        // Enters Sleep once IDLE_SLEEP_DELAY is reached and resets cleanly on activity.
+        let start = Instant::now();
+        let mut sched = IdleSchedule::from_seed(7);
+        let sleep_frame = sched.frame_at(
+            start + super::IDLE_SLEEP_DELAY + Duration::from_secs(1),
+            super::IDLE_SLEEP_DELAY + Duration::from_secs(1),
+            Eye::Open,
+        );
+        assert_eq!(sleep_frame.action, IdleAction::Sleep);
+        sched.reset();
+        let awake_frame = sched.frame_at(
+            start + super::IDLE_FIRST_DELAY,
+            super::IDLE_FIRST_DELAY,
+            Eye::Open,
+        );
+        assert_ne!(awake_frame.action, IdleAction::Sleep);
+    }
+
+    #[test]
+    fn idle_and_walk_preserve_horizontal_position_without_teleporting() {
+        use super::{IdleAction, IdleSchedule, WalkSchedule};
+        use std::time::Instant;
+
+        let head_col = |rows: &[super::SceneRow; 4]| -> usize {
+            let line: String = rows[1].iter().map(|(s, _)| s.as_str()).collect();
+            line.chars()
+                .position(|c| c == '(' || c == '<')
+                .expect("expected head in row 1")
+        };
+
+        // IdleSchedule: PenPen never teleports when starting, stopping, or finishing Pace.
+        for seed in [3u64, 17, 42, 99] {
+            let start = Instant::now();
+            let mut sched = IdleSchedule::from_seed(seed);
+            let mut prev_col: Option<usize> = None;
+            let mut saw_pace = false;
+            let mut moved = false;
+            for step in 0..400 {
+                let idle_elapsed = super::IDLE_FIRST_DELAY + Duration::from_millis(step * 150);
+                let now = start + idle_elapsed;
+                let frame = sched.frame_at(now, idle_elapsed, Eye::Open);
+                if matches!(frame.action, IdleAction::Pace { .. }) {
+                    saw_pace = true;
+                }
+                let col = head_col(&super::idle_scene(20, frame));
+                if let Some(pcol) = prev_col {
+                    if col != pcol {
+                        moved = true;
+                    }
+                    assert!(
+                        col.abs_diff(pcol) <= 1,
+                        "idle head teleported from col {pcol} to {col} on seed {seed} step {step} ({:?})",
+                        frame.action
+                    );
+                }
+                prev_col = Some(col);
+            }
+            assert!(saw_pace && moved, "expected idle pacing on seed {seed}");
+        }
+
+        // WalkSchedule: starts right at the passed offset and moves at most 1 col per frame.
+        for start_offset in -2i8..=2 {
+            let start = Instant::now();
+            let mut sched = WalkSchedule::from_seed(29, start);
+            sched.reset_at(start, start_offset);
+            let first = sched.frame_at(start, Duration::ZERO, Eye::Open);
+            assert_eq!(first.pos_offset(), start_offset);
+            let mut prev_col = head_col(&super::walking_frame_scene(20, first));
+            for step in 1..200 {
+                let elapsed = Duration::from_millis(step * 140);
+                let frame = sched.frame_at(start + elapsed, elapsed, Eye::Open);
+                let col = head_col(&super::walking_frame_scene(20, frame));
+                assert!(
+                    col.abs_diff(prev_col) <= 1,
+                    "walk head teleported from col {prev_col} to {col} (start_offset={start_offset}, step={step})"
+                );
+                prev_col = col;
+            }
+        }
     }
 
     #[test]
@@ -1202,9 +2870,10 @@ mod tests {
             .iter()
             .map(|r| r.iter().map(|(s, _)| s.as_str()).collect())
             .collect();
-        assert!(hop_text[0].contains("(!)"), "{hop_text:?}");
-        assert!(hop_text[1].contains("( @ >"), "{hop_text:?}");
+        assert!(hop_text[0].contains("*;;, (!)"), "{hop_text:?}");
+        assert!(hop_text[1].contains("( @ >°"), "{hop_text:?}");
+        assert!(hop_text[2].contains("/^  )"), "{hop_text:?}");
         assert!(land_text[1].contains("( o >"), "{land_text:?}");
-        assert!(land_text[2].contains("/u  ){}"), "{land_text:?}");
+        assert!(land_text[2].contains("/u  )]"), "{land_text:?}");
     }
 }

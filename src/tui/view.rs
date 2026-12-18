@@ -1871,14 +1871,17 @@ fn mascot_body_role(pose: MascotPose, mood: mascot::Eye) -> Role {
 
 fn draw_mascot(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let pose = app.update_mascot_state(Instant::now());
+    let offset = app.mascot_offset;
     let canvas_w = area.width.saturating_sub(1) as usize;
     let (rows, airborne) = match pose {
-        MascotPose::Walking(elapsed, eye) => (mascot::walking_scene(canvas_w, elapsed, eye), false),
-        MascotPose::Asking(eye) => (mascot::asking_scene(canvas_w, eye), false),
-        MascotPose::Celebrate(elapsed) => mascot::celebrate_scene(canvas_w, elapsed),
-        MascotPose::WakeUp(elapsed) => mascot::wakeup_scene(canvas_w, elapsed),
-        MascotPose::Idle(elapsed) => (mascot::idle_scene(canvas_w, elapsed), false),
-        MascotPose::Still(eye) => (mascot::still_scene(canvas_w, eye), false),
+        MascotPose::Walking(walk_frame) => (mascot::walking_frame_scene(canvas_w, walk_frame), false),
+        MascotPose::Asking(eye) => (mascot::asking_scene_at(canvas_w, eye, offset), false),
+        MascotPose::Celebrate(elapsed) => {
+            mascot::celebrate_scene_with_at(canvas_w, elapsed, app.celebrate_style, offset)
+        }
+        MascotPose::WakeUp(elapsed) => mascot::wakeup_scene_at(canvas_w, elapsed, offset),
+        MascotPose::Idle(idle_frame) => (mascot::idle_scene(canvas_w, idle_frame), false),
+        MascotPose::Still(eye) => (mascot::still_scene_at(canvas_w, eye, offset), false),
     };
 
     let palette = &app.status.palette;
@@ -1948,8 +1951,8 @@ fn draw_mascot_speech_bubble(frame: &mut Frame, app: &TuiApp, input_row: Rect, m
     }
 
     let canvas_w = mascot_w.saturating_sub(1) as usize;
-    let still_pad = canvas_w.saturating_sub(7) / 2;
-    let tail_screen_x = input_row.x as usize + still_pad + 2;
+    let mascot_x = mascot::scene_x(canvas_w, mascot::STILL_WIDTH, app.mascot_offset);
+    let tail_screen_x = input_row.x as usize + mascot_x + 2;
 
     let visible = speech.visible_chars(now);
     let (mut rows, box_w) = mascot::comic_bubble_lines(speech.text, visible, max_box_w, 1);

@@ -312,6 +312,7 @@ impl CodeWorker {
                             }
                             CodeWork::FirstMessage(text) => {
                                 worker_abort.reset();
+                                mascot::set_mood(mascot::Eye::Open);
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
                                 if let Err(err) =

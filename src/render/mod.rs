@@ -139,7 +139,9 @@ async fn tui_stream_with(
 /// The penguin is knocked out first, unless the user stopped what ran.
 pub fn render_error(err: anyhow::Error) {
     let text = err.to_string().to_lowercase();
-    if !text.starts_with("aborted") && !text.starts_with("interrupted") {
+    if text.starts_with("aborted") || text.starts_with("interrupted") {
+        crate::utils::mascot::set_mood(crate::utils::mascot::Eye::Annoyed);
+    } else {
         crate::utils::mascot::knocked_out();
     }
     let formatted = pretty_error(&err);

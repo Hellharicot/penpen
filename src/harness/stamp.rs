@@ -208,7 +208,7 @@ mod tests {
         let version = env!("CARGO_PKG_VERSION");
         let ai = stamp.sign_with("body", CommitSignature::Ai, true);
         let expected = format!(
-            "body\n\n ,,,\n( ^ >    Built with PenPen {version}\n/u  ){{}}  AI review: approved\n\\ _/_"
+            "body\n\n*;;,\n( ^ >    Built with PenPen {version}\n/u  )]   AI review: approved\n\\ _/_"
         );
         assert_eq!(ai, expected);
         let trailers = stamp.sign_with("body", CommitSignature::Full, false);
@@ -239,8 +239,8 @@ mod tests {
         );
         let version = env!("CARGO_PKG_VERSION");
         let expected = format!(
-            "- Total of a cart (OBJ-1)\n\n ,,,\n( ^ >    Built with PenPen {version}\n\
-             /u  ){{}}  AI review: approved, after 1 correction\n\
+            "- Total of a cart (OBJ-1)\n\n*;;,\n( ^ >    Built with PenPen {version}\n\
+             /u  )]   AI review: approved, after 1 correction\n\
              \\ _/_    Human: decided the specs; approved each commit"
         );
         assert_eq!(text, expected);

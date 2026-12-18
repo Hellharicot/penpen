@@ -259,7 +259,19 @@ impl Ui for TuiUi {
     fn show(&self, message: Message) {
         if is_command_mode() {
             match &message {
-                Message::Note(_, text) | Message::Mood { text, .. } | Message::Text(text) => {
+                Message::Note(kind, text) => {
+                    if matches!(kind, crate::utils::ui::Kind::Warning | crate::utils::ui::Kind::Failed)
+                        && crate::utils::mascot::mood() != crate::utils::mascot::Eye::KnockedOut
+                    {
+                        crate::utils::mascot::set_mood(crate::utils::mascot::Eye::PokerFace);
+                    }
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        self.handle.notice(trimmed.to_string());
+                    }
+                    return;
+                }
+                Message::Mood { text, .. } | Message::Text(text) => {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
                         self.handle.notice(trimmed.to_string());
@@ -383,6 +395,9 @@ impl Ui for TuiUi {
 
     fn error(&self, text: &str) -> bool {
         if is_command_mode() {
+            if crate::utils::mascot::mood() != crate::utils::mascot::Eye::KnockedOut {
+                crate::utils::mascot::set_mood(crate::utils::mascot::Eye::PokerFace);
+            }
             let first_line = text.trim().lines().next().unwrap_or("Command failed");
             self.handle.notice(format!("Error: {first_line}"));
             return true;
