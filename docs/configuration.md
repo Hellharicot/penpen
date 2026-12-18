@@ -35,7 +35,9 @@ A second client of the same provider, with its own key, a proxy or per-client ti
 
 ## Choosing Models
 
-`penpen --sync-models` finds the providers you have a key for, asks those you agree to for their models, and lets you choose the active ones. It then shows the changes to `clients.yaml`, keeps your comments, and warns you before it deletes a model you had given settings to. Run it again whenever you want the new models.
+`penpen --sync-models` finds the providers you have a key for, asks those you agree to for their models, and lets you choose the active ones. It then shows the changes to `clients.yaml`, keeps your comments, and warns you before it deletes a model you had given settings to. Run it again whenever you want the new models. In the TUI, `:sync` does the same.
+
+With `models.sync_on_startup: true` (off by default), PenPen does that at every launch of the TUI, but only asks the clients already in `clients.yaml`: when their list of models changed, a floating window shows what appeared and what is gone, and offers to update `clients.yaml` as above; when nothing changed, no window, only a line in the log. `PENPEN_MODELS_SYNC_ON_STARTUP=true` sets it too. It never runs in ACP mode or in piped runs. See [Privacy](privacy.md).
 
 In the TUI, `:model` lists them all: the current one in green, the active ones, then in grey the others, which you can use too. Tab does the same after `:model`.
 
@@ -48,7 +50,7 @@ In the TUI, `:model` lists them all: the current one in green, the active ones, 
 
 | Section | What it sets |
 | --- | --- |
-| `models` | The models to chat with, for CODE mode, and to compress sessions |
+| `models` | The models to chat with, for CODE mode, to compress sessions, and `sync_on_startup` |
 | `start` | The session and agent the TUI starts with |
 | `tui` | Keybindings, editor, wrapping, status bar, auto-approval modes (`auto_modes`, `default_auto_mode`), mascot & `mascot_speech_chance` |
 | `colors` | Custom colors for `reply`, `code`, `notes`, and `ui` (including `ui.code_bg: auto` via OSC 11) |

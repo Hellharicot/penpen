@@ -2,12 +2,13 @@
 //! ones, and writes them in `clients.yaml`.
 use crate::client::{
     check_clients, endpoint_names, list_available_models, privacy_note, providers_with_key,
-    sync_models,
+    sync_models, sync_models_report,
 };
 use crate::config::clients::ClientsFile;
 use crate::config::clients_edit::{Change, edit_clients, model_options};
 use crate::config::file::load_settings;
 use crate::config::providers::{ModelData, ProviderEntry};
+use crate::config::settings::Settings;
 use crate::config::{ensure_parent_exists, paths};
 use crate::utils::icons::PRIVACY;
 use crate::utils::ui::{self, say, show};
@@ -119,7 +120,15 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
     let user_agent = settings.providers.read().user_agent.clone();
     let sync = sync_models(&entries, user_agent.as_deref());
     let results = abortable_run_with_spinner(sync, "Listing models", create_abort_signal()).await?;
+    choose_and_save(candidates, results)
+}
 
+/// Lets the user choose the active models of these clients, given what their APIs listed,
+/// and writes the changes in `clients.yaml`. Returns whether it was changed.
+fn choose_and_save(
+    candidates: Vec<Candidate>,
+    results: Vec<(String, Result<Vec<ModelData>>)>,
+) -> Result<bool> {
     let path = paths::clients_file();
     let content = match path.exists() {
         true => fs::read_to_string(&path)?,
@@ -151,6 +160,52 @@ pub async fn activate_models(mut candidates: Vec<Candidate>) -> Result<bool> {
         return Ok(false);
     }
     save(&content, &changes)
+}
+
+/// `models.sync_on_startup`: asks the clients of `clients.yaml` for their models and keeps
+/// them in the cache. When some changed, says so in a floating window and offers the same
+/// choice as `--sync-models`; when none did, only the log says they are up to date. Only the
+/// listed clients are asked: those are the providers the user configured, and their models
+/// request carries no conversation — see docs/privacy.md.
+pub async fn sync_on_startup(settings: &Settings) -> Result<()> {
+    let (entries, user_agent) = {
+        let providers = settings.providers.read();
+        (providers.clients.clone(), providers.user_agent.clone())
+    };
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let (results, changes) = sync_models_report(&entries, user_agent.as_deref()).await?;
+    if changes.is_empty() {
+        log::info!("The models of {} client(s) are up to date", entries.len());
+        return Ok(());
+    }
+    let added: usize = changes.iter().map(|v| v.added.len()).sum();
+    let removed: usize = changes.iter().map(|v| v.removed.len()).sum();
+    log::info!("Model sync: {added} new, {removed} gone");
+    let mut lines = vec![];
+    for change in &changes {
+        for model in &change.added {
+            lines.push(format!("+ {}: {model}", change.client));
+        }
+        for model in &change.removed {
+            lines.push(format!("- {}: {model}", change.client));
+        }
+    }
+    let title = format!("Models changed: {added} new, {removed} gone");
+    ui::show_window(&title, &lines);
+    if ui::confirm("Update clients?", true) != Some(true) {
+        return Ok(());
+    }
+    let candidates = entries
+        .iter()
+        .map(|entry| Candidate {
+            entry: entry.clone(),
+            is_listed: true,
+        })
+        .collect();
+    choose_and_save(candidates, results)?;
+    Ok(())
 }
 
 fn choose_endpoint(entry: &mut ProviderEntry) -> Result<()> {

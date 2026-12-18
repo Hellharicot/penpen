@@ -10,6 +10,9 @@ models:
   chat: ''                        # Empty: the first active one
   code: null                      # For CODE mode. Unset: the one to chat
   compress: null                  # To compress sessions. Unset: the one to chat
+  sync_on_startup: false          # true: at launch, ask the clients of clients.yaml for their
+                                  # models, and offer to update clients.yaml when some changed.
+                                  # Only read at launch. See docs/privacy.md
 
 # ---- What PenPen starts with ----
 start:

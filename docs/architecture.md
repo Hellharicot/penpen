@@ -7,7 +7,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 | Module | What it does |
 | --- | --- |
 | `main.rs`, `cli.rs` | The command line: it sets up a conversation, then opens the TUI (or runs piped input plain), or answers `--info` and `--list-*` |
-| `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models`: providers, keys, endpoints, active models |
+| `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models` / `:sync` / `models.sync_on_startup`: providers, keys, endpoints, active models, and the cache of what the APIs list |
 | `acp/` | `penpen acp`: CHAT for editors, with the Agent Client Protocol on stdio |
 | `tui/` | The Ratatui terminal UI: Design/Build buffers, input box, inline & overlay modals, diff viewer, mascot, mouse selection |
 | `repl/` | Interactive commands (`:agent`, `:session`, `:auto`…) and completion |

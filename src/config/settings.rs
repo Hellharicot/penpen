@@ -48,6 +48,10 @@ pub struct ModelDefaults {
     pub code: Option<String>,
     /// To compress sessions. The one to chat, when unset.
     pub compress: Option<String>,
+    /// Ask the clients of `clients.yaml` for their models at launch, and offer to update
+    /// `clients.yaml` when some changed. Off by default: PenPen then contacts no provider
+    /// unless you ask. See docs/privacy.md.
+    pub sync_on_startup: bool,
 }
 
 impl Default for ModelDefaults {
@@ -56,6 +60,7 @@ impl Default for ModelDefaults {
             chat: DEFAULT_CHAT_MODEL.into(),
             code: Some(DEFAULT_CODE_MODEL.into()),
             compress: None,
+            sync_on_startup: false,
         }
     }
 }
@@ -890,6 +895,9 @@ pub struct RunFlags {
     pub system_prompt_date: bool,
     /// Session-scoped auto-approval mode (never loaded from or written to disk).
     pub auto_mode: AutoMode,
+    /// From `models.sync_on_startup`. Only read at launch: ask the clients of `clients.yaml`
+    /// for their models, and offer to update `clients.yaml` when some changed.
+    pub sync_on_startup: bool,
     /// Answers with the messages instead of calling a provider.
     #[cfg(test)]
     pub echo: bool,
@@ -903,6 +911,7 @@ impl Default for RunFlags {
             stream: true,
             system_prompt_date: DEFAULT_SYSTEM_PROMPT_DATE,
             auto_mode: AutoMode::Normal,
+            sync_on_startup: false,
         }
     }
 }

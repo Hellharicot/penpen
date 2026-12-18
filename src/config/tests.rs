@@ -163,6 +163,11 @@ fn environment_variables_win_over_the_file() {
     assert_eq!(settings.sessions.read().compress_keep_last, 8);
     assert!(with("PENPEN_HISTORY_NOPE", "8", "").is_err());
     with("PENPEN_TOOLS_DIR", "/tmp", "").unwrap();
+    let (settings, models) = with("PENPEN_MODELS_SYNC_ON_STARTUP", "true", "").unwrap();
+    assert!(models.sync_on_startup && settings.run.read().sync_on_startup);
+    assert!(!load("").1.sync_on_startup, "off by default");
+    let (_, models) = load("models: { sync_on_startup: true }\n");
+    assert!(models.sync_on_startup);
 }
 
 /// The examples show the default of each setting: they must stay valid, and true.

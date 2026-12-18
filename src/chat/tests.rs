@@ -883,6 +883,7 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
             chat: String::new(),
             code: None,
             compress: None,
+            sync_on_startup: false,
         },
     ));
     config.settings.providers.write().clients = vec![ProviderEntry::new(

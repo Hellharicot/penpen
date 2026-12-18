@@ -126,6 +126,7 @@ fn commands() -> Vec<ReplCommand> {
         c(":set", "Show or change the settings, until you leave", always, Plain(general::set)),
         c(":auto", "Show or switch auto-approval mode (Shift+Tab)", always, Plain(general::auto)),
         c(":model", "Choose the model, or switch to one", always, Plain(general::model)).shortcut(":m"),
+        c(":sync", "Ask the providers for their models, and update clients.yaml", always, Async(general::sync)),
         c(":stats", "Show the tokens, cache hits, cost and rounds", always, Plain(session::stats)),
         // Messages
         c(":files", "Show attached files, or attach files, dirs, URLs or `commands`", always, Async(reply::file)).shortcut(":f"),
@@ -463,7 +464,7 @@ mod tests {
             .iter()
             .filter(|v| !v.name.contains(' '))
             .count();
-        assert_eq!(count, 28, "few enough to know them all");
+        assert_eq!(count, 29, "few enough to know them all");
     }
 
     #[test]
@@ -531,7 +532,8 @@ mod tests {
             assert!(is_valid(name, code) && !is_valid(name, chat), "{name}");
         }
         for name in [
-            ":help", ":info", ":config", ":model", ":stats", ":files", ":set", ":auto", ":exit",
+            ":help", ":info", ":config", ":model", ":sync", ":stats", ":files", ":set", ":auto",
+            ":exit",
         ] {
             assert!(is_valid(name, code) && is_valid(name, chat), "{name}");
         }
