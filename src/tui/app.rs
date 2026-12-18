@@ -1583,7 +1583,7 @@ impl TuiApp {
                 (KeyCode::Esc, _)
                 | (KeyCode::Char('q'), KeyModifiers::NONE)
                 | (KeyCode::Enter, KeyModifiers::NONE)
-                | (KeyCode::Char('b'), KeyModifiers::ALT)
+                | (KeyCode::Char('p'), KeyModifiers::ALT)
                 | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
                     self.close_plan_overlay();
                 }
@@ -1715,20 +1715,19 @@ impl TuiApp {
             }
             (KeyCode::Char('p'), KeyModifiers::ALT) => {
                 if self.status.is_dev {
+                    self.toggle_plan_overlay();
+                }
+                return AppCommand::None;
+            }
+            (KeyCode::Char('b'), KeyModifiers::ALT) => {
+                if self.status.is_dev {
                     self.show_progress = !self.show_progress;
                     let state = if self.show_progress { "shown" } else { "hidden" };
                     self.set_notice(format!("Progress panel {state}"));
                 }
                 return AppCommand::None;
             }
-            (KeyCode::Char('b'), KeyModifiers::ALT) => {
-                if self.status.is_dev {
-                    self.toggle_plan_overlay();
-                }
-                return AppCommand::None;
-            }
-            (KeyCode::Char('r'), KeyModifiers::ALT)
-            | (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
+            (KeyCode::Char('r'), KeyModifiers::ALT) => {
                 self.show_thinking = !self.show_thinking;
                 for buf in &mut self.buffers {
                     buf.clear_thinking_fold_overrides();
@@ -1740,8 +1739,7 @@ impl TuiApp {
                 self.set_notice(format!("Reasoning {state}"));
                 return AppCommand::None;
             }
-            (KeyCode::Char('t'), KeyModifiers::ALT)
-            | (KeyCode::Char('z'), KeyModifiers::ALT) => {
+            (KeyCode::Char('t'), KeyModifiers::ALT) => {
                 self.fold_tools = !self.fold_tools;
                 let fold = self.fold_tools;
                 for buf in &mut self.buffers {
@@ -2691,7 +2689,7 @@ mod tests {
         app.status.is_dev = true;
         app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::ALT));
         assert!(app.split);
-        app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
         assert!(!app.show_thinking);
         let cmd = app.handle_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::ALT));
         assert_eq!(cmd, AppCommand::ToggleMouse(false));
@@ -3020,7 +3018,7 @@ mod tests {
             },
         });
         assert!(!app.fold_tools);
-        // Alt+T folds tools (and Alt+Z stays as an alias).
+        // Alt+T folds tools.
         app.handle_key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::ALT));
         assert!(app.fold_tools);
         assert!(app.buffer(CircuitId::Design).default_fold_tools);
@@ -3033,10 +3031,7 @@ mod tests {
             .collect();
         assert!(folded.iter().any(|l| l.contains("2 lines")), "{folded:?}");
 
-        app.handle_key(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT));
-        assert!(!app.fold_tools);
-
-        // Alt+R toggles reasoning (and Ctrl+T stays as an alias).
+        // Alt+R toggles reasoning.
         app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
         assert!(!app.show_thinking);
         app.handle_key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::ALT));
@@ -3596,7 +3591,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_overlay_opens_via_alt_b_or_sidebar_click_scrolls_and_closes() {
+    fn plan_overlay_opens_via_alt_p_or_sidebar_click_scrolls_and_closes() {
         use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
         use ratatui::layout::Rect;
 
@@ -3607,8 +3602,8 @@ mod tests {
         app.plan_overlay_max_scroll = 25;
         app.plan_overlay_page_h = 10;
 
-        // Alt+B toggles overlay on.
-        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        // Alt+P toggles overlay on.
+        app.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::ALT));
         assert!(app.plan_overlay_open);
 
         // Scrolling keys work while overlay is open.
@@ -3656,6 +3651,11 @@ mod tests {
         // Esc closes it.
         app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!app.plan_overlay_open);
+
+        // Alt+B toggles the synthetic Plan & Backlog sidebar.
+        assert!(app.show_progress);
+        app.handle_key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::ALT));
+        assert!(!app.show_progress);
     }
 
     #[test]

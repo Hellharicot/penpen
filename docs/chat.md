@@ -18,7 +18,7 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 - **Messages:** `:file`, `:retry`, `:copy`
 - **PenPen:** `:help`, `:info`, `:config`, `:clients`, `:set`, `:model`, `:auto`, `:stats`, `:exit`
 - **CODE mode:** `:code`, `:chat`, `:plan`, `:finish`, `:open`, `:answer`, `:stop`, `:resume`, `:archive delete`
-- **Shortcuts:** `:a` (`:agent`), `:f` (`:files`), `:m` (`:model`), `:s` (`:session`), `:n` (`:new`), `:t` (`:tab`), `:to` (`:tab new`), `:tc` (`:tab close`), `:tn` (`:tab next`), `:tp` (`:tab prev`), `:y` (`:copy`), `:o` (`:open`), `:w` (`:save`), `:wq` (save and exit), `:q` (`:exit`)
+- **Shortcuts:** `:a` (`:agent`), `:f` (`:files`), `:h` (`:help`), `:m` (`:model`), `:s` (`:session`), `:n` (`:new`), `:t` (`:tab`), `:to` (`:tab new`), `:tc` (`:tab close`), `:tn` (`:tab next`), `:tp` (`:tab prev`), `:y` (`:copy`), `:o` (`:open`), `:w` (`:save`), `:wq` (save and exit), `:q` (`:exit`)
 
 ### Keyboard and Mouse Shortcuts
 
@@ -31,10 +31,10 @@ A command is a thing, then what to do with it: `:session save`. The thing alone 
 | `Alt+1`..`Alt+9` (`F1`..`F9`) | Switch chat tabs in CHAT mode, or Design/Plan/Build circuits in CODE mode |
 | `Alt+Tab` / `Alt+]` / `Alt+[` | Cycle next / previous chat tab in CHAT mode, or circuits in CODE mode (`Ctrl+PageUp`/`PageDown` also work) |
 | `Alt+S` | Toggle side-by-side split view (3 panes on wide terminals, 2 panes on narrower ones) |
-| `Alt+P` | Toggle the synthetic Plan & Backlog sidebar in CODE mode |
-| `Alt+B` | Open the full untruncated Plan & Backlog view in CODE mode (or click the sidebar) |
-| `Alt+R` / `Ctrl+T` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
-| `Alt+T` / `Alt+Z` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
+| `Alt+P` | Open the full untruncated Plan & Backlog view in CODE mode (or click the sidebar) |
+| `Alt+B` | Toggle the synthetic Plan & Backlog sidebar in CODE mode |
+| `Alt+R` | Toggle reasoning blocks globally (clicking a reasoning header toggles it individually) |
+| `Alt+T` | Fold / unfold all tool call details globally (clicking a tool header toggles it individually) |
 | `Alt+A` | Open the next pending background prompt (inactive chat tab in CHAT mode, Plan/Build in CODE mode) |
 | `Alt+M` | Toggle mouse capture (for native terminal selection) |
 | Click & drag | Select text directly in panes or diffs and copy automatically (clipboard + OSC 52 fallback) |
