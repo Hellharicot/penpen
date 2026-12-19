@@ -11,6 +11,7 @@ homepage = "https://github.com/hellharicot/penpen"
 repository = "https://github.com/hellharicot/penpen"
 categories = ["command-line-utilities"]
 keywords = ["llm", "cli", "tui", "agent-harness", "multi-agent"]
+exclude = [".github/", ".gitignore", "CONTRIBUTING.md", "docs/", "tests/", "clippy.toml", ".cargo/config.toml"]
 
 [dependencies]
 anyhow = "1.0.69"
