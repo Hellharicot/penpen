@@ -3058,6 +3058,9 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         match outcome {
             Ok(CloseOutcome::NewFeature { archive }) => {
                 crate::harness::activity::set_last_log_dir(archive.clone());
+                if let Err(err) = crate::harness::activity::write_summary(&archive) {
+                    say!(Warning, "Could not summarize logs: {err:#}");
+                }
                 match action {
                     CloseAction::Merge if merges_each => {
                         mascot::say(Eye::Happy, OK, "The feature is closed.")

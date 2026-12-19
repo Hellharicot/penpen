@@ -613,14 +613,17 @@ async fn maybe_compress_code_session(
         ret = compress_code_session(config, role, session, model, in_tool_loop) => ret,
     };
     match outcome {
-        Ok(Some(tokens)) => {
+        Ok(Some((before, after))) => {
             let threshold = config.settings.compression_for_code_agent(role).threshold;
+            let delta = after as isize - before as isize;
             crate::harness::activity::log_event(
                 &config.settings.harness,
                 role,
                 "compress",
                 "",
-                &format!("compressed session from {tokens} tokens (threshold {threshold})"),
+                &format!(
+                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
+                ),
                 &model.id(),
                 0,
                 0,
