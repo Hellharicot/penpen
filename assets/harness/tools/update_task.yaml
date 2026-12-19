@@ -1,11 +1,17 @@
 name: update_task
-description: Updates a task in backlog.yaml.
+description: Updates a pending, unstarted task in backlog.yaml. Only the given fields change; unknown parameters and invalid field types are rejected. A closed task (done, accepted, or superseded) or a task that has already started cannot be updated.
 parameters:
   type: object
   properties:
     task_id:
       type: string
       description: Task identifier (e.g. T-1).
+    title:
+      type: string
+      description: New title (must be non-empty).
+    description:
+      type: string
+      description: New description in plain text (JSON `\n` escapes are decoded to line breaks; do not include YAML block indicators like `|-`).
     depends_on:
       type: array
       items:

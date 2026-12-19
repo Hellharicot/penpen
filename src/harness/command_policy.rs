@@ -20,9 +20,9 @@ const MAX_GLOB_MATCHES: usize = 5000;
 const ONLY_NAMES: [&str; 3] = ["find", "ls", "test"];
 
 /// Nothing here can write a file or run another program, whatever the arguments.
-const HARMLESS: [&str; 13] = [
-    "cat", "du", "echo", "false", "head", "ls", "printf", "pwd", "tail", "test", "true", "wc",
-    "which",
+const HARMLESS: [&str; 15] = [
+    "cat", "du", "echo", "false", "head", "ls", "nl", "printf", "pwd", "stat", "tail", "test",
+    "true", "wc", "which",
 ];
 
 /// These only print or compare their arguments.
@@ -157,6 +157,73 @@ const GIT_LS_TREE: Options = Options {
     ],
 };
 
+/// Not `-C` (compiles magic files), `-m` (loads arbitrary magic files), nor `-L` (follows links).
+#[rustfmt::skip]
+const FILE: Options = Options {
+    short: "bEIkNnrsvz",
+    short_with_value: "F",
+    long: &[
+        "brief", "dereference-no", "extension", "keep-going", "mime", "mime-encoding",
+        "mime-type", "no-pad", "print0", "separator", "version",
+    ],
+};
+
+/// Not `-O`/`--open-files-in-pager`, which runs a program.
+#[rustfmt::skip]
+const GIT_GREP: Options = Options {
+    short: "0123456789EFGHILPacfhilnoqsvwxz",
+    short_with_value: "ABCem",
+    long: &[
+        "after-context", "all-match", "and", "basic-regexp", "before-context", "break",
+        "cached", "color", "column", "context", "count", "extended-regexp", "files-with-matches",
+        "files-without-match", "fixed-strings", "full-name", "function-context", "heading",
+        "ignore-case", "invert-match", "line-number", "max-count", "max-depth", "no-color",
+        "no-index", "no-line-number", "no-recursive", "not", "null", "only-matching", "or",
+        "perl-regexp", "quiet", "recursive", "show-function", "text", "threads", "untracked",
+        "word-regexp",
+    ],
+};
+
+/// Only to list tags (never create or delete them).
+#[rustfmt::skip]
+const GIT_TAG: Options = Options {
+    short: "iln",
+    short_with_value: "",
+    long: &[
+        "color", "contains", "format", "ignore-case", "list", "merged", "no-color",
+        "no-contains", "no-merged", "points-at", "sort",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_REV_LIST: Options = Options {
+    short: "0123456789q",
+    short_with_value: "n",
+    long: &[
+        "abbrev", "abbrev-commit", "after", "all", "author", "before", "boundary", "branches",
+        "cherry-mark", "cherry-pick", "committer", "count", "date-order", "first-parent",
+        "format", "grep", "invert-grep", "left-right", "max-count", "merges", "no-merges",
+        "objects", "oneline", "pretty", "quiet", "remotes", "reverse", "since", "skip", "tags",
+        "topo-order", "until",
+    ],
+};
+
+#[rustfmt::skip]
+const GIT_DIFF_TREE: Options = Options {
+    short: "0123456789BCDEFMPWabcfgimpqrstuwz",
+    short_with_value: "GLSUln",
+    long: &[
+        "abbrev", "abbrev-commit", "binary", "cc", "check", "color", "color-words",
+        "compact-summary", "diff-algorithm", "diff-filter", "dirstat", "exit-code",
+        "find-copies", "find-renames", "format", "full-index", "function-context",
+        "histogram", "ignore-all-space", "ignore-blank-lines", "ignore-space-at-eol",
+        "ignore-space-change", "minimal", "name-only", "name-status", "no-color",
+        "no-commit-id", "no-ext-diff", "no-patch", "no-prefix", "no-renames", "no-textconv",
+        "numstat", "oneline", "patch", "patience", "pretty", "quiet", "raw", "recursive",
+        "relative", "root", "shortstat", "stat", "summary", "text", "unified", "word-diff",
+    ],
+};
+
 /// Without any name, or it would create a branch.
 const GIT_BRANCH: Options = Options {
     short: "arv",
@@ -262,7 +329,7 @@ impl CommandPolicy {
             .canonicalize()
             .map_err(|err| format!("the project folder is unreadable: {err}"))?;
         Ok(Self {
-            hides_dotfiles: true,
+            hides_dotfiles: !settings.read_dotfiles,
             root,
             read: parse_entries("read_commands", &settings.read_commands)?,
             oracle: parse_entries("test_commands", &settings.test_commands)?,
@@ -378,7 +445,7 @@ impl CommandPolicy {
             .check_built_in(argv, cwd)
             .and_then(|()| self.check_dotfiles(argv, cwd));
         match checked {
-            Ok(()) => Ok(false),
+            Ok(()) => Ok(is_listed(&self.oracle)),
             Err(_) if is_listed(&self.oracle) => Ok(true),
             Err(reason) => Err(reason),
         }
@@ -388,9 +455,10 @@ impl CommandPolicy {
         let (program, args) = (argv[0].as_str(), &argv[1..]);
         match program {
             "cd" => return Err("`cd` is only accepted at the start of the line".into()),
+            "file" => FILE.check("file", args)?,
             "find" => check_find(args)?,
             "git" => check_git(args)?,
-            "grep" => GREP.check("grep", args)?,
+            "grep" => check_grep(args)?,
             "rg" => RG.check("rg", args)?,
             "sort" => SORT.check("sort", args)?,
             "uniq" => {
@@ -401,15 +469,46 @@ impl CommandPolicy {
             }
             _ if HARMLESS.contains(&program) => {}
             _ if program.contains('=') => {
-                return Err(format!("`{program}` sets a variable"));
+                return Err(format!(
+                    "`{program}` sets a variable, which is not allowed in `run_read`. Pass options directly instead."
+                ));
             }
             _ => {
-                return Err(format!("`{program}` is not allowed here.{TRY_LISTED}"));
+                return Err(refused_program_message(program));
             }
         }
         if !IGNORES_PATHS.contains(&program) {
-            for arg in args {
-                self.check_path(arg, cwd)?;
+            if program == "find" {
+                let mut skip_pattern = false;
+                for arg in args {
+                    if skip_pattern {
+                        skip_pattern = false;
+                        continue;
+                    }
+                    if matches!(
+                        arg.as_str(),
+                        "-path"
+                            | "-ipath"
+                            | "-wholename"
+                            | "-name"
+                            | "-iname"
+                            | "-regex"
+                            | "-iregex"
+                    ) {
+                        skip_pattern = true;
+                        continue;
+                    }
+                    self.check_path(arg, cwd)?;
+                }
+            } else {
+                for arg in args {
+                    self.check_path(arg, cwd)?;
+                    if program == "git" && dotfiles::is_private_git_arg(arg) {
+                        return Err(format!(
+                            "`{arg}` belongs to PenPen: use the tools that read its documents"
+                        ));
+                    }
+                }
             }
         }
         Ok(())
@@ -448,7 +547,12 @@ impl CommandPolicy {
                 }
                 if self.is_private(&path) {
                     return Err(format!(
-                        "`{candidate}` belongs to PenPen: use the tools that read its documents"
+                        "`{candidate}` belongs to PenPen: use the tools that read its documents (note: `find` skips `.penpen/` automatically)"
+                    ));
+                }
+                if dotfiles::is_penpen_env(&path) {
+                    return Err(format!(
+                        "`{candidate}` is PenPen's own `.env` and cannot be read even with `read_dotfiles: true`"
                     ));
                 }
             }
@@ -504,6 +608,105 @@ impl Options {
     }
 }
 
+fn refused_program_message(program: &str) -> Reason {
+    match program {
+        "sed" => "`sed` is not allowed here. Use `head`, `tail`, `nl`, `grep`, or `rg` to inspect specific lines.".into(),
+        "awk" => "`awk` is not allowed here. Use `grep`, `rg`, `head`, `tail`, `sort`, or `uniq` instead.".into(),
+        _ => format!("`{program}` is not allowed here.{TRY_LISTED}"),
+    }
+}
+
+fn check_grep(args: &[String]) -> Result<(), Reason> {
+    let mut takes_value = false;
+    for arg in args {
+        if takes_value {
+            takes_value = false;
+            continue;
+        }
+        if arg == "--" {
+            // Do not skip checking later args in case `--` is consumed or rejected by `grep`,
+            // though here it is not preceded by a value option.
+            continue;
+        }
+        if let Some(long) = arg.strip_prefix("--") {
+            if !GREP.accepts(arg) {
+                return Err(format!("`{arg}` is not an allowed option of `grep`"));
+            }
+            if matches!(
+                long,
+                "regexp" | "file" | "max-count" | "after-context" | "before-context" | "context"
+            ) {
+                takes_value = true;
+            }
+            continue;
+        }
+        if arg.starts_with('-') {
+            let mut consumes_rest = false;
+            for (idx, ch) in arg[1..].char_indices() {
+                if GREP.short_with_value.contains(ch) {
+                    consumes_rest = true;
+                    takes_value = idx + ch.len_utf8() == arg.len() - 1;
+                    break;
+                }
+                if ch == 'R' {
+                    return Err(format!(
+                        "`{arg}` is not an allowed option of `grep`: use `-r` instead of `-R` (symlinks are not followed)."
+                    ));
+                }
+            }
+            if consumes_rest {
+                continue;
+            }
+        }
+        if !GREP.accepts(arg) {
+            return Err(format!("`{arg}` is not an allowed option of `grep`"));
+        }
+    }
+    Ok(())
+}
+
+fn check_git_tag(args: &[String]) -> Result<(), Reason> {
+    GIT_TAG.check("git tag", args)?;
+    let mut has_list = false;
+    let mut has_positional = false;
+    let mut takes_value = false;
+    for arg in args {
+        if takes_value {
+            takes_value = false;
+            continue;
+        }
+        if matches!(
+            arg.as_str(),
+            "--contains"
+                | "--no-contains"
+                | "--merged"
+                | "--no-merged"
+                | "--points-at"
+                | "--sort"
+                | "--format"
+                | "--color"
+                | "-n"
+        ) {
+            takes_value = true;
+            continue;
+        }
+        if arg == "--list" || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('l')) {
+            has_list = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        has_positional = true;
+    }
+    if has_positional && !has_list {
+        return Err(
+            "`git tag` only lists tags here (use `git tag -l` or `git tag --list`).".into(),
+        );
+    }
+    Ok(())
+}
+
 fn check_git(args: &[String]) -> Result<(), Reason> {
     let args = match args {
         [first, rest @ ..] if first == "--no-pager" => rest,
@@ -514,11 +717,20 @@ fn check_git(args: &[String]) -> Result<(), Reason> {
     };
     let options = match subcommand.as_str() {
         "log" | "diff" | "show" => GIT_HISTORY,
+        "diff-tree" => GIT_DIFF_TREE,
+        "grep" => GIT_GREP,
+        "rev-list" => GIT_REV_LIST,
         "status" => GIT_STATUS,
         "blame" => GIT_BLAME,
         "ls-files" => GIT_LS_FILES,
         "ls-tree" => GIT_LS_TREE,
+        "tag" => return check_git_tag(args),
         "branch" if args.iter().all(|v| v.starts_with('-')) => GIT_BRANCH,
+        "branch" => {
+            return Err(format!(
+                "`git branch` only lists branches here (no branch names or write flags).{TRY_LISTED}"
+            ));
+        }
         "rev-parse" => GIT_REV_PARSE,
         _ => {
             return Err(format!(
@@ -535,6 +747,15 @@ fn check_find(args: &[String]) -> Result<(), Reason> {
         .iter()
         .find(|v| v.starts_with('-') && !FIND.contains(&v.as_str()) && !is_age(v))
     {
+        Some(arg) if matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") => Err(format!(
+            "`{arg}` is not allowed in `find` because it runs commands. Pipe `find` into another read command instead."
+        )),
+        Some(arg) if matches!(arg.as_str(), "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls") => Err(format!(
+            "`{arg}` is not allowed in `find` because it modifies or writes files."
+        )),
+        Some(arg) if arg == "-L" => Err(
+            "`-L` is not allowed in `find` because it follows symlinks outside the project.".into(),
+        ),
         Some(arg) => Err(format!("`{arg}` is not an allowed option of `find`")),
         None => Ok(()),
     }
@@ -1209,5 +1430,60 @@ mod tests {
                 .unwrap_or_else(|| panic!("{entry:?} accepted"));
             assert!(reason.contains("test_commands"), "{reason}");
         }
+    }
+
+    #[test]
+    fn read_commands_find_penpen_and_error_hints() {
+        let project = Project::new("new_reads");
+        let root = project.dir.join("project");
+        fs::create_dir_all(root.join(".penpen/harness")).unwrap();
+        fs::write(root.join(".penpen/harness/backlog.yaml"), "").unwrap();
+        fs::write(root.join(".env"), "SECRET=1").unwrap();
+        fs::write(root.join("a.txt"), "hello").unwrap();
+
+        for line in [
+            "nl -ba a.txt",
+            "stat a.txt",
+            "file -b --mime-type a.txt",
+            "git grep -n hello",
+            "git tag",
+            "git tag -l",
+            "git tag -l 'v*'",
+            "git tag --contains HEAD",
+            "git rev-list --count HEAD",
+            "git diff-tree --no-commit-id --name-only -r HEAD",
+            "find . -path './.penpen' -prune",
+            "find . -not -path './.penpen/*' -type f",
+        ] {
+            project.plan(line);
+        }
+
+        for (line, expected) in [
+            ("file -C a.txt", "not an allowed option"),
+            ("file -m a.txt a.txt", "not an allowed option"),
+            ("file -L a.txt", "not an allowed option"),
+            ("git tag v1.0", "only lists tags"),
+            ("git tag --format -l v1", "only lists tags"),
+            ("git tag -d v1.0", "not an allowed option"),
+            ("git branch new", "only lists branches"),
+            ("grep -R foo .", "use `-r` instead of `-R`"),
+            ("grep -e -- -R .", "use `-r` instead of `-R`"),
+            ("sed -n '1,5p' a.txt", "Use `head`, `tail`, `nl`"),
+            ("python3 -c 'print(1)'", "not allowed here"),
+            ("find . -exec rm {} +", "runs commands"),
+            ("find .penpen -type f", "belongs to PenPen"),
+        ] {
+            let reason = project.policy.check(line).expect_err(line);
+            assert!(reason.contains(expected), "{line}: {reason}");
+        }
+
+        let settings = HarnessSettings {
+            read_dotfiles: true,
+            ..Default::default()
+        };
+        let policy = CommandPolicy::new(&settings, &root).unwrap();
+        assert!(policy.check("cat .env").is_ok());
+        assert!(policy.check("cat .penpen/harness/backlog.yaml").is_err());
+        assert!(policy.check("git show HEAD~1:.penpen/harness/state.yaml").is_err());
     }
 }

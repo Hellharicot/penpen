@@ -186,16 +186,17 @@ impl Input {
         if !settings.tools.read().function_calling {
             return vec![];
         }
+        let root = self.config.project().unwrap_or_default();
         if let Some(native_tools) = &self.config.native_tools {
             self.config
                 .tool_registry
                 .write()
-                .sync_native_toolkits(native_tools.toolkits(settings));
+                .sync_native_toolkits(native_tools.toolkits(settings, &root));
         }
         let conversation = self.config.conversation.read();
         let mut functions = conversation.select_functions(self.role());
         if let Some(native_tools) = &self.config.native_tools {
-            native_tools.describe(&mut functions, settings);
+            native_tools.describe(&mut functions, settings, &root);
         }
         if self.with_agent {
             functions.extend(delegate_declaration(&conversation));

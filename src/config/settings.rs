@@ -879,6 +879,8 @@ pub struct HarnessSettings {
     pub activity_log_max_lines: usize,
     /// Longest command line the harness accepts, in characters.
     pub max_command_length: usize,
+    /// Lets `run_read` read dotfiles (still never PenPen's own `.env` or `.penpen/`).
+    pub read_dotfiles: bool,
 }
 
 impl HarnessSettings {
@@ -954,6 +956,7 @@ impl Default for HarnessSettings {
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
             max_command_length: DEFAULT_MAX_COMMAND_LENGTH,
+            read_dotfiles: false,
         }
     }
 }

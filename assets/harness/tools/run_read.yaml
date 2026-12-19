@@ -1,14 +1,17 @@
 name: run_read
 description: >-
-  Reads the project with a command, without asking the user: ls, cat, head, tail, wc, du,
-  grep, rg, find, sort, uniq, which, echo, printf, test, pwd, and git status, log, diff,
-  show, blame, ls-files, ls-tree, branch (to list) or rev-parse. Runs at the project root. Commands can be joined with |,
-  &&, || and ;, and a line can start with `cd <folder> &&`. Output can only be redirected
-  to /dev/null or with 2>&1. Variables, $(...), other redirections and paths outside the
-  project are refused; the error says why, so correct the command rather than retrying it.
-  Dotfiles, such as .env or what is in .github, are left out of searches and diffs, and are
-  not read.
-  The result has the exit code of each command.
+  Reads the project with a command, without asking the user: ls, cat, head, tail, nl, wc, du,
+  stat, file, grep (use -r, not -R), rg, find, sort, uniq, which, echo, printf, test, pwd,
+  and git status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list,
+  tag (to list), branch (to list) or rev-parse. Runs at the project root. Commands can be
+  joined with |, &&, || and ;, and a line can start with `cd <folder> &&`. Output can only be
+  redirected to /dev/null or with 2>&1. Variables, $(...), other redirections, interpreters
+  (python3, sed, awk), find -exec/-delete, grep -R, and paths outside the project are refused;
+  use head/tail/nl/grep/rg instead of sed. The error says why, so correct the command rather
+  than retrying it. `.penpen/` and dotfiles (such as .env or what is in .github) are excluded
+  automatically from searches, find, and diffs unless `read_dotfiles: true` is configured
+  (PenPen's own `.env` and `.penpen/` are never read). The result has the exit code of each
+  command.
 parameters:
   type: object
   properties:

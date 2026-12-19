@@ -1,4 +1,4 @@
-//! Agent activity log: `activity.csv`, next to the blackboard. Archived with it.
+//! Agent activity log: `logs.csv`, next to the blackboard. Archived with it.
 //!
 //! Each row says what it is about in `subject`: the deliverable, and the task within it
 //! (`D-2/T-5`), as the harness set it before the agents ran. The rows of `harness` are
@@ -14,11 +14,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub const ACTIVITY_FILE: &str = "activity.csv";
+pub const ACTIVITY_FILE: &str = "logs.csv";
 
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
-
-pub const READ_ACTIVITY_MAX_LINES: usize = 200;
 
 pub const ACTIVITY_HEADER: &str = "timestamp,lane,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
 
@@ -173,24 +171,16 @@ pub fn current_phase_str(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub fn read_activity_tail(dir: &Path, n: usize) -> Result<String> {
-    let path = activity_path(dir);
-    if !path.exists() {
-        return Ok(String::new());
-    }
-    let cap = n.clamp(1, READ_ACTIVITY_MAX_LINES);
-    let file = File::open(&path).with_context(|| format!("Unable to open `{}`", path.display()))?;
-    let lines: Vec<String> = BufReader::new(file)
-        .lines()
-        .collect::<std::io::Result<_>>()?;
-    let start = lines.len().saturating_sub(cap);
-    Ok(lines[start..].join("\n"))
-}
-
-/// What all the agents of the session spent, with the rows that were rotated.
+/// What all the agents of the session spent, with rotated and legacy (`activity.csv`) rows.
 pub fn total_usage(dir: &Path) -> TokenUsage {
     let mut total = TokenUsage::default();
-    for path in [dir.join(format!("{ACTIVITY_FILE}.1")), activity_path(dir)] {
+    let files = [
+        dir.join("activity.csv.1"),
+        dir.join("activity.csv"),
+        dir.join(format!("{ACTIVITY_FILE}.1")),
+        activity_path(dir),
+    ];
+    for path in files {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let event_col = text
             .lines()
@@ -300,7 +290,7 @@ pub fn current_rss_kb() -> Option<u64> {
 }
 
 /// A step of the harness, not of an agent. The resident memory of the process is
-/// recorded with it, so a run can be profiled from `activity.csv` alone.
+/// recorded with it, so a run can be profiled from `logs.csv` alone.
 pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &str) {
     if let Some(rss_kb) = current_rss_kb() {
         log_event(
@@ -317,6 +307,29 @@ pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &st
         );
     }
     log_event(harness, "harness", event, "", detail, "", 0, 0, 0, 0.0);
+}
+
+/// The archived log directory to summarize on exit when a feature is closed and quit.
+static LAST_LOG_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn set_last_log_dir(dir: PathBuf) {
+    *LAST_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner()) = Some(dir);
+}
+
+pub fn take_last_log_dir() -> Option<PathBuf> {
+    LAST_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner()).take()
+}
+
+pub fn has_activity_log(dir: &Path) -> bool {
+    [ACTIVITY_FILE, "logs.csv.1", "activity.csv", "activity.csv.1"]
+        .iter()
+        .any(|name| dir.join(name).exists())
+}
+
+/// Summarizes the harness log files in `dir` (including rotated and legacy `activity.csv`).
+/// Returns `Ok(None)` when no log file exists in `dir`.
+pub fn summarize_log(dir: &Path) -> Result<Option<String>> {
+    crate::harness::activity_summary::summarize_dir(dir)
 }
 
 #[cfg(test)]
@@ -422,14 +435,14 @@ mod tests {
     }
 
     #[test]
-    fn rotation_creates_activity_csv_1() {
+    fn rotation_creates_logs_csv_1() {
         let dir = temp_dir("rotation");
         for i in 0..5 {
             append_activity(&dir, 5, "p", "r", "e", "", "", "", i, 0, 0, i, 0.0).unwrap();
         }
         append_activity(&dir, 5, "p", "r", "e", "", "", "", 99, 0, 0, 99, 0.0).unwrap();
-        let rotated = dir.join("activity.csv.1");
-        assert!(rotated.exists(), "activity.csv.1 must exist after rotation");
+        let rotated = dir.join("logs.csv.1");
+        assert!(rotated.exists(), "logs.csv.1 must exist after rotation");
         let current = fs::read_to_string(activity_path(&dir)).unwrap();
         assert!(
             current.starts_with(ACTIVITY_HEADER),
@@ -464,7 +477,7 @@ mod tests {
         let quote = "p,D-1,dev,llm_round, read from the log";
         log("tool_result", quote, 900, 90, 9, 9.0);
         log("llm_round", "round 2, no price", 1, 0, 1, 0.0);
-        std::fs::rename(dir.join(super::ACTIVITY_FILE), dir.join("activity.csv.1")).unwrap();
+        std::fs::rename(dir.join(super::ACTIVITY_FILE), dir.join("logs.csv.1")).unwrap();
         log("llm_round", "round 3", 10, 0, 1, 0.0);
         let usage = super::total_usage(&dir);
         assert_eq!((usage.input_tokens, usage.requests), (311, 4));
@@ -500,6 +513,57 @@ mod tests {
         // The ratio lives in the detail field: the CSV schema is unchanged, so the
         // row keeps exactly the header's field count (the detail has no comma here).
         assert_eq!(line.split(',').count(), ACTIVITY_HEADER.split(',').count());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn total_usage_combines_legacy_and_current_logs() {
+        let dir = temp_dir("legacy-total");
+        let legacy = format!(
+            "{ACTIVITY_HEADER}\n2026-01-01T00-00-00,build,p,D-1,dev,llm_round,,\"round 0, cache 10%\",m,100,10,5,105,0.500000\n"
+        );
+        fs::write(dir.join("activity.csv"), legacy).unwrap();
+        append_activity(
+            &dir, 100, "p", "dev", "llm_round", "", "round 1", "m", 200, 20, 7, 207, 0.25,
+        )
+        .unwrap();
+        let usage = super::total_usage(&dir);
+        assert_eq!((usage.input_tokens, usage.cached_tokens), (300, 30));
+        assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
+        assert_eq!(usage.requests, 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn summarize_log_returns_none_without_log_and_summarizes_with_log() {
+        let dir = temp_dir("summarize");
+        assert_eq!(super::summarize_log(&dir).unwrap(), None);
+
+        super::set_last_log_dir(dir.clone());
+        assert_eq!(super::take_last_log_dir(), Some(dir.clone()));
+        assert_eq!(super::take_last_log_dir(), None);
+
+        append_activity(
+            &dir,
+            100,
+            "Phase 4 (Exec)",
+            "dev",
+            "llm_round",
+            "",
+            "round 1, cache 50%",
+            "mistral:large",
+            1000,
+            500,
+            100,
+            1100,
+            0.25,
+        )
+        .unwrap();
+        let summary = super::summarize_log(&dir).unwrap().expect("summary output");
+        assert!(summary.contains("PenPen Activity Summary"), "{summary}");
+        assert!(summary.contains("mistral:large"), "{summary}");
+        assert!(summary.contains("50.0%"), "{summary}");
+
         let _ = fs::remove_dir_all(&dir);
     }
 

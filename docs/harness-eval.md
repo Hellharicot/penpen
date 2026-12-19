@@ -21,7 +21,7 @@ For a harbor-style run (specs clear from the start), the objective ends with:
 
 ## What to read afterwards
 
-- `activity.csv` in the harness folder of the project (archived with the
+- `logs.csv` in the harness folder of the project (archived with the
   blackboard at the end): `llm_round` rows give tokens and cost per model and
   per deliverable/task, `rss_kb` rows give the resident memory at each harness
   step, `harness` rows give the phases, commits and user escalations.

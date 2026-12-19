@@ -201,8 +201,19 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
     for function in functions {
         describe_asking(function);
         let listed = match function.name.as_str() {
-            "run_read" if settings.read_commands.is_empty() => continue,
-            "run_read" => format!("Also allowed: {}.", settings.read_commands.join(", ")),
+            "run_read" => {
+                let mut notes = vec![format!(
+                    "Max command length: {} characters.",
+                    settings.max_command_length
+                )];
+                if settings.read_dotfiles {
+                    notes.push("`read_dotfiles: true` is enabled (PenPen's own `.env` and `.penpen/` stay blocked).".to_string());
+                }
+                if !settings.read_commands.is_empty() {
+                    notes.push(format!("Also allowed: {}.", settings.read_commands.join(", ")));
+                }
+                notes.join(" ")
+            }
             "run_oracle" if settings.test_commands.is_empty() => "None is listed.".to_string(),
             "run_oracle" => format!("Listed: {}.", settings.test_commands.join(", ")),
             "add_deliverable" | "update_deliverable" if !settings.commit_scopes.is_empty() => {

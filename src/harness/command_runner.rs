@@ -396,6 +396,7 @@ fn skip_private_folder(argv: &mut Vec<String>, program: &[String]) {
             let end = options.unwrap_or(argv.len());
             argv.insert(end, format!("--glob=!{PRIVATE_FOLDER}"));
         }
+        "find" => dotfiles::prune_find(argv, false),
         _ => {}
     }
 }

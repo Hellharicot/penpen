@@ -675,7 +675,8 @@ pub(crate) async fn run_subagent_session_inner(
         )
     };
     describe_listed_commands(&mut functions, &config.settings.harness.read());
-    describe_code_tools(&mut functions, &config.settings.harness.read());
+    let root = config.project().unwrap_or_default();
+    describe_code_tools(&mut functions, &config.settings.harness.read(), &root);
     describe_web_search(&mut functions, &config.settings.search.read());
 
     let mut new_messages: Vec<Message> = Vec::new();

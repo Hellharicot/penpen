@@ -46,9 +46,10 @@ impl AppContext {
     }
 
     pub fn with_native_tools(mut self, native_tools: Arc<dyn NativeTools>) -> Self {
+        let root = self.project().unwrap_or_default();
         self.tool_registry
             .write()
-            .sync_native_toolkits(native_tools.toolkits(&self.settings));
+            .sync_native_toolkits(native_tools.toolkits(&self.settings, &root));
         self.native_tools = Some(native_tools);
         self
     }

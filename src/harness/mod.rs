@@ -2,6 +2,7 @@
 //! phase commands.
 
 pub mod activity;
+mod activity_summary;
 
 pub mod approval;
 pub mod archive;

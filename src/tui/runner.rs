@@ -847,7 +847,8 @@ pub async fn run(
     }
 
     code_worker.stop(&handle).await;
-    if code_config.conversation.read().working_mode.is_dev() {
+    let used_harness = code_config.conversation.read().working_mode.is_dev();
+    if used_harness {
         harness::plan::stop();
         harness::build::stop();
         harness::record_repo_state();
@@ -889,6 +890,22 @@ pub async fn run(
 
     if let Some(watcher) = config_watcher.take() {
         watcher.stop();
+    }
+    if used_harness {
+        let last_archive = harness::activity::take_last_log_dir();
+        let dir = harness::project_harness_dir()
+            .ok()
+            .filter(|d| harness::activity::has_activity_log(d))
+            .or(last_archive);
+        if let Some(dir) = dir {
+            match harness::activity::summarize_log(&dir) {
+                Ok(Some(summary)) => crate::utils::ui::show!("\n{summary}"),
+                Ok(None) => {}
+                Err(err) => {
+                    crate::utils::ui::say!(Warning, "Could not summarize logs: {err:#}");
+                }
+            }
+        }
     }
     exit_result?;
     Ok(())

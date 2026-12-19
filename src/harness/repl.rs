@@ -1459,7 +1459,7 @@ fn log_new_increment(config: &AppContext) -> Result<()> {
     Ok(())
 }
 
-/// A step of the harness, in `activity.csv`, about the subject set last.
+/// A step of the harness, in `logs.csv`, about the subject set last.
 fn note(config: &AppContext, event: &str, detail: &str) {
     crate::harness::activity::harness_event(&config.settings.harness, event, detail);
 }
@@ -2612,7 +2612,10 @@ async fn ask_user(
             let Some(command) = edited else {
                 return Ok(Next::Stop);
             };
-            change_success_command(dir, &task.id, &command)?;
+            let command = command.trim();
+            if command.is_empty() || !change_success_command(dir, &task.id, command)? {
+                return Ok(Next::Stop);
+            }
             let event = format!("The user changed the success command to `{command}`.");
             lead::tell(dir, &task.id, &event);
             let task = read_task(dir, &task.id)?;
@@ -3054,6 +3057,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         drop(worktree);
         match outcome {
             Ok(CloseOutcome::NewFeature { archive }) => {
+                crate::harness::activity::set_last_log_dir(archive.clone());
                 match action {
                     CloseAction::Merge if merges_each => {
                         mascot::say(Eye::Happy, OK, "The feature is closed.")

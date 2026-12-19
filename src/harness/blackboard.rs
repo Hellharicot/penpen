@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 30] = [
+pub const BLACKBOARD_TOOLS: [&str; 29] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -34,7 +34,6 @@ pub const BLACKBOARD_TOOLS: [&str; 30] = [
     "write_fix",
     "write_architecture",
     "write_outline",
-    "read_activity",
     "read_execution",
     "read_inbox",
     "resolve_gap",
@@ -64,7 +63,6 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_spec" | "read_specs" | "add_spec" | "update_spec" | "remove_spec" => {
             bail!("specs tool handled separately")
         }
-        "read_activity" => bail!("read_activity handled separately"),
         "write_outline" => bail!("write_outline handled separately"),
         other => bail!("Not a blackboard tool: {other}"),
     }
@@ -102,17 +100,6 @@ fn eval_blackboard_tool_in_with_role(
             "content": content,
             "status": status,
         }));
-    }
-    if tool == "read_activity" {
-        let n = arguments
-            .get("lines")
-            .and_then(|v| v.as_u64())
-            .map(|v| v as usize)
-            .unwrap_or(50);
-        let content = crate::harness::activity::read_activity_tail(dir, n)?;
-        return Ok(
-            json!({"file": crate::harness::activity::ACTIVITY_FILE, "lines": n.min(crate::harness::activity::READ_ACTIVITY_MAX_LINES), "content": content}),
-        );
     }
     if matches!(
         tool,
@@ -326,6 +313,74 @@ pub(crate) fn ensure_lead_deliverable_scope(
     Ok(())
 }
 
+/// Strictly validates and parses JSON arguments for `update_task`.
+pub(crate) fn parse_update_task_args(
+    arguments: &Value,
+) -> Result<(String, crate::harness::backlog::TaskChange)> {
+    const ALLOWED: [&str; 7] = [
+        "task_id",
+        "title",
+        "description",
+        "depends_on",
+        "covers",
+        "oracle",
+        "notes",
+    ];
+    let obj = arguments
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("`update_task` arguments must be a JSON object"))?;
+    let unknown: Vec<&str> = obj
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !ALLOWED.contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        bail!(
+            "Unknown parameter(s) for `update_task`: {} (allowed: {})",
+            unknown.join(", "),
+            ALLOWED.join(", ")
+        );
+    }
+    let id = obj
+        .get("task_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `task_id` for update_task"))?;
+    let opt_str = |name: &str| -> Result<Option<String>> {
+        match obj.get(name) {
+            None => Ok(None),
+            Some(Value::String(s)) => Ok(Some(s.clone())),
+            Some(_) => bail!("Parameter `{name}` for `update_task` must be a string"),
+        }
+    };
+    let opt_vec = |name: &str| -> Result<Option<Vec<String>>> {
+        match obj.get(name) {
+            None => Ok(None),
+            Some(Value::Array(items)) => {
+                let mut out = Vec::with_capacity(items.len());
+                for item in items {
+                    let Some(s) = item.as_str() else {
+                        bail!("Parameter `{name}` for `update_task` must be an array of strings");
+                    };
+                    out.push(s.to_string());
+                }
+                Ok(Some(out))
+            }
+            Some(_) => bail!("Parameter `{name}` for `update_task` must be an array of strings"),
+        }
+    };
+    let change = crate::harness::backlog::TaskChange {
+        title: opt_str("title")?,
+        description: opt_str("description")?,
+        depends_on: opt_vec("depends_on")?,
+        covers: opt_vec("covers")?,
+        notes: opt_str("notes")?,
+        oracle: opt_str("oracle")?,
+    };
+    Ok((id, change))
+}
+
 /// Every write requires `architecture: APPROVED`, set by `finish_architecture`.
 fn eval_tasks_tool_in(
     dir: &std::path::Path,
@@ -383,25 +438,25 @@ fn eval_tasks_tool_in(
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task": task_json(&task)}))
         }
         "update_task" => {
-            let id = str_arg("task_id")?;
+            let (id, change) = parse_update_task_args(arguments)?;
             if !architecture_approved_for_task(dir, &id)? {
                 bail!(
                     "`update_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
-            let depends_on = opt_vec_arg("depends_on");
-            let covers = opt_vec_arg("covers");
-            let notes = opt_str_arg("notes");
-            let oracle = opt_str_arg("oracle");
-            hb::update_task(
-                dir,
-                &id,
-                depends_on.as_deref(),
-                covers.as_deref(),
-                notes.as_deref(),
-                oracle.as_deref(),
-            )?;
-            Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "updated"}))
+            let changed = hb::update_task(dir, &id, change)?;
+            let status = if changed.is_empty() {
+                "unchanged"
+            } else {
+                "updated"
+            };
+            Ok(json!({
+                "tool": tool,
+                "file": hb::BACKLOG_FILE,
+                "task_id": id,
+                "status": status,
+                "changed": changed,
+            }))
         }
         "remove_task" => {
             let id = str_arg("task_id")?;
@@ -1138,5 +1193,99 @@ mod tests {
         assert!(err.contains(&d1) && err.contains(&d2), "{err}");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_rejects_unknown_keys_and_reports_changed_fields() {
+        use crate::harness::backlog::{Deliverable, PlannedTask, add_deliverable, add_task};
+        let dir = temp_harness_dir("update-task-tool");
+        write_blackboard_file(&dir, "architecture.md", "status: APPROVED", "# Arch\n").unwrap();
+        let d1 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "D".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t1 = add_task(
+            &dir,
+            &d1,
+            PlannedTask {
+                title: "old title".into(),
+                description: "old desc".into(),
+                oracle: "true".into(),
+                covers: vec!["OBJ-1".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let err = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "bogus": "x"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("Unknown parameter") && err.contains("bogus"), "{err}");
+
+        let err = eval_blackboard_tool_in(&dir, "update_task", &json!(["not-an-object"]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("JSON object"), "{err}");
+
+        let err = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "title": 42}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("must be a string"), "{err}");
+
+        let err = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "covers": [42]}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("array of strings"), "{err}");
+        assert_eq!(
+            crate::harness::backlog::read_task(&dir, &t1).unwrap().covers,
+            vec!["OBJ-1"]
+        );
+
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "title": "old title"}),
+        )
+        .unwrap();
+        assert_eq!(out["status"], "unchanged");
+        assert_eq!(out["changed"], json!([]));
+
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "title": "new title", "description": "new desc"}),
+        )
+        .unwrap();
+        assert_eq!(out["status"], "updated");
+        assert_eq!(out["changed"], json!(["title", "description"]));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_activity_is_removed_from_blackboard_tools() {
+        assert!(!super::is_blackboard_tool("read_activity"));
+        assert!(!crate::harness::assets::HARNESS_TOOLS.contains(&"read_activity"));
+        for role in crate::harness::assets::HARNESS_ROLES {
+            assert!(!crate::harness::assets::harness_role_tool_cap(role).contains(&"read_activity"));
+        }
     }
 }
