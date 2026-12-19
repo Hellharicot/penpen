@@ -1,7 +1,7 @@
 # PenPen
-
-[![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
+[![License](https://img.shields.io/crates/l/penpen.svg)](LICENSE-MIT)
 [![Crates.io](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
+[![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
 
 ```text
 *;;,     PenPen — multi-provider LLM chat & parallel coding harness
