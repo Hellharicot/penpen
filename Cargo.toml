@@ -4,12 +4,13 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["hellharicot"]
-description = "All-in-one LLM CLI Tool"
+description = "Lightweight TUI for multi-provider LLM chat and a parallel multi-agent coding harness."
+readme = "README.md"
 license = "MIT OR Apache-2.0"
 homepage = "https://github.com/hellharicot/penpen"
 repository = "https://github.com/hellharicot/penpen"
 categories = ["command-line-utilities"]
-keywords = ["llm", "cli", "ai", "tui", "chatgpt", "claude", "mistral", "gemini"]
+keywords = ["llm", "cli", "tui", "agent-harness", "multi-agent"]
 
 [dependencies]
 anyhow = "1.0.69"
