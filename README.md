@@ -1,17 +1,14 @@
 # PenPen
 
-```text
-*;;,
-( o >
-/u  )]
-\ _/_
-```
-
 [![CI](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml/badge.svg)](https://github.com/hellharicot/penpen/actions/workflows/ci.yaml)
+[![Crates.io](https://img.shields.io/crates/v/penpen.svg)](https://crates.io/crates/penpen)
 
-PenPen is a CLI for LLMs with two modes: CHAT, a TUI where models and agents
-answer, use tools and work on your files; and CODE, a pipeline of agents that
-specifies, plans, builds and reviews a feature, one commit at a time.
+```text
+*;;,     PenPen — multi-provider LLM chat & parallel coding harness
+( ^ >    Local tools · LSP · ACP · configurable approval gates
+/u  )]   No server · no account · no telemetry
+\ _/_    MIT or Apache 2.0
+```
 
 ## Why PenPen
 
@@ -47,10 +44,10 @@ shows how things went: `^` when work is done, `@` when you are asked something,
 
 ## Two Ways to Work
 
-**CHAT mode** is an interactive TUI. Ask a question, attach files, URLs or the output of a
-command, and talk with the model alone or with an agent. An agent is a model
-with a system prompt and, if you give them, tools and other agents to call.
-PenPen comes with `coder`, which changes your code and runs your tests,
+**CHAT mode** is an interactive TUI. Ask a question, attach files, URLs or the
+output of a command, and talk with the model alone or with an agent. An agent is
+a model with a system prompt and, if you give them, tools and other agents to
+call. PenPen comes with `coder`, which changes your code and runs your tests,
 `researcher`, which searches the web, and `reviewer`, which reviews a change.
 Your own agents are Markdown files. It suits questions and small tasks.
 
@@ -92,11 +89,11 @@ CodeCompanion. See [PenPen in Your Editor](docs/acp.md).
 
 ## Install
 
-PenPen is not in a package manager or on crates.io yet, and has no release.
-Build it from source, with Rust 1.95 or later:
+Install from [crates.io](https://crates.io/crates/penpen) with Rust 1.95 or
+later:
 
 ```sh
-cargo install --locked --git https://github.com/hellharicot/penpen --branch dev
+cargo install penpen
 ```
 
 Then run `penpen`: it asks for a provider, its key and your models. Icons need a
