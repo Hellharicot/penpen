@@ -16,6 +16,9 @@ use std::sync::Mutex;
 
 pub const ACTIVITY_FILE: &str = "logs.csv";
 
+/// File written next to `logs.csv` containing the human-readable activity summary.
+pub const SUMMARY_FILE: &str = "summary.txt";
+
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 
 pub const ACTIVITY_HEADER: &str = "timestamp,lane,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
@@ -329,7 +332,43 @@ pub fn has_activity_log(dir: &Path) -> bool {
 /// Summarizes the harness log files in `dir` (including rotated and legacy `activity.csv`).
 /// Returns `Ok(None)` when no log file exists in `dir`.
 pub fn summarize_log(dir: &Path) -> Result<Option<String>> {
+    let _guard = ACTIVITY_LOCK.lock().unwrap_or_else(|v| v.into_inner());
     crate::harness::activity_summary::summarize_dir(dir)
+}
+
+/// Atomically writes `summary` to `dir/summary.txt` so a failed write preserves any prior file.
+pub fn save_summary_file(dir: &Path, summary: &str) -> Result<PathBuf> {
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = dir.join(SUMMARY_FILE);
+    let tmp = dir.join(format!("{SUMMARY_FILE}.tmp.{}.{seq}", std::process::id()));
+    let write_res = (|| -> Result<()> {
+        let mut file = File::create(&tmp)
+            .with_context(|| format!("Unable to create temp summary file `{}`", tmp.display()))?;
+        file.write_all(summary.as_bytes())
+            .with_context(|| format!("Unable to write temp summary file `{}`", tmp.display()))?;
+        file.write_all(b"\n")
+            .with_context(|| format!("Unable to write temp summary file `{}`", tmp.display()))?;
+        file.sync_all()
+            .with_context(|| format!("Unable to sync temp summary file `{}`", tmp.display()))?;
+        std::fs::rename(&tmp, &path)
+            .with_context(|| format!("Unable to replace summary file `{}`", path.display()))?;
+        Ok(())
+    })();
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    write_res.map(|()| path)
+}
+
+/// Summarizes the logs in `dir` and writes the result to `dir/summary.txt`.
+/// Returns `Ok(None)` when no log file exists in `dir`.
+pub fn write_summary(dir: &Path) -> Result<Option<(PathBuf, String)>> {
+    let Some(summary) = summarize_log(dir)? else {
+        return Ok(None);
+    };
+    let path = save_summary_file(dir, &summary)?;
+    Ok(Some((path, summary)))
 }
 
 #[cfg(test)]
@@ -563,6 +602,12 @@ mod tests {
         assert!(summary.contains("PenPen Activity Summary"), "{summary}");
         assert!(summary.contains("mistral:large"), "{summary}");
         assert!(summary.contains("50.0%"), "{summary}");
+
+        let (path, written) = super::write_summary(&dir).unwrap().expect("saved summary");
+        assert_eq!(path, dir.join(super::SUMMARY_FILE));
+        assert_eq!(written, summary);
+        let disk = fs::read_to_string(&path).unwrap();
+        assert_eq!(disk, format!("{summary}\n"));
 
         let _ = fs::remove_dir_all(&dir);
     }

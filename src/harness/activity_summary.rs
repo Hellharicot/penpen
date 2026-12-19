@@ -102,16 +102,41 @@ struct UsageBucket {
     total_tokens: u64,
     cost_usd: f64,
     unknown_cost_rounds: u64,
+    miss_rounds: u64,
+    mid_miss_rounds: u64,
+    miss_tokens: u64,
+    miss_cost_usd: f64,
+    unknown_miss_cost_rounds: u64,
 }
 
 impl UsageBucket {
-    fn add(&mut self, inp: u64, cached: u64, out: u64, total: u64, cost: f64, no_price: bool) {
+    fn add(
+        &mut self,
+        inp: u64,
+        cached: u64,
+        out: u64,
+        total: u64,
+        cost: f64,
+        no_price: bool,
+        round_number: Option<u64>,
+    ) {
         self.rounds += 1;
         self.input_tokens = self.input_tokens.saturating_add(inp);
         self.cached_tokens = self.cached_tokens.saturating_add(cached);
         self.output_tokens = self.output_tokens.saturating_add(out);
         self.total_tokens = self.total_tokens.saturating_add(total);
         self.cost_usd += cost;
+        self.miss_tokens = self.miss_tokens.saturating_add(inp.saturating_sub(cached));
+        if cached == 0 && inp > 0 {
+            self.miss_rounds += 1;
+            self.miss_cost_usd += cost;
+            if no_price {
+                self.unknown_miss_cost_rounds += 1;
+            }
+            if matches!(round_number, Some(n) if n > 0) {
+                self.mid_miss_rounds += 1;
+            }
+        }
         if no_price {
             self.unknown_cost_rounds += 1;
         }
@@ -123,6 +148,10 @@ impl UsageBucket {
 
     fn cost_rounded(&self) -> f64 {
         round6(self.cost_usd)
+    }
+
+    fn miss_cost_rounded(&self) -> f64 {
+        round6(self.miss_cost_usd)
     }
 }
 
@@ -170,6 +199,14 @@ struct SubjectRow {
 }
 
 #[derive(Debug)]
+struct CompressDeltaStats {
+    measured_count: u64,
+    measured_delta: i64,
+    estimated_count: u64,
+    estimated_delta: i64,
+}
+
+#[derive(Debug)]
 struct Summary {
     files: Vec<String>,
     total_rows: u64,
@@ -186,13 +223,16 @@ struct Summary {
     total_calls: u64,
     total_results: u64,
     total_errors: u64,
+    not_created_yet: u64,
     by_tool: Vec<ToolRow>,
     top_errors: Vec<(String, u64)>,
+    top_not_created_yet: Vec<(String, u64)>,
     auto_total: u64,
     auto_by_mode: Vec<(String, u64)>,
     auto_by_tool: Vec<(String, u64)>,
     user_decisions: Vec<(String, u64)>,
     anomalies: BTreeMap<&'static str, Vec<AnomalyEntry>>,
+    compress_deltas: CompressDeltaStats,
     subjects: Vec<SubjectRow>,
     rss: Option<RssStats>,
 }
@@ -217,6 +257,20 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
     let mut tool_results: HashMap<String, u64> = HashMap::new();
     let mut tool_errors: HashMap<String, u64> = HashMap::new();
     let mut error_messages: IndexMap<String, u64> = IndexMap::new();
+    let mut not_created_yet: u64 = 0;
+    let mut not_created_yet_messages: IndexMap<String, u64> = IndexMap::new();
+
+    let mut last_round_input: HashMap<(String, String, String), u64> = HashMap::new();
+    // `Some((entry_idx, prev_inp))` tracks a single unambiguous legacy compress waiting for the
+    // next `llm_round`; `None` marks an ambiguous burst of legacy compresses for that key.
+    let mut pending_compress: HashMap<(String, String, String), Option<(usize, u64)>> =
+        HashMap::new();
+    let mut compress_deltas = CompressDeltaStats {
+        measured_count: 0,
+        measured_delta: 0,
+        estimated_count: 0,
+        estimated_delta: 0,
+    };
 
     let mut auto_by_tool: IndexMap<String, u64> = IndexMap::new();
     let mut auto_by_mode: IndexMap<String, u64> = IndexMap::new();
@@ -331,25 +385,52 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                     };
                     let cost = safe_float(get(idx.cost_usd));
                     let no_price = detail.contains(WITHOUT_PRICE);
+                    let round_number = parse_round_number(detail);
 
-                    llm_total.add(inp, cached, out, total, cost, no_price);
+                    llm_total.add(inp, cached, out, total, cost, no_price, round_number);
                     by_role
                         .entry(role.to_string())
                         .or_default()
-                        .add(inp, cached, out, total, cost, no_price);
+                        .add(inp, cached, out, total, cost, no_price, round_number);
                     by_model
                         .entry(model.to_string())
                         .or_default()
-                        .add(inp, cached, out, total, cost, no_price);
+                        .add(inp, cached, out, total, cost, no_price, round_number);
                     by_lane
                         .entry(lane.to_string())
                         .or_default()
-                        .add(inp, cached, out, total, cost, no_price);
+                        .add(inp, cached, out, total, cost, no_price, round_number);
                     subjects
                         .entry(subject.to_string())
                         .or_default()
                         .usage
-                        .add(inp, cached, out, total, cost, no_price);
+                        .add(inp, cached, out, total, cost, no_price, round_number);
+
+                    let key = (lane.to_string(), subject.to_string(), role.to_string());
+                    if let Some(Some((entry_idx, prev_inp))) = pending_compress.remove(&key) {
+                        let delta = inp as i128 - prev_inp as i128;
+                        let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                        compress_deltas.estimated_count += 1;
+                        compress_deltas.estimated_delta =
+                            compress_deltas.estimated_delta.saturating_add(delta_i64);
+                        if let Some(entries) = anomalies.get_mut("compress")
+                            && let Some(entry) = entries.get_mut(entry_idx)
+                        {
+                            entry.detail = format!(
+                                "{} [est. input {} -> {} ({})]",
+                                entry.detail,
+                                fmt_int(prev_inp),
+                                fmt_int(inp),
+                                fmt_signed_int(delta_i64),
+                            );
+                        }
+                    }
+                    last_round_input.insert(key, inp);
+                }
+                "pilot_start" | "pilot_end" | "delegate_start" | "delegate_end" => {
+                    let key = (lane.to_string(), subject.to_string(), role.to_string());
+                    pending_compress.remove(&key);
+                    last_round_input.remove(&key);
                 }
                 "tool_call" => {
                     let name = non_empty_or(tool, "(unknown)");
@@ -360,9 +441,16 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                     let name = non_empty_or(tool, "(unknown)");
                     *tool_results.entry(name.to_string()).or_insert(0) += 1;
                     if let Some(err) = extract_tool_error(detail) {
-                        *tool_errors.entry(name.to_string()).or_insert(0) += 1;
-                        subjects.entry(subject.to_string()).or_default().tool_errors += 1;
-                        *error_messages.entry(flatten(&err, 110)).or_insert(0) += 1;
+                        if is_not_created_yet(&err) {
+                            not_created_yet += 1;
+                            *not_created_yet_messages
+                                .entry(flatten(&err, 110))
+                                .or_insert(0) += 1;
+                        } else {
+                            *tool_errors.entry(name.to_string()).or_insert(0) += 1;
+                            subjects.entry(subject.to_string()).or_default().tool_errors += 1;
+                            *error_messages.entry(flatten(&err, 110)).or_insert(0) += 1;
+                        }
                     }
                 }
                 "auto_approved" => {
@@ -413,12 +501,39 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
             }
 
             if let Some(&anomaly_key) = ANOMALY_EVENTS.iter().find(|&&k| k == event) {
-                anomalies.entry(anomaly_key).or_default().push(AnomalyEntry {
+                let entries = anomalies.entry(anomaly_key).or_default();
+                let entry_idx = entries.len();
+                entries.push(AnomalyEntry {
                     timestamp: ts_raw.to_string(),
                     subject: subject.to_string(),
                     role: role.to_string(),
                     detail: flatten(detail, 120),
                 });
+                if anomaly_key == "compress" {
+                    let key = (lane.to_string(), subject.to_string(), role.to_string());
+                    match parse_compress_detail(detail) {
+                        CompressDetail::Measured(before, after) => {
+                            pending_compress.remove(&key);
+                            let delta = after as i128 - before as i128;
+                            let delta_i64 =
+                                delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                            compress_deltas.measured_count += 1;
+                            compress_deltas.measured_delta =
+                                compress_deltas.measured_delta.saturating_add(delta_i64);
+                        }
+                        CompressDetail::MalformedMeasured => {
+                            pending_compress.remove(&key);
+                        }
+                        CompressDetail::Legacy => {
+                            if pending_compress.contains_key(&key) {
+                                // Two legacy compresses with no llm_round in between: ambiguous.
+                                pending_compress.insert(key, None);
+                            } else if let Some(&prev_inp) = last_round_input.get(&key) {
+                                pending_compress.insert(key, Some((entry_idx, prev_inp)));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -493,13 +608,16 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
         total_calls: tool_calls.values().sum(),
         total_results: tool_results.values().sum(),
         total_errors: tool_errors.values().sum(),
+        not_created_yet,
         by_tool,
         top_errors: sort_counts(error_messages),
+        top_not_created_yet: sort_counts(not_created_yet_messages),
         auto_total: auto_by_tool.values().sum(),
         auto_by_mode: sort_counts(auto_by_mode),
         auto_by_tool: sort_counts(auto_by_tool),
         user_decisions: sort_counts(user_decisions),
         anomalies,
+        compress_deltas,
         subjects: subject_rows,
         rss,
     })
@@ -960,6 +1078,134 @@ fn fmt_int(value: u64) -> String {
     out
 }
 
+/// Matches only the exact informational notice emitted by `blackboard.rs` when a
+/// phase document does not exist yet (not arbitrary tool errors containing the phrase).
+fn is_not_created_yet(err: &str) -> bool {
+    let trimmed = err.trim();
+    trimmed.starts_with('`')
+        && (trimmed.contains(
+            "` has not been created yet — it will be created automatically on entering ",
+        ) || trimmed.contains(
+            "` has not been created yet — it is initialized automatically on entering ",
+        ))
+}
+
+fn parse_round_number(detail: &str) -> Option<u64> {
+    let rest = detail.trim_start().strip_prefix("round ")?;
+    let digits = rest.split([',', ' ']).next()?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+enum CompressDetail {
+    Measured(u64, u64),
+    MalformedMeasured,
+    Legacy,
+}
+
+/// Parses `from <before> to <after> tokens` from a `compress` event detail string.
+/// Distinguishes an absent `to` clause (legacy format) from a malformed measured row.
+fn parse_compress_detail(detail: &str) -> CompressDetail {
+    let Some((_, rest)) = detail.split_once("from ") else {
+        return CompressDetail::MalformedMeasured;
+    };
+    let Some((before_str, after_part)) = rest.split_once(" to ") else {
+        return if rest
+            .split_whitespace()
+            .next()
+            .is_some_and(|tok| !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_digit()))
+        {
+            CompressDetail::Legacy
+        } else {
+            CompressDetail::MalformedMeasured
+        };
+    };
+    let after_str = after_part.split_whitespace().next().unwrap_or("");
+    match (
+        before_str.trim().parse::<u64>(),
+        after_str.trim().parse::<u64>(),
+    ) {
+        (Ok(before), Ok(after)) => CompressDetail::Measured(before, after),
+        _ => CompressDetail::MalformedMeasured,
+    }
+}
+
+fn fmt_signed_int(value: i64) -> String {
+    if value > 0 {
+        format!("+{}", fmt_int(value as u64))
+    } else if value < 0 {
+        format!("-{}", fmt_int(value.unsigned_abs()))
+    } else {
+        "0".to_string()
+    }
+}
+
+fn format_cache_miss_table(rows: &[(String, UsageBucket)], limit: usize) -> Vec<String> {
+    let mut miss_rows: Vec<&(String, UsageBucket)> = rows
+        .iter()
+        .filter(|(_, b)| b.miss_tokens > 0 || b.miss_rounds > 0)
+        .collect();
+    if miss_rows.is_empty() {
+        return Vec::new();
+    }
+    miss_rows.sort_by(|a, b| {
+        b.1.miss_cost_usd
+            .total_cmp(&a.1.miss_cost_usd)
+            .then_with(|| b.1.miss_tokens.cmp(&a.1.miss_tokens))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let total_miss_rows = miss_rows.len();
+    let mut any_unknown_miss_cost = false;
+    let mut lines = vec!["  Cache misses by role:".to_string()];
+    lines.push(format!(
+        "    {:<16} {:>11} {:>5} {:>6} {:>10} {:>9} {:>7}",
+        "Role", "MissTok", "0%R", "Mid0%", "0%Cost $", "Total $", "Share%"
+    ));
+    for (name, b) in miss_rows.into_iter().take(limit) {
+        let unknown_miss = b.unknown_miss_cost_rounds > 0;
+        let unknown_total = b.unknown_cost_rounds > 0;
+        any_unknown_miss_cost |= unknown_miss;
+        let miss_flag = if unknown_miss { "*" } else { "" };
+        let total_flag = if unknown_total { "*" } else { "" };
+        let share_str = if unknown_miss && b.cost_usd == 0.0 {
+            "n/a".to_string()
+        } else if unknown_miss || unknown_total {
+            let share = if b.cost_usd > 0.0 {
+                round1((b.miss_cost_usd / b.cost_usd) * 100.0)
+            } else {
+                0.0
+            };
+            format!("{share:.1}%*")
+        } else {
+            let share = if b.cost_usd > 0.0 {
+                round1((b.miss_cost_usd / b.cost_usd) * 100.0)
+            } else {
+                0.0
+            };
+            format!("{share:.1}%")
+        };
+        lines.push(format!(
+            "    {:<16} {:>11} {:>5} {:>6} {:>9.4}{miss_flag} {:>8.4}{total_flag} {:>7}",
+            flatten(name, 16),
+            fmt_int(b.miss_tokens),
+            b.miss_rounds,
+            b.mid_miss_rounds,
+            b.miss_cost_rounded(),
+            b.cost_rounded(),
+            share_str,
+        ));
+    }
+    if total_miss_rows > limit {
+        lines.push(format!("    … ({} more)", total_miss_rows - limit));
+    }
+    if any_unknown_miss_cost {
+        lines.push("    * includes 0%-cache round(s) without price".to_string());
+    }
+    lines
+}
+
 fn format_usage_table(title: &str, rows: &[(String, UsageBucket)], limit: usize) -> Vec<String> {
     if rows.is_empty() {
         return Vec::new();
@@ -1066,8 +1312,13 @@ fn format_text(summary: &Summary, top: usize) -> String {
     } else {
         summary.total_calls
     };
+    let not_created_note = if summary.not_created_yet > 0 {
+        format!(" | Not created yet: {}", fmt_int(summary.not_created_yet))
+    } else {
+        String::new()
+    };
     lines.push(format!(
-        "  Calls: {} | Results: {} | Errors: {} ({:.1}%)",
+        "  Calls: {} | Results: {} | Errors: {} ({:.1}%){not_created_note}",
         fmt_int(summary.total_calls),
         fmt_int(summary.total_results),
         fmt_int(summary.total_errors),
@@ -1097,6 +1348,13 @@ fn format_text(summary: &Summary, top: usize) -> String {
             lines.push(format!("    {count:>4}x  {msg}"));
         }
     }
+    if !summary.top_not_created_yet.is_empty() {
+        lines.push("  Not created yet (not counted as errors):".to_string());
+        for (msg, count) in summary.top_not_created_yet.iter().take(top) {
+            lines.push(format!("    {count:>4}x  {msg}"));
+        }
+    }
+    lines.extend(format_cache_miss_table(&summary.by_role, top));
 
     if !summary.subjects.is_empty() {
         lines.push(String::new());
@@ -1132,7 +1390,31 @@ fn format_text(summary: &Summary, top: usize) -> String {
             let Some(entries) = summary.anomalies.get(event) else {
                 continue;
             };
-            lines.push(format!("  {event}: {}", entries.len()));
+            if *event == "compress" {
+                let mut delta_parts = Vec::new();
+                if summary.compress_deltas.measured_count > 0 {
+                    delta_parts.push(format!(
+                        "delta {} tokens across {}",
+                        fmt_signed_int(summary.compress_deltas.measured_delta),
+                        summary.compress_deltas.measured_count,
+                    ));
+                }
+                if summary.compress_deltas.estimated_count > 0 {
+                    delta_parts.push(format!(
+                        "est. input delta {} tokens across {}",
+                        fmt_signed_int(summary.compress_deltas.estimated_delta),
+                        summary.compress_deltas.estimated_count,
+                    ));
+                }
+                let suffix = if delta_parts.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", delta_parts.join("; "))
+                };
+                lines.push(format!("  {event}: {}{suffix}", entries.len()));
+            } else {
+                lines.push(format!("  {event}: {}", entries.len()));
+            }
             for sample in entries.iter().take(sample_limit) {
                 let extra = if sample.detail.is_empty() {
                     String::new()
@@ -1739,6 +2021,414 @@ mod tests {
         );
         // Multibyte truncation does not panic.
         assert_eq!(super::flatten("ééééé", 4), "ééé…");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_deltas_not_created_yet_and_cache_misses_by_role() {
+        let dir = temp_dir("compress-and-triage");
+        let log = dir.join("logs.csv");
+        let rows = [
+            ACTIVITY_HEADER.to_string(),
+            // Explorer: round 0 cold miss, legacy compress, next round estimates delta, round 2 hit.
+            activity_row(
+                "2026-12-19T12-55-00",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-2",
+                "explorer",
+                "llm_round",
+                "",
+                "round 0, cache 0%",
+                "mistral:nano",
+                34500,
+                0,
+                100,
+                34600,
+                0.0040,
+            ),
+            activity_row(
+                "2026-12-19T12-55-10",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-2",
+                "explorer",
+                "compress",
+                "",
+                "compressed session from 34500 tokens (threshold 32000)",
+                "mistral:nano",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-55-20",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-2",
+                "explorer",
+                "llm_round",
+                "",
+                "round 1, cache 0%",
+                "mistral:nano",
+                20000,
+                0,
+                50,
+                20050,
+                0.0020,
+            ),
+            // Outliner: exact compress delta from X to Y tokens.
+            activity_row(
+                "2026-12-19T13-00-00",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "outliner",
+                "compress",
+                "",
+                "compressed session from 35000 to 18000 tokens (-17000 tokens, threshold 32000)",
+                "mistral:nano",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T13-00-10",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "outliner",
+                "llm_round",
+                "",
+                "round 2, cache 80%",
+                "mistral:nano",
+                10000,
+                8000,
+                100,
+                10100,
+                0.0010,
+            ),
+            // One informational "not created yet" and one real error.
+            activity_row(
+                "2026-12-19T12-42-28",
+                "design",
+                "Phase 1 (Spec)",
+                "",
+                "_specifier",
+                "tool_result",
+                "read_review",
+                r#"{"error":"`review.md` has not been created yet — it will be created automatically on entering Phase 5 (Review). Do not block on it."}"#,
+                "",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-42-37",
+                "design",
+                "Phase 1 (Spec)",
+                "",
+                "_explorer",
+                "tool_result",
+                "run_read",
+                r#"{"error":"Command not run: `.gitignore` is a dotfile"}"#,
+                "",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+        ];
+        fs::write(&log, format!("{}\n", rows.join("\n"))).unwrap();
+
+        let summary = summarize_files(&[log]).unwrap();
+        assert_eq!(summary.total_errors, 1);
+        assert_eq!(summary.not_created_yet, 1);
+        assert_eq!(summary.top_errors.len(), 1);
+        assert_eq!(summary.top_not_created_yet.len(), 1);
+        assert_eq!(summary.compress_deltas.measured_count, 1);
+        assert_eq!(summary.compress_deltas.measured_delta, -17000);
+        assert_eq!(summary.compress_deltas.estimated_count, 1);
+        assert_eq!(summary.compress_deltas.estimated_delta, -14500);
+
+        let text = format_text(&summary, 10);
+        assert!(text.contains("Errors: 1 (50.0%) | Not created yet: 1"), "{text}");
+        assert!(text.contains("Not created yet (not counted as errors):"), "{text}");
+        assert!(text.contains("Cache misses by role:"), "{text}");
+        assert!(
+            text.contains("explorer              54 500     2      1    0.0060   0.0060  100.0%"),
+            "{text}"
+        );
+        assert!(text.contains("delta -17 000 tokens across 1"), "{text}");
+        assert!(text.contains("est. input delta -14 500 tokens across 1"), "{text}");
+        assert!(text.contains("[est. input 34 500 -> 20 000 (-14 500)]"), "{text}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
+        let dir = temp_dir("reviewer-edge-cases");
+        let log = dir.join("logs.csv");
+        let rows = [
+            ACTIVITY_HEADER.to_string(),
+            // Ambiguous legacy compress burst for role `planner`: must NOT fabricate an estimate.
+            activity_row(
+                "2026-12-19T12-00-00",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "llm_round",
+                "",
+                "round 0, cache 0%",
+                "m",
+                10000,
+                0,
+                10,
+                10010,
+                0.001,
+            ),
+            activity_row(
+                "2026-12-19T12-00-01",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "compress",
+                "",
+                "compressed session from 10000 tokens (threshold 8000)",
+                "m",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-02",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "compress",
+                "",
+                "compressed session from 10000 tokens (threshold 8000)",
+                "m",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-03",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "llm_round",
+                "",
+                "ok",
+                "m",
+                4000,
+                0,
+                10,
+                4010,
+                0.0,
+            ),
+            // Malformed measured compress row: must NOT fall back to legacy estimate.
+            activity_row(
+                "2026-12-19T12-00-04",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "compress",
+                "",
+                "compressed session from 4000 to bad tokens (threshold 3000)",
+                "m",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-05",
+                "plan",
+                "Phase 3 (Plan)",
+                "I-1",
+                "planner",
+                "llm_round",
+                "",
+                "round 2, cache 0%, no price",
+                "m",
+                2000,
+                0,
+                10,
+                2010,
+                0.0,
+            ),
+            // Session boundary clears pending legacy compress.
+            activity_row(
+                "2026-12-19T12-00-06",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "dev",
+                "llm_round",
+                "",
+                "round 0, cache 0%, no price",
+                "m",
+                5000,
+                0,
+                10,
+                5010,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-07",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "dev",
+                "compress",
+                "",
+                "compressed session from 5000 tokens (threshold 4000)",
+                "m",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-08",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "dev",
+                "delegate_end",
+                "dispatch_dev",
+                "delegation end",
+                "",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+            activity_row(
+                "2026-12-19T12-00-09",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-1",
+                "dev",
+                "llm_round",
+                "",
+                "round 0, cache 0%",
+                "m",
+                1000,
+                0,
+                10,
+                1010,
+                0.002,
+            ),
+            // Long role name to verify ellipsis truncation and table overflow with limit=2.
+            activity_row(
+                "2026-12-19T12-00-10",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-2",
+                "very_long_custom_agent_name",
+                "llm_round",
+                "",
+                "round 1, cache 0%",
+                "m",
+                3000,
+                0,
+                10,
+                3010,
+                0.010,
+            ),
+            // Real error containing "has not been created yet" must NOT be treated as informational.
+            activity_row(
+                "2026-12-19T12-00-11",
+                "build",
+                "Phase 4 (Exec)",
+                "D-1/T-2",
+                "_dev",
+                "tool_result",
+                "run_read",
+                r#"{"error":"Command not run: `has not been created yet` cannot be read: No such file or directory"}"#,
+                "",
+                0,
+                0,
+                0,
+                0,
+                0.0,
+            ),
+        ];
+        fs::write(&log, format!("{}\n", rows.join("\n"))).unwrap();
+
+        let summary = summarize_files(&[log]).unwrap();
+        assert_eq!(summary.compress_deltas.measured_count, 0);
+        assert_eq!(summary.compress_deltas.estimated_count, 0);
+        assert_eq!(summary.total_errors, 1);
+        assert_eq!(summary.not_created_yet, 0);
+
+        let planner = summary
+            .by_role
+            .iter()
+            .find(|(r, _)| r == "planner")
+            .unwrap();
+        // `round 0` (cold), `ok` (unknown -> not mid_miss), `round 2` (mid_miss + no price).
+        assert_eq!(planner.1.miss_rounds, 3);
+        assert_eq!(planner.1.mid_miss_rounds, 1);
+        assert_eq!(planner.1.unknown_miss_cost_rounds, 1);
+
+        let text = format_text(&summary, 2);
+        assert!(text.contains("very_long_custo…"), "{text}");
+        assert!(text.contains("… (1 more)"), "{text}");
+        assert!(
+            text.contains("* includes 0%-cache round(s) without price"),
+            "{text}"
+        );
+        let full_text = format_text(&summary, 10);
+        assert!(full_text.contains("100.0%*"), "{full_text}");
+        assert!(full_text.contains("0.0020*"), "{full_text}");
+
+        // Pure unpriced role should show `n/a`.
+        let unpriced_row = [
+            ACTIVITY_HEADER.to_string(),
+            activity_row(
+                "2026-12-19T12-00-00",
+                "plan",
+                "Phase 3",
+                "I-1",
+                "free_role",
+                "llm_round",
+                "",
+                "round 0, cache 0%, no price",
+                "m",
+                1000,
+                0,
+                10,
+                1010,
+                0.0,
+            ),
+        ];
+        let log2 = dir.join("unpriced.csv");
+        fs::write(&log2, format!("{}\n", unpriced_row.join("\n"))).unwrap();
+        let text2 = format_text(&summarize_files(&[log2]).unwrap(), 10);
+        assert!(text2.contains("n/a"), "{text2}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

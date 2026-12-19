@@ -490,14 +490,14 @@ pub(crate) async fn summarize_for_compression(
 
 /// Compresses a CODE-mode session (pilot or sub-agent) when it exceeds the role's
 /// `compress_threshold` (falling back to `history.compress_threshold`).
-/// Returns `Some(tokens_before)` when compression ran.
+/// Returns `Some((tokens_before, tokens_after))` when compression ran.
 pub(crate) async fn compress_code_session(
     config: &AppContext,
     role: &str,
     session: &mut Session,
     model: &Model,
     in_tool_loop: bool,
-) -> Result<Option<usize>> {
+) -> Result<Option<(usize, usize)>> {
     let settings = config.settings.compression_for_code_agent(role);
     if settings.threshold < 1 {
         return Ok(None);
@@ -530,7 +530,13 @@ pub(crate) async fn compress_code_session(
         session.compress(block, settings.keep_last);
         true
     };
-    Ok(compressed.then_some(tokens))
+    if !compressed {
+        return Ok(None);
+    }
+    let mut masked_after = session.messages().to_vec();
+    crate::chat::session::mask_old_tool_outputs(&mut masked_after, mask_keep);
+    let tokens_after = model.total_tokens(&masked_after);
+    Ok(Some((tokens, tokens_after)))
 }
 
 #[cfg(test)]
@@ -1100,12 +1106,13 @@ mod tests {
         session.push_message(tool_msg("read_audit", "ACTIVE_TAIL_ONE"));
 
         // First tool-loop compression summarizes EARLY_SECRET_CONTEXT and moves it out of `messages`.
-        assert!(
+        let (before, after) =
             super::compress_code_session(&ctx, "lead", &mut session, &model, true)
                 .await
                 .unwrap()
-                .is_some()
-        );
+                .expect("expected compression to run");
+        assert!(before > 0);
+        assert!(after > 0);
         let first_sys = session.messages()[0].content.to_text();
         assert!(first_sys.contains("EARLY_SECRET_CONTEXT"), "{first_sys}");
         // In echo mode the echoed SUMMARIZE_PROMPT itself contains `<session_state>…</session_state>`,

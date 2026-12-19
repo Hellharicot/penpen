@@ -899,7 +899,20 @@ pub async fn run(
             .or(last_archive);
         if let Some(dir) = dir {
             match harness::activity::summarize_log(&dir) {
-                Ok(Some(summary)) => crate::utils::ui::show!("\n{summary}"),
+                Ok(Some(summary)) => {
+                    crate::utils::ui::show!("\n{summary}");
+                    match harness::activity::save_summary_file(&dir, &summary) {
+                        Ok(path) => {
+                            crate::utils::ui::show!("\nSummary saved to `{}`.", path.display());
+                        }
+                        Err(err) => {
+                            crate::utils::ui::say!(
+                                Warning,
+                                "Could not save summary file: {err:#}"
+                            );
+                        }
+                    }
+                }
                 Ok(None) => {}
                 Err(err) => {
                     crate::utils::ui::say!(Warning, "Could not summarize logs: {err:#}");
