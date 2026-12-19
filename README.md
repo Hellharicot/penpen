@@ -124,5 +124,5 @@ PenPen is available under the terms of either the MIT License or the Apache
 License 2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and
 [LICENSE-APACHE](LICENSE-APACHE).
 
-Copyright (c) 2026 Hellharicot. PenPen builds on the work of sigoden, Copyright
+Copyright (c) 2026 Hellharicot. PenPen builds on [sigoden/aichat](https://github.com/sigoden/aichat), Copyright
 (c) 2023-2025 sigoden, licensed under MIT or Apache 2.0.
