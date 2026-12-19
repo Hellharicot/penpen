@@ -14,6 +14,21 @@ use std::path::{Path, PathBuf};
 
 /// A longer diff costs more than it tells.
 const MAX_DIFF_CHARS: usize = 4000;
+/// Snapshot of the current building deliverable for `_lead`, kept apart from the full backlog.
+const DELIVERABLE_COPY: &str = "current_deliverable.yaml";
+
+fn current_deliverable_yaml(dir: &Path) -> Result<Option<(String, String)>> {
+    let Some(id) = crate::harness::run::building_deliverable(dir)? else {
+        return Ok(None);
+    };
+    let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+    let Some(deliverable) = deliverables.into_iter().find(|d| d.id == id) else {
+        return Ok(None);
+    };
+    let yaml = serde_yaml_ng::to_string(&deliverable)
+        .context("Unable to serialize current deliverable")?;
+    Ok(Some((id, yaml)))
+}
 
 /// The document that a tool replaces or changes.
 fn written_by(tool: &str) -> Option<&'static str> {
@@ -71,7 +86,11 @@ impl<'a> Seen<'a> {
         let Some(file) = written_by(tool) else {
             return Ok(None);
         };
-        let change = self.take_change(file)?;
+        let change = if file == "backlog.yaml" && self.phase == "exec" {
+            self.take_deliverable_change()?
+        } else {
+            self.take_change(file)?
+        };
         Ok(change.map(|change| {
             json!({
                 "error": format!(
@@ -85,9 +104,14 @@ impl<'a> Seen<'a> {
 
     /// To call after each tool that worked.
     pub fn record(&self, tool: &str) -> Result<()> {
+        if tool == "read_deliverable" || (tool == "read_task" && self.phase == "exec") {
+            return self.save_deliverable();
+        }
         match written_by(tool).or(read_by(tool)) {
             // Non-spec phases read the frozen increment snapshot of `specs.yaml`, not the live file.
             Some("specs.yaml") if self.phase != "specs" => Ok(()),
+            // In exec phase, `_lead` sees only the current deliverable, never the full `backlog.yaml`.
+            Some("backlog.yaml") if self.phase == "exec" => self.save_deliverable(),
             Some(file) => self.save(file),
             None => Ok(()),
         }
@@ -101,6 +125,16 @@ impl<'a> Seen<'a> {
         files.sort();
         for file in files {
             let file = file.to_string_lossy();
+            if file == DELIVERABLE_COPY {
+                if let Some(change) = self.take_deliverable_change()? {
+                    notes.push(format!("`backlog.yaml`: {change}"));
+                }
+                continue;
+            }
+            if file == "backlog.yaml" && self.phase == "exec" {
+                let _ = fs::remove_file(self.copies.join("backlog.yaml"));
+                continue;
+            }
             if let Some(change) = self.take_change(&file)? {
                 notes.push(format!("`{file}`: {change}"));
             }
@@ -110,6 +144,43 @@ impl<'a> Seen<'a> {
                 "The user changed these documents since you last saw them. Keep their changes.\n\n{}",
                 notes.join("\n\n")
             )
+        }))
+    }
+
+    fn save_deliverable(&self) -> Result<()> {
+        let Some((_, yaml)) = current_deliverable_yaml(self.dir)? else {
+            return Ok(());
+        };
+        fs::create_dir_all(&self.copies)
+            .and_then(|_| fs::write(self.copies.join(DELIVERABLE_COPY), yaml))
+            .with_context(|| "Unable to keep a copy of the current deliverable")?;
+        Ok(())
+    }
+
+    fn take_deliverable_change(&self) -> Result<Option<String>> {
+        let copy = self.copies.join(DELIVERABLE_COPY);
+        let Ok(before) = fs::read_to_string(&copy) else {
+            return Ok(None);
+        };
+        let Some((after_id, after)) = current_deliverable_yaml(self.dir)? else {
+            return Ok(None);
+        };
+        let before_id = serde_yaml_ng::from_str::<crate::harness::backlog::Deliverable>(&before)
+            .ok()
+            .map(|d| d.id);
+        if before_id.as_deref() != Some(after_id.as_str()) {
+            let _ = fs::remove_file(&copy);
+            return Ok(None);
+        }
+        if before == after {
+            return Ok(None);
+        }
+        let lines = diff(&copy, &after)?.join("\n");
+        fs::write(&copy, after)
+            .with_context(|| "Unable to update copy of the current deliverable")?;
+        Ok(Some(match lines.chars().count() > MAX_DIFF_CHARS {
+            true => "much has changed, read it again".to_string(),
+            false => format!("\n```diff\n{lines}\n```"),
         }))
     }
 
@@ -156,6 +227,23 @@ pub fn write_document(dir: &Path, file: &str, text: &str) -> Result<()> {
         if known.is_some() && known == before {
             fs::write(&copy, text)
                 .with_context(|| format!("Unable to write `{}`", copy.display()))?;
+        }
+        if file == "backlog.yaml"
+            && let Some(before_text) = before.as_deref()
+            && let deliverable_copy = session.path().join("seen").join(DELIVERABLE_COPY)
+            && let Ok(known_deliverable) = fs::read_to_string(&deliverable_copy)
+            && let Ok(old_deliv) =
+                serde_yaml_ng::from_str::<crate::harness::backlog::Deliverable>(&known_deliverable)
+            && let Ok(before_list) = crate::harness::backlog::parse_deliverables(before_text)
+            && let Some(before_deliv) = before_list.iter().find(|d| d.id == old_deliv.id)
+            && let Ok(before_yaml) = serde_yaml_ng::to_string(before_deliv)
+            && known_deliverable == before_yaml
+            && let Ok(after_list) = crate::harness::backlog::parse_deliverables(text)
+            && let Some(after_deliv) = after_list.iter().find(|d| d.id == old_deliv.id)
+            && let Ok(after_yaml) = serde_yaml_ng::to_string(after_deliv)
+        {
+            fs::write(&deliverable_copy, after_yaml)
+                .with_context(|| format!("Unable to write `{}`", deliverable_copy.display()))?;
         }
     }
     Ok(())
@@ -277,6 +365,125 @@ mod tests {
         edit(&dir, "audit.md", "initial", "user edited");
         let note = auditor.take_changes().unwrap().unwrap();
         assert!(note.contains("audit.md") && note.contains("user edited"), "{note}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lead_seen_tracks_only_current_deliverable() {
+        use crate::harness::backlog::{Deliverable, add_deliverable};
+        use crate::harness::run;
+
+        let dir = blackboard("lead-deliverable-seen");
+        let d1 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "First".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let _d2 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "Second".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        run::start_deliverable(&dir, &d1, "base").unwrap();
+
+        let lead = Seen::by(&dir, "_lead").unwrap();
+        lead.record("read_deliverable").unwrap();
+        assert_eq!(lead.take_changes().unwrap(), None);
+
+        // Editing D-2 must NOT trigger changes or refuse `dispatch_backlogger` for `_lead`.
+        edit(&dir, "backlog.yaml", "Second", "Second updated");
+        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert_eq!(lead.take_changes().unwrap(), None);
+
+        // Editing D-1 DOES refuse `dispatch_backlogger` with D-1's diff.
+        edit(&dir, "backlog.yaml", "First", "First edited by user");
+        let refusal = lead
+            .refuse("dispatch_backlogger")
+            .unwrap()
+            .unwrap()
+            .to_string();
+        assert!(refusal.contains("First edited by user"), "{refusal}");
+        assert!(!refusal.contains("Second"), "{refusal}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lead_seen_updates_on_agent_writes_and_resets_across_deliverables() {
+        use crate::harness::backlog::{
+            Deliverable, DeliverableChange, add_deliverable, update_deliverable,
+        };
+        use crate::harness::run;
+
+        let dir = blackboard("lead-deliverable-writes");
+        let d1 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "First".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let d2 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "Second".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        run::start_deliverable(&dir, &d1, "base").unwrap();
+
+        let lead = Seen::by(&dir, "_lead").unwrap();
+        // Calling `read_task` or `dispatch_backlogger` in exec initializes `current_deliverable.yaml`,
+        // not a full `backlog.yaml` snapshot.
+        lead.record("read_task").unwrap();
+        assert!(!lead.copies.join("backlog.yaml").exists());
+        assert!(lead.copies.join(super::DELIVERABLE_COPY).exists());
+
+        // Agent-originated `save_deliverables` updates `current_deliverable.yaml` rather than
+        // looking like a user edit.
+        update_deliverable(
+            &dir,
+            &d1,
+            DeliverableChange {
+                title: Some("First refined".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert_eq!(lead.take_changes().unwrap(), None);
+
+        // Recording `dispatch_backlogger` also refreshes only `current_deliverable.yaml`.
+        lead.record("dispatch_backlogger").unwrap();
+        assert!(!lead.copies.join("backlog.yaml").exists());
+
+        // Legacy full `backlog.yaml` copies are ignored/removed in exec phase.
+        fs::write(lead.copies.join("backlog.yaml"), "deliverables: []\n").unwrap();
+        assert_eq!(lead.take_changes().unwrap(), None);
+        assert!(!lead.copies.join("backlog.yaml").exists());
+
+        // Advancing from D-1 to D-2 clears the stale D-1 snapshot instead of diffing D-1 vs D-2.
+        run::finish_deliverable(&dir, &d1, false, "head1").unwrap();
+        run::start_deliverable(&dir, &d2, "head1").unwrap();
+        assert!(lead.refuse("dispatch_backlogger").unwrap().is_none());
+        assert_eq!(lead.take_changes().unwrap(), None);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

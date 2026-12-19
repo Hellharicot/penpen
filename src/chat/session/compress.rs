@@ -23,6 +23,62 @@ impl Session {
         self.compressing = compressing;
     }
 
+    /// Whether compressing during a tool-call loop can free older messages.
+    pub fn can_compress_tool_loop(&self, keep_last: usize) -> bool {
+        let Some(last_user) = self.messages.iter().rposition(|m| m.role.is_user()) else {
+            return false;
+        };
+        let len = self.messages.len();
+        // Keep at least the latest message (the active tool round) during a tool loop.
+        let keep = keep_last.max(1);
+        let tail_start = len - keep.min(len.saturating_sub(1));
+        if tail_start <= last_user {
+            (tail_start..len)
+                .find(|i| self.messages[*i].role.is_user())
+                .is_some_and(|start| start > 1)
+        } else {
+            tail_start.saturating_sub(last_user + 1) >= 2
+        }
+    }
+
+    /// Compresses older messages while keeping at least the latest user message and the
+    /// active tool round so a multi-round tool loop can continue seamlessly.
+    pub fn compress_tool_loop(&mut self, summary: String, keep_last: usize) -> bool {
+        if !self.can_compress_tool_loop(keep_last) {
+            return false;
+        }
+        let Some(last_user) = self.messages.iter().rposition(|m| m.role.is_user()) else {
+            return false;
+        };
+        let len = self.messages.len();
+        let keep = keep_last.max(1);
+        let tail_start = len - keep.min(len.saturating_sub(1));
+        if tail_start <= last_user {
+            self.compress(summary, keep);
+            return true;
+        }
+        let prompt = match self.system_prompt() {
+            Some(system) => format!("{system}\n\n{summary}"),
+            None => summary,
+        };
+        // Move everything before `last_user` and the older tool rounds between `last_user`
+        // and `tail_start` into `compressed_messages`, keeping `last_user` active once.
+        self.compressed_messages
+            .extend(self.messages.drain(..last_user));
+        let older_rounds = tail_start - (last_user + 1);
+        self.compressed_messages
+            .extend(self.messages.drain(1..1 + older_rounds));
+        self.compressed_up_to += last_user + older_rounds;
+        self.messages.insert(
+            0,
+            Message::new(MessageRole::System, MessageContent::Text(prompt)),
+        );
+        self.context_tokens = None;
+        self.dirty = true;
+        self.update_tokens();
+        true
+    }
+
     /// The summary takes the place of the system prompt, and includes it. About `keep_last`
     /// messages follow, from a message of the user: the model would answer one that comes
     /// after them.
@@ -249,5 +305,64 @@ mod tests {
         assert!(!session.need_compress(0));
         session.set_compressing(true);
         assert!(!session.need_compress(1));
+    }
+
+    #[test]
+    fn compress_tool_loop_keeps_latest_user_and_tail_rounds() {
+        let mut session = session_with_system_and_turns(1);
+        for i in 1..=6 {
+            session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("tool-round-{i}")),
+            ));
+        }
+        assert!(session.can_compress_tool_loop(2));
+        assert!(session.compress_tool_loop("<session_state>\n- DONE: r1-4\n</session_state>".into(), 2));
+        assert_eq!(session.session_rounds(), 1, "retained user message must not be duplicated");
+        assert_eq!(session.uncompressed_rounds(), 1);
+        assert_eq!(session.compressed_up_to, session.compressed_messages.len());
+        assert_eq!(
+            texts(&session),
+            [
+                "system prompt\n\n<session_state>\n- DONE: r1-4\n</session_state>",
+                "msg1",
+                "tool-round-5",
+                "tool-round-6",
+            ]
+        );
+        // Does not re-compress until at least 2 older tool rounds exist before tail.
+        assert!(!session.can_compress_tool_loop(2));
+        session.messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("tool-round-7".into()),
+        ));
+        assert!(!session.can_compress_tool_loop(2));
+        session.messages.push(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("tool-round-8".into()),
+        ));
+        assert!(session.can_compress_tool_loop(2));
+        assert!(session.compress_tool_loop("<session_state>\n- DONE: r5-6\n</session_state>".into(), 2));
+        assert_eq!(session.session_rounds(), 1, "repeated tool-loop compression preserves round count");
+        assert_eq!(session.compressed_up_to, session.compressed_messages.len());
+
+        // `keep_last = 0` still retains the active latest tool round during a tool loop.
+        let mut zero_session = session_with_system_and_turns(1);
+        for i in 1..=3 {
+            zero_session.messages.push(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text(format!("round-{i}")),
+            ));
+        }
+        assert!(zero_session.compress_tool_loop("<session_state>\n- DONE: r1-2\n</session_state>".into(), 0));
+        assert_eq!(
+            texts(&zero_session),
+            [
+                "system prompt\n\n<session_state>\n- DONE: r1-2\n</session_state>",
+                "msg1",
+                "round-3",
+            ]
+        );
+        assert_eq!(zero_session.session_rounds(), 1);
     }
 }

@@ -221,6 +221,12 @@ async fn unless_aborted(
 
 fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
     let name = call.arguments["name"].as_str().unwrap_or("");
+    if let Some(native_tools) = &context.native_tools {
+        context
+            .tool_registry
+            .write()
+            .sync_native_toolkits(native_tools.toolkits(&context.settings));
+    }
     match context.tool_registry.write().activate_toolkit(name) {
         Some(tools) => json!({"status": "loaded", "toolkit": name, "tools": tools}),
         None => json!({"error": format!("Unknown toolkit '{name}'")}),

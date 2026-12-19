@@ -24,7 +24,7 @@ does, from your choice.
 </scope_and_blindspots>
 
 <protocol>
-1. Start from what happened on this task, in this conversation. Read the backlog, the architecture and the specs for the wider view that the answer needs.
+1. Start from what happened on this task, in this conversation. Read the current deliverable (`read_deliverable`), the architecture and the specs for the wider view that the answer needs.
 2. When a task failed, find the cause in the reports, then choose with `route_task`:
    - `retry` when you already know what the developer missed: your `instructions` are its advice;
    - `explorer` when facts about the code or a library are missing: your `instructions` are the question;

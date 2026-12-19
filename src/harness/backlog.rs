@@ -142,6 +142,12 @@ pub fn backlog_path(dir: &Path) -> std::path::PathBuf {
     dir.join(BACKLOG_FILE)
 }
 
+/// Parses the deliverables section from `backlog.yaml` text.
+pub(crate) fn parse_deliverables(text: &str) -> Result<Vec<Deliverable>> {
+    let backlog: Backlog = serde_yaml_ng::from_str(text)?;
+    Ok(backlog.deliverables)
+}
+
 /// The plan alone, to change it.
 pub fn load_deliverables(dir: &Path) -> Result<Vec<Deliverable>> {
     let path = backlog_path(dir);
@@ -150,9 +156,7 @@ pub fn load_deliverables(dir: &Path) -> Result<Vec<Deliverable>> {
     }
     let text =
         read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
-    let backlog: Backlog = serde_yaml_ng::from_str(&text)
-        .with_context(|| format!("Malformed `{}`", path.display()))?;
-    Ok(backlog.deliverables)
+    parse_deliverables(&text).with_context(|| format!("Malformed `{}`", path.display()))
 }
 
 pub fn save_deliverables(dir: &Path, deliverables: &[Deliverable]) -> Result<()> {

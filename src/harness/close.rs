@@ -46,7 +46,16 @@ impl Feature {
         let parent = parent_branch(dir)?;
         let repo = repo_root()?;
         let workbench = workbench_branch(&parent);
-        let range = format!("{parent}..{workbench}");
+        let integrated = crate::harness::run::integrated(dir)?;
+        let base = match !integrated.is_empty()
+            && matches!(
+                git(&["merge-base", "--is-ancestor", &integrated, &workbench]),
+                Ok((true, _, _))
+            ) {
+            true => integrated.as_str(),
+            false => parent.as_str(),
+        };
+        let range = format!("{base}..{workbench}");
         let commits = run(&["log", "--reverse", "--no-merges", "--format=%s", &range])?;
         // The parent may have gone on since.
         let start = run(&["merge-base", &parent, &workbench])?;
@@ -671,13 +680,51 @@ mod tests {
         assert!(body.contains("AI review: approved"), "{body}");
         // Nothing is left to bring, and the feature closes as usual.
         let feature = with_cwd(&repo, || Feature::read(&dir)).unwrap();
-        assert!(
-            feature
-                .commits
-                .iter()
-                .all(|v| v.starts_with("Merge") || v == "one" || v == "two")
-        );
+        assert!(feature.commits.is_empty(), "{:?}", feature.commits);
         assert!(close(&repo, &dir, CloseAction::Merge).is_ok());
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn feature_read_ignores_already_integrated_commits_across_timestamps() {
+        let (repo, dir) = feature("integrated-ts", "work/login");
+        // Backdate `penpen` so cherry-picking it during `integrate` produces a distinct SHA.
+        assert!(
+            Command::new("git")
+                .args(["commit", "--amend", "--no-edit"])
+                .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+                .env("GIT_AUTHOR_DATE", "2020-01-01T00:00:00Z")
+                .current_dir(&repo)
+                .output()
+                .expect("git must be runnable")
+                .status
+                .success()
+        );
+        build(
+            &repo,
+            &dir,
+            deliverable("the login", "feat", "auth"),
+            "a.txt",
+        );
+        with_cwd(&repo, || {
+            integrate(&dir, History::Deliverables, false, true, None).unwrap();
+            let feature = Feature::read(&dir).unwrap();
+            assert!(feature.commits.is_empty(), "{:?}", feature.commits);
+            commit(&repo, "c.txt", "three\n");
+            let feature = Feature::read(&dir).unwrap();
+            assert_eq!(feature.commits, ["three"]);
+        });
+        let _ = fs::remove_dir_all(&repo);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn feature_read_errors_on_malformed_run_yaml() {
+        let (repo, dir) = feature("malformed-run", "main");
+        fs::write(dir.join(crate::harness::run::RUN_FILE), "not: [valid").unwrap();
+        let err = with_cwd(&repo, || Feature::read(&dir)).err().unwrap();
+        assert!(err.to_string().contains("Malformed"), "{err:#}");
         let _ = fs::remove_dir_all(&repo);
         let _ = fs::remove_dir_all(&dir);
     }

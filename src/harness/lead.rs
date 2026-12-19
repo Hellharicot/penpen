@@ -106,10 +106,15 @@ impl Subject {
     }
 
     pub fn task(task: &BacklogTask) -> Self {
+        let mut context = String::new();
+        if !task.deliverable.is_empty() {
+            context.push_str(&format!("**Deliverable**: {}\n\n", task.deliverable));
+        }
+        context.push_str(&build_task_context(task));
         Self {
             id: task.id.clone(),
             kind: SubjectKind::Task,
-            context: build_task_context(task),
+            context,
         }
     }
 

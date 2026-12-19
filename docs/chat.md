@@ -106,6 +106,7 @@ Answer in one sentence. Give the command or the code, then stop.
 - A file with the name of a built-in agent replaces it: `:agent edit` on `coder` starts from a copy of it.
 - `penpen --prompt "..."` uses a system prompt as an agent without a name, which `:agent save` names.
 - Without `model`, an agent uses the current model. `tools` names tools or [toolkits](tools.md).
+- `compress_threshold` (`0` disables compression), `compress_keep_last` and `compress_merge` override `history.*` for sessions using that agent.
 
 ### Agents That Call Others
 

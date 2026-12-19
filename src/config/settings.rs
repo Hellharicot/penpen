@@ -633,7 +633,34 @@ impl AskBefore {
     }
 }
 
+/// Effective compression settings for a session or agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompressionSettings {
+    pub threshold: usize,
+    pub keep_last: usize,
+    pub merge: bool,
+}
+
 impl Settings {
+    /// Compression settings for an internal CODE agent, overriding `history.*` where set.
+    pub fn compression_for_code_agent(&self, role: &str) -> CompressionSettings {
+        let role = role.strip_prefix('_').unwrap_or(role);
+        let sessions = self.sessions.read();
+        let harness = self.harness.read();
+        let agent = harness.agents.get(role);
+        CompressionSettings {
+            threshold: agent
+                .and_then(|v| v.compress_threshold)
+                .unwrap_or(sessions.compress_threshold),
+            keep_last: agent
+                .and_then(|v| v.compress_keep_last)
+                .unwrap_or(sessions.compress_keep_last),
+            merge: agent
+                .and_then(|v| v.compress_merge)
+                .unwrap_or(sessions.compress_merge),
+        }
+    }
+
     /// For the code that knows nothing else of CODE mode.
     pub fn ask_before(&self) -> AskBefore {
         self.harness.read().ask_before
@@ -802,6 +829,9 @@ pub struct AgentSettings {
     pub reasoning: Option<serde_json::Value>,
     pub temperature: Option<f64>,
     pub top_p: Option<f64>,
+    pub compress_threshold: Option<usize>,
+    pub compress_keep_last: Option<usize>,
+    pub compress_merge: Option<bool>,
 }
 
 /// Limits and pipeline options of the DEV orchestration harness.

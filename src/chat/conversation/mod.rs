@@ -19,6 +19,7 @@ pub use self::history::LastMessage;
 #[cfg(test)]
 pub(in crate::chat) use self::history::STOPPED;
 pub use self::model::{ModelChoice, ModelStatus};
+pub(crate) use self::sessions::compress_code_session;
 pub(in crate::chat) use self::sessions::{
     SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
 };

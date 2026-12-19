@@ -15,7 +15,9 @@ use crate::harness::blackboard::eval_blackboard_tool;
 use crate::harness::close::{
     CloseAction, CloseOutcome, Feature, apply_close_action, current_review_verdict,
 };
-use crate::harness::delegate::{eval_delegate_tool, note_interruption, run_subagent_session_inner};
+use crate::harness::delegate::{
+    compress_after_code_turn, eval_delegate_tool, note_interruption, run_subagent_session_inner,
+};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::folders::{execution_file, fix_file, review_file};
 use crate::harness::gate::{Answer, ask_gate, check_document, open_document, read_label};
@@ -597,10 +599,10 @@ async fn run_pilot_turn(
         }
         dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
     }
-    let is_resumed = dev_state_mut(&mut config.conversation.write())
+    let is_resumed = dev_state(&config.conversation.read())
         .pilot_session
-        .as_mut()
-        .is_some_and(|v| v.messages_mut().len() > 1);
+        .as_ref()
+        .is_some_and(|v| v.messages().len() > 1 || v.has_compressed_messages());
     if is_kickoff && is_resumed {
         // Some APIs refuse a conversation that ends with a reply, so wait for the user.
         say!(
@@ -653,29 +655,36 @@ async fn run_pilot_turn(
             .unwrap_or_default();
         session.push_message(user_msg);
         let max_rounds = config.settings.harness.read().max_rounds;
-        let result = run_subagent_session_inner(
+        let mut result = run_subagent_session_inner(
             config,
             role,
-            session.messages_mut(),
+            &mut session,
             max_rounds,
             Some(abort_signal.clone()),
         )
         .await;
+        if let Ok((text, _, _, _, _, _)) = &result {
+            if !text.is_empty() {
+                session.push_message(Message::new(
+                    MessageRole::Assistant,
+                    MessageContent::Text(text.clone()),
+                ));
+            }
+            let interrupted = compress_after_code_turn(
+                config,
+                role,
+                &mut session,
+                Some(abort_signal.clone()),
+            )
+            .await;
+            if interrupted {
+                result = Err(anyhow::anyhow!("pilot `{pilot}` interrupted (CTRL+C)"));
+            }
+        }
         if result.is_err() && abort_signal.aborted_ctrlc() {
             note_interruption(session.messages_mut());
         }
         dev_state_mut(&mut config.conversation.write()).pilot_session = Some(session);
-        if let Ok((text, _, _, _, _, _)) = &result
-            && !text.is_empty()
-            && let Some(session) = dev_state_mut(&mut config.conversation.write())
-                .pilot_session
-                .as_mut()
-        {
-            session.push_message(Message::new(
-                MessageRole::Assistant,
-                MessageContent::Text(text.clone()),
-            ));
-        }
         if let (Some(dir), Some(session)) = (
             harness_dir.as_ref(),
             dev_state(&config.conversation.read())

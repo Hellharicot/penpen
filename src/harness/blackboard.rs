@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use std::fs::read_to_string;
 
-pub const BLACKBOARD_TOOLS: [&str; 29] = [
+pub const BLACKBOARD_TOOLS: [&str; 30] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -20,6 +20,7 @@ pub const BLACKBOARD_TOOLS: [&str; 29] = [
     "read_fix",
     "read_architecture",
     "read_tasks",
+    "read_deliverable",
     "read_task",
     "update_task",
     "remove_task",
@@ -55,6 +56,7 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
         "read_increment" => bail!("read_increment handled separately"),
         "read_architecture" | "write_architecture" => Ok("architecture.md"),
         "read_tasks" => Ok(crate::harness::backlog::BACKLOG_FILE),
+        "read_deliverable" => bail!("read_deliverable handled separately"),
         "read_task" | "update_task" | "remove_task" | "note_task" | "add_deliverable"
         | "update_deliverable" | "remove_deliverable" => {
             bail!("task tool handled separately")
@@ -69,6 +71,38 @@ fn blackboard_file(tool: &str) -> Result<&'static str> {
 }
 
 fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    eval_blackboard_tool_in_with_role(dir, tool, arguments, None)
+}
+
+fn eval_blackboard_tool_in_with_role(
+    dir: &std::path::Path,
+    tool: &str,
+    arguments: &Value,
+    role: Option<&str>,
+) -> Result<Value> {
+    if tool == "read_deliverable" {
+        let id = crate::harness::run::building_deliverable(dir)?
+            .ok_or_else(|| anyhow::anyhow!("No deliverable is currently building"))?;
+        let deliverables = crate::harness::backlog::load_deliverables(dir)?;
+        let deliverable = deliverables
+            .into_iter()
+            .find(|d| d.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+        let tasks = crate::harness::backlog::load_backlog(dir)?;
+        let status: serde_json::Map<String, Value> = tasks
+            .iter()
+            .filter(|t| t.deliverable == id)
+            .map(|t| (t.id.clone(), t.status().as_str().into()))
+            .collect();
+        let content = serde_yaml_ng::to_string(&deliverable)
+            .context("Unable to format current deliverable")?;
+        return Ok(json!({
+            "file": crate::harness::backlog::BACKLOG_FILE,
+            "deliverable": id,
+            "content": content,
+            "status": status,
+        }));
+    }
     if tool == "read_activity" {
         let n = arguments
             .get("lines")
@@ -96,7 +130,7 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
             | "update_deliverable"
             | "remove_deliverable"
     ) {
-        return eval_tasks_tool_in(dir, tool, arguments);
+        return eval_tasks_tool_in(dir, tool, arguments, role);
     }
     if matches!(tool, "read_exploration" | "write_exploration") {
         return eval_exploration_tool_in(dir, tool, arguments);
@@ -276,8 +310,29 @@ fn eval_specs_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
     }
 }
 
+pub(crate) fn ensure_lead_deliverable_scope(
+    dir: &std::path::Path,
+    role: Option<&str>,
+    deliverable_id: &str,
+) -> Result<()> {
+    if role.map(|r| r.strip_prefix('_').unwrap_or(r)) == Some("lead")
+        && let Some(active) = crate::harness::run::building_deliverable(dir)?
+        && deliverable_id != active
+    {
+        bail!(
+            "Deliverable `{deliverable_id}` is outside the current deliverable `{active}`"
+        );
+    }
+    Ok(())
+}
+
 /// Every write requires `architecture: APPROVED`, set by `finish_architecture`.
-fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+fn eval_tasks_tool_in(
+    dir: &std::path::Path,
+    tool: &str,
+    arguments: &Value,
+    role: Option<&str>,
+) -> Result<Value> {
     use crate::harness::backlog as hb;
     use crate::harness::control::{
         architecture_approved, architecture_approved_for_deliverable,
@@ -324,6 +379,7 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         "read_task" => {
             let id = str_arg("task_id")?;
             let task = hb::read_task(dir, &id)?;
+            ensure_lead_deliverable_scope(dir, role, &task.deliverable)?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task": task_json(&task)}))
         }
         "update_task" => {
@@ -409,7 +465,8 @@ fn eval_tasks_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> R
         "note_task" => {
             let id = str_arg("task_id")?;
             let notes = opt_str_arg("notes").unwrap_or_default();
-            hb::read_task(dir, &id)?;
+            let task = hb::read_task(dir, &id)?;
+            ensure_lead_deliverable_scope(dir, role, &task.deliverable)?;
             crate::harness::run::set_lead_notes(dir, &id, &notes)?;
             Ok(
                 json!({"tool": tool, "file": crate::harness::run::RUN_FILE, "task_id": id, "status": "noted"}),
@@ -683,7 +740,7 @@ fn eval_versioned_in(
             );
         }
     }
-    eval_blackboard_tool_in(dir, tool, arguments)
+    eval_blackboard_tool_in_with_role(dir, tool, arguments, role)
 }
 
 /// One version per read: the increment whose specs or architecture `role` reads, or
@@ -979,6 +1036,107 @@ mod tests {
             rx.recv().unwrap(),
             (Some("I-1".to_string()), Some("I-1".to_string()))
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lead_reads_only_current_deliverable_not_full_backlog() {
+        use crate::harness::backlog::{Deliverable, PlannedTask, add_deliverable, add_task};
+        use crate::harness::run;
+
+        let dir = temp_harness_dir("lead-read-deliverable");
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        let d1 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "First deliverable".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "cargo test first".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let d2 = add_deliverable(
+            &dir,
+            Deliverable {
+                title: "Second deliverable".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "cargo test second".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t1 = add_task(
+            &dir,
+            &d1,
+            PlannedTask {
+                title: "task in d1".into(),
+                oracle: "true".into(),
+                covers: vec!["OBJ-1".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let t2 = add_task(
+            &dir,
+            &d2,
+            PlannedTask {
+                title: "task in d2".into(),
+                oracle: "true".into(),
+                covers: vec!["OBJ-1".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        run::start_deliverable(&dir, &d1, "base").unwrap();
+
+        let out = super::eval_blackboard_tool_in_with_role(&dir, "read_deliverable", &json!({}), Some("_lead"))
+            .unwrap();
+        assert_eq!(out["deliverable"], d1);
+        let content = out["content"].as_str().unwrap();
+        assert!(content.contains("First deliverable"), "{content}");
+        assert!(content.contains(&t1), "{content}");
+        assert!(!content.contains("Second deliverable"), "{content}");
+        assert!(!content.contains(&t2), "{content}");
+        assert_eq!(out["status"][&t1], "pending");
+        assert!(out["status"].get(&t2).is_none());
+
+        // `read_task` is also scoped to the current deliverable for `_lead`.
+        assert!(
+            super::eval_blackboard_tool_in_with_role(&dir, "read_task", &json!({"task_id": t1}), Some("_lead"))
+                .is_ok()
+        );
+        let err = super::eval_blackboard_tool_in_with_role(
+            &dir,
+            "read_task",
+            &json!({"task_id": t2}),
+            Some("_lead"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&d1) && err.contains(&d2), "{err}");
+
+        // `note_task` is also scoped to the current deliverable for `_lead`.
+        assert!(
+            super::eval_blackboard_tool_in_with_role(
+                &dir,
+                "note_task",
+                &json!({"task_id": t1, "notes": "ok"}),
+                Some("_lead")
+            )
+            .is_ok()
+        );
+        let err = super::eval_blackboard_tool_in_with_role(
+            &dir,
+            "note_task",
+            &json!({"task_id": t2, "notes": "nope"}),
+            Some("_lead"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&d1) && err.contains(&d2), "{err}");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

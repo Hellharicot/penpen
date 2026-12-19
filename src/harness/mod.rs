@@ -1504,6 +1504,7 @@ mod tests {
                 reasoning: Some(serde_json::json!("high")),
                 temperature: Some(0.2),
                 top_p: Some(0.8),
+                ..Default::default()
             },
         );
         super::load_pilot_agent_override(&config, "_reviewer");

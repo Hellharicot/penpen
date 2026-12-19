@@ -153,6 +153,10 @@ fn code_agent_settings_are_strict_and_nullable_fields_inherit() {
 
     let (settings, _) = load(
         r#"
+history:
+  compress_threshold: 32000
+  compress_keep_last: 6
+  compress_merge: true
 code:
   agents:
     reviewer:
@@ -160,11 +164,17 @@ code:
       reasoning: { effort: high }
       temperature: 0.25
       top_p: 0.75
+      compress_threshold: 0
+      compress_keep_last: 2
+      compress_merge: false
     specifier:
       model: null
       reasoning: null
       temperature: null
       top_p: null
+      compress_threshold: null
+      compress_keep_last: null
+      compress_merge: null
 "#,
     );
     let code = settings.harness.read();
@@ -176,8 +186,24 @@ code:
     );
     assert_eq!(reviewer.temperature, Some(0.25));
     assert_eq!(reviewer.top_p, Some(0.75));
+    assert_eq!(reviewer.compress_threshold, Some(0));
+    assert_eq!(reviewer.compress_keep_last, Some(2));
+    assert_eq!(reviewer.compress_merge, Some(false));
     assert_eq!(code.agents["specifier"], AgentSettings::default());
     drop(code);
+
+    let rev_comp = settings.compression_for_code_agent("_reviewer");
+    assert_eq!((rev_comp.threshold, rev_comp.keep_last, rev_comp.merge), (0, 2, false));
+    let spec_comp = settings.compression_for_code_agent("specifier");
+    assert_eq!(
+        (spec_comp.threshold, spec_comp.keep_last, spec_comp.merge),
+        (32000, 6, true)
+    );
+    let dev_comp = settings.compression_for_code_agent("dev");
+    assert_eq!(
+        (dev_comp.threshold, dev_comp.keep_last, dev_comp.merge),
+        (32000, 6, true)
+    );
 
     for (config, expected) in [
         ("code:\n  agents:\n    unknown: {}\n", "unknown"),

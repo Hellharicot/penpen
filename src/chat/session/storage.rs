@@ -65,6 +65,9 @@ impl Session {
             && let Ok(role) = config.retrieve_agent(role_name)
         {
             session.role_prompt = role.prompt().to_string();
+            session.compress_threshold = role.compress_threshold();
+            session.compress_keep_last = role.compress_keep_last();
+            session.compress_merge = role.compress_merge();
         }
 
         session.put_summary_first();
