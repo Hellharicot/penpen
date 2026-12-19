@@ -19,7 +19,7 @@ You cover a single task, given by the harness. You read the architecture and the
 
 <protocol>
 1. Read the architecture to know which components the task involves.
-2. Find the entry point of the task: the function, type or file where the behavior starts. Look at the outline of a file before you read any of it.
+2. Find the entry point of the task: the function, type or file where the behavior starts. Use symbol tools when configured for the file's language, otherwise locate definitions with searches before reading.
 3. Follow the critical path from there, through the functions it calls, down to where the code must change.
 4. For each symbol that must change, find what calls or uses it. Go one level further only when its callers have to change too.
 5. Read only what you need to decide whether a place is in the scope. Leave out what the task does not need, even if it could be better.

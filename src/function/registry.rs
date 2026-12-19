@@ -14,9 +14,60 @@ pub struct ToolRegistry {
     pub functions: Functions,
     pub toolkits: Toolkits,
     pub active_toolkits: HashSet<String>,
+    native_toolkits: HashSet<String>,
+    native_functions: HashSet<String>,
 }
 
 impl ToolRegistry {
+    /// Refreshes built-in native toolkits and their declarations (such as `code` when
+    /// language servers are added or removed at runtime), leaving user tools untouched.
+    pub fn sync_native_toolkits(
+        &mut self,
+        incoming: Vec<(&'static str, Toolkit, Vec<FunctionDeclaration>)>,
+    ) {
+        let keep_toolkits: HashSet<&str> = incoming.iter().map(|(n, ..)| *n).collect();
+        let keep_functions: HashSet<String> = incoming
+            .iter()
+            .flat_map(|(_, _, decls)| decls.iter().map(|d| d.name.clone()))
+            .collect();
+
+        for removed in self
+            .native_toolkits
+            .iter()
+            .filter(|n| !keep_toolkits.contains(n.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            self.toolkits.remove_built_in(&removed);
+            self.active_toolkits.remove(&removed);
+            self.native_toolkits.remove(&removed);
+        }
+        for removed in self
+            .native_functions
+            .iter()
+            .filter(|n| !keep_functions.contains(n.as_str()))
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            self.functions.remove_built_in(&removed);
+            self.native_functions.remove(&removed);
+        }
+
+        for (name, toolkit, declarations) in incoming {
+            for declaration in declarations {
+                let decl_name = declaration.name.clone();
+                self.functions.add_built_in(declaration);
+                if self.functions.is_built_in(&decl_name) {
+                    self.native_functions.insert(decl_name);
+                }
+            }
+            if !self.toolkits.contains_user(name) {
+                self.toolkits.add_built_in(name, toolkit);
+                self.native_toolkits.insert(name.to_string());
+            }
+        }
+    }
+
     /// Loads a toolkit and returns its tools, or `None` if it does not exist.
     pub fn activate_toolkit(&mut self, name: &str) -> Option<Vec<String>> {
         let tools = self.toolkits.get(name)?.tools.clone();
@@ -121,6 +172,17 @@ impl Functions {
         }
     }
 
+    /// Whether it is a built-in tool (not overridden by a user tool).
+    pub fn is_built_in(&self, name: &str) -> bool {
+        self.built_in.contains(name)
+    }
+
+    pub fn remove_built_in(&mut self, name: &str) {
+        if self.built_in.remove(name) {
+            self.declarations.retain(|v| v.name != name);
+        }
+    }
+
     /// Whether it is a tool of the user.
     pub fn is_own(&self, name: &str) -> bool {
         self.contains(name) && !self.built_in.contains(name)
@@ -149,6 +211,7 @@ pub struct Toolkit {
 #[derive(Debug, Clone, Default)]
 pub struct Toolkits {
     map: IndexMap<String, Toolkit>,
+    built_in: HashSet<String>,
 }
 
 impl Toolkits {
@@ -160,12 +223,28 @@ impl Toolkits {
         } else {
             IndexMap::new()
         };
-        Ok(Self { map })
+        Ok(Self {
+            map,
+            built_in: HashSet::new(),
+        })
     }
 
     /// Those of the user come first: one with the same name replaces it.
     pub fn add_built_in(&mut self, name: &str, toolkit: Toolkit) {
-        self.map.entry(name.to_string()).or_insert(toolkit);
+        if !self.map.contains_key(name) {
+            self.built_in.insert(name.to_string());
+            self.map.insert(name.to_string(), toolkit);
+        }
+    }
+
+    pub fn contains_user(&self, name: &str) -> bool {
+        self.map.contains_key(name) && !self.built_in.contains(name)
+    }
+
+    pub fn remove_built_in(&mut self, name: &str) {
+        if self.built_in.remove(name) {
+            self.map.shift_remove(name);
+        }
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {

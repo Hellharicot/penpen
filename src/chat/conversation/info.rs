@@ -55,6 +55,22 @@ impl Conversation {
             .clone()
             .map_or_else(|| String::from("no"), |v| v.to_string());
         let role = self.extract_role();
+        let (compress_threshold, compress_keep_last, compress_merge, compress_model) = {
+            let sessions = self.settings.sessions.read();
+            let session = self.session.as_ref();
+            (
+                session
+                    .and_then(|s| s.compress_threshold())
+                    .unwrap_or(sessions.compress_threshold),
+                session
+                    .and_then(|s| s.compress_keep_last())
+                    .unwrap_or(sessions.compress_keep_last),
+                session
+                    .and_then(|s| s.compress_merge())
+                    .unwrap_or(sessions.compress_merge),
+                sessions.compress_model.clone(),
+            )
+        };
         let mut items = vec![
             ("model", role.model().id()),
             (
@@ -86,22 +102,10 @@ impl Conversation {
                 "save_session",
                 format_option_value(&self.settings.sessions.read().save_session),
             ),
-            (
-                "compress_threshold",
-                self.settings.sessions.read().compress_threshold.to_string(),
-            ),
-            (
-                "compress_keep_last",
-                self.settings.sessions.read().compress_keep_last.to_string(),
-            ),
-            (
-                "compress_model",
-                format_option_value(&self.settings.sessions.read().compress_model),
-            ),
-            (
-                "compress_merge",
-                self.settings.sessions.read().compress_merge.to_string(),
-            ),
+            ("compress_threshold", compress_threshold.to_string()),
+            ("compress_keep_last", compress_keep_last.to_string()),
+            ("compress_model", format_option_value(&compress_model)),
+            ("compress_merge", compress_merge.to_string()),
             ("debug", is_debug().to_string()),
             (
                 "function_calling",

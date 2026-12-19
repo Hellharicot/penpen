@@ -20,7 +20,8 @@ use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
 use crate::harness::edit::{Edit, is_edit_tool, is_ignored, risk};
 use crate::harness::lsp::{
-    CODE_TOOLS, describe_code_tools, eval_code_tool, is_code_tool, prepare_rename,
+    CODE_TOOLS, describe_code_tools, eval_code_tool, has_configured_language_servers,
+    is_code_tool, prepare_rename,
 };
 use crate::harness::oracle::{
     Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, names_branch,
@@ -83,7 +84,7 @@ pub struct HarnessTools;
 #[async_trait::async_trait]
 impl NativeTools for HarnessTools {
     fn toolkits(&self, settings: &Settings) -> Vec<NativeToolkit> {
-        let has_servers = !settings.harness.read().language_servers.is_empty();
+        let has_servers = has_configured_language_servers(&settings.harness.read());
         let shared = SHARED_TOOLKITS.iter();
         let shared = shared.filter(|(name, ..)| *name != "code" || has_servers);
         shared
@@ -157,6 +158,17 @@ async fn eval_tool(
     }
     if let Some(refusal) = refuse_scope(context, call) {
         return Some(refusal);
+    }
+    if call.name == "dispatch_backlogger"
+        && let Some(deliverable) = call.arguments["deliverable"].as_str().filter(|s| !s.trim().is_empty())
+        && let Ok(dir) = project_harness_dir()
+        && let Err(err) = crate::harness::blackboard::ensure_lead_deliverable_scope(
+            &dir,
+            current_pilot(context).as_deref(),
+            deliverable.trim(),
+        )
+    {
+        return Some(error_output(&err));
     }
     if let Some(change) = backlog_change(call)
         && !ask_backlog_change(context, &change).await
@@ -1293,6 +1305,8 @@ mod tests {
 
             let refused = run("_dev", "route_task", route("user"))["error"].to_string();
             assert!(refused.contains("not a tool of"), "{refused}");
+            let refused_backlog = run("_lead", "read_tasks", json!({}))["error"].to_string();
+            assert!(refused_backlog.contains("not a tool of"), "{refused_backlog}");
             let unknown = run("_lead", "route_task", route("tester"))["error"].to_string();
             assert!(unknown.contains("`next`"), "{unknown}");
             assert_eq!(lead::take_route(), None);
@@ -1654,6 +1668,20 @@ mod tests {
             let error = results[0].output["error"].as_str().unwrap();
             assert!(error.contains(expected), "{pilot}: {error}");
         }
+        // A server entry with empty `languages` also rejects `outline_file`.
+        let empty_lang: crate::config::settings::LanguageServerConfig =
+            serde_json::from_value(json!({"command": "x", "languages": {}})).unwrap();
+        config.settings.harness.write().language_servers = vec![empty_lang];
+        dev_state_mut(&mut config.conversation.write()).pilot = Some("_explorer".to_string());
+        let results = eval_tool_calls(
+            &config,
+            vec![call("outline_file", json!({"file": "src/main.rs"}))],
+            None,
+        )
+        .await
+        .unwrap();
+        let error = results[0].output["error"].as_str().unwrap();
+        assert!(error.contains("No language server is listed"), "{error}");
     }
 
     #[test]
@@ -1672,6 +1700,32 @@ mod tests {
         let server = serde_json::from_value(json!({"command": "x", "languages": {"rs": "rust"}}));
         settings.harness.write().language_servers = vec![server.unwrap()];
         assert_eq!(names(&settings), ["read", "edit", "shell", "code"]);
+
+        // Runtime reload of `language_servers` adds and removes the `code` toolkit and declarations.
+        let ctx = AppContext::default().with_native_tools(std::sync::Arc::new(HarnessTools));
+        ctx.conversation.write().use_tools = Some("code".into());
+        let input = Input::from_str(&ctx, "hello", None);
+        assert!(input.functions().is_empty(), "without LSP, `code` must not be advertised");
+
+        let server = serde_json::from_value(json!({"command": "x", "languages": {"rs": "rust"}}));
+        ctx.settings.harness.write().language_servers = vec![server.unwrap()];
+        let fns = input.functions();
+        assert!(
+            fns.iter().any(|f| f.name == "load_toolkit"
+                && f.parameters
+                    .properties
+                    .as_ref()
+                    .and_then(|p| p.get("name"))
+                    .and_then(|n| n.enum_value.as_ref())
+                    .is_some_and(|v| v.contains(&"code".to_string()))),
+            "adding LSP at runtime must expose `code` toolkit"
+        );
+
+        ctx.settings.harness.write().language_servers.clear();
+        assert!(
+            input.functions().is_empty(),
+            "removing LSP at runtime must remove `code` toolkit and declarations"
+        );
     }
 
     #[tokio::test]

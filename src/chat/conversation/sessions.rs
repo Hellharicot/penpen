@@ -339,9 +339,6 @@ impl Conversation {
     }
 
     pub fn maybe_compress_session(config: AppContext) {
-        if config.conversation.read().working_mode.is_dev() {
-            return;
-        }
         let mut need_compress = false;
         {
             let mut config = config.conversation.write();
@@ -370,75 +367,42 @@ impl Conversation {
     }
 
     pub async fn compress_session(config: &AppContext) -> Result<()> {
-        match config.conversation.read().session.as_ref() {
-            Some(session) => {
-                if !session.has_user_messages() {
-                    bail!("No need to compress since there are no messages in the session")
+        let (messages, compressed_messages, session_keep_last, session_merge) = {
+            let conversation = config.conversation.read();
+            let session = match conversation.session.as_ref() {
+                Some(session) => {
+                    if !session.has_user_messages() {
+                        bail!("No need to compress since there are no messages in the session")
+                    }
+                    session
                 }
-            }
-            None => bail!("No session"),
-        }
+                None => bail!("No session"),
+            };
+            (
+                session.messages().to_vec(),
+                session.compressed_messages().to_vec(),
+                session.compress_keep_last(),
+                session.compress_merge(),
+            )
+        };
 
-        let role = config.settings.sessions.read().summarize_agent.clone();
-        let prompt = prompt_of(role.as_deref(), SUMMARIZE_PROMPT)?;
-        let transcript = {
-            let conversation = config.conversation.read();
-            let session = conversation
-                .session
-                .as_ref()
-                .expect("session checked above");
-            format_compress_transcript(session.messages())
+        let (default_keep_last, default_merge) = {
+            let sessions = config.settings.sessions.read();
+            (sessions.compress_keep_last, sessions.compress_merge)
         };
-        // On its own: with the session, the model would get the history twice, and its tools.
-        let alone = |text: &str| {
-            let mut role = Role::new("compress", "");
-            role.set_model(config.conversation.read().extract_role().model().clone());
-            Input::from_str(config, text, Some(role))
-        };
-        let input = alone(&format!("{prompt}\n{transcript}"));
-        let compress_model = config.settings.sessions.read().compress_model.clone();
-        let summary = call_compress_model(config, &compress_model, &input).await?;
-        if summary.trim().is_empty() {
-            bail!("The model gave an empty summary: the session is as it was");
-        }
-        // Merge the new state block B with the previous block A already in
-        // the compressed history, when enabled.
-        let compress_merge = config.settings.sessions.read().compress_merge;
-        let previous_block = if compress_merge {
-            let conversation = config.conversation.read();
-            let session = conversation
-                .session
-                .as_ref()
-                .expect("session checked above");
-            let history = session.compressed_messages().iter();
-            history.chain(session.messages()).rev().find_map(|m| {
-                if m.role == crate::client::MessageRole::System {
-                    let text = m.content.to_text();
-                    extract_session_state_block(&text).map(|block| block.to_string())
-                } else {
-                    None
-                }
-            })
-        } else {
-            None
-        };
-        let new_block = wrap_session_state(&summary);
-        let merged_block = match previous_block {
-            Some(block_a) => {
-                let role = config.settings.sessions.read().merge_agent.clone();
-                let merge_prompt = prompt_of(role.as_deref(), MERGE_PROMPT)?;
-                let merge_input = alone(&format!(
-                    "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
-                ));
-                let merged = call_compress_model(config, &compress_model, &merge_input).await?;
-                if merged.trim().is_empty() {
-                    bail!("The model gave an empty summary: the session is as it was");
-                }
-                wrap_session_state(&merged)
-            }
-            None => new_block,
-        };
-        let keep_last = config.settings.sessions.read().compress_keep_last;
+        let keep_last = session_keep_last.unwrap_or(default_keep_last);
+        let compress_merge = session_merge.unwrap_or(default_merge);
+        let fallback_model = config.conversation.read().extract_role().model().clone();
+
+        let merged_block = summarize_for_compression(
+            config,
+            &messages,
+            &compressed_messages,
+            &fallback_model,
+            compress_merge,
+        )
+        .await?;
+
         if let Some(session) = config.conversation.write().session.as_mut() {
             session.compress(merged_block, keep_last);
         }
@@ -452,6 +416,121 @@ impl Conversation {
             .map(|v| v.compressing())
             .unwrap_or_default()
     }
+}
+
+pub(crate) async fn summarize_for_compression(
+    config: &AppContext,
+    messages: &[crate::client::Message],
+    compressed_messages: &[crate::client::Message],
+    fallback_model: &Model,
+    compress_merge: bool,
+) -> Result<String> {
+    let summarize_role = config.settings.sessions.read().summarize_agent.clone();
+    let prompt = prompt_of(summarize_role.as_deref(), SUMMARIZE_PROMPT)?;
+    let transcript = format_compress_transcript(messages);
+    let previous_block = compressed_messages
+        .iter()
+        .chain(messages)
+        .rev()
+        .find_map(|m| {
+            if m.role == crate::client::MessageRole::System {
+                let text = m.content.to_text();
+                extract_session_state_block(&text).map(|block| block.to_string())
+            } else {
+                None
+            }
+        });
+    // When `compress_merge` is disabled, still carry prior state (or compressed turns) into
+    // the single summarization prompt so repeated compressions do not drop earlier context.
+    let transcript = if !compress_merge {
+        if let Some(ref block) = previous_block {
+            format!("Prior state:\n{block}\n\n{transcript}")
+        } else if !compressed_messages.is_empty() {
+            let older = format_compress_transcript(compressed_messages);
+            if older.is_empty() {
+                transcript
+            } else {
+                format!("{older}\n{transcript}")
+            }
+        } else {
+            transcript
+        }
+    } else {
+        transcript
+    };
+    // On its own: with the session, the model would get the history twice, and its tools.
+    let alone = |text: &str| {
+        let mut role = Role::new("compress", "");
+        role.set_model(fallback_model.clone());
+        Input::from_str(config, text, Some(role))
+    };
+    let input = alone(&format!("{prompt}\n{transcript}"));
+    let compress_model = config.settings.sessions.read().compress_model.clone();
+    let summary = call_compress_model(config, &compress_model, &input).await?;
+    if summary.trim().is_empty() {
+        bail!("The model gave an empty summary: the session is as it was");
+    }
+    let new_block = wrap_session_state(&summary);
+    match previous_block.filter(|_| compress_merge) {
+        Some(block_a) => {
+            let merge_role = config.settings.sessions.read().merge_agent.clone();
+            let merge_prompt = prompt_of(merge_role.as_deref(), MERGE_PROMPT)?;
+            let merge_input = alone(&format!(
+                "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
+            ));
+            let merged = call_compress_model(config, &compress_model, &merge_input).await?;
+            if merged.trim().is_empty() {
+                bail!("The model gave an empty summary: the session is as it was");
+            }
+            Ok(wrap_session_state(&merged))
+        }
+        None => Ok(new_block),
+    }
+}
+
+/// Compresses a CODE-mode session (pilot or sub-agent) when it exceeds the role's
+/// `compress_threshold` (falling back to `history.compress_threshold`).
+/// Returns `Some(tokens_before)` when compression ran.
+pub(crate) async fn compress_code_session(
+    config: &AppContext,
+    role: &str,
+    session: &mut Session,
+    model: &Model,
+    in_tool_loop: bool,
+) -> Result<Option<usize>> {
+    let settings = config.settings.compression_for_code_agent(role);
+    if settings.threshold < 1 {
+        return Ok(None);
+    }
+    if in_tool_loop {
+        if !session.can_compress_tool_loop(settings.keep_last) {
+            return Ok(None);
+        }
+    } else if !session.has_user_messages() {
+        return Ok(None);
+    }
+    let mut masked = session.messages().to_vec();
+    let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
+    crate::chat::session::mask_old_tool_outputs(&mut masked, mask_keep);
+    let tokens = model.total_tokens(&masked);
+    if tokens <= settings.threshold {
+        return Ok(None);
+    }
+    let block = summarize_for_compression(
+        config,
+        session.messages(),
+        session.compressed_messages(),
+        model,
+        settings.merge,
+    )
+    .await?;
+    let compressed = if in_tool_loop {
+        session.compress_tool_loop(block, settings.keep_last)
+    } else {
+        session.compress(block, settings.keep_last);
+        true
+    };
+    Ok(compressed.then_some(tokens))
 }
 
 #[cfg(test)]
@@ -975,5 +1054,86 @@ mod tests {
             seen.push(tag);
         }
         assert_eq!(seen, ORDER);
+    }
+
+    #[tokio::test]
+    async fn repeated_tool_loop_compression_without_merge_preserves_prior_context() {
+        use crate::client::{Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult};
+
+        let config = Conversation::default();
+        config.settings.run.write().echo = true;
+        config.settings.sessions.write().compress_threshold = 1;
+        config.settings.sessions.write().compress_keep_last = 1;
+        config.settings.sessions.write().compress_merge = false;
+
+        let mut model = Model::new("openai", "gpt-5");
+        model.data_mut().max_input_tokens = Some(128_000);
+        {
+            use crate::config::providers::{ModelData, ProviderEntry};
+            let mut data = ModelData::new("gpt-5");
+            data.max_input_tokens = Some(128_000);
+            config.settings.providers.write().clients =
+                vec![ProviderEntry::new("openai", vec![data])];
+        }
+        let ctx = crate::chat::AppContext::new(config);
+
+        let tool_msg = |name: &str, out: &str| {
+            let call = ToolCall::new(name.into(), serde_json::json!({}), None);
+            let res = ToolResult::new(call, serde_json::json!(out));
+            Message::new(
+                MessageRole::Assistant,
+                MessageContent::ToolCalls(MessageContentToolCalls::new(vec![res], String::new())),
+            )
+        };
+
+        let mut session = Session::default();
+        session.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("system prompt".into()),
+        ));
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("audit auth module".into()),
+        ));
+        session.push_message(tool_msg("read_specs", "EARLY_SECRET_CONTEXT"));
+        session.push_message(tool_msg("read_tasks", "SECOND_ROUND"));
+        session.push_message(tool_msg("read_audit", "ACTIVE_TAIL_ONE"));
+
+        // First tool-loop compression summarizes EARLY_SECRET_CONTEXT and moves it out of `messages`.
+        assert!(
+            super::compress_code_session(&ctx, "lead", &mut session, &model, true)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let first_sys = session.messages()[0].content.to_text();
+        assert!(first_sys.contains("EARLY_SECRET_CONTEXT"), "{first_sys}");
+        // In echo mode the echoed SUMMARIZE_PROMPT itself contains `<session_state>…</session_state>`,
+        // so simulate the clean non-nested block a real model emits before the second compression.
+        session.messages_mut()[0] = Message::new(
+            MessageRole::System,
+            MessageContent::Text(format!(
+                "system prompt\n\n{}",
+                wrap_session_state("- FACTS: EARLY_SECRET_CONTEXT")
+            )),
+        );
+
+        // Continue the tool loop with new tool calls and compress a second time with compress_merge=false.
+        session.push_message(tool_msg("run_read", "THIRD_ROUND"));
+        session.push_message(tool_msg("run_oracle", "FOURTH_ROUND"));
+        session.push_message(tool_msg("find_symbol", "ACTIVE_TAIL_TWO"));
+        assert!(
+            super::compress_code_session(&ctx, "lead", &mut session, &model, true)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let second_sys = session.messages()[0].content.to_text();
+        assert!(
+            second_sys.contains("EARLY_SECRET_CONTEXT"),
+            "second compression with compress_merge=false must keep prior compressed state: {second_sys}"
+        );
+        assert!(second_sys.contains("THIRD_ROUND"), "{second_sys}");
+        assert!(!second_sys.contains("<block_a>"), "{second_sys}");
     }
 }

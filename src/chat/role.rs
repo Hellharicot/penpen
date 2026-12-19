@@ -49,6 +49,12 @@ pub struct Role {
     reasoning: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     use_tools: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_threshold: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_keep_last: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_merge: Option<bool>,
     /// The agents it may call with `delegate`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     delegates: Vec<String>,
@@ -88,6 +94,15 @@ impl Role {
                     "top_p" => role.top_p = value.as_f64(),
                     "reasoning" => role.reasoning = Some(value.clone()),
                     "tools" | "use_tools" => role.use_tools = list(value),
+                    "compress_threshold" => {
+                        role.compress_threshold =
+                            value.as_u64().and_then(|v| usize::try_from(v).ok());
+                    }
+                    "compress_keep_last" => {
+                        role.compress_keep_last =
+                            value.as_u64().and_then(|v| usize::try_from(v).ok());
+                    }
+                    "compress_merge" => role.compress_merge = value.as_bool(),
                     "delegates" => {
                         let names = list(value).unwrap_or_default();
                         let names = names.split(',').map(|v| v.trim().to_string());
@@ -119,6 +134,15 @@ impl Role {
         }
         if let Some(use_tools) = self.use_tools() {
             metadata.push(format!("tools: {use_tools}"));
+        }
+        if let Some(compress_threshold) = self.compress_threshold {
+            metadata.push(format!("compress_threshold: {compress_threshold}"));
+        }
+        if let Some(compress_keep_last) = self.compress_keep_last {
+            metadata.push(format!("compress_keep_last: {compress_keep_last}"));
+        }
+        if let Some(compress_merge) = self.compress_merge {
+            metadata.push(format!("compress_merge: {compress_merge}"));
         }
         if !self.delegates.is_empty() {
             metadata.push(format!("delegates: [{}]", self.delegates.join(", ")));
@@ -198,6 +222,30 @@ impl Role {
 
     pub fn delegates(&self) -> &[String] {
         &self.delegates
+    }
+
+    pub fn compress_threshold(&self) -> Option<usize> {
+        self.compress_threshold
+    }
+
+    pub fn compress_keep_last(&self) -> Option<usize> {
+        self.compress_keep_last
+    }
+
+    pub fn compress_merge(&self) -> Option<bool> {
+        self.compress_merge
+    }
+
+    pub fn set_compress_threshold(&mut self, value: Option<usize>) {
+        self.compress_threshold = value;
+    }
+
+    pub fn set_compress_keep_last(&mut self, value: Option<usize>) {
+        self.compress_keep_last = value;
+    }
+
+    pub fn set_compress_merge(&mut self, value: Option<bool>) {
+        self.compress_merge = value;
     }
 
     pub fn prompt(&self) -> &str {
@@ -295,5 +343,17 @@ mod tests {
         let plain = Role::new("short", "Answer in one sentence.");
         assert_eq!(plain.prompt(), "Answer in one sentence.");
         assert!(plain.delegates().is_empty() && plain.use_tools.is_none());
+
+        let with_compress = Role::new(
+            "coder",
+            "---\ncompress_threshold: 0\ncompress_keep_last: 2\ncompress_merge: false\n---\nCode.\n",
+        );
+        assert_eq!(with_compress.compress_threshold(), Some(0));
+        assert_eq!(with_compress.compress_keep_last(), Some(2));
+        assert_eq!(with_compress.compress_merge(), Some(false));
+        let re_parsed = Role::new("coder", &with_compress.export());
+        assert_eq!(re_parsed.compress_threshold(), Some(0));
+        assert_eq!(re_parsed.compress_keep_last(), Some(2));
+        assert_eq!(re_parsed.compress_merge(), Some(false));
     }
 }

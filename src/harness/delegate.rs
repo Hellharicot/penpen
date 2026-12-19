@@ -3,7 +3,11 @@
 //! those that work on one, kept in `pilot_sessions/<phase>/`.
 //!
 //! A sub-agent never gets a delegation tool, so there is no recursion.
-use crate::chat::{ANSWER_CUT, AppContext, Request, eval_tool_calls, patch_messages};
+use crate::chat::session::Session;
+use crate::chat::{
+    ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
+    patch_messages,
+};
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
     SseHandler, init_client,
@@ -120,7 +124,16 @@ fn session_name(role: &str, arguments: &Value) -> (String, bool) {
 
 /// The context of `dispatch_dev` and `dispatch_fixer` is built from `backlog.yaml`, never by
 /// the caller, who only gives a `task_id`. The other tools take a free `question`.
+#[cfg(test)]
 pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<String> {
+    build_delegate_user_message_for_role(tool, arguments, None)
+}
+
+pub(crate) fn build_delegate_user_message_for_role(
+    tool: &str,
+    arguments: &Value,
+    role: Option<&str>,
+) -> Result<String> {
     match tool {
         "dispatch_fixer" if arguments["deliverable"].is_string() => {
             let id = arguments["deliverable"].as_str().unwrap_or_default().trim();
@@ -176,6 +189,7 @@ pub fn build_delegate_user_message(tool: &str, arguments: &Value) -> Result<Stri
                 bail!("Missing required parameter `deliverable` for {tool}");
             }
             let dir = crate::harness::project_harness_dir()?;
+            crate::harness::blackboard::ensure_lead_deliverable_scope(&dir, role, id)?;
             let tasks = crate::harness::backlog::load_backlog(&dir)?;
             let deliverables = crate::harness::backlog::load_deliverables(&dir)?;
             let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
@@ -253,46 +267,78 @@ pub fn run_subagent_session_with_abort<'a>(
         let result = run_subagent_session_inner(
             config,
             role,
-            session.messages_mut(),
+            &mut session,
             max_rounds,
             abort_signal.clone(),
         )
         .await;
-        if result.is_err() && abort_signal.is_some_and(|v| is_aborted(&v)) {
-            note_interruption(session.messages_mut());
-        }
-        let result = match result {
-            Ok((text, in_tok, cached_tok, out_tok, cost, _new)) => {
-                if !text.is_empty() {
-                    session.push_message(Message::new(
-                        MessageRole::Assistant,
-                        MessageContent::Text(text.clone()),
-                    ));
-                }
+        finish_subagent_session(
+            config,
+            role,
+            session_name,
+            persistent,
+            harness_dir.as_deref(),
+            phase_name.as_deref(),
+            session,
+            result,
+            abort_signal,
+        )
+        .await
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_subagent_session(
+    config: &AppContext,
+    role: &str,
+    session_name: &str,
+    persistent: bool,
+    harness_dir: Option<&Path>,
+    phase_name: Option<&str>,
+    mut session: Session,
+    result: Result<(String, u64, u64, u64, f64, Vec<Message>)>,
+    abort_signal: Option<AbortSignal>,
+) -> Result<(String, u64, u64, u64, f64)> {
+    if result.is_err() && abort_signal.as_ref().is_some_and(is_aborted) {
+        note_interruption(session.messages_mut());
+    }
+    let result = match result {
+        Ok((text, in_tok, cached_tok, out_tok, cost, _new)) => {
+            if !text.is_empty() {
+                session.push_message(Message::new(
+                    MessageRole::Assistant,
+                    MessageContent::Text(text.clone()),
+                ));
+            }
+            if persistent
+                && compress_after_code_turn(config, role, &mut session, abort_signal.clone()).await
+            {
+                note_interruption(session.messages_mut());
+                Err(anyhow::anyhow!("Sub-agent `_{role}_` interrupted (CTRL+C)"))
+            } else {
                 Ok((text, in_tok, cached_tok, out_tok, cost))
             }
-            Err(e) => Err(e),
-        };
-        if persistent {
-            dev_state_mut(&mut config.conversation.write())
-                .subagent_sessions
-                .insert(session_name.to_string(), session);
         }
-        // Also after an error or an abort, so the history is not lost.
-        if persistent && let (Some(dir), Some(phase)) = (harness_dir.as_ref(), phase_name.as_ref())
-        {
-            let cfg = config.conversation.read();
-            if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
-                let _ = crate::harness::pilot_session::save_subagent_session(
-                    dir,
-                    phase,
-                    session_name,
-                    session,
-                );
-            }
+        Err(e) => Err(e),
+    };
+    if persistent {
+        dev_state_mut(&mut config.conversation.write())
+            .subagent_sessions
+            .insert(session_name.to_string(), session);
+    }
+    // Also after an error or an abort, so the history is not lost.
+    if persistent && let (Some(dir), Some(phase)) = (harness_dir, phase_name) {
+        let cfg = config.conversation.read();
+        if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
+            let _ = crate::harness::pilot_session::save_subagent_session(
+                dir,
+                phase,
+                session_name,
+                session,
+            );
         }
-        result
-    })
+    }
+    result
 }
 pub fn build_subagent_completion_data(
     config: &AppContext,
@@ -541,17 +587,83 @@ fn resolve_subagent_model(config: &AppContext) -> Result<Model> {
     Ok(model)
 }
 
+async fn maybe_compress_code_session(
+    config: &AppContext,
+    role: &str,
+    session: &mut Session,
+    model: &Model,
+    in_tool_loop: bool,
+    abort_signal: Option<AbortSignal>,
+) -> Result<()> {
+    if abort_signal.as_ref().is_some_and(is_aborted) {
+        bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
+    }
+    let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
+    let outcome = tokio::select! {
+        biased;
+        _ = wait_optional_abort(&abort_signal) => {
+            bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
+        }
+        _ = tokio::signal::ctrl_c(), if is_design => {
+            if let Some(ref signal) = abort_signal {
+                signal.set_ctrlc();
+            }
+            bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
+        }
+        ret = compress_code_session(config, role, session, model, in_tool_loop) => ret,
+    };
+    match outcome {
+        Ok(Some(tokens)) => {
+            let threshold = config.settings.compression_for_code_agent(role).threshold;
+            crate::harness::activity::log_event(
+                &config.settings.harness,
+                role,
+                "compress",
+                "",
+                &format!("compressed session from {tokens} tokens (threshold {threshold})"),
+                &model.id(),
+                0,
+                0,
+                0,
+                0.0,
+            );
+        }
+        Ok(None) => {}
+        Err(err) => {
+            log::warn!("Failed to compress _{role}_ session: {err:#}");
+        }
+    }
+    Ok(())
+}
+
+/// Compresses at the end of a CODE turn; returns `true` when aborted by CTRL+C.
+pub(crate) async fn compress_after_code_turn(
+    config: &AppContext,
+    role: &str,
+    session: &mut Session,
+    abort_signal: Option<AbortSignal>,
+) -> bool {
+    let _pilot_guard = SubagentPilotGuard::new(config, role);
+    let Ok(model) = resolve_subagent_model(config) else {
+        return false;
+    };
+    maybe_compress_code_session(config, role, session, &model, false, abort_signal)
+        .await
+        .is_err()
+}
+
 /// Returns the final text, the usage, and the messages to add to the session.
 pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
     role: &str,
-    messages: &mut Vec<Message>,
+    session: &mut Session,
     max_rounds: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
     let _pilot_guard = SubagentPilotGuard::new(config, role);
     let model = resolve_subagent_model(config)?;
     let client = init_client(&config.settings.providers, model.clone())?;
+    session.set_model(model.clone());
 
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
     let mut functions = {
@@ -586,9 +698,18 @@ pub(crate) async fn run_subagent_session_inner(
         {
             bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
         }
+        maybe_compress_code_session(
+            config,
+            role,
+            session,
+            &model,
+            true,
+            abort_signal.clone(),
+        )
+        .await?;
         let system_prompt_date = config.settings.run.read().system_prompt_date;
-        patch_messages(messages, &model, system_prompt_date);
-        let data = build_subagent_completion_data(config, messages, &functions);
+        patch_messages(session.messages_mut(), &model, system_prompt_date);
+        let data = build_subagent_completion_data(config, session.messages(), &functions);
         let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
             biased;
@@ -672,7 +793,7 @@ pub(crate) async fn run_subagent_session_inner(
                 ret.context("Sub-agent tool call evaluation failed")?
             }
         };
-        let earlier = messages.iter().rev().map_while(|v| match &v.content {
+        let earlier = session.messages().iter().rev().map_while(|v| match &v.content {
             MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
             _ => None,
         });
@@ -698,7 +819,7 @@ pub(crate) async fn run_subagent_session_inner(
                 output.text.clone(),
             )),
         );
-        messages.push(assistant_msg.clone());
+        session.push_message(assistant_msg.clone());
         new_messages.push(assistant_msg);
         if is_caller_asked() {
             final_text = "(waiting for the answer to my question)".to_string();
@@ -759,7 +880,9 @@ pub async fn eval_delegate_tool(
             ));
         }
     }
-    let mut user_message = build_delegate_user_message(tool, arguments)?;
+    let pilot = dev_state(&config.conversation.read()).pilot.clone();
+    let mut user_message =
+        build_delegate_user_message_for_role(tool, arguments, pilot.as_deref())?;
     let (mut session_name, mut persistent) = session_name(role, arguments);
     let mut tester = None;
     if tool == "ask_tester" {
@@ -1385,6 +1508,7 @@ mod tests {
                 reasoning: Some(reasoning.clone()),
                 temperature: Some(0.2),
                 top_p: Some(0.8),
+                ..Default::default()
             },
         );
         config
@@ -1458,6 +1582,7 @@ mod tests {
                 reasoning: Some(json!("high")),
                 temperature: Some(0.1),
                 top_p: Some(0.9),
+                ..Default::default()
             },
         );
         config.settings.harness.write().agents.insert(
@@ -1467,6 +1592,7 @@ mod tests {
                 reasoning: Some(json!("medium")),
                 temperature: Some(0.7),
                 top_p: Some(0.2),
+                ..Default::default()
             },
         );
         crate::harness::set_dev_pilot(&config, "_reviewer");
@@ -1484,6 +1610,7 @@ mod tests {
                     reasoning: Some(json!("low")),
                     temperature: Some(0.2),
                     top_p: Some(0.3),
+                    ..Default::default()
                 },
             );
             drop(guard);
@@ -1576,5 +1703,225 @@ mod tests {
             serde_json::to_string(&source_before).unwrap(),
             "source Vec must be unchanged"
         );
+    }
+
+    #[tokio::test]
+    async fn code_agent_compression_respects_per_agent_threshold() {
+        use super::compress_code_session;
+        use crate::chat::session::Session;
+        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::config::settings::AgentSettings;
+
+        let config = AppContext::default();
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+        {
+            let mut conversation = config.conversation.write();
+            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.code_model = Some("openai:gpt-4o".to_string());
+        }
+        config.settings.run.write().echo = true;
+        config.settings.sessions.write().compress_threshold = 1;
+        config.settings.sessions.write().compress_keep_last = 1;
+        config.settings.harness.write().agents.insert(
+            "dev".to_string(),
+            AgentSettings {
+                compress_threshold: Some(0),
+                ..Default::default()
+            },
+        );
+
+        let model = Model::retrieve_model(&config.settings.providers.read(), "openai:gpt-4o").unwrap();
+        let make_session = || {
+            let mut s = Session::default();
+            s.push_message(Message::new(
+                MessageRole::System,
+                MessageContent::Text("sys".into()),
+            ));
+            s.push_message(Message::new(
+                MessageRole::User,
+                MessageContent::Text("task 1".into()),
+            ));
+            s.push_message(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("reply 1".into()),
+            ));
+            s.push_message(Message::new(
+                MessageRole::User,
+                MessageContent::Text("task 2".into()),
+            ));
+            s.push_message(Message::new(
+                MessageRole::Assistant,
+                MessageContent::Text("reply 2".into()),
+            ));
+            s
+        };
+
+        // `dev` has compress_threshold: 0 -> never compresses despite global threshold 1.
+        let mut dev_session = make_session();
+        assert!(
+            compress_code_session(&config, "dev", &mut dev_session, &model, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(dev_session.compressed_up_to, 0);
+
+        // `planner` has no override -> inherits global threshold 1 and compresses.
+        let mut planner_session = make_session();
+        assert!(
+            compress_code_session(&config, "planner", &mut planner_session, &model, false)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(planner_session.compressed_up_to > 0);
+        assert!(planner_session.has_compressed_messages());
+    }
+
+    #[tokio::test]
+    async fn interrupted_post_turn_compression_still_persists_subagent_session() {
+        use super::finish_subagent_session;
+        use crate::chat::session::Session;
+        use crate::config::providers::{ModelData, ProviderEntry};
+        use crate::utils::create_abort_signal;
+
+        let config = AppContext::default();
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+        {
+            let mut conversation = config.conversation.write();
+            conversation.working_mode = crate::config::WorkingMode::Dev;
+            conversation.code_model = Some("openai:gpt-4o".to_string());
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-subagent-abort-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut session = Session::default();
+        session.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("sys".into()),
+        ));
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("do task".into()),
+        ));
+
+        let signal = create_abort_signal();
+        signal.set_ctrlc();
+
+        let err = finish_subagent_session(
+            &config,
+            "dev",
+            "dev-T-1",
+            true,
+            Some(&dir),
+            Some("exec"),
+            session,
+            Ok(("finished answer".into(), 10, 0, 5, 0.0, vec![])),
+            Some(signal),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("interrupted"), "{err:#}");
+
+        let saved_mem = {
+            let cfg = config.conversation.read();
+            super::dev_state(&cfg).subagent_sessions.get("dev-T-1").cloned()
+        }
+        .expect("session must still be persisted in memory on post-turn compression abort");
+        let texts: Vec<String> = saved_mem
+            .messages()
+            .iter()
+            .map(|m| m.content.to_text())
+            .collect();
+        assert!(
+            texts.iter().any(|t| t.contains("finished answer")),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().any(|t| t.contains("interrupted")),
+            "{texts:?}"
+        );
+        assert!(
+            crate::harness::pilot_session::load_subagent_session(&dir, "exec", "dev-T-1")
+                .is_some()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dispatch_backlogger_is_scoped_to_current_deliverable_for_lead_only() {
+        use crate::harness::backlog::{Deliverable, add_deliverable};
+        use crate::harness::run;
+
+        let root = std::env::temp_dir().join(format!(
+            "penpen-lead-bl-scope-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        let bb = root.join(".penpen/harness");
+        std::fs::create_dir_all(&bb).unwrap();
+        let d1 = add_deliverable(
+            &bb,
+            Deliverable {
+                title: "D1".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let d2 = add_deliverable(
+            &bb,
+            Deliverable {
+                title: "D2".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        run::start_deliverable(&bb, &d1, "base").unwrap();
+
+        let _guard = crate::harness::CWD_TEST_LOCK.lock().unwrap();
+        let cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&root).unwrap();
+
+        let args_d2 = json!({"deliverable": d2, "question": "split task"});
+        let err = super::build_delegate_user_message_for_role(
+            "dispatch_backlogger",
+            &args_d2,
+            Some("_lead"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&d1) && err.contains(&d2), "{err}");
+
+        // `_lead` CAN dispatch for the active deliverable D-1, and `_planner` CAN dispatch for D-2.
+        assert!(
+            super::build_delegate_user_message_for_role(
+                "dispatch_backlogger",
+                &json!({"deliverable": d1, "question": "refine"}),
+                Some("_lead"),
+            )
+            .is_ok()
+        );
+        assert!(
+            super::build_delegate_user_message_for_role(
+                "dispatch_backlogger",
+                &args_d2,
+                Some("_planner"),
+            )
+            .is_ok()
+        );
+
+        let _ = std::env::set_current_dir(cwd);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

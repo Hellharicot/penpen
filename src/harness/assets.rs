@@ -83,7 +83,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 61] = [
+pub const HARNESS_TOOLS: [&str; 62] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -95,6 +95,7 @@ pub const HARNESS_TOOLS: [&str; 61] = [
     "read_fix",
     "read_architecture",
     "read_tasks",
+    "read_deliverable",
     "read_task",
     "add_task",
     "update_task",
@@ -149,6 +150,7 @@ pub const HARNESS_TOOLS: [&str; 61] = [
 
 harness_asset!(TOOL_READ_ARCHITECTURE, "tools/read_architecture.yaml");
 harness_asset!(TOOL_READ_TASKS, "tools/read_tasks.yaml");
+harness_asset!(TOOL_READ_DELIVERABLE, "tools/read_deliverable.yaml");
 harness_asset!(TOOL_READ_SPEC, "tools/read_spec.yaml");
 harness_asset!(TOOL_READ_SPECS, "tools/read_specs.yaml");
 harness_asset!(TOOL_ADD_SPEC, "tools/add_spec.yaml");
@@ -222,6 +224,7 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "read_fix" => Some(TOOL_READ_FIX),
         "read_architecture" => Some(TOOL_READ_ARCHITECTURE),
         "read_tasks" => Some(TOOL_READ_TASKS),
+        "read_deliverable" => Some(TOOL_READ_DELIVERABLE),
         "read_task" => Some(TOOL_READ_TASK),
         "add_task" => Some(TOOL_ADD_TASK),
         "update_task" => Some(TOOL_UPDATE_TASK),
@@ -379,7 +382,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "read_exploration",
             "read_fix",
             "read_architecture",
-            "read_tasks",
+            "read_deliverable",
             "read_task",
             "route_task",
             "dispatch_backlogger",
@@ -536,8 +539,9 @@ mod tests {
             ),
             (
                 "read_tasks",
-                &["specifier", "planner", "backlogger", "lead"],
+                &["specifier", "planner", "backlogger"],
             ),
+            ("read_deliverable", &["lead"]),
             ("read_task", &["planner", "backlogger", "lead"]),
             ("add_task", &["backlogger"]),
             // The lead changes the plan through the backlogger.
@@ -692,9 +696,11 @@ mod tests {
             let has = harness_role_tool_cap(role).contains(&"read_tasks");
             assert_eq!(
                 has,
-                ["specifier", "planner", "backlogger", "lead"].contains(&role),
+                ["specifier", "planner", "backlogger"].contains(&role),
                 "read_tasks for {role}"
             );
+            let has_deliverable = harness_role_tool_cap(role).contains(&"read_deliverable");
+            assert_eq!(has_deliverable, role == "lead", "read_deliverable for {role}");
         }
         assert!(!harness_role_tool_cap("dev").contains(&"read_tasks"));
         assert!(!harness_role_tool_cap("fixer").contains(&"read_tasks"));

@@ -186,6 +186,12 @@ impl Input {
         if !settings.tools.read().function_calling {
             return vec![];
         }
+        if let Some(native_tools) = &self.config.native_tools {
+            self.config
+                .tool_registry
+                .write()
+                .sync_native_toolkits(native_tools.toolkits(settings));
+        }
         let conversation = self.config.conversation.read();
         let mut functions = conversation.select_functions(self.role());
         if let Some(native_tools) = &self.config.native_tools {

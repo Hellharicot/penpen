@@ -6,7 +6,7 @@ use crate::chat::{
     call_chat_completions_streaming, has_agent,
 };
 use crate::client::FunctionDeclaration;
-use crate::function::{ToolRegistry, truncate_tool_output};
+use crate::function::truncate_tool_output;
 use crate::utils::ui::say;
 use crate::utils::{AbortSignal, create_abort_signal, strip_think_tag};
 
@@ -82,12 +82,9 @@ pub fn delegate<'a>(
 fn fresh_context(context: &AppContext) -> AppContext {
     let caller = context.conversation.read();
     let registry = {
-        let tools = context.tool_registry.read();
-        ToolRegistry {
-            functions: tools.functions.clone(),
-            toolkits: tools.toolkits.clone(),
-            active_toolkits: Default::default(),
-        }
+        let mut tools = context.tool_registry.read().clone();
+        tools.active_toolkits.clear();
+        tools
     };
     let conversation = Conversation {
         settings: caller.settings.clone(),

@@ -65,6 +65,12 @@ impl Session {
         if let Some(compress_threshold) = self.compress_threshold {
             items.push(("compress_threshold", compress_threshold.to_string()));
         }
+        if let Some(compress_keep_last) = self.compress_keep_last {
+            items.push(("compress_keep_last", compress_keep_last.to_string()));
+        }
+        if let Some(compress_merge) = self.compress_merge {
+            items.push(("compress_merge", compress_merge.to_string()));
+        }
 
         if self.compressed_up_to > 0 {
             items.push(("compressed_up_to", self.compressed_up_to.to_string()));

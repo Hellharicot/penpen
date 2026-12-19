@@ -63,13 +63,21 @@ impl Drop for ServersGuard {
     }
 }
 
+/// Whether any language server is configured for at least one file extension.
+pub fn has_configured_language_servers(settings: &HarnessSettings) -> bool {
+    settings
+        .language_servers
+        .iter()
+        .any(|v| !v.languages.is_empty())
+}
+
 /// Only offers the tools that can work, and says for which files.
 pub fn describe_code_tools(functions: &mut Vec<FunctionDeclaration>, settings: &HarnessSettings) {
-    let servers = &settings.language_servers;
-    if servers.is_empty() {
+    if !has_configured_language_servers(settings) {
         functions.retain(|v| !is_code_tool(&v.name));
         return;
     }
+    let servers = &settings.language_servers;
     let extensions: Vec<String> = servers
         .iter()
         .flat_map(|v| v.languages.keys())
@@ -131,7 +139,7 @@ async fn with_reader<T: Send + 'static>(
         let timeout = Duration::from_secs(harness.language_server_timeout_secs.max(1));
         (harness.language_servers.clone(), timeout)
     };
-    if configs.is_empty() {
+    if !configs.iter().any(|v| !v.languages.is_empty()) {
         bail!(
             "No language server is listed in `code.language_servers` (config.yaml): use `run_read`"
         );
@@ -649,6 +657,15 @@ mod tests {
         };
         let unchanged = description(&all, "run_read");
         assert_eq!(description(&functions, "run_read"), unchanged);
+
+        settings.language_servers = vec![LanguageServerConfig {
+            command: "pylsp".into(),
+            languages: Default::default(),
+            initialization_options: Value::Null,
+        }];
+        let mut functions = all.clone();
+        describe_code_tools(&mut functions, &settings);
+        assert!(!functions.iter().any(|v| is_code_tool(&v.name)));
 
         settings.language_servers = vec![python("pylsp", Value::Null)];
         let mut functions = all.clone();

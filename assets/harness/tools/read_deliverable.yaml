@@ -1,0 +1,6 @@
+name: read_deliverable
+description: Reads the deliverable currently being built from `backlog.yaml` — its title, description, covers, depends_on, acceptance command, and its tasks, with the status of each task (`pending`, `done`, or `accepted` by the user without its check).
+parameters:
+  type: object
+  properties: {}
+  required: []

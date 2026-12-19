@@ -257,8 +257,8 @@ fn test_dev_mode_sessions_are_ram_only() {
     Conversation::maybe_compress_session(global);
 }
 
-#[test]
-fn maybe_compress_session_early_returns_in_dev_mode() {
+#[tokio::test]
+async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() {
     let mut config = Conversation::default();
     config.working_mode = WorkingMode::Dev;
     // A threshold of 1 guarantees need_compress() is true for any non-empty message.
@@ -278,21 +278,47 @@ fn maybe_compress_session_early_returns_in_dev_mode() {
     let global = AppContext::new(config);
     Conversation::maybe_compress_session(global.clone());
 
-    let conversation = global.conversation.read();
-    let session = conversation
-        .session
-        .as_ref()
-        .expect("session must still be present");
     assert!(
-        !session.compressing(),
-        "CODE mode must early-return before flagging the session as compressing"
+        global
+            .conversation
+            .read()
+            .session
+            .as_ref()
+            .expect("session must still be present")
+            .compressing(),
+        "CODE mode must trigger compression just like CHAT mode"
     );
-    assert!(
-        session.need_compress(1),
-        "CODE mode must not trigger compression"
-    );
-    assert_eq!(session.compressed_up_to, 0);
-    assert!(session.messages().len() == 1, "messages must be untouched");
+
+    // An agent with `compress_threshold: 0` disables compression even when global is non-zero.
+    let mut conv = Conversation::default();
+    conv.settings.sessions.write().compress_threshold = 1;
+    let role = crate::chat::Role::new("coder", "---\ncompress_threshold: 0\n---\nCode.");
+    conv.use_agent_obj(role).unwrap();
+    {
+        let s = conv.session.as_mut().unwrap();
+        s.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::User,
+            crate::client::MessageContent::Text("hello".to_string()),
+        ));
+        s.update_tokens();
+        assert!(
+            !s.need_compress(1),
+            "agent compress_threshold: 0 must disable compression"
+        );
+    }
+    conv.use_session(None).unwrap();
+    {
+        let s = conv.session.as_mut().unwrap();
+        s.messages_mut().push(crate::client::Message::new(
+            crate::client::MessageRole::User,
+            crate::client::MessageContent::Text("hello".to_string()),
+        ));
+        s.update_tokens();
+        assert!(
+            s.need_compress(1),
+            "default session without agent must inherit global threshold"
+        );
+    }
 }
 
 #[tokio::test]

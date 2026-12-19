@@ -10,6 +10,9 @@ impl Session {
         self.temperature = role.temperature();
         self.top_p = role.top_p();
         self.use_tools = role.use_tools();
+        self.compress_threshold = role.compress_threshold();
+        self.compress_keep_last = role.compress_keep_last();
+        self.compress_merge = role.compress_merge();
         self.model = role.model().clone();
         self.role_name = convert_option_string(role.name());
         self.role_prompt = role.prompt().to_string();
@@ -20,6 +23,9 @@ impl Session {
     pub fn clear_role(&mut self) {
         self.role_name = None;
         self.role_prompt.clear();
+        self.compress_threshold = None;
+        self.compress_keep_last = None;
+        self.compress_merge = None;
     }
 }
 
@@ -28,6 +34,9 @@ impl RoleLike for Session {
         let role_name = self.role_name.as_deref().unwrap_or_default();
         let mut role = Role::new(role_name, &self.role_prompt);
         role.sync(self);
+        role.set_compress_threshold(self.compress_threshold);
+        role.set_compress_keep_last(self.compress_keep_last);
+        role.set_compress_merge(self.compress_merge);
         role
     }
 

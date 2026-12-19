@@ -33,6 +33,10 @@ pub struct Session {
     save_session: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     compress_threshold: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_keep_last: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compress_merge: Option<bool>,
 
     /// The agent it talks with, brought back when the session is opened again.
     #[serde(
@@ -135,6 +139,18 @@ impl Session {
 
     pub fn save_session(&self) -> Option<bool> {
         self.save_session
+    }
+
+    pub fn compress_threshold(&self) -> Option<usize> {
+        self.compress_threshold
+    }
+
+    pub fn compress_keep_last(&self) -> Option<usize> {
+        self.compress_keep_last
+    }
+
+    pub fn compress_merge(&self) -> Option<bool> {
+        self.compress_merge
     }
 
     pub fn tokens(&self) -> usize {
