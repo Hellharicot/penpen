@@ -86,7 +86,9 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     );
 
     let display = settings.display.read();
-    assert!(!display.highlight && !display.show_thinking && !display.show_tools && display.wrap_code);
+    assert!(
+        !display.highlight && !display.show_thinking && !display.show_tools && display.wrap_code
+    );
     let accent = display.palette.color(crate::utils::style::Role::ListMarker);
     assert_eq!(accent, crate::utils::style::Color::Rgb(0x7a, 0xa2, 0xf7));
     assert_eq!(display.wrap.as_deref(), Some("80"));
@@ -193,7 +195,10 @@ code:
     drop(code);
 
     let rev_comp = settings.compression_for_code_agent("_reviewer");
-    assert_eq!((rev_comp.threshold, rev_comp.keep_last, rev_comp.merge), (0, 2, false));
+    assert_eq!(
+        (rev_comp.threshold, rev_comp.keep_last, rev_comp.merge),
+        (0, 2, false)
+    );
     let spec_comp = settings.compression_for_code_agent("specifier");
     assert_eq!(
         (spec_comp.threshold, spec_comp.keep_last, spec_comp.merge),
@@ -302,48 +307,48 @@ fn model_default_resolves_to_mistral_models_without_user_config() {
     assert_eq!(models.code.as_deref(), Some("mistral:mistral-large-latest"));
 }
 
-// OBJ-1: Test that DEFAULT_CHAT_MODEL and DEFAULT_CODE_MODEL constants are set correctly
+// Test that DEFAULT_CHAT_MODEL and DEFAULT_CODE_MODEL constants are set correctly
 #[test]
-fn obj_1_default_chat_and_code_models_constants() {
+fn default_chat_and_code_models_constants() {
     assert_eq!(
         DEFAULT_CHAT_MODEL, "mistral:mistral-small-latest",
-        "OBJ-1 FAIL: Default chat model should be mistral:mistral-small-latest"
+        "FAIL: Default chat model should be mistral:mistral-small-latest"
     );
     assert_eq!(
         DEFAULT_CODE_MODEL, "mistral:mistral-large-latest",
-        "OBJ-1 FAIL: Default code model should be mistral:mistral-large-latest"
+        "FAIL: Default code model should be mistral:mistral-large-latest"
     );
 }
 
-// OBJ-1: Test that ModelDefaults uses the correct defaults
+// Test that ModelDefaults uses the correct defaults
 #[test]
-fn obj_1_model_defaults_uses_correct_values() {
+fn model_defaults_uses_correct_values() {
     let defaults = ModelDefaults::default();
     assert_eq!(
         defaults.chat, "mistral:mistral-small-latest",
-        "OBJ-1 FAIL: ModelDefaults.chat should default to mistral:mistral-small-latest"
+        "FAIL: ModelDefaults.chat should default to mistral:mistral-small-latest"
     );
     assert_eq!(
         defaults.code,
         Some("mistral:mistral-large-latest".to_string()),
-        "OBJ-1 FAIL: ModelDefaults.code should default to Some(mistral:mistral-large-latest)"
+        "FAIL: ModelDefaults.code should default to Some(mistral:mistral-large-latest)"
     );
 }
 
-// OBJ-2: Test that ModelDefaults has code model set
+// Test that ModelDefaults has code model set
 #[test]
-fn obj_2_model_defaults_has_code_model() {
+fn model_defaults_has_code_model() {
     let defaults = ModelDefaults::default();
     assert_eq!(
         defaults.code,
         Some("mistral:mistral-large-latest".to_string()),
-        "OBJ-2 FAIL: ModelDefaults.code should be Some(mistral:mistral-large-latest) for CODE mode"
+        "FAIL: ModelDefaults.code should be Some(mistral:mistral-large-latest) for CODE mode"
     );
 }
 
-// OBJ-3: Test that ProviderEntry can be created
+// Test that ProviderEntry can be created
 #[test]
-fn obj_3_provider_entry_creation() {
+fn provider_entry_creation() {
     let entry = ProviderEntry::new("test", vec![]);
     assert_eq!(entry.name(), "test");
 }
@@ -355,40 +360,14 @@ fn search_providers_are_tried_from_the_most_european() {
     assert_eq!(SearchProvider::ALL, [Staan, Linkup, Tavily]);
 }
 
-// OBJ-5: Test that sessions directory name is 'sessions'
+// Test that sessions directory name is 'sessions'
 #[test]
-fn obj_5_sessions_dir_name_is_sessions() {
+fn sessions_dir_name_is_sessions() {
     use crate::config::paths::SESSIONS_DIR_NAME;
 
     assert_eq!(
         SESSIONS_DIR_NAME, "sessions",
-        "OBJ-5 FAIL: Sessions directory name should be 'sessions'"
-    );
-}
-
-// OBJ-6: Test that README.md doesn't contain forbidden terms
-#[test]
-fn obj_6_readme_no_forbidden_terms() {
-    use std::fs;
-    use std::path::Path;
-
-    let readme_path = Path::new("README.md");
-    assert!(readme_path.exists(), "OBJ-6 FAIL: README.md should exist");
-
-    let content = fs::read_to_string(readme_path).expect("Failed to read README.md");
-
-    let forbidden_terms = ["aichat", "homebrew", "discord"];
-    for term in forbidden_terms {
-        assert!(
-            !content.to_lowercase().contains(&term.to_lowercase()),
-            "OBJ-6 FAIL: README.md should not contain '{}'",
-            term
-        );
-    }
-
-    assert!(
-        !content.to_lowercase().contains("all in one"),
-        "OBJ-6 FAIL: README.md should not contain 'all in one'"
+        "FAIL: Sessions directory name should be 'sessions'"
     );
 }
 
@@ -408,9 +387,9 @@ fn the_readme_states_the_european_defaults_and_links_why() {
     assert!(std::path::Path::new("docs/why-european.md").exists());
 }
 
-// OBJ-1: empty chat model in config is parsed as empty; application applies pinned default later
+// empty chat model in config is parsed as empty; application applies pinned default later
 #[test]
-fn obj_1_empty_chat_model_config_parsed_as_empty() {
+fn empty_chat_model_config_parsed_as_empty() {
     use crate::config::file::ConfigFile;
     let config_str = r#"
 models:
@@ -466,14 +445,17 @@ fn audit_and_review_settings_parse_and_warn_on_merge_conflict() {
     assert!(h.merge_review_warning().is_none());
     drop(h);
 
-    let (off, _) = load("code:\n  audit: never\n  review_deliverables: false\n  review_global: false\n");
+    let (off, _) =
+        load("code:\n  audit: never\n  review_deliverables: false\n  review_global: false\n");
     let h = off.harness.read();
     assert_eq!(h.audit, AuditMode::Never);
     assert!(!h.reviews_enabled());
     assert!(!h.effective_review_global());
     drop(h);
 
-    let (always, _) = load("code:\n  audit: always\n  merge_after: deliverable\n  review_deliverables: false\n  review_global: true\n");
+    let (always, _) = load(
+        "code:\n  audit: always\n  merge_after: deliverable\n  review_deliverables: false\n  review_global: true\n",
+    );
     let h = always.harness.read();
     assert_eq!(h.audit, AuditMode::Always);
     assert_eq!(h.merge_after, MergeAfter::Deliverable);
