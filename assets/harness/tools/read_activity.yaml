@@ -1,9 +1,0 @@
-name: read_activity
-description: Reads the last N lines of the blackboard's `activity.csv` activity log (columns timestamp,phase,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd). Capped at 200 lines. Reserved for _lead and _reviewer.
-parameters:
-  type: object
-  properties:
-    lines:
-      type: integer
-      description: Number of last lines to read (default 50, cap 200).
-  required: []

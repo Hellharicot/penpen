@@ -12,7 +12,7 @@ PenPen runs on your machine and has no server: it collects nothing about you. Un
 
 What CODE mode keeps stays in the `.penpen/` folder of the project, readable by you only, and never goes to a provider unless an agent reads it:
 
-- **The activity log**, `activity.csv`: each call to a model, each tool an agent used, each step of PenPen, and the start of what you type to the agents. `code.activity_log: false` turns it off.
+- **The activity log**, `logs.csv`: each call to a model, each tool an agent used, each step of PenPen, and the start of what you type to the agents. `code.activity_log: false` turns it off.
 - **The archives**: when a feature is closed, its documents, the conversations of its agents, its activity log, and the commits of its tasks in `workbench.bundle`. They stay until `:archive delete` deletes them.
 
 What CODE mode writes in your repository is another matter, as you may push it. The commits that reach your branch are signed with how they were made (see [CODE Mode](code-mode.md#what-your-branch-gets)), so that whoever reads them knows that AI wrote them and how they were checked. By default, the signature says only that, of the code: the version of PenPen and what the AI review concluded. It holds no name, email, date or model.

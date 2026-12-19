@@ -733,8 +733,50 @@ pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<S
     Ok(id)
 }
 
-pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Result<()> {
-    update_task(dir, task_id, None, None, None, Some(command))
+#[derive(Debug, Default)]
+pub struct TaskChange {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub depends_on: Option<Vec<String>>,
+    pub covers: Option<Vec<String>>,
+    pub notes: Option<String>,
+    pub oracle: Option<String>,
+}
+
+/// Explicit user action to replace a pending task's success command (even after the task started).
+/// Returns `true` when the command actually changed.
+pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Result<bool> {
+    let command = command.trim();
+    if command.is_empty() {
+        bail!("Task `{task_id}`: success command cannot be empty");
+    }
+    let _locks = mutation_locks();
+    let task = read_task(dir, task_id)?;
+    let live = run::task_run(dir, task_id)?;
+    if live.status != TaskStatus::Pending {
+        bail!(
+            "Task `{task_id}` is `{}`: only a pending task can be updated",
+            live.status.as_str()
+        );
+    }
+    let status = run::deliverable_run(dir, &task.deliverable)?.status;
+    ensure_plan_target(dir, &task.deliverable, status)?;
+    let mut deliverables = load_deliverables(dir)?;
+    let (d, t) = locate(&deliverables, task_id)?;
+    let task_entry = &mut deliverables[d].tasks[t];
+    if command == task_entry.oracle {
+        return Ok(false);
+    }
+    let event = format!("oracle `{}` -> `{command}`", task_entry.oracle);
+    task_entry.oracle = command.to_string();
+    save_deliverables(dir, &deliverables)?;
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
+        && status != DeliverableStatus::Drafting
+    {
+        run::set_deliverable_drafting(dir, &task.deliverable)?;
+    }
+    run::record(dir, task_id, &event)?;
+    Ok(true)
 }
 
 /// The deliverable that holds the task, and its position there.
@@ -747,39 +789,80 @@ fn locate(deliverables: &[Deliverable], task_id: &str) -> Result<(usize, usize)>
     bail!("Task `{task_id}` not found in `backlog.yaml`")
 }
 
-pub fn update_task(
-    dir: &Path,
-    task_id: &str,
-    depends_on: Option<&[String]>,
-    covers: Option<&[String]>,
-    notes: Option<&str>,
-    oracle: Option<&str>,
-) -> Result<()> {
+/// Updates a pending, unstarted task and returns the names of the fields that actually changed.
+pub fn update_task(dir: &Path, task_id: &str, change: TaskChange) -> Result<Vec<&'static str>> {
     let _locks = mutation_locks();
     let task = read_task(dir, task_id)?;
+    let live = run::task_run(dir, task_id)?;
+    if live.status != TaskStatus::Pending {
+        bail!(
+            "Task `{task_id}` is `{}`: only a pending task can be updated",
+            live.status.as_str()
+        );
+    }
+    if live.outline.is_some() {
+        bail!("Task `{task_id}` has already started: a started task cannot be updated");
+    }
     let status = run::deliverable_run(dir, &task.deliverable)?.status;
     ensure_plan_target(dir, &task.deliverable, status)?;
+    if let Some(title) = change.title.as_deref()
+        && title.trim().is_empty()
+    {
+        bail!("Task `{task_id}`: `title` cannot be empty");
+    }
     let mut deliverables = load_deliverables(dir)?;
     let (d, t) = locate(&deliverables, task_id)?;
-    if let Some(depends_on) = depends_on {
+    if let Some(depends_on) = &change.depends_on
+        && *depends_on != deliverables[d].tasks[t].depends_on
+    {
         check_task_dependencies(dir, &deliverables[d], task_id, depends_on)?;
     }
     let task_entry = &mut deliverables[d].tasks[t];
-    if let Some(depends_on) = depends_on {
-        task_entry.depends_on = depends_on.to_vec();
-    }
-    if let Some(c) = covers {
-        task_entry.covers = c.to_vec();
-    }
-    if let Some(n) = notes
-        && !n.trim().is_empty()
+    let mut changed = Vec::new();
+    if let Some(title) = change.title.as_deref().map(str::trim)
+        && title != task_entry.title
     {
-        task_entry.notes = n.to_string();
+        task_entry.title = title.to_string();
+        changed.push("title");
+    }
+    if let Some(description) = change.description
+        && description != task_entry.description
+    {
+        task_entry.description = description;
+        changed.push("description");
+    }
+    if let Some(depends_on) = change.depends_on
+        && depends_on != task_entry.depends_on
+    {
+        task_entry.depends_on = depends_on;
+        changed.push("depends_on");
+    }
+    if let Some(covers) = change.covers
+        && covers != task_entry.covers
+    {
+        task_entry.covers = covers;
+        changed.push("covers");
+    }
+    if let Some(notes) = change.notes
+        && !notes.trim().is_empty()
+        && notes != task_entry.notes
+    {
+        task_entry.notes = notes;
+        changed.push("notes");
     }
     let mut event = None;
-    if let Some(o) = oracle.filter(|v| !v.trim().is_empty() && v.trim() != task_entry.oracle) {
-        event = Some(format!("oracle `{}` -> `{}`", task_entry.oracle, o.trim()));
-        task_entry.oracle = o.trim().to_string();
+    if let Some(oracle) = change
+        .oracle
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != task_entry.oracle)
+    {
+        event = Some(format!("oracle `{}` -> `{oracle}`", task_entry.oracle));
+        task_entry.oracle = oracle.to_string();
+        changed.push("oracle");
+    }
+    if changed.is_empty() {
+        return Ok(changed);
     }
     save_deliverables(dir, &deliverables)?;
     if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
@@ -787,10 +870,10 @@ pub fn update_task(
     {
         run::set_deliverable_drafting(dir, &task.deliverable)?;
     }
-    match event {
-        Some(event) => run::record(dir, task_id, &event),
-        None => Ok(()),
+    if let Some(event) = event {
+        run::record(dir, task_id, &event)?;
     }
+    Ok(changed)
 }
 
 /// Supersedes a pending task without removing it or its execution history.
@@ -1408,7 +1491,15 @@ mod tests {
             ..Default::default()
         };
         assert!(update_deliverable(&dir, "D-1", change).is_err());
-        assert!(update_task(&dir, "T-1", None, Some(&["OBJ-2".into()]), None, None).is_err());
+        assert!(update_task(
+            &dir,
+            "T-1",
+            super::TaskChange {
+                covers: Some(vec!["OBJ-2".into()]),
+                ..Default::default()
+            }
+        )
+        .is_err());
         assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
         assert!(remove_task(&dir, "T-1").is_err());
         assert!(remove_deliverable(&dir, "D-1").is_err());
@@ -1788,6 +1879,171 @@ mod tests {
 
         run::set_deliverable_drafting(&dir, "D-1").unwrap();
         assert!(!run::try_start_deliverable(&dir, "D-1", "base").unwrap());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_supports_title_description_and_skips_noop_drafting() {
+        struct ResetLane;
+        impl Drop for ResetLane {
+            fn drop(&mut self) {
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
+            }
+        }
+
+        let dir = tmp_dir("update-task-noop");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("initial title", &["OBJ-1"], &[])).unwrap();
+        assert_eq!(
+            run::deliverable_run(&dir, "D-1").unwrap().status,
+            run::DeliverableStatus::Planned
+        );
+
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
+        let _reset = ResetLane;
+
+        // No-op update must not return a planned deliverable to drafting.
+        let changed = update_task(
+            &dir,
+            "T-1",
+            super::TaskChange {
+                title: Some("initial title".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(changed.is_empty(), "{changed:?}");
+        assert_eq!(
+            run::deliverable_run(&dir, "D-1").unwrap().status,
+            run::DeliverableStatus::Planned
+        );
+
+        // Effective title + description change updates only those fields and moves to drafting.
+        let changed = update_task(
+            &dir,
+            "T-1",
+            super::TaskChange {
+                title: Some("new title".into()),
+                description: Some("line one\n\nline two".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(changed, vec!["title", "description"]);
+        let task = super::read_task(&dir, "T-1").unwrap();
+        assert_eq!(task.title, "new title");
+        assert_eq!(task.description, "line one\n\nline two");
+        assert_eq!(
+            run::deliverable_run(&dir, "D-1").unwrap().status,
+            run::DeliverableStatus::Drafting
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_freezes_closed_and_started_task_fields() {
+        let dir = tmp_dir("update-task-frozen");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("task one", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("task two", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("task three", &["OBJ-1"], &[])).unwrap();
+
+        // Started task (has an outline): update_task rejects every change.
+        run::save_outline(
+            &dir,
+            "T-1",
+            crate::harness::outline::Outline {
+                files: vec!["src/lib.rs".into()],
+                body: "plan".into(),
+                already_done: false,
+                commit: "abc".into(),
+            },
+        )
+        .unwrap();
+        for change in [
+            super::TaskChange {
+                title: Some("renamed".into()),
+                ..Default::default()
+            },
+            super::TaskChange {
+                description: Some("rewritten".into()),
+                ..Default::default()
+            },
+            super::TaskChange {
+                depends_on: Some(vec!["T-2".into()]),
+                ..Default::default()
+            },
+            super::TaskChange {
+                covers: Some(vec![]),
+                ..Default::default()
+            },
+            super::TaskChange {
+                oracle: Some("cargo test fixed".into()),
+                ..Default::default()
+            },
+            super::TaskChange {
+                notes: Some("keep edge case".into()),
+                ..Default::default()
+            },
+        ] {
+            let err = update_task(&dir, "T-1", change).unwrap_err();
+            assert!(err.to_string().contains("already started"), "{err}");
+        }
+        // Explicit user oracle recovery still works on a pending started task.
+        assert!(super::change_success_command(&dir, "T-1", "   ").is_err());
+        assert!(super::change_success_command(&dir, "T-1", "cargo test fixed").unwrap());
+        assert!(!super::change_success_command(&dir, "T-1", "cargo test fixed").unwrap());
+        assert_eq!(super::read_task(&dir, "T-1").unwrap().oracle, "cargo test fixed");
+
+        // Closed tasks (done / accepted / superseded) cannot be updated at all.
+        run::set_status(&dir, "T-1", TaskStatus::Done).unwrap();
+        run::set_status(&dir, "T-2", TaskStatus::Accepted).unwrap();
+        run::supersede_task(&dir, "T-3").unwrap();
+        for id in ["T-1", "T-2", "T-3"] {
+            let err = update_task(
+                &dir,
+                id,
+                super::TaskChange {
+                    oracle: Some("true".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains("only a pending task"), "{id}: {err}");
+            assert!(super::change_success_command(&dir, id, "true").is_err());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_task_rejects_empty_title_and_keeps_unchanged_superseded_dep_noop() {
+        let dir = tmp_dir("update-task-edge");
+        add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("prereq", &["OBJ-1"], &[])).unwrap();
+        add_task(&dir, "D-1", covering("dependent", &["OBJ-1"], &["T-1"])).unwrap();
+
+        let err = update_task(
+            &dir,
+            "T-2",
+            super::TaskChange {
+                title: Some("   ".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("cannot be empty"), "{err}");
+
+        run::supersede_task(&dir, "T-1").unwrap();
+        let changed = update_task(
+            &dir,
+            "T-2",
+            super::TaskChange {
+                depends_on: Some(vec!["T-1".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(changed.is_empty(), "{changed:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 }

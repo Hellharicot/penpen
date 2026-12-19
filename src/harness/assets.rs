@@ -83,7 +83,7 @@ pub fn blackboard_template(name: &str) -> Option<&'static str> {
     }
 }
 
-pub const HARNESS_TOOLS: [&str; 62] = [
+pub const HARNESS_TOOLS: [&str; 61] = [
     "read_spec",
     "read_specs",
     "add_spec",
@@ -141,7 +141,6 @@ pub const HARNESS_TOOLS: [&str; 62] = [
     "get_git_diff",
     "web_search",
     "web_fetch",
-    "read_activity",
     "finish_backlog",
     "release_deliverable",
     "route_task",
@@ -205,7 +204,6 @@ harness_asset!(TOOL_WRITE_OUTLINE, "tools/write_outline.yaml");
 harness_asset!(TOOL_GET_GIT_DIFF, "tools/get_git_diff.yaml");
 harness_asset!(TOOL_WEB_SEARCH, "tools/web_search.yaml");
 harness_asset!(TOOL_WEB_FETCH, "tools/web_fetch.yaml");
-harness_asset!(TOOL_READ_ACTIVITY, "tools/read_activity.yaml");
 harness_asset!(TOOL_FINISH_BACKLOG, "tools/finish_backlog.yaml");
 harness_asset!(TOOL_RELEASE_DELIVERABLE, "tools/release_deliverable.yaml");
 harness_asset!(TOOL_ROUTE_TASK, "tools/route_task.yaml");
@@ -270,7 +268,6 @@ pub fn harness_tool_schema(name: &str) -> Option<&'static str> {
         "get_git_diff" => Some(TOOL_GET_GIT_DIFF),
         "web_search" => Some(TOOL_WEB_SEARCH),
         "web_fetch" => Some(TOOL_WEB_FETCH),
-        "read_activity" => Some(TOOL_READ_ACTIVITY),
         "finish_backlog" => Some(TOOL_FINISH_BACKLOG),
         "release_deliverable" => Some(TOOL_RELEASE_DELIVERABLE),
         "route_task" => Some(TOOL_ROUTE_TASK),
@@ -390,7 +387,6 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "escalate_user",
             "finish_execution",
             "note_task",
-            "read_activity",
         ],
         "dev" => &[
             "read_architecture",
@@ -423,7 +419,6 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
             "write_review",
             "ask_tester",
             "finish_review",
-            "read_activity",
             "run_read",
             "run_oracle",
             "get_git_diff",
@@ -603,7 +598,6 @@ mod tests {
             ("get_git_diff", &["reviewer", "fixer"]),
             ("web_search", &["explorer"]),
             ("web_fetch", &["explorer"]),
-            ("read_activity", &["lead", "reviewer"]),
             ("outline_file", &["explorer", "outliner"]),
             ("find_symbol", &["explorer", "outliner"]),
             ("find_references", &["explorer", "outliner"]),
@@ -731,14 +725,6 @@ mod tests {
         for role in HARNESS_ROLES {
             let has = harness_role_tool_cap(role).contains(&"note_task");
             assert_eq!(has, role == "lead", "note_task for {role}");
-        }
-        for role in HARNESS_ROLES {
-            let has = harness_role_tool_cap(role).contains(&"read_activity");
-            assert_eq!(
-                has,
-                role == "lead" || role == "reviewer",
-                "read_activity for {role}"
-            );
         }
         assert!(harness_role_tool_cap("unknown-role").is_empty());
     }

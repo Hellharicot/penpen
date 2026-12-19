@@ -83,8 +83,8 @@ pub struct HarnessTools;
 
 #[async_trait::async_trait]
 impl NativeTools for HarnessTools {
-    fn toolkits(&self, settings: &Settings) -> Vec<NativeToolkit> {
-        let has_servers = has_configured_language_servers(&settings.harness.read());
+    fn toolkits(&self, settings: &Settings, root: &std::path::Path) -> Vec<NativeToolkit> {
+        let has_servers = has_configured_language_servers(&settings.harness.read(), root);
         let shared = SHARED_TOOLKITS.iter();
         let shared = shared.filter(|(name, ..)| *name != "code" || has_servers);
         shared
@@ -102,9 +102,14 @@ impl NativeTools for HarnessTools {
             .collect()
     }
 
-    fn describe(&self, functions: &mut Vec<FunctionDeclaration>, settings: &Settings) {
+    fn describe(
+        &self,
+        functions: &mut Vec<FunctionDeclaration>,
+        settings: &Settings,
+        root: &std::path::Path,
+    ) {
         describe_listed_commands(functions, &settings.harness.read());
-        describe_code_tools(functions, &settings.harness.read());
+        describe_code_tools(functions, &settings.harness.read(), root);
     }
 
     async fn try_eval(
@@ -447,15 +452,7 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
             ))
         }
         "remove_task" => Some(format!("remove {id}")),
-        "update_task" => {
-            let task = read_task(dir, id).ok()?;
-            (!oracle.is_empty() && oracle != task.oracle).then(|| {
-                format!(
-                    "change the success command of {id}\n  from: {}\n  to:   {oracle}",
-                    task.oracle
-                )
-            })
-        }
+        "update_task" => describe_task_change(dir, call),
         "add_deliverable" => {
             let title = str_argument(call, "title");
             let acceptance = str_argument(call, "acceptance").trim();
@@ -470,6 +467,81 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
         "update_deliverable" => describe_deliverable_change(dir, call),
         _ => None,
     }
+}
+
+fn describe_task_change(dir: &Path, call: &ToolCall) -> Option<String> {
+    let (id, change) = crate::harness::blackboard::parse_update_task_args(&call.arguments).ok()?;
+    let task = read_task(dir, &id).ok()?;
+    let live = crate::harness::run::task_run(dir, &id).ok()?;
+    if live.status != crate::harness::run::TaskStatus::Pending || live.outline.is_some() {
+        return None;
+    }
+    if let Some(title) = change.title.as_deref()
+        && title.trim().is_empty()
+    {
+        return None;
+    }
+    let mut changes = vec![];
+    if let Some(oracle) = change
+        .oracle
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != task.oracle)
+    {
+        changes.push(format!(
+            "change the success command of {id}\n  from: {}\n  to:   {oracle}",
+            task.oracle
+        ));
+    }
+    if let Some(title) = change
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| *v != task.title)
+    {
+        changes.push(format!(
+            "change the title of {id}\n  from: {}\n  to:   {title}",
+            task.title
+        ));
+    }
+    if let Some(description) = change
+        .description
+        .as_deref()
+        .filter(|v| *v != task.description)
+    {
+        changes.push(format!("change the description of {id} ({} chars)", description.chars().count()));
+    }
+    if let Some(depends_on) = change
+        .depends_on
+        .as_deref()
+        .filter(|v| *v != task.depends_on.as_slice())
+    {
+        changes.push(format!(
+            "change dependencies of {id} to [{}]",
+            depends_on.join(", ")
+        ));
+    }
+    if let Some(covers) = change
+        .covers
+        .as_deref()
+        .filter(|v| *v != task.covers.as_slice())
+    {
+        let dropped: Vec<&str> = task
+            .covers
+            .iter()
+            .filter(|v| !covers.contains(v))
+            .map(String::as_str)
+            .collect();
+        if !dropped.is_empty() {
+            changes.push(format!("stop covering {} in {id}", dropped.join(", ")));
+        } else {
+            changes.push(format!(
+                "change covered objectives of {id} to [{}]",
+                covers.join(", ")
+            ));
+        }
+    }
+    (!changes.is_empty()).then(|| changes.join("\n"))
 }
 
 /// A new acceptance command, or fewer objectives, could make it easier to accept.
@@ -1686,8 +1758,9 @@ mod tests {
 
     #[test]
     fn roles_and_agents_can_use_the_shared_toolkits() {
+        let root = std::env::current_dir().unwrap();
         let names = |settings: &Settings| {
-            let toolkits = HarnessTools.toolkits(settings).into_iter();
+            let toolkits = HarnessTools.toolkits(settings, &root).into_iter();
             let names = toolkits.map(|(name, toolkit, declarations)| {
                 let declared: Vec<_> = declarations.into_iter().map(|v| v.name).collect();
                 assert_eq!(declared, toolkit.tools, "{name}");
@@ -1777,6 +1850,28 @@ mod tests {
             None
         );
         assert_eq!(change("update_task", json!({"notes": "n"})), None);
+        assert!(change("update_task", json!({"title": "new"})).is_some());
+        assert!(change("update_task", json!({"description": "new"})).is_some());
+        assert!(change("update_task", json!({"depends_on": ["T-2"]})).is_some());
+        assert!(change("update_task", json!({"covers": ["OBJ-2"]})).is_some());
+        assert_eq!(change("update_task", json!({"unknown": 1})), None);
+        assert_eq!(change("update_task", json!({"depends_on": [42]})), None);
+        assert_eq!(change("update_task", json!({"title": "   "})), None);
+        crate::harness::run::save_outline(
+            &dir,
+            "T-1",
+            crate::harness::outline::Outline {
+                files: vec!["src/lib.rs".into()],
+                body: "plan".into(),
+                already_done: false,
+                commit: "abc".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            change("update_task", json!({"oracle": "cargo test -- a b"})),
+            None
+        );
         assert_eq!(change("read_task", json!({})), None);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -236,7 +236,7 @@ Each run that is merged or abandoned is archived there, with its documents, its 
 
 ## Reading What Happened
 
-Each run keeps an activity log, `activity.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. `code.activity_log` turns it off, and `code.activity_log_max_lines` bounds it.
+Each run keeps an activity log, `logs.csv`, in its folder: one row for each call to a model, each tool an agent used, and each step of PenPen. `code.activity_log` turns it off, and `code.activity_log_max_lines` bounds it.
 
 | Column | What it holds |
 | --- | --- |

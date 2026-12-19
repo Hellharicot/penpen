@@ -29,10 +29,15 @@ pub type NativeToolkit = (&'static str, Toolkit, Vec<FunctionDeclaration>);
 #[async_trait::async_trait]
 pub trait NativeTools: Debug + Send + Sync {
     /// Those that roles and agents can use.
-    fn toolkits(&self, settings: &Settings) -> Vec<NativeToolkit>;
+    fn toolkits(&self, settings: &Settings, root: &std::path::Path) -> Vec<NativeToolkit>;
 
     /// Adds what depends on the settings of now to what the model is told.
-    fn describe(&self, functions: &mut Vec<FunctionDeclaration>, settings: &Settings);
+    fn describe(
+        &self,
+        functions: &mut Vec<FunctionDeclaration>,
+        settings: &Settings,
+        root: &std::path::Path,
+    );
 
     /// Offered every call before any other tool. `None` declines the call; any
     /// value, including an error object, is its final result.
@@ -222,10 +227,11 @@ async fn unless_aborted(
 fn load_toolkit(context: &AppContext, call: &ToolCall) -> Value {
     let name = call.arguments["name"].as_str().unwrap_or("");
     if let Some(native_tools) = &context.native_tools {
+        let root = context.project().unwrap_or_default();
         context
             .tool_registry
             .write()
-            .sync_native_toolkits(native_tools.toolkits(&context.settings));
+            .sync_native_toolkits(native_tools.toolkits(&context.settings, &root));
     }
     match context.tool_registry.write().activate_toolkit(name) {
         Some(tools) => json!({"status": "loaded", "toolkit": name, "tools": tools}),
@@ -314,7 +320,7 @@ mod tests {
 
     #[async_trait::async_trait]
     impl NativeTools for StubTools {
-        fn toolkits(&self, _settings: &Settings) -> Vec<NativeToolkit> {
+        fn toolkits(&self, _settings: &Settings, _root: &std::path::Path) -> Vec<NativeToolkit> {
             let declare = |name: &str| FunctionDeclaration {
                 name: name.to_string(),
                 description: String::new(),
@@ -327,7 +333,12 @@ mod tests {
             vec![("stub", toolkit, vec![declare("mine"), declare("quiet")])]
         }
 
-        fn describe(&self, functions: &mut Vec<FunctionDeclaration>, _settings: &Settings) {
+        fn describe(
+            &self,
+            functions: &mut Vec<FunctionDeclaration>,
+            _settings: &Settings,
+            _root: &std::path::Path,
+        ) {
             for function in functions {
                 function.description = "described".into();
             }

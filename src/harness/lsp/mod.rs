@@ -20,7 +20,7 @@ use crate::utils::AbortSignal;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -63,38 +63,109 @@ impl Drop for ServersGuard {
     }
 }
 
-/// Whether any language server is configured for at least one file extension.
-pub fn has_configured_language_servers(settings: &HarnessSettings) -> bool {
-    settings
-        .language_servers
-        .iter()
-        .any(|v| !v.languages.is_empty())
+/// Whether any language server is configured for a file extension present in `root`.
+pub fn has_configured_language_servers(settings: &HarnessSettings, root: &Path) -> bool {
+    !matching_language_extensions(settings, root).is_empty()
 }
 
-/// Only offers the tools that can work, and says for which files.
-pub fn describe_code_tools(functions: &mut Vec<FunctionDeclaration>, settings: &HarnessSettings) {
-    if !has_configured_language_servers(settings) {
+/// Configured language-server extensions that actually exist in `root` (ignoring dotfiles).
+pub fn matching_language_extensions(settings: &HarnessSettings, root: &Path) -> Vec<String> {
+    let configured: BTreeSet<String> = settings
+        .language_servers
+        .iter()
+        .flat_map(|v| v.languages.keys())
+        .filter(|v| !v.is_empty())
+        .cloned()
+        .collect();
+    if configured.is_empty() || !root.is_dir() {
+        return vec![];
+    }
+    let mut matched = BTreeSet::new();
+    let mut record = |path: &Path| {
+        if dotfiles::is_blacklisted(root, path) {
+            return false;
+        }
+        if let Some(ext) = path.extension().and_then(|v| v.to_str())
+            && configured.contains(ext)
+        {
+            matched.insert(ext.to_string());
+        }
+        matched.len() == configured.len()
+    };
+    if root.join(".git").exists()
+        && let Ok(files) = git_files(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    {
+        for file in files {
+            if record(&file) {
+                break;
+            }
+        }
+        return matched.into_iter().collect();
+    }
+    let mut stack = vec![root.to_path_buf()];
+    let mut seen = 0usize;
+    const MAX_WALK_ENTRIES: usize = 20_000;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_WALK_ENTRIES {
+                return matched.into_iter().collect();
+            }
+            let path = entry.path();
+            if dotfiles::is_blacklisted(root, &path) {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                let name = entry.file_name();
+                if matches!(name.to_str(), Some("target" | "node_modules" | "__pycache__" | "dist" | "build")) {
+                    continue;
+                }
+                stack.push(path);
+            } else if kind.is_file() && record(&path) {
+                return matched.into_iter().collect();
+            }
+        }
+    }
+    matched.into_iter().collect()
+}
+
+/// Only offers the tools that can work in `root`, and puts the allowed extensions first.
+pub fn describe_code_tools(
+    functions: &mut Vec<FunctionDeclaration>,
+    settings: &HarnessSettings,
+    root: &Path,
+) {
+    let matched = matching_language_extensions(settings, root);
+    if matched.is_empty() {
         functions.retain(|v| !is_code_tool(&v.name));
         return;
     }
-    let servers = &settings.language_servers;
-    let extensions: Vec<String> = servers
-        .iter()
-        .flat_map(|v| v.languages.keys())
-        .map(|v| format!(".{v}"))
-        .collect();
+    let extensions: Vec<String> = matched.iter().map(|v| format!(".{v}")).collect();
     let extensions = extensions.join(", ");
     let finds_symbols = functions.iter().any(|v| v.name == "find_symbol");
     for function in functions {
-        let note = match function.name.as_str() {
-            "run_read" if finds_symbols => format!(
-                "In {extensions} files, use `find_symbol`, `find_references` and `outline_file` \
-                 first to know what to read, then read only those lines."
-            ),
-            name if is_code_tool(name) => format!("For {extensions} files."),
+        match function.name.as_str() {
+            "run_read" if finds_symbols => {
+                function.description = format!(
+                    "{} In {extensions} files, use `find_symbol`, `find_references` and \
+                     `outline_file` first to know what to read, then read only those lines.",
+                    function.description.trim_end()
+                );
+            }
+            name if is_code_tool(name) => {
+                function.description = format!(
+                    "For {extensions} files only. {}",
+                    function.description.trim()
+                );
+            }
             _ => continue,
         };
-        function.description = format!("{} {note}", function.description.trim_end());
     }
 }
 
@@ -646,10 +717,19 @@ mod tests {
 
     #[test]
     fn the_tools_are_only_offered_with_a_language_server() {
+        let dir = std::env::temp_dir().join(format!("penpen-lsp-filter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let rs_only = dir.join("rs_only");
+        let with_py = dir.join("with_py");
+        std::fs::create_dir_all(&rs_only).unwrap();
+        std::fs::create_dir_all(&with_py).unwrap();
+        std::fs::write(rs_only.join("main.rs"), "fn main() {}").unwrap();
+        std::fs::write(with_py.join("app.py"), "def main(): pass").unwrap();
+
         let mut settings = HarnessSettings::default();
         let mut functions = build_subagent_functions("outliner", &HARNESS_TOOLS, &[]);
         let all = functions.clone();
-        describe_code_tools(&mut functions, &settings);
+        describe_code_tools(&mut functions, &settings, &with_py);
         assert!(!functions.iter().any(|v| is_code_tool(&v.name)));
         let description = |functions: &[crate::client::FunctionDeclaration], name: &str| {
             let function = functions.iter().find(|v| v.name == name).unwrap();
@@ -664,25 +744,37 @@ mod tests {
             initialization_options: Value::Null,
         }];
         let mut functions = all.clone();
-        describe_code_tools(&mut functions, &settings);
+        describe_code_tools(&mut functions, &settings, &with_py);
         assert!(!functions.iter().any(|v| is_code_tool(&v.name)));
 
+        // Configured for Python, but the project only has Rust files: tools must be hidden.
         settings.language_servers = vec![python("pylsp", Value::Null)];
         let mut functions = all.clone();
-        describe_code_tools(&mut functions, &settings);
+        describe_code_tools(&mut functions, &settings, &rs_only);
+        assert!(!functions.iter().any(|v| is_code_tool(&v.name)));
+        assert_eq!(description(&functions, "run_read"), unchanged);
+
+        // Configured for Python and the project contains a `.py` file: tools are offered
+        // with the extension restriction at the front of each code tool description.
+        let mut functions = all.clone();
+        describe_code_tools(&mut functions, &settings, &with_py);
         assert_eq!(functions.len(), all.len());
-        for name in ["outline_file", "trace_calls", "run_read"] {
+        for name in ["outline_file", "trace_calls"] {
             assert!(
-                description(&functions, name).contains(".py files"),
-                "{name}"
+                description(&functions, name).starts_with("For .py files only."),
+                "{name}: {}",
+                description(&functions, name)
             );
         }
+        assert!(description(&functions, "run_read").contains(".py files"));
 
         // An agent is not told about tools that it does not have.
         let mut functions = build_subagent_functions("dev", &HARNESS_TOOLS, &[]);
-        describe_code_tools(&mut functions, &settings);
-        assert!(description(&functions, "rename_symbol").contains(".py files"));
+        describe_code_tools(&mut functions, &settings, &with_py);
+        assert!(description(&functions, "rename_symbol").starts_with("For .py files only."));
         assert_eq!(description(&functions, "run_read"), unchanged);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

@@ -29,7 +29,7 @@ pub fn reading_git(cwd: &Path, args: &[&str], hides_dotfiles: bool) -> Result<Co
     let at = usize::from(args.first() == Some(&"--no-pager"));
     let (head, rest) = args.split_at((at + 1).min(args.len()));
     let subcommand = head.get(at).copied().unwrap_or_default();
-    if hides_dotfiles && matches!(subcommand, "show" | "diff") {
+    if hides_dotfiles && matches!(subcommand, "show" | "diff" | "diff-tree") {
         check_named_files(cwd, rest)?;
     }
 
@@ -38,7 +38,7 @@ pub fn reading_git(cwd: &Path, args: &[&str], hides_dotfiles: bool) -> Result<Co
         command.args(["-c", setting.as_str()]);
     }
     let options: &[&str] = match subcommand {
-        "diff" | "log" | "show" => &[
+        "diff" | "diff-tree" | "log" | "show" => &[
             "--no-ext-diff",
             "--no-textconv",
             // Looking into a submodule would run the programs of its own settings.
@@ -52,13 +52,17 @@ pub fn reading_git(cwd: &Path, args: &[&str], hides_dotfiles: bool) -> Result<Co
     };
     command.args(head).args(options).args(rest);
     let shows_diffs = match subcommand {
-        "diff" | "show" => true,
+        "diff" | "diff-tree" | "show" | "grep" => true,
         // Only with a patch: with paths, `git log` leaves out commits, such as merges.
         "log" => rest.iter().any(|v| is_patch_option(v)),
         _ => false,
     };
-    if hides_dotfiles && shows_diffs {
-        command.args(dotfiles::GIT);
+    if shows_diffs {
+        if hides_dotfiles {
+            command.args(dotfiles::GIT);
+        } else {
+            command.args(dotfiles::PRIVATE_GIT);
+        }
     }
     Ok(command)
 }
