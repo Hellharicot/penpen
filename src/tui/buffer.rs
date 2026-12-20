@@ -717,7 +717,7 @@ impl CircuitBuffer {
                         let think_dur = thinking_duration
                             .or_else(|| thinking_started.map(|ts| ts.elapsed()));
                         let dur_str = think_dur
-                            .map(|d| format_elapsed(d))
+                            .map(format_elapsed)
                             .unwrap_or_default();
                         let dim = to_ratatui_style(
                             Style {

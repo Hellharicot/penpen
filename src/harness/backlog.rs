@@ -699,14 +699,16 @@ pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<S
     let status = run::deliverable_run(dir, deliverable_id)?.status;
     ensure_plan_target(dir, deliverable_id, status)?;
     let plan_lane = crate::harness::lane::current() == crate::harness::lane::Lane::Plan;
-    let allowed = match (plan_lane, status) {
+    let allowed = matches!(
+        (plan_lane, status),
         (
             true,
-            DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale,
-        ) => true,
-        (false, DeliverableStatus::Planned | DeliverableStatus::Building) => true,
-        _ => false,
-    };
+            DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
+        ) | (
+            false,
+            DeliverableStatus::Planned | DeliverableStatus::Building
+        )
+    );
     if !allowed {
         bail!(
             "Deliverable `{deliverable_id}` is {}: it cannot take a task in this lane and state",

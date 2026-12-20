@@ -211,7 +211,7 @@ pub(crate) fn parse_osc11_response(bytes: &[u8]) -> Option<(u8, u8, u8)> {
     let idx = text.find("11;rgb:")?;
     let rest = &text[idx + "11;rgb:".len()..];
     let end = rest
-        .find(|c| c == '\x07' || c == '\x1b')
+        .find(['\x07', '\x1b'])
         .unwrap_or(rest.len());
     let body = &rest[..end];
     let mut parts = body.split('/');
