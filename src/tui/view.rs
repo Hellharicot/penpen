@@ -2213,7 +2213,7 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
         return;
     };
     let h = (popup.items.len().min(8) as u16) + 2;
-    let w = input_row.width.min(64).max(24);
+    let w = input_row.width.clamp(24, 64);
     let x = input_row.x + mascot_width(input_row.width);
     let y = input_row.y.saturating_sub(h);
     let area = Rect::new(x, y, w.min(frame.area().width.saturating_sub(x)), h);
@@ -2315,9 +2315,11 @@ fn is_mode_segment(segment: &StatusSegment) -> bool {
     segment.fields.len() == 1 && segment.fields[0] == "mode"
 }
 
+type StatusSegmentList = Vec<(String, StatusSegment)>;
+
 fn split_status_segments(
     segments: &[(String, StatusSegment)],
-) -> (Vec<(String, StatusSegment)>, Vec<(String, StatusSegment)>) {
+) -> (StatusSegmentList, StatusSegmentList) {
     let mut context = Vec::new();
     let mut metrics = Vec::new();
     for (text, seg) in segments {
@@ -2872,7 +2874,7 @@ mod tests {
             .collect();
 
         assert!(
-            sb_cells.iter().any(|s| *s == "█"),
+            sb_cells.contains(&"█"),
             "expected thumb block in scrollbar column, got: {sb_cells:?}"
         );
         assert!(

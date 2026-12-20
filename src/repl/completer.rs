@@ -280,12 +280,11 @@ pub fn active_at_token(line: &str, pos: usize) -> Option<(usize, &str)> {
             None if c.is_whitespace() => {
                 token_start = i + c.len_utf8();
             }
-            None if matches!(c, '"' | '\'') => {
-                if i == token_start
-                    || (i == token_start + 1 && prefix[token_start..].starts_with('@'))
-                {
-                    quote = Some(c);
-                }
+            None if matches!(c, '"' | '\'')
+                && (i == token_start
+                    || (i == token_start + 1 && prefix[token_start..].starts_with('@'))) =>
+            {
+                quote = Some(c);
             }
             None => {}
         }

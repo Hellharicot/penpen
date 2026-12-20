@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use indexmap::IndexMap;
 use jiff::civil::DateTime;
 use serde_json::Value;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -109,17 +110,28 @@ struct UsageBucket {
     unknown_miss_cost_rounds: u64,
 }
 
+#[derive(Clone, Copy)]
+struct UsageRecord {
+    inp: u64,
+    cached: u64,
+    out: u64,
+    total: u64,
+    cost: f64,
+    no_price: bool,
+    round_number: Option<u64>,
+}
+
 impl UsageBucket {
-    fn add(
-        &mut self,
-        inp: u64,
-        cached: u64,
-        out: u64,
-        total: u64,
-        cost: f64,
-        no_price: bool,
-        round_number: Option<u64>,
-    ) {
+    fn add(&mut self, usage: UsageRecord) {
+        let UsageRecord {
+            inp,
+            cached,
+            out,
+            total,
+            cost,
+            no_price,
+            round_number,
+        } = usage;
         self.rounds += 1;
         self.input_tokens = self.input_tokens.saturating_add(inp);
         self.cached_tokens = self.cached_tokens.saturating_add(cached);
@@ -387,24 +399,24 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                     let no_price = detail.contains(WITHOUT_PRICE);
                     let round_number = parse_round_number(detail);
 
-                    llm_total.add(inp, cached, out, total, cost, no_price, round_number);
-                    by_role
-                        .entry(role.to_string())
-                        .or_default()
-                        .add(inp, cached, out, total, cost, no_price, round_number);
-                    by_model
-                        .entry(model.to_string())
-                        .or_default()
-                        .add(inp, cached, out, total, cost, no_price, round_number);
-                    by_lane
-                        .entry(lane.to_string())
-                        .or_default()
-                        .add(inp, cached, out, total, cost, no_price, round_number);
+                    let usage = UsageRecord {
+                        inp,
+                        cached,
+                        out,
+                        total,
+                        cost,
+                        no_price,
+                        round_number,
+                    };
+                    llm_total.add(usage);
+                    by_role.entry(role.to_string()).or_default().add(usage);
+                    by_model.entry(model.to_string()).or_default().add(usage);
+                    by_lane.entry(lane.to_string()).or_default().add(usage);
                     subjects
                         .entry(subject.to_string())
                         .or_default()
                         .usage
-                        .add(inp, cached, out, total, cost, no_price, round_number);
+                        .add(usage);
 
                     let key = (lane.to_string(), subject.to_string(), role.to_string());
                     if let Some(Some((entry_idx, prev_inp))) = pending_compress.remove(&key) {
@@ -524,14 +536,17 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                         CompressDetail::MalformedMeasured => {
                             pending_compress.remove(&key);
                         }
-                        CompressDetail::Legacy => {
-                            if pending_compress.contains_key(&key) {
+                        CompressDetail::Legacy => match pending_compress.entry(key) {
+                            Entry::Occupied(mut entry) => {
                                 // Two legacy compresses with no llm_round in between: ambiguous.
-                                pending_compress.insert(key, None);
-                            } else if let Some(&prev_inp) = last_round_input.get(&key) {
-                                pending_compress.insert(key, Some((entry_idx, prev_inp)));
+                                entry.insert(None);
                             }
-                        }
+                            Entry::Vacant(entry) => {
+                                if let Some(&prev_inp) = last_round_input.get(entry.key()) {
+                                    entry.insert(Some((entry_idx, prev_inp)));
+                                }
+                            }
+                        },
                     }
                 }
             }
@@ -919,7 +934,7 @@ fn round6(value: f64) -> f64 {
 /// Preserves first-seen order on equal counts, matching Python's `Counter.most_common()`.
 fn sort_counts(map: IndexMap<String, u64>) -> Vec<(String, u64)> {
     let mut items: Vec<(String, u64)> = map.into_iter().collect();
-    items.sort_by(|a, b| b.1.cmp(&a.1));
+    items.sort_by_key(|a| std::cmp::Reverse(a.1));
     items
 }
 

@@ -1601,13 +1601,11 @@ fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
     let planning_more = crate::harness::plan::is_running()
         || has_pending_plan_deliverables(dir)?
         || crate::harness::increments::current(dir)?.is_some_and(|inc| !inc.planned);
-    if !planning_more
-        && harness.effective_review_global()
-        && load_deliverables(dir)?.len() == 1
-    {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(
+        !(!planning_more
+            && harness.effective_review_global()
+            && load_deliverables(dir)?.len() == 1),
+    )
 }
 
 /// Merges what `penpen` has into the branch of the user, once the deliverable is finished

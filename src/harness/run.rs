@@ -294,7 +294,7 @@ pub fn release_deliverable(dir: &Path, id: &str) -> Result<()> {
         bail!("Deliverable `{id}` has no run entry to release");
     };
     match deliverable.status {
-        DeliverableStatus::Planned => return Ok(()),
+        DeliverableStatus::Planned => Ok(()),
         DeliverableStatus::Drafting => {
             deliverable.status = DeliverableStatus::Planned;
             deliverable.history.push("status -> planned".to_string());

@@ -129,7 +129,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(stop());
-        assert_eq!(rx.recv().unwrap(), false, "aborted turn must return None");
+        assert!(!rx.recv().unwrap(), "aborted turn must return None");
         while is_running() {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

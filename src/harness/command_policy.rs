@@ -640,12 +640,12 @@ fn check_grep(args: &[String]) -> Result<(), Reason> {
             }
             continue;
         }
-        if arg.starts_with('-') {
+        if let Some(short) = arg.strip_prefix('-') {
             let mut consumes_rest = false;
-            for (idx, ch) in arg[1..].char_indices() {
+            for (idx, ch) in short.char_indices() {
                 if GREP.short_with_value.contains(ch) {
                     consumes_rest = true;
-                    takes_value = idx + ch.len_utf8() == arg.len() - 1;
+                    takes_value = idx + ch.len_utf8() == short.len();
                     break;
                 }
                 if ch == 'R' {

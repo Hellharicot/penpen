@@ -394,7 +394,7 @@ mod tests {
         handle.join().unwrap();
         super::RUNNING.store(false, std::sync::atomic::Ordering::SeqCst);
         *super::SIGNAL.lock() = None;
-        assert_eq!(receiver.recv().unwrap(), false, "aborted turn must return None");
+        assert!(!receiver.recv().unwrap(), "aborted turn must return None");
         assert!(waiting().is_empty(), "aborted question must be removed from queue");
     }
 }
