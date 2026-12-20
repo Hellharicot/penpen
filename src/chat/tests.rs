@@ -306,7 +306,10 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
             "agent compress_threshold: 0 must disable compression"
         );
     }
-    conv.use_session(None).unwrap();
+    // Leaving a dirty session asks whether to save it; answer "no" instead of using the terminal.
+    crate::utils::ui::recorder::record(&["no"], || {
+        conv.use_session(None).unwrap();
+    });
     {
         let s = conv.session.as_mut().unwrap();
         s.messages_mut().push(crate::client::Message::new(
