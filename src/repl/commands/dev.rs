@@ -177,28 +177,37 @@ pub(crate) fn resolve_blackboard_file(dir: &Path, raw: &str) -> Result<PathBuf> 
         if path.is_file() {
             return Ok(path);
         }
-        bail!("`{filename}` does not exist yet in the blackboard — run `:open` to list available files.");
+        bail!(
+            "`{filename}` does not exist yet in the blackboard — run `:open` to list available files."
+        );
     }
     if lower == "arch" {
         let path = dir.join("architecture.md");
         if path.is_file() {
             return Ok(path);
         }
-        bail!("`architecture.md` does not exist yet in the blackboard — run `:open` to list available files.");
+        bail!(
+            "`architecture.md` does not exist yet in the blackboard — run `:open` to list available files."
+        );
     }
     if lower == "log" {
         let path = dir.join("activity.log");
         if path.is_file() {
             return Ok(path);
         }
-        bail!("`activity.log` does not exist yet in the blackboard — run `:open` to list available files.");
+        bail!(
+            "`activity.log` does not exist yet in the blackboard — run `:open` to list available files."
+        );
     }
 
     let rel = Path::new(target);
     if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
         bail!("`{target}` is outside the blackboard directory.");
     }
@@ -320,21 +329,24 @@ pub fn stop(call: &Invocation) -> Result<Flow> {
         .filter(|v| !v.is_empty());
     match target {
         Some("plan") => match harness::plan::stop() {
-            true => say!(Paused, "The plan lane stops where it is — `:resume plan` goes on."),
+            true => say!(
+                Paused,
+                "The plan lane stops where it is — `:resume plan` goes on."
+            ),
             false => say!(Done, "The plan lane is not running."),
         },
         Some("build") => match harness::build::stop() {
-            true => say!(Paused, "The build lane stops where it is — `:resume build` goes on."),
+            true => say!(
+                Paused,
+                "The build lane stops where it is — `:resume build` goes on."
+            ),
             false => say!(Done, "The build lane is not running."),
         },
         None | Some("all") => {
             let stopped_plan = harness::plan::stop();
             let stopped_build = harness::build::stop();
             match (stopped_plan, stopped_build) {
-                (true, true) => say!(
-                    Paused,
-                    "Plan and build lanes stopped — `:resume` goes on."
-                ),
+                (true, true) => say!(Paused, "Plan and build lanes stopped — `:resume` goes on."),
                 (true, false) => say!(
                     Paused,
                     "The plan lane stops where it is — `:resume plan` goes on."
@@ -385,9 +397,7 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
                 resumed = true;
             }
             let dir = harness::project_harness_dir()?;
-            if !harness::build::is_running()
-                && harness::increments::last_planned(&dir)?.is_some()
-            {
+            if !harness::build::is_running() && harness::increments::last_planned(&dir)?.is_some() {
                 harness::repl::start_build(&call.config, None)?;
                 resumed = true;
             }
@@ -433,10 +443,19 @@ mod tests {
         assert!(names.contains(&"architecture"), "{names:?}");
         assert!(names.contains(&"explorations/notes"), "{names:?}");
         assert!(names.contains(&"increments/I-1/specs.yaml"), "{names:?}");
-        assert!(!names.contains(&"audit"), "missing files must not be listed");
+        assert!(
+            !names.contains(&"audit"),
+            "missing files must not be listed"
+        );
 
-        assert_eq!(resolve_blackboard_file(&dir, "specs").unwrap(), dir.join("specs.yaml"));
-        assert_eq!(resolve_blackboard_file(&dir, "arch").unwrap(), dir.join("architecture.md"));
+        assert_eq!(
+            resolve_blackboard_file(&dir, "specs").unwrap(),
+            dir.join("specs.yaml")
+        );
+        assert_eq!(
+            resolve_blackboard_file(&dir, "arch").unwrap(),
+            dir.join("architecture.md")
+        );
         assert_eq!(
             resolve_blackboard_file(&dir, "explorations/notes").unwrap(),
             dir.join("explorations/notes.md")

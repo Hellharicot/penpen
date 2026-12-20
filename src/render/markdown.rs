@@ -894,8 +894,18 @@ mod overflow_tests {
         let mut renderer = MarkdownRender::init(options).unwrap();
         let lines = renderer.render_styled("# Title\n\nSome `code` and **bold**");
         assert_eq!(lines.len(), 3);
-        assert!(lines[0].spans.iter().any(|s| s.style.role == Some(Role::Heading)));
-        assert!(lines[2].spans.iter().any(|s| s.style.role == Some(Role::InlineCode)));
+        assert!(
+            lines[0]
+                .spans
+                .iter()
+                .any(|s| s.style.role == Some(Role::Heading))
+        );
+        assert!(
+            lines[2]
+                .spans
+                .iter()
+                .any(|s| s.style.role == Some(Role::InlineCode))
+        );
         assert!(lines[2].spans.iter().any(|s| s.style.bold));
     }
 
@@ -919,7 +929,11 @@ mod overflow_tests {
         assert_eq!(quote_lines[1].wrap_join, WrapJoin::Space);
 
         // Horizontal rule is marked chrome_only.
-        assert!(lines.iter().any(|l| l.chrome_only && l.line.plain_text().contains('─')));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.chrome_only && l.line.plain_text().contains('─'))
+        );
 
         // Bullet continuation skips hanging indent (`2`) and joins with Space.
         let bullet_idx = lines

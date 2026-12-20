@@ -177,11 +177,10 @@ pub async fn ask_commit(
                 let diff = before.diff(&now)?;
                 let title = format!("Diff — {}", printable(message));
                 let diff_for_ui = diff.clone();
-                let handled = spawn_blocking(move || {
-                    crate::utils::ui::show_diff(&title, &diff_for_ui)
-                })
-                .await
-                .unwrap_or(false);
+                let handled =
+                    spawn_blocking(move || crate::utils::ui::show_diff(&title, &diff_for_ui))
+                        .await
+                        .unwrap_or(false);
                 if !handled {
                     print_diff(&diff, usize::MAX);
                 }

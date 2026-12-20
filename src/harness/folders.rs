@@ -69,9 +69,12 @@ mod tests {
         // Plan lane uses its own explorations folder even while a deliverable is building.
         let dir_for_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
-            tx.send(explorations_dir(&dir_for_plan)).unwrap();
-        })
+        let handle = crate::harness::lane::spawn_plan(
+            &crate::chat::AppContext::default(),
+            move |_| async move {
+                tx.send(explorations_dir(&dir_for_plan)).unwrap();
+            },
+        )
         .unwrap();
         handle.join().unwrap();
         assert_eq!(rx.recv().unwrap(), dir.join("explorations/plan"));

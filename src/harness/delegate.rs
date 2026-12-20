@@ -702,15 +702,8 @@ pub(crate) async fn run_subagent_session_inner(
         {
             bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
         }
-        maybe_compress_code_session(
-            config,
-            role,
-            session,
-            &model,
-            true,
-            abort_signal.clone(),
-        )
-        .await?;
+        maybe_compress_code_session(config, role, session, &model, true, abort_signal.clone())
+            .await?;
         let system_prompt_date = config.settings.run.read().system_prompt_date;
         patch_messages(session.messages_mut(), &model, system_prompt_date);
         let data = build_subagent_completion_data(config, session.messages(), &functions);
@@ -797,10 +790,14 @@ pub(crate) async fn run_subagent_session_inner(
                 ret.context("Sub-agent tool call evaluation failed")?
             }
         };
-        let earlier = session.messages().iter().rev().map_while(|v| match &v.content {
-            MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
-            _ => None,
-        });
+        let earlier = session
+            .messages()
+            .iter()
+            .rev()
+            .map_while(|v| match &v.content {
+                MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
+                _ => None,
+            });
         crate::chat::check_invalid_streak(earlier, &results)?;
         // One assistant message holds the calls and their results: each client
         // splits it as its API expects. A separate `Tool` message would be sent
@@ -885,8 +882,7 @@ pub async fn eval_delegate_tool(
         }
     }
     let pilot = dev_state(&config.conversation.read()).pilot.clone();
-    let mut user_message =
-        build_delegate_user_message_for_role(tool, arguments, pilot.as_deref())?;
+    let mut user_message = build_delegate_user_message_for_role(tool, arguments, pilot.as_deref())?;
     let (mut session_name, mut persistent) = session_name(role, arguments);
     let mut tester = None;
     if tool == "ask_tester" {
@@ -1548,8 +1544,7 @@ mod tests {
         let config = AppContext::default();
         let mut listed = ModelData::new("base");
         listed.reasoning = Some(json!("low"));
-        config.settings.providers.write().clients =
-            vec![ProviderEntry::new("mock", vec![listed])];
+        config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
         {
             let mut conversation = config.conversation.write();
             conversation.working_mode = WorkingMode::Dev;
@@ -1735,7 +1730,8 @@ mod tests {
             },
         );
 
-        let model = Model::retrieve_model(&config.settings.providers.read(), "openai:gpt-4o").unwrap();
+        let model =
+            Model::retrieve_model(&config.settings.providers.read(), "openai:gpt-4o").unwrap();
         let make_session = || {
             let mut s = Session::default();
             s.push_message(Message::new(
@@ -1836,7 +1832,10 @@ mod tests {
 
         let saved_mem = {
             let cfg = config.conversation.read();
-            super::dev_state(&cfg).subagent_sessions.get("dev-T-1").cloned()
+            super::dev_state(&cfg)
+                .subagent_sessions
+                .get("dev-T-1")
+                .cloned()
         }
         .expect("session must still be persisted in memory on post-turn compression abort");
         let texts: Vec<String> = saved_mem
@@ -1848,13 +1847,9 @@ mod tests {
             texts.iter().any(|t| t.contains("finished answer")),
             "{texts:?}"
         );
+        assert!(texts.iter().any(|t| t.contains("interrupted")), "{texts:?}");
         assert!(
-            texts.iter().any(|t| t.contains("interrupted")),
-            "{texts:?}"
-        );
-        assert!(
-            crate::harness::pilot_session::load_subagent_session(&dir, "exec", "dev-T-1")
-                .is_some()
+            crate::harness::pilot_session::load_subagent_session(&dir, "exec", "dev-T-1").is_some()
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

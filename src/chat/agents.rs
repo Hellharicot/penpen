@@ -96,8 +96,7 @@ pub fn is_internal_agent_name(name: &str) -> bool {
 
 /// The role of an agent of CODE mode: `dev` for `_dev`. `None` for any other name.
 pub fn internal_agent_role(name: &str) -> Option<&str> {
-    name.strip_prefix('_')
-        .filter(|role| !role.is_empty())
+    name.strip_prefix('_').filter(|role| !role.is_empty())
 }
 
 /// A legacy agent file or folder, and the setting that replaces it.

@@ -364,7 +364,10 @@ mod tests {
         // Manual edit to audit.md IS still reported to _auditor.
         edit(&dir, "audit.md", "initial", "user edited");
         let note = auditor.take_changes().unwrap().unwrap();
-        assert!(note.contains("audit.md") && note.contains("user edited"), "{note}");
+        assert!(
+            note.contains("audit.md") && note.contains("user edited"),
+            "{note}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

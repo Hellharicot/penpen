@@ -1,8 +1,8 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
 use super::Session;
+use crate::chat::Conversation;
 use crate::chat::conversation::format_cost;
 use crate::chat::role::RoleLike;
-use crate::chat::Conversation;
 use crate::client::Model;
 use crate::config::ensure_parent_exists;
 use crate::utils::ui::{self, say};
@@ -126,8 +126,12 @@ impl Session {
         }
         data["messages"] = json!(self.messages);
 
-        let output = serde_yaml_ng::to_string(&data)
-            .with_context(|| format!("Unable to show info about session '{}'", self.display_name()))?;
+        let output = serde_yaml_ng::to_string(&data).with_context(|| {
+            format!(
+                "Unable to show info about session '{}'",
+                self.display_name()
+            )
+        })?;
         Ok(output)
     }
 

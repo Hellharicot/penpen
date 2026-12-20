@@ -42,12 +42,7 @@ pub fn detected_code_bg() -> Option<Color> {
 }
 
 /// Linearly blends `fg` into `bg` with weight `num / den` for `fg`.
-pub fn blend_rgb(
-    fg: (u8, u8, u8),
-    bg: (u8, u8, u8),
-    num: u32,
-    den: u32,
-) -> (u8, u8, u8) {
+pub fn blend_rgb(fg: (u8, u8, u8), bg: (u8, u8, u8), num: u32, den: u32) -> (u8, u8, u8) {
     let inv = den.saturating_sub(num);
     let mix = |a: u8, b: u8| -> u8 {
         ((u32::from(a) * num + u32::from(b) * inv + den / 2) / den).min(255) as u8
@@ -627,7 +622,10 @@ mod tests {
         assert!(r0 > 0 && g0 > 0 && b0 > 0, "got ({r0},{g0},{b0})");
         // Light theme (#ffffff) tints subtly darker.
         let (rl, gl, bl) = super::shade_code_bg((255, 255, 255));
-        assert!(rl < 255 && rl > 220 && gl == rl && bl == rl, "got ({rl},{gl},{bl})");
+        assert!(
+            rl < 255 && rl > 220 && gl == rl && bl == rl,
+            "got ({rl},{gl},{bl})"
+        );
     }
 
     #[test]
@@ -637,6 +635,9 @@ mod tests {
         assert!(blended.0 > 30 && blended.0 < 104);
         assert!(blended.1 > 30 && blended.1 < 158);
         assert!(blended.2 > 46 && blended.2 < 240);
-        assert!(blended.2 > blended.0, "blue channel should dominate: {blended:?}");
+        assert!(
+            blended.2 > blended.0,
+            "blue channel should dominate: {blended:?}"
+        );
     }
 }

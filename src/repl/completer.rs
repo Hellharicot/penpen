@@ -105,7 +105,9 @@ pub fn complete_line(
             let choices = conversation.model_choices();
             out.extend(complete_models(choices, args[0], span_start, pos));
         }
-        if canonical_cmd == ":open" && args.len() == 1 && conversation.working_mode.is_dev()
+        if canonical_cmd == ":open"
+            && args.len() == 1
+            && conversation.working_mode.is_dev()
             && let Ok(dir) = crate::harness::project_harness_dir()
         {
             let entries = super::commands::dev::blackboard_file_entries(&dir);
@@ -115,14 +117,18 @@ pub fn complete_line(
             } else {
                 fuzzy_filter(entries, |(name, _)| name.as_str(), typed)
             };
-            out.extend(filtered.into_iter().map(|(name, desc)| CompletionCandidate {
-                display: name.clone(),
-                value: name,
-                description: desc,
-                span_start,
-                span_end: pos,
-                append_whitespace: false,
-            }));
+            out.extend(
+                filtered
+                    .into_iter()
+                    .map(|(name, desc)| CompletionCandidate {
+                        display: name.clone(),
+                        value: name,
+                        description: desc,
+                        span_start,
+                        span_end: pos,
+                        append_whitespace: false,
+                    }),
+            );
         }
         let values = conversation.repl_complete(canonical_cmd, &args, args_line);
         out.extend(values.into_iter().map(|(value, description)| {
@@ -174,7 +180,10 @@ pub fn list_workspace_files(root: &Path) -> Vec<String> {
         .max_depth(Some(8))
         .filter_entry(|entry| {
             let name = entry.file_name().to_str().unwrap_or("");
-            !matches!(name, ".git" | "target" | "node_modules" | ".venv" | "__pycache__")
+            !matches!(
+                name,
+                ".git" | "target" | "node_modules" | ".venv" | "__pycache__"
+            )
         })
         .build();
     for entry in walker.flatten() {
@@ -231,10 +240,7 @@ fn list_directory_entries(dir: &Path, show_hidden: bool) -> Vec<(bool, String)> 
         if name.is_empty() {
             continue;
         }
-        let is_dir = entry
-            .file_type()
-            .is_some_and(|ft| ft.is_dir())
-            || entry.path().is_dir();
+        let is_dir = entry.file_type().is_some_and(|ft| ft.is_dir()) || entry.path().is_dir();
         entries.push((is_dir, name.to_string()));
     }
     entries.sort_by(|(a_dir, a_name), (b_dir, b_name)| {
@@ -438,9 +444,7 @@ pub fn extract_at_mention_paths(text: &str) -> Vec<String> {
                         None => (after_q, rest.len()),
                     }
                 } else {
-                    let end = rest
-                        .find(|c: char| c.is_whitespace())
-                        .unwrap_or(rest.len());
+                    let end = rest.find(|c: char| c.is_whitespace()).unwrap_or(rest.len());
                     (&rest[..end], end)
                 };
                 if !raw.is_empty() {
@@ -662,7 +666,11 @@ mod tests {
         // Directory completion does not append trailing space so Tab can keep drilling down.
         let dir_line = "Open sr";
         let dir_found = super::complete_inline_path(dir_line, dir_line.len());
-        assert!(dir_found.iter().any(|c| c.value == "src/" && !c.append_whitespace));
+        assert!(
+            dir_found
+                .iter()
+                .any(|c| c.value == "src/" && !c.append_whitespace)
+        );
     }
 
     #[test]
@@ -685,7 +693,10 @@ mod tests {
     fn at_mentions_fuzzy_complete_and_extract_existing_paths_only() {
         // Active `@` token detection ignores emails and `:commands`
         assert_eq!(super::active_at_token("@main", 5), Some((0, "main")));
-        assert_eq!(super::active_at_token("see @src/ma", 11), Some((4, "src/ma")));
+        assert_eq!(
+            super::active_at_token("see @src/ma", 11),
+            Some((4, "src/ma"))
+        );
         assert_eq!(super::active_at_token("foo@bar", 7), None);
         assert_eq!(super::active_at_token(":agent @foo", 11), None);
 
@@ -700,7 +711,11 @@ mod tests {
         assert_eq!(step2[0].display, "search/");
         assert_eq!(step2[0].value, "@assets/search/");
         assert!(!step2[0].append_whitespace);
-        assert!(step2.iter().any(|c| c.display == "syntaxes.bin" && c.append_whitespace));
+        assert!(
+            step2
+                .iter()
+                .any(|c| c.display == "syntaxes.bin" && c.append_whitespace)
+        );
 
         let step3 = super::complete_at_mention("read @assets/search/t", 21).unwrap();
         assert_eq!(step3.len(), 1);
@@ -710,13 +725,18 @@ mod tests {
 
         // Prefix completion finds `Cargo.toml`
         let cands = super::complete_at_mention("read @Carg", 10).unwrap();
-        assert!(cands.iter().any(|c| c.display == "Cargo.toml" && c.value == "@Cargo.toml"));
+        assert!(
+            cands
+                .iter()
+                .any(|c| c.display == "Cargo.toml" && c.value == "@Cargo.toml")
+        );
 
         // Recursive fuzzy fallback still finds deep files when nothing matches at current level
         let deep = super::complete_at_mention("read @tavily", 12).unwrap();
-        assert!(deep
-            .iter()
-            .any(|c| c.value == "@assets/search/tavily.yaml" && c.append_whitespace));
+        assert!(
+            deep.iter()
+                .any(|c| c.value == "@assets/search/tavily.yaml" && c.append_whitespace)
+        );
 
         // Extraction picks existing files, handles trailing punctuation, skips unknown @mentions
         let extracted = super::extract_at_mention_paths(

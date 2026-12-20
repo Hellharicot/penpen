@@ -88,7 +88,10 @@ pub fn leave_out(argv: &mut Vec<String>) {
 pub fn prune_find(argv: &mut Vec<String>, hide_dotfiles: bool) {
     let args = &argv[1..];
     let is_expr_start = |arg: &str| arg.starts_with('-') || arg == "(" || arg == "!";
-    let path_end = args.iter().position(|v| is_expr_start(v)).unwrap_or(args.len());
+    let path_end = args
+        .iter()
+        .position(|v| is_expr_start(v))
+        .unwrap_or(args.len());
     let mut paths: Vec<String> = args[..path_end].to_vec();
     if paths.is_empty() {
         paths.push(".".to_string());
@@ -148,9 +151,12 @@ pub fn prune_find(argv: &mut Vec<String>, hide_dotfiles: bool) {
         rest = filtered;
     }
 
-    let has_action = rest
-        .iter()
-        .any(|v| matches!(v.as_str(), "-print" | "-print0" | "-printf" | "-ls" | "-quit"));
+    let has_action = rest.iter().any(|v| {
+        matches!(
+            v.as_str(),
+            "-print" | "-print0" | "-printf" | "-ls" | "-quit"
+        )
+    });
     let mut out = Vec::with_capacity(argv.len() + 24);
     out.push(argv[0].clone());
     out.extend(paths);
@@ -165,7 +171,15 @@ pub fn prune_find(argv: &mut Vec<String>, hide_dotfiles: bool) {
             ]
         } else {
             &[
-                "!", "-ipath", "*/.penpen", "!", "-ipath", "*/.penpen/*", "!", "-iname", ".penpen",
+                "!",
+                "-ipath",
+                "*/.penpen",
+                "!",
+                "-ipath",
+                "*/.penpen/*",
+                "!",
+                "-iname",
+                ".penpen",
             ]
         };
         out.extend(filter.iter().map(|v| v.to_string()));
@@ -182,12 +196,18 @@ pub fn prune_find(argv: &mut Vec<String>, hide_dotfiles: bool) {
         out.push("(".to_string());
         if hide_dotfiles {
             out.extend(
-                ["-name", ".*", "!", "-name", ".", "!", "-name", "..", "-prune"]
+                [
+                    "-name", ".*", "!", "-name", ".", "!", "-name", "..", "-prune",
+                ]
+                .iter()
+                .map(|v| v.to_string()),
+            );
+        } else {
+            out.extend(
+                ["-iname", ".penpen", "-prune"]
                     .iter()
                     .map(|v| v.to_string()),
             );
-        } else {
-            out.extend(["-iname", ".penpen", "-prune"].iter().map(|v| v.to_string()));
         }
         out.push(")".to_string());
         out.push("-o".to_string());
@@ -221,40 +241,56 @@ mod tests {
     fn prune_find_preserves_semantics() {
         assert_eq!(
             run_prune(&["find", "."], true),
-            vec!["find", ".", "(", "-name", ".*", "!", "-name", ".", "!", "-name", "..", "-prune", ")", "-o", "-print"]
+            vec![
+                "find", ".", "(", "-name", ".*", "!", "-name", ".", "!", "-name", "..", "-prune",
+                ")", "-o", "-print"
+            ]
         );
         assert_eq!(
             run_prune(&["find", "src", "-maxdepth", "2", "-type", "f"], true),
             vec![
-                "find", "src", "-maxdepth", "2",
-                "(", "-name", ".*", "!", "-name", ".", "!", "-name", "..", "-prune", ")",
-                "-o", "(", "-type", "f", ")", "-print"
+                "find",
+                "src",
+                "-maxdepth",
+                "2",
+                "(",
+                "-name",
+                ".*",
+                "!",
+                "-name",
+                ".",
+                "!",
+                "-name",
+                "..",
+                "-prune",
+                ")",
+                "-o",
+                "(",
+                "-type",
+                "f",
+                ")",
+                "-print"
             ]
         );
         assert_eq!(
             run_prune(&["find", ".", "-name", "*.rs", "-print0"], false),
             vec![
-                "find", ".",
-                "(", "-iname", ".penpen", "-prune", ")",
-                "-o", "(", "-name", "*.rs", "-print0", ")"
+                "find", ".", "(", "-iname", ".penpen", "-prune", ")", "-o", "(", "-name", "*.rs",
+                "-print0", ")"
             ]
         );
         assert_eq!(
             run_prune(&["find", ".", "-depth", "-type", "f"], true),
             vec![
-                "find", ".", "-depth",
-                "!", "-path", "*/.*", "(", "-name", ".", "-o", "-name", "..", "-o", "!", "-name",
-                ".*", ")",
-                "-a", "(", "-type", "f", ")", "-print"
+                "find", ".", "-depth", "!", "-path", "*/.*", "(", "-name", ".", "-o", "-name",
+                "..", "-o", "!", "-name", ".*", ")", "-a", "(", "-type", "f", ")", "-print"
             ]
         );
         assert_eq!(
             run_prune(&["find", ".", "-type", "f", "-depth"], true),
             vec![
-                "find", ".", "-depth",
-                "!", "-path", "*/.*", "(", "-name", ".", "-o", "-name", "..", "-o", "!", "-name",
-                ".*", ")",
-                "-a", "(", "-type", "f", ")", "-print"
+                "find", ".", "-depth", "!", "-path", "*/.*", "(", "-name", ".", "-o", "-name",
+                "..", "-o", "!", "-name", ".*", ")", "-a", "(", "-type", "f", ")", "-print"
             ]
         );
     }

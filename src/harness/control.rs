@@ -170,8 +170,7 @@ pub fn eval_control_tool_in(
                 && is_valid_task_id(task_id)
                 && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
             {
-                let event =
-                    format!("_dev stopped, and _outliner completes the outline. {summary}");
+                let event = format!("_dev stopped, and _outliner completes the outline. {summary}");
                 crate::harness::lead::tell(dir, task_id, &event);
                 return Ok(json!({
                     "tool": tool,
@@ -688,7 +687,10 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     if let Some(id) = approval_id.as_deref() {
         let increment = crate::harness::increments::get(dir, id)?;
         if increment.planned {
-            bail!("Increment `{}` is already approved and frozen", increment.id);
+            bail!(
+                "Increment `{}` is already approved and frozen",
+                increment.id
+            );
         }
         errors.extend(crate::harness::backlog::check_increment(
             &deliverables,
@@ -1175,10 +1177,12 @@ mod tests {
 
         let err = finish_backlog(&dir).unwrap_err();
         assert!(err.to_string().contains("OBJ-1"), "{err}");
-        assert!(!crate::harness::increments::current(&dir)
-            .unwrap()
-            .unwrap()
-            .planned);
+        assert!(
+            !crate::harness::increments::current(&dir)
+                .unwrap()
+                .unwrap()
+                .planned
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1203,7 +1207,10 @@ mod tests {
 
         let err = settle_final_defects(&dir, true).unwrap_err();
         assert!(err.to_string().contains("No increment"), "{err}");
-        assert_eq!(crate::harness::run::take_final_defects(&dir).unwrap(), pending);
+        assert_eq!(
+            crate::harness::run::take_final_defects(&dir).unwrap(),
+            pending
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1435,10 +1442,7 @@ mod tests {
             add_task, architecture_approved, architecture_approved_for_deliverable,
             architecture_approved_for_task, finish_architecture,
         };
-        let dir = std::env::temp_dir().join(format!(
-            "penpen-ctrl-arch-inc-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("penpen-ctrl-arch-inc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         crate::harness::init_blackboard(&dir, "main").unwrap();
         crate::harness::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
@@ -1497,7 +1501,8 @@ mod tests {
         crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         crate::harness::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = Reset;
-        let inc_arch = crate::harness::increments::increment_folder(&dir, "I-1").join("architecture.md");
+        let inc_arch =
+            crate::harness::increments::increment_folder(&dir, "I-1").join("architecture.md");
         std::fs::write(&inc_arch, "# Planned Snapshot\n").unwrap();
 
         finish_architecture(&dir).unwrap();

@@ -5,13 +5,13 @@ use super::buffer::{CopyLine, format_elapsed};
 use super::event::CircuitId;
 use super::modal::render_diff_window;
 use super::style::to_ratatui_style;
+use crate::config::settings::{AutoMode, StatusSegment};
 use crate::harness::progress::{
     DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
 };
 use crate::repl::extract_at_mention_paths;
 use crate::utils::icons::{ATTACH, AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::utils::mascot;
-use crate::config::settings::{AutoMode, StatusSegment};
 use crate::utils::style::{Color, Role, Style};
 
 use ratatui::Frame;
@@ -102,7 +102,11 @@ pub fn draw(frame: &mut Frame, app: &mut TuiApp) {
     }
 
     if app.input.completion.is_some() && app.active_modal.is_none() {
-        let popup_anchor = if app.input.is_vi_command() { root[6] } else { root[5] };
+        let popup_anchor = if app.input.is_vi_command() {
+            root[6]
+        } else {
+            root[5]
+        };
         draw_completion_popup(frame, app, popup_anchor);
     }
 
@@ -197,8 +201,14 @@ fn draw_diff_preview_window(frame: &mut Frame, app: &mut TuiApp, pane_area: Rect
     let rect = Rect::new(
         pane_area.x + margin_x,
         pane_area.y + margin_y,
-        pane_area.width.saturating_sub(margin_x * 2).max(10.min(pane_area.width)),
-        pane_area.height.saturating_sub(margin_y * 2).max(5.min(pane_area.height)),
+        pane_area
+            .width
+            .saturating_sub(margin_x * 2)
+            .max(10.min(pane_area.width)),
+        pane_area
+            .height
+            .saturating_sub(margin_y * 2)
+            .max(5.min(pane_area.height)),
     );
     app.regions.diff_window = rect;
     app.regions.diff_inner = if rect.width > 3 && rect.height > 2 {
@@ -471,10 +481,22 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
 
     let gap = area.width.saturating_sub(used_left + right_total) as usize;
     spans.push(RatSpan::raw(" ".repeat(gap)));
-    spans.push(RatSpan::styled(split_label, if app.split { accent } else { dim }));
-    spans.push(RatSpan::styled(think_label, if app.show_thinking { accent } else { dim }));
-    spans.push(RatSpan::styled(tools_label, if !app.fold_tools { accent } else { dim }));
-    spans.push(RatSpan::styled(mouse_label, if app.mouse_enabled { dim } else { warn }));
+    spans.push(RatSpan::styled(
+        split_label,
+        if app.split { accent } else { dim },
+    ));
+    spans.push(RatSpan::styled(
+        think_label,
+        if app.show_thinking { accent } else { dim },
+    ));
+    spans.push(RatSpan::styled(
+        tools_label,
+        if !app.fold_tools { accent } else { dim },
+    ));
+    spans.push(RatSpan::styled(
+        mouse_label,
+        if app.mouse_enabled { dim } else { warn },
+    ));
     frame.render_widget(Paragraph::new(RatLine::from(spans)), area);
 }
 
@@ -506,10 +528,7 @@ fn draw_prompt_banner(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         .first_queued_background_prompt()
         .map(|(c, t)| (app.circuit_display_label(c), t.to_string()))
         .unwrap_or_else(|| ("Build".to_string(), "Approval needed".to_string()));
-    let title = raw_title
-        .lines()
-        .next()
-        .unwrap_or("Approval needed");
+    let title = raw_title.lines().next().unwrap_or("Approval needed");
     let style = to_ratatui_style(
         Style {
             bold: true,
@@ -541,24 +560,23 @@ fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w:
     app.regions.chat_pane_rect = Rect::default();
     app.regions.chat_pane_inner_rect = Rect::default();
 
-    let (panes_area, sidebar_area) =
-        if app.status.is_dev && app.show_progress && area.width >= 88 {
-            let sb_w = if area.width >= 155 {
-                40
-            } else if area.width >= 125 {
-                34
-            } else {
-                28
-            };
-            let cols = Layout::default()
-                .direction(Direction::Horizontal)
-                .constraints([Constraint::Min(50), Constraint::Length(sb_w)])
-                .split(area);
-            (cols[0], Some(cols[1]))
+    let (panes_area, sidebar_area) = if app.status.is_dev && app.show_progress && area.width >= 88 {
+        let sb_w = if area.width >= 155 {
+            40
+        } else if area.width >= 125 {
+            34
         } else {
-            app.regions.sidebar = Rect::default();
-            (area, None)
+            28
         };
+        let cols = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(50), Constraint::Length(sb_w)])
+            .split(area);
+        (cols[0], Some(cols[1]))
+    } else {
+        app.regions.sidebar = Rect::default();
+        (area, None)
+    };
 
     if app.status.is_dev && app.split {
         let circuits = app.split_panes(area.width);
@@ -666,9 +684,15 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         let note = if progress.specs_objectives == 0 {
             format!("  {AVAILABLE} No objectives yet")
         } else if progress.specs_locked {
-            format!("  {CURRENT} {} objectives (locked)", progress.specs_objectives)
+            format!(
+                "  {CURRENT} {} objectives (locked)",
+                progress.specs_objectives
+            )
         } else {
-            format!("  {AVAILABLE} {} objectives (draft)", progress.specs_objectives)
+            format!(
+                "  {AVAILABLE} {} objectives (draft)",
+                progress.specs_objectives
+            )
         };
         lines.push(RatLine::from(RatSpan::styled(
             truncate_cells(&note, w),
@@ -694,7 +718,11 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 RatSpan::styled(format!("{} ", obj.id), dim),
                 RatSpan::styled(
                     truncate_cells(title, title_w),
-                    if obj.stage == ObjectiveStage::Done { dim } else { text },
+                    if obj.stage == ObjectiveStage::Done {
+                        dim
+                    } else {
+                        text
+                    },
                 ),
             ]));
         }
@@ -844,7 +872,11 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                     RatSpan::styled(format!("{} ", t.id), dim),
                     RatSpan::styled(
                         truncate_cells(&t.title, t_w),
-                        if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) { dim } else { text },
+                        if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
+                            dim
+                        } else {
+                            text
+                        },
                     ),
                 ]));
             }
@@ -916,7 +948,6 @@ fn progress_header_line(
         RatSpan::styled(format!(" {counter}"), dim),
     ])
 }
-
 
 /// Renders the full, untruncated, word-wrapped Plan & Backlog overlay window (opened via
 /// `Alt+P` or clicking the synthetic Plan & Backlog sidebar).
@@ -993,9 +1024,15 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         let note = if progress.specs_objectives == 0 {
             format!("  {AVAILABLE} No objectives yet")
         } else if progress.specs_locked {
-            format!("  {CURRENT} {} objectives (locked)", progress.specs_objectives)
+            format!(
+                "  {CURRENT} {} objectives (locked)",
+                progress.specs_objectives
+            )
         } else {
-            format!("  {AVAILABLE} {} objectives (draft)", progress.specs_objectives)
+            format!(
+                "  {AVAILABLE} {} objectives (draft)",
+                progress.specs_objectives
+            )
         };
         lines.push(RatLine::from(RatSpan::styled(note, dim)));
     } else {
@@ -1028,7 +1065,9 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 "   ",
             );
             if !obj.given.trim().is_empty() {
-                push_wrapped_field(&mut lines, inner_w, "    ", "Given: ", &obj.given, dim, text);
+                push_wrapped_field(
+                    &mut lines, inner_w, "    ", "Given: ", &obj.given, dim, text,
+                );
             }
             if !obj.when.trim().is_empty() {
                 push_wrapped_field(&mut lines, inner_w, "    ", "When: ", &obj.when, dim, text);
@@ -1285,7 +1324,11 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                     TaskStage::InProgress => (WORKING, accent),
                     TaskStage::Pending => (AVAILABLE, dim),
                 };
-                let t_title_style = if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) { dim } else { text };
+                let t_title_style = if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
+                    dim
+                } else {
+                    text
+                };
                 push_wrapped_item_header(
                     &mut lines,
                     inner_w,
@@ -1339,13 +1382,7 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 }
                 if !t.notes.trim().is_empty() {
                     push_wrapped_field(
-                        &mut lines,
-                        inner_w,
-                        "        ",
-                        "Notes: ",
-                        &t.notes,
-                        dim,
-                        dim,
+                        &mut lines, inner_w, "        ", "Notes: ", &t.notes, dim, dim,
                     );
                 }
             }
@@ -1467,9 +1504,7 @@ fn push_wrapped_field(
     label_style: RatStyle,
     value_style: RatStyle,
 ) {
-    let first_w = max_w
-        .saturating_sub(indent.width() + label.width())
-        .max(8);
+    let first_w = max_w.saturating_sub(indent.width() + label.width()).max(8);
     let cont_indent = format!("{indent}{}", " ".repeat(label.width()));
     let cont_w = max_w.saturating_sub(cont_indent.width()).max(8);
     let mut is_first = true;
@@ -1617,9 +1652,7 @@ fn draw_circuit_pane(
         target_user_w.max(10.min(inner_w))
     } else {
         let fallback = ((inner_w as usize) * 4 / 5) as u16;
-        fallback
-            .min(inner_w.saturating_sub(4))
-            .max(10.min(inner_w))
+        fallback.min(inner_w.saturating_sub(4)).max(10.min(inner_w))
     };
 
     let buf = app.buffer_mut(circuit);
@@ -1697,11 +1730,7 @@ fn draw_circuit_pane(
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let visible: Vec<RatLine<'static>> = lines
-        .into_iter()
-        .skip(scroll_top)
-        .take(inner_h)
-        .collect();
+    let visible: Vec<RatLine<'static>> = lines.into_iter().skip(scroll_top).take(inner_h).collect();
     frame.render_widget(Paragraph::new(visible), inner);
 
     let selectable_w = if total > inner_h {
@@ -1877,8 +1906,8 @@ fn draw_vi_command_bar(frame: &mut Frame, app: &TuiApp, area: Rect, mascot_w: u1
     frame.render_widget(Paragraph::new(RatLine::from(spans)), target);
 
     if app.active_modal.is_none() && target.width > 1 {
-        let cur_x = (target.x + 1 + app.input.cmd_cursor_visual_col())
-            .min(target.x + target.width - 1);
+        let cur_x =
+            (target.x + 1 + app.input.cmd_cursor_visual_col()).min(target.x + target.width - 1);
         frame.set_cursor_position(Position::new(cur_x, target.y));
     }
 }
@@ -1896,7 +1925,9 @@ fn draw_mascot(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let offset = app.mascot_offset;
     let canvas_w = area.width.saturating_sub(1) as usize;
     let (rows, airborne) = match pose {
-        MascotPose::Walking(walk_frame) => (mascot::walking_frame_scene(canvas_w, walk_frame), false),
+        MascotPose::Walking(walk_frame) => {
+            (mascot::walking_frame_scene(canvas_w, walk_frame), false)
+        }
         MascotPose::Asking(eye) => (mascot::asking_scene_at(canvas_w, eye, offset), false),
         MascotPose::Celebrate(elapsed) => {
             mascot::celebrate_scene_with_at(canvas_w, elapsed, app.celebrate_style, offset)
@@ -2112,7 +2143,10 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         " · Enter: send · Tab: :cmd "
     };
     let bottom_title = RatLine::from(vec![
-        RatSpan::styled(format!(" {}", app.status.auto_mode.badge()), auto_badge_style),
+        RatSpan::styled(
+            format!(" {}", app.status.auto_mode.badge()),
+            auto_badge_style,
+        ),
         RatSpan::styled(" · ", dim),
         RatSpan::styled(app.input.mode_badge(), edit_badge_style),
         RatSpan::styled(hint_text, dim),
@@ -2219,8 +2253,16 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
     let area = Rect::new(x, y, w.min(frame.area().width.saturating_sub(x)), h);
     frame.render_widget(Clear, area);
 
-    let accent = to_ratatui_style(Style::role(Role::UiAccent), &app.status.palette, app.status.color);
-    let dim = to_ratatui_style(Style::role(Role::Dim), &app.status.palette, app.status.color);
+    let accent = to_ratatui_style(
+        Style::role(Role::UiAccent),
+        &app.status.palette,
+        app.status.color,
+    );
+    let dim = to_ratatui_style(
+        Style::role(Role::Dim),
+        &app.status.palette,
+        app.status.color,
+    );
     let hl = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
 
     let popup_title = if app.input.is_vi_command()
@@ -2260,7 +2302,11 @@ fn draw_completion_popup(frame: &mut Frame, app: &TuiApp, input_row: Rect) {
         .skip(offset)
         .take(page_h)
         .map(|(i, cand)| {
-            let style = if i == popup.selected { hl } else { RatStyle::default() };
+            let style = if i == popup.selected {
+                hl
+            } else {
+                RatStyle::default()
+            };
             let desc_style = if i == popup.selected { hl } else { dim };
             let pad = name_col.saturating_sub(cand.display.chars().count());
             let mut spans = vec![RatSpan::styled(
@@ -2353,7 +2399,10 @@ fn strip_inline_mascot_head(text: &str, separator: &str) -> String {
         } else {
             trimmed
         };
-        out = after_sep.strip_prefix("│ ").unwrap_or(after_sep).to_string();
+        out = after_sep
+            .strip_prefix("│ ")
+            .unwrap_or(after_sep)
+            .to_string();
     }
     out
 }
@@ -2442,8 +2491,7 @@ fn build_status_spans(
     };
 
     if style_name == "blocks" {
-        let (on_blocks, after): (Vec<_>, Vec<_>) =
-            cleaned.iter().partition(|v| v.2.is_some());
+        let (on_blocks, after): (Vec<_>, Vec<_>) = cleaned.iter().partition(|v| v.2.is_some());
         let mut previous: Option<BlockBg> = None;
         for (i, (text, segment, bg)) in on_blocks.iter().enumerate() {
             let bg = bg.expect("partitioned on Some");
@@ -2797,12 +2845,12 @@ mod tests {
             let row_text: String = (0..110)
                 .map(|x| buf[(x, bottom_border_y)].symbol())
                 .collect();
-            let badge_pos = row_text.find(expected_badge).unwrap_or_else(|| {
-                panic!("missing {expected_badge} in {row_text:?}")
-            });
-            let vi_pos = row_text.find("VI:NOR").unwrap_or_else(|| {
-                panic!("missing VI:NOR in {row_text:?}")
-            });
+            let badge_pos = row_text
+                .find(expected_badge)
+                .unwrap_or_else(|| panic!("missing {expected_badge} in {row_text:?}"));
+            let vi_pos = row_text
+                .find("VI:NOR")
+                .unwrap_or_else(|| panic!("missing VI:NOR in {row_text:?}"));
             assert!(
                 badge_pos < vi_pos,
                 "{expected_badge} must be to the left of VI:NOR in {row_text:?}"
@@ -2812,7 +2860,11 @@ mod tests {
             assert_eq!(corner_fg, expected_fg, "mode={mode:?}");
             // VI badge shares the active auto-mode color for visual consistency.
             let vi_col = row_text[..vi_pos].chars().count() as u16;
-            assert_eq!(buf[(vi_col, bottom_border_y)].fg, expected_fg, "VI badge mode={mode:?}");
+            assert_eq!(
+                buf[(vi_col, bottom_border_y)].fg,
+                expected_fg,
+                "VI badge mode={mode:?}"
+            );
             // Main response pane border defaults to white/Reset (not forced blue).
             assert_eq!(buf[(0, 1)].fg, RatColor::Reset);
         }
@@ -2838,9 +2890,7 @@ mod tests {
         term.draw(|f| draw(f, &mut app)).unwrap();
         let buf = term.backend().buffer();
         let top_border_y = 14u16;
-        let row_text: String = (0..80)
-            .map(|x| buf[(x, top_border_y)].symbol())
-            .collect();
+        let row_text: String = (0..80).map(|x| buf[(x, top_border_y)].symbol()).collect();
         assert!(
             row_text.contains("CHAT | mistral-large | main-session"),
             "status bar was overwritten by notice: {row_text:?}"
@@ -2897,11 +2947,7 @@ mod tests {
 
         // Collect rendered input rows (between the top and bottom borders of the input box).
         let rendered: String = (0..24)
-            .map(|y| {
-                (0..70)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-            })
+            .map(|y| (0..70).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
 
@@ -2946,18 +2992,17 @@ mod tests {
         let buf = term.backend().buffer();
 
         let rendered: String = (0..24)
-            .map(|y| {
-                (0..60)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-            })
+            .map(|y| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>())
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
             rendered.contains("FIN_VISIBLE"),
             "tail of deeply wrapped input must stay scrolled into view:\n{rendered}"
         );
-        assert!(app.input.scroll_top > 0, "expected input box to scroll down");
+        assert!(
+            app.input.scroll_top > 0,
+            "expected input box to scroll down"
+        );
     }
 
     #[test]
@@ -2998,9 +3043,7 @@ mod tests {
         // Banner says "! Plan asks: ..."
         let buf = term.backend().buffer();
         let banner_y = app.regions.prompt_banner.y;
-        let banner_text: String = (0..130)
-            .map(|x| buf[(x, banner_y)].symbol())
-            .collect();
+        let banner_text: String = (0..130).map(|x| buf[(x, banner_y)].symbol()).collect();
         assert!(
             banner_text.contains("! Plan asks: Audit verdict (I-1): GO?"),
             "unexpected banner: {banner_text:?}"
@@ -3033,7 +3076,10 @@ mod tests {
         assert!(top_row.contains("[1] Spec"), "{top_row:?}");
         assert!(top_row.contains("[2] Plan"), "{top_row:?}");
         assert!(top_row.contains("[3] Exec"), "{top_row:?}");
-        assert!(!top_row.contains("Review"), "Review tab must be hidden: {top_row:?}");
+        assert!(
+            !top_row.contains("Review"),
+            "Review tab must be hidden: {top_row:?}"
+        );
         assert_eq!(app.regions.code_tabs[CircuitId::Review.index()].width, 0);
 
         // Split view renders ONLY the configured [plan, exec] panes side by side.
@@ -3052,12 +3098,30 @@ mod tests {
         term.draw(|f| draw(f, &mut app)).unwrap();
         let buf = term.backend().buffer();
         let top_row: String = (0..110).map(|x| buf[(x, 0)].symbol()).collect();
-        assert!(top_row.contains("[1] Chat"), "expected [1] Chat tab in {top_row:?}");
-        assert!(top_row.contains("[+]"), "expected [+] new tab button in {top_row:?}");
-        assert!(!top_row.contains("Plan"), "unexpected Plan tab in CHAT mode: {top_row:?}");
-        assert!(!top_row.contains("Exec"), "unexpected Exec tab in CHAT mode: {top_row:?}");
-        assert!(!top_row.contains("Review"), "unexpected Review tab in CHAT mode: {top_row:?}");
-        assert!(!top_row.contains("Split"), "unexpected Split button in CHAT mode: {top_row:?}");
+        assert!(
+            top_row.contains("[1] Chat"),
+            "expected [1] Chat tab in {top_row:?}"
+        );
+        assert!(
+            top_row.contains("[+]"),
+            "expected [+] new tab button in {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("Plan"),
+            "unexpected Plan tab in CHAT mode: {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("Exec"),
+            "unexpected Exec tab in CHAT mode: {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("Review"),
+            "unexpected Review tab in CHAT mode: {top_row:?}"
+        );
+        assert!(
+            !top_row.contains("Split"),
+            "unexpected Split button in CHAT mode: {top_row:?}"
+        );
         assert_eq!(app.regions.code_tabs[CircuitId::Plan.index()].width, 0);
         assert_eq!(app.regions.code_tabs[CircuitId::Build.index()].width, 0);
         assert_eq!(app.regions.code_tabs[CircuitId::Review.index()].width, 0);
@@ -3099,9 +3163,15 @@ mod tests {
         let top_row: String = (0..120).map(|x| buf[(x, 0)].symbol()).collect();
         assert!(top_row.contains("[1] Chat"), "{top_row:?}");
         assert!(top_row.contains("[2] work"), "{top_row:?}");
-        assert!(top_row.contains("(1)"), "expected unread badge in {top_row:?}");
+        assert!(
+            top_row.contains("(1)"),
+            "expected unread badge in {top_row:?}"
+        );
         assert!(top_row.contains("[3] @coder"), "{top_row:?}");
-        assert!(top_row.contains("[1!]"), "expected prompt badge in {top_row:?}");
+        assert!(
+            top_row.contains("[1!]"),
+            "expected prompt badge in {top_row:?}"
+        );
         assert!(top_row.contains("[+]"), "{top_row:?}");
         assert_eq!(app.regions.chat_tabs.len(), 3);
 
@@ -3247,7 +3317,10 @@ mod tests {
         use std::time::Duration;
 
         assert_eq!(
-            mascot_body_role(MascotPose::Celebrate(Duration::from_millis(200)), Eye::Happy),
+            mascot_body_role(
+                MascotPose::Celebrate(Duration::from_millis(200)),
+                Eye::Happy
+            ),
             Role::Text,
             "celebrating jump must not turn green"
         );
@@ -3339,12 +3412,27 @@ mod tests {
 
         assert!(rendered.contains("Plan & Backlog (Full"), "{rendered}");
         assert!(rendered.contains("narrow sidebar"), "{rendered}");
-        assert!(rendered.contains("Given: An initialized workspace"), "{rendered}");
+        assert!(
+            rendered.contains("Given: An initialized workspace"),
+            "{rendered}"
+        );
         assert!(rendered.contains("Alt+P opens full view"), "{rendered}");
-        assert!(rendered.contains("complete acceptance command"), "{rendered}");
-        assert!(rendered.contains("cargo test plan_overlay_renders_full"), "{rendered}");
-        assert!(rendered.contains("cargo test --lib tui::view"), "{rendered}");
-        assert!(rendered.contains("Keep the synthetic sidebar alongside."), "{rendered}");
+        assert!(
+            rendered.contains("complete acceptance command"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("cargo test plan_overlay_renders_full"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("cargo test --lib tui::view"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("Keep the synthetic sidebar alongside."),
+            "{rendered}"
+        );
         assert!(app.regions.plan_window.width > 60);
     }
 
@@ -3394,9 +3482,7 @@ mod tests {
             let buf = term.backend().buffer();
 
             let top_border_y = 18u16;
-            let row_text: String = (0..100)
-                .map(|x| buf[(x, top_border_y)].symbol())
-                .collect();
+            let row_text: String = (0..100).map(|x| buf[(x, top_border_y)].symbol()).collect();
             assert!(
                 row_text.contains("░▒▓ CHAT ▓▒░ claude · high · coder ▓▒░"),
                 "unexpected status layout for {mode:?}: {row_text:?}"
@@ -3404,17 +3490,31 @@ mod tests {
 
             let open_col = row_text[..row_text.find("░▒▓").unwrap()].chars().count() as u16;
             let chat_col = row_text[..row_text.find("CHAT").unwrap()].chars().count() as u16;
-            let mid_col = row_text[..row_text.find("▓▒░ claude").unwrap()].chars().count() as u16;
+            let mid_col = row_text[..row_text.find("▓▒░ claude").unwrap()]
+                .chars()
+                .count() as u16;
 
-            assert_eq!(buf[(open_col, top_border_y)].fg, expected_fg, "open edge mode={mode:?}");
-            assert_eq!(buf[(mid_col, top_border_y)].fg, expected_fg, "mid edge mode={mode:?}");
+            assert_eq!(
+                buf[(open_col, top_border_y)].fg,
+                expected_fg,
+                "open edge mode={mode:?}"
+            );
+            assert_eq!(
+                buf[(mid_col, top_border_y)].fg,
+                expected_fg,
+                "mid edge mode={mode:?}"
+            );
             assert!(
-                buf[(chat_col, top_border_y)].modifier.contains(Modifier::BOLD),
+                buf[(chat_col, top_border_y)]
+                    .modifier
+                    .contains(Modifier::BOLD),
                 "CHAT must be bold for {mode:?}"
             );
             if mode == AutoMode::Normal {
                 assert!(
-                    buf[(chat_col, top_border_y)].modifier.contains(Modifier::REVERSED),
+                    buf[(chat_col, top_border_y)]
+                        .modifier
+                        .contains(Modifier::REVERSED),
                     "CHAT must invert terminal colors in Normal mode"
                 );
             } else {
@@ -3457,11 +3557,17 @@ mod tests {
 
         // Inline mascot head is stripped regardless of position when mascot is shown.
         let head = mascot::head();
-        assert_eq!(strip_inline_mascot_head(&format!("{head} claude"), "·"), "claude");
+        assert_eq!(
+            strip_inline_mascot_head(&format!("{head} claude"), "·"),
+            "claude"
+        );
         assert_eq!(
             strip_inline_mascot_head(&format!("CHAT · {head} claude"), "·"),
             "CHAT · claude"
         );
-        assert_eq!(strip_inline_mascot_head(&format!("CHAT · {head}"), "·"), "CHAT");
+        assert_eq!(
+            strip_inline_mascot_head(&format!("CHAT · {head}"), "·"),
+            "CHAT"
+        );
     }
 }

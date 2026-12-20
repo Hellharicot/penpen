@@ -207,7 +207,13 @@ impl CircuitBuffer {
     }
 
     pub fn is_streaming(&self) -> bool {
-        matches!(self.entries.last(), Some(Entry::Reply { streaming: true, .. }))
+        matches!(
+            self.entries.last(),
+            Some(Entry::Reply {
+                streaming: true,
+                ..
+            })
+        )
     }
 
     pub fn mark_read(&mut self) {
@@ -595,9 +601,7 @@ impl CircuitBuffer {
         self.default_fold_tools = folded;
         for entry in &mut self.entries {
             if let Entry::ToolCall {
-                detail,
-                folded: f,
-                ..
+                detail, folded: f, ..
             } = entry
                 && !detail.is_empty()
             {
@@ -644,8 +648,7 @@ impl CircuitBuffer {
                     if *compressed {
                         let inner_w = max_w.saturating_sub(2).max(10);
                         let c_user_w = user_w.min(inner_w);
-                        let lines =
-                            render_user_block(text, inner_w, c_user_w, palette, color);
+                        let lines = render_user_block(text, inner_w, c_user_w, palette, color);
                         out.extend(with_compressed_gutter(lines, palette, color));
                     } else {
                         out.extend(render_user_block(text, max_w, user_w, palette, color));
@@ -653,7 +656,8 @@ impl CircuitBuffer {
                     out.push(RenderedLine::blank());
                 }
                 Entry::Command(text) => {
-                    let prefix_style = to_ratatui_style(Style::role(Role::UiAccent), palette, color);
+                    let prefix_style =
+                        to_ratatui_style(Style::role(Role::UiAccent), palette, color);
                     let cmd_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
                     let line = RatLine::from(vec![
                         RatSpan::styled("› ", prefix_style),
@@ -714,11 +718,9 @@ impl CircuitBuffer {
                     }
                     let mut reply_lines = Vec::new();
                     if !trimmed_think.is_empty() {
-                        let think_dur = thinking_duration
-                            .or_else(|| thinking_started.map(|ts| ts.elapsed()));
-                        let dur_str = think_dur
-                            .map(format_elapsed)
-                            .unwrap_or_default();
+                        let think_dur =
+                            thinking_duration.or_else(|| thinking_started.map(|ts| ts.elapsed()));
+                        let dur_str = think_dur.map(format_elapsed).unwrap_or_default();
                         let dim = to_ratatui_style(
                             Style {
                                 italic: true,
@@ -832,7 +834,9 @@ impl CircuitBuffer {
                     let count = summary.lines().filter(|l| !l.trim().is_empty()).count();
                     if *folded {
                         out.push(RenderedLine::chrome(RatLine::from(vec![RatSpan::styled(
-                            format!("▸ {ARCHIVE} Compressed summary ({count} items — click to expand)"),
+                            format!(
+                                "▸ {ARCHIVE} Compressed summary ({count} items — click to expand)"
+                            ),
                             header_style,
                         )])));
                     } else {
@@ -978,7 +982,12 @@ fn split_code_blocks(text: &str) -> Vec<AnswerSegment<'_>> {
     for line in text.split('\n') {
         let trimmed = line.trim_start();
         if let Some((fence_char, lang, mut code_lines)) = in_code.take() {
-            if trimmed.starts_with(fence_char) && trimmed.trim_end().chars().all(|c| c == fence_char.chars().next().unwrap()) {
+            if trimmed.starts_with(fence_char)
+                && trimmed
+                    .trim_end()
+                    .chars()
+                    .all(|c| c == fence_char.chars().next().unwrap())
+            {
                 segments.push(AnswerSegment::CodeBlock {
                     lang,
                     lines: code_lines,
@@ -1024,7 +1033,8 @@ fn render_markdown_with_code_boxes(
         match segment {
             AnswerSegment::Markdown(md_lines) => {
                 let text = md_lines.join("\n");
-                let opts = RenderOptions::new(palette.clone(), Some(max_w.to_string()), false, color);
+                let opts =
+                    RenderOptions::new(palette.clone(), Some(max_w.to_string()), false, color);
                 match MarkdownRender::init(opts) {
                     Ok(mut md) => {
                         let styled = md.render_styled_wrapped(&text);
@@ -1439,7 +1449,12 @@ fn render_message(
     };
     let mut wrapped = Vec::with_capacity(raw_lines.len());
     for (line, content_start) in raw_lines {
-        wrapped.extend(wrap_line_rendered(line, max_w, content_start, WrapJoin::Newline));
+        wrapped.extend(wrap_line_rendered(
+            line,
+            max_w,
+            content_start,
+            WrapJoin::Newline,
+        ));
     }
     wrapped
 }
@@ -1680,12 +1695,20 @@ mod tests {
 
         let palette = Palette::default();
         let shown = buf.render_lines(80, 60, &palette, true, true);
-        let shown_text: String = shown.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
+        let shown_text: String = shown
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(shown_text.contains("step 1"));
         assert!(shown_text.contains("Hello world"));
 
         let folded = buf.render_lines(80, 60, &palette, true, false);
-        let folded_text: String = folded.iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
+        let folded_text: String = folded
+            .iter()
+            .map(|l| l.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
         assert!(!folded_text.contains("step 1"));
         assert!(folded_text.contains("2 lines"));
         assert!(folded_text.contains("Hello world"));
@@ -1711,7 +1734,9 @@ mod tests {
     #[test]
     fn renders_user_prompt_as_right_aligned_colored_chat_block() {
         let mut buf = CircuitBuffer::default();
-        buf.push_user("Hello PenPen, this is a user message that wraps cleanly across lines.".into());
+        buf.push_user(
+            "Hello PenPen, this is a user message that wraps cleanly across lines.".into(),
+        );
         let palette = Palette::default();
         let lines = buf.render_lines(60, 40, &palette, true, true);
         // Trailing blank line after the block
@@ -1740,10 +1765,28 @@ mod tests {
         let palette = Palette::default();
         let lines = buf.render_lines(50, 35, &palette, true, true);
         let texts: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        assert!(texts.iter().any(|l| l.starts_with("╭─ rust ") && l.ends_with('╮')), "{texts:?}");
-        assert!(texts.iter().any(|l| l.starts_with("│ fn main()") && l.ends_with(" │")), "{texts:?}");
-        assert!(texts.iter().any(|l| l.starts_with("╰─") && l.ends_with('╯')), "{texts:?}");
-        assert!(texts.iter().all(|l| super::display_width(l) <= 50), "{texts:?}");
+        assert!(
+            texts
+                .iter()
+                .any(|l| l.starts_with("╭─ rust ") && l.ends_with('╮')),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|l| l.starts_with("│ fn main()") && l.ends_with(" │")),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|l| l.starts_with("╰─") && l.ends_with('╯')),
+            "{texts:?}"
+        );
+        assert!(
+            texts.iter().all(|l| super::display_width(l) <= 50),
+            "{texts:?}"
+        );
         let code_line = lines
             .iter()
             .find(|l| l.to_string().starts_with("│ fn main()"))
@@ -1766,9 +1809,15 @@ mod tests {
         // Still streaming: unclosed code block renders incrementally without crashing.
         let streaming_lines = buf.render_lines(40, 30, &palette, true, true);
         let texts: Vec<String> = streaming_lines.iter().map(ToString::to_string).collect();
-        assert!(texts.iter().any(|l| l.starts_with("╭─ python ")), "{texts:?}");
+        assert!(
+            texts.iter().any(|l| l.starts_with("╭─ python ")),
+            "{texts:?}"
+        );
         assert!(texts.iter().any(|l| l.contains("print(1)")), "{texts:?}");
-        assert!(texts.iter().any(|l| l.starts_with("╰─") && l.contains("…")), "{texts:?}");
+        assert!(
+            texts.iter().any(|l| l.starts_with("╰─") && l.contains("…")),
+            "{texts:?}"
+        );
 
         // Closing chunk updates the cached render cleanly.
         buf.stream_chunk(StreamChunk::Text("\n```".into()));
@@ -1819,7 +1868,10 @@ mod tests {
             .position(|l| l.starts_with(&format!("▾ {TOOLS} run_read")))
             .expect("tool header line");
         let t_body: Vec<&str> = texts[t_idx + 1..].iter().map(String::as_str).collect();
-        assert!(t_body.len() >= 2, "expected wrapped tool detail: {t_body:?}");
+        assert!(
+            t_body.len() >= 2,
+            "expected wrapped tool detail: {t_body:?}"
+        );
         assert!(t_body.iter().all(|l| l.starts_with("  │ ")), "{t_body:?}");
     }
 
@@ -1830,14 +1882,18 @@ mod tests {
 
         let mut buf = CircuitBuffer::default();
         buf.stream_start();
-        buf.stream_chunk(StreamChunk::Thinking("step A
-step B".into()));
+        buf.stream_chunk(StreamChunk::Thinking(
+            "step A
+step B"
+                .into(),
+        ));
         buf.stream_chunk(StreamChunk::Text("Result".into()));
         buf.stream_end();
         buf.push_message(Message::ToolCall {
             name: "run_read".into(),
             detail: "line 1
-line 2".into(),
+line 2"
+                .into(),
         });
         buf.push_message(Message::ToolCall {
             name: "ping".into(),
@@ -1855,7 +1911,11 @@ line 2".into(),
             .iter()
             .position(|l| l.starts_with(&format!("▾ {TOOLS} run_read")))
             .expect("tool header");
-        assert!(texts.iter().any(|l| l.starts_with(&format!("  {TOOLS} ping"))));
+        assert!(
+            texts
+                .iter()
+                .any(|l| l.starts_with(&format!("  {TOOLS} ping")))
+        );
 
         // Toggle tool call -> folded with ▸ and line count.
         assert!(buf.toggle_fold_at_visual_line(t_line, true));
@@ -1878,7 +1938,11 @@ line 2".into(),
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert!(after_both.iter().any(|l| l.starts_with(&format!("▸ {REASONING} Reasoning"))));
+        assert!(
+            after_both
+                .iter()
+                .any(|l| l.starts_with(&format!("▸ {REASONING} Reasoning")))
+        );
         assert!(!after_both.iter().any(|l| l.contains("step A")));
         assert!(
             after_both
@@ -1909,11 +1973,19 @@ line 2".into(),
         ]);
         let custom = Palette::from_config(&HashMap::from([("ui".into(), ui)])).unwrap();
         let custom_lines = buf.render_lines(50, 30, &custom, true, true);
-        assert_eq!(custom_lines[0].spans[1].style.fg, Some(ratatui::style::Color::Green));
-        assert_eq!(custom_lines[0].spans[1].style.bg, Some(ratatui::style::Color::Black));
-        assert_eq!(custom_lines[0].spans[2].style.fg, Some(ratatui::style::Color::Yellow));
+        assert_eq!(
+            custom_lines[0].spans[1].style.fg,
+            Some(ratatui::style::Color::Green)
+        );
+        assert_eq!(
+            custom_lines[0].spans[1].style.bg,
+            Some(ratatui::style::Color::Black)
+        );
+        assert_eq!(
+            custom_lines[0].spans[2].style.fg,
+            Some(ratatui::style::Color::Yellow)
+        );
     }
-
 
     #[test]
     fn tracks_reply_and_tool_elapsed_durations() {
@@ -1992,9 +2064,18 @@ line 2".into(),
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(rendered.contains(&format!("{OK} deliverable D-1 reviewed.")), "{rendered}");
-        assert!(!rendered.contains("*;;,"), "must not draw mascot crest: {rendered}");
-        assert!(!rendered.contains("( ^ >"), "must not draw mascot head: {rendered}");
+        assert!(
+            rendered.contains(&format!("{OK} deliverable D-1 reviewed.")),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("*;;,"),
+            "must not draw mascot crest: {rendered}"
+        );
+        assert!(
+            !rendered.contains("( ^ >"),
+            "must not draw mascot head: {rendered}"
+        );
     }
 
     #[test]
@@ -2041,7 +2122,9 @@ line 2".into(),
             answer: "old reply".into(),
             compressed: true,
         });
-        buf.push_message(Message::HistoryCompressedSummary("- INTENT: keep history".into()));
+        buf.push_message(Message::HistoryCompressedSummary(
+            "- INTENT: keep history".into(),
+        ));
         buf.push_message(Message::HistoryDivider {
             label: "Active context (1 turn)".into(),
             compressed: false,
@@ -2057,9 +2140,22 @@ line 2".into(),
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert!(lines.iter().any(|l| l.starts_with("┆ ") && l.contains("old prompt")), "{lines:?}");
-        assert!(lines.iter().any(|l| l.starts_with("┆ ") && l.contains("old reply")), "{lines:?}");
-        assert!(lines.iter().any(|l| l.contains("Compressed summary")), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("┆ ") && l.contains("old prompt")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("┆ ") && l.contains("old reply")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("Compressed summary")),
+            "{lines:?}"
+        );
         assert!(
             lines
                 .iter()

@@ -132,13 +132,10 @@ impl Conversation {
             ),
             ("ask_before", self.settings.ask_before().name().to_string()),
             ("auto_mode", self.settings.auto_mode().name().to_string()),
-            (
-                "default_auto_mode",
-                {
-                    let d = self.settings.tui.read().default_auto_mode;
-                    format!("chat={}, code={}", d.chat.name(), d.code.name())
-                },
-            ),
+            ("default_auto_mode", {
+                let d = self.settings.tui.read().default_auto_mode;
+                format!("chat={}, code={}", d.chat.name(), d.code.name())
+            }),
             ("config_file", display_path(&paths::config_file())),
             ("clients_file", display_path(&paths::clients_file())),
             (

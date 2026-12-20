@@ -260,8 +260,10 @@ impl Ui for TuiUi {
         if is_command_mode() {
             match &message {
                 Message::Note(kind, text) => {
-                    if matches!(kind, crate::utils::ui::Kind::Warning | crate::utils::ui::Kind::Failed)
-                        && crate::utils::mascot::mood() != crate::utils::mascot::Eye::KnockedOut
+                    if matches!(
+                        kind,
+                        crate::utils::ui::Kind::Warning | crate::utils::ui::Kind::Failed
+                    ) && crate::utils::mascot::mood() != crate::utils::mascot::Eye::KnockedOut
                     {
                         crate::utils::mascot::set_mood(crate::utils::mascot::Eye::PokerFace);
                     }
@@ -288,11 +290,12 @@ impl Ui for TuiUi {
         if options.is_empty() {
             return None;
         }
-        self.handle.ask(current_circuit(), |reply| PromptRequest::Choose {
-            title: title.to_string(),
-            options: options.to_vec(),
-            reply,
-        })
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::Choose {
+                title: title.to_string(),
+                options: options.to_vec(),
+                reply,
+            })
     }
 
     fn choose_many(
@@ -313,43 +316,49 @@ impl Ui for TuiUi {
     }
 
     fn secret(&self, prompt: &str, help: &str) -> Option<String> {
-        self.handle.ask(current_circuit(), |reply| PromptRequest::Secret {
-            prompt: prompt.to_string(),
-            help: help.to_string(),
-            reply,
-        })
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::Secret {
+                prompt: prompt.to_string(),
+                help: help.to_string(),
+                reply,
+            })
     }
 
     fn pick(&self, pick: &Pick) -> Option<usize> {
-        self.handle.ask(current_circuit(), |reply| PromptRequest::Pick {
-            pick: pick.clone(),
-            reply,
-        })
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::Pick {
+                pick: pick.clone(),
+                reply,
+            })
     }
 
     fn confirm(&self, prompt: &str, default_yes: bool) -> Option<bool> {
-        self.handle.ask(current_circuit(), |reply| PromptRequest::Confirm {
-            prompt: prompt.to_string(),
-            default_yes,
-            reply,
-        })
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::Confirm {
+                prompt: prompt.to_string(),
+                default_yes,
+                reply,
+            })
     }
 
     fn edit_text(&self, prompt: &str, initial: &str) -> Option<String> {
-        let text = self.handle.ask(current_circuit(), |reply| PromptRequest::EditText {
-            prompt: prompt.to_string(),
-            initial: initial.to_string(),
-            reply,
-        })?;
+        let text = self
+            .handle
+            .ask(current_circuit(), |reply| PromptRequest::EditText {
+                prompt: prompt.to_string(),
+                initial: initial.to_string(),
+                reply,
+            })?;
         let trimmed = text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_string())
     }
 
     fn answer(&self, prompt: &str) -> Option<String> {
-        self.handle.ask(current_circuit(), |reply| PromptRequest::Answer {
-            prompt: prompt.to_string(),
-            reply,
-        })
+        self.handle
+            .ask(current_circuit(), |reply| PromptRequest::Answer {
+                prompt: prompt.to_string(),
+                reply,
+            })
     }
 
     fn start_line(&self) {
@@ -431,20 +440,24 @@ impl Ui for TuiUi {
     }
 
     fn show_diff(&self, title: &str, lines: &[String]) -> bool {
-        let _ = self.handle.ask(current_circuit(), |reply| PromptRequest::Diff {
-            title: title.to_string(),
-            lines: lines.to_vec(),
-            reply,
-        });
+        let _ = self
+            .handle
+            .ask(current_circuit(), |reply| PromptRequest::Diff {
+                title: title.to_string(),
+                lines: lines.to_vec(),
+                reply,
+            });
         true
     }
 
     fn show_window(&self, title: &str, lines: &[String]) -> bool {
-        let _ = self.handle.ask(current_circuit(), |reply| PromptRequest::Viewer {
-            title: title.to_string(),
-            lines: lines.to_vec(),
-            reply,
-        });
+        let _ = self
+            .handle
+            .ask(current_circuit(), |reply| PromptRequest::Viewer {
+                title: title.to_string(),
+                lines: lines.to_vec(),
+                reply,
+            });
         true
     }
 
@@ -509,7 +522,12 @@ mod tests {
         match rx.blocking_recv().unwrap() {
             TuiEvent::Prompt {
                 circuit,
-                request: PromptRequest::Confirm { prompt, default_yes, reply },
+                request:
+                    PromptRequest::Confirm {
+                        prompt,
+                        default_yes,
+                        reply,
+                    },
                 global,
             } => {
                 assert!(!global);
@@ -697,23 +715,36 @@ mod tests {
 
         assert!(matches!(
             rx.blocking_recv().unwrap(),
-            TuiEvent::Show { circuit: CircuitId::Build, .. }
+            TuiEvent::Show {
+                circuit: CircuitId::Build,
+                ..
+            }
         ));
         assert!(matches!(
             rx.blocking_recv().unwrap(),
-            TuiEvent::Show { circuit: CircuitId::Review, .. }
+            TuiEvent::Show {
+                circuit: CircuitId::Review,
+                ..
+            }
         ));
         assert!(matches!(
             rx.blocking_recv().unwrap(),
-            TuiEvent::Step { circuit: CircuitId::Review, .. }
+            TuiEvent::Step {
+                circuit: CircuitId::Review,
+                ..
+            }
         ));
         assert!(matches!(
             rx.blocking_recv().unwrap(),
-            TuiEvent::CancelPrompts { circuit: CircuitId::Build }
+            TuiEvent::CancelPrompts {
+                circuit: CircuitId::Build
+            }
         ));
         assert!(matches!(
             rx.blocking_recv().unwrap(),
-            TuiEvent::CancelPrompts { circuit: CircuitId::Review }
+            TuiEvent::CancelPrompts {
+                circuit: CircuitId::Review
+            }
         ));
     }
 
@@ -725,7 +756,10 @@ mod tests {
             crate::harness::lane::spawn_build(&AppContext::default(), move |_| async move {
                 let _global = crate::harness::lane::global_prompts_guard();
                 let picked = tokio::task::spawn_blocking(move || {
-                    ui.choose("Work finished", &["Merge".into(), "Discard and quit".into()])
+                    ui.choose(
+                        "Work finished",
+                        &["Merge".into(), "Discard and quit".into()],
+                    )
                 })
                 .await
                 .unwrap();
@@ -756,7 +790,10 @@ mod tests {
 
         let t = std::thread::spawn(move || {
             super::with_command_mode(|| {
-                ui_clone.show(Message::Note(crate::utils::ui::Kind::Done, "Model set.".into()));
+                ui_clone.show(Message::Note(
+                    crate::utils::ui::Kind::Done,
+                    "Model set.".into(),
+                ));
                 ui_clone.error("Unknown command.");
                 ui_clone.start_line();
                 assert!(ui_clone.show_window("Help", &["line 1".into()]));

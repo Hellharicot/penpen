@@ -25,7 +25,10 @@ pub fn help(_call: &Invocation) -> Result<Flow> {
             None => command.name.to_string(),
         };
         let shortcut = command.shortcut;
-        out.push_str(&format!("{name:<15} {shortcut:<9} {}\n", command.description));
+        out.push_str(&format!(
+            "{name:<15} {shortcut:<9} {}\n",
+            command.description
+        ));
     }
     out.push_str(
         r###"
@@ -117,7 +120,6 @@ pub fn set(call: &Invocation) -> Result<Flow> {
     }
     Ok(Flow::Continue)
 }
-
 
 fn format_auto_overview(config: &AppContext) -> String {
     let settings = &config.settings;
@@ -238,14 +240,12 @@ fn apply_auto_default(
             settings.set_auto_mode(active);
         }
         let msg = match scope {
-            AutoDefaultScope::Chat => format!(
-                "Default CHAT auto-mode reset to {}.",
-                restored.chat.badge()
-            ),
-            AutoDefaultScope::Code => format!(
-                "Default CODE auto-mode reset to {}.",
-                restored.code.badge()
-            ),
+            AutoDefaultScope::Chat => {
+                format!("Default CHAT auto-mode reset to {}.", restored.chat.badge())
+            }
+            AutoDefaultScope::Code => {
+                format!("Default CODE auto-mode reset to {}.", restored.code.badge())
+            }
             AutoDefaultScope::All => format!(
                 "Default auto-modes reset (CHAT: {}, CODE: {}).",
                 restored.chat.badge(),
@@ -421,12 +421,21 @@ mod tests {
         let (_, msg) = apply_auto_default(&ctx, "yes_man", &path).unwrap().unwrap();
         assert!(msg.contains("CHAT") && msg.contains("active now"), "{msg}");
         assert_eq!(ctx.settings.auto_mode(), AutoMode::YesMan);
-        assert_eq!(ctx.settings.default_auto_mode(WorkingMode::Repl), AutoMode::YesMan);
+        assert_eq!(
+            ctx.settings.default_auto_mode(WorkingMode::Repl),
+            AutoMode::YesMan
+        );
 
         // Resetting restores config.yaml defaults (Normal).
         apply_auto_default(&ctx, "all reset", &path).unwrap();
-        assert_eq!(ctx.settings.default_auto_mode(WorkingMode::Repl), AutoMode::Normal);
-        assert_eq!(ctx.settings.default_auto_mode(WorkingMode::Dev), AutoMode::Normal);
+        assert_eq!(
+            ctx.settings.default_auto_mode(WorkingMode::Repl),
+            AutoMode::Normal
+        );
+        assert_eq!(
+            ctx.settings.default_auto_mode(WorkingMode::Dev),
+            AutoMode::Normal
+        );
         assert_eq!(ctx.settings.auto_mode(), AutoMode::Normal);
         assert!(UiState::load(&path).default_auto_mode.is_empty());
 

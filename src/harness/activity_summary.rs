@@ -299,9 +299,10 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
             .with_context(|| format!("Unable to read log file `{}`", path.display()))?;
         let mut records = CsvRecords::new(BufReader::new(file));
         let header_row = loop {
-            match records.next_record().with_context(|| {
-                format!("Unable to read log file `{}`", path.display())
-            })? {
+            match records
+                .next_record()
+                .with_context(|| format!("Unable to read log file `{}`", path.display()))?
+            {
                 None => break None,
                 Some(Ok(row)) if row.is_empty() => continue,
                 Some(Ok(row)) => break Some(Ok(row)),
@@ -527,8 +528,7 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                         CompressDetail::Measured(before, after) => {
                             pending_compress.remove(&key);
                             let delta = after as i128 - before as i128;
-                            let delta_i64 =
-                                delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                            let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
                             compress_deltas.measured_count += 1;
                             compress_deltas.measured_delta =
                                 compress_deltas.measured_delta.saturating_add(delta_i64);
@@ -1098,11 +1098,11 @@ fn fmt_int(value: u64) -> String {
 fn is_not_created_yet(err: &str) -> bool {
     let trimmed = err.trim();
     trimmed.starts_with('`')
-        && (trimmed.contains(
-            "` has not been created yet — it will be created automatically on entering ",
-        ) || trimmed.contains(
-            "` has not been created yet — it is initialized automatically on entering ",
-        ))
+        && (trimmed
+            .contains("` has not been created yet — it will be created automatically on entering ")
+            || trimmed.contains(
+                "` has not been created yet — it is initialized automatically on entering ",
+            ))
 }
 
 fn parse_round_number(detail: &str) -> Option<u64> {
@@ -2174,16 +2174,28 @@ mod tests {
         assert_eq!(summary.compress_deltas.estimated_delta, -14500);
 
         let text = format_text(&summary, 10);
-        assert!(text.contains("Errors: 1 (50.0%) | Not created yet: 1"), "{text}");
-        assert!(text.contains("Not created yet (not counted as errors):"), "{text}");
+        assert!(
+            text.contains("Errors: 1 (50.0%) | Not created yet: 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Not created yet (not counted as errors):"),
+            "{text}"
+        );
         assert!(text.contains("Cache misses by role:"), "{text}");
         assert!(
             text.contains("explorer              54 500     2      1    0.0060   0.0060  100.0%"),
             "{text}"
         );
         assert!(text.contains("delta -17 000 tokens across 1"), "{text}");
-        assert!(text.contains("est. input delta -14 500 tokens across 1"), "{text}");
-        assert!(text.contains("[est. input 34 500 -> 20 000 (-14 500)]"), "{text}");
+        assert!(
+            text.contains("est. input delta -14 500 tokens across 1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("[est. input 34 500 -> 20 000 (-14 500)]"),
+            "{text}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

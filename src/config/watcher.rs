@@ -268,8 +268,7 @@ mod tests {
     fn reload_preserves_session_auto_mode_and_updates_cycle() {
         use crate::config::settings::AutoMode;
 
-        let (files, _guard) =
-            temp_config("tui:\n  auto_modes: [normal, test, yes_man, yolo]\n");
+        let (files, _guard) = temp_config("tui:\n  auto_modes: [normal, test, yes_man, yolo]\n");
         let settings = Settings::default();
         settings.set_auto_mode(AutoMode::YesMan);
 
@@ -277,7 +276,12 @@ mod tests {
         assert_eq!(settings.auto_mode(), AutoMode::YesMan);
         assert_eq!(
             settings.tui.read().auto_modes,
-            vec![AutoMode::Normal, AutoMode::Test, AutoMode::YesMan, AutoMode::Yolo]
+            vec![
+                AutoMode::Normal,
+                AutoMode::Test,
+                AutoMode::YesMan,
+                AutoMode::Yolo
+            ]
         );
     }
 
@@ -315,5 +319,4 @@ mod tests {
             }
         );
     }
-
 }

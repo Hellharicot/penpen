@@ -157,7 +157,11 @@ impl HarnessProgress {
     }
 
     pub fn build_counts(&self) -> (usize, usize) {
-        let done = self.deliverables.iter().filter(|d| d.stage.is_done()).count();
+        let done = self
+            .deliverables
+            .iter()
+            .filter(|d| d.stage.is_done())
+            .count();
         (done, self.deliverables.len())
     }
 
@@ -221,11 +225,7 @@ pub fn snapshot_from(
     let specs = load_specs_yaml(dir).unwrap_or_default();
     let specs_objectives = specs.objectives.len();
     let state = load_state(dir).unwrap_or_default();
-    let specs_locked = state
-        .specs
-        .as_ref()
-        .and_then(|s| s.status)
-        == Some(Status::Locked);
+    let specs_locked = state.specs.as_ref().and_then(|s| s.status) == Some(Status::Locked);
     let audit_passed = state
         .audit
         .as_ref()
@@ -504,7 +504,13 @@ planned: false
         assert_eq!(snap.build_counts(), (1, 2));
         assert_eq!(snap.deliverables[0].stage, DeliverableStage::Reviewed);
         assert_eq!(snap.deliverables[1].stage, DeliverableStage::Building);
-        assert_eq!((snap.deliverables[1].tasks_done, snap.deliverables[1].tasks_total), (1, 2));
+        assert_eq!(
+            (
+                snap.deliverables[1].tasks_done,
+                snap.deliverables[1].tasks_total
+            ),
+            (1, 2)
+        );
         assert_eq!(snap.deliverables[1].tasks[0].stage, TaskStage::Done);
         assert_eq!(snap.deliverables[1].tasks[1].stage, TaskStage::InProgress);
         assert_eq!(snap.final_review, FinalReviewStage::Pending);

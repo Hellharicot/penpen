@@ -93,7 +93,16 @@ pub fn matching_language_extensions(settings: &HarnessSettings, root: &Path) -> 
         matched.len() == configured.len()
     };
     if root.join(".git").exists()
-        && let Ok(files) = git_files(root, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        && let Ok(files) = git_files(
+            root,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        )
     {
         for file in files {
             if record(&file) {
@@ -123,7 +132,10 @@ pub fn matching_language_extensions(settings: &HarnessSettings, root: &Path) -> 
             };
             if kind.is_dir() {
                 let name = entry.file_name();
-                if matches!(name.to_str(), Some("target" | "node_modules" | "__pycache__" | "dist" | "build")) {
+                if matches!(
+                    name.to_str(),
+                    Some("target" | "node_modules" | "__pycache__" | "dist" | "build")
+                ) {
                     continue;
                 }
                 stack.push(path);

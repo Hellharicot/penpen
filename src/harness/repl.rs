@@ -138,7 +138,9 @@ fn defer_plan(
     let already_idle = match wait {
         WaitFor::Plan => !crate::harness::plan::is_running(),
         WaitFor::Exec => !crate::harness::build::is_running(),
-        WaitFor::Both => !crate::harness::plan::is_running() && !crate::harness::build::is_running(),
+        WaitFor::Both => {
+            !crate::harness::plan::is_running() && !crate::harness::build::is_running()
+        }
     };
     if already_idle {
         clear_deferred_plan();
@@ -220,8 +222,7 @@ fn exec_readiness(generation: u64) -> Readiness {
 }
 
 fn plan_slot_ready(plan: &DeferredPlan) -> bool {
-    !crate::harness::plan::is_running()
-        && crate::harness::plan::generation() > plan.plan_generation
+    !crate::harness::plan::is_running() && crate::harness::plan::generation() > plan.plan_generation
 }
 
 fn deferred_readiness(plan: &DeferredPlan) -> Readiness {
@@ -259,7 +260,10 @@ fn start_deferred_plan() {
         Readiness::NotReady => return,
         Readiness::Stale => {
             deferred_plan_lock().take();
-            say!(Paused, "The deferred Plan request is stale and was cancelled.");
+            say!(
+                Paused,
+                "The deferred Plan request is stale and was cancelled."
+            );
             return;
         }
         Readiness::Ready => {}
@@ -511,7 +515,8 @@ async fn correct_final_review(config: &AppContext, dir: &Path) -> Result<Option<
             for (objective, finding) in &pending {
                 show!("  {objective}: {finding}");
             }
-            let question = "The final review found these defects. Correct them in a new deliverable?";
+            let question =
+                "The final review found these defects. Correct them in a new deliverable?";
             let answer = spawn_blocking(move || confirm(question, true)).await?;
             make = answer == Some(true);
             let choice = match make {
@@ -670,13 +675,9 @@ async fn run_pilot_turn(
                     MessageContent::Text(text.clone()),
                 ));
             }
-            let interrupted = compress_after_code_turn(
-                config,
-                role,
-                &mut session,
-                Some(abort_signal.clone()),
-            )
-            .await;
+            let interrupted =
+                compress_after_code_turn(config, role, &mut session, Some(abort_signal.clone()))
+                    .await;
             if interrupted {
                 result = Err(anyhow::anyhow!("pilot `{pilot}` interrupted (CTRL+C)"));
             }
@@ -938,7 +939,10 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
     }
     let dir = project_harness_dir()?;
     if read_specs(&dir)?.is_empty() {
-        say!(Failed, "Cannot start plan lane — `specs.yaml` has no objective yet.");
+        say!(
+            Failed,
+            "Cannot start plan lane — `specs.yaml` has no objective yet."
+        );
         return Ok(false);
     }
     if fresh {
@@ -1004,12 +1008,7 @@ pub fn resume_plan_if_needed(config: &AppContext) -> Result<bool> {
 }
 
 /// Runs Phase 2 (Audit) and/or Phase 3 (Plan) in the background `Lane::Plan` thread.
-async fn plan_lane(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    mut phase: String,
-    fresh: bool,
-) {
+async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: String, fresh: bool) {
     use crate::harness::plan::step;
     use crate::harness::state::{Gate, Status, audit_state, simple_state};
 
@@ -1080,7 +1079,9 @@ async fn plan_lane(
                 }
                 Err(err) => {
                     about("");
-                    return step(&format!("audit gate failed: {err:#} — `:resume plan` tries again"));
+                    return step(&format!(
+                        "audit gate failed: {err:#} — `:resume plan` tries again"
+                    ));
                 }
             }
         } else {
@@ -1100,7 +1101,9 @@ async fn plan_lane(
             return;
         }
         if let Err(err) = begin_build(config) {
-            step(&format!("failed to start build: {err:#} — `:resume build` tries again"));
+            step(&format!(
+                "failed to start build: {err:#} — `:resume build` tries again"
+            ));
         }
     }
     about("");
@@ -1153,7 +1156,9 @@ async fn run_plan_audit(
                 return false;
             }
             Err(err) => {
-                step(&format!("audit failed: {err:#} — `:resume plan` tries again"));
+                step(&format!(
+                    "audit failed: {err:#} — `:resume plan` tries again"
+                ));
                 return false;
             }
         };
@@ -1228,7 +1233,9 @@ async fn run_plan_planner(
                 return false;
             }
             Err(err) => {
-                step(&format!("plan failed: {err:#} — `:resume plan` tries again"));
+                step(&format!(
+                    "plan failed: {err:#} — `:resume plan` tries again"
+                ));
                 return false;
             }
         };
@@ -1563,9 +1570,7 @@ pub async fn run_deliverables(
         return Ok(true);
     }
     if plan_active || plan_pending {
-        crate::harness::build::step(
-            "waiting for Plan to finish or release the next deliverable",
-        );
+        crate::harness::build::step("waiting for Plan to finish or release the next deliverable");
         return Ok(false);
     }
     say!(Warning, "No task can start:");
@@ -1787,10 +1792,7 @@ async fn run_reviewer_turn(
                 "review_waiting",
                 "no verdict: the reviewer waits for the user",
             );
-            say!(
-                Paused,
-                "_reviewer waits for you on {id}: type your answer."
-            );
+            say!(Paused, "_reviewer waits for you on {id}: type your answer.");
             Ok(false)
         }
         DeliverableStatus::Reviewed => {
@@ -2559,8 +2561,7 @@ async fn ask_user(
     task: &BacklogTask,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
-    let Some(_turn) =
-        crate::harness::build::turn_async(&format!("{} failed", task.id)).await
+    let Some(_turn) = crate::harness::build::turn_async(&format!("{} failed", task.id)).await
     else {
         return Ok(Next::Stop);
     };
@@ -2852,8 +2853,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
     let dir = project_harness_dir()?;
     let global_verdict = current_review_verdict(&dir).unwrap_or(Verdict::Pending);
     let global_review_ran = global_verdict != Verdict::Pending;
-    let ready_without_global =
-        !effective_review_global(config) && all_deliverables_finished(&dir)?;
+    let ready_without_global = !effective_review_global(config) && all_deliverables_finished(&dir)?;
     if !global_review_ran && !ready_without_global {
         bail!("The review has no verdict yet");
     }
@@ -2974,11 +2974,10 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                     let lines: Vec<String> =
                         text.trim_end().lines().map(|v| v.to_string()).collect();
                     let for_ui = lines.clone();
-                    let handled = spawn_blocking(move || {
-                        crate::utils::ui::show_window(&doc_title, &for_ui)
-                    })
-                    .await
-                    .unwrap_or(false);
+                    let handled =
+                        spawn_blocking(move || crate::utils::ui::show_window(&doc_title, &for_ui))
+                            .await
+                            .unwrap_or(false);
                     if !handled {
                         for line in &lines {
                             show!("{line}");
@@ -3025,7 +3024,10 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             Closing::Merge => {
                 let question =
                     format!("The review asks for changes. Merge into `{parent}` anyway?");
-                if global_review_ran && global_verdict != Verdict::Approved && !is_sure(question).await {
+                if global_review_ran
+                    && global_verdict != Verdict::Approved
+                    && !is_sure(question).await
+                {
                     continue;
                 }
                 CloseAction::Merge
@@ -3403,7 +3405,10 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
         return Ok(());
     }
     if read_specs(&dir)?.is_empty() {
-        say!(Failed, "`:plan` blocked — `specs.yaml` has no objective yet");
+        say!(
+            Failed,
+            "`:plan` blocked — `specs.yaml` has no objective yet"
+        );
         return Ok(());
     }
     launch_plan_from_specs(config, &dir, answer)
@@ -3420,10 +3425,7 @@ enum PlanTiming {
 fn plan_timing_options(plan_busy: bool, exec_busy: bool) -> Vec<(PlanTiming, String)> {
     let mut options = Vec::new();
     if !plan_busy {
-        options.push((
-            PlanTiming::Now,
-            "Send to the Plan lane now".to_string(),
-        ));
+        options.push((PlanTiming::Now, "Send to the Plan lane now".to_string()));
     }
     if plan_busy {
         options.push((
@@ -3450,9 +3452,15 @@ async fn ask_plan_timing(plan_busy: bool, exec_busy: bool) -> Result<Option<Plan
     let options = plan_timing_options(plan_busy, exec_busy);
     let labels = options.iter().map(|(_, label)| label.clone()).collect();
     let title = match (plan_busy, exec_busy) {
-        (true, true) => "Plan and Exec are still working. When should the specs go to the Plan lane?",
-        (true, false) => "The Plan lane is still working. When should the specs go to the Plan lane?",
-        (false, true) => "Exec is still working on the repository. When should the specs go to the Plan lane?",
+        (true, true) => {
+            "Plan and Exec are still working. When should the specs go to the Plan lane?"
+        }
+        (true, false) => {
+            "The Plan lane is still working. When should the specs go to the Plan lane?"
+        }
+        (false, true) => {
+            "Exec is still working on the repository. When should the specs go to the Plan lane?"
+        }
         (false, false) => "When should the specs go to the Plan lane?",
     }
     .to_string();
@@ -3477,32 +3485,31 @@ fn plan_gate_choices(
         PlanGateChoice::OpenSpecs,
         format!("{READ} {}", read_label("specs.yaml")),
     )];
-    let push_audit = |out: &mut Vec<(PlanGateChoice, String)>,
-                      verb: &str,
-                      wait: Option<WaitFor>| match audit {
-        AuditMode::Ask => {
-            out.push((
-                PlanGateChoice::Send(Answer::GoOn, wait),
-                format!("{ACCEPT} {verb}, audit them"),
-            ));
-            out.push((
-                PlanGateChoice::Send(Answer::SkipAudit, wait),
-                format!("{NEXT} {verb}, skip audit"),
-            ));
-        }
-        AuditMode::Always => {
-            out.push((
-                PlanGateChoice::Send(Answer::GoOn, wait),
-                format!("{ACCEPT} {verb}, audit them"),
-            ));
-        }
-        AuditMode::Never => {
-            out.push((
-                PlanGateChoice::Send(Answer::SkipAudit, wait),
-                format!("{NEXT} {verb}, proceed to plan"),
-            ));
-        }
-    };
+    let push_audit =
+        |out: &mut Vec<(PlanGateChoice, String)>, verb: &str, wait: Option<WaitFor>| match audit {
+            AuditMode::Ask => {
+                out.push((
+                    PlanGateChoice::Send(Answer::GoOn, wait),
+                    format!("{ACCEPT} {verb}, audit them"),
+                ));
+                out.push((
+                    PlanGateChoice::Send(Answer::SkipAudit, wait),
+                    format!("{NEXT} {verb}, skip audit"),
+                ));
+            }
+            AuditMode::Always => {
+                out.push((
+                    PlanGateChoice::Send(Answer::GoOn, wait),
+                    format!("{ACCEPT} {verb}, audit them"),
+                ));
+            }
+            AuditMode::Never => {
+                out.push((
+                    PlanGateChoice::Send(Answer::SkipAudit, wait),
+                    format!("{NEXT} {verb}, proceed to plan"),
+                ));
+            }
+        };
     match (plan_busy, exec_busy) {
         (false, false) => match audit {
             AuditMode::Ask => {
@@ -3537,7 +3544,11 @@ fn plan_gate_choices(
         }
         (true, true) => {
             push_audit(&mut out, "Queue behind Plan", Some(WaitFor::Plan));
-            push_audit(&mut out, "Wait until Plan & Exec finish", Some(WaitFor::Both));
+            push_audit(
+                &mut out,
+                "Wait until Plan & Exec finish",
+                Some(WaitFor::Both),
+            );
         }
     }
     out.push((PlanGateChoice::NotYet, format!("{PAUSED} Not yet")));
@@ -3551,7 +3562,9 @@ fn plan_gate_title(plan_busy: bool, exec_busy: bool, plan_increment: &str) -> St
         format!(" ({plan_increment})")
     };
     match (plan_busy, exec_busy) {
-        (false, false) => "The specs are finished. Lock them and send to the Plan lane?".to_string(),
+        (false, false) => {
+            "The specs are finished. Lock them and send to the Plan lane?".to_string()
+        }
         (true, false) => format!(
             "The specs are finished. Plan{on} is still working — queue for the next Plan slot?"
         ),
@@ -3617,15 +3630,30 @@ async fn request_plan(
             clear_deferred_plan();
             go_on(config, abort_signal, answer).await
         }
-        PlanTiming::WaitForPlan => {
-            defer_plan(config, abort_signal, answer, WaitFor::Plan, plan_gen, exec_gen)
-        }
-        PlanTiming::WaitForExec => {
-            defer_plan(config, abort_signal, answer, WaitFor::Exec, plan_gen, exec_gen)
-        }
-        PlanTiming::WaitForBoth => {
-            defer_plan(config, abort_signal, answer, WaitFor::Both, plan_gen, exec_gen)
-        }
+        PlanTiming::WaitForPlan => defer_plan(
+            config,
+            abort_signal,
+            answer,
+            WaitFor::Plan,
+            plan_gen,
+            exec_gen,
+        ),
+        PlanTiming::WaitForExec => defer_plan(
+            config,
+            abort_signal,
+            answer,
+            WaitFor::Exec,
+            plan_gen,
+            exec_gen,
+        ),
+        PlanTiming::WaitForBoth => defer_plan(
+            config,
+            abort_signal,
+            answer,
+            WaitFor::Both,
+            plan_gen,
+            exec_gen,
+        ),
     }
 }
 
@@ -3669,9 +3697,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
             clear_deferred_plan();
             go_on(config, abort_signal, answer).await
         }
-        (answer, Some(wait)) => {
-            defer_plan(config, abort_signal, answer, wait, plan_gen, exec_gen)
-        }
+        (answer, Some(wait)) => defer_plan(config, abort_signal, answer, wait, plan_gen, exec_gen),
     }
 }
 
@@ -3792,10 +3818,7 @@ mod tests {
     fn exec_menu_offers_immediate_or_deferred_plan_and_nonclosing_merge() {
         let timing = plan_timing_options(false, true);
         assert_eq!(
-            timing
-                .iter()
-                .map(|(choice, _)| *choice)
-                .collect::<Vec<_>>(),
+            timing.iter().map(|(choice, _)| *choice).collect::<Vec<_>>(),
             [PlanTiming::Now, PlanTiming::WaitForExec]
         );
         assert_eq!(timing[0].1, "Send to the Plan lane now");

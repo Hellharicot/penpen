@@ -153,12 +153,9 @@ impl ChatTabWorker {
                                 mascot::set_mood(mascot::Eye::Open);
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Chat(id), true);
-                                let result = run_repl_command(
-                                    &worker_cfg,
-                                    worker_abort.clone(),
-                                    &line,
-                                )
-                                .await;
+                                let result =
+                                    run_repl_command(&worker_cfg, worker_abort.clone(), &line)
+                                        .await;
                                 let should_quit = match result {
                                     Ok(true) => true,
                                     Ok(false) => false,
@@ -542,15 +539,16 @@ pub async fn run(
                 render_error(err);
             }
         } else if first_message.is_some() {
-            say!(Warning, "CODE mode was not started, so your message was not sent.");
+            say!(
+                Warning,
+                "CODE mode was not started, so your message was not sent."
+            );
             startup_ok = false;
         }
         handle.set_busy(CircuitId::Design, false);
     }
 
-    if startup_ok
-        && let Some(text) = first_message
-    {
+    if startup_ok && let Some(text) = first_message {
         if registry.read().is_dev {
             let input = Input::from_str(&code_config, &text, None);
             handle.user_message(CircuitId::Design, input.summary());
@@ -565,24 +563,26 @@ pub async fn run(
     while let Some(action) = action_rx.recv().await {
         match action {
             UserAction::Quit => break,
-            UserAction::OpenFiles { target } => match target {
-                CircuitId::Chat(id) => {
-                    if let Some(worker) = workers.iter().find(|w| w.id == id) {
-                        if worker.is_busy() {
-                            handle.notice("Wait for the current reply to finish (or Ctrl+C) before managing files");
+            UserAction::OpenFiles { target } => {
+                match target {
+                    CircuitId::Chat(id) => {
+                        if let Some(worker) = workers.iter().find(|w| w.id == id) {
+                            if worker.is_busy() {
+                                handle.notice("Wait for the current reply to finish (or Ctrl+C) before managing files");
+                            } else {
+                                worker.send(TabWork::OpenFiles);
+                            }
+                        }
+                    }
+                    _ => {
+                        if code_worker.is_busy() {
+                            handle.notice("Wait for the current turn to finish (or Ctrl+C) before managing files");
                         } else {
-                            worker.send(TabWork::OpenFiles);
+                            code_worker.send(CodeWork::OpenFiles);
                         }
                     }
                 }
-                _ => {
-                    if code_worker.is_busy() {
-                        handle.notice("Wait for the current turn to finish (or Ctrl+C) before managing files");
-                    } else {
-                        code_worker.send(CodeWork::OpenFiles);
-                    }
-                }
-            },
+            }
             UserAction::NewChatTab(opt_arg) => {
                 let active_id = registry.read().active_chat_tab;
                 if let Some(arg) = opt_arg.as_deref() {
@@ -611,13 +611,14 @@ pub async fn run(
                     }
                 }
 
-                let tab_config = match create_chat_tab_context(&workers[0].config, opt_arg.as_deref()) {
-                    Ok(cfg) => cfg,
-                    Err(err) => {
-                        handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
-                        continue;
-                    }
-                };
+                let tab_config =
+                    match create_chat_tab_context(&workers[0].config, opt_arg.as_deref()) {
+                        Ok(cfg) => cfg,
+                        Err(err) => {
+                            handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
+                            continue;
+                        }
+                    };
 
                 let new_id = next_tab_id;
                 next_tab_id += 1;
@@ -874,10 +875,8 @@ pub async fn run(
         }
     }
     let code_exit = code_config.clone();
-    let code_res = tokio::task::spawn_blocking(move || {
-        code_exit.conversation.write().exit_session()
-    })
-    .await?;
+    let code_res =
+        tokio::task::spawn_blocking(move || code_exit.conversation.write().exit_session()).await?;
     if exit_result.is_ok() {
         exit_result = code_res;
     }
@@ -906,10 +905,7 @@ pub async fn run(
                             crate::utils::ui::show!("\nSummary saved to `{}`.", path.display());
                         }
                         Err(err) => {
-                            crate::utils::ui::say!(
-                                Warning,
-                                "Could not save summary file: {err:#}"
-                            );
+                            crate::utils::ui::say!(Warning, "Could not save summary file: {err:#}");
                         }
                     }
                 }
@@ -984,7 +980,11 @@ fn run_ui_thread(
     initial_tab_title: String,
 ) -> Result<()> {
     let mut terminal = TuiTerminal::enter(initial_prefs.mouse)?;
-    let mut app = TuiApp::new(initial_style, initial_prefs.show_thinking, initial_prefs.mouse);
+    let mut app = TuiApp::new(
+        initial_style,
+        initial_prefs.show_thinking,
+        initial_prefs.mouse,
+    );
     app.input.set_history_file(paths::history_file());
     if let Some(first) = app.chat_tab_mut(FIRST_CHAT_TAB) {
         first.title = initial_tab_title;
@@ -1057,7 +1057,8 @@ fn run_ui_thread(
                 }
                 let active = reg.active_config();
                 if let Some(tui) = active.settings.tui.try_read() {
-                    app.input.set_style(EditStyle::from_config(&tui.keybindings));
+                    app.input
+                        .set_style(EditStyle::from_config(&tui.keybindings));
                 }
             }
             last_status = Instant::now();
@@ -1092,24 +1093,27 @@ fn run_ui_thread(
                         }
                         AppCommand::Complete => {
                             if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates = if let Some(conv) = active_cfg.conversation.try_read() {
-                                    complete_line(&conv, line, byte_pos)
-                                } else {
-                                    app.input.fallback_completions(app.status.flags)
-                                };
+                                let candidates =
+                                    if let Some(conv) = active_cfg.conversation.try_read() {
+                                        complete_line(&conv, line, byte_pos)
+                                    } else {
+                                        app.input.fallback_completions(app.status.flags)
+                                    };
                                 app.input.set_completions(candidates);
                                 if app.input.completion.is_none()
                                     && app.input.has_active_at_mention()
                                     && let Some((line, byte_pos)) = app.input.completion_query()
                                 {
-                                    let next = complete_at_mention(line, byte_pos).unwrap_or_default();
+                                    let next =
+                                        complete_at_mention(line, byte_pos).unwrap_or_default();
                                     app.input.set_completions_live(next);
                                 }
                             }
                         }
                         AppCommand::LiveComplete => {
                             if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates = complete_at_mention(line, byte_pos).unwrap_or_default();
+                                let candidates =
+                                    complete_at_mention(line, byte_pos).unwrap_or_default();
                                 app.input.set_completions_live(candidates);
                             } else {
                                 app.input.completion = None;
@@ -1126,7 +1130,8 @@ fn run_ui_thread(
                         AppCommand::Abort => {
                             if app.status.is_dev {
                                 harness::routing::trigger_global_abort(&code_abort);
-                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab) {
+                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
+                            {
                                 sig.set_ctrlc();
                             }
                         }
@@ -1190,7 +1195,8 @@ fn run_ui_thread(
                         AppCommand::Abort => {
                             if app.status.is_dev {
                                 harness::routing::trigger_global_abort(&code_abort);
-                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab) {
+                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
+                            {
                                 sig.set_ctrlc();
                             }
                         }
@@ -1457,7 +1463,10 @@ mod tests {
     fn tab_registry_isolates_chat_tabs_tracks_titles_and_finds_open_sessions() {
         let tab1 = AppContext::default();
         tab1.conversation.write().ensure_session();
-        tab1.conversation.write().use_session(Some("alpha")).unwrap();
+        tab1.conversation
+            .write()
+            .use_session(Some("alpha"))
+            .unwrap();
         let tab2 = tab1.fork_chat_tab();
         tab2.conversation.write().use_session(Some("beta")).unwrap();
         let tab3 = tab1.fork_chat_tab();
@@ -1513,7 +1522,10 @@ mod tests {
         // Fresh named tab (not on disk) also inherits `start.agent`.
         let named = create_chat_tab_context(&base, Some("fresh-default-agent-tab")).unwrap();
         assert_eq!(named.conversation.read().agent_name(), Some("reviewer"));
-        assert_eq!(named.conversation.read().tab_title(), "fresh-default-agent-tab");
+        assert_eq!(
+            named.conversation.read().tab_title(),
+            "fresh-default-agent-tab"
+        );
 
         // Re-applying `apply_start_agent` must not overwrite an explicitly chosen agent.
         named.conversation.write().use_agent("coder").unwrap();

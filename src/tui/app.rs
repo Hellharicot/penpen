@@ -82,7 +82,6 @@ impl DiffPreview {
     }
 }
 
-
 /// Which scrollable document a mouse text selection is anchored inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectionTarget {
@@ -286,7 +285,11 @@ impl ScreenGrid {
         for doc_r in from_r..=to_r {
             let screen_r = sel.bounds.y + (doc_r - vis_top) as u16;
             let c0 = if doc_r == sr { sc.min(max_rel_c) } else { 0 };
-            let c1 = if doc_r == er { ec.min(max_rel_c) } else { max_rel_c };
+            let c1 = if doc_r == er {
+                ec.min(max_rel_c)
+            } else {
+                max_rel_c
+            };
             let mut line = String::new();
             for rel_c in c0..=c1 {
                 line.push_str(self.cell(b_left + rel_c as u16, screen_r));
@@ -641,7 +644,10 @@ impl TuiApp {
 
     fn queue_active_pending_input(&mut self, line: String) {
         let (slot, flag) = if self.status.is_dev {
-            (&mut self.pending_input, &mut self.pending_interrupt_requested)
+            (
+                &mut self.pending_input,
+                &mut self.pending_interrupt_requested,
+            )
         } else if let Some(tab) = self.chat_tab_mut(self.active_chat_tab) {
             (&mut tab.pending_input, &mut tab.pending_interrupt_requested)
         } else {
@@ -672,11 +678,7 @@ impl TuiApp {
     pub fn buffer_mut(&mut self, circuit: CircuitId) -> &mut CircuitBuffer {
         match circuit {
             CircuitId::Chat(id) => {
-                let idx = self
-                    .chat_tabs
-                    .iter()
-                    .position(|t| t.id == id)
-                    .unwrap_or(0);
+                let idx = self.chat_tabs.iter().position(|t| t.id == id).unwrap_or(0);
                 &mut self.chat_tabs[idx].buffer
             }
             _ => &mut self.buffers[circuit.index()],
@@ -867,8 +869,8 @@ impl TuiApp {
             if mascot::mood() != mascot::Eye::Open {
                 mascot::set_mood(mascot::Eye::Open);
             }
-            let due_quip = self.speech.is_none()
-                && self.next_idle_quip_at.is_none_or(|due| now >= due);
+            let due_quip =
+                self.speech.is_none() && self.next_idle_quip_at.is_none_or(|due| now >= due);
             if due_quip {
                 self.next_idle_quip_at = Some(now + mascot::random_idle_quip_delay());
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Idle, now);
@@ -987,7 +989,8 @@ impl TuiApp {
     /// Adds a new chat tab (ignoring duplicate IDs) and optionally switches focus to it.
     pub fn add_chat_tab(&mut self, id: ChatTabId, title: impl Into<String>, select: bool) {
         if !self.chat_tabs.iter().any(|t| t.id == id) {
-            self.chat_tabs.push(ChatTab::new(id, title, self.fold_tools));
+            self.chat_tabs
+                .push(ChatTab::new(id, title, self.fold_tools));
         }
         if select {
             self.select_chat_tab(id);
@@ -1025,9 +1028,7 @@ impl TuiApp {
         self.selection = None;
         self.reopen_prompt_circuit = None;
         let circuit = CircuitId::Chat(id);
-        if !self.status.is_dev
-            && self.active_modal.is_none()
-            && self.has_queued_prompt_for(circuit)
+        if !self.status.is_dev && self.active_modal.is_none() && self.has_queued_prompt_for(circuit)
         {
             self.open_next_prompt(Some(circuit));
         }
@@ -1153,9 +1154,9 @@ impl TuiApp {
     }
 
     pub fn active_notice(&self) -> Option<&str> {
-        self.notice.as_ref().and_then(|(text, at)| {
-            (at.elapsed() < Duration::from_secs(4)).then_some(text.as_str())
-        })
+        self.notice
+            .as_ref()
+            .and_then(|(text, at)| (at.elapsed() < Duration::from_secs(4)).then_some(text.as_str()))
     }
 
     pub fn queued_prompt_count(&self, circuit: CircuitId) -> usize {
@@ -1365,8 +1366,8 @@ impl TuiApp {
                 }
                 let opens_everywhere =
                     global || circuit == CircuitId::Design || request.is_overlay_viewer() || reopen;
-                let immediate = self.active_modal.is_none()
-                    && (opens_everywhere || self.is_visible(circuit));
+                let immediate =
+                    self.active_modal.is_none() && (opens_everywhere || self.is_visible(circuit));
                 if immediate {
                     self.active_modal = Some(ActiveModal::from_request(circuit, request));
                     self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
@@ -1722,7 +1723,11 @@ impl TuiApp {
             (KeyCode::Char('b'), KeyModifiers::ALT) => {
                 if self.status.is_dev {
                     self.show_progress = !self.show_progress;
-                    let state = if self.show_progress { "shown" } else { "hidden" };
+                    let state = if self.show_progress {
+                        "shown"
+                    } else {
+                        "hidden"
+                    };
                     self.set_notice(format!("Progress panel {state}"));
                 }
                 return AppCommand::None;
@@ -1735,7 +1740,11 @@ impl TuiApp {
                 for tab in &mut self.chat_tabs {
                     tab.buffer.clear_thinking_fold_overrides();
                 }
-                let state = if self.show_thinking { "shown" } else { "folded" };
+                let state = if self.show_thinking {
+                    "shown"
+                } else {
+                    "folded"
+                };
                 self.set_notice(format!("Reasoning {state}"));
                 return AppCommand::None;
             }
@@ -1748,7 +1757,11 @@ impl TuiApp {
                 for tab in &mut self.chat_tabs {
                     tab.buffer.set_all_tools_folded(fold);
                 }
-                let state = if self.fold_tools { "folded" } else { "expanded" };
+                let state = if self.fold_tools {
+                    "folded"
+                } else {
+                    "expanded"
+                };
                 self.set_notice(format!("Tools {state}"));
                 return AppCommand::None;
             }
@@ -1951,9 +1964,7 @@ impl TuiApp {
                         self.last_drag_scroll = None;
                     }
                     let scroll_top = self.selection_scroll_top(sel.target);
-                    let max_doc_row = self
-                        .selection_line_count(sel.target)
-                        .saturating_sub(1);
+                    let max_doc_row = self.selection_line_count(sel.target).saturating_sub(1);
                     let doc_row = (scroll_top + rel_row).min(max_doc_row);
                     if let Some(sel) = &mut self.selection {
                         sel.end = (doc_col, doc_row);
@@ -1982,9 +1993,7 @@ impl TuiApp {
                     let doc_col = (cx - b.x) as usize;
                     let rel_row = (cy - b.y) as usize;
                     let scroll_top = self.selection_scroll_top(sel.target);
-                    let max_doc_row = self
-                        .selection_line_count(sel.target)
-                        .saturating_sub(1);
+                    let max_doc_row = self.selection_line_count(sel.target).saturating_sub(1);
                     let doc_row = (scroll_top + rel_row).min(max_doc_row);
                     if let Some(sel) = &mut self.selection {
                         sel.end = (doc_col, doc_row);
@@ -2133,8 +2142,7 @@ impl TuiApp {
                 {
                     diff.scroll_by(3);
                 } else if contains(self.regions.sidebar, col, row) {
-                    self.progress_scroll =
-                        (self.progress_scroll + 3).min(self.progress_max_scroll);
+                    self.progress_scroll = (self.progress_scroll + 3).min(self.progress_max_scroll);
                 } else {
                     let target = self.circuit_at(col, row).unwrap_or(self.active);
                     self.buffer_mut(target).scroll_down(3);
@@ -2271,9 +2279,7 @@ impl TuiApp {
         } else {
             (sel.bounds.height as usize).saturating_sub(1)
         };
-        let max_doc_row = self
-            .selection_line_count(sel.target)
-            .saturating_sub(1);
+        let max_doc_row = self.selection_line_count(sel.target).saturating_sub(1);
         let doc_row = (scroll_top + rel_row).min(max_doc_row);
         if let Some(sel) = &mut self.selection {
             sel.end = (sel.last_drag_col, doc_row);
@@ -2313,9 +2319,7 @@ impl TuiApp {
                 let max_scroll = total.saturating_sub(h);
                 max_scroll.saturating_sub(buf.scroll_from_bottom.min(max_scroll))
             }
-            SelectionTarget::DiffPreview => {
-                self.diff_preview.as_ref().map_or(0, |d| d.scroll)
-            }
+            SelectionTarget::DiffPreview => self.diff_preview.as_ref().map_or(0, |d| d.scroll),
             SelectionTarget::DiffModal => self
                 .active_modal
                 .as_ref()
@@ -2349,11 +2353,12 @@ impl TuiApp {
                 let total = buf.last_copy_lines.len().max(buf.last_total_lines);
                 let max_scroll = total.saturating_sub(h);
                 if delta < 0 {
-                    buf.scroll_from_bottom =
-                        buf.scroll_from_bottom.saturating_add(delta.unsigned_abs()).min(max_scroll);
+                    buf.scroll_from_bottom = buf
+                        .scroll_from_bottom
+                        .saturating_add(delta.unsigned_abs())
+                        .min(max_scroll);
                 } else {
-                    buf.scroll_from_bottom =
-                        buf.scroll_from_bottom.saturating_sub(delta as usize);
+                    buf.scroll_from_bottom = buf.scroll_from_bottom.saturating_sub(delta as usize);
                 }
                 buf.last_scroll_top = max_scroll.saturating_sub(buf.scroll_from_bottom);
             }
@@ -2737,14 +2742,20 @@ mod tests {
             circuit: chat,
             busy: true,
         });
-        assert!(matches!(app.update_mascot_state(t0), MascotPose::Walking(..)));
+        assert!(matches!(
+            app.update_mascot_state(t0),
+            MascotPose::Walking(..)
+        ));
 
         let t1 = t0 + Duration::from_millis(400);
         app.apply_event(TuiEvent::Busy {
             circuit: chat,
             busy: false,
         });
-        assert!(matches!(app.update_mascot_state(t1), MascotPose::Celebrate(_)));
+        assert!(matches!(
+            app.update_mascot_state(t1),
+            MascotPose::Celebrate(_)
+        ));
 
         let t2 = t1 + Duration::from_millis(900);
         assert!(matches!(app.update_mascot_state(t2), MascotPose::Still(_)));
@@ -2766,7 +2777,10 @@ mod tests {
             circuit: chat,
             busy: true,
         });
-        assert!(matches!(app.update_mascot_state(t0), MascotPose::Walking(..)));
+        assert!(matches!(
+            app.update_mascot_state(t0),
+            MascotPose::Walking(..)
+        ));
 
         // Warning during a turn gives PenPen a pokerface and suppresses celebration at turn end.
         app.apply_event(TuiEvent::Show {
@@ -2824,10 +2838,16 @@ mod tests {
             },
             global: false,
         });
-        assert!(matches!(app.update_mascot_state(now), MascotPose::Asking(_)));
+        assert!(matches!(
+            app.update_mascot_state(now),
+            MascotPose::Asking(_)
+        ));
 
         app.open_next_prompt(Some(CircuitId::Build));
-        assert!(matches!(app.update_mascot_state(now), MascotPose::Asking(_)));
+        assert!(matches!(
+            app.update_mascot_state(now),
+            MascotPose::Asking(_)
+        ));
 
         app.handle_key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
         assert!(matches!(app.update_mascot_state(now), MascotPose::Still(_)));
@@ -2947,16 +2967,31 @@ mod tests {
 
         let mut app = TuiApp::new(EditStyle::Vi, true, true);
         assert_eq!(app.status.auto_mode, AutoMode::Normal);
-        assert_eq!(app.status.auto_modes, vec![AutoMode::Normal, AutoMode::Test, AutoMode::YesMan]);
+        assert_eq!(
+            app.status.auto_modes,
+            vec![AutoMode::Normal, AutoMode::Test, AutoMode::YesMan]
+        );
 
         let backtab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(app.handle_key(backtab), AppCommand::SetAutoMode(AutoMode::Test));
-        assert_eq!(app.handle_key(backtab), AppCommand::SetAutoMode(AutoMode::YesMan));
-        assert_eq!(app.handle_key(backtab), AppCommand::SetAutoMode(AutoMode::Normal));
+        assert_eq!(
+            app.handle_key(backtab),
+            AppCommand::SetAutoMode(AutoMode::Test)
+        );
+        assert_eq!(
+            app.handle_key(backtab),
+            AppCommand::SetAutoMode(AutoMode::YesMan)
+        );
+        assert_eq!(
+            app.handle_key(backtab),
+            AppCommand::SetAutoMode(AutoMode::Normal)
+        );
 
         // If set to YOLO externally (via `:auto yolo`), Shift+Tab returns to first configured mode.
         app.status.auto_mode = AutoMode::Yolo;
-        assert_eq!(app.handle_key(backtab), AppCommand::SetAutoMode(AutoMode::Normal));
+        assert_eq!(
+            app.handle_key(backtab),
+            AppCommand::SetAutoMode(AutoMode::Normal)
+        );
     }
 
     #[test]
@@ -3072,7 +3107,10 @@ mod tests {
                 panic!("expected Walking");
             };
             let col = head_col(&mascot::walking_frame_scene(20, wf));
-            assert!(col.abs_diff(prev_col) <= 1, "walk jumped {prev_col} -> {col}");
+            assert!(
+                col.abs_diff(prev_col) <= 1,
+                "walk jumped {prev_col} -> {col}"
+            );
             prev_col = col;
         }
 
@@ -3089,7 +3127,10 @@ mod tests {
             MascotPose::Still(se) => head_col(&mascot::still_scene_at(20, se, app.mascot_offset)),
             other => panic!("expected Celebrate or Still, got {other:?}"),
         };
-        assert_eq!(stop_col, prev_col, "stop pose must not teleport back to center");
+        assert_eq!(
+            stop_col, prev_col,
+            "stop pose must not teleport back to center"
+        );
 
         let t_still = t_stop + mascot::CELEBRATE_DURATION + Duration::from_millis(20);
         let MascotPose::Still(se) = app.update_mascot_state(t_still) else {
@@ -3126,17 +3167,33 @@ mod tests {
         app.status.mascot_speech_chance = 100;
         mascot::set_mood(Eye::Happy);
         let t0 = app.last_activity;
-        assert!(matches!(app.update_mascot_state(t0 + Duration::from_secs(10)), MascotPose::Still(_)));
+        assert!(matches!(
+            app.update_mascot_state(t0 + Duration::from_secs(10)),
+            MascotPose::Still(_)
+        ));
 
         let t_idle = t0 + mascot::IDLE_FIRST_DELAY + Duration::from_secs(2);
-        assert!(matches!(app.update_mascot_state(t_idle), MascotPose::Idle(_)));
-        assert!(app.speech.is_some(), "expected idle speech bubble at 100% chance");
-        assert_eq!(mascot::mood(), Eye::Open, "idle must reset lingering happy mood");
+        assert!(matches!(
+            app.update_mascot_state(t_idle),
+            MascotPose::Idle(_)
+        ));
+        assert!(
+            app.speech.is_some(),
+            "expected idle speech bubble at 100% chance"
+        );
+        assert_eq!(
+            mascot::mood(),
+            Eye::Open,
+            "idle must reset lingering happy mood"
+        );
 
         // Waking up triggers the startled wake-up hop, then settles into normal Still(Open).
         let wake_at = t_idle + Duration::from_secs(1);
         app.note_activity(wake_at);
-        assert!(matches!(app.update_mascot_state(wake_at), MascotPose::WakeUp(_)));
+        assert!(matches!(
+            app.update_mascot_state(wake_at),
+            MascotPose::WakeUp(_)
+        ));
         let after_hop = wake_at + mascot::WAKEUP_DURATION + Duration::from_millis(10);
         assert!(matches!(
             app.update_mascot_state(after_hop),
@@ -3731,7 +3788,10 @@ mod tests {
         app.handle_key(KeyEvent::new(KeyCode::Char('3'), KeyModifiers::ALT));
         app.handle_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::ALT));
         assert_eq!(app.active, CircuitId::Design);
-        assert_eq!(app.split_panes(130), vec![CircuitId::Plan, CircuitId::Build]);
+        assert_eq!(
+            app.split_panes(130),
+            vec![CircuitId::Plan, CircuitId::Build]
+        );
     }
 
     #[test]
@@ -3767,8 +3827,7 @@ mod tests {
         };
         let copied = app.extract_selection(&sel);
         assert_eq!(
-            copied,
-            "fn alpha() {}\n\nlet value = 1234567890 + 42;",
+            copied, "fn alpha() {}\n\nlet value = 1234567890 + 42;",
             "copied text must omit borders/padding and preserve blank line & spaces across wrap"
         );
     }
@@ -3817,24 +3876,57 @@ mod tests {
             last_drag_col: 27,
         };
         let copied = app.extract_selection(&sel);
-        assert!(copied.contains("hello from a wrapped user bubble message"), "{copied:?}");
-        assert!(!copied.contains('▎'), "user bubble border leaked: {copied:?}");
+        assert!(
+            copied.contains("hello from a wrapped user bubble message"),
+            "{copied:?}"
+        );
+        assert!(
+            !copied.contains('▎'),
+            "user bubble border leaked: {copied:?}"
+        );
         assert!(copied.contains("internal thought"), "{copied:?}");
-        assert!(!copied.contains("Reasoning ("), "reasoning header leaked: {copied:?}");
-        assert!(copied.contains("quoted line that wraps cleanly"), "{copied:?}");
-        assert!(!copied.contains("│ quoted"), "blockquote border leaked: {copied:?}");
+        assert!(
+            !copied.contains("Reasoning ("),
+            "reasoning header leaked: {copied:?}"
+        );
+        assert!(
+            copied.contains("quoted line that wraps cleanly"),
+            "{copied:?}"
+        );
+        assert!(
+            !copied.contains("│ quoted"),
+            "blockquote border leaked: {copied:?}"
+        );
         // Markdown table stays intact (borders included as part of table content).
-        assert!(copied.contains("Col │ Val"), "table header missing: {copied:?}");
-        assert!(copied.contains("────┼────"), "table divider missing: {copied:?}");
-        assert!(copied.contains("foo │ bar"), "table row missing: {copied:?}");
+        assert!(
+            copied.contains("Col │ Val"),
+            "table header missing: {copied:?}"
+        );
+        assert!(
+            copied.contains("────┼────"),
+            "table divider missing: {copied:?}"
+        );
+        assert!(
+            copied.contains("foo │ bar"),
+            "table row missing: {copied:?}"
+        );
         // Tool call keeps name + timer, skips UI arrow/icon and detail gutter.
-        assert!(copied.contains("bash (0.0s)"), "tool call + timer missing: {copied:?}");
+        assert!(
+            copied.contains("bash (0.0s)"),
+            "tool call + timer missing: {copied:?}"
+        );
         assert!(!copied.contains("▾ "), "tool fold arrow leaked: {copied:?}");
         assert!(copied.contains("echo hi"), "{copied:?}");
-        assert!(!copied.contains("  │ echo"), "tool detail gutter leaked: {copied:?}");
+        assert!(
+            !copied.contains("  │ echo"),
+            "tool detail gutter leaked: {copied:?}"
+        );
         // Compressed history gutter stripped.
         assert!(copied.contains("old archived reply"), "{copied:?}");
-        assert!(!copied.contains('┆'), "compressed gutter leaked: {copied:?}");
+        assert!(
+            !copied.contains('┆'),
+            "compressed gutter leaked: {copied:?}"
+        );
     }
 
     #[test]
@@ -3873,9 +3965,15 @@ mod tests {
         let modal = app.active_modal.as_ref().unwrap();
         let inner = modal.diff_inner_rect().unwrap();
         let copy_lines = modal.diff_copy_lines().unwrap();
-        assert!(copy_lines.len() >= 3, "first line must wrap: {copy_lines:?}");
+        assert!(
+            copy_lines.len() >= 3,
+            "first line must wrap: {copy_lines:?}"
+        );
         // Cell at (inner.x, inner.y) must be the first letter 'a' of "alpha", not the left margin space.
-        assert_eq!(terminal.backend().buffer()[(inner.x, inner.y)].symbol(), "a");
+        assert_eq!(
+            terminal.backend().buffer()[(inner.x, inner.y)].symbol(),
+            "a"
+        );
 
         let sel = TextSelection {
             target: SelectionTarget::DiffModal,
@@ -3990,10 +4088,26 @@ mod tests {
         // Code row (`│ let x = 1;   │`): left `│ ` and trailing padding / right ` │` not REVERSED,
         // while `let x = 1;` IS REVERSED.
         let code_y = inner.y + 1;
-        assert!(!screen[(inner.x, code_y)].modifier.contains(Modifier::REVERSED));
-        assert!(!screen[(inner.x + 1, code_y)].modifier.contains(Modifier::REVERSED));
-        assert!(screen[(inner.x + 2, code_y)].modifier.contains(Modifier::REVERSED));
-        assert!(!screen[(inner.x + 12, code_y)].modifier.contains(Modifier::REVERSED));
+        assert!(
+            !screen[(inner.x, code_y)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(
+            !screen[(inner.x + 1, code_y)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(
+            screen[(inner.x + 2, code_y)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(
+            !screen[(inner.x + 12, code_y)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
         // Bottom border row (`╰────╯`): no cell should be REVERSED.
         let bot_y = inner.y + 2;
         for x in inner.x..inner.x + inner.width {

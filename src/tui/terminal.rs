@@ -1,7 +1,9 @@
 //! Terminal lifecycle management for Ratatui: alternate screen, raw mode, optional
 //! mouse capture, clean suspend/resume for external editors, and panic restoration.
 use anyhow::Result;
-use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
+use crossterm::event::{
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -147,7 +149,6 @@ fn install_panic_hook() {
     });
 }
 
-
 /// Queries the terminal background color once via OSC 11 (`\x1b]11;?\x07`) while raw mode is
 /// active and before mouse capture starts. Never blocks longer than 60ms.
 fn probe_terminal_bg_osc11() {
@@ -187,13 +188,7 @@ fn query_osc11_unix() -> Option<(u8, u8, u8)> {
         if rc <= 0 || (pfd.revents & libc::POLLIN) == 0 {
             break;
         }
-        let n = unsafe {
-            libc::read(
-                libc::STDIN_FILENO,
-                chunk.as_mut_ptr().cast(),
-                chunk.len(),
-            )
-        };
+        let n = unsafe { libc::read(libc::STDIN_FILENO, chunk.as_mut_ptr().cast(), chunk.len()) };
         if n <= 0 {
             break;
         }
@@ -210,9 +205,7 @@ pub(crate) fn parse_osc11_response(bytes: &[u8]) -> Option<(u8, u8, u8)> {
     let text = std::str::from_utf8(bytes).ok()?;
     let idx = text.find("11;rgb:")?;
     let rest = &text[idx + "11;rgb:".len()..];
-    let end = rest
-        .find(['\x07', '\x1b'])
-        .unwrap_or(rest.len());
+    let end = rest.find(['\x07', '\x1b']).unwrap_or(rest.len());
     let body = &rest[..end];
     let mut parts = body.split('/');
     let r = parse_osc_channel(parts.next()?)?;
@@ -253,7 +246,10 @@ mod tests {
             parse_osc11_response(b"noise\x1b]11;rgb:28/2c/34\x07"),
             Some((0x28, 0x2c, 0x34))
         );
-        assert_eq!(parse_osc11_response(b"\x1b]11;rgb:f/0/8\x07"), Some((0xff, 0x00, 0x88)));
+        assert_eq!(
+            parse_osc11_response(b"\x1b]11;rgb:f/0/8\x07"),
+            Some((0xff, 0x00, 0x88))
+        );
         assert_eq!(parse_osc11_response(b"not-osc"), None);
     }
 }
