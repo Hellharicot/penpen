@@ -20,6 +20,7 @@ static DETECTED_TERMINAL_BG: LazyLock<RwLock<Option<(u8, u8, u8)>>> =
 static DETECTED_CODE_BG: LazyLock<RwLock<Option<Color>>> = LazyLock::new(|| RwLock::new(None));
 
 /// Records the terminal's background RGB (from OSC 11) and computes a subtle shaded code_bg.
+#[cfg(unix)]
 pub fn set_detected_terminal_bg(rgb: (u8, u8, u8)) {
     *DETECTED_TERMINAL_BG
         .write()
@@ -106,6 +107,7 @@ pub fn status_bar_bg(border_color: Color) -> Color {
 
 /// Derives a subtle contrasting background for code blocks from the terminal's background RGB.
 /// Dark themes darken slightly (or lift slightly if already near pure black); light themes tint gray.
+#[cfg(any(unix, test))]
 pub fn shade_code_bg((r, g, b): (u8, u8, u8)) -> (u8, u8, u8) {
     let luma = (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000;
     if luma < 24 {
