@@ -92,6 +92,7 @@ pub fn reload_config(files: &ConfigFiles, settings: &Settings) {
             *settings.sessions.write() = new_settings.sessions.read().clone();
             *settings.files.write() = new_settings.files.read().clone();
             *settings.tools.write() = new_settings.tools.read().clone();
+            *settings.chat.write() = new_settings.chat.read().clone();
             let prev_warn = settings.harness.read().merge_review_warning();
             let next_harness = new_settings.harness.read().clone();
             let next_warn = next_harness.merge_review_warning();

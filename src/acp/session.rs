@@ -3,7 +3,8 @@ use crate::acp::connection::{Connection, Failure, INTERNAL_ERROR};
 use crate::acp::prompt;
 use crate::acp::updates::Updates;
 use crate::chat::{
-    AppContext, Conversation, NativeTools, agent_description, list_agents, run_turn,
+    AppContext, ChatActivityLog, Conversation, NativeTools, agent_description, list_agents,
+    run_turn,
 };
 use crate::client::list_models;
 use crate::config::WorkingMode;
@@ -20,12 +21,18 @@ const NO_AGENT: &str = "none";
 /// For the model alone. Editors only send the paths of the files you share.
 const DEFAULT_TOOLS: &str = "read";
 
+#[derive(Default)]
+struct RunState {
+    signal: Option<AbortSignal>,
+    closed: bool,
+}
+
 pub struct Session {
     pub id: String,
     context: AppContext,
     updates: Arc<Updates>,
-    /// Of the turn that runs.
-    running: Mutex<Option<AbortSignal>>,
+    /// Of the turn that runs, plus whether the session was closed.
+    running: Mutex<RunState>,
 }
 
 impl Session {
@@ -53,7 +60,8 @@ impl Session {
         let updates = Arc::new(Updates::new(connection, id.clone(), root));
         let context = AppContext::new(conversation)
             .with_native_tools(native_tools)
-            .with_editor(updates.clone());
+            .with_editor(updates.clone())
+            .with_activity_log(ChatActivityLog::new(id.clone()));
         Ok(Self {
             id,
             context,
@@ -149,31 +157,72 @@ impl Session {
     }
 
     pub fn is_running(&self) -> bool {
-        self.running.lock().is_some()
+        self.running.lock().signal.is_some()
     }
 
     /// Marks the turn as running at once, so a cancel that follows finds it.
     pub fn begin(&self) -> Result<AbortSignal, Failure> {
         let mut running = self.running.lock();
-        if running.is_some() {
+        if running.closed {
+            return Err(Failure::params("This session is closed"));
+        }
+        if running.signal.is_some() {
             return Err(Failure::params(
                 "A turn is running in this session: cancel it first",
             ));
         }
         let signal = crate::utils::create_abort_signal();
-        *running = Some(signal.clone());
+        running.signal = Some(signal.clone());
         Ok(signal)
     }
 
     pub fn cancel(&self) {
-        if let Some(signal) = &*self.running.lock() {
+        if let Some(signal) = &self.running.lock().signal {
             signal.set_ctrlc();
         }
     }
 
-    pub fn finish(&self) {
+    pub fn finish(&self) -> Option<PathBuf> {
         self.updates.end_turn();
-        *self.running.lock() = None;
+        let should_finalize = {
+            let mut running = self.running.lock();
+            running.signal = None;
+            running.closed
+        };
+        should_finalize
+            .then(|| self.context.take_activity_log_dir_if_enabled())
+            .flatten()
+    }
+
+    /// Marks the session closed and cancels any running turn. Returns the session log
+    /// directory to summarize right away when idle, or `None` if a running turn's `finish()`
+    /// will return it after stopping.
+    pub fn close(&self) -> Option<PathBuf> {
+        let is_running = {
+            let mut running = self.running.lock();
+            running.closed = true;
+            if let Some(signal) = &running.signal {
+                signal.set_ctrlc();
+                true
+            } else {
+                false
+            }
+        };
+        (!is_running)
+            .then(|| self.context.take_activity_log_dir_if_enabled())
+            .flatten()
+    }
+
+    /// Used on shutdown timeout: marks the session closed, cancels any running turn, and
+    /// unconditionally takes and seals its log directory so a hung turn still gets summarized.
+    pub fn force_finalize(&self) -> Option<PathBuf> {
+        let mut running = self.running.lock();
+        running.closed = true;
+        if let Some(signal) = &running.signal {
+            signal.set_ctrlc();
+        }
+        drop(running);
+        self.context.take_activity_log_dir_if_enabled()
     }
 
     pub async fn prompt(&self, blocks: &[Value], signal: AbortSignal) -> Result<Value, Failure> {

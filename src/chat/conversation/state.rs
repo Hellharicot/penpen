@@ -32,6 +32,8 @@ pub struct Conversation {
     pub workdir: Option<PathBuf>,
     /// Whether another agent called this one.
     pub is_delegate: bool,
+    /// Caller's session name inherited by a delegated sub-agent for activity logging.
+    pub(in crate::chat) delegate_subject: Option<String>,
     /// Plugged in by whatever runs DEV mode, for as long as it needs to.
     pub dev: Option<Box<dyn DevMode>>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
@@ -64,6 +66,7 @@ impl Default for Conversation {
             session: None,
             workdir: None,
             is_delegate: false,
+            delegate_subject: None,
             dev: Default::default(),
             last_turn_usage: None,
             is_turn_over: false,
@@ -92,6 +95,7 @@ impl Clone for Conversation {
             session: self.session.clone(),
             workdir: self.workdir.clone(),
             is_delegate: self.is_delegate,
+            delegate_subject: self.delegate_subject.clone(),
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,

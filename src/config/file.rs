@@ -3,9 +3,9 @@
 use crate::config::clients::{ClientsFile, nullable, parse_yaml};
 use crate::config::paths;
 use crate::config::settings::{
-    AutoMode, DEFAULT_SYSTEM_PROMPT_DATE, DefaultAutoMode, DisplaySettings, FileSettings,
-    HarnessSettings, ModelDefaults, ProviderSettings, RunFlags, SessionSettings, Settings,
-    StartSettings, StatusSegment, ToolSettings, TuiSettings,
+    AutoMode, ChatSettings, DEFAULT_SYSTEM_PROMPT_DATE, DefaultAutoMode, DisplaySettings,
+    FileSettings, HarnessSettings, ModelDefaults, ProviderSettings, RunFlags, SessionSettings,
+    Settings, StartSettings, StatusSegment, ToolSettings, TuiSettings,
 };
 use crate::utils::style::{ColorsConfig, Palette};
 use crate::utils::{NO_COLOR, get_env_name};
@@ -36,6 +36,8 @@ pub(crate) struct ConfigFile {
     #[serde(deserialize_with = "nullable")]
     files: FileSettings,
     #[serde(deserialize_with = "nullable")]
+    chat: ChatSettings,
+    #[serde(deserialize_with = "nullable")]
     code: HarnessSettings,
     #[serde(deserialize_with = "nullable")]
     requests: RequestsGroup,
@@ -45,8 +47,8 @@ pub(crate) struct ConfigFile {
 }
 
 /// The groups of the file: their settings can be set by `PENPEN_{GROUP}_{SETTING}`.
-const GROUPS: [&str; 8] = [
-    "models", "start", "tui", "tools", "history", "files", "code", "requests",
+const GROUPS: [&str; 9] = [
+    "models", "start", "tui", "tools", "history", "files", "chat", "code", "requests",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -217,6 +219,7 @@ impl ConfigFile {
             }),
             files: shared(self.files),
             tools: shared(self.tools),
+            chat: shared(self.chat),
             harness: shared(self.code),
             run: shared(RunFlags {
                 #[cfg(test)]

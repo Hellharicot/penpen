@@ -24,6 +24,8 @@ pub(crate) const TOOLKITS_FILE_NAME: &str = "toolkits.yaml";
 
 pub(crate) const AGENTS_DIR_NAME: &str = "agents";
 
+pub(crate) const LOGS_DIR_NAME: &str = "logs";
+
 #[cfg(not(test))]
 pub(crate) fn default_config_dir() -> PathBuf {
     if let Ok(v) = env::var("XDG_CONFIG_HOME") {
@@ -112,6 +114,11 @@ pub fn history_file() -> PathBuf {
 /// Persistent UI display toggles and interactive `:auto default` preferences.
 pub fn ui_state_file() -> PathBuf {
     local_path(UI_STATE_FILE_NAME)
+}
+
+/// Directory containing CHAT mode activity logs (one subfolder per run).
+pub fn logs_dir() -> PathBuf {
+    local_path(LOGS_DIR_NAME)
 }
 
 pub fn env_file() -> PathBuf {

@@ -73,6 +73,21 @@ pub struct StartSettings {
     pub agent: Option<String>,
 }
 
+/// Settings for CHAT mode activity logging.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChatSettings {
+    pub activity_log: bool,
+}
+
+impl Default for ChatSettings {
+    fn default() -> Self {
+        Self {
+            activity_log: DEFAULT_ACTIVITY_LOG,
+        }
+    }
+}
+
 /// Where `web_search` searches.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -999,5 +1014,6 @@ pub struct Settings {
     pub harness: Shared<HarnessSettings>,
     pub run: Shared<RunFlags>,
     pub start: Shared<StartSettings>,
+    pub chat: Shared<ChatSettings>,
     pub search: Shared<SearchSettings>,
 }

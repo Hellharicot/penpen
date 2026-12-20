@@ -89,6 +89,17 @@ async fn eval_calls(
             WEB_SEARCH => web_search_title(&context.settings.search.read()),
             name => name.to_string(),
         };
+        crate::chat::activity::log_event(
+            context,
+            "tool_call",
+            &call.name,
+            &crate::chat::activity::preview(&call.arguments, 120),
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
         let refusal = refuse_invalid_arguments(&mut call);
         match &context.editor {
             Some(editor) => editor.show(Shown::ToolStarted(&call)),
@@ -111,6 +122,17 @@ async fn eval_calls(
         } else {
             crate::utils::ui::tool_end();
         }
+        crate::chat::activity::log_event(
+            context,
+            "tool_result",
+            &call.name,
+            &crate::chat::activity::preview(&output, 200),
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
         results.push(ToolResult::new(call, output));
     }
     if let Some(native_tools) = &context.native_tools {

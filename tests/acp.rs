@@ -264,5 +264,33 @@ fn an_editor_chats_is_asked_and_cancels() {
     // Without the client, it leaves.
     drop(client.input.take());
     assert!(client.penpen.wait().unwrap().success());
+
+    // ACP writes each session's activity log and summary into its own subdirectory.
+    let runs: Vec<_> = fs::read_dir(config.join("logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert_eq!(runs.len(), 1, "expected one ACP run log folder: {runs:?}");
+    let run_dir = &runs[0];
+    assert!(
+        !run_dir.join("logs.csv").exists(),
+        "ACP must not write a shared logs.csv at the run root"
+    );
+    let session_dir = run_dir.join(&session);
+    let csv = fs::read_to_string(session_dir.join("logs.csv")).unwrap();
+    assert!(
+        csv.contains(&format!(",chat,chat,{session},")),
+        "expected session id as CSV subject, got:\n{csv}"
+    );
+    assert!(
+        !csv.contains(",chat,chat,unnamed,"),
+        "ACP session must not log with unnamed subject:\n{csv}"
+    );
+    assert!(
+        session_dir.join("summary.txt").is_file(),
+        "expected summary.txt in {}",
+        session_dir.display()
+    );
     let _ = fs::remove_dir_all(&base);
 }

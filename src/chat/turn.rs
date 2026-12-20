@@ -81,11 +81,35 @@ pub async fn call_chat_completions(
 }
 
 fn record_usage(input: &Input, output: &ChatCompletionsOutput) {
-    input.context().conversation.write().record_request(
-        Request::Reply,
-        input.role().model(),
-        output,
-    );
+    let model = input.role().model();
+    let spent = input
+        .context()
+        .conversation
+        .write()
+        .record_request(Request::Reply, model, output);
+    if let Some(spent) = spent {
+        let round = input.earlier_results().count();
+        let cache_pct = if spent.input_tokens == 0 {
+            0.0
+        } else {
+            spent.cached_tokens as f64 / spent.input_tokens as f64 * 100.0
+        };
+        let mut detail = format!("round {round}, cache {cache_pct:.0}%");
+        if spent.has_unknown_cost {
+            detail.push_str(crate::utils::activity::WITHOUT_PRICE);
+        }
+        crate::chat::activity::log_event(
+            input.context(),
+            "llm_round",
+            "",
+            &detail,
+            &model.id(),
+            spent.input_tokens,
+            spent.cached_tokens,
+            spent.output_tokens,
+            spent.cost_usd,
+        );
+    }
 }
 
 async fn evaluate(
@@ -182,7 +206,25 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let client = input.create_client()?;
+    crate::chat::activity::log_rss_event(config, "turn_start");
+    crate::chat::activity::log_event(config, "turn_start", "", "turn started", "", 0, 0, 0, 0.0);
+    let client = match input.create_client() {
+        Ok(client) => client,
+        Err(err) => {
+            crate::chat::activity::log_event(
+                config,
+                "turn_end",
+                "",
+                &format!("error: {err:#}"),
+                "",
+                0,
+                0,
+                0,
+                0.0,
+            );
+            return Err(err);
+        }
+    };
     let mut input = input;
     loop {
         config.conversation.write().before_chat_completion(&input)?;
@@ -200,6 +242,31 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
                 if let Err(error) = config.conversation.write().keep_failed_turn(&input) {
                     render_error(error.context("Failed to keep what the tools did"));
                 }
+                if abort_signal.aborted() {
+                    crate::chat::activity::log_event(
+                        config,
+                        "interrupted",
+                        "",
+                        "aborted",
+                        "",
+                        0,
+                        0,
+                        0,
+                        0.0,
+                    );
+                } else {
+                    crate::chat::activity::log_event(
+                        config,
+                        "turn_end",
+                        "",
+                        &format!("error: {err:#}"),
+                        "",
+                        0,
+                        0,
+                        0,
+                        0.0,
+                    );
+                }
                 return Err(err);
             }
         };
@@ -208,6 +275,8 @@ pub async fn run_turn(config: &AppContext, abort_signal: AbortSignal, input: Inp
             .write()
             .after_chat_completion(&input, &output, &tool_results)?;
         if tool_results.is_empty() {
+            crate::chat::activity::log_rss_event(config, "turn_end");
+            crate::chat::activity::log_event(config, "turn_end", "", "ok", "", 0, 0, 0, 0.0);
             Conversation::maybe_compress_session(config.clone());
             return Ok(());
         }

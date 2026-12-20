@@ -124,10 +124,33 @@ async fn call_compress_model(
         None => input.create_client()?,
     };
     let output = chat_completions(&*client, input).await?;
-    config
-        .conversation
-        .write()
-        .record_request(Request::Compression, client.model(), &output);
+    let spent =
+        config
+            .conversation
+            .write()
+            .record_request(Request::Compression, client.model(), &output);
+    if let Some(spent) = spent {
+        let cache_pct = if spent.input_tokens == 0 {
+            0.0
+        } else {
+            spent.cached_tokens as f64 / spent.input_tokens as f64 * 100.0
+        };
+        let mut detail = format!("compress, cache {cache_pct:.0}%");
+        if spent.has_unknown_cost {
+            detail.push_str(crate::utils::activity::WITHOUT_PRICE);
+        }
+        crate::chat::activity::log_event(
+            config,
+            "llm_round",
+            "",
+            &detail,
+            &client.model().id(),
+            spent.input_tokens,
+            spent.cached_tokens,
+            spent.output_tokens,
+            spent.cost_usd,
+        );
+    }
     Ok(strip_think_tag(&output.text).to_string())
 }
 
@@ -386,13 +409,18 @@ impl Conversation {
             )
         };
 
-        let (default_keep_last, default_merge) = {
+        let (default_keep_last, default_merge, threshold) = {
             let sessions = config.settings.sessions.read();
-            (sessions.compress_keep_last, sessions.compress_merge)
+            (
+                sessions.compress_keep_last,
+                sessions.compress_merge,
+                sessions.compress_threshold,
+            )
         };
         let keep_last = session_keep_last.unwrap_or(default_keep_last);
         let compress_merge = session_merge.unwrap_or(default_merge);
         let fallback_model = config.conversation.read().extract_role().model().clone();
+        let before = fallback_model.total_tokens(&messages);
 
         let merged_block = summarize_for_compression(
             config,
@@ -403,8 +431,27 @@ impl Conversation {
         )
         .await?;
 
-        if let Some(session) = config.conversation.write().session.as_mut() {
+        let after = if let Some(session) = config.conversation.write().session.as_mut() {
             session.compress(merged_block, keep_last);
+            Some(fallback_model.total_tokens(session.messages()))
+        } else {
+            None
+        };
+        if let Some(after) = after {
+            let delta = after as isize - before as isize;
+            crate::chat::activity::log_event(
+                config,
+                "compress",
+                "",
+                &format!(
+                    "compressed session from {before} to {after} tokens ({delta:+} tokens, threshold {threshold})"
+                ),
+                &fallback_model.id(),
+                0,
+                0,
+                0,
+                0.0,
+            );
         }
         config.conversation.write().discontinuous_last_message();
         Ok(())

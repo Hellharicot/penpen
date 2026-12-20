@@ -3057,9 +3057,15 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         drop(worktree);
         match outcome {
             Ok(CloseOutcome::NewFeature { archive }) => {
-                crate::harness::activity::set_last_log_dir(archive.clone());
-                if let Err(err) = crate::harness::activity::write_summary(&archive) {
-                    say!(Warning, "Could not summarize logs: {err:#}");
+                if crate::harness::activity::activity_log_enabled(&config.settings.harness)
+                    && crate::harness::activity::take_logged_this_run()
+                {
+                    crate::harness::activity::set_last_log_dir(archive.clone());
+                    if let Err(err) = crate::harness::activity::write_summary(&archive) {
+                        say!(Warning, "Could not summarize logs: {err:#}");
+                    }
+                } else {
+                    let _ = crate::harness::activity::take_last_log_dir();
                 }
                 match action {
                     CloseAction::Merge if merges_each => {

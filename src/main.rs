@@ -52,7 +52,12 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     if let Some(Command::Acp) = cli.command {
         setup_logger()?;
-        let served = crate::acp::serve(Arc::new(HarnessTools)).await;
+        let write_summary = Arc::new(|dir: &std::path::Path| {
+            if let Err(err) = crate::harness::activity::write_summary(dir) {
+                log::warn!("Could not write chat activity summary: {err:#}");
+            }
+        });
+        let served = crate::acp::serve(Arc::new(HarnessTools), write_summary).await;
         // They would outlive PenPen.
         drop(crate::harness::lsp::ServersGuard);
         return served;
@@ -180,7 +185,13 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
         }
         crate::utils::ui::show!();
     }
-    config.conversation.write().exit_session()?;
+    let exit_res = config.conversation.write().exit_session();
+    if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&config.settings.chat)
+        && let Err(err) = crate::harness::activity::write_summary(&chat_dir)
+    {
+        log::warn!("Could not write chat activity summary: {err:#}");
+    }
+    exit_res?;
     Ok(())
 }
 

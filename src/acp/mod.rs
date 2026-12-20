@@ -23,7 +23,7 @@ use tokio::task::JoinSet;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,15 +31,20 @@ const PROTOCOL_VERSION: u16 = 1;
 /// For what a turn started to stop, once the client is gone.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
-pub async fn serve(native_tools: Arc<dyn NativeTools>) -> Result<()> {
+/// Writes `summary.txt` for a finalized ACP session log directory without coupling `acp` to `harness`.
+pub type SummaryWriter = Arc<dyn Fn(&Path) + Send + Sync>;
+
+pub async fn serve(native_tools: Arc<dyn NativeTools>, write_summary: SummaryWriter) -> Result<()> {
     let (input, output) = stdio::take()?;
     ui::set_ui(Box::new(NoTerminal));
     let mut agent = Agent {
         connection: Arc::new(Connection::new(output)),
         native_tools,
+        write_summary,
         is_initialized: false,
         sessions: HashMap::new(),
         turns: JoinSet::new(),
+        summaries: JoinSet::new(),
     };
     let mut lines = read_lines(input);
     let stopped = wait_for_stop();
@@ -52,6 +57,7 @@ pub async fn serve(native_tools: Arc<dyn NativeTools>) -> Result<()> {
             },
             // Those that are over.
             Some(_) = agent.turns.join_next() => {}
+            Some(_) = agent.summaries.join_next(), if !agent.summaries.is_empty() => {}
             _ = &mut stopped => break,
         }
     }
@@ -106,9 +112,11 @@ async fn wait_for_stop() {
 struct Agent {
     connection: Arc<Connection>,
     native_tools: Arc<dyn NativeTools>,
+    write_summary: SummaryWriter,
     is_initialized: bool,
     sessions: HashMap<String, Arc<Session>>,
     turns: JoinSet<()>,
+    summaries: JoinSet<()>,
 }
 
 impl Agent {
@@ -229,8 +237,12 @@ impl Agent {
 
     fn close_session(&mut self, params: &Value) -> Result<Value, Failure> {
         let session = self.session(params)?;
-        session.cancel();
+        let finalize = session.close();
         self.sessions.remove(&session.id);
+        if let Some(dir) = finalize {
+            let write_summary = self.write_summary.clone();
+            self.summaries.spawn_blocking(move || write_summary(&dir));
+        }
         Ok(json!({}))
     }
 
@@ -241,7 +253,11 @@ impl Agent {
             .cloned()
             .ok_or_else(|| Failure::params("`prompt` must be a list"))?;
         let signal = session.begin()?;
-        let (connection, id) = (self.connection.clone(), id.clone());
+        let (connection, id, write_summary) = (
+            self.connection.clone(),
+            id.clone(),
+            self.write_summary.clone(),
+        );
         self.turns.spawn(async move {
             let turn = {
                 let session = session.clone();
@@ -251,8 +267,11 @@ impl Agent {
             let result = turn.await.unwrap_or_else(|_| {
                 Err(Failure::new(INTERNAL_ERROR, "The turn failed unexpectedly"))
             });
-            session.finish();
+            let closed_log = session.finish();
             connection.respond(&id, result);
+            if let Some(dir) = closed_log {
+                let _ = tokio::task::spawn_blocking(move || write_summary(&dir)).await;
+            }
         });
         Ok(())
     }
@@ -264,7 +283,17 @@ impl Agent {
         let all_stopped = async { while self.turns.join_next().await.is_some() {} };
         if tokio::time::timeout(STOP_GRACE, all_stopped).await.is_err() {
             log::warn!("A turn did not stop in time");
+            self.turns.abort_all();
         }
+        let dirs: Vec<_> = self
+            .sessions
+            .drain()
+            .filter_map(|(_, session)| session.force_finalize())
+            .collect();
+        for dir in dirs {
+            (self.write_summary)(&dir);
+        }
+        while self.summaries.join_next().await.is_some() {}
     }
 }
 

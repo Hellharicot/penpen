@@ -890,31 +890,19 @@ pub async fn run(
     if let Some(watcher) = config_watcher.take() {
         watcher.stop();
     }
-    if used_harness {
-        let last_archive = harness::activity::take_last_log_dir();
-        let dir = harness::project_harness_dir()
-            .ok()
-            .filter(|d| harness::activity::has_activity_log(d))
-            .or(last_archive);
-        if let Some(dir) = dir {
-            match harness::activity::summarize_log(&dir) {
-                Ok(Some(summary)) => {
-                    crate::utils::ui::show!("\n{summary}");
-                    match harness::activity::save_summary_file(&dir, &summary) {
-                        Ok(path) => {
-                            crate::utils::ui::show!("\nSummary saved to `{}`.", path.display());
-                        }
-                        Err(err) => {
-                            crate::utils::ui::say!(Warning, "Could not save summary file: {err:#}");
-                        }
-                    }
-                }
-                Ok(None) => {}
-                Err(err) => {
-                    crate::utils::ui::say!(Warning, "Could not summarize logs: {err:#}");
-                }
-            }
-        }
+    let last_archive = harness::activity::take_last_log_dir();
+    let has_new_log = harness::activity::take_logged_this_run();
+    let code_enabled = harness::activity::activity_log_enabled(&code_config.settings.harness);
+    if let Some(dir) = harness::activity::resolve_exit_log_dir(
+        code_enabled,
+        has_new_log,
+        harness::project_harness_dir().ok(),
+        last_archive,
+    ) {
+        harness::activity::print_and_save_summary(&dir);
+    }
+    if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&code_config.settings.chat) {
+        harness::activity::print_and_save_summary(&chat_dir);
     }
     exit_result?;
     Ok(())

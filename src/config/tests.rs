@@ -44,6 +44,8 @@ history:
   merge_agent: merge
 files:
   loaders: { pdf: mine $1 }
+chat:
+  activity_log: false
 code:
   read_commands: [jq]
   test_commands: [cargo test]
@@ -111,6 +113,8 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     let files = settings.files.read();
     assert_eq!(files.loaders["pdf"], "mine $1");
     assert!(files.loaders.contains_key("docx"), "built in");
+
+    assert!(!settings.chat.read().activity_log);
 
     let code = settings.harness.read();
     assert_eq!(code.read_commands, ["jq"]);

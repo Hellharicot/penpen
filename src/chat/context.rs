@@ -1,6 +1,6 @@
 //! Settings plus the live conversation, for code that coordinates several parts.
 //! Take a narrower handle when one part is enough.
-use crate::chat::{Conversation, Editor, NativeTools};
+use crate::chat::{ChatActivityLog, Conversation, Editor, NativeTools};
 use crate::config::settings::{Settings, Shared};
 use crate::function::ToolRegistry;
 
@@ -18,6 +18,8 @@ pub struct AppContext {
     pub native_tools: Option<Arc<dyn NativeTools>>,
     /// When PenPen works for an editor instead of a terminal.
     pub editor: Option<Arc<dyn Editor>>,
+    /// Optional per-session activity log target (used by ACP so each session has its own subdir).
+    pub activity_log: Option<ChatActivityLog>,
 }
 
 impl AppContext {
@@ -27,6 +29,7 @@ impl AppContext {
             tool_registry: conversation.tool_registry.clone(),
             native_tools: None,
             editor: None,
+            activity_log: None,
             conversation: Arc::new(RwLock::new(conversation)),
         }
     }
@@ -34,6 +37,15 @@ impl AppContext {
     pub fn with_editor(mut self, editor: Arc<dyn Editor>) -> Self {
         self.editor = Some(editor);
         self
+    }
+
+    pub fn with_activity_log(mut self, activity_log: ChatActivityLog) -> Self {
+        self.activity_log = Some(activity_log);
+        self
+    }
+
+    pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
+        crate::chat::activity::take_session_log_dir_if_enabled(self)
     }
 
     /// Where its tools work: the folder of the conversation, or else of the process.
@@ -90,6 +102,7 @@ impl AppContext {
             tool_registry,
             native_tools: self.native_tools.clone(),
             editor: self.editor.clone(),
+            activity_log: self.activity_log.clone(),
             conversation: Arc::new(RwLock::new(conv)),
         }
     }

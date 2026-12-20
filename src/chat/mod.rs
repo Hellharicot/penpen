@@ -1,3 +1,4 @@
+mod activity;
 mod agents;
 mod attachments;
 mod context;
@@ -17,6 +18,7 @@ mod turn;
 #[cfg(test)]
 mod tests;
 
+pub use self::activity::{ChatActivityLog, take_chat_log_dir_if_enabled};
 pub use self::agents::{
     agent_description, has_agent, internal_agent_role, is_internal_agent_name, legacy_agent_files,
     list_agents, list_user_agents,

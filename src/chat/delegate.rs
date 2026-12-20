@@ -69,11 +69,77 @@ pub fn delegate<'a>(
             bail!("`{name}` cannot be called. Can be: {}", agents.join(", "));
         }
         let signal = abort_signal.unwrap_or_else(create_abort_signal);
+        let caller_subject = crate::chat::activity::subject_for_context(context);
         let callee = fresh_context(context);
+        callee.conversation.write().delegate_subject = Some(caller_subject.clone());
         callee.conversation.write().use_agent(name)?;
-        let answer = run(context, &callee, task, signal).await;
+        crate::chat::activity::log_event_with_role(
+            context,
+            &caller_subject,
+            name,
+            "delegate_start",
+            DELEGATE,
+            &format!("delegation start to {name}"),
+            "",
+            0,
+            0,
+            0,
+            0.0,
+        );
+        let answer = run(context, &callee, task, signal.clone()).await;
         say!(Dim, "← {name}");
-        let answer = truncate_tool_output(answer?, &context.settings.tools);
+        let (text, in_tok, cached_tok, out_tok) = match answer {
+            Ok(res) => res,
+            Err(err) => {
+                if signal.aborted() {
+                    crate::chat::activity::log_event_with_role(
+                        context,
+                        &caller_subject,
+                        name,
+                        "interrupted",
+                        DELEGATE,
+                        "aborted",
+                        "",
+                        0,
+                        0,
+                        0,
+                        0.0,
+                    );
+                } else {
+                    crate::chat::activity::log_event_with_role(
+                        context,
+                        &caller_subject,
+                        name,
+                        "delegate_end",
+                        DELEGATE,
+                        &format!("delegation failed, back from {name}: {err:#}"),
+                        "",
+                        0,
+                        0,
+                        0,
+                        0.0,
+                    );
+                }
+                return Err(err);
+            }
+        };
+        crate::chat::activity::log_event_with_role(
+            context,
+            &caller_subject,
+            name,
+            "delegate_end",
+            DELEGATE,
+            &format!(
+                "delegation end, back from {name}, in={in_tok} cached={cached_tok} out={out_tok}"
+            ),
+            "",
+            // Each of its rounds has its own row.
+            0,
+            0,
+            0,
+            0.0,
+        );
+        let answer = truncate_tool_output(text, &context.settings.tools);
         Ok(json!({"agent": name, "answer": answer}))
     })
 }
@@ -103,6 +169,7 @@ fn fresh_context(context: &AppContext) -> AppContext {
     AppContext {
         native_tools: context.native_tools.clone(),
         editor: editor.map(|v| Arc::new(Delegated(v)) as Arc<dyn Editor>),
+        activity_log: context.activity_log.clone(),
         ..AppContext::new(conversation)
     }
 }
@@ -112,9 +179,10 @@ async fn run(
     callee: &AppContext,
     task: &str,
     signal: AbortSignal,
-) -> Result<String> {
+) -> Result<(String, u64, u64, u64)> {
     let mut input = Input::from_str(callee, task, None);
     let client = input.create_client()?;
+    let (mut total_in, mut total_cached, mut total_out) = (0u64, 0u64, 0u64);
     loop {
         let reply = match input.stream() {
             true => call_chat_completions_streaming(&input, client.as_ref(), signal.clone()).await,
@@ -123,11 +191,19 @@ async fn run(
         // Also when it fails: these tokens were paid.
         let usage = callee.conversation.write().last_turn_usage.take();
         if let Some(usage) = usage {
+            total_in += usage.input_tokens;
+            total_cached += usage.cached_tokens;
+            total_out += usage.output_tokens;
             caller.conversation.write().record_subagent_usage(usage);
         }
         let (text, results) = reply?;
         if results.is_empty() {
-            return Ok(strip_think_tag(&text).trim().to_string());
+            return Ok((
+                strip_think_tag(&text).trim().to_string(),
+                total_in,
+                total_cached,
+                total_out,
+            ));
         }
         input = input.with_tool_round(text, results);
     }

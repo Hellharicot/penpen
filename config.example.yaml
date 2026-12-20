@@ -196,6 +196,10 @@ code:
   activity_log_max_lines: 50000
   max_command_length: 500        # Longest command line agents may send, in characters
 
+# ---- CHAT mode ----
+chat:
+  activity_log: true              # Writes logs.csv + summary.txt under ~/.config/penpen/logs/
+
 # ---- Requests to the models ----
 requests:
   stream: true                    # Shows the answer as it is written

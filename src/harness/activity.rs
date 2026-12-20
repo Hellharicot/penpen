@@ -6,30 +6,24 @@
 //! asked for changes, the user decided.
 use crate::chat::TokenUsage;
 use crate::config::settings::{HarnessSettings, Shared};
+use crate::utils::activity::ACTIVITY_LOCK;
+pub use crate::utils::activity::{
+    ACTIVITY_FILE, DEFAULT_ACTIVITY_LOG_MAX_LINES, SUMMARY_FILE, WITHOUT_PRICE, activity_path,
+    append_activity_row, current_rss_kb,
+};
+#[cfg(test)]
+pub use crate::utils::activity::{ACTIVITY_HEADER, activity_row, csv_escape};
 
 use anyhow::{Context, Result};
 
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-
-pub const ACTIVITY_FILE: &str = "logs.csv";
-
-/// File written next to `logs.csv` containing the human-readable activity summary.
-pub const SUMMARY_FILE: &str = "summary.txt";
-
-pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
-
-pub const ACTIVITY_HEADER: &str = "timestamp,lane,phase,subject,role,event,tool,detail,model,input_tokens,cached_tokens,output_tokens,total_tokens,cost_usd";
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The column of `event`, counted from 0.
 const EVENT_COLUMN: usize = 5;
-
-/// In the detail of a request whose model has no price.
-pub const WITHOUT_PRICE: &str = ", no price";
-
-static ACTIVITY_LOCK: Mutex<()> = Mutex::new(());
 
 /// What the rows logged from now on are about, such as `I-1` or `D-2/T-5`, for each lane:
 /// design (`specs`), plan (`audit`/`plan`), and build (`exec`/`review`).
@@ -61,57 +55,6 @@ pub fn current_phase() -> Option<crate::harness::state::Phase> {
     PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane]
 }
 
-pub fn csv_escape(field: &str) -> String {
-    if field.contains(',') || field.contains('"') || field.contains('\n') || field.contains('\r') {
-        format!("\"{}\"", field.replace('"', "\"\""))
-    } else {
-        field.to_string()
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn activity_row(
-    timestamp: &str,
-    lane: &str,
-    phase: &str,
-    subject: &str,
-    role: &str,
-    event: &str,
-    tool: &str,
-    detail: &str,
-    model: &str,
-    input_tokens: u64,
-    cached_tokens: u64,
-    output_tokens: u64,
-    total_tokens: u64,
-    cost_usd: f64,
-) -> String {
-    let fields = [
-        timestamp, lane, phase, subject, role, event, tool, detail, model,
-    ];
-    let mut row = fields
-        .iter()
-        .map(|f| csv_escape(f))
-        .collect::<Vec<_>>()
-        .join(",");
-    row.push_str(&format!(
-        ",{input_tokens},{cached_tokens},{output_tokens},{total_tokens},{cost_usd:.6}"
-    ));
-    row
-}
-
-pub fn activity_path(dir: &Path) -> PathBuf {
-    dir.join(ACTIVITY_FILE)
-}
-
-fn count_lines(path: &Path) -> Result<usize> {
-    if !path.exists() {
-        return Ok(0);
-    }
-    let file = File::open(path).with_context(|| format!("Unable to open `{}`", path.display()))?;
-    Ok(BufReader::new(file).lines().count())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn append_activity(
     dir: &Path,
@@ -128,30 +71,14 @@ pub fn append_activity(
     total_tokens: u64,
     cost_usd: f64,
 ) -> Result<()> {
-    let _guard = ACTIVITY_LOCK.lock().unwrap();
-    let path = activity_path(dir);
-    if path.exists() && count_lines(&path)? >= max_lines.max(1) {
-        let rotated = dir.join(format!("{ACTIVITY_FILE}.1"));
-        let _ = std::fs::remove_file(&rotated);
-        std::fs::rename(&path, &rotated)
-            .with_context(|| format!("Unable to rotate `{}`", path.display()))?;
-    }
-    let needs_header = !path.exists() || count_lines(&path)? == 0;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .with_context(|| format!("Unable to open `{}` for append", path.display()))?;
-    if needs_header {
-        writeln!(file, "{ACTIVITY_HEADER}").context("Unable to write activity header")?;
-    }
-    let ts = crate::harness::timestamp();
     let lane = crate::harness::lane::current().as_str();
-    let row = activity_row(
-        &ts,
+    let subject = current_subject();
+    append_activity_row(
+        dir,
+        max_lines,
         lane,
         phase,
-        &current_subject(),
+        &subject,
         role,
         event,
         tool,
@@ -162,9 +89,7 @@ pub fn append_activity(
         output_tokens,
         total_tokens,
         cost_usd,
-    );
-    writeln!(file, "{row}").context("Unable to append activity row")?;
-    Ok(())
+    )
 }
 
 pub fn current_phase_str(dir: &Path) -> String {
@@ -248,7 +173,7 @@ pub fn log_event(
     let phase = current_phase_str(&dir);
     // The cached tokens are in the input.
     let total = input_tokens.saturating_add(output_tokens);
-    let _ = append_activity(
+    if append_activity(
         &dir,
         activity_log_max_lines(harness),
         &phase,
@@ -262,33 +187,10 @@ pub fn log_event(
         output_tokens,
         total,
         cost_usd,
-    );
-}
-
-/// The resident memory of this process, in KiB, when the system says it.
-pub fn current_rss_kb() -> Option<u64> {
-    #[cfg(target_os = "linux")]
+    )
+    .is_ok()
     {
-        let status = std::fs::read_to_string("/proc/self/status").ok()?;
-        status.lines().find_map(|line| {
-            line.strip_prefix("VmRSS:")
-                .and_then(|v| v.split_whitespace().next())
-                .and_then(|v| v.parse().ok())
-        })
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // On macOS, `ru_maxrss` is in bytes; on Linux, in KiB.
-        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
-        if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0 {
-            Some(usage.ru_maxrss as u64 / 1024)
-        } else {
-            None
-        }
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        None
+        LOGGED_THIS_RUN.store(true, Ordering::Relaxed);
     }
 }
 
@@ -310,6 +212,31 @@ pub fn harness_event(harness: &Shared<HarnessSettings>, event: &str, detail: &st
         );
     }
     log_event(harness, "harness", event, "", detail, "", 0, 0, 0, 0.0);
+}
+
+/// Tracks whether at least one activity row was appended via `log_event` in this run.
+static LOGGED_THIS_RUN: AtomicBool = AtomicBool::new(false);
+
+pub fn take_logged_this_run() -> bool {
+    LOGGED_THIS_RUN.swap(false, Ordering::Relaxed)
+}
+
+/// Chooses the directory to summarize when exiting CODE mode: only when logging is enabled
+/// and either a new row was written this run or a feature from this run was archived.
+pub fn resolve_exit_log_dir(
+    enabled: bool,
+    has_new_log: bool,
+    project_dir: Option<PathBuf>,
+    last_archive: Option<PathBuf>,
+) -> Option<PathBuf> {
+    if !enabled {
+        return None;
+    }
+    if has_new_log {
+        project_dir.filter(|d| has_activity_log(d)).or(last_archive)
+    } else {
+        last_archive
+    }
 }
 
 /// The archived log directory to summarize on exit when a feature is closed and quit.
@@ -377,6 +304,27 @@ pub fn write_summary(dir: &Path) -> Result<Option<(PathBuf, String)>> {
     };
     let path = save_summary_file(dir, &summary)?;
     Ok(Some((path, summary)))
+}
+
+/// Summarizes the logs in `dir`, prints the summary to the terminal, and saves `dir/summary.txt`.
+pub fn print_and_save_summary(dir: &Path) {
+    match summarize_log(dir) {
+        Ok(Some(summary)) => {
+            crate::utils::ui::show!("\n{summary}");
+            match save_summary_file(dir, &summary) {
+                Ok(path) => {
+                    crate::utils::ui::show!("\nSummary saved to `{}`.", path.display());
+                }
+                Err(err) => {
+                    crate::utils::ui::say!(Warning, "Could not save summary file: {err:#}");
+                }
+            }
+        }
+        Ok(None) => {}
+        Err(err) => {
+            crate::utils::ui::say!(Warning, "Could not summarize logs: {err:#}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -682,5 +630,127 @@ mod tests {
         );
         assert_eq!(current_subject(), "");
         assert_eq!(current_phase(), Some(Phase::Phase1Spec));
+    }
+
+    #[test]
+    fn summarize_chat_rows_with_delegation() {
+        let dir = temp_dir("chat-summary");
+        super::append_activity_row(
+            &dir,
+            1000,
+            "chat",
+            "chat",
+            "bench-1",
+            "coder",
+            "llm_round",
+            "",
+            "round 0, cache 50%",
+            "test-model",
+            100,
+            50,
+            20,
+            120,
+            0.01,
+        )
+        .unwrap();
+        super::append_activity_row(
+            &dir,
+            1000,
+            "chat",
+            "chat",
+            "bench-1",
+            "researcher",
+            "delegate_start",
+            "delegate",
+            "delegation start to researcher",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0.0,
+        )
+        .unwrap();
+        super::append_activity_row(
+            &dir,
+            1000,
+            "chat",
+            "chat",
+            "bench-1",
+            "researcher",
+            "llm_round",
+            "",
+            "round 0, cache 0%",
+            "test-model",
+            40,
+            0,
+            10,
+            50,
+            0.005,
+        )
+        .unwrap();
+        super::append_activity_row(
+            &dir,
+            1000,
+            "chat",
+            "chat",
+            "bench-1",
+            "researcher",
+            "delegate_end",
+            "delegate",
+            "delegation end, back from researcher, in=40 cached=0 out=10",
+            "",
+            0,
+            0,
+            0,
+            0,
+            0.0,
+        )
+        .unwrap();
+        let (path, summary) = super::write_summary(&dir)
+            .unwrap()
+            .expect("summary written");
+        assert_eq!(path, dir.join(super::SUMMARY_FILE));
+        assert!(summary.contains("Lanes: chat=4"));
+        assert!(summary.contains("Phases: chat=4"));
+        assert!(summary.contains("coder"));
+        assert!(summary.contains("researcher"));
+        assert!(summary.contains("Rounds: 2"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_exit_log_dir_requires_enabled_and_new_or_archived_log() {
+        let project = temp_dir("exit-project");
+        let archive = temp_dir("exit-archive");
+        std::fs::write(project.join(super::ACTIVITY_FILE), "h\n").unwrap();
+
+        // Disabled suppresses both live and archived logs even if a log file exists.
+        assert_eq!(
+            super::resolve_exit_log_dir(false, true, Some(project.clone()), Some(archive.clone())),
+            None
+        );
+        assert_eq!(
+            super::resolve_exit_log_dir(false, false, Some(project.clone()), None),
+            None
+        );
+        // Enabled without any new log or archive from this run must not summarize stale logs.
+        assert_eq!(
+            super::resolve_exit_log_dir(true, false, Some(project.clone()), None),
+            None
+        );
+        // Enabled with new log picks the live project dir when present, else falls back to archive.
+        assert_eq!(
+            super::resolve_exit_log_dir(true, true, Some(project.clone()), Some(archive.clone())),
+            Some(project.clone())
+        );
+        // Enabled after closing a feature (archive set, no newer live row) summarizes the archive.
+        assert_eq!(
+            super::resolve_exit_log_dir(true, false, Some(project.clone()), Some(archive.clone())),
+            Some(archive.clone())
+        );
+
+        let _ = fs::remove_dir_all(&project);
+        let _ = fs::remove_dir_all(&archive);
     }
 }

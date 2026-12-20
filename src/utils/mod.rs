@@ -1,4 +1,5 @@
 mod abort_signal;
+pub mod activity;
 mod clipboard;
 mod command;
 mod complete_path;
