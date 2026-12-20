@@ -152,6 +152,7 @@ fn install_panic_hook() {
 /// Queries the terminal background color once via OSC 11 (`\x1b]11;?\x07`) while raw mode is
 /// active and before mouse capture starts. Never blocks longer than 60ms.
 fn probe_terminal_bg_osc11() {
+    #[cfg(unix)]
     if *crate::utils::NO_COLOR {
         return;
     }
