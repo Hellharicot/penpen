@@ -68,10 +68,7 @@ pub async fn render_stream(
 
 /// Streams every SSE event to the active TUI via `utils::ui`, preserving thinking vs text
 /// so the user can inspect or toggle reasoning live on both Design and Build.
-async fn tui_stream(
-    rx: UnboundedReceiver<SseEvent>,
-    abort_signal: AbortSignal,
-) -> Result<()> {
+async fn tui_stream(rx: UnboundedReceiver<SseEvent>, abort_signal: AbortSignal) -> Result<()> {
     tui_stream_with(
         rx,
         abort_signal,

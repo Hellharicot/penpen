@@ -12,7 +12,6 @@ pub(crate) const CLIENTS_FILE_NAME: &str = "clients.yaml";
 
 pub(crate) const ENV_FILE_NAME: &str = ".env";
 
-
 pub(crate) const HISTORY_FILE_NAME: &str = "history.txt";
 
 pub(crate) const UI_STATE_FILE_NAME: &str = "ui_state.yaml";

@@ -378,7 +378,11 @@ impl InputBox {
     fn handle_emacs(&mut self, key: KeyEvent, _flags: StateFlags) -> InputAction {
         match (key.code, key.modifiers) {
             (KeyCode::Enter, KeyModifiers::NONE) => return self.try_submit(),
-            (KeyCode::Enter, m) if m.contains(KeyModifiers::SHIFT) || m.contains(KeyModifiers::ALT) || m.contains(KeyModifiers::CONTROL) => {
+            (KeyCode::Enter, m)
+                if m.contains(KeyModifiers::SHIFT)
+                    || m.contains(KeyModifiers::ALT)
+                    || m.contains(KeyModifiers::CONTROL) =>
+            {
                 self.push_undo();
                 self.insert_newline();
             }
@@ -440,7 +444,9 @@ impl InputBox {
                 self.push_undo();
                 self.delete_forward();
             }
-            (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) => {
+            (KeyCode::Char(c), m)
+                if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
                 self.push_undo();
                 self.insert_char(c);
             }
@@ -502,7 +508,9 @@ impl InputBox {
                 self.push_undo();
                 self.delete_forward();
             }
-            (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) => {
+            (KeyCode::Char(c), m)
+                if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
                 self.push_undo();
                 self.insert_char(c);
             }
@@ -611,9 +619,7 @@ impl InputBox {
                 self.vi_mode = ViMode::Insert;
             }
             (KeyCode::Char('u'), KeyModifiers::NONE) => self.pop_undo(),
-            (KeyCode::Char(':'), m)
-                if m == KeyModifiers::NONE || m == KeyModifiers::SHIFT =>
-            {
+            (KeyCode::Char(':'), m) if m == KeyModifiers::NONE || m == KeyModifiers::SHIFT => {
                 self.cmd_line = ":".to_string();
                 self.cmd_col = 1;
                 self.completion = None;
@@ -855,8 +861,7 @@ impl InputBox {
             let end = first.span_end.min(line.len()).max(start);
             let current = &line[start..end];
             let lcp = longest_common_prefix(&popup.items);
-            if lcp.len() > current.len()
-                && lcp.to_lowercase().starts_with(&current.to_lowercase())
+            if lcp.len() > current.len() && lcp.to_lowercase().starts_with(&current.to_lowercase())
             {
                 let partial = CompletionCandidate {
                     display: lcp.clone(),
@@ -1188,19 +1193,12 @@ impl InputBox {
 }
 
 fn char_display_width(c: char) -> usize {
-    if c == '\t' {
-        4
-    } else {
-        c.width().unwrap_or(0)
-    }
+    if c == '\t' { 4 } else { c.width().unwrap_or(0) }
 }
 
 fn wrap_logical_line(logical_row: usize, line: &str, max_width: usize) -> Vec<VisualLine> {
     let max_w = max_width.max(1);
-    let chars: Vec<(char, usize)> = line
-        .chars()
-        .map(|c| (c, char_display_width(c)))
-        .collect();
+    let chars: Vec<(char, usize)> = line.chars().map(|c| (c, char_display_width(c))).collect();
     if chars.is_empty() {
         return vec![VisualLine {
             logical_row,
@@ -1664,39 +1662,49 @@ mod tests {
         }
         assert_eq!(input.text(), "@as");
         assert_eq!(input.completion.as_ref().unwrap().items.len(), 1);
-        assert_eq!(input.completion.as_ref().unwrap().items[0].display, "assets/");
+        assert_eq!(
+            input.completion.as_ref().unwrap().items[0].display,
+            "assets/"
+        );
 
         // Tab accepts `@assets/` without space and requests live refresh for children
         let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
         assert_eq!(action, InputAction::LiveComplete);
         assert_eq!(input.text(), "@assets/");
         refresh(&mut input);
-        assert!(input
-            .completion
-            .as_ref()
-            .unwrap()
-            .items
-            .iter()
-            .any(|c| c.display == "search/"));
+        assert!(
+            input
+                .completion
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .any(|c| c.display == "search/")
+        );
 
         // Type `s` -> `search/` is #0 (dir before file `syntaxes.bin`)
         let action = input.handle_key(key(KeyCode::Char('s')), StateFlags::empty());
         assert_eq!(action, InputAction::LiveComplete);
         refresh(&mut input);
-        assert_eq!(input.completion.as_ref().unwrap().items[0].display, "search/");
+        assert_eq!(
+            input.completion.as_ref().unwrap().items[0].display,
+            "search/"
+        );
 
         // Tab accepts `@assets/search/` and requests live refresh for children
         let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
         assert_eq!(action, InputAction::LiveComplete);
         assert_eq!(input.text(), "@assets/search/");
         refresh(&mut input);
-        assert!(input
-            .completion
-            .as_ref()
-            .unwrap()
-            .items
-            .iter()
-            .any(|c| c.display == "tavily.yaml"));
+        assert!(
+            input
+                .completion
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .any(|c| c.display == "tavily.yaml")
+        );
 
         // Type `t` -> `tavily.yaml`, Tab finishes with trailing space and closes popup
         let action = input.handle_key(key(KeyCode::Char('t')), StateFlags::empty());

@@ -278,10 +278,7 @@ pub fn tell(dir: &Path, task_id: &str, event: &str) {
         write_unread(dir, task_id, &events)
     });
     if let Err(err) = kept {
-        say!(
-            Warning,
-            "_lead will not know of this on {task_id}: {err:#}"
-        );
+        say!(Warning, "_lead will not know of this on {task_id}: {err:#}");
     }
     remember(dir, task_id, event);
 }

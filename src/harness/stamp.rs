@@ -129,7 +129,9 @@ fn ai_review(run: &DeliverableRun, final_review: Option<bool>) -> String {
     let mut parts = Vec::new();
     match (run.status, run.accepted_after_review, run.rejections) {
         (DeliverableStatus::Reviewed, true, n) => {
-            parts.push(format!("rejected after {n} round(s), accepted by the human"));
+            parts.push(format!(
+                "rejected after {n} round(s), accepted by the human"
+            ));
         }
         (DeliverableStatus::Reviewed, false, 0) => parts.push("approved".to_string()),
         (DeliverableStatus::Reviewed, false, 1) => {
@@ -296,11 +298,17 @@ mod tests {
         };
         let mascot_ai = stamp.sign_with("body", CommitSignature::Ai, true);
         assert!(!mascot_ai.contains("AI review"), "{mascot_ai}");
-        assert!(mascot_ai.contains(&format!("Built with PenPen {version}")), "{mascot_ai}");
+        assert!(
+            mascot_ai.contains(&format!("Built with PenPen {version}")),
+            "{mascot_ai}"
+        );
 
         let mascot_full = stamp.sign_with("body", CommitSignature::Full, true);
         assert!(!mascot_full.contains("AI review"), "{mascot_full}");
-        assert!(mascot_full.contains("Human: decided the specs"), "{mascot_full}");
+        assert!(
+            mascot_full.contains("Human: decided the specs"),
+            "{mascot_full}"
+        );
 
         let trailer_ai = stamp.sign_with("body", CommitSignature::Ai, false);
         assert_eq!(trailer_ai, format!("body\n\nBuilt-with: PenPen {version}"));

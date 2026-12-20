@@ -215,7 +215,8 @@ mod tests {
                 (a, b)
             };
             let after = global_prompts();
-            tx.send((before, inside_async, inside_blocking, after)).unwrap();
+            tx.send((before, inside_async, inside_blocking, after))
+                .unwrap();
         })
         .unwrap();
         handle.join().unwrap();

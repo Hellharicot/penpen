@@ -210,7 +210,10 @@ pub fn describe_listed_commands(functions: &mut [FunctionDeclaration], settings:
                     notes.push("`read_dotfiles: true` is enabled (PenPen's own `.env` and `.penpen/` stay blocked).".to_string());
                 }
                 if !settings.read_commands.is_empty() {
-                    notes.push(format!("Also allowed: {}.", settings.read_commands.join(", ")));
+                    notes.push(format!(
+                        "Also allowed: {}.",
+                        settings.read_commands.join(", ")
+                    ));
                 }
                 notes.join(" ")
             }
@@ -514,9 +517,7 @@ fn is_env_assignment(word: &str) -> bool {
         return false;
     };
     !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && !name.chars().next().unwrap().is_ascii_digit()
 }
 
@@ -553,7 +554,12 @@ fn segment_touches_git_branch(tokens: &[String], base_branch: Option<&str>) -> b
         }
         if matches!(
             tok,
-            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env"
+            "-C" | "-c"
+                | "--git-dir"
+                | "--work-tree"
+                | "--namespace"
+                | "--super-prefix"
+                | "--config-env"
         ) {
             i += 2;
             continue;
@@ -569,27 +575,19 @@ fn segment_touches_git_branch(tokens: &[String], base_branch: Option<&str>) -> b
     };
     let rest = &tokens[i + 1..];
     if let Some(branch) = base_branch
-        && !matches!(sub, "status" | "log" | "diff" | "show" | "blame" | "ls-files" | "ls-tree" | "rev-parse")
-        && rest.iter().any(|tok| {
-            tok == branch
-                || tok.rsplit_once(':').is_some_and(|(_, rhs)| rhs == branch)
-        })
+        && !matches!(
+            sub,
+            "status" | "log" | "diff" | "show" | "blame" | "ls-files" | "ls-tree" | "rev-parse"
+        )
+        && rest
+            .iter()
+            .any(|tok| tok == branch || tok.rsplit_once(':').is_some_and(|(_, rhs)| rhs == branch))
     {
         return true;
     }
     match sub {
-        "checkout"
-        | "switch"
-        | "merge"
-        | "rebase"
-        | "reset"
-        | "push"
-        | "pull"
-        | "cherry-pick"
-        | "revert"
-        | "update-ref"
-        | "symbolic-ref"
-        | "worktree" => true,
+        "checkout" | "switch" | "merge" | "rebase" | "reset" | "push" | "pull" | "cherry-pick"
+        | "revert" | "update-ref" | "symbolic-ref" | "worktree" => true,
         "branch" => !is_readonly_git_branch(rest),
         "tag" => !is_readonly_git_tag(rest),
         _ => false,
@@ -613,9 +611,12 @@ fn is_readonly_git_tag(args: &[String]) -> bool {
     }
     args.iter()
         .any(|a| matches!(a.as_str(), "-l" | "--list" | "-v" | "--verify"))
-        && !args
-            .iter()
-            .any(|a| matches!(a.as_str(), "-d" | "--delete" | "-f" | "--force" | "-a" | "-s"))
+        && !args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "-d" | "--delete" | "-f" | "--force" | "-a" | "-s"
+            )
+        })
 }
 
 #[cfg(test)]
@@ -744,7 +745,10 @@ mod tests {
             "FOO=1 git -C sub checkout dev",
             "git tag v1.0",
         ] {
-            assert!(touches_git_branch(cmd, Some("main")), "expected branch-touching: {cmd}");
+            assert!(
+                touches_git_branch(cmd, Some("main")),
+                "expected branch-touching: {cmd}"
+            );
         }
 
         for cmd in [
@@ -758,8 +762,10 @@ mod tests {
             "git tag -l",
             r#"echo "git merge main""#,
         ] {
-            assert!(!touches_git_branch(cmd, Some("main")), "expected safe: {cmd}");
+            assert!(
+                !touches_git_branch(cmd, Some("main")),
+                "expected safe: {cmd}"
+            );
         }
     }
-
 }

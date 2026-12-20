@@ -934,7 +934,11 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             ensure_blackboard_file(dir, "audit.md")?;
             crate::harness::blackboard::clear_plan_explorations(dir);
             update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
-            update_state_typed(dir, "audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+            update_state_typed(
+                dir,
+                "audit.md",
+                &[("verdict", "PENDING"), ("gate", "PENDING")],
+            )?;
             if dir.join("architecture.md").exists() {
                 update_state_typed(dir, "architecture.md", &[("status", "DRAFT")])?;
             }
@@ -1072,13 +1076,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::harness::state::read_state_file;
     use super::{
         CWD_TEST_LOCK, Path, PathBuf, Result, apply_orphan_session_choice, bail, create_dir_all,
-        current_repo_fingerprint, ensure_blackboard_file, init_blackboard,
-        sanitize_commit_subject, timestamp, update_state_typed,
-        verify_git_integrity, write,
+        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, sanitize_commit_subject,
+        timestamp, update_state_typed, verify_git_integrity, write,
     };
+    use crate::harness::state::read_state_file;
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
 
@@ -1555,7 +1558,12 @@ mod tests {
         let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
         assert!(result.is_ok(), "it waits for a lock that it holds");
         let conversation = config.conversation.read();
-        assert_eq!(crate::harness::dev_state::dev_state(&conversation).usage_snapshot().input_tokens, 0);
+        assert_eq!(
+            crate::harness::dev_state::dev_state(&conversation)
+                .usage_snapshot()
+                .input_tokens,
+            0
+        );
         assert!(conversation.last_turn_usage.is_none());
     }
 }

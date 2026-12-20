@@ -4,8 +4,8 @@
 //! - Dedicated windows (`Pick`, `Diff`) render as centered overlays with filtering / scrolling.
 use super::buffer::CopyLine;
 use super::event::{CircuitId, PromptRequest};
-use crate::render::WrapJoin;
 use super::style::{ansi_to_lines, to_ratatui_style};
+use crate::render::WrapJoin;
 use crate::utils::fuzzy_filter;
 use crate::utils::style::{Color, Palette, Role, Style};
 use crate::utils::ui::Pick;
@@ -203,7 +203,7 @@ impl ActiveModal {
                     last_page_h: 20,
                     reply: Some(reply),
                 }
-            },
+            }
         };
         Self {
             circuit,
@@ -226,7 +226,10 @@ impl ActiveModal {
     }
 
     pub fn is_diff(&self) -> bool {
-        matches!(self.state, ModalState::Diff { .. } | ModalState::Viewer { .. })
+        matches!(
+            self.state,
+            ModalState::Diff { .. } | ModalState::Viewer { .. }
+        )
     }
 
     pub fn diff_scroll(&self) -> Option<usize> {
@@ -278,16 +281,19 @@ impl ActiveModal {
 
     pub fn contains_list_point(&self, col: u16, row: u16) -> bool {
         let a = self.last_list_area;
-        a.width > 0 && a.height > 0 && col >= a.x && col < a.x + a.width && row >= a.y && row < a.y + a.height
+        a.width > 0
+            && a.height > 0
+            && col >= a.x
+            && col < a.x + a.width
+            && row >= a.y
+            && row < a.y + a.height
     }
 
     /// Desired total height (including borders) when rendered inline in the bottom input row,
     /// accounting for word-wrapped titles and option labels at `area_width`.
     pub fn desired_height(&self, total_height: u16, area_width: u16) -> u16 {
         let screen_cap = total_height.saturating_sub(6).max(5) as usize;
-        let max_h = ((total_height as usize * 60) / 100)
-            .max(6)
-            .min(screen_cap) as u16;
+        let max_h = ((total_height as usize * 60) / 100).max(6).min(screen_cap) as u16;
         let inner_w = area_width.saturating_sub(2).max(12) as usize;
         let opts_w = inner_w.saturating_sub(1).max(10);
         let needed = match &self.state {
@@ -674,10 +680,14 @@ impl ActiveModal {
                 reply,
                 ..
             } => {
-                let idx = self.last_row_options.get(rel_row).copied().unwrap_or_else(|| {
-                    let page_h = area.height as usize;
-                    selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
-                });
+                let idx = self
+                    .last_row_options
+                    .get(rel_row)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let page_h = area.height as usize;
+                        selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
+                    });
                 if idx < options.len() {
                     if let Some(tx) = reply.take() {
                         let _ = tx.send(Some(idx));
@@ -691,10 +701,14 @@ impl ActiveModal {
                 chosen,
                 ..
             } => {
-                let idx = self.last_row_options.get(rel_row).copied().unwrap_or_else(|| {
-                    let page_h = area.height as usize;
-                    selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
-                });
+                let idx = self
+                    .last_row_options
+                    .get(rel_row)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let page_h = area.height as usize;
+                        selected.saturating_sub(page_h.saturating_sub(1)) + rel_row
+                    });
                 if idx < options.len() {
                     *selected = idx;
                     if !chosen.remove(&idx) {
@@ -811,7 +825,11 @@ impl ActiveModal {
                 for (i, opt) in options.iter().enumerate() {
                     let is_sel = i == *selected;
                     let prefix = choose_prefix(i, is_sel);
-                    let style = if is_sel { highlight } else { RatStyle::default() };
+                    let style = if is_sel {
+                        highlight
+                    } else {
+                        RatStyle::default()
+                    };
                     let start_row = visual_rows.len();
                     for wrapped in wrap_option_text(&prefix, opt, list_w) {
                         visual_rows.push((i, RatLine::from(RatSpan::styled(wrapped, style))));
@@ -834,8 +852,8 @@ impl ActiveModal {
                     .collect();
                 frame.render_widget(Paragraph::new(visible), chunks[1]);
                 if total_rows > page_h && page_h > 0 {
-                    let mut sb = ScrollbarState::new(total_rows.saturating_sub(page_h))
-                        .position(offset);
+                    let mut sb =
+                        ScrollbarState::new(total_rows.saturating_sub(page_h)).position(offset);
                     frame.render_stateful_widget(
                         Scrollbar::new(ScrollbarOrientation::VerticalRight)
                             .begin_symbol(None)
@@ -876,7 +894,11 @@ impl ActiveModal {
                     let box_s = if chosen.contains(&i) { "[x]" } else { "[ ]" };
                     let marker = if is_sel { "▸" } else { " " };
                     let prefix = format!("{marker} {box_s} ");
-                    let style = if is_sel { highlight } else { RatStyle::default() };
+                    let style = if is_sel {
+                        highlight
+                    } else {
+                        RatStyle::default()
+                    };
                     let start_row = visual_rows.len();
                     for wrapped in wrap_option_text(&prefix, opt, list_w) {
                         visual_rows.push((i, RatLine::from(RatSpan::styled(wrapped, style))));
@@ -899,8 +921,8 @@ impl ActiveModal {
                     .collect();
                 frame.render_widget(Paragraph::new(visible), chunks[1]);
                 if total_rows > page_h && page_h > 0 {
-                    let mut sb = ScrollbarState::new(total_rows.saturating_sub(page_h))
-                        .position(offset);
+                    let mut sb =
+                        ScrollbarState::new(total_rows.saturating_sub(page_h)).position(offset);
                     frame.render_stateful_widget(
                         Scrollbar::new(ScrollbarOrientation::VerticalRight)
                             .begin_symbol(None)
@@ -984,7 +1006,13 @@ impl ActiveModal {
     }
 
     /// Renders floating window modals (`Pick`, `Diff`) centered over the terminal.
-    pub fn render_overlay(&mut self, frame: &mut Frame, full: Rect, palette: &Palette, color: bool) {
+    pub fn render_overlay(
+        &mut self,
+        frame: &mut Frame,
+        full: Rect,
+        palette: &Palette,
+        color: bool,
+    ) {
         if let ModalState::Diff {
             title,
             lines,
@@ -994,7 +1022,8 @@ impl ActiveModal {
         } = &mut self.state
         {
             let popup = centered_rect(full, 92, 84);
-            let footer = " ↑/↓ j/k: scroll · PgUp/PgDn: page · g/G: top/bottom · q/Esc/Enter: close ";
+            let footer =
+                " ↑/↓ j/k: scroll · PgUp/PgDn: page · g/G: top/bottom · q/Esc/Enter: close ";
             let (page_h, _) =
                 render_diff_window(frame, popup, title, lines, scroll, footer, palette, color);
             *last_page_h = page_h;
@@ -1014,7 +1043,8 @@ impl ActiveModal {
         } = &mut self.state
         {
             let popup_w = ((full.width as usize * 88) / 100)
-                .clamp(50.min(full.width as usize), full.width as usize) as u16;
+                .clamp(50.min(full.width as usize), full.width as usize)
+                as u16;
             let inner_w = popup_w.saturating_sub(4).max(12) as usize;
             if *wrapped_width != inner_w {
                 let (styled_w, copy_w) = wrap_viewer_lines(raw_lines, inner_w);
@@ -1207,7 +1237,13 @@ pub fn render_diff_window(
             .map(|raw| {
                 let clean: String = raw
                     .chars()
-                    .map(|c| if c.is_control() && c != '\t' { '\u{fffd}' } else { c })
+                    .map(|c| {
+                        if c.is_control() && c != '\t' {
+                            '\u{fffd}'
+                        } else {
+                            c
+                        }
+                    })
                     .collect();
                 let style = if clean.starts_with("+++")
                     || clean.starts_with("---")
@@ -1532,7 +1568,10 @@ fn scroll_offset_for_range(
     if sel_end <= page_h {
         0
     } else {
-        sel_end.saturating_sub(page_h).min(sel_start).min(max_offset)
+        sel_end
+            .saturating_sub(page_h)
+            .min(sel_start)
+            .min(max_offset)
     }
 }
 
@@ -1631,7 +1670,10 @@ mod tests {
                 ModalOutcome::Continue
             );
         }
-        assert_eq!(modal.handle_key(key(KeyCode::Enter)), ModalOutcome::Finished);
+        assert_eq!(
+            modal.handle_key(key(KeyCode::Enter)),
+            ModalOutcome::Finished
+        );
         assert_eq!(rx.recv().unwrap(), Some(1));
     }
 
@@ -1649,9 +1691,15 @@ mod tests {
         );
         assert!(!modal.is_inline());
         assert!(modal.is_diff());
-        assert_eq!(modal.handle_key(key(KeyCode::Char('j'))), ModalOutcome::Continue);
+        assert_eq!(
+            modal.handle_key(key(KeyCode::Char('j'))),
+            ModalOutcome::Continue
+        );
         assert!(modal.handle_scroll(3));
-        assert_eq!(modal.handle_key(key(KeyCode::Char('q'))), ModalOutcome::Finished);
+        assert_eq!(
+            modal.handle_key(key(KeyCode::Char('q'))),
+            ModalOutcome::Finished
+        );
         assert_eq!(rx.recv().unwrap(), Some(()));
     }
 
@@ -1677,7 +1725,10 @@ mod tests {
         );
         let width = 44u16;
         let height = modal.desired_height(30, width);
-        assert!(height >= 7, "expected expanded height for wrapped options, got {height}");
+        assert!(
+            height >= 7,
+            "expected expanded height for wrapped options, got {height}"
+        );
 
         let mut term = Terminal::new(TestBackend::new(width, height)).unwrap();
         let palette = Palette::default();
@@ -1763,7 +1814,10 @@ mod tests {
         assert!(rendered.contains("Info"), "{rendered}");
         assert!(rendered.contains("without clipping"), "{rendered}");
         assert!(rendered.contains("Footer line"), "{rendered}");
-        assert_eq!(modal.handle_key(key(KeyCode::Char('q'))), ModalOutcome::Finished);
+        assert_eq!(
+            modal.handle_key(key(KeyCode::Char('q'))),
+            ModalOutcome::Finished
+        );
         assert_eq!(rx.recv().unwrap(), Some(()));
     }
 }

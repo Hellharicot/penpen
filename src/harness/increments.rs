@@ -87,8 +87,7 @@ pub fn document_path(dir: &Path, file: &str) -> PathBuf {
 /// earlier increments' architecture snapshots while Exec reads them.
 pub fn ensure_increment_architecture(dir: &Path, id: &str) -> Result<()> {
     let folder = increment_folder(dir, id);
-    create_dir_all(&folder)
-        .with_context(|| format!("Unable to create `{}`", folder.display()))?;
+    create_dir_all(&folder).with_context(|| format!("Unable to create `{}`", folder.display()))?;
     let target = folder.join("architecture.md");
     let source = dir.join("architecture.md");
     if !target.exists() && source.exists() {
@@ -176,7 +175,10 @@ pub fn specs_for(dir: &Path, id: &str) -> Result<SpecsYaml> {
             return specs_of(dir, id);
         }
         if is_active_increment(dir, id)? {
-            bail!("Approved specs snapshot is missing for `{id}` at `{}`", path.display());
+            bail!(
+                "Approved specs snapshot is missing for `{id}` at `{}`",
+                path.display()
+            );
         }
     }
     load_specs_yaml(dir)
@@ -368,10 +370,8 @@ mod tests {
 
     #[test]
     fn followup_refuses_unplanned_draft_and_follows_last_planned() {
-        let dir = std::env::temp_dir().join(format!(
-            "penpen-followup-draft-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("penpen-followup-draft-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
@@ -402,10 +402,8 @@ mod tests {
                 crate::harness::plan::set_active_increment_for_test(None);
             }
         }
-        let dir = std::env::temp_dir().join(format!(
-            "penpen-concurrent-specs-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("penpen-concurrent-specs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();

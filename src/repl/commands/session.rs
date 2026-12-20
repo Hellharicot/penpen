@@ -28,7 +28,10 @@ pub fn session(call: &Invocation) -> Result<Flow> {
                 .collect();
             drop(conversation);
             if choices.is_empty() {
-                say!(Dim, "No saved sessions yet. Use `:save <name>` to save this one.");
+                say!(
+                    Dim,
+                    "No saved sessions yet. Use `:save <name>` to save this one."
+                );
                 return Ok(Flow::Continue);
             }
             choose("Session:", choices)?

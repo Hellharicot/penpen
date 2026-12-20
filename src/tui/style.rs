@@ -63,7 +63,10 @@ pub fn to_ratatui_style(style: Style, palette: &Palette, color: bool) -> RatStyl
 }
 
 pub fn to_ratatui_span(span: &Span, palette: &Palette, color: bool) -> RatSpan<'static> {
-    RatSpan::styled(span.text.clone(), to_ratatui_style(span.style, palette, color))
+    RatSpan::styled(
+        span.text.clone(),
+        to_ratatui_style(span.style, palette, color),
+    )
 }
 
 pub fn to_ratatui_line(line: &Line, palette: &Palette, color: bool) -> RatLine<'static> {
@@ -211,7 +214,10 @@ mod tests {
         assert!(converted.add_modifier.contains(Modifier::ITALIC));
 
         // When color is disabled (`NO_COLOR`), styles drop cleanly.
-        assert_eq!(to_ratatui_style(style, &palette, false), RatStyle::default());
+        assert_eq!(
+            to_ratatui_style(style, &palette, false),
+            RatStyle::default()
+        );
 
         assert_eq!(to_ratatui_color(Color::Ansi(8)), RatColor::DarkGray);
         assert_eq!(to_ratatui_color(Color::Default), RatColor::Reset);
@@ -239,7 +245,12 @@ mod tests {
         assert_eq!(lines[0].spans[0].content, "plain ");
         assert_eq!(lines[0].spans[1].content, "red");
         assert_eq!(lines[0].spans[1].style.fg, Some(RatColor::Red));
-        assert!(lines[0].spans[1].style.add_modifier.contains(Modifier::BOLD));
+        assert!(
+            lines[0].spans[1]
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
         assert_eq!(lines[0].spans[3].content, "rgb");
         assert_eq!(lines[0].spans[3].style.fg, Some(RatColor::Rgb(12, 34, 56)));
         assert_eq!(lines[1].spans[0].content, "dim");

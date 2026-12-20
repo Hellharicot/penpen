@@ -18,6 +18,7 @@ mod utils;
 use crate::chat::AppContext;
 use crate::chat::Attachments;
 use crate::chat::Conversation;
+use crate::chat::Input;
 use crate::chat::is_internal_agent_name;
 use crate::chat::list_agents;
 use crate::cli::{Cli, Command};
@@ -28,7 +29,6 @@ use crate::config::ensure_parent_exists;
 use crate::config::load_env_file;
 use crate::config::log_config;
 use crate::render::render_error;
-use crate::chat::Input;
 use crate::utils::{
     CANNOT_ASK, CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, IS_STDOUT_TERMINAL, create_abort_signal,
     get_env_name,

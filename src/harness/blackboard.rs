@@ -306,9 +306,7 @@ pub(crate) fn ensure_lead_deliverable_scope(
         && let Some(active) = crate::harness::run::building_deliverable(dir)?
         && deliverable_id != active
     {
-        bail!(
-            "Deliverable `{deliverable_id}` is outside the current deliverable `{active}`"
-        );
+        bail!("Deliverable `{deliverable_id}` is outside the current deliverable `{active}`");
     }
     Ok(())
 }
@@ -1072,19 +1070,31 @@ mod tests {
     fn explorer_in_plan_lane_reads_locked_increment_specs_and_draft_architecture() {
         let dir = temp_harness_dir("plan-explorer-version");
         crate::harness::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
-        assert_eq!(crate::harness::increments::lock(&dir).unwrap().as_deref(), Some("I-1"));
+        assert_eq!(
+            crate::harness::increments::lock(&dir).unwrap().as_deref(),
+            Some("I-1")
+        );
 
         // In Design, explorer reads live specs (`None`).
-        assert_eq!(super::version_read_by(&dir, "read_specs", Some("_explorer")).unwrap(), None);
+        assert_eq!(
+            super::version_read_by(&dir, "read_specs", Some("_explorer")).unwrap(),
+            None
+        );
 
         // In Plan, explorer reads locked increment `I-1` for specs and its draft architecture.
         let dir_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
-            let specs_ver = super::version_read_by(&dir_plan, "read_specs", Some("_explorer")).unwrap();
-            let arch_ver = super::version_read_by(&dir_plan, "read_architecture", Some("_explorer")).unwrap();
-            tx.send((specs_ver, arch_ver)).unwrap();
-        })
+        let handle = crate::harness::lane::spawn_plan(
+            &crate::chat::AppContext::default(),
+            move |_| async move {
+                let specs_ver =
+                    super::version_read_by(&dir_plan, "read_specs", Some("_explorer")).unwrap();
+                let arch_ver =
+                    super::version_read_by(&dir_plan, "read_architecture", Some("_explorer"))
+                        .unwrap();
+                tx.send((specs_ver, arch_ver)).unwrap();
+            },
+        )
         .unwrap();
         handle.join().unwrap();
         assert_eq!(
@@ -1146,8 +1156,13 @@ mod tests {
 
         run::start_deliverable(&dir, &d1, "base").unwrap();
 
-        let out = super::eval_blackboard_tool_in_with_role(&dir, "read_deliverable", &json!({}), Some("_lead"))
-            .unwrap();
+        let out = super::eval_blackboard_tool_in_with_role(
+            &dir,
+            "read_deliverable",
+            &json!({}),
+            Some("_lead"),
+        )
+        .unwrap();
         assert_eq!(out["deliverable"], d1);
         let content = out["content"].as_str().unwrap();
         assert!(content.contains("First deliverable"), "{content}");
@@ -1159,8 +1174,13 @@ mod tests {
 
         // `read_task` is also scoped to the current deliverable for `_lead`.
         assert!(
-            super::eval_blackboard_tool_in_with_role(&dir, "read_task", &json!({"task_id": t1}), Some("_lead"))
-                .is_ok()
+            super::eval_blackboard_tool_in_with_role(
+                &dir,
+                "read_task",
+                &json!({"task_id": t1}),
+                Some("_lead")
+            )
+            .is_ok()
         );
         let err = super::eval_blackboard_tool_in_with_role(
             &dir,
@@ -1223,39 +1243,35 @@ mod tests {
         )
         .unwrap();
 
-        let err = eval_blackboard_tool_in(
-            &dir,
-            "update_task",
-            &json!({"task_id": t1, "bogus": "x"}),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("Unknown parameter") && err.contains("bogus"), "{err}");
+        let err =
+            eval_blackboard_tool_in(&dir, "update_task", &json!({"task_id": t1, "bogus": "x"}))
+                .unwrap_err()
+                .to_string();
+        assert!(
+            err.contains("Unknown parameter") && err.contains("bogus"),
+            "{err}"
+        );
 
         let err = eval_blackboard_tool_in(&dir, "update_task", &json!(["not-an-object"]))
             .unwrap_err()
             .to_string();
         assert!(err.contains("JSON object"), "{err}");
 
-        let err = eval_blackboard_tool_in(
-            &dir,
-            "update_task",
-            &json!({"task_id": t1, "title": 42}),
-        )
-        .unwrap_err()
-        .to_string();
+        let err =
+            eval_blackboard_tool_in(&dir, "update_task", &json!({"task_id": t1, "title": 42}))
+                .unwrap_err()
+                .to_string();
         assert!(err.contains("must be a string"), "{err}");
 
-        let err = eval_blackboard_tool_in(
-            &dir,
-            "update_task",
-            &json!({"task_id": t1, "covers": [42]}),
-        )
-        .unwrap_err()
-        .to_string();
+        let err =
+            eval_blackboard_tool_in(&dir, "update_task", &json!({"task_id": t1, "covers": [42]}))
+                .unwrap_err()
+                .to_string();
         assert!(err.contains("array of strings"), "{err}");
         assert_eq!(
-            crate::harness::backlog::read_task(&dir, &t1).unwrap().covers,
+            crate::harness::backlog::read_task(&dir, &t1)
+                .unwrap()
+                .covers,
             vec!["OBJ-1"]
         );
 
@@ -1285,7 +1301,9 @@ mod tests {
         assert!(!super::is_blackboard_tool("read_activity"));
         assert!(!crate::harness::assets::HARNESS_TOOLS.contains(&"read_activity"));
         for role in crate::harness::assets::HARNESS_ROLES {
-            assert!(!crate::harness::assets::harness_role_tool_cap(role).contains(&"read_activity"));
+            assert!(
+                !crate::harness::assets::harness_role_tool_cap(role).contains(&"read_activity")
+            );
         }
     }
 }

@@ -317,8 +317,14 @@ mod tests {
             ));
         }
         assert!(session.can_compress_tool_loop(2));
-        assert!(session.compress_tool_loop("<session_state>\n- DONE: r1-4\n</session_state>".into(), 2));
-        assert_eq!(session.session_rounds(), 1, "retained user message must not be duplicated");
+        assert!(
+            session.compress_tool_loop("<session_state>\n- DONE: r1-4\n</session_state>".into(), 2)
+        );
+        assert_eq!(
+            session.session_rounds(),
+            1,
+            "retained user message must not be duplicated"
+        );
         assert_eq!(session.uncompressed_rounds(), 1);
         assert_eq!(session.compressed_up_to, session.compressed_messages.len());
         assert_eq!(
@@ -342,8 +348,14 @@ mod tests {
             MessageContent::Text("tool-round-8".into()),
         ));
         assert!(session.can_compress_tool_loop(2));
-        assert!(session.compress_tool_loop("<session_state>\n- DONE: r5-6\n</session_state>".into(), 2));
-        assert_eq!(session.session_rounds(), 1, "repeated tool-loop compression preserves round count");
+        assert!(
+            session.compress_tool_loop("<session_state>\n- DONE: r5-6\n</session_state>".into(), 2)
+        );
+        assert_eq!(
+            session.session_rounds(),
+            1,
+            "repeated tool-loop compression preserves round count"
+        );
         assert_eq!(session.compressed_up_to, session.compressed_messages.len());
 
         // `keep_last = 0` still retains the active latest tool round during a tool loop.
@@ -354,7 +366,10 @@ mod tests {
                 MessageContent::Text(format!("round-{i}")),
             ));
         }
-        assert!(zero_session.compress_tool_loop("<session_state>\n- DONE: r1-2\n</session_state>".into(), 0));
+        assert!(
+            zero_session
+                .compress_tool_loop("<session_state>\n- DONE: r1-2\n</session_state>".into(), 0)
+        );
         assert_eq!(
             texts(&zero_session),
             [

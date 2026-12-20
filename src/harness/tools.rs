@@ -2,9 +2,7 @@
 //! dispatch of every harness tool.
 use crate::chat::{AppContext, NativeToolkit, NativeTools, Proposal, ask_editor};
 use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
-use crate::config::settings::{
-    AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings,
-};
+use crate::config::settings::{AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings};
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::activity::log_event;
 use crate::harness::approval::{
@@ -20,8 +18,8 @@ use crate::harness::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::dev_state::dev_state;
 use crate::harness::edit::{Edit, is_edit_tool, is_ignored, risk};
 use crate::harness::lsp::{
-    CODE_TOOLS, describe_code_tools, eval_code_tool, has_configured_language_servers,
-    is_code_tool, prepare_rename,
+    CODE_TOOLS, describe_code_tools, eval_code_tool, has_configured_language_servers, is_code_tool,
+    prepare_rename,
 };
 use crate::harness::oracle::{
     Decision, decide, describe_listed_commands, eval_git_diff, is_oracle_tool, names_branch,
@@ -165,7 +163,9 @@ async fn eval_tool(
         return Some(refusal);
     }
     if call.name == "dispatch_backlogger"
-        && let Some(deliverable) = call.arguments["deliverable"].as_str().filter(|s| !s.trim().is_empty())
+        && let Some(deliverable) = call.arguments["deliverable"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
         && let Ok(dir) = project_harness_dir()
         && let Err(err) = crate::harness::blackboard::ensure_lead_deliverable_scope(
             &dir,
@@ -509,7 +509,10 @@ fn describe_task_change(dir: &Path, call: &ToolCall) -> Option<String> {
         .as_deref()
         .filter(|v| *v != task.description)
     {
-        changes.push(format!("change the description of {id} ({} chars)", description.chars().count()));
+        changes.push(format!(
+            "change the description of {id} ({} chars)",
+            description.chars().count()
+        ));
     }
     if let Some(depends_on) = change
         .depends_on
@@ -579,7 +582,11 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
     let mode = context.settings.auto_mode();
     if mode.auto_approves_backlog() {
         let detail = printable(change);
-        say!(Dim, "Auto-approved ({}): backlog change — {detail}", mode.badge());
+        say!(
+            Dim,
+            "Auto-approved ({}): backlog change — {detail}",
+            mode.badge()
+        );
         log_auto_approved(context, "backlog", &detail, mode);
         return true;
     }
@@ -1025,7 +1032,12 @@ async fn ask_authorization(
                 printable(line)
             );
         } else {
-            say!(Dim, "Auto-approved ({}): `{}`", mode.badge(), printable(line));
+            say!(
+                Dim,
+                "Auto-approved ({}): `{}`",
+                mode.badge(),
+                printable(line)
+            );
         }
         log_auto_approved(context, &call.name, &printable(line), mode);
         return None;
@@ -1036,7 +1048,12 @@ async fn ask_authorization(
             _ => mode.auto_approves_writes(),
         };
     if auto_allowed {
-        say!(Dim, "Auto-approved ({}): `{}`", mode.badge(), printable(line));
+        say!(
+            Dim,
+            "Auto-approved ({}): `{}`",
+            mode.badge(),
+            printable(line)
+        );
         log_auto_approved(context, &call.name, &printable(line), mode);
         return None;
     }
@@ -1052,7 +1069,8 @@ async fn ask_authorization(
         .filter(|v| names_branch(line, v))
         .map(|v| format!("\n{WARNING} It names `{v}`, your branch."))
         .or_else(|| {
-            touches_branch.then(|| format!("\n{WARNING} It touches a git branch (not auto-approved)."))
+            touches_branch
+                .then(|| format!("\n{WARNING} It touches a git branch (not auto-approved)."))
         })
         .unwrap_or_default();
     print_intervention_banner(
@@ -1378,7 +1396,10 @@ mod tests {
             let refused = run("_dev", "route_task", route("user"))["error"].to_string();
             assert!(refused.contains("not a tool of"), "{refused}");
             let refused_backlog = run("_lead", "read_tasks", json!({}))["error"].to_string();
-            assert!(refused_backlog.contains("not a tool of"), "{refused_backlog}");
+            assert!(
+                refused_backlog.contains("not a tool of"),
+                "{refused_backlog}"
+            );
             let unknown = run("_lead", "route_task", route("tester"))["error"].to_string();
             assert!(unknown.contains("`next`"), "{unknown}");
             assert_eq!(lead::take_route(), None);
@@ -1397,11 +1418,7 @@ mod tests {
             run::start_deliverable(&dir, "D-1", "base").unwrap();
             let early = run("_lead", "finish_execution", summary.clone())["error"].to_string();
             assert!(early.contains("T-1"), "{early}");
-            let none = run(
-                "_reviewer",
-                "read_execution",
-                json!({"deliverable": "D-1"}),
-            );
+            let none = run("_reviewer", "read_execution", json!({"deliverable": "D-1"}));
             assert!(none["missing"].is_string(), "{none}");
             mark_task_done(&dir, "T-1").unwrap();
             let done = run("_lead", "finish_execution", summary);
@@ -1778,7 +1795,10 @@ mod tests {
         let ctx = AppContext::default().with_native_tools(std::sync::Arc::new(HarnessTools));
         ctx.conversation.write().use_tools = Some("code".into());
         let input = Input::from_str(&ctx, "hello", None);
-        assert!(input.functions().is_empty(), "without LSP, `code` must not be advertised");
+        assert!(
+            input.functions().is_empty(),
+            "without LSP, `code` must not be advertised"
+        );
 
         let server = serde_json::from_value(json!({"command": "x", "languages": {"rs": "rust"}}));
         ctx.settings.harness.write().language_servers = vec![server.unwrap()];
@@ -1896,7 +1916,10 @@ mod tests {
         let has_run = |tool: &str, output: Value| is_test_run(tool, &output);
         let passed = || json!({"exit_code": 0});
         assert!(has_run("run_oracle", passed()));
-        assert!(has_run("run_oracle", json!({"exit_code": 0, "line": "make check"})));
+        assert!(has_run(
+            "run_oracle",
+            json!({"exit_code": 0, "line": "make check"})
+        ));
         // Failing tests are a result too: the reviewer decides.
         assert!(has_run("run_oracle", json!({"exit_code": 101})));
         let denied = json!({"error": "denied"});
@@ -1954,15 +1977,31 @@ mod tests {
             };
 
             // Test mode: auto-approves unlisted run_oracle, still blocks run_write and git branch commands.
-            let ok_oracle = run(AutoMode::Test, "run_oracle", json!({"command": "sh -c 'echo ok'"}));
+            let ok_oracle = run(
+                AutoMode::Test,
+                "run_oracle",
+                json!({"command": "sh -c 'echo ok'"}),
+            );
             assert_eq!(ok_oracle["exit_code"], 0, "{ok_oracle}");
-            let denied_write = run(AutoMode::Test, "run_write", json!({"command": "sh -c 'echo w'"}));
+            let denied_write = run(
+                AutoMode::Test,
+                "run_write",
+                json!({"command": "sh -c 'echo w'"}),
+            );
             assert!(denied_write["error"].is_string(), "{denied_write}");
-            let denied_branch = run(AutoMode::Test, "run_oracle", json!({"command": "git checkout -b nope"}));
+            let denied_branch = run(
+                AutoMode::Test,
+                "run_oracle",
+                json!({"command": "git checkout -b nope"}),
+            );
             assert!(denied_branch["error"].is_string(), "{denied_branch}");
 
             // YesMan: auto-approves run_write and safe edits, still blocks sensitive dotfiles and branch commands.
-            let ok_write = run(AutoMode::YesMan, "run_write", json!({"command": "sh -c 'echo w'"}));
+            let ok_write = run(
+                AutoMode::YesMan,
+                "run_write",
+                json!({"command": "sh -c 'echo w'"}),
+            );
             assert_eq!(ok_write["exit_code"], 0, "{ok_write}");
             let ok_edit = run(
                 AutoMode::YesMan,
@@ -1992,5 +2031,4 @@ mod tests {
             assert!(yolo_env["error"].is_null(), "{yolo_env}");
         });
     }
-
 }

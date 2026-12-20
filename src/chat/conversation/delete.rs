@@ -81,7 +81,10 @@ impl Conversation {
 
     fn current_name_of(&self, kind: Kind) -> Option<String> {
         match kind {
-            Kind::Session => self.session.as_ref().and_then(|v| v.name().map(str::to_string)),
+            Kind::Session => self
+                .session
+                .as_ref()
+                .and_then(|v| v.name().map(str::to_string)),
             Kind::Agent => self.agent_name().map(|v| v.to_string()),
         }
     }

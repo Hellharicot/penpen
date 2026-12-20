@@ -690,7 +690,9 @@ fn check_git_tag(args: &[String]) -> Result<(), Reason> {
             takes_value = true;
             continue;
         }
-        if arg == "--list" || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('l')) {
+        if arg == "--list"
+            || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('l'))
+        {
             has_list = true;
             continue;
         }
@@ -747,12 +749,21 @@ fn check_find(args: &[String]) -> Result<(), Reason> {
         .iter()
         .find(|v| v.starts_with('-') && !FIND.contains(&v.as_str()) && !is_age(v))
     {
-        Some(arg) if matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") => Err(format!(
-            "`{arg}` is not allowed in `find` because it runs commands. Pipe `find` into another read command instead."
-        )),
-        Some(arg) if matches!(arg.as_str(), "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls") => Err(format!(
-            "`{arg}` is not allowed in `find` because it modifies or writes files."
-        )),
+        Some(arg) if matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") => {
+            Err(format!(
+                "`{arg}` is not allowed in `find` because it runs commands. Pipe `find` into another read command instead."
+            ))
+        }
+        Some(arg)
+            if matches!(
+                arg.as_str(),
+                "-delete" | "-fprint" | "-fprint0" | "-fprintf" | "-fls"
+            ) =>
+        {
+            Err(format!(
+                "`{arg}` is not allowed in `find` because it modifies or writes files."
+            ))
+        }
         Some(arg) if arg == "-L" => Err(
             "`-L` is not allowed in `find` because it follows symlinks outside the project.".into(),
         ),
@@ -1484,6 +1495,10 @@ mod tests {
         let policy = CommandPolicy::new(&settings, &root).unwrap();
         assert!(policy.check("cat .env").is_ok());
         assert!(policy.check("cat .penpen/harness/backlog.yaml").is_err());
-        assert!(policy.check("git show HEAD~1:.penpen/harness/state.yaml").is_err());
+        assert!(
+            policy
+                .check("git show HEAD~1:.penpen/harness/state.yaml")
+                .is_err()
+        );
     }
 }

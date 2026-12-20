@@ -320,13 +320,21 @@ pub fn set_last_log_dir(dir: PathBuf) {
 }
 
 pub fn take_last_log_dir() -> Option<PathBuf> {
-    LAST_LOG_DIR.lock().unwrap_or_else(|v| v.into_inner()).take()
+    LAST_LOG_DIR
+        .lock()
+        .unwrap_or_else(|v| v.into_inner())
+        .take()
 }
 
 pub fn has_activity_log(dir: &Path) -> bool {
-    [ACTIVITY_FILE, "logs.csv.1", "activity.csv", "activity.csv.1"]
-        .iter()
-        .any(|name| dir.join(name).exists())
+    [
+        ACTIVITY_FILE,
+        "logs.csv.1",
+        "activity.csv",
+        "activity.csv.1",
+    ]
+    .iter()
+    .any(|name| dir.join(name).exists())
 }
 
 /// Summarizes the harness log files in `dir` (including rotated and legacy `activity.csv`).
@@ -563,7 +571,19 @@ mod tests {
         );
         fs::write(dir.join("activity.csv"), legacy).unwrap();
         append_activity(
-            &dir, 100, "p", "dev", "llm_round", "", "round 1", "m", 200, 20, 7, 207, 0.25,
+            &dir,
+            100,
+            "p",
+            "dev",
+            "llm_round",
+            "",
+            "round 1",
+            "m",
+            200,
+            20,
+            7,
+            207,
+            0.25,
         )
         .unwrap();
         let usage = super::total_usage(&dir);
@@ -620,24 +640,46 @@ mod tests {
         set_phase(Phase::Phase1Spec);
 
         let (tx_p, rx_p) = std::sync::mpsc::channel();
-        let plan_h = crate::harness::lane::spawn_plan(&crate::chat::AppContext::default(), move |_| async move {
-            set_subject("I-2");
-            set_phase(Phase::Phase2Audit);
-            tx_p.send((current_subject(), current_phase(), crate::harness::lane::current().as_str())).unwrap();
-        })
+        let plan_h = crate::harness::lane::spawn_plan(
+            &crate::chat::AppContext::default(),
+            move |_| async move {
+                set_subject("I-2");
+                set_phase(Phase::Phase2Audit);
+                tx_p.send((
+                    current_subject(),
+                    current_phase(),
+                    crate::harness::lane::current().as_str(),
+                ))
+                .unwrap();
+            },
+        )
         .unwrap();
         let (tx_b, rx_b) = std::sync::mpsc::channel();
-        let build_h = crate::harness::lane::spawn_build(&crate::chat::AppContext::default(), move |_| async move {
-            set_subject("D-1/T-3");
-            set_phase(Phase::Phase4Exec);
-            tx_b.send((current_subject(), current_phase(), crate::harness::lane::current().as_str())).unwrap();
-        })
+        let build_h = crate::harness::lane::spawn_build(
+            &crate::chat::AppContext::default(),
+            move |_| async move {
+                set_subject("D-1/T-3");
+                set_phase(Phase::Phase4Exec);
+                tx_b.send((
+                    current_subject(),
+                    current_phase(),
+                    crate::harness::lane::current().as_str(),
+                ))
+                .unwrap();
+            },
+        )
         .unwrap();
         plan_h.join().unwrap();
         build_h.join().unwrap();
 
-        assert_eq!(rx_p.recv().unwrap(), ("I-2".to_string(), Some(Phase::Phase2Audit), "plan"));
-        assert_eq!(rx_b.recv().unwrap(), ("D-1/T-3".to_string(), Some(Phase::Phase4Exec), "build"));
+        assert_eq!(
+            rx_p.recv().unwrap(),
+            ("I-2".to_string(), Some(Phase::Phase2Audit), "plan")
+        );
+        assert_eq!(
+            rx_b.recv().unwrap(),
+            ("D-1/T-3".to_string(), Some(Phase::Phase4Exec), "build")
+        );
         assert_eq!(current_subject(), "");
         assert_eq!(current_phase(), Some(Phase::Phase1Spec));
     }

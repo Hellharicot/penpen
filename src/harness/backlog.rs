@@ -225,7 +225,9 @@ pub fn has_pending_plan_deliverables(dir: &Path) -> Result<bool> {
 }
 
 fn is_successful(id: &str, tasks: &[BacklogTask]) -> bool {
-    tasks.iter().any(|o| o.id == id && o.status().is_successful())
+    tasks
+        .iter()
+        .any(|o| o.id == id && o.status().is_successful())
 }
 
 /// The deliverables, among `ids`, that are neither built nor accepted.
@@ -355,9 +357,7 @@ fn ensure_plan_target(
         crate::harness::lane::Lane::Plan => {
             if !matches!(
                 status,
-                DeliverableStatus::Drafting
-                    | DeliverableStatus::Planned
-                    | DeliverableStatus::Stale
+                DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
             ) {
                 bail!(
                     "Deliverable `{id}` is {}: active or completed EXEC work is frozen; create follow-up work in the new increment",
@@ -911,12 +911,7 @@ pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
 /// What keeps the plan from being locked, each as a sentence. Empty when it can be.
 #[cfg(test)]
 pub fn check_plan(deliverables: &[Deliverable], objectives: &[String]) -> Vec<String> {
-    check_plan_with_status(
-        deliverables,
-        objectives,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-    )
+    check_plan_with_status(deliverables, objectives, &BTreeMap::new(), &BTreeMap::new())
 }
 
 /// As `check_plan`, with execution statuses so superseded work does not count as coverage.
@@ -1493,15 +1488,17 @@ mod tests {
             ..Default::default()
         };
         assert!(update_deliverable(&dir, "D-1", change).is_err());
-        assert!(update_task(
-            &dir,
-            "T-1",
-            super::TaskChange {
-                covers: Some(vec!["OBJ-2".into()]),
-                ..Default::default()
-            }
-        )
-        .is_err());
+        assert!(
+            update_task(
+                &dir,
+                "T-1",
+                super::TaskChange {
+                    covers: Some(vec!["OBJ-2".into()]),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
         assert!(add_task(&dir, "D-1", covering("late", &["OBJ-1"], &[])).is_err());
         assert!(remove_task(&dir, "T-1").is_err());
         assert!(remove_deliverable(&dir, "D-1").is_err());
@@ -1514,7 +1511,10 @@ mod tests {
             run::deliverable_run(&dir, "D-2").unwrap().status,
             run::DeliverableStatus::Superseded
         );
-        assert_eq!(load_backlog(&dir).unwrap()[1].status(), TaskStatus::Superseded);
+        assert_eq!(
+            load_backlog(&dir).unwrap()[1].status(),
+            TaskStatus::Superseded
+        );
         assert_eq!(
             run::deliverable_run(&dir, "D-2")
                 .unwrap()
@@ -1536,7 +1536,10 @@ mod tests {
             &deliverable_runs,
             &task_runs,
         );
-        assert!(errors.iter().any(|error| error.contains("OBJ-2")), "{errors:?}");
+        assert!(
+            errors.iter().any(|error| error.contains("OBJ-2")),
+            "{errors:?}"
+        );
 
         add_deliverable(&dir, deliverable("replacement", &["OBJ-2"], &[])).unwrap();
         assert_eq!(
@@ -1599,15 +1602,17 @@ mod tests {
         add_deliverable(&dir, deliverable("second", &["OBJ-2"], &[])).unwrap();
         assert!(has_pending_plan_deliverables(&dir).unwrap());
         run::start_deliverable(&dir, "D-1", "base").unwrap();
-        assert!(update_deliverable(
-            &dir,
-            "D-1",
-            super::DeliverableChange {
-                title: Some("frozen".into()),
-                ..Default::default()
-            }
-        )
-        .is_err());
+        assert!(
+            update_deliverable(
+                &dir,
+                "D-1",
+                super::DeliverableChange {
+                    title: Some("frozen".into()),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
 
         run::build_and_approve(&dir, "D-1").unwrap();
         // D-1 finished while D-2 is still drafting: Exec must wait, not run D-2.
@@ -1664,12 +1669,7 @@ mod tests {
         let dir = tmp_dir("superseded-dependency");
         add_deliverable(&dir, deliverable("first", &["OBJ-1"], &[])).unwrap();
         add_task(&dir, "D-1", covering("first task", &["OBJ-1"], &[])).unwrap();
-        add_task(
-            &dir,
-            "D-1",
-            covering("dependent", &["OBJ-1"], &["T-1"]),
-        )
-        .unwrap();
+        add_task(&dir, "D-1", covering("dependent", &["OBJ-1"], &["T-1"])).unwrap();
         remove_task(&dir, "T-1").unwrap();
 
         assert!(next_pending_task(&dir).unwrap().is_none());
@@ -1995,7 +1995,10 @@ mod tests {
         assert!(super::change_success_command(&dir, "T-1", "   ").is_err());
         assert!(super::change_success_command(&dir, "T-1", "cargo test fixed").unwrap());
         assert!(!super::change_success_command(&dir, "T-1", "cargo test fixed").unwrap());
-        assert_eq!(super::read_task(&dir, "T-1").unwrap().oracle, "cargo test fixed");
+        assert_eq!(
+            super::read_task(&dir, "T-1").unwrap().oracle,
+            "cargo test fixed"
+        );
 
         // Closed tasks (done / accepted / superseded) cannot be updated at all.
         run::set_status(&dir, "T-1", TaskStatus::Done).unwrap();
@@ -2011,7 +2014,10 @@ mod tests {
                 },
             )
             .unwrap_err();
-            assert!(err.to_string().contains("only a pending task"), "{id}: {err}");
+            assert!(
+                err.to_string().contains("only a pending task"),
+                "{id}: {err}"
+            );
             assert!(super::change_success_command(&dir, id, "true").is_err());
         }
         let _ = fs::remove_dir_all(&dir);

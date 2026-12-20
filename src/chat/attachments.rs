@@ -126,7 +126,8 @@ impl Attachments {
             self.data_urls.remove(h);
         }
         if !removed_hashes.is_empty() {
-            self.medias.retain(|url| self.data_urls.contains_key(&sha256(url)));
+            self.medias
+                .retain(|url| self.data_urls.contains_key(&sha256(url)));
         }
         true
     }

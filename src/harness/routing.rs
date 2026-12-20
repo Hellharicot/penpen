@@ -79,10 +79,7 @@ pub fn specs_finished() -> bool {
 
 pub fn next_prompted() -> bool {
     let lane = lane::current().index();
-    NEXT_PROMPTED
-        .lock()
-        .map(|arr| arr[lane])
-        .unwrap_or(false)
+    NEXT_PROMPTED.lock().map(|arr| arr[lane]).unwrap_or(false)
 }
 
 pub fn set_next_prompted(prompted: bool) {
@@ -190,13 +187,14 @@ mod tests {
         assert!(is_caller_asked());
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::harness::lane::spawn_plan(&AppContext::default(), move |_| async move {
-            assert!(!is_caller_asked(), "plan lane has no caller yet");
-            let plan_caller = Caller::listen();
-            assert!(ask_caller("plan question"));
-            tx.send(plan_caller.take_question()).unwrap();
-        })
-        .unwrap();
+        let handle =
+            crate::harness::lane::spawn_plan(&AppContext::default(), move |_| async move {
+                assert!(!is_caller_asked(), "plan lane has no caller yet");
+                let plan_caller = Caller::listen();
+                assert!(ask_caller("plan question"));
+                tx.send(plan_caller.take_question()).unwrap();
+            })
+            .unwrap();
         handle.join().unwrap();
         assert_eq!(rx.recv().unwrap().as_deref(), Some("plan question"));
         assert_eq!(

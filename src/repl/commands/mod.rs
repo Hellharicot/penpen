@@ -386,7 +386,10 @@ fn why_not(command: &ReplCommand, state: S) -> String {
         (S::DEV, "in CODE mode"),
         (S::AGENT, "with an agent: `:agent leave` first"),
         (S::SESSION, "in a session that has messages"),
-        (S::SESSION_EMPTY, "in a session: start a new one with `:new`"),
+        (
+            S::SESSION_EMPTY,
+            "in a session: start a new one with `:new`",
+        ),
     ];
     let is_on = |flag: S| flag & state != S::empty();
     let blocking = blocking.iter().find(|v| is_on(v.0 & refused));
@@ -445,13 +448,22 @@ mod tests {
         }
         // Removed session subcommands.
         for removed in ["show", "edit", "leave"] {
-            assert_eq!(found(":session", Some(removed)), Some((":session", Some(removed))));
+            assert_eq!(
+                found(":session", Some(removed)),
+                Some((":session", Some(removed)))
+            );
         }
         // Backward-compatible aliases.
         assert_eq!(found(":file", Some("a.rs")), Some((":files", Some("a.rs"))));
-        assert_eq!(found(":session", Some("save x")), Some((":save", Some("x"))));
+        assert_eq!(
+            found(":session", Some("save x")),
+            Some((":save", Some("x")))
+        );
         assert_eq!(found(":session", Some("clear")), Some((":clear", None)));
-        assert_eq!(found(":session", Some("compress")), Some((":compress", None)));
+        assert_eq!(
+            found(":session", Some("compress")),
+            Some((":compress", None))
+        );
     }
 
     #[test]
@@ -481,7 +493,10 @@ mod tests {
         assert_eq!(found(":s", Some("x")), Some((":session", Some("x"))));
         assert_eq!(found(":n", None), Some((":new", None)));
         assert_eq!(found(":y", None), Some((":copy", None)));
-        assert_eq!(found(":o", Some("plan.md")), Some((":open", Some("plan.md"))));
+        assert_eq!(
+            found(":o", Some("plan.md")),
+            Some((":open", Some("plan.md")))
+        );
         assert_eq!(found(":t", Some("work")), Some((":tab", Some("work"))));
         assert_eq!(found(":to", None), Some((":tab new", None)));
         assert_eq!(found(":tc", None), Some((":tab close", None)));
@@ -516,7 +531,16 @@ mod tests {
     fn code_mode_has_its_own_commands() {
         let is_valid = |name: &str, state| find(name).is_valid(state);
         let (code, chat) = (StateFlags::DEV, StateFlags::empty());
-        for name in [":session", ":new", ":tab", ":tab close", ":agent", ":retry", ":code", ":session delete"] {
+        for name in [
+            ":session",
+            ":new",
+            ":tab",
+            ":tab close",
+            ":agent",
+            ":retry",
+            ":code",
+            ":session delete",
+        ] {
             assert!(!is_valid(name, code) && is_valid(name, chat), "{name}");
         }
         for name in [
@@ -543,7 +567,10 @@ mod tests {
                 assert!(!is_valid(name, session | code), "{name}");
             }
         }
-        assert!(is_valid(":agent save", StateFlags::AGENT | StateFlags::SESSION_EMPTY));
+        assert!(is_valid(
+            ":agent save",
+            StateFlags::AGENT | StateFlags::SESSION_EMPTY
+        ));
         assert!(!is_valid(":agent save", StateFlags::AGENT | code));
         assert!(is_valid(":config", StateFlags::AGENT));
     }
@@ -559,7 +586,9 @@ mod tests {
         assert!(why(":agent edit", none).contains("`:agent` chooses one"));
         assert!(why(":plan", none).contains("`:code`"));
         assert!(why(":wq", none).contains("no session"));
-        assert!(why(":agent leave", StateFlags::AGENT | StateFlags::SESSION).contains("has messages"));
+        assert!(
+            why(":agent leave", StateFlags::AGENT | StateFlags::SESSION).contains("has messages")
+        );
         assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
         assert!(why(":clear", StateFlags::SESSION_EMPTY).contains("empty"));
         assert!(why(":compress", StateFlags::SESSION_EMPTY).contains("empty"));

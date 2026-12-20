@@ -1064,7 +1064,9 @@ mod tests {
 
     #[tokio::test]
     async fn repeated_tool_loop_compression_without_merge_preserves_prior_context() {
-        use crate::client::{Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult};
+        use crate::client::{
+            Message, MessageContent, MessageContentToolCalls, MessageRole, ToolCall, ToolResult,
+        };
 
         let config = Conversation::default();
         config.settings.run.write().echo = true;

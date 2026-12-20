@@ -285,9 +285,9 @@ impl AutoMode {
             "test" | "yes_test" | "yes-test" | "yestest" => Ok(Self::Test),
             "yes_man" | "yes-man" | "yesman" | "yes" => Ok(Self::YesMan),
             "yolo" => Ok(Self::Yolo),
-            other => bail!(
-                "Unknown auto mode `{other}`: use `normal`, `test`, `yes_man`, or `yolo`"
-            ),
+            other => {
+                bail!("Unknown auto mode `{other}`: use `normal`, `test`, `yes_man`, or `yolo`")
+            }
         }
     }
 
@@ -313,7 +313,9 @@ impl AutoMode {
         match self {
             Self::Normal => "ask as configured",
             Self::Test => "auto-approve test/oracle commands",
-            Self::YesMan => "auto-approve agent actions (except merge, branch commands, sensitive paths)",
+            Self::YesMan => {
+                "auto-approve agent actions (except merge, branch commands, sensitive paths)"
+            }
             Self::Yolo => "auto-approve EVERYTHING on the agent side",
         }
     }
@@ -380,11 +382,7 @@ pub struct DefaultAutoMode {
 
 impl DefaultAutoMode {
     pub fn for_mode(self, mode: WorkingMode) -> AutoMode {
-        if mode.is_dev() {
-            self.code
-        } else {
-            self.chat
-        }
+        if mode.is_dev() { self.code } else { self.chat }
     }
 }
 
@@ -413,7 +411,10 @@ impl<'de> Deserialize<'de> for DefaultAutoMode {
                 Ok(DefaultAutoMode::default())
             }
 
-            fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Self::Value, E> {
+            fn visit_str<E: serde::de::Error>(
+                self,
+                value: &str,
+            ) -> std::result::Result<Self::Value, E> {
                 let mode = AutoMode::parse(value).map_err(E::custom)?;
                 Ok(DefaultAutoMode {
                     chat: mode,
@@ -483,11 +484,7 @@ impl Default for TuiSettings {
             editor: None,
             status: vec![
                 StatusSegment::new(&["mode"], None, None),
-                StatusSegment::new(
-                    &["model", "reasoning", "agent", "session"],
-                    None,
-                    None,
-                ),
+                StatusSegment::new(&["model", "reasoning", "agent", "session"], None, None),
                 StatusSegment::new(&["tokens", "cost"], None, None),
             ],
             status_style: "blocks".into(),

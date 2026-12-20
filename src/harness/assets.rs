@@ -532,10 +532,7 @@ mod tests {
                     "tester",
                 ],
             ),
-            (
-                "read_tasks",
-                &["specifier", "planner", "backlogger"],
-            ),
+            ("read_tasks", &["specifier", "planner", "backlogger"]),
             ("read_deliverable", &["lead"]),
             ("read_task", &["planner", "backlogger", "lead"]),
             ("add_task", &["backlogger"]),
@@ -694,7 +691,11 @@ mod tests {
                 "read_tasks for {role}"
             );
             let has_deliverable = harness_role_tool_cap(role).contains(&"read_deliverable");
-            assert_eq!(has_deliverable, role == "lead", "read_deliverable for {role}");
+            assert_eq!(
+                has_deliverable,
+                role == "lead",
+                "read_deliverable for {role}"
+            );
         }
         assert!(!harness_role_tool_cap("dev").contains(&"read_tasks"));
         assert!(!harness_role_tool_cap("fixer").contains(&"read_tasks"));

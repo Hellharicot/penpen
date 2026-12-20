@@ -13,8 +13,8 @@ use crate::client::{Message, MessageContent, MessageRole};
 use crate::function::format_tool_detail;
 #[cfg(test)]
 use crate::render::MarkdownRender;
-use crate::utils::{extract_think_tag, strip_think_tag};
 use crate::utils::ui::{self, Message as UiMessage};
+use crate::utils::{extract_think_tag, strip_think_tag};
 
 #[cfg(test)]
 use anyhow::Result;
@@ -145,7 +145,11 @@ impl Session {
                 .filter(|m| m.role == MessageRole::User)
                 .count();
             let label = if compressed_turns > 0 {
-                let unit = if compressed_turns == 1 { "turn" } else { "turns" };
+                let unit = if compressed_turns == 1 {
+                    "turn"
+                } else {
+                    "turns"
+                };
                 format!("Compressed history ({compressed_turns} {unit})")
             } else {
                 "Compressed history".to_string()
@@ -390,7 +394,10 @@ mod tests {
         let shown = record(&[], || session.replay_history());
         assert!(shown.iter().any(|m| matches!(
             m,
-            UiMessage::HistoryDivider { compressed: true, .. }
+            UiMessage::HistoryDivider {
+                compressed: true,
+                ..
+            }
         )));
         assert!(shown.iter().any(|m| matches!(
             m,
@@ -407,7 +414,10 @@ mod tests {
         )));
         assert!(shown.iter().any(|m| matches!(
             m,
-            UiMessage::HistoryDivider { compressed: false, .. }
+            UiMessage::HistoryDivider {
+                compressed: false,
+                ..
+            }
         )));
         assert!(shown.iter().any(|m| matches!(
             m,

@@ -418,8 +418,7 @@ impl Ui for Terminal {
                 text,
             } => super::mascot::draw_mood(eye, fallback, &text),
             Message::Hello(lines) => super::mascot::draw_hello(&lines),
-            Message::ToolCall { name, detail }
-            | Message::HistoryToolCall { name, detail, .. } => {
+            Message::ToolCall { name, detail } | Message::HistoryToolCall { name, detail, .. } => {
                 println!("{}", paint(Role::Dim, &format!("{TOOLS} {name}")));
                 if !detail.is_empty() {
                     for line in detail.split('\n') {
@@ -445,7 +444,10 @@ impl Ui for Terminal {
                 }
             }
             Message::HistoryCompressedSummary(summary) => {
-                println!("{}", paint(Role::Dim, &format!("{ARCHIVE} Compressed summary")));
+                println!(
+                    "{}",
+                    paint(Role::Dim, &format!("{ARCHIVE} Compressed summary"))
+                );
                 for line in summary.lines() {
                     println!("{}", paint(Role::Dim, &format!("  │ {line}")));
                 }

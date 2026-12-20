@@ -371,8 +371,7 @@ fn entering_code_with_the_same_model_restores_client_reasoning() {
     let mut config = Conversation::default();
     let mut listed = ModelData::new("base");
     listed.reasoning = Some(json!("low"));
-    config.settings.providers.write().clients =
-        vec![ProviderEntry::new("mock", vec![listed])];
+    config.settings.providers.write().clients = vec![ProviderEntry::new("mock", vec![listed])];
     config.chat_model = "mock:base".to_string();
     config.code_model = Some("mock:base".to_string());
     config.model = Model::new("mock", "base");
@@ -486,14 +485,18 @@ fn an_agent_stays_in_the_folder_of_agents() {
         names.extend(["C:out", "C:\\out"]);
     }
     let mut config = Conversation::default();
-    config.use_agent_obj(Role::new("mine", "Be brief.")).unwrap();
+    config
+        .use_agent_obj(Role::new("mine", "Be brief."))
+        .unwrap();
     for name in names {
         assert!(config.save_agent(Some(name)).is_err(), "save {name:?}");
         assert!(config.new_agent(name).is_err(), "create {name:?}");
         assert!(config.upsert_agent(name).is_err(), "edit {name:?}");
     }
     // As given by the file of a session.
-    config.use_agent_obj(Role::new("../out", "Be brief.")).unwrap();
+    config
+        .use_agent_obj(Role::new("../out", "Be brief."))
+        .unwrap();
     assert!(config.save_agent(None).is_err());
     assert!(config.edit_agent().is_err());
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);

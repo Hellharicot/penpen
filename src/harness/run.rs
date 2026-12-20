@@ -316,7 +316,10 @@ pub fn supersede_task(dir: &Path, id: &str) -> Result<()> {
         return Ok(());
     }
     if task.status != TaskStatus::Pending {
-        bail!("Task `{id}` is {}: only pending work can be superseded", task.status.as_str());
+        bail!(
+            "Task `{id}` is {}: only pending work can be superseded",
+            task.status.as_str()
+        );
     }
     task.status = TaskStatus::Superseded;
     task.history.push("superseded".to_string());
@@ -754,10 +757,7 @@ mod tests {
         let runs = load_runs(&dir).unwrap();
         assert_eq!(runs["T-1"].lead_notes, "look in src/a.rs");
         assert_eq!(runs["T-1"].status, TaskStatus::Superseded);
-        assert_eq!(
-            runs["T-1"].history,
-            ["oracle `a` -> `b`", "superseded"]
-        );
+        assert_eq!(runs["T-1"].history, ["oracle `a` -> `b`", "superseded"]);
         assert_eq!(runs["T-2"].status, TaskStatus::Accepted);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -789,7 +789,12 @@ mod tests {
         let dir = tmp_dir("done-no-review");
         super::start_deliverable(&dir, "D-1", "base").unwrap();
         super::finish_deliverable(&dir, "D-1", false, "head").unwrap();
-        assert!(!super::deliverable_run(&dir, "D-1").unwrap().status.is_finished());
+        assert!(
+            !super::deliverable_run(&dir, "D-1")
+                .unwrap()
+                .status
+                .is_finished()
+        );
         super::finish_without_review(&dir, "D-1").unwrap();
         let run = super::deliverable_run(&dir, "D-1").unwrap();
         assert_eq!(run.status, super::DeliverableStatus::Done);

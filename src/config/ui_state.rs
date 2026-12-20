@@ -14,8 +14,7 @@ use std::sync::LazyLock;
 
 static FILE_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
-const HEADER: &str =
-    "# PenPen UI preferences — updated automatically when you toggle views or run `:auto default`.\n";
+const HEADER: &str = "# PenPen UI preferences — updated automatically when you toggle views or run `:auto default`.\n";
 
 /// Persisted interactive overrides for per-mode default auto-approval modes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,8 +197,14 @@ mod tests {
         };
         state.apply_to_settings(&settings);
 
-        assert!(!settings.display.read().show_thinking, "unset field keeps config value");
-        assert!(!settings.display.read().show_tools, "set field overrides config");
+        assert!(
+            !settings.display.read().show_thinking,
+            "unset field keeps config value"
+        );
+        assert!(
+            !settings.display.read().show_tools,
+            "set field overrides config"
+        );
         assert_eq!(settings.tui.read().default_auto_mode.chat, AutoMode::YesMan);
         assert_eq!(settings.tui.read().default_auto_mode.code, AutoMode::Test);
     }
