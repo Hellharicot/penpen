@@ -63,6 +63,7 @@ mod tests {
             .await
             .unwrap_err();
         let error = format!("{err:#}").to_lowercase();
-        assert!(error.contains("connection refused"), "{error}");
+        // Windows says "actively refused it" instead of "connection refused".
+        assert!(error.contains("refused"), "{error}");
     }
 }

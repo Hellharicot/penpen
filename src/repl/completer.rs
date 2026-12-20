@@ -395,7 +395,11 @@ pub fn complete_at_mention(line: &str, pos: usize) -> Option<Vec<CompletionCandi
         && !dir_prefix.starts_with('~')
         && !dir_prefix.starts_with("..")
     {
-        let files = list_workspace_files(searched_path);
+        let files = list_workspace_files(searched_path)
+            .into_iter()
+            .map(|path| path.replace(std::path::MAIN_SEPARATOR, "/"))
+            .collect::<Vec<_>>();
+        let dir_prefix = dir_prefix.replace(std::path::MAIN_SEPARATOR, "/");
         let candidates = fuzzy_filter(files, |s| s.as_str(), segment)
             .into_iter()
             .take(MAX_RESULTS)
