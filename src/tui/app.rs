@@ -874,6 +874,7 @@ impl TuiApp {
             let frame = self.idle.frame_at(now, idle_elapsed, blink_eye);
             self.mascot_offset = frame.pos_offset;
             if frame.action == mascot::IdleAction::Sleep {
+                self.speech = None;
                 return MascotPose::Idle(frame);
             }
             let due_quip =
@@ -3241,6 +3242,35 @@ mod tests {
             awake.speech.is_some(),
             "expected pre-sleep idle speech bubble at 100% chance"
         );
+    }
+
+    #[test]
+    fn sleeping_speech_removes_existing_bubble() {
+        use super::MascotPose;
+        use crate::utils::mascot::{self, Eye};
+        use std::time::Duration;
+
+        let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+        app.status.mascot_speech_chance = 100;
+        app.next_idle_quip_at = None;
+        mascot::set_mood(Eye::Open);
+
+        let sleep_at = app.last_activity + mascot::IDLE_SLEEP_DELAY;
+        app.speech = Some(mascot::SpeechBubble::new("Still visible", sleep_at));
+
+        let MascotPose::Idle(frame) = app.update_mascot_state(sleep_at) else {
+            panic!("expected Idle");
+        };
+        assert_eq!(frame.action, mascot::IdleAction::Sleep);
+        assert!(app.speech.is_none());
+
+        for offset in [Duration::from_millis(10), Duration::from_millis(20)] {
+            let MascotPose::Idle(frame) = app.update_mascot_state(sleep_at + offset) else {
+                panic!("expected Idle");
+            };
+            assert_eq!(frame.action, mascot::IdleAction::Sleep);
+            assert!(app.speech.is_none());
+        }
     }
 
     #[test]
