@@ -1682,6 +1682,305 @@ mod tests {
     }
 
     #[test]
+    fn code_session_date_edges() {
+        use crate::chat::session::Session;
+        use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+        use std::fs;
+
+        let config = agent_model_config();
+        config.settings.run.write().system_prompt_date = true;
+        let model = Model::retrieve_model(&config.settings.providers.read(), "mock:base").unwrap();
+
+        let new_session = |config: &AppContext, name: &str| {
+            let conversation = config.conversation.read();
+            Session::new(&conversation, Some(name))
+        };
+        let load_session = |config: &AppContext, name: &str, path: &std::path::Path| {
+            Session::load(&config.conversation.read(), name, path).unwrap()
+        };
+        let date_lines = |messages: &[Message]| {
+            messages
+                .iter()
+                .flat_map(|message| {
+                    message
+                        .content
+                        .to_text()
+                        .lines()
+                        .map(str::to_string)
+                        .collect::<Vec<_>>()
+                })
+                .filter(|line| line.starts_with("Current date:"))
+                .collect::<Vec<_>>()
+        };
+        let frozen_date = vec!["Current date: 2026-12-21".to_string()];
+        let build_request = |config: &AppContext,
+                             session: &mut Session,
+                             model: &Model,
+                             current_date: &str| {
+            let raw_before = serde_json::to_string(session.messages()).unwrap();
+            let data = build_subagent_completion_data_for_round_with_date(
+                config, session, model, &[], current_date,
+            );
+            assert_eq!(
+                serde_json::to_string(session.messages()).unwrap(),
+                raw_before,
+                "request construction must not mutate raw session history"
+            );
+            assert_eq!(date_lines(&data.messages), frozen_date);
+            let request_text = data
+                .messages
+                .iter()
+                .map(|message| message.content.to_text())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!request_text.contains("Current date: 2026-12-22"));
+            data
+        };
+
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-code-session-date-edges-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // A fresh session keeps one frozen date across repeated requests and a
+        // real save/load boundary, while only metadata is persisted.
+        let fresh_path = dir.join("fresh.yaml");
+        let mut fresh = new_session(&config, "fresh");
+        fresh.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("CODE system".to_string()),
+        ));
+        fresh.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("first CODE request".to_string()),
+        ));
+        let first = build_request(&config, &mut fresh, &model, "2026-12-21");
+        assert_eq!(fresh.prompt_date().as_deref(), Some("2026-12-21"));
+        assert!(date_lines(fresh.messages()).is_empty());
+        let repeated_first = build_request(&config, &mut fresh, &model, "2026-12-21");
+        assert_eq!(
+            serde_json::to_string(&repeated_first.messages).unwrap(),
+            serde_json::to_string(&first.messages).unwrap()
+        );
+
+        fresh.push_message(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("first CODE answer".to_string()),
+        ));
+        fresh.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("second CODE request".to_string()),
+        ));
+        let fresh_raw = serde_yaml_ng::to_string(fresh.messages()).unwrap();
+        assert!(!fresh_raw.contains("Current date:"));
+        fresh.save("fresh", &fresh_path, false).unwrap();
+        let fresh_yaml = fs::read_to_string(&fresh_path).unwrap();
+        let fresh_value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&fresh_yaml).unwrap();
+        assert_eq!(
+            fresh_value
+                .get("prompt_date")
+                .and_then(serde_yaml_ng::Value::as_str),
+            Some("2026-12-21")
+        );
+        assert!(!fresh_yaml.contains("Current date:"));
+        assert!(!fresh_yaml.contains("PROVIDER_PREFIX"));
+        assert_eq!(serde_yaml_ng::to_string(fresh.messages()).unwrap(), fresh_raw);
+
+        let mut loaded = load_session(&config, "fresh", &fresh_path);
+        assert_eq!(loaded.prompt_date().as_deref(), Some("2026-12-21"));
+        let second = build_request(&config, &mut loaded, &model, "2026-12-22");
+        let repeated_second = build_request(&config, &mut loaded, &model, "2026-12-22");
+        assert_eq!(
+            serde_json::to_string(&repeated_second.messages).unwrap(),
+            serde_json::to_string(&second.messages).unwrap()
+        );
+        let loaded_raw = serde_yaml_ng::to_string(loaded.messages()).unwrap();
+        assert!(!loaded_raw.contains("Current date:"));
+        assert!(!loaded_raw.contains("PROVIDER_PREFIX"));
+        loaded.save("fresh", &fresh_path, false).unwrap();
+        let fresh_yaml_after = fs::read_to_string(&fresh_path).unwrap();
+        let fresh_value_after: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(&fresh_yaml_after).unwrap();
+        assert_eq!(
+            fresh_value_after
+                .get("prompt_date")
+                .and_then(serde_yaml_ng::Value::as_str),
+            Some("2026-12-21")
+        );
+        assert!(!fresh_yaml_after.contains("Current date:"));
+        assert!(!fresh_yaml_after.contains("PROVIDER_PREFIX"));
+
+        // Legacy YAML without metadata initializes on the first explicit CODE
+        // request and never accepts the next request's date as a replacement.
+        let legacy_path = dir.join("legacy-without-metadata.yaml");
+        let mut legacy = new_session(&config, "legacy");
+        legacy.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("legacy question".to_string()),
+        ));
+        legacy.save("legacy", &legacy_path, false).unwrap();
+        let legacy_yaml = fs::read_to_string(&legacy_path).unwrap();
+        assert!(!legacy_yaml.contains("prompt_date:"));
+        assert!(!legacy_yaml.contains("Current date:"));
+        let mut legacy = load_session(&config, "legacy", &legacy_path);
+        assert_eq!(legacy.prompt_date(), None);
+        build_request(&config, &mut legacy, &model, "2026-12-21");
+        legacy.push_message(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("legacy answer".to_string()),
+        ));
+        legacy.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("legacy second question".to_string()),
+        ));
+        build_request(&config, &mut legacy, &model, "2026-12-22");
+        assert_eq!(legacy.prompt_date().as_deref(), Some("2026-12-21"));
+        let legacy_raw = serde_yaml_ng::to_string(legacy.messages()).unwrap();
+        assert!(!legacy_raw.contains("Current date:"));
+        legacy.save("legacy", &legacy_path, false).unwrap();
+        let legacy_yaml_after = fs::read_to_string(&legacy_path).unwrap();
+        let legacy_value_after: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(&legacy_yaml_after).unwrap();
+        assert_eq!(
+            legacy_value_after
+                .get("prompt_date")
+                .and_then(serde_yaml_ng::Value::as_str),
+            Some("2026-12-21")
+        );
+        assert!(!legacy_yaml_after.contains("Current date:"));
+        assert!(!legacy_yaml_after.contains("2026-12-22"));
+
+        // An old first-system date is adopted without rewriting the legacy raw
+        // message; a later save adds metadata but does not duplicate its line.
+        let adopted_path = dir.join("legacy-first-system-date.yaml");
+        let legacy_system = "legacy system\n\nCurrent date: 2026-12-21";
+        let mut adopted = new_session(&config, "adopted");
+        adopted.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text(legacy_system.to_string()),
+        ));
+        adopted.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("old question".to_string()),
+        ));
+        adopted.push_message(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("old answer".to_string()),
+        ));
+        adopted.save("adopted", &adopted_path, false).unwrap();
+        assert!(!fs::read_to_string(&adopted_path)
+            .unwrap()
+            .contains("prompt_date:"));
+        let mut adopted = load_session(&config, "adopted", &adopted_path);
+        assert_eq!(adopted.prompt_date(), None);
+        let adopted_raw = serde_yaml_ng::to_string(adopted.messages()).unwrap();
+        build_request(&config, &mut adopted, &model, "2026-12-22");
+        assert_eq!(adopted.prompt_date().as_deref(), Some("2026-12-21"));
+        assert_eq!(
+            serde_yaml_ng::to_string(adopted.messages()).unwrap(),
+            adopted_raw
+        );
+        assert_eq!(adopted.messages()[0].content.to_text(), legacy_system);
+        adopted.save("adopted", &adopted_path, false).unwrap();
+        let adopted_yaml = fs::read_to_string(&adopted_path).unwrap();
+        let adopted_value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&adopted_yaml).unwrap();
+        assert_eq!(
+            adopted_value
+                .get("prompt_date")
+                .and_then(serde_yaml_ng::Value::as_str),
+            Some("2026-12-21")
+        );
+        assert_eq!(adopted_yaml.matches("Current date: 2026-12-21").count(), 1);
+        assert!(!adopted_yaml.contains("Current date: 2026-12-22"));
+        assert_eq!(adopted.messages()[0].content.to_text(), legacy_system);
+
+        // A no-system provider receives the prefix, system content and frozen
+        // date only in its outgoing copy, including when a tool round is added.
+        let mut merged_model = model.clone();
+        merged_model.data_mut().no_system_message = true;
+        merged_model.data_mut().system_prompt_prefix = Some("PROVIDER_PREFIX".to_string());
+        let merged_path = dir.join("no-system-tool-round.yaml");
+        let mut merged = new_session(&config, "merged");
+        merged.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("raw system".to_string()),
+        ));
+        merged.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("earlier question".to_string()),
+        ));
+        merged.push_message(Message::new(
+            MessageRole::Assistant,
+            MessageContent::Text("earlier answer".to_string()),
+        ));
+        let merged_raw = serde_yaml_ng::to_string(merged.messages()).unwrap();
+        let initial_merged = build_request(&config, &mut merged, &merged_model, "2026-12-21");
+        assert!(initial_merged.messages.iter().all(|message| !message.role.is_system()));
+        let initial_text = initial_merged.messages[0].content.to_text();
+        assert!(initial_text.contains("Current date: 2026-12-21"));
+        assert!(initial_text.contains("PROVIDER_PREFIX"));
+        assert!(initial_text.contains("raw system"));
+        assert!(initial_text.contains("earlier question"));
+        assert_eq!(serde_yaml_ng::to_string(merged.messages()).unwrap(), merged_raw);
+
+        let call = ToolCall::new(
+            "code_tool".to_string(),
+            json!({"command": "pwd"}),
+            Some("call-1".to_string()),
+        );
+        let tool_round = MessageContentToolCalls::new(
+            vec![ToolResult::new(call, json!("tool output"))],
+            "calling tool".to_string(),
+        );
+        merged.push_message(Message::new(
+            MessageRole::Tool,
+            MessageContent::ToolCalls(tool_round),
+        ));
+        let merged_raw_with_tool = serde_yaml_ng::to_string(merged.messages()).unwrap();
+        let tool_data = build_request(&config, &mut merged, &merged_model, "2026-12-22");
+        assert!(tool_data.messages.iter().all(|message| !message.role.is_system()));
+        assert!(tool_data.messages.iter().any(|message| {
+            matches!(&message.content, MessageContent::ToolCalls(round) if round.tool_results.iter().any(|result| result.call.name == "code_tool"))
+        }));
+        assert!(merged.messages().iter().any(|message| {
+            matches!(&message.content, MessageContent::ToolCalls(round) if round.tool_results.iter().any(|result| result.call.name == "code_tool"))
+        }));
+        assert_eq!(tool_data.messages[0].role, MessageRole::User);
+        let merged_text = tool_data.messages[0].content.to_text();
+        assert!(merged_text.contains("Current date: 2026-12-21"));
+        assert!(merged_text.contains("PROVIDER_PREFIX"));
+        assert!(merged_text.contains("raw system"));
+        assert!(merged_text.contains("earlier question"));
+        assert!(!merged_text.contains("Current date: 2026-12-22"));
+        assert_eq!(
+            serde_yaml_ng::to_string(merged.messages()).unwrap(),
+            merged_raw_with_tool
+        );
+        let merged_raw_text = serde_yaml_ng::to_string(merged.messages()).unwrap();
+        assert!(!merged_raw_text.contains("Current date:"));
+        assert!(!merged_raw_text.contains("PROVIDER_PREFIX"));
+        assert_eq!(merged.messages()[0].content.to_text(), "raw system");
+        assert_eq!(merged.messages()[1].content.to_text(), "earlier question");
+        merged.save("merged", &merged_path, false).unwrap();
+        let merged_yaml = fs::read_to_string(&merged_path).unwrap();
+        let merged_value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&merged_yaml).unwrap();
+        assert_eq!(
+            merged_value
+                .get("prompt_date")
+                .and_then(serde_yaml_ng::Value::as_str),
+            Some("2026-12-21")
+        );
+        assert!(!merged_yaml.contains("Current date:"));
+        assert!(!merged_yaml.contains("PROVIDER_PREFIX"));
+        assert!(!merged_yaml.contains("2026-12-22"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn code_agent_reasoning_overrides_the_model_and_empty_settings_use_client_defaults() {
         use crate::config::settings::AgentSettings;
 
