@@ -869,16 +869,19 @@ impl TuiApp {
             if mascot::mood() != mascot::Eye::Open {
                 mascot::set_mood(mascot::Eye::Open);
             }
+            self.idle.sync_offset(self.mascot_offset);
+            let blink_eye = self.blink.eye_at(now, mascot::Eye::Open);
+            let frame = self.idle.frame_at(now, idle_elapsed, blink_eye);
+            self.mascot_offset = frame.pos_offset;
+            if frame.action == mascot::IdleAction::Sleep {
+                return MascotPose::Idle(frame);
+            }
             let due_quip =
                 self.speech.is_none() && self.next_idle_quip_at.is_none_or(|due| now >= due);
             if due_quip {
                 self.next_idle_quip_at = Some(now + mascot::random_idle_quip_delay());
                 self.trigger_mascot_speech(mascot::SpeechTrigger::Idle, now);
             }
-            self.idle.sync_offset(self.mascot_offset);
-            let blink_eye = self.blink.eye_at(now, mascot::Eye::Open);
-            let frame = self.idle.frame_at(now, idle_elapsed, blink_eye);
-            self.mascot_offset = frame.pos_offset;
             return MascotPose::Idle(frame);
         }
         let mood = mascot::mood();
@@ -3202,6 +3205,42 @@ mod tests {
             app.update_mascot_state(after_hop),
             MascotPose::Still(Eye::Open | Eye::Closed)
         ));
+    }
+
+    #[test]
+    fn sleeping_speech_suppresses_new_bubble() {
+        use super::MascotPose;
+        use crate::utils::mascot::{self, Eye};
+
+        let mut sleeping = TuiApp::new(EditStyle::Emacs, true, true);
+        sleeping.status.mascot_speech_chance = 100;
+        sleeping.speech = None;
+        sleeping.next_idle_quip_at = None;
+        mascot::set_mood(Eye::Open);
+
+        let sleep_at = sleeping.last_activity + mascot::IDLE_SLEEP_DELAY;
+        let MascotPose::Idle(frame) = sleeping.update_mascot_state(sleep_at) else {
+            panic!("expected Idle");
+        };
+        assert_eq!(frame.action, mascot::IdleAction::Sleep);
+        assert!(sleeping.speech.is_none());
+        assert!(sleeping.next_idle_quip_at.is_none());
+
+        let mut awake = TuiApp::new(EditStyle::Emacs, true, true);
+        awake.status.mascot_speech_chance = 100;
+        awake.speech = None;
+        awake.next_idle_quip_at = None;
+        mascot::set_mood(Eye::Open);
+
+        let idle_at = awake.last_activity + mascot::IDLE_FIRST_DELAY;
+        let MascotPose::Idle(frame) = awake.update_mascot_state(idle_at) else {
+            panic!("expected Idle");
+        };
+        assert_ne!(frame.action, mascot::IdleAction::Sleep);
+        assert!(
+            awake.speech.is_some(),
+            "expected pre-sleep idle speech bubble at 100% chance"
+        );
     }
 
     #[test]
