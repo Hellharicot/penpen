@@ -188,7 +188,6 @@ pub fn quit_requested() -> bool {
     QUIT_REQUESTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-#[cfg(test)]
 pub fn reset_quit_request() {
     QUIT_REQUESTED.store(false, std::sync::atomic::Ordering::Relaxed);
 }

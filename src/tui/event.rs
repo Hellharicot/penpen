@@ -299,6 +299,8 @@ pub enum TuiEvent {
     OpenBuildPrompt,
     /// Signals the TUI event loop to exit cleanly and restore the terminal.
     Shutdown,
+    /// Clears the Ctrl+D/background quit latch after a cancelled transaction.
+    ResetQuitRequest,
     /// Temporarily hands the terminal back to an external interactive process (editor).
     Suspend {
         ready: SyncSender<()>,

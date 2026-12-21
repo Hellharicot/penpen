@@ -1,4 +1,7 @@
-use crate::chat::session::{SOME_WITHOUT_PRICE, Session, check_session_name, dated_name};
+use crate::chat::session::{
+    SOME_WITHOUT_PRICE, QuitAction, QuitKind, Session, SessionQuitPlan, check_session_name,
+    dated_name,
+};
 use crate::chat::{
     AppContext, Conversation, Input, Request, Role, RoleLike, TokenUsage, chat_completions,
 };
@@ -14,6 +17,45 @@ use log::warn;
 use std::env;
 use std::path::{Path, PathBuf};
 const MAX_TRANSCRIPT_TOOL_CHARS: usize = 600;
+
+/// The session operation prepared for one conversation during a process quit.
+///
+/// Keeping the session-level plan here lets the runner finish collecting every
+/// tab's answer before any conversation is changed or removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConversationQuitPlan {
+    pub(crate) session_plan: Option<SessionQuitPlan>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_SESSIONS_DIR: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Test-only, thread-local session directory override.  Unlike changing the
+/// process environment, this cannot leak a temporary directory into another
+/// parallel test.
+#[cfg(test)]
+pub(crate) fn with_test_sessions_dir<T>(dir: PathBuf, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<PathBuf>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_SESSIONS_DIR.with(|slot| slot.replace(self.0.take()));
+        }
+    }
+    let previous = TEST_SESSIONS_DIR.with(|slot| slot.replace(Some(dir)));
+    let _reset = Reset(previous);
+    f()
+}
+
+impl ConversationQuitPlan {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.session_plan.as_ref().is_some_and(|plan| {
+            matches!(plan.action, QuitAction::Cancel(_))
+        })
+    }
+}
 
 pub(in crate::chat) const SUMMARIZE_PROMPT: &str = r#"You compress a chat transcript into a resumable state block. The transcript follows, one turn per line, prefixed "turn N USER:" / "turn N ASSISTANT:".
 "turn N TOOL:" lines are the tool calls that ran, with their results, shortened.
@@ -168,6 +210,10 @@ fn list_sessions_in(dir: &Path) -> Vec<String> {
 
 impl Conversation {
     pub fn sessions_dir(&self) -> PathBuf {
+        #[cfg(test)]
+        if let Some(dir) = TEST_SESSIONS_DIR.with(|slot| slot.borrow().clone()) {
+            return dir;
+        }
         match env::var(get_env_name("sessions_dir")) {
             Ok(value) => PathBuf::from(value),
             Err(_) => paths::local_path(paths::SESSIONS_DIR_NAME),
@@ -287,6 +333,62 @@ impl Conversation {
             .collect::<Vec<String>>()
             .join("");
         Ok(output)
+    }
+
+    /// Prepare this conversation's part of a process quit without changing it.
+    ///
+    /// CODE/DEV conversations are RAM-only and therefore produce a Keep plan.
+    /// A missing session is also a no-op; in particular, it must not cause a
+    /// prompt or an error while other tabs are being planned.
+    pub(crate) fn plan_conversation_quit(
+        &self,
+        kind: QuitKind,
+    ) -> Result<ConversationQuitPlan> {
+        let Some(session) = self.session.as_ref() else {
+            return Ok(ConversationQuitPlan { session_plan: None });
+        };
+        if self.working_mode.is_dev() {
+            return Ok(ConversationQuitPlan {
+                session_plan: Some(SessionQuitPlan {
+                    action: QuitAction::Keep,
+                    session_name: None,
+                    session_path: None,
+                    is_repl: false,
+                }),
+            });
+        }
+        let session_plan = session.plan_quit(
+            &self.sessions_dir(),
+            self.working_mode.is_repl(),
+            kind,
+        )?;
+        Ok(ConversationQuitPlan {
+            session_plan: Some(session_plan),
+        })
+    }
+
+    /// Apply a plan only after the runner has collected a complete transaction.
+    /// Save errors are returned before the session is taken, so a failed write
+    /// never turns into a successful removal.
+    pub(crate) fn commit_conversation_quit(
+        &mut self,
+        plan: ConversationQuitPlan,
+    ) -> Result<()> {
+        let Some(session_plan) = plan.session_plan else {
+            return Ok(());
+        };
+        if matches!(session_plan.action, QuitAction::Cancel(_)) {
+            return Ok(());
+        }
+        if let Some(session) = self.session.as_mut() {
+            session.commit_quit(session_plan)?;
+        }
+        if self.session.take().is_some() {
+            self.discontinuous_last_message();
+            self.tool_registry.write().active_toolkits.clear();
+            self.forget_turn();
+        }
+        Ok(())
     }
 
     pub fn exit_session(&mut self) -> Result<()> {
@@ -595,11 +697,115 @@ mod tests {
     };
     use crate::chat::TokenUsage;
     use crate::chat::role::RoleLike;
-    use crate::chat::session::Session;
+    use crate::chat::session::{QuitAction, QuitKind, Session};
     use crate::client::{Message, MessageContent, MessageRole, Model};
     use crate::config::WorkingMode;
+    use crate::utils::ui::recorder;
 
     use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_QUIT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn quit_test_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-conversation-quit-{label}-{}-{}",
+            std::process::id(),
+            NEXT_QUIT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn quit_conversation(name: Option<&str>, save_session: Option<bool>, dirty: bool) -> Conversation {
+        let mut config = Conversation::default();
+        let mut session = Session::new(&config, name);
+        if dirty {
+            // Change the policy once to mark a newly created session dirty,
+            // then restore the policy under test.
+            let current = session.save_session();
+            session.set_save_session(Some(!current.unwrap_or(false)));
+            session.set_save_session(save_session);
+        }
+        config.session = Some(session);
+        config
+    }
+
+    fn add_quit_message(config: &mut Conversation, text: &str) {
+        if let Some(session) = config.session.as_mut() {
+            session.messages_mut().push(Message::new(
+                MessageRole::User,
+                MessageContent::Text(text.into()),
+            ));
+        }
+    }
+
+    #[test]
+    fn quit_conversation_adapter_saves_then_removes_a_planned_session() {
+        let dir = quit_test_dir("save");
+        let mut config = quit_conversation(Some("alpha"), Some(false), true);
+        add_quit_message(&mut config, "save me");
+        let plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&["yes"], || {
+                plan = Some(config.plan_conversation_quit(QuitKind::Ask).unwrap());
+            });
+            plan.unwrap()
+        });
+        assert!(matches!(
+            plan.session_plan.as_ref().map(|p| p.action),
+            Some(QuitAction::Save(_))
+        ));
+        assert!(!dir.join("alpha.yaml").exists());
+        config
+            .commit_conversation_quit(plan)
+            .unwrap();
+        assert!(dir.join("alpha.yaml").exists());
+        assert!(config.session.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn quit_conversation_adapter_cancel_preserves_session_and_code_gates_writes() {
+        let dir = quit_test_dir("cancel-code");
+        let mut config = quit_conversation(Some("alpha"), None, true);
+        add_quit_message(&mut config, "do not lose this");
+        let plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(config.plan_conversation_quit(QuitKind::Ask).unwrap());
+            });
+            plan.unwrap()
+        });
+        assert!(plan.is_cancelled());
+        config.commit_conversation_quit(plan).unwrap();
+        assert!(config.session.is_some());
+        assert!(!dir.exists());
+
+        config.working_mode = WorkingMode::Dev;
+        let code_plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(config.plan_conversation_quit(QuitKind::Ask).unwrap());
+            });
+            plan.unwrap()
+        });
+        assert!(matches!(
+            code_plan.session_plan.as_ref().map(|p| p.action),
+            Some(QuitAction::Keep)
+        ));
+        config.commit_conversation_quit(code_plan).unwrap();
+        assert!(config.session.is_none());
+        assert!(!dir.exists());
+
+        let no_session = Conversation::default();
+        let no_session_plan = no_session
+            .plan_conversation_quit(QuitKind::Ask)
+            .unwrap();
+        assert!(no_session_plan.session_plan.is_none());
+        fs::remove_dir_all(dir).ok();
+    }
 
     fn session_with_usage() -> Conversation {
         let mut config = Conversation::default();

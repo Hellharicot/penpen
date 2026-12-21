@@ -25,7 +25,9 @@ pub use self::agents::{
 };
 pub use self::attachments::Attachments;
 pub use self::context::AppContext;
-pub(crate) use self::conversation::compress_code_session;
+pub(crate) use self::conversation::{ConversationQuitPlan, compress_code_session};
+#[cfg(test)]
+pub(crate) use self::conversation::with_test_sessions_dir;
 pub use self::conversation::{
     Conversation, Kind, LastMessage, ModelChoice, ModelStatus, Request, TokenUsage,
 };

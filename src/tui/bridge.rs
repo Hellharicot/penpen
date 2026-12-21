@@ -126,6 +126,10 @@ impl TuiHandle {
         self.send(TuiEvent::Shutdown);
     }
 
+    pub fn reset_quit_request(&self) {
+        self.send(TuiEvent::ResetQuitRequest);
+    }
+
     /// Sends a synchronous prompt request and waits for the TUI modal's reply.
     fn ask<T>(
         &self,

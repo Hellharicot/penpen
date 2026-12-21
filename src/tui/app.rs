@@ -1436,6 +1436,9 @@ impl TuiApp {
             TuiEvent::Shutdown => {
                 self.should_quit = true;
             }
+            TuiEvent::ResetQuitRequest => {
+                self.quit_requested = false;
+            }
             TuiEvent::Suspend { .. } => {
                 // Handled directly by the terminal runner loop before dispatch.
             }
