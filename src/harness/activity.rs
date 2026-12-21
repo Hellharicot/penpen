@@ -99,15 +99,10 @@ pub fn current_phase_str(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// What all the agents of the session spent, with rotated and legacy (`activity.csv`) rows.
+/// What all the agents of the session spent, including rotated `logs.csv.1` rows.
 pub fn total_usage(dir: &Path) -> TokenUsage {
     let mut total = TokenUsage::default();
-    let files = [
-        dir.join("activity.csv.1"),
-        dir.join("activity.csv"),
-        dir.join(format!("{ACTIVITY_FILE}.1")),
-        activity_path(dir),
-    ];
+    let files = [dir.join(format!("{ACTIVITY_FILE}.1")), activity_path(dir)];
     for path in files {
         let text = std::fs::read_to_string(path).unwrap_or_default();
         let event_col = text
@@ -254,17 +249,12 @@ pub fn take_last_log_dir() -> Option<PathBuf> {
 }
 
 pub fn has_activity_log(dir: &Path) -> bool {
-    [
-        ACTIVITY_FILE,
-        "logs.csv.1",
-        "activity.csv",
-        "activity.csv.1",
-    ]
-    .iter()
-    .any(|name| dir.join(name).exists())
+    [ACTIVITY_FILE, "logs.csv.1"]
+        .iter()
+        .any(|name| dir.join(name).exists())
 }
 
-/// Summarizes the harness log files in `dir` (including rotated and legacy `activity.csv`).
+/// Summarizes the harness log files in `dir` (including rotated `logs.csv.1`).
 /// Returns `Ok(None)` when no log file exists in `dir`.
 pub fn summarize_log(dir: &Path) -> Result<Option<String>> {
     let _guard = ACTIVITY_LOCK.lock().unwrap_or_else(|v| v.into_inner());
@@ -508,36 +498,6 @@ mod tests {
         // The ratio lives in the detail field: the CSV schema is unchanged, so the
         // row keeps exactly the header's field count (the detail has no comma here).
         assert_eq!(line.split(',').count(), ACTIVITY_HEADER.split(',').count());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn total_usage_combines_legacy_and_current_logs() {
-        let dir = temp_dir("legacy-total");
-        let legacy = format!(
-            "{ACTIVITY_HEADER}\n2026-01-01T00-00-00,build,p,D-1,dev,llm_round,,\"round 0, cache 10%\",m,100,10,5,105,0.500000\n"
-        );
-        fs::write(dir.join("activity.csv"), legacy).unwrap();
-        append_activity(
-            &dir,
-            100,
-            "p",
-            "dev",
-            "llm_round",
-            "",
-            "round 1",
-            "m",
-            200,
-            20,
-            7,
-            207,
-            0.25,
-        )
-        .unwrap();
-        let usage = super::total_usage(&dir);
-        assert_eq!((usage.input_tokens, usage.cached_tokens), (300, 30));
-        assert_eq!((usage.output_tokens, usage.cost_usd), (12, 0.75));
-        assert_eq!(usage.requests, 2);
         let _ = fs::remove_dir_all(&dir);
     }
 

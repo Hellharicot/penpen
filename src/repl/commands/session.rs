@@ -68,10 +68,7 @@ fn session_agent_hint(path: &std::path::Path) -> String {
         if line.starts_with("messages:") || line.starts_with("compressed_messages:") {
             break;
         }
-        if let Some(val) = line
-            .strip_prefix("agent:")
-            .or_else(|| line.strip_prefix("role_name:"))
-        {
+        if let Some(val) = line.strip_prefix("agent:") {
             let agent = val.trim().trim_matches('"').trim_matches('\'');
             if !agent.is_empty() {
                 return format!("agent: {agent}");

@@ -844,7 +844,6 @@ pub struct AgentSettings {
     pub compress_threshold: Option<usize>,
     pub compress_keep_last: Option<usize>,
     pub compress_merge: Option<bool>,
-    #[serde(alias = "max_rounds")]
     pub max_rounds_before_nudge: Option<i64>,
 }
 
@@ -889,7 +888,6 @@ pub struct HarnessSettings {
     pub language_servers: Vec<LanguageServerConfig>,
     pub language_server_timeout_secs: u64,
     /// Rounds per invocation before sending a wrap-up nudge (`-1` disables the nudge).
-    #[serde(alias = "max_rounds")]
     pub max_rounds_before_nudge: i64,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,

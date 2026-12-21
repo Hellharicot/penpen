@@ -75,11 +75,7 @@ pub struct Session {
     compress_merge: Option<bool>,
 
     /// The agent it talks with, brought back when the session is opened again.
-    #[serde(
-        rename = "agent",
-        alias = "role_name",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(rename = "agent", skip_serializing_if = "Option::is_none")]
     role_name: Option<String>,
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

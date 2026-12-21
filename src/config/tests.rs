@@ -206,21 +206,6 @@ code:
     assert_eq!(code.agents["specifier"], AgentSettings::default());
     drop(code);
 
-    let (legacy, _) = load(
-        r#"
-code:
-  max_rounds: 9
-  agents:
-    explorer:
-      max_rounds: 4
-"#,
-    );
-    let legacy_code = legacy.harness.read();
-    assert_eq!(legacy_code.max_rounds_before_nudge, 9);
-    assert_eq!(legacy_code.max_rounds_before_nudge_for("explorer"), 4);
-    assert_eq!(legacy_code.max_rounds_before_nudge_for("dev"), 9);
-    drop(legacy_code);
-
     let rev_comp = settings.compression_for_code_agent("_reviewer");
     assert_eq!(
         (rev_comp.threshold, rev_comp.keep_last, rev_comp.merge),

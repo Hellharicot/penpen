@@ -1,4 +1,4 @@
-//! Native Rust summary for PenPen `logs.csv` (and legacy `activity.csv`) harness logs.
+//! Native Rust summary for PenPen `logs.csv` harness logs.
 //!
 //! Reads rotated (`*.1`) and current log files in chronological order without spawning
 //! Python or any external process.
@@ -7,7 +7,6 @@ use anyhow::{Context, Result};
 use indexmap::IndexMap;
 use jiff::civil::DateTime;
 use serde_json::Value;
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
@@ -15,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use crate::harness::activity::WITHOUT_PRICE;
 
-/// Chronological order: legacy rotated/current, then current rotated/current.
-const LOG_FILE_CANDIDATES: &[&str] = &["activity.csv", "logs.csv"];
+/// Chronological order: rotated `logs.csv.1`, then current `logs.csv`.
+const LOG_FILE_CANDIDATES: &[&str] = &["logs.csv"];
 
 const TIMESTAMP_FMT: &str = "%Y-%m-%dT%H-%M-%S";
 
@@ -41,7 +40,6 @@ const EXPECTED_COLUMNS: &[&str] = &[
 const ANOMALY_EVENTS: &[&str] = &[
     "llm_retry",
     "max_rounds_nudge",
-    "max_rounds_reached",
     "compress",
     "interrupted",
     "acceptance_failed",
@@ -61,7 +59,7 @@ const MAX_FIELD_BYTES: usize = 16 * 1024 * 1024;
 
 const DEFAULT_TOP: usize = 10;
 
-/// Summarizes all log files in `dir` (legacy and current, rotated then current).
+/// Summarizes all log files in `dir` (rotated then current).
 /// Returns `Ok(None)` when no log file exists in `dir`.
 pub fn summarize_dir(dir: &Path) -> Result<Option<String>> {
     let files = resolve_dir_files(dir, true);
@@ -215,8 +213,6 @@ struct SubjectRow {
 struct CompressDeltaStats {
     measured_count: u64,
     measured_delta: i64,
-    estimated_count: u64,
-    estimated_delta: i64,
 }
 
 #[derive(Debug)]
@@ -273,16 +269,9 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
     let mut not_created_yet: u64 = 0;
     let mut not_created_yet_messages: IndexMap<String, u64> = IndexMap::new();
 
-    let mut last_round_input: HashMap<(String, String, String), u64> = HashMap::new();
-    // `Some((entry_idx, prev_inp))` tracks a single unambiguous legacy compress waiting for the
-    // next `llm_round`; `None` marks an ambiguous burst of legacy compresses for that key.
-    let mut pending_compress: HashMap<(String, String, String), Option<(usize, u64)>> =
-        HashMap::new();
     let mut compress_deltas = CompressDeltaStats {
         measured_count: 0,
         measured_delta: 0,
-        estimated_count: 0,
-        estimated_delta: 0,
     };
 
     let mut auto_by_tool: IndexMap<String, u64> = IndexMap::new();
@@ -419,32 +408,6 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                         .or_default()
                         .usage
                         .add(usage);
-
-                    let key = (lane.to_string(), subject.to_string(), role.to_string());
-                    if let Some(Some((entry_idx, prev_inp))) = pending_compress.remove(&key) {
-                        let delta = inp as i128 - prev_inp as i128;
-                        let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
-                        compress_deltas.estimated_count += 1;
-                        compress_deltas.estimated_delta =
-                            compress_deltas.estimated_delta.saturating_add(delta_i64);
-                        if let Some(entries) = anomalies.get_mut("compress")
-                            && let Some(entry) = entries.get_mut(entry_idx)
-                        {
-                            entry.detail = format!(
-                                "{} [est. input {} -> {} ({})]",
-                                entry.detail,
-                                fmt_int(prev_inp),
-                                fmt_int(inp),
-                                fmt_signed_int(delta_i64),
-                            );
-                        }
-                    }
-                    last_round_input.insert(key, inp);
-                }
-                "pilot_start" | "pilot_end" | "delegate_start" | "delegate_end" => {
-                    let key = (lane.to_string(), subject.to_string(), role.to_string());
-                    pending_compress.remove(&key);
-                    last_round_input.remove(&key);
                 }
                 "tool_call" => {
                     let name = non_empty_or(tool, "(unknown)");
@@ -515,40 +478,20 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
             }
 
             if let Some(&anomaly_key) = ANOMALY_EVENTS.iter().find(|&&k| k == event) {
-                let entries = anomalies.entry(anomaly_key).or_default();
-                let entry_idx = entries.len();
-                entries.push(AnomalyEntry {
+                anomalies.entry(anomaly_key).or_default().push(AnomalyEntry {
                     timestamp: ts_raw.to_string(),
                     subject: subject.to_string(),
                     role: role.to_string(),
                     detail: flatten(detail, 120),
                 });
-                if anomaly_key == "compress" {
-                    let key = (lane.to_string(), subject.to_string(), role.to_string());
-                    match parse_compress_detail(detail) {
-                        CompressDetail::Measured(before, after) => {
-                            pending_compress.remove(&key);
-                            let delta = after as i128 - before as i128;
-                            let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
-                            compress_deltas.measured_count += 1;
-                            compress_deltas.measured_delta =
-                                compress_deltas.measured_delta.saturating_add(delta_i64);
-                        }
-                        CompressDetail::MalformedMeasured => {
-                            pending_compress.remove(&key);
-                        }
-                        CompressDetail::Legacy => match pending_compress.entry(key) {
-                            Entry::Occupied(mut entry) => {
-                                // Two legacy compresses with no llm_round in between: ambiguous.
-                                entry.insert(None);
-                            }
-                            Entry::Vacant(entry) => {
-                                if let Some(&prev_inp) = last_round_input.get(entry.key()) {
-                                    entry.insert(Some((entry_idx, prev_inp)));
-                                }
-                            }
-                        },
-                    }
+                if anomaly_key == "compress"
+                    && let Some((before, after)) = parse_compress_detail(detail)
+                {
+                    let delta = after as i128 - before as i128;
+                    let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+                    compress_deltas.measured_count += 1;
+                    compress_deltas.measured_delta =
+                        compress_deltas.measured_delta.saturating_add(delta_i64);
                 }
             }
         }
@@ -1115,37 +1058,15 @@ fn parse_round_number(detail: &str) -> Option<u64> {
     digits.parse::<u64>().ok()
 }
 
-enum CompressDetail {
-    Measured(u64, u64),
-    MalformedMeasured,
-    Legacy,
-}
-
 /// Parses `from <before> to <after> tokens` from a `compress` event detail string.
-/// Distinguishes an absent `to` clause (legacy format) from a malformed measured row.
-fn parse_compress_detail(detail: &str) -> CompressDetail {
-    let Some((_, rest)) = detail.split_once("from ") else {
-        return CompressDetail::MalformedMeasured;
-    };
-    let Some((before_str, after_part)) = rest.split_once(" to ") else {
-        return if rest
-            .split_whitespace()
-            .next()
-            .is_some_and(|tok| !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_digit()))
-        {
-            CompressDetail::Legacy
-        } else {
-            CompressDetail::MalformedMeasured
-        };
-    };
+fn parse_compress_detail(detail: &str) -> Option<(u64, u64)> {
+    let (_, rest) = detail.split_once("from ")?;
+    let (before_str, after_part) = rest.split_once(" to ")?;
     let after_str = after_part.split_whitespace().next().unwrap_or("");
-    match (
-        before_str.trim().parse::<u64>(),
-        after_str.trim().parse::<u64>(),
-    ) {
-        (Ok(before), Ok(after)) => CompressDetail::Measured(before, after),
-        _ => CompressDetail::MalformedMeasured,
-    }
+    Some((
+        before_str.trim().parse::<u64>().ok()?,
+        after_str.trim().parse::<u64>().ok()?,
+    ))
 }
 
 fn fmt_signed_int(value: i64) -> String {
@@ -1407,25 +1328,14 @@ fn format_text(summary: &Summary, top: usize) -> String {
                 continue;
             };
             if *event == "compress" {
-                let mut delta_parts = Vec::new();
-                if summary.compress_deltas.measured_count > 0 {
-                    delta_parts.push(format!(
-                        "delta {} tokens across {}",
+                let suffix = if summary.compress_deltas.measured_count > 0 {
+                    format!(
+                        " (delta {} tokens across {})",
                         fmt_signed_int(summary.compress_deltas.measured_delta),
                         summary.compress_deltas.measured_count,
-                    ));
-                }
-                if summary.compress_deltas.estimated_count > 0 {
-                    delta_parts.push(format!(
-                        "est. input delta {} tokens across {}",
-                        fmt_signed_int(summary.compress_deltas.estimated_delta),
-                        summary.compress_deltas.estimated_count,
-                    ));
-                }
-                let suffix = if delta_parts.is_empty() {
-                    String::new()
+                    )
                 } else {
-                    format!(" ({})", delta_parts.join("; "))
+                    String::new()
                 };
                 lines.push(format!("  {event}: {}{suffix}", entries.len()));
             } else {
@@ -1862,19 +1772,6 @@ mod tests {
     }
 
     #[test]
-    fn directory_resolution_reads_legacy_and_current_in_order() {
-        let dir = temp_dir("legacy");
-        let legacy = dir.join("activity.csv");
-        write_rows(&legacy, &[]);
-        assert_eq!(resolve_dir_files(&dir, true), vec![legacy.clone()]);
-
-        let current = dir.join("logs.csv");
-        write_rows(&current, &[]);
-        assert_eq!(resolve_dir_files(&dir, true), vec![legacy, current]);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn terminal_control_sequences_are_sanitized() {
         let dir = temp_dir("sanitize");
         let log = dir.join("logs.csv");
@@ -2046,7 +1943,7 @@ mod tests {
         let log = dir.join("logs.csv");
         let rows = [
             ACTIVITY_HEADER.to_string(),
-            // Explorer: round 0 cold miss, legacy compress, next round estimates delta, round 2 hit.
+            // Explorer: round 0 cold miss, round 1 miss.
             activity_row(
                 "2026-12-19T12-55-00",
                 "plan",
@@ -2062,22 +1959,6 @@ mod tests {
                 100,
                 34600,
                 0.0040,
-            ),
-            activity_row(
-                "2026-12-19T12-55-10",
-                "plan",
-                "Phase 3 (Plan)",
-                "I-2",
-                "explorer",
-                "compress",
-                "",
-                "compressed session from 34500 tokens (threshold 32000)",
-                "mistral:nano",
-                0,
-                0,
-                0,
-                0,
-                0.0,
             ),
             activity_row(
                 "2026-12-19T12-55-20",
@@ -2171,8 +2052,6 @@ mod tests {
         assert_eq!(summary.top_not_created_yet.len(), 1);
         assert_eq!(summary.compress_deltas.measured_count, 1);
         assert_eq!(summary.compress_deltas.measured_delta, -17000);
-        assert_eq!(summary.compress_deltas.estimated_count, 1);
-        assert_eq!(summary.compress_deltas.estimated_delta, -14500);
 
         let text = format_text(&summary, 10);
         assert!(
@@ -2189,14 +2068,6 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("delta -17 000 tokens across 1"), "{text}");
-        assert!(
-            text.contains("est. input delta -14 500 tokens across 1"),
-            "{text}"
-        );
-        assert!(
-            text.contains("[est. input 34 500 -> 20 000 (-14 500)]"),
-            "{text}"
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2206,7 +2077,7 @@ mod tests {
         let log = dir.join("logs.csv");
         let rows = [
             ACTIVITY_HEADER.to_string(),
-            // Ambiguous legacy compress burst for role `planner`: must NOT fabricate an estimate.
+            // Planner rounds: cold miss, unknown detail, malformed measured compress, mid miss without price.
             activity_row(
                 "2026-12-19T12-00-00",
                 "plan",
@@ -2224,38 +2095,6 @@ mod tests {
                 0.001,
             ),
             activity_row(
-                "2026-12-19T12-00-01",
-                "plan",
-                "Phase 3 (Plan)",
-                "I-1",
-                "planner",
-                "compress",
-                "",
-                "compressed session from 10000 tokens (threshold 8000)",
-                "m",
-                0,
-                0,
-                0,
-                0,
-                0.0,
-            ),
-            activity_row(
-                "2026-12-19T12-00-02",
-                "plan",
-                "Phase 3 (Plan)",
-                "I-1",
-                "planner",
-                "compress",
-                "",
-                "compressed session from 10000 tokens (threshold 8000)",
-                "m",
-                0,
-                0,
-                0,
-                0,
-                0.0,
-            ),
-            activity_row(
                 "2026-12-19T12-00-03",
                 "plan",
                 "Phase 3 (Plan)",
@@ -2271,7 +2110,7 @@ mod tests {
                 4010,
                 0.0,
             ),
-            // Malformed measured compress row: must NOT fall back to legacy estimate.
+            // Malformed measured compress row: must NOT count as a measured delta.
             activity_row(
                 "2026-12-19T12-00-04",
                 "plan",
@@ -2304,7 +2143,7 @@ mod tests {
                 2010,
                 0.0,
             ),
-            // Session boundary clears pending legacy compress.
+            // Mixed priced/unpriced role `dev` so table overflow (limit=2) and `0.0020*` are covered.
             activity_row(
                 "2026-12-19T12-00-06",
                 "build",
@@ -2319,38 +2158,6 @@ mod tests {
                 0,
                 10,
                 5010,
-                0.0,
-            ),
-            activity_row(
-                "2026-12-19T12-00-07",
-                "build",
-                "Phase 4 (Exec)",
-                "D-1/T-1",
-                "dev",
-                "compress",
-                "",
-                "compressed session from 5000 tokens (threshold 4000)",
-                "m",
-                0,
-                0,
-                0,
-                0,
-                0.0,
-            ),
-            activity_row(
-                "2026-12-19T12-00-08",
-                "build",
-                "Phase 4 (Exec)",
-                "D-1/T-1",
-                "dev",
-                "delegate_end",
-                "dispatch_dev",
-                "delegation end",
-                "",
-                0,
-                0,
-                0,
-                0,
                 0.0,
             ),
             activity_row(
@@ -2408,7 +2215,6 @@ mod tests {
 
         let summary = summarize_files(&[log]).unwrap();
         assert_eq!(summary.compress_deltas.measured_count, 0);
-        assert_eq!(summary.compress_deltas.estimated_count, 0);
         assert_eq!(summary.total_errors, 1);
         assert_eq!(summary.not_created_yet, 0);
 

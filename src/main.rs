@@ -81,19 +81,6 @@ async fn main() -> Result<()> {
         return model_picker::choose_models().await;
     }
     first_run::ensure_clients().await?;
-    let legacy = crate::chat::legacy_agent_files();
-    if !legacy.is_empty() {
-        let dir = crate::config::paths::config_dir();
-        let title = format!(
-            "PenPen no longer reads these legacy files of '{}' \
-             (see docs/chat.md and docs/code-mode.md):",
-            dir.display()
-        );
-        crate::utils::ui::note(crate::utils::ui::Kind::Warning, &title);
-        for found in legacy {
-            crate::utils::ui::text(&format!("  {found}"));
-        }
-    }
     let working_mode = match cli.code {
         true => WorkingMode::Dev,
         false => WorkingMode::Repl,
