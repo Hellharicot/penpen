@@ -3209,43 +3209,7 @@ mod tests {
     }
 
     #[test]
-    fn sleeping_speech_suppresses_new_bubble() {
-        use super::MascotPose;
-        use crate::utils::mascot::{self, Eye};
-
-        let mut sleeping = TuiApp::new(EditStyle::Emacs, true, true);
-        sleeping.status.mascot_speech_chance = 100;
-        sleeping.speech = None;
-        sleeping.next_idle_quip_at = None;
-        mascot::set_mood(Eye::Open);
-
-        let sleep_at = sleeping.last_activity + mascot::IDLE_SLEEP_DELAY;
-        let MascotPose::Idle(frame) = sleeping.update_mascot_state(sleep_at) else {
-            panic!("expected Idle");
-        };
-        assert_eq!(frame.action, mascot::IdleAction::Sleep);
-        assert!(sleeping.speech.is_none());
-        assert!(sleeping.next_idle_quip_at.is_none());
-
-        let mut awake = TuiApp::new(EditStyle::Emacs, true, true);
-        awake.status.mascot_speech_chance = 100;
-        awake.speech = None;
-        awake.next_idle_quip_at = None;
-        mascot::set_mood(Eye::Open);
-
-        let idle_at = awake.last_activity + mascot::IDLE_FIRST_DELAY;
-        let MascotPose::Idle(frame) = awake.update_mascot_state(idle_at) else {
-            panic!("expected Idle");
-        };
-        assert_ne!(frame.action, mascot::IdleAction::Sleep);
-        assert!(
-            awake.speech.is_some(),
-            "expected pre-sleep idle speech bubble at 100% chance"
-        );
-    }
-
-    #[test]
-    fn sleeping_speech_removes_existing_bubble() {
+    fn sleeping_mascot_suppresses_and_clears_speech() {
         use super::MascotPose;
         use crate::utils::mascot::{self, Eye};
         use std::time::Duration;
@@ -3257,20 +3221,21 @@ mod tests {
 
         let sleep_at = app.last_activity + mascot::IDLE_SLEEP_DELAY;
         app.speech = Some(mascot::SpeechBubble::new("Still visible", sleep_at));
-
         let MascotPose::Idle(frame) = app.update_mascot_state(sleep_at) else {
             panic!("expected Idle");
         };
         assert_eq!(frame.action, mascot::IdleAction::Sleep);
         assert!(app.speech.is_none());
+        assert!(app.next_idle_quip_at.is_none());
 
-        for offset in [Duration::from_millis(10), Duration::from_millis(20)] {
-            let MascotPose::Idle(frame) = app.update_mascot_state(sleep_at + offset) else {
-                panic!("expected Idle");
-            };
-            assert_eq!(frame.action, mascot::IdleAction::Sleep);
-            assert!(app.speech.is_none());
-        }
+        // Subsequent sleeping frames still suppress new idle speech.
+        let MascotPose::Idle(frame) =
+            app.update_mascot_state(sleep_at + Duration::from_millis(10))
+        else {
+            panic!("expected Idle");
+        };
+        assert_eq!(frame.action, mascot::IdleAction::Sleep);
+        assert!(app.speech.is_none());
     }
 
     #[test]

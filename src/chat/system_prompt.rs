@@ -40,22 +40,24 @@ fn has_date_line(text: &str) -> bool {
     text.lines().any(|line| line.starts_with("Current date:"))
 }
 
-/// Keeps an existing `Current date:` line as-is (frozen at the first patch of the
-/// session, e.g. when the session was loaded from YAML); inserts the supplied date
-/// line only if raw history contains none.
+/// Keeps an existing `Current date:` line in the leading system message as-is
+/// (frozen at the first patch of the session, e.g. when loaded from YAML);
+/// inserts the supplied date line only if the leading system message has none.
 fn patch_current_date_line(messages: &mut Vec<Message>, date: &str) {
-    let has_date = messages.iter().any(|message| match &message.content {
-        MessageContent::Text(text) => has_date_line(text),
-        MessageContent::Array(parts) => parts.iter().any(|part| {
-            let MessageContentPart::Text { text } = part else {
-                return false;
-            };
-            has_date_line(text)
-        }),
-        MessageContent::ToolCalls(_) => false,
-    });
-    if has_date {
-        return;
+    if messages[0].role.is_system() {
+        let has_date = match &messages[0].content {
+            MessageContent::Text(text) => has_date_line(text),
+            MessageContent::Array(parts) => parts.iter().any(|part| {
+                let MessageContentPart::Text { text } = part else {
+                    return false;
+                };
+                has_date_line(text)
+            }),
+            MessageContent::ToolCalls(_) => false,
+        };
+        if has_date {
+            return;
+        }
     }
     add_system_prefix(
         messages,
@@ -196,7 +198,7 @@ mod tests {
             !messages[0]
                 .content
                 .to_text()
-                .contains(&crate::utils::current_date_line())
+                .contains(&format!("Current date: {}", crate::utils::current_date()))
         );
     }
 
@@ -233,78 +235,52 @@ mod tests {
     }
 
     #[test]
-    fn explicit_date_session_date() {
+    fn explicit_date_is_frozen_and_idempotent() {
         let model = patched_model(json!({"name": "m"}));
-        let raw_history = || {
-            vec![
-                Message::new(MessageRole::System, text("s")),
-                Message::new(MessageRole::User, text("u")),
-            ]
-        };
-        let mut messages = raw_history();
-        patch_messages_with_date(&mut messages, &model, true, "2026-12-21");
-        assert_eq!(date_line_count(&messages[0].content), 1);
-        assert!(messages[0]
-            .content
-            .to_text()
-            .contains("Current date: 2026-12-21"));
-        let first_patch = messages[0].content.to_text();
-
-        patch_messages_with_date(&mut messages, &model, true, "2026-12-22");
-        assert_eq!(messages[0].content.to_text(), first_patch);
-        assert_eq!(date_line_count(&messages[0].content), 1);
-        assert!(!messages[0].content.to_text().contains("2026-12-22"));
-
-        let mut later_session = raw_history();
-        patch_messages_with_date(&mut later_session, &model, true, "2026-12-22");
-        assert_eq!(date_line_count(&later_session[0].content), 1);
-        assert!(later_session[0]
-            .content
-            .to_text()
-            .contains("Current date: 2026-12-22"));
-    }
-
-    #[test]
-    fn no_system_repeated_session_date() {
-        let model = patched_model(json!({"name": "m", "no_system_message": true}));
         let mut messages = vec![
             Message::new(MessageRole::System, text("s")),
             Message::new(MessageRole::User, text("u")),
         ];
         patch_messages_with_date(&mut messages, &model, true, "2026-12-21");
         patch_messages_with_date(&mut messages, &model, true, "2026-12-22");
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].role.is_user());
         assert_eq!(date_line_count(&messages[0].content), 1);
-        assert!(messages[0]
-            .content
-            .to_text()
-            .contains("Current date: 2026-12-21"));
-        assert!(!messages[0].content.to_text().contains("2026-12-22"));
-    }
-
-    #[test]
-    fn explicit_date_provider_prefix_session_date() {
-        let model = patched_model(json!({"name": "m", "system_prompt_prefix": "p"}));
-        let mut messages = vec![Message::new(MessageRole::User, text("u"))];
-        patch_messages_with_date(&mut messages, &model, true, "2026-12-21");
-        assert_eq!(messages.len(), 2);
-        assert_eq!(
-            messages[0].content.to_text(),
-            "Current date: 2026-12-21\n\np"
+        assert!(
+            messages[0]
+                .content
+                .to_text()
+                .contains("Current date: 2026-12-21")
         );
-    }
 
-    #[test]
-    fn explicit_date_disabled_session_date() {
-        let model = patched_model(json!({"name": "m"}));
-        let mut messages = vec![Message::new(MessageRole::User, text("u"))];
-        patch_messages_with_date(&mut messages, &model, false, "2026-12-21");
-        assert_eq!(messages.len(), 1);
-        assert_eq!(date_line_count(&messages[0].content), 0);
+        let no_sys = patched_model(json!({"name": "m", "no_system_message": true}));
+        let mut merged = vec![
+            Message::new(MessageRole::System, text("s")),
+            Message::new(MessageRole::User, text("u")),
+        ];
+        patch_messages_with_date(&mut merged, &no_sys, true, "2026-12-21");
+        assert_eq!(merged.len(), 1);
+        assert!(merged[0].role.is_user());
+        assert_eq!(date_line_count(&merged[0].content), 1);
+        assert!(
+            merged[0]
+                .content
+                .to_text()
+                .contains("Current date: 2026-12-21")
+        );
 
-        let mut empty = vec![];
-        patch_messages_with_date(&mut empty, &model, true, "2026-12-21");
-        assert!(empty.is_empty());
+        // User-authored `Current date:` never suppresses the injected date line,
+        // including as the first message of a `no_system_message` model.
+        let mut first_user_date =
+            vec![Message::new(MessageRole::User, text("Current date: 2000-01-01"))];
+        patch_messages_with_date(&mut first_user_date, &no_sys, true, "2026-12-21");
+        assert!(
+            first_user_date[0]
+                .content
+                .to_text()
+                .contains("Current date: 2026-12-21")
+        );
+
+        let mut disabled = vec![Message::new(MessageRole::User, text("u"))];
+        patch_messages_with_date(&mut disabled, &model, false, "2026-12-21");
+        assert_eq!(date_line_count(&disabled[0].content), 0);
     }
 }

@@ -77,10 +77,6 @@ pub fn current_date() -> String {
     jiff::Zoned::now().date().to_string()
 }
 
-pub fn current_date_line() -> String {
-    format!("Current date: {}", current_date())
-}
-
 pub fn get_env_name(key: &str) -> String {
     format!("{}_{key}", env!("CARGO_CRATE_NAME"),).to_ascii_uppercase()
 }

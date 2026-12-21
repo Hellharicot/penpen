@@ -37,7 +37,7 @@ The `body` of the outline contains, each with exact `path/file:start-end` ranges
 - **Critical path**: the functions involved, in the order they run.
 - **To change**: each symbol to change or create, its exact line range, and what must be different, not how.
 - **Affected**: what uses these symbols, and whether it has to change or only to keep working.
-- **Tests**: those that cover these places (with file and range), and where new ones belong (prefer the matching domain test file — or a new focused test file — instead of appending unrelated tests to a large monolithic test file).
+- **Tests**: existing ones that cover these places (with file and range), and the minimal essential new test(s) needed for the changed contract (prefer updating an existing test or adding a short focused one in the matching domain test file rather than appending unrelated tests to a large monolithic test file; leave exhaustive edge cases to `_tester`).
 
 Keep it concise and factual. Only `write_outline` is needed to finish; once it succeeds, your turn ends automatically.
 </output_contract>
