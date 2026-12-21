@@ -6,7 +6,7 @@
 use crate::chat::session::Session;
 use crate::chat::{
     ANSWER_CUT, AppContext, Request, RoleLike, compress_code_session, eval_tool_calls,
-    patch_messages,
+    patch_messages_with_date,
 };
 use crate::client::{
     ChatCompletionsData, FunctionDeclaration, Message, MessageContent, MessageRole, Model,
@@ -369,6 +369,30 @@ pub fn build_subagent_completion_data(
         },
         stream,
     }
+}
+
+pub(crate) fn build_subagent_completion_data_for_round_with_date(
+    config: &AppContext,
+    session: &mut Session,
+    model: &Model,
+    functions: &[FunctionDeclaration],
+    current_date: &str,
+) -> ChatCompletionsData {
+    let system_prompt_date = config.settings.run.read().system_prompt_date;
+    let session_date = if system_prompt_date {
+        session.adopt_prompt_date();
+        session.initialize_prompt_date(current_date)
+    } else {
+        session.prompt_date()
+    };
+    let mut messages = session.messages().clone();
+    patch_messages_with_date(
+        &mut messages,
+        model,
+        system_prompt_date,
+        session_date.as_deref().unwrap_or(current_date),
+    );
+    build_subagent_completion_data(config, &messages, functions)
 }
 
 const LLM_MAX_ATTEMPTS: u32 = 3;
@@ -778,9 +802,13 @@ pub(crate) async fn run_subagent_session_inner(
         }
         let _round = round;
         round += 1;
-        let system_prompt_date = config.settings.run.read().system_prompt_date;
-        patch_messages(session.messages_mut(), &model, system_prompt_date);
-        let data = build_subagent_completion_data(config, session.messages(), &functions);
+        let data = build_subagent_completion_data_for_round_with_date(
+            config,
+            session,
+            &model,
+            &functions,
+            &crate::utils::current_date(),
+        );
         let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
             biased;
@@ -1157,9 +1185,10 @@ mod tests {
     use super::{
         AbortSignal, AppContext, ChatCompletionsData, Message, MessageContent, MessageRole, Model,
         Result, RoundNudge, SseHandler, SubagentPilotGuard, bail, build_subagent_completion_data,
-        build_subagent_functions, build_subagent_system_prompt, eval_tool_calls,
-        harness_role_tool_cap, is_aborted, is_delegate_tool, json, patch_messages,
-        resolve_subagent_model, subagent_chat_completions,
+        build_subagent_completion_data_for_round_with_date, build_subagent_functions,
+        build_subagent_system_prompt, eval_tool_calls, harness_role_tool_cap, is_aborted,
+        is_delegate_tool, json, patch_messages_with_date, resolve_subagent_model,
+        subagent_chat_completions,
     };
     use crate::client::FunctionDeclaration;
     use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
@@ -1460,7 +1489,15 @@ mod tests {
         // and the nudge is only injected once.
         let client = NudgeThenFinishClient::new(3);
         let (text, _in, _cached, _out, _new) =
-            run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
+            run_inner_with_mock(
+                &config,
+                "explorer",
+                &mut messages,
+                1,
+                None,
+                "2026-12-21",
+                &client,
+            )
                 .await
                 .expect("expected no blocking Err");
         assert_eq!(text, "clean wrapped response");
@@ -1493,6 +1530,7 @@ mod tests {
         messages: &mut Vec<Message>,
         max_rounds_before_nudge: i64,
         abort_signal: Option<AbortSignal>,
+        current_date: &str,
         client: &dyn crate::client::Client,
     ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
         let model = client.model().clone();
@@ -1531,7 +1569,7 @@ mod tests {
             }
             round += 1;
             let system_prompt_date = config.settings.run.read().system_prompt_date;
-            patch_messages(messages, &model, system_prompt_date);
+            patch_messages_with_date(messages, &model, system_prompt_date, current_date);
             let data = build_subagent_completion_data(config, messages, &functions);
             let output = client
                 .chat_completions(data)
@@ -1569,6 +1607,60 @@ mod tests {
             new_messages.push(assistant_msg);
         }
         Ok((final_text, total_in, total_cached, total_out, new_messages))
+    }
+
+    #[test]
+    fn code_session_date_midnight() {
+        use crate::chat::session::Session;
+
+        let config = AppContext::default();
+        config.settings.run.write().system_prompt_date = true;
+        let mut model = Model::new("mock", "code");
+        model.data_mut().no_system_message = true;
+        let mut session = Session::default();
+        session.push_message(Message::new(
+            MessageRole::System,
+            MessageContent::Text("CODE system".to_string()),
+        ));
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("first CODE request".to_string()),
+        ));
+
+        let build_request = |session: &mut Session, current_date: &str| {
+            let raw_before = serde_json::to_string(session.messages()).unwrap();
+            let data = build_subagent_completion_data_for_round_with_date(
+                &config,
+                session,
+                &model,
+                &[],
+                current_date,
+            );
+            assert_eq!(
+                serde_json::to_string(session.messages()).unwrap(),
+                raw_before,
+                "request construction must not mutate raw session history"
+            );
+            let request_text = data
+                .messages
+                .iter()
+                .map(|message| message.content.to_text())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let date_lines: Vec<&str> = request_text
+                .lines()
+                .filter(|line| line.starts_with("Current date:"))
+                .collect();
+            assert_eq!(date_lines, vec!["Current date: 2026-12-21"]);
+            assert!(!request_text.contains("Current date: 2026-12-22"));
+        };
+
+        build_request(&mut session, "2026-12-21");
+        session.push_message(Message::new(
+            MessageRole::User,
+            MessageContent::Text("second CODE request".to_string()),
+        ));
+        build_request(&mut session, "2026-12-22");
     }
 
     fn agent_model_config() -> AppContext {
