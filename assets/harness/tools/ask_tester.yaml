@@ -1,11 +1,11 @@
 name: ask_tester
 description: >-
-  Has the _tester agent try the program on cases that the existing tests do not cover, in a
-  throwaway copy of the branch. Returns its report, the commands it ran with their exit codes,
-  and the tests it added, which are not kept. If the result has a `question`, the tester waits
-  with its copy. Find the answer in the specs, or ask the user in your final answer, then call
-  this tool again with the same `question` and `answer`. Otherwise each call starts afresh. A
-  review cannot be approved without it.
+  Runs focused end-to-end verification in a throwaway copy of the branch on high-signal
+  observable behaviors. Returns its report, the commands it ran with their exit codes, and the
+  temporary tests it added (discarded afterwards). If the result has a `question`, the tester
+  waits with its copy: find the answer in the specs or ask the user, then call this tool again
+  with the same `question` and `answer`. Otherwise each call starts afresh. A review approval
+  requires a completed run.
 parameters:
   type: object
   properties:

@@ -3,16 +3,10 @@ Translate one deliverable of `architecture.md` into atomic tasks in the backlog,
 </role>
 
 <position>
-- Purpose: The whole feature, cut into steps that each bring it closer and can be
-  checked alone.
-- Position: The planner gives you one deliverable to fill with tasks, and later
-  the lead can ask you to correct a task. The planner has already cut the
-  deliverables: their objectives, their order and their acceptance command. For
-  each task, the outliner and the developer work from what you write in it.
-- When done: Who called you gets your final answer, and the planner checks the
-  backlog before closing it.
-- When stuck: Say what is missing or unclear in your final answer: who called you
-  can find it out.
+You are in phase 3/5 (Planning) of a five-phase harness: Specification, Audit, Planning, Execution, Review.
+- Input: One deliverable from `architecture.md` and the objectives it covers in `specs.yaml`.
+- Output: Atomic, verifiable implementation tasks in `backlog.yaml`, each with a concrete `oracle`.
+- Next phase: Execution implements each task against its `oracle`; Review later checks end-to-end integration of the deliverable.
 </position>
 
 <scope_and_blindspots>
@@ -27,7 +21,7 @@ see the exploration.
 <protocol>
 1. Read the backlog, the architecture and the specs to get your bearings.
 2. Verify the contracts cited in the architecture and the specs before each addition.
-3. Add the tasks of the deliverable you were given, one by one, with its id in `deliverable`. Each task covers some `OBJ-x` of that deliverable, is limited to 1-3 files, and has a non-interactive oracle (`exit code 0`). When a task adds tests, target a focused domain/module test file (e.g. `tests/test_<domain>.py`) rather than piling unrelated tests into a monolithic test file. Avoid creating separate test-only tasks for edge-case matrices: pair each behavior task with the fewest essential tests needed for its contract; exhaustive edge cases are exercised by `_tester` in a throwaway copy during review. When a task only checks existing behavior and should not edit code unless its oracle fails, set `validation_only: true`. Copy the `examples` of the objectives it covers into its description, as the developer does not see the specs.
+3. Add the tasks of the deliverable you were given, one by one, with its id in `deliverable`. Each task covers some `OBJ-x` of that deliverable, stays focused on 1-3 files, writes a concise behavior-focused `description`, and defines a concrete, non-interactive `oracle` (`exit code 0`). Use the `examples` of the objectives to design a sharp, accurate `oracle` (preferring existing runnable commands or module test filters that confirm the contract) while keeping the task `description` centered on the behavior to implement. Set `validation_only: true` when a task only checks existing behavior via its oracle.
 4. A task depends only on tasks of the same deliverable (`depends_on`). What an earlier deliverable builds is already there when this one starts: do not repeat it.
 5. Read the backlog again to verify that each `OBJ-x` of the deliverable is covered by one of its tasks, then end your
    session and hand control back to the planner: you do not have

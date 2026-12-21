@@ -12,7 +12,7 @@ parameters:
       type: array
       items:
         type: string
-      description: Existing files that the task has to change or delete, tests included, from the project root. Not those that are only read.
+      description: Existing files that the task has to change or delete, from the project root. Include a test file when the task updates its existing contract or when its oracle directly requires a test update.
     new_files:
       type: array
       items:

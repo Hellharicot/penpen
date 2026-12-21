@@ -456,12 +456,12 @@ mod tests {
     fn every_agent_knows_its_place() {
         for role in super::HARNESS_ROLES {
             let prompt = super::agent_messages(role).unwrap();
-            for item in [
-                "- Purpose: ",
-                "- Position: ",
-                "- When done: ",
-                "- When stuck: ",
-            ] {
+            assert!(
+                prompt.contains("five-phase harness")
+                    || prompt.contains("all five phases of the harness"),
+                "{role} lacks five-phase harness orientation"
+            );
+            for item in ["<position>", "- Input: ", "- Output: ", "</position>"] {
                 assert!(prompt.contains(item), "{role} lacks `{item}`");
             }
         }

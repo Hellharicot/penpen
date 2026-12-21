@@ -1,10 +1,9 @@
 name: run_read
 description: >-
-  Reads the project without asking the user. Runs at project root; chains with |, &&, ||, `;`, or leading `cd <dir> &&`. Max 500 chars.
-  Allowed: ls, cat, head, tail, nl, wc, du, stat, file, grep (-r only, not -R), rg, find (no -exec/-delete), sort, uniq, which, echo, printf, test, pwd, git (status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list, tag/branch list, rev-parse).
-  Line range recipe (no sed): `nl -ba <file> | tail -n +START | head -n COUNT`.
-  Refused: sed, awk, python3, cargo, binaries (e.g. target/debug/deps/*), variables, $(...), grep -R, redirections except `/dev/null` or `2>&1`, paths outside project. Dotfiles (e.g. .env, .github) and `.penpen/` are excluded unless `read_dotfiles: true` (PenPen's `.env` and `.penpen/` are never read).
-  Returns each command's exit code; fix refused commands instead of retrying.
+  Reads non-hidden files inside the project tree at the project root. Chains with |, &&, ||, `;`, or leading `cd <dir> &&` (max 500 chars).
+  Supported commands: ls, cat, head, tail, nl, wc, du, stat, file, grep (-r), rg, find (read-only flags), sort, uniq, which, echo, printf, test, pwd, git (status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list, tag/branch list, rev-parse).
+  Line range recipe: `nl -ba <file> | tail -n +START | head -n COUNT`.
+  Use literal arguments inside the project tree (no shell variables, substitutions, or file redirections; dotfiles and `.penpen/` are excluded by default); returns each command's exit code.
 parameters:
   type: object
   properties:

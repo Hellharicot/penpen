@@ -11,10 +11,10 @@ parameters:
       description: Short imperative title of the task.
     description:
       type: string
-      description: Detailed description of the task.
+      description: Concise description of the behavior and contract to implement.
     oracle:
       type: string
-      description: Command that succeeds (exit code 0) only when the task is done, e.g. cargo test parser. Only write a command whose syntax you are sure of, as it cannot be tried before the code exists (cargo test takes a single filter, several go after --, as in cargo test -- parse money). Only the command, without any other text, as the harness runs it to accept the task.
+      description: Command that succeeds (exit code 0) when the task behavior works, informed by the objective's examples, e.g. cargo test parser. Prefer a real runnable command or existing test suite target whose syntax is exact. Only the command itself.
     depends_on:
       type: array
       items:
