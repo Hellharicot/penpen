@@ -39,6 +39,7 @@ pub use self::input::Input;
 pub use self::role::{Role, RoleLike};
 pub use self::state_flags::{AssertState, StateFlags};
 pub use self::system_prompt::patch_messages;
+pub(crate) use self::system_prompt::patch_messages_with_date;
 pub use self::tools::{
     NativeToolkit, NativeTools, check_invalid_streak, eval_input_calls, eval_tool_calls,
 };
