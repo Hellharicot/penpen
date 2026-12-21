@@ -17,8 +17,8 @@ pub use self::reply::manage_attachments;
 
 use super::completer::extract_at_mention_paths;
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
+use super::QuitKind;
 use crate::chat::Attachments;
-use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
 use crate::utils::ui::show;
@@ -34,7 +34,7 @@ pub enum Flow {
     Continue,
     /// Displayed in a floating viewer window or external editor: omit trailing blank line in chat.
     Silent,
-    /// Legacy save-first exit (`:wq`) remains distinct from the new quit intent.
+    /// Legacy immediate exit retained while runner cleanup is migrated.
     Exit,
     Quit(QuitKind),
 }
@@ -177,8 +177,7 @@ fn commands() -> Vec<ReplCommand> {
 /// Runs one line typed in the REPL and returns its explicit flow.
 ///
 /// This is the flow-returning entry point for workers and the TUI. The handler
-/// supplies the flow directly; `:wq` intentionally retains its legacy save-first
-/// `Flow::Exit` behavior.
+/// supplies the flow directly; `:wq` returns the explicit save-and-quit intent.
 pub async fn run_repl_command_flow(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -411,8 +410,8 @@ mod tests {
     use super::{
         Flow, REPL_COMMANDS, find_command, run_plain_command, run_repl_command_flow, why_not,
     };
-    use crate::chat::session::QuitKind;
     use crate::chat::{AppContext, StateFlags};
+    use crate::repl::QuitKind;
     use crate::utils::create_abort_signal;
 
     use std::collections::HashSet;
@@ -600,6 +599,99 @@ mod tests {
         assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
         assert!(why(":clear", StateFlags::SESSION_EMPTY).contains("empty"));
         assert!(why(":compress", StateFlags::SESSION_EMPTY).contains("empty"));
+    }
+
+    async fn assert_wq_save_and_quit_flows(config: &AppContext) {
+        let expected = Flow::Quit(QuitKind::SaveAndQuit);
+        assert_eq!(
+            run_repl_command_flow(config, create_abort_signal(), ":wq")
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            run_plain_command(config, create_abort_signal(), ":wq").unwrap(),
+            expected
+        );
+    }
+
+    #[tokio::test]
+    async fn wq_existing_empty_chat_session_returns_save_and_quit_intent() {
+        let config = AppContext::default();
+        config.conversation.write().ensure_session();
+        assert!(
+            config
+                .conversation
+                .read()
+                .state()
+                .contains(StateFlags::SESSION_EMPTY)
+        );
+
+        assert_wq_save_and_quit_flows(&config).await;
+    }
+
+    #[tokio::test]
+    async fn wq_dirty_named_session_returns_intent_without_saving() {
+        let config = AppContext::default();
+        {
+            let mut conversation = config.conversation.write();
+            let mut session = crate::chat::session::Session::new(
+                &conversation,
+                Some("wq-dirty-named-session"),
+            );
+            // Changing this policy marks the session dirty without writing it.
+            session.set_save_session(Some(!session.save_session().unwrap_or(false)));
+            session.messages_mut().push(crate::client::Message::new(
+                crate::client::MessageRole::User,
+                crate::client::MessageContent::Text("unsaved changes".into()),
+            ));
+            conversation.session = Some(session);
+        }
+
+        assert_wq_save_and_quit_flows(&config).await;
+
+        let conversation = config.conversation.read();
+        let session = conversation.session.as_ref().unwrap();
+        assert_eq!(session.name(), Some("wq-dirty-named-session"));
+        assert!(session.dirty(), "intent-only handling must not save");
+        assert!(!session.is_empty(), "intent-only handling must not clear");
+        assert_eq!(session.messages().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wq_missing_session_is_rejected_by_both_apis() {
+        let config = AppContext::default();
+        let flow_error = run_repl_command_flow(&config, create_abort_signal(), ":wq")
+            .await
+            .unwrap_err();
+        assert_eq!(flow_error.to_string(), "There is no session to save");
+        let plain_error =
+            run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        assert_eq!(plain_error.to_string(), "There is no session to save");
+    }
+
+    #[tokio::test]
+    async fn wq_dev_mode_with_session_is_rejected_by_both_apis() {
+        let config = AppContext::default();
+        {
+            let mut conversation = config.conversation.write();
+            conversation.ensure_session();
+            conversation.working_mode = crate::config::WorkingMode::Dev;
+        }
+
+        let flow_error = run_repl_command_flow(&config, create_abort_signal(), ":wq")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            flow_error.to_string(),
+            "`:wq` is not possible in CODE mode"
+        );
+        let plain_error =
+            run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        assert_eq!(
+            plain_error.to_string(),
+            "`:wq` is not possible in CODE mode"
+        );
     }
 
     #[tokio::test]

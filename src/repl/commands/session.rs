@@ -1,6 +1,7 @@
 //! Sessions: conversations kept across messages, and saved on demand.
 use super::menu::{Choice, choose};
 use super::{Flow, Invocation, show_data_window};
+use crate::chat::session::QuitKind;
 use crate::chat::{Conversation, Kind};
 use crate::utils::abortable_run_with_spinner;
 use crate::utils::ui::{self, say};
@@ -108,11 +109,9 @@ pub fn save(call: &Invocation) -> Result<Flow> {
     Ok(Flow::Continue)
 }
 
-/// `:wq`: saves first, so a failed save keeps the REPL open. Leaving the REPL
-/// exits the session.
-pub fn save_and_exit(call: &Invocation) -> Result<Flow> {
-    save(call)?;
-    Ok(Flow::Exit)
+/// `:wq`: requests saving and quitting; the committed quit transaction does the save.
+pub fn save_and_exit(_call: &Invocation) -> Result<Flow> {
+    Ok(Flow::Quit(QuitKind::SaveAndQuit))
 }
 
 pub fn delete(call: &Invocation) -> Result<Flow> {
