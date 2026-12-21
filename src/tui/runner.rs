@@ -721,6 +721,9 @@ pub async fn run(
                             Ok(Flow::Exit) => {
                                 let _ = cmd_action_tx.send(UserAction::Quit);
                             }
+                            // Plain dispatch is migrated separately; the new
+                            // flow API is not used by this compatibility path.
+                            Ok(Flow::Quit(_)) => {}
                             Ok(Flow::Continue | Flow::Silent) => {}
                             Err(err) => {
                                 let first = err

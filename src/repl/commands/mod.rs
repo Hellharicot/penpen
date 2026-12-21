@@ -18,6 +18,7 @@ pub use self::reply::manage_attachments;
 use super::completer::extract_at_mention_paths;
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
 use crate::chat::Attachments;
+use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
 use crate::utils::ui::show;
@@ -33,7 +34,9 @@ pub enum Flow {
     Continue,
     /// Displayed in a floating viewer window or external editor: omit trailing blank line in chat.
     Silent,
+    /// Legacy save-first exit (`:wq`) remains distinct from the new quit intent.
     Exit,
+    Quit(QuitKind),
 }
 
 /// Displays read-only command output in a floating scrollable window in TUI mode (returning
@@ -171,17 +174,23 @@ fn commands() -> Vec<ReplCommand> {
     ]
 }
 
-/// Runs one line typed in the REPL. Returns whether to exit.
-pub async fn run_repl_command(
+/// Runs one line typed in the REPL and returns its explicit flow.
+///
+/// This is the flow-returning counterpart used while migrating the worker and
+/// plain entry points.  Only `:exit`/`:q` are translated to `Flow::Quit` here;
+/// `:wq` intentionally retains its legacy save-first `Flow::Exit` behavior.
+pub async fn run_repl_command_flow(
     config: &AppContext,
     abort_signal: AbortSignal,
     mut line: &str,
-) -> Result<bool> {
+) -> Result<Flow> {
     if let Ok(Some(captures)) = MULTILINE_RE.captures(line)
         && let Some(text_match) = captures.get(1)
     {
         line = text_match.as_str();
     }
+    let ask_quit = parse_command(line)
+        .is_some_and(|(cmd, _)| canonical_command(cmd) == ":exit");
     let flow = match parse_command(line) {
         Some((cmd, args)) => run_command(config, abort_signal, cmd, args).await?,
         None => {
@@ -189,13 +198,30 @@ pub async fn run_repl_command(
             Flow::Continue
         }
     };
-    if flow == Flow::Exit {
-        return Ok(true);
-    }
+    let flow = if ask_quit && flow == Flow::Exit {
+        Flow::Quit(QuitKind::Ask)
+    } else {
+        flow
+    };
     if flow == Flow::Continue {
         show!();
     }
-    Ok(false)
+    Ok(flow)
+}
+
+/// Runs one line typed in the REPL. Returns whether to exit.
+///
+/// This boolean wrapper is kept for the existing entry points until their
+/// migration to `run_repl_command_flow`.
+pub async fn run_repl_command(
+    config: &AppContext,
+    abort_signal: AbortSignal,
+    line: &str,
+) -> Result<bool> {
+    match run_repl_command_flow(config, abort_signal, line).await? {
+        Flow::Exit | Flow::Quit(_) => Ok(true),
+        Flow::Continue | Flow::Silent => Ok(false),
+    }
 }
 
 /// Sends what is no command, to the model or to the pilot of CODE mode.
@@ -404,8 +430,12 @@ fn why_not(command: &ReplCommand, state: S) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{REPL_COMMANDS, find_command, why_not};
-    use crate::chat::StateFlags;
+    use super::{
+        REPL_COMMANDS, Flow, find_command, run_repl_command, run_repl_command_flow, why_not,
+    };
+    use crate::chat::session::QuitKind;
+    use crate::chat::{AppContext, StateFlags};
+    use crate::utils::create_abort_signal;
 
     use std::collections::HashSet;
 
@@ -592,5 +622,21 @@ mod tests {
         assert!(why(":retry", StateFlags::DEV).contains("CODE mode"));
         assert!(why(":clear", StateFlags::SESSION_EMPTY).contains("empty"));
         assert!(why(":compress", StateFlags::SESSION_EMPTY).contains("empty"));
+    }
+
+    #[tokio::test]
+    async fn quit_commands_return_ask_flow_and_keep_boolean_compatibility() {
+        let config = AppContext::default();
+        for command in [":exit", ":q"] {
+            let flow = run_repl_command_flow(&config, create_abort_signal(), command)
+                .await
+                .unwrap();
+            assert_eq!(flow, Flow::Quit(QuitKind::Ask));
+            assert!(
+                run_repl_command(&config, create_abort_signal(), command)
+                    .await
+                    .unwrap()
+            );
+        }
     }
 }

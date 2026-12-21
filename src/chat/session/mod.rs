@@ -18,6 +18,42 @@ use crate::client::{Message, Model};
 use serde::{Deserialize, Serialize};
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+
+/// The kind of quit requested by the user.
+///
+/// `SaveAndQuit` is shared groundwork for the non-interactive save-and-quit
+/// command.  It is intentionally not wired to that command yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitKind {
+    Ask,
+    SaveAndQuit,
+}
+
+/// The session-local action selected while preparing a quit.
+///
+/// The optional boolean is the original confirmation answer.  Keeping it on
+/// the action makes the Yes/No/Escape mapping explicit and lossless.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuitAction {
+    Keep,
+    Save(Option<bool>),
+    Discard(Option<bool>),
+    Cancel(Option<bool>),
+}
+
+/// A read-only description of what committing a session quit may do.
+///
+/// Planning does not save or otherwise change the session.  The destination
+/// fields are populated only for a Save action; `is_repl` is retained so the
+/// commit can use the same output mode as the original session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionQuitPlan {
+    pub action: QuitAction,
+    pub session_name: Option<String>,
+    pub session_path: Option<PathBuf>,
+    pub is_repl: bool,
+}
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Session {

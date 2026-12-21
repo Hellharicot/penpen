@@ -1,5 +1,5 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
-use super::Session;
+use super::{QuitAction, QuitKind, Session, SessionQuitPlan};
 use crate::chat::Conversation;
 use crate::chat::conversation::format_cost;
 use crate::chat::role::RoleLike;
@@ -142,6 +142,83 @@ impl Session {
         }
     }
 
+    /// Prepare a quit without changing the session or writing a session file.
+    ///
+    /// In particular, the non-quit `save_session` policy must not bypass the
+    /// confirmation for a dirty REPL session.  An unnamed save destination is
+    /// chosen here, using the same collision-safe archive name as the existing
+    /// save path, so commit never needs to ask for another name.
+    pub fn plan_quit(
+        &self,
+        session_dir: &Path,
+        is_repl: bool,
+        kind: QuitKind,
+    ) -> Result<SessionQuitPlan> {
+        let keep = || SessionQuitPlan {
+            action: QuitAction::Keep,
+            session_name: None,
+            session_path: None,
+            is_repl,
+        };
+
+        // DEV/RAM-only sessions are not persisted.  Empty sessions are no-ops
+        // even when some other setting marked them dirty.
+        if self.is_empty() || !self.dirty || !is_repl {
+            return Ok(keep());
+        }
+
+        let action = match kind {
+            QuitKind::Ask => match ui::confirm("Save session?", false) {
+                Some(true) => QuitAction::Save(Some(true)),
+                Some(false) => QuitAction::Discard(Some(false)),
+                None => QuitAction::Cancel(None),
+            },
+            QuitKind::SaveAndQuit => QuitAction::Save(Some(true)),
+        };
+
+        let (session_name, session_path) = match action {
+            QuitAction::Save(_) => match self.name.clone() {
+                Some(name) => {
+                    let path = session_dir.join(format!("{name}.yaml"));
+                    (Some(name), Some(path))
+                }
+                None => {
+                    let archive_dir = session_dir.join("_");
+                    let dated = dated_name(&archive_dir);
+                    let path = archive_dir.join(format!("{dated}.yaml"));
+                    (Some(format!("_/{dated}")), Some(path))
+                }
+            },
+            QuitAction::Keep | QuitAction::Discard(_) | QuitAction::Cancel(_) => (None, None),
+        };
+
+        Ok(SessionQuitPlan {
+            action,
+            session_name,
+            session_path,
+            is_repl,
+        })
+    }
+
+    /// Commit a plan prepared by `plan_quit`.
+    ///
+    /// Only a planned Save writes.  Conversation removal and worker cleanup
+    /// belong to the caller; this session-level operation deliberately does
+    /// not call the old prompting `exit` path.  Keep, Discard, and Cancel leave
+    /// messages and the dirty flag untouched.
+    pub fn commit_quit(&mut self, plan: SessionQuitPlan) -> Result<()> {
+        if let QuitAction::Save(_) = plan.action {
+            let session_name = plan
+                .session_name
+                .context("A planned session quit save has no session name")?;
+            let session_path = plan
+                .session_path
+                .context("A planned session quit save has no session path")?;
+            self.save(&session_name, &session_path, plan.is_repl)?;
+        }
+        Ok(())
+    }
+
     pub fn exit(&mut self, session_dir: &Path, is_repl: bool) -> Result<()> {
         let save_session = self.save_session();
         if self.dirty && !self.is_empty() && save_session != Some(false) {
@@ -218,5 +295,160 @@ impl Session {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::client::{Message, MessageContent, MessageRole};
+    use crate::utils::ui::recorder;
+
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+    fn quit_temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "penpen-quit-{label}-{}-{}",
+            std::process::id(),
+            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn quit_session(
+        name: Option<&str>,
+        save_session: Option<bool>,
+        dirty: bool,
+        empty: bool,
+    ) -> Session {
+        let config = Conversation::default();
+        let mut session = Session::new(&config, name);
+        session.save_session = save_session;
+        if !empty {
+            session.messages_mut().push(Message::new(
+                MessageRole::User,
+                MessageContent::Text("unsaved question".into()),
+            ));
+        }
+        session.dirty = dirty;
+        session
+    }
+
+    #[test]
+    fn quit_plan_keeps_clean_and_empty_sessions_without_a_prompt() {
+        for (label, empty, dirty) in [("empty", true, true), ("clean", false, false)] {
+            let dir = quit_temp_dir(label);
+            let mut session = quit_session(Some("planned"), None, dirty, empty);
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+            });
+            let plan = plan.unwrap();
+            assert_eq!(plan.action, QuitAction::Keep);
+            session.commit_quit(plan).unwrap();
+            assert!(!dir.exists());
+            assert_eq!(session.dirty, dirty);
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn quit_plan_prompts_for_all_save_policies_and_preserves_answers() {
+        for save_session in [None, Some(true), Some(false)] {
+            for (answers, expected) in [
+                (vec!["yes"], QuitAction::Save(Some(true))),
+                (vec!["no"], QuitAction::Discard(Some(false))),
+                (vec![], QuitAction::Cancel(None)),
+            ] {
+                let dir = quit_temp_dir("answers");
+                let session = quit_session(Some("planned"), save_session, true, false);
+                let mut plan = None;
+                recorder::record(&answers, || {
+                    plan = Some(
+                        session
+                            .plan_quit(&dir, true, QuitKind::Ask)
+                            .unwrap(),
+                    );
+                });
+                let plan = plan.unwrap();
+                assert_eq!(plan.action, expected, "save_session={save_session:?}");
+                assert!(session.dirty);
+                assert_eq!(session.messages().len(), 1);
+                assert!(!dir.exists(), "planning must not write");
+                fs::remove_dir_all(dir).ok();
+            }
+        }
+    }
+
+    #[test]
+    fn quit_commit_saves_only_the_planned_destination() {
+        let dir = quit_temp_dir("commit-save");
+        let mut session = quit_session(Some("planned"), Some(false), true, false);
+        let mut plan = None;
+        recorder::record(&["yes"], || {
+            plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+        });
+        let plan = plan.unwrap();
+        let path = plan.session_path.clone().unwrap();
+        assert_eq!(path, dir.join("planned.yaml"));
+        assert!(!path.exists());
+
+        session.commit_quit(plan).unwrap();
+        assert!(path.exists());
+        assert!(!session.dirty);
+        assert_eq!(session.messages().len(), 1);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn quit_cancel_and_discard_preserve_session_state_and_do_not_write() {
+        for (answers, expected) in [
+            (vec![], QuitAction::Cancel(None)),
+            (vec!["no"], QuitAction::Discard(Some(false))),
+        ] {
+            let dir = quit_temp_dir("preserve");
+            let mut session = quit_session(Some("planned"), Some(true), true, false);
+            let mut plan = None;
+            recorder::record(&answers, || {
+                plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+            });
+            let plan = plan.unwrap();
+            assert_eq!(plan.action, expected);
+            session.commit_quit(plan).unwrap();
+            assert!(session.dirty);
+            assert_eq!(session.messages().len(), 1);
+            assert_eq!(session.messages()[0].content.to_text(), "unsaved question");
+            assert!(!dir.exists());
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn quit_save_and_quit_plan_is_non_interactive_and_uses_archive_destination() {
+        let dir = quit_temp_dir("save-and-quit");
+        let mut session = quit_session(None, Some(false), true, false);
+        let mut plan = None;
+        recorder::record(&[], || {
+            plan = Some(
+                session
+                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
+                    .unwrap(),
+            );
+        });
+        let plan = plan.unwrap();
+        assert_eq!(plan.action, QuitAction::Save(Some(true)));
+        let path = plan.session_path.clone().unwrap();
+        assert_eq!(path.parent(), Some(dir.join("_").as_path()));
+        assert!(!dir.exists(), "planning must not create directories");
+
+        session.commit_quit(plan).unwrap();
+        assert!(path.exists());
+        assert!(!session.dirty);
+        fs::remove_dir_all(dir).ok();
     }
 }
