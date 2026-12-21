@@ -2,7 +2,7 @@ use crate::chat::attachments::Attachments;
 use crate::chat::delegate::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
 use crate::chat::session::{Session, mask_old_tool_outputs};
-use crate::chat::{AppContext, Conversation, patch_messages};
+use crate::chat::{AppContext, Conversation, patch_messages, patch_messages_with_date};
 use crate::client::{
     ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
     MessageContentPart, MessageContentToolCalls, MessageRole, Model, ToolResult, init_client,
@@ -141,6 +141,30 @@ impl Input {
         model: &Model,
         stream: bool,
     ) -> Result<ChatCompletionsData> {
+        self.prepare_completion_data_with_date(model, stream, &crate::utils::current_date())
+    }
+
+    pub(crate) fn prepare_completion_data_with_date(
+        &self,
+        model: &Model,
+        stream: bool,
+        current_date: &str,
+    ) -> Result<ChatCompletionsData> {
+        let system_prompt_date = self.config.settings.run.read().system_prompt_date;
+        let session_date = {
+            let mut conversation = self.config.conversation.write();
+            self.session_mut(&mut conversation.session)
+                .map(|session| {
+                    if system_prompt_date {
+                        session.adopt_prompt_date();
+                        session.initialize_prompt_date(current_date)
+                    } else {
+                        session.prompt_date()
+                    }
+                })
+                .flatten()
+        };
+
         let mut messages = self.build_messages()?;
         if self
             .session(&self.config.conversation.read().session)
@@ -149,8 +173,11 @@ impl Input {
             let keep = self.config.settings.tools.read().tool_output_mask_keep_last;
             mask_old_tool_outputs(&mut messages, keep);
         }
-        let system_prompt_date = self.config.settings.run.read().system_prompt_date;
-        patch_messages(&mut messages, model, system_prompt_date);
+        if let Some(date) = session_date {
+            patch_messages_with_date(&mut messages, model, system_prompt_date, &date);
+        } else {
+            patch_messages(&mut messages, model, system_prompt_date);
+        }
         let conversation = self.config.conversation.read();
         let session = self.session(&conversation.session);
         let is_compressed = session

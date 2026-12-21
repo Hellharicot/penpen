@@ -709,6 +709,92 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn chat_session_date_midnight() {
+    use crate::chat::session::Session;
+    use crate::client::Message;
+
+    let mut config = Conversation::default();
+    config.chat_model = "openai:gpt-4o".to_string();
+    config.model = Model::new("openai", "gpt-4o");
+    {
+        use crate::config::providers::{ModelData, ProviderEntry};
+        config.settings.providers.write().clients =
+            vec![ProviderEntry::new("openai", vec![ModelData::new("gpt-4o")])];
+    }
+    let global = AppContext::new(config);
+    global.settings.run.write().system_prompt_date = true;
+    {
+        let mut conversation = global.conversation.write();
+        conversation.session = Some(Session::new(&conversation, Some("midnight")));
+    }
+
+    let model = Model::new("openai", "gpt-4o");
+    let date_lines = |messages: &[Message]| {
+        messages
+            .iter()
+            .flat_map(|message| {
+                message
+                    .content
+                    .to_text()
+                    .lines()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|line| line.starts_with("Current date:"))
+            .collect::<Vec<_>>()
+    };
+    let raw_messages = || {
+        global
+            .conversation
+            .read()
+            .session
+            .as_ref()
+            .unwrap()
+            .messages()
+            .clone()
+    };
+
+    let first = Input::from_str(&global, "first question", None);
+    let raw_before_first = raw_messages();
+    let first_data = first
+        .prepare_completion_data_with_date(&model, false, "2026-12-21")
+        .unwrap();
+    assert_eq!(
+        date_lines(&first_data.messages),
+        vec!["Current date: 2026-12-21"]
+    );
+    assert_eq!(
+        serde_yaml_ng::to_string(&raw_messages()).unwrap(),
+        serde_yaml_ng::to_string(&raw_before_first).unwrap()
+    );
+    assert!(date_lines(&raw_messages()).is_empty());
+
+    {
+        let mut conversation = global.conversation.write();
+        conversation.before_chat_completion(&first).unwrap();
+        conversation
+            .after_chat_completion(&first, "first answer", &[])
+            .unwrap();
+    }
+    let raw_before_second = raw_messages();
+    assert!(date_lines(&raw_before_second).is_empty());
+
+    let second = Input::from_str(&global, "second question", None);
+    let second_data = second
+        .prepare_completion_data_with_date(&model, false, "2026-12-22")
+        .unwrap();
+    assert_eq!(
+        date_lines(&second_data.messages),
+        vec!["Current date: 2026-12-21"]
+    );
+    assert_eq!(
+        serde_yaml_ng::to_string(&raw_messages()).unwrap(),
+        serde_yaml_ng::to_string(&raw_before_second).unwrap()
+    );
+    assert!(date_lines(&raw_messages()).is_empty());
+}
+
 /// `prepare_completion_data` must mask old tool outputs in the copy sent to the
 /// model while leaving the persisted session untouched.
 #[test]
