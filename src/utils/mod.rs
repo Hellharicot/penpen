@@ -73,8 +73,12 @@ pub fn now() -> String {
     jiff::Timestamp::now().to_string()
 }
 
+pub fn current_date() -> String {
+    jiff::Zoned::now().date().to_string()
+}
+
 pub fn current_date_line() -> String {
-    format!("Current date: {}", jiff::Zoned::now().date())
+    format!("Current date: {}", current_date())
 }
 
 pub fn get_env_name(key: &str) -> String {

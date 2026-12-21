@@ -111,6 +111,7 @@ impl Session {
         self.cost_is_incomplete = false;
         self.cost_is_estimated = false;
         self.context_tokens = None;
+        self.prompt_date = None;
         self.dirty = true;
         self.update_tokens();
     }
@@ -181,7 +182,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::client::{MessageContentToolCalls, ToolCall, ToolResult};
+    use crate::client::{MessageContentPart, MessageContentToolCalls, ToolCall, ToolResult};
     use serde_json::Value;
 
     fn session_with_turns(turns: usize) -> Session {
@@ -319,5 +320,112 @@ mod tests {
         assert_eq!(texts, ["summary", "msg6", "reply6", "nouveau"]);
         assert_eq!(built.last().unwrap().role, MessageRole::User);
         assert_eq!(built.last().unwrap().content.to_text(), "nouveau");
+    }
+
+    #[test]
+    fn session_date_metadata() {
+        let mut session = Session::default();
+        session.role_prompt = "unchanged role prompt".into();
+        session.messages = vec![
+            Message::new(
+                MessageRole::System,
+                MessageContent::Text("Current date: 2026-12-21\nsystem prompt".into()),
+            ),
+            Message::new(
+                MessageRole::User,
+                MessageContent::Text("raw question".into()),
+            ),
+        ];
+        let raw_messages = serde_json::to_string(&session.messages).unwrap();
+
+        assert_eq!(session.prompt_date(), None);
+        assert!(!session.dirty());
+        assert_eq!(
+            session.adopt_prompt_date(),
+            Some("2026-12-21".to_string())
+        );
+        assert!(session.dirty());
+        assert_eq!(serde_json::to_string(&session.messages).unwrap(), raw_messages);
+        assert_eq!(session.role_prompt, "unchanged role prompt");
+
+        // Once frozen, later dates and repeated operations neither replace it nor dirty it.
+        session.dirty = false;
+        assert_eq!(
+            session.initialize_prompt_date("2026-12-22"),
+            Some("2026-12-21".to_string())
+        );
+        assert_eq!(session.adopt_prompt_date(), Some("2026-12-21".to_string()));
+        assert!(!session.dirty());
+        let mut cloned_date = session.prompt_date().unwrap();
+        cloned_date.push_str(" changed");
+        assert_eq!(session.prompt_date(), Some("2026-12-21".to_string()));
+        assert!(!session.dirty());
+        assert_eq!(serde_json::to_string(&session.messages).unwrap(), raw_messages);
+        assert_eq!(session.role_prompt, "unchanged role prompt");
+
+        session.clear_messages();
+        assert_eq!(session.prompt_date(), None);
+        assert!(session.messages.is_empty());
+        assert!(session.dirty());
+        assert_eq!(session.role_prompt, "unchanged role prompt");
+
+        session.dirty = false;
+        assert_eq!(
+            session.initialize_prompt_date("2026-12-22"),
+            Some("2026-12-22".to_string())
+        );
+        assert!(session.dirty());
+        assert_eq!(session.prompt_date(), Some("2026-12-22".to_string()));
+        session.dirty = false;
+        assert_eq!(
+            session.initialize_prompt_date("2026-12-23"),
+            Some("2026-12-22".to_string())
+        );
+        assert!(!session.dirty());
+    }
+
+    #[test]
+    fn session_date_array_adoption_validates_without_touching_prompts() {
+        let mut session = Session::default();
+        session.messages.push(Message::new(
+            MessageRole::System,
+            MessageContent::Text("Current date: 2026-02-30".into()),
+        ));
+        assert_eq!(session.adopt_prompt_date(), None);
+        assert!(!session.dirty());
+
+        session.messages[0].content = MessageContent::Array(vec![
+            MessageContentPart::Text {
+                text: "system prompt".into(),
+            },
+            MessageContentPart::Text {
+                text: "Current date: 2026-12-21".into(),
+            },
+        ]);
+        let raw_messages = serde_json::to_string(&session.messages).unwrap();
+        assert_eq!(
+            session.adopt_prompt_date(),
+            Some("2026-12-21".to_string())
+        );
+        assert!(session.dirty());
+        assert_eq!(serde_json::to_string(&session.messages).unwrap(), raw_messages);
+    }
+
+    #[test]
+    fn session_date_serde_default_and_round_trip() {
+        let old_yaml = serde_yaml_ng::to_string(&Session::default()).unwrap();
+        assert!(!old_yaml.contains("prompt_date"));
+        let loaded: Session = serde_yaml_ng::from_str(&old_yaml).unwrap();
+        assert_eq!(loaded.prompt_date(), None);
+        assert!(!loaded.dirty());
+
+        let mut persisted = loaded;
+        persisted.initialize_prompt_date("2026-12-21");
+        let yaml = serde_yaml_ng::to_string(&persisted).unwrap();
+        assert!(yaml.contains("prompt_date: 2026-12-21"));
+        assert!(!yaml.contains("Current date:"));
+        let round_tripped: Session = serde_yaml_ng::from_str(&yaml).unwrap();
+        assert_eq!(round_tripped.prompt_date(), Some("2026-12-21".to_string()));
+        assert!(!round_tripped.dirty());
     }
 }

@@ -83,6 +83,8 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub compressed_up_to: usize,
     messages: Vec<Message>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_date: Option<String>,
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     data_urls: HashMap<String, String>,
     #[serde(default)]
@@ -143,6 +145,59 @@ impl Session {
         session.set_role(role);
         session.dirty = false;
         session
+    }
+
+    /// The date frozen for this conversation, if it has already been initialized.
+    pub(crate) fn prompt_date(&self) -> Option<String> {
+        self.prompt_date.clone()
+    }
+
+    /// Freezes an explicitly supplied current date for this conversation.
+    pub(crate) fn initialize_prompt_date(&mut self, current_date: &str) -> Option<String> {
+        let date = Self::valid_prompt_date(current_date);
+        self.set_prompt_date(date);
+        self.prompt_date()
+    }
+
+    /// Adopts the date from the first system message of an older session.
+    pub(crate) fn adopt_prompt_date(&mut self) -> Option<String> {
+        let date = self.messages.first().and_then(|message| {
+            if !message.role.is_system() {
+                return None;
+            }
+            message.content.to_text().lines().find_map(|line| {
+                line.strip_prefix("Current date:")
+                    .and_then(|date| Self::valid_prompt_date(date.trim()))
+            })
+        });
+        self.set_prompt_date(date);
+        self.prompt_date()
+    }
+
+    fn set_prompt_date(&mut self, date: Option<String>) {
+        if self.prompt_date.is_none() {
+            if let Some(date) = date {
+                self.prompt_date = Some(date);
+                self.dirty = true;
+            }
+        }
+    }
+
+    fn valid_prompt_date(date: &str) -> Option<String> {
+        let bytes = date.as_bytes();
+        if bytes.len() == 10
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+            && date.parse::<jiff::civil::Date>().is_ok()
+        {
+            Some(date.to_string())
+        } else {
+            None
+        }
     }
 
     pub fn is_empty(&self) -> bool {
