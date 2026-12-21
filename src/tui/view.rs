@@ -1656,8 +1656,11 @@ fn draw_circuit_pane(
     };
 
     let buf = app.buffer_mut(circuit);
-    let mut lines = buf.render_lines(inner_w, user_block_w, &palette, color, show_thinking);
-    if lines.is_empty() {
+    buf.ensure_rendered(inner_w, user_block_w, &palette, color, show_thinking);
+    let base_total = buf.rendered_line_count();
+    let mut extra_lines: Vec<RatLine<'static>> = Vec::new();
+    let mut extra_copy_lines: Vec<CopyLine> = Vec::new();
+    if base_total == 0 {
         let idle_msg = match circuit {
             CircuitId::Plan => Some(
                 "Plan circuit is idle. In CODE mode, once specs are locked, audit and planning stream here.",
@@ -1671,8 +1674,8 @@ fn draw_circuit_pane(
             CircuitId::Design | CircuitId::Chat(_) => None,
         };
         if let Some(msg) = idle_msg {
-            lines.push(RatLine::from(RatSpan::styled(msg, dim)));
-            buf.last_copy_lines.push(CopyLine::chrome(msg.to_string()));
+            extra_lines.push(RatLine::from(RatSpan::styled(msg, dim)));
+            extra_copy_lines.push(CopyLine::chrome(msg.to_string()));
         }
     }
     let live_activity: Option<(String, Instant)> = if let Some((msg, since)) = &buf.spinner {
@@ -1706,15 +1709,16 @@ fn draw_circuit_pane(
                 RatSpan::styled(format!("({timer})"), timer_style),
             ])
         };
-        buf.last_copy_lines
-            .push(CopyLine::chrome(spinner_line.to_string()));
-        lines.push(spinner_line);
+        extra_copy_lines.push(CopyLine::chrome(spinner_line.to_string()));
+        extra_lines.push(spinner_line);
     }
+    buf.set_extra_copy_lines(&extra_copy_lines);
 
-    let total = lines.len();
+    let total = base_total + extra_lines.len();
     let max_scroll = total.saturating_sub(inner_h);
     let scroll_top = buf.resolve_scroll_top(total, inner_h, inner_w);
     let scrolled = buf.scroll_from_bottom;
+    let visible = buf.rendered_slice_with_extras(scroll_top, inner_h, &extra_lines);
 
     let pane_label = app.circuit_display_label(circuit);
     let mut title = format!(" {pane_label} ");
@@ -1730,7 +1734,6 @@ fn draw_circuit_pane(
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let visible: Vec<RatLine<'static>> = lines.into_iter().skip(scroll_top).take(inner_h).collect();
     frame.render_widget(Paragraph::new(visible), inner);
 
     let selectable_w = if total > inner_h {

@@ -133,6 +133,7 @@ struct ReplyCache {
     effective_show_thinking: bool,
     color: bool,
     palette: Palette,
+    resolved_code_bg: Color,
     thinking_len: usize,
     answer_len: usize,
     thinking_body: Vec<RenderedLine>,
@@ -182,6 +183,49 @@ enum Entry {
     Error(String),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct BufferRenderKey {
+    width: u16,
+    user_block_width: u16,
+    palette: Palette,
+    resolved_code_bg: Color,
+    color: bool,
+    show_thinking: bool,
+}
+
+#[derive(Debug, Default)]
+struct BufferRenderCache {
+    key: Option<BufferRenderKey>,
+    lines: Vec<RatLine<'static>>,
+    /// Starting visual line index in `lines` / `last_copy_lines` for each entry in `entries`.
+    entry_offsets: Vec<usize>,
+    /// Length of `last_copy_lines` matching `lines` (excluding transient idle/spinner lines).
+    base_copy_len: usize,
+    /// Formatted timer strings captured for live entries `(entry_idx, label)` so timers tick
+    /// accurately without rebuilding earlier history.
+    live_timers: Vec<(usize, String)>,
+    /// Lowest entry index that needs to be re-rendered on the next draw, if any.
+    dirty_from: Option<usize>,
+}
+
+fn live_entry_timer_label(entry: Option<&Entry>) -> Option<String> {
+    match entry? {
+        Entry::ToolCall {
+            started_at,
+            duration: None,
+            historical: false,
+            ..
+        } => Some(format_elapsed(started_at.elapsed())),
+        Entry::Reply {
+            thinking,
+            thinking_started: Some(ts),
+            thinking_duration: None,
+            ..
+        } if !thinking.trim().is_empty() => Some(format_elapsed(ts.elapsed())),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct CircuitBuffer {
     entries: Vec<Entry>,
@@ -195,9 +239,17 @@ pub struct CircuitBuffer {
     pub spinner: Option<(String, Instant)>,
     pub busy: bool,
     pub unread: usize,
+    render_cache: BufferRenderCache,
 }
 
 impl CircuitBuffer {
+    fn mark_dirty_from(&mut self, idx: usize) {
+        self.render_cache.dirty_from = Some(match self.render_cache.dirty_from {
+            Some(prev) => prev.min(idx),
+            None => idx,
+        });
+    }
+
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -234,22 +286,28 @@ impl CircuitBuffer {
         self.last_copy_lines.clear();
         self.fold_anchors.clear();
         self.unread = 0;
+        self.render_cache = BufferRenderCache::default();
     }
 
     pub fn push_user(&mut self, text: String) {
+        let idx = self.entries.len();
         self.entries.push(Entry::User {
             text,
             compressed: false,
         });
+        self.mark_dirty_from(idx);
         self.scroll_from_bottom = 0;
     }
 
     pub fn push_command(&mut self, text: String) {
+        let idx = self.entries.len();
         self.entries.push(Entry::Command(text));
+        self.mark_dirty_from(idx);
         self.scroll_from_bottom = 0;
     }
 
     pub fn push_message(&mut self, message: Message) {
+        let idx = self.entries.len();
         match message {
             Message::ToolCall { name, detail } => {
                 self.entries.push(Entry::ToolCall {
@@ -311,11 +369,13 @@ impl CircuitBuffer {
             }
             other => self.entries.push(Entry::Message(other)),
         }
+        self.mark_dirty_from(idx);
     }
 
     /// Freezes the elapsed duration of the most recent unfinished tool call (LIFO for nested calls).
     pub fn tool_end(&mut self) {
-        for entry in self.entries.iter_mut().rev() {
+        let mut updated = None;
+        for (idx, entry) in self.entries.iter_mut().enumerate().rev() {
             if let Entry::ToolCall {
                 started_at,
                 duration,
@@ -325,14 +385,19 @@ impl CircuitBuffer {
                 && duration.is_none()
             {
                 *duration = Some(started_at.elapsed());
-                return;
+                updated = Some(idx);
+                break;
             }
+        }
+        if let Some(idx) = updated {
+            self.mark_dirty_from(idx);
         }
     }
 
     /// Safety net when a turn ends: ensures no tool call remains stuck in the running state.
     pub fn finish_active_tools(&mut self) {
-        for entry in &mut self.entries {
+        let mut first_updated = None;
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
             if let Entry::ToolCall {
                 started_at,
                 duration,
@@ -342,7 +407,11 @@ impl CircuitBuffer {
                 && duration.is_none()
             {
                 *duration = Some(started_at.elapsed());
+                first_updated.get_or_insert(idx);
             }
+        }
+        if let Some(idx) = first_updated {
+            self.mark_dirty_from(idx);
         }
     }
 
@@ -385,18 +454,25 @@ impl CircuitBuffer {
     }
 
     pub fn push_styled(&mut self, lines: Vec<StyledLine>) {
+        let idx = self.entries.len();
         self.entries.push(Entry::Styled(lines));
+        self.mark_dirty_from(idx);
     }
 
     pub fn push_step(&mut self, text: String) {
+        let idx = self.entries.len();
         self.entries.push(Entry::Step(text));
+        self.mark_dirty_from(idx);
     }
 
     pub fn push_error(&mut self, text: String) {
+        let idx = self.entries.len();
         self.entries.push(Entry::Error(text));
+        self.mark_dirty_from(idx);
     }
 
     pub fn start_line(&mut self) {
+        let mut updated = false;
         if let Some(Entry::Reply {
             streaming,
             started_at,
@@ -416,10 +492,15 @@ impl CircuitBuffer {
             if finished_duration.is_none() {
                 *finished_duration = Some(started_at.elapsed());
             }
+            updated = true;
+        }
+        if updated {
+            self.mark_dirty_from(self.entries.len() - 1);
         }
     }
 
     pub fn stream_start(&mut self) {
+        let idx = self.entries.len();
         self.entries.push(Entry::Reply {
             thinking: String::new(),
             answer: String::new(),
@@ -433,12 +514,14 @@ impl CircuitBuffer {
             historical: false,
             cache: None,
         });
+        self.mark_dirty_from(idx);
     }
 
     pub fn stream_chunk(&mut self, chunk: StreamChunk) {
         if !self.is_streaming() && !matches!(chunk, StreamChunk::Done) {
             self.stream_start();
         }
+        let mut updated = false;
         if let Some(Entry::Reply {
             thinking,
             answer,
@@ -479,10 +562,16 @@ impl CircuitBuffer {
                     *cache = None;
                 }
             }
+            updated = true;
+        }
+        if updated {
+            self.mark_dirty_from(self.entries.len() - 1);
         }
     }
 
     pub fn stream_end(&mut self) {
+        let last_idx = self.entries.len().checked_sub(1);
+        let mut updated = false;
         if let Some(Entry::Reply {
             thinking,
             answer,
@@ -505,9 +594,15 @@ impl CircuitBuffer {
                 *finished_duration = Some(started_at.elapsed());
             }
             *cache = None;
+            updated = true;
             if thinking.is_empty() && answer.is_empty() {
                 self.entries.pop();
             }
+        }
+        if updated
+            && let Some(idx) = last_idx
+        {
+            self.mark_dirty_from(idx);
         }
     }
 
@@ -572,7 +667,7 @@ impl CircuitBuffer {
         else {
             return false;
         };
-        match self.entries.get_mut(entry_idx) {
+        let changed = match self.entries.get_mut(entry_idx) {
             Some(Entry::ToolCall { detail, folded, .. }) if !detail.is_empty() => {
                 *folded = !*folded;
                 true
@@ -593,26 +688,37 @@ impl CircuitBuffer {
                 true
             }
             _ => false,
+        };
+        if changed {
+            self.mark_dirty_from(entry_idx);
         }
+        changed
     }
 
     /// Folds or unfolds all tool-call detail blocks and sets the default for new tool calls (`Alt+T`).
     pub fn set_all_tools_folded(&mut self, folded: bool) {
         self.default_fold_tools = folded;
-        for entry in &mut self.entries {
+        let mut first_changed = None;
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
             if let Entry::ToolCall {
                 detail, folded: f, ..
             } = entry
                 && !detail.is_empty()
+                && *f != folded
             {
                 *f = folded;
+                first_changed.get_or_insert(idx);
             }
+        }
+        if let Some(idx) = first_changed {
+            self.mark_dirty_from(idx);
         }
     }
 
     /// Resets per-reply reasoning fold overrides when the user toggles global `Alt+R`.
     pub fn clear_thinking_fold_overrides(&mut self) {
-        for entry in &mut self.entries {
+        let mut first_changed = None;
+        for (idx, entry) in self.entries.iter_mut().enumerate() {
             if let Entry::Reply {
                 thinking_folded,
                 cache,
@@ -621,7 +727,11 @@ impl CircuitBuffer {
                 && thinking_folded.take().is_some()
             {
                 *cache = None;
+                first_changed.get_or_insert(idx);
             }
+        }
+        if let Some(idx) = first_changed {
+            self.mark_dirty_from(idx);
         }
     }
 
@@ -635,14 +745,154 @@ impl CircuitBuffer {
         color: bool,
         show_thinking: bool,
     ) -> Vec<RatLine<'static>> {
+        self.ensure_rendered(width, user_block_width, palette, color, show_thinking);
+        self.render_cache.lines.clone()
+    }
+
+    /// Returns the number of cached visual lines for `self.entries` (without transient extras).
+    pub fn rendered_line_count(&self) -> usize {
+        self.render_cache.lines.len()
+    }
+
+    /// Replaces any transient trailing copy lines (e.g. idle notice or live spinner) without
+    /// rebuilding the cached history copy lines.
+    pub fn set_extra_copy_lines(&mut self, extras: &[CopyLine]) {
+        self.last_copy_lines
+            .truncate(self.render_cache.base_copy_len);
+        self.last_copy_lines.extend_from_slice(extras);
+    }
+
+    /// Clones only the viewport slice `[scroll_top, scroll_top + height)` from the cached buffer
+    /// lines followed by any transient trailing lines (e.g. idle notice or live spinner).
+    pub fn rendered_slice_with_extras(
+        &self,
+        scroll_top: usize,
+        height: usize,
+        extras: &[RatLine<'static>],
+    ) -> Vec<RatLine<'static>> {
+        let end = scroll_top.saturating_add(height);
+        let base_len = self.render_cache.lines.len();
+        let mut visible = Vec::with_capacity(height.min(base_len.saturating_add(extras.len())));
+        if scroll_top < base_len {
+            let base_end = end.min(base_len);
+            visible.extend_from_slice(&self.render_cache.lines[scroll_top..base_end]);
+        }
+        if end > base_len && !extras.is_empty() {
+            let extra_start = scroll_top.saturating_sub(base_len);
+            if extra_start < extras.len() {
+                let extra_end = end.saturating_sub(base_len).min(extras.len());
+                visible.extend_from_slice(&extras[extra_start..extra_end]);
+            }
+        }
+        visible
+    }
+
+    /// Ensures the cached visual lines, `fold_anchors`, and base `last_copy_lines` are up to
+    /// date for the given layout parameters. When nothing changed (or only the tail changed),
+    /// earlier entries are reused without re-rendering or cloning.
+    pub fn ensure_rendered(
+        &mut self,
+        width: u16,
+        user_block_width: u16,
+        palette: &Palette,
+        color: bool,
+        show_thinking: bool,
+    ) {
+        let resolved_code_bg = palette.color(Role::CodeBg);
+        let key = BufferRenderKey {
+            width,
+            user_block_width,
+            palette: palette.clone(),
+            resolved_code_bg,
+            color,
+            show_thinking,
+        };
+        let key_changed = self.render_cache.key.as_ref() != Some(&key);
+        let mut dirty_from = if key_changed {
+            Some(0)
+        } else {
+            self.render_cache.dirty_from.take()
+        };
+        self.render_cache.dirty_from = None;
+
+        // Check live elapsed timers only when not already rebuilding from an earlier entry.
+        let cached_len = self.render_cache.entry_offsets.len();
+        if cached_len < self.entries.len() {
+            dirty_from = Some(dirty_from.map_or(cached_len, |p| p.min(cached_len)));
+        } else if cached_len > self.entries.len() {
+            dirty_from = Some(
+                dirty_from
+                    .map_or(self.entries.len(), |p| p.min(self.entries.len())),
+            );
+        }
+        if dirty_from != Some(0) {
+            for &(idx, ref prev_label) in &self.render_cache.live_timers {
+                if dirty_from.is_some_and(|d| idx >= d) {
+                    continue;
+                }
+                let cur_label = live_entry_timer_label(self.entries.get(idx));
+                if cur_label.as_deref() != Some(prev_label.as_str()) {
+                    dirty_from = Some(dirty_from.map_or(idx, |p| p.min(idx)));
+                }
+            }
+        }
+
+        let Some(raw_start) = dirty_from else {
+            // Cache hit: drop any transient trailing copy lines left from a previous frame.
+            self.last_copy_lines
+                .truncate(self.render_cache.base_copy_len);
+            return;
+        };
+
+        let start = if key_changed {
+            0
+        } else {
+            raw_start
+                .min(self.render_cache.entry_offsets.len())
+                .min(self.entries.len())
+        };
+
+        if start == 0 {
+            self.render_cache.lines.clear();
+            self.last_copy_lines.clear();
+            self.render_cache.entry_offsets.clear();
+            self.fold_anchors.clear();
+            self.render_cache.live_timers.clear();
+        } else if start < self.render_cache.entry_offsets.len() {
+            let cut_line = self.render_cache.entry_offsets[start];
+            self.render_cache.lines.truncate(cut_line);
+            self.last_copy_lines.truncate(cut_line);
+            self.render_cache.entry_offsets.truncate(start);
+            while self
+                .fold_anchors
+                .last()
+                .is_some_and(|&(_, idx)| idx >= start)
+            {
+                self.fold_anchors.pop();
+            }
+            self.render_cache.live_timers.retain(|&(idx, _)| idx < start);
+        } else {
+            // Appending after the last cached entry: drop any transient trailing copy lines.
+            self.last_copy_lines
+                .truncate(self.render_cache.base_copy_len);
+        }
+
+        self.render_cache.key = Some(key);
         let max_w = width.max(10) as usize;
         let user_w = (user_block_width as usize).min(max_w).max(6.min(max_w));
-        self.fold_anchors.clear();
         let mut out: Vec<RenderedLine> = Vec::new();
-        for (entry_idx, entry) in self.entries.iter_mut().enumerate() {
+        let base_lines_len = self.render_cache.lines.len();
+        for (offset, entry) in self.entries[start..].iter_mut().enumerate() {
+            let entry_idx = start + offset;
+            let entry_line_start = base_lines_len + out.len();
+            self.render_cache.entry_offsets.push(entry_line_start);
+            if let Some(label) = live_entry_timer_label(Some(entry)) {
+                self.render_cache.live_timers.push((entry_idx, label));
+            }
+            let has_prior_lines = entry_line_start > 0;
             match entry {
                 Entry::User { text, compressed } => {
-                    if !out.is_empty() {
+                    if has_prior_lines {
                         out.push(RenderedLine::blank());
                     }
                     if *compressed {
@@ -681,7 +931,7 @@ impl CircuitBuffer {
                     let effective_show = thinking_folded.map(|f| !f).unwrap_or(show_thinking);
                     let trimmed_think = thinking.trim();
                     if !trimmed_think.is_empty() {
-                        self.fold_anchors.push((out.len(), entry_idx));
+                        self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
                     }
                     let body_w = if *compressed {
                         max_w.saturating_sub(2).max(10)
@@ -693,6 +943,7 @@ impl CircuitBuffer {
                             && c.effective_show_thinking == effective_show
                             && c.color == color
                             && c.palette == *palette
+                            && c.resolved_code_bg == resolved_code_bg
                             && c.thinking_len == thinking.len()
                             && c.answer_len == answer.len()
                     });
@@ -710,6 +961,7 @@ impl CircuitBuffer {
                             effective_show_thinking: effective_show,
                             color,
                             palette: palette.clone(),
+                            resolved_code_bg,
                             thinking_len: thinking.len(),
                             answer_len: answer.len(),
                             thinking_body,
@@ -793,7 +1045,7 @@ impl CircuitBuffer {
                     historical,
                 } => {
                     if !detail.is_empty() {
-                        self.fold_anchors.push((out.len(), entry_idx));
+                        self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
                     }
                     let tool_w = if *compressed {
                         max_w.saturating_sub(2).max(10)
@@ -818,10 +1070,10 @@ impl CircuitBuffer {
                     }
                 }
                 Entry::CompressedSummary { summary, folded } => {
-                    if !out.is_empty() {
+                    if has_prior_lines {
                         out.push(RenderedLine::blank());
                     }
-                    self.fold_anchors.push((out.len(), entry_idx));
+                    self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
                     let header_style = to_ratatui_style(
                         Style {
                             bold: true,
@@ -849,7 +1101,7 @@ impl CircuitBuffer {
                     out.push(RenderedLine::blank());
                 }
                 Entry::HistoryDivider { label, compressed } => {
-                    if !out.is_empty() {
+                    if has_prior_lines {
                         out.push(RenderedLine::blank());
                     }
                     let style = if *compressed {
@@ -911,8 +1163,10 @@ impl CircuitBuffer {
                 }
             }
         }
-        self.last_copy_lines = out.iter().map(|r| r.copy.clone()).collect();
-        out.into_iter().map(|r| r.rat).collect()
+        self.last_copy_lines
+            .extend(out.iter().map(|r| r.copy.clone()));
+        self.render_cache.lines.extend(out.into_iter().map(|r| r.rat));
+        self.render_cache.base_copy_len = self.render_cache.lines.len();
     }
 }
 
@@ -2162,5 +2416,77 @@ line 2"
                 .any(|l| !l.starts_with("┆ ") && l.contains("active prompt")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn incremental_render_cache_handles_extras_streaming_empty_pop_and_folds() {
+        use super::{CopyLine, RatLine};
+        use crate::utils::ui::Message;
+
+        let palette = Palette::default();
+        let mut buf = CircuitBuffer::default();
+        buf.push_user("hello".into());
+        buf.push_message(Message::ToolCall {
+            name: "run_read".into(),
+            detail: "line1\nline2".into(),
+        });
+        buf.tool_end();
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        let base_count = buf.rendered_line_count();
+        let base_copy_len = buf.last_copy_lines.len();
+        assert_eq!(base_count, base_copy_len);
+
+        // Repeated transient spinner lines must replace, never accumulate.
+        let extra_rat = vec![RatLine::from("spinner")];
+        let extra_copy = vec![CopyLine::chrome("spinner".into())];
+        buf.set_extra_copy_lines(&extra_copy);
+        buf.set_extra_copy_lines(&extra_copy);
+        assert_eq!(buf.last_copy_lines.len(), base_copy_len + 1);
+        let slice = buf.rendered_slice_with_extras(base_count.saturating_sub(1), 3, &extra_rat);
+        assert_eq!(slice.last().unwrap().to_string(), "spinner");
+
+        // Cache hit clears stale transient copy lines before returning.
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        assert_eq!(buf.last_copy_lines.len(), base_copy_len);
+
+        // Empty streaming reply popped by stream_end leaves rendered lines unchanged.
+        buf.stream_start();
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        buf.stream_end();
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        assert_eq!(buf.rendered_line_count(), base_count);
+
+        // Streaming text and fold toggle invalidate only what changed.
+        buf.stream_chunk(StreamChunk::Text("reply".into()));
+        buf.stream_end();
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        let with_reply = buf.rendered_line_count();
+        assert!(with_reply > base_count);
+        let tool_anchor = buf.fold_anchors[0].0;
+        assert!(buf.toggle_fold_at_visual_line(tool_anchor, true));
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        assert!(buf.rendered_line_count() < with_reply);
+        assert_eq!(buf.last_copy_lines.len(), buf.rendered_line_count());
+
+        // set_all_tools_folded unfolds again.
+        buf.set_all_tools_folded(false);
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        assert_eq!(buf.rendered_line_count(), with_reply);
+
+        // Partial invalidation keeps later fold anchors aligned with rendered lines.
+        buf.stream_start();
+        buf.stream_chunk(StreamChunk::Thinking("step 1\nstep 2".into()));
+        buf.stream_chunk(StreamChunk::Text("final".into()));
+        buf.stream_end();
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        assert_eq!(buf.fold_anchors.len(), 2);
+        let before_fold_total = buf.rendered_line_count();
+        let before_second_anchor = buf.fold_anchors[1].0;
+        assert!(buf.toggle_fold_at_visual_line(buf.fold_anchors[0].0, true));
+        buf.ensure_rendered(60, 40, &palette, true, true);
+        let folded_delta = before_fold_total - buf.rendered_line_count();
+        assert!(folded_delta > 0);
+        assert_eq!(buf.fold_anchors[1].0, before_second_anchor - folded_delta);
+        assert_eq!(buf.last_copy_lines.len(), buf.rendered_line_count());
     }
 }
