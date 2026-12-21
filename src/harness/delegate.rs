@@ -152,7 +152,13 @@ pub(crate) fn build_delegate_user_message_for_role(
                 bail!("Deliverable `{id}` not found in `backlog.yaml`");
             };
             let subject = crate::harness::lead::Subject::acceptance(deliverable, &tasks);
-            let mut message = subject.context + &crate::harness::attempts::describe_failures(id);
+            let failures = crate::harness::attempts::describe_failures(id);
+            let explorations = if failures.is_empty() {
+                crate::harness::blackboard::describe_deliverable_explorations(&dir, id)
+            } else {
+                String::new()
+            };
+            let mut message = subject.context + &explorations + &failures;
             if let Some(focus) = arguments["focus"].as_str().filter(|v| !v.trim().is_empty()) {
                 message += &format!(
                     "\n## What the lead asks you to look at first\n\n{}\n",
@@ -171,8 +177,17 @@ pub(crate) fn build_delegate_user_message_for_role(
             {
                 return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
             }
-            let mut message = crate::harness::backlog::build_task_context(&task)
-                + &crate::harness::attempts::describe_failures(&task_id);
+            let failures = crate::harness::attempts::describe_failures(&task_id);
+            let explorations = if failures.is_empty() {
+                crate::harness::blackboard::describe_deliverable_explorations(
+                    &dir,
+                    &task.deliverable,
+                )
+            } else {
+                String::new()
+            };
+            let mut message =
+                crate::harness::backlog::build_task_context(&task) + &explorations + &failures;
             if let Some(focus) = arguments["focus"].as_str().filter(|v| !v.trim().is_empty()) {
                 message += &format!(
                     "\n## What the lead asks you to look at first\n\n{}\n",
@@ -1070,7 +1085,8 @@ async fn write_outline(
     let session_name = format!("outliner-{task_id}");
     let run = crate::harness::run::deliverable_run(dir, &task.deliverable)?;
     let project = std::env::current_dir()?;
-    let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan);
+    let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan)
+        + &crate::harness::blackboard::describe_deliverable_explorations(dir, &task.deliverable);
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_dev";

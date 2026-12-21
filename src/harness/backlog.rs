@@ -42,6 +42,10 @@ pub struct Deliverable {
     /// Deliverables that must be finished before it starts.
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// Durable exploration file names (from `explorations/pinned/`) attached as context for
+    /// this deliverable's execution tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explorations: Vec<String>,
     /// Succeeds (exit code 0) only when the whole deliverable works.
     #[serde(default)]
     pub acceptance: String,
@@ -61,6 +65,54 @@ pub struct Deliverable {
 
 fn default_commit_type() -> String {
     "feat".to_string()
+}
+
+/// Returns true when `name` is a safe plain file stem inside `explorations/pinned/`.
+pub(crate) fn is_plain_exploration_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains(':')
+        || name.contains("..")
+    {
+        return false;
+    }
+    let mut components = std::path::Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
+/// Normalizes and validates a single exploration name from tool input.
+/// Strips an optional leading `pinned/` and a single trailing `.md`.
+pub(crate) fn normalize_exploration_name(raw: &str) -> Result<Option<String>> {
+    let trimmed = raw.trim();
+    let trimmed = trimmed.strip_prefix("pinned/").unwrap_or(trimmed);
+    let trimmed = trimmed.strip_suffix(".md").unwrap_or(trimmed).trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !is_plain_exploration_name(trimmed) {
+        bail!(
+            "Invalid exploration name `{raw}`: expected a plain file name without path separators or `..`"
+        );
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+/// Validates and deduplicates exploration names attached to a deliverable.
+pub(crate) fn clean_exploration_names(names: Vec<String>) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for raw in names {
+        let Some(name) = normalize_exploration_name(&raw)? else {
+            continue;
+        };
+        if !out.iter().any(|v| v == &name) {
+            out.push(name);
+        }
+    }
+    Ok(out)
 }
 
 impl Deliverable {
@@ -498,6 +550,7 @@ fn add_deliverable_inner(
     let deliverable = Deliverable {
         commit_type,
         scope: deliverable.scope.trim().to_string(),
+        explorations: clean_exploration_names(deliverable.explorations)?,
         increment,
         planned_at: crate::harness::outline::head_commit(),
         ..deliverable
@@ -526,6 +579,7 @@ pub struct DeliverableChange {
     pub description: Option<String>,
     pub covers: Option<Vec<String>>,
     pub depends_on: Option<Vec<String>>,
+    pub explorations: Option<Vec<String>>,
     pub acceptance: Option<String>,
     pub commit_type: Option<String>,
     pub scope: Option<String>,
@@ -552,6 +606,9 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     }
     if let Some(depends_on) = change.depends_on {
         deliverable.depends_on = depends_on;
+    }
+    if let Some(explorations) = change.explorations {
+        deliverable.explorations = clean_exploration_names(explorations)?;
     }
     if let Some(value) = change.commit_type.filter(|v| !v.trim().is_empty()) {
         deliverable.commit_type = crate::harness::CommitType::parse(value.trim())?
@@ -1255,6 +1312,10 @@ pub fn describe_deliverable(deliverable: &Deliverable, tasks: &[BacklogTask]) ->
     if !deliverable.depends_on.is_empty() {
         let earlier = deliverable.depends_on.join(", ");
         text += &format!("\n**Built after**: {earlier}\n");
+    }
+    if !deliverable.explorations.is_empty() {
+        let refs = deliverable.explorations.join(", ");
+        text += &format!("\n**Explorations**: {refs}\n");
     }
     text += "\n**Its tasks**:";
     let of_it: Vec<&BacklogTask> = tasks.iter().filter(|t| t.deliverable == *id).collect();

@@ -489,6 +489,22 @@ fn eval_tasks_tool_in(
                 .collect::<Vec<_>>()
         })
     };
+    let opt_strict_str_vec_arg = |name: &str| -> Result<Option<Vec<String>>> {
+        let Some(val) = arguments.get(name) else {
+            return Ok(None);
+        };
+        let Some(arr) = val.as_array() else {
+            bail!("Parameter `{name}` for {tool} must be an array of strings");
+        };
+        let mut out = Vec::with_capacity(arr.len());
+        for elem in arr {
+            let Some(s) = elem.as_str() else {
+                bail!("Parameter `{name}` for {tool} must contain only strings");
+            };
+            out.push(s.to_string());
+        }
+        Ok(Some(out))
+    };
     let task_json = |t: &hb::BacklogTask| {
         json!({
             "id": t.id,
@@ -557,6 +573,7 @@ fn eval_tasks_tool_in(
                     description: opt_str_arg("description").unwrap_or_default(),
                     covers: opt_vec_arg("covers").unwrap_or_default(),
                     depends_on: opt_vec_arg("depends_on").unwrap_or_default(),
+                    explorations: opt_strict_str_vec_arg("explorations")?.unwrap_or_default(),
                     acceptance: opt_str_arg("acceptance").unwrap_or_default(),
                     commit_type: opt_str_arg("type").unwrap_or_default(),
                     scope: opt_str_arg("scope").unwrap_or_default(),
@@ -585,6 +602,7 @@ fn eval_tasks_tool_in(
                 description: opt_str_arg("description"),
                 covers: opt_vec_arg("covers"),
                 depends_on: opt_vec_arg("depends_on"),
+                explorations: opt_strict_str_vec_arg("explorations")?,
                 acceptance: opt_str_arg("acceptance"),
                 commit_type: opt_str_arg("type"),
                 scope: opt_str_arg("scope"),
@@ -923,6 +941,68 @@ pub fn read_explorations_for_reply(
     out["files"] = json!(files);
     out["content"] = json!(content);
     Ok(Some(out))
+}
+
+const MAX_REFERENCED_EXPLORATIONS_BYTES: usize = 16 * 1024;
+
+/// Formats durable exploration files referenced by `deliverable_id` so execution agents
+/// receive the relevant API docs and repo facts without guessing or extra reads.
+pub fn describe_deliverable_explorations(dir: &std::path::Path, deliverable_id: &str) -> String {
+    let Ok(deliverables) = crate::harness::backlog::load_deliverables(dir) else {
+        return String::new();
+    };
+    let Some(deliverable) = deliverables.iter().find(|d| d.id == deliverable_id) else {
+        return String::new();
+    };
+    if deliverable.explorations.is_empty() {
+        return String::new();
+    }
+    let pinned = crate::harness::folders::pinned_explorations_dir(dir);
+    let mut section = String::new();
+    let mut seen = Vec::new();
+    for raw in &deliverable.explorations {
+        let name = raw.trim();
+        if !crate::harness::backlog::is_plain_exploration_name(name) {
+            continue;
+        }
+        if seen.iter().any(|v| v == name) {
+            continue;
+        }
+        seen.push(name.to_string());
+        let path = pinned.join(format!("{name}.md"));
+        if path.parent() != Some(pinned.as_path()) {
+            continue;
+        }
+        let Ok(body) = read_to_string(&path) else {
+            continue;
+        };
+        if section.is_empty() {
+            section.push_str("\n## Referenced explorations\n");
+        }
+        let header = format!("\n### explorations/pinned/{name}.md\n\n");
+        let remaining = MAX_REFERENCED_EXPLORATIONS_BYTES.saturating_sub(section.len());
+        if remaining <= header.len() {
+            section.push_str("\n[remaining referenced explorations omitted to fit context budget]\n");
+            break;
+        }
+        section.push_str(&header);
+        let budget = remaining - header.len();
+        if body.len() <= budget {
+            section.push_str(&body);
+            if !body.ends_with('\n') {
+                section.push('\n');
+            }
+        } else {
+            let mut cut = budget;
+            while !body.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            section.push_str(&body[..cut]);
+            section.push_str("\n[truncated]\n");
+            break;
+        }
+    }
+    section
 }
 
 /// Called whenever the phase or the active task changes. Preserves `pinned/` (durable
@@ -1294,6 +1374,119 @@ mod tests {
         let reply_content = reply_docs["content"].as_str().unwrap();
         assert!(reply_content.contains("fresh durable fact"));
         assert!(!reply_content.contains("durable detail"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deliverable_explorations_inject_pinned_notes() {
+        let dir = temp_harness_dir("deliv-explorations");
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "crossterm-api", "body": "SetCursorStyle emits DECSCUSR", "durable": true}),
+        )
+        .unwrap();
+        let d_id = crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "Cursor sync".into(),
+                covers: vec!["OBJ-1".into()],
+                explorations: vec![
+                    "pinned/crossterm-api.md".into(),
+                    "crossterm-api".into(),
+                    "missing".into(),
+                ],
+                acceptance: "cargo test cursor".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let section = super::describe_deliverable_explorations(&dir, &d_id);
+        assert!(section.contains("### explorations/pinned/crossterm-api.md"));
+        assert!(section.contains("SetCursorStyle emits DECSCUSR"));
+        assert_eq!(section.matches("crossterm-api.md").count(), 1);
+        assert!(!section.contains("missing"));
+        let err = crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "Bad ref".into(),
+                explorations: vec!["../secret".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Invalid exploration name"));
+        let win_err = crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "Win prefix".into(),
+                explorations: vec!["C:outside".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(win_err.to_string().contains("Invalid exploration name"));
+
+        // Strict argument parsing rejects malformed `explorations` without clearing existing values.
+        crate::harness::state::update_state_typed(
+            &dir,
+            "architecture.md",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
+        let bad_type = eval_blackboard_tool_in(
+            &dir,
+            "update_deliverable",
+            &json!({"deliverable": d_id, "explorations": "crossterm-api"}),
+        );
+        assert!(bad_type.is_err());
+        let bad_elem = eval_blackboard_tool_in(
+            &dir,
+            "update_deliverable",
+            &json!({"deliverable": d_id, "explorations": [42]}),
+        );
+        assert!(bad_elem.is_err());
+        assert_eq!(
+            crate::harness::backlog::load_deliverables(&dir).unwrap()[0].explorations,
+            vec!["crossterm-api".to_string(), "missing".to_string()]
+        );
+
+        // Single-suffix normalization preserves `foo.md` when given `foo.md.md`.
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "double.md", "body": "exact suffix", "durable": true}),
+        )
+        .unwrap();
+        eval_blackboard_tool_in(
+            &dir,
+            "update_deliverable",
+            &json!({"deliverable": d_id, "explorations": ["double.md.md"]}),
+        )
+        .unwrap();
+        let double_section = super::describe_deliverable_explorations(&dir, &d_id);
+        assert!(double_section.contains("### explorations/pinned/double.md.md"));
+        assert!(double_section.contains("exact suffix"));
+
+        // Large exploration content is truncated to fit the context budget.
+        let big_body = "x".repeat(super::MAX_REFERENCED_EXPLORATIONS_BYTES + 2048);
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "huge", "body": big_body, "durable": true}),
+        )
+        .unwrap();
+        eval_blackboard_tool_in(
+            &dir,
+            "update_deliverable",
+            &json!({"deliverable": d_id, "explorations": ["huge"]}),
+        )
+        .unwrap();
+        let truncated = super::describe_deliverable_explorations(&dir, &d_id);
+        assert!(truncated.contains("[truncated]"));
+        assert!(truncated.len() <= super::MAX_REFERENCED_EXPLORATIONS_BYTES + 64);
         let _ = fs::remove_dir_all(&dir);
     }
 

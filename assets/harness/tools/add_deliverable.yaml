@@ -19,6 +19,11 @@ parameters:
       items:
         type: string
       description: Ids of the deliverables that must be finished before it starts (e.g. [D-1]).
+    explorations:
+      type: array
+      items:
+        type: string
+      description: Optional durable exploration names from `explorations/pinned/` (e.g. [crossterm-api]) whose verified facts or API docs should be attached to this deliverable's execution tasks.
     acceptance:
       type: string
       description: Command that succeeds (exit code 0) only when the whole deliverable works, such as the tests of its objectives, e.g. cargo test cart::. Only the command, without any other text, as the harness runs it. Only write a command whose syntax you are sure of, as it cannot be tried before the code exists.

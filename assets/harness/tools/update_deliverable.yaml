@@ -22,6 +22,11 @@ parameters:
       items:
         type: string
       description: New list of prerequisite deliverable ids (replaces the existing one).
+    explorations:
+      type: array
+      items:
+        type: string
+      description: Optional durable exploration names from `explorations/pinned/` attached to this deliverable's execution tasks (replaces the existing list).
     acceptance:
       type: string
       description: New acceptance command, when the current one is wrong. It must check as much as before.
