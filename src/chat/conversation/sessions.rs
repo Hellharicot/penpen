@@ -807,6 +807,126 @@ mod tests {
         fs::remove_dir_all(dir).ok();
     }
 
+    #[test]
+    fn wq_conversation_adapter_saves_then_removes_and_cleans_up() {
+        let dir = quit_test_dir("wq-save");
+        let mut config = quit_conversation(Some("alpha"), Some(false), true);
+        add_quit_message(&mut config, "save me without prompting");
+        config
+            .tool_registry
+            .write()
+            .active_toolkits
+            .insert("wq".into());
+        let plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(
+                    config
+                        .plan_conversation_quit(QuitKind::SaveAndQuit)
+                        .unwrap(),
+                );
+            });
+            plan.unwrap()
+        });
+        assert!(matches!(
+            plan.session_plan.as_ref().map(|p| p.action),
+            Some(QuitAction::Save(_))
+        ));
+        assert!(config.session.as_ref().is_some_and(|session| session.dirty()));
+        assert!(!dir.exists(), "planning must not write");
+
+        let mut result = None;
+        recorder::record(&[], || {
+            result = Some(config.commit_conversation_quit(plan));
+        });
+        result.unwrap().unwrap();
+        assert!(dir.join("alpha.yaml").is_file());
+        assert!(config.session.is_none());
+        assert!(
+            config
+                .tool_registry
+                .read()
+                .active_toolkits
+                .is_empty()
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn wq_conversation_adapter_keeps_dev_sessions_unwritten() {
+        let dir = quit_test_dir("wq-dev");
+        let mut config = quit_conversation(Some("alpha"), None, true);
+        add_quit_message(&mut config, "RAM only");
+        config.working_mode = WorkingMode::Dev;
+        let plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(
+                    config
+                        .plan_conversation_quit(QuitKind::SaveAndQuit)
+                        .unwrap(),
+                );
+            });
+            plan.unwrap()
+        });
+        assert!(matches!(
+            plan.session_plan.as_ref().map(|p| p.action),
+            Some(QuitAction::Keep)
+        ));
+
+        recorder::record(&[], || {
+            config.commit_conversation_quit(plan).unwrap();
+        });
+        assert!(config.session.is_none());
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn wq_conversation_adapter_preserves_session_when_save_fails() {
+        let dir = quit_test_dir("wq-write-failure");
+        let mut config = quit_conversation(Some("alpha"), None, true);
+        add_quit_message(&mut config, "do not discard this");
+        config
+            .tool_registry
+            .write()
+            .active_toolkits
+            .insert("wq".into());
+        let plan = super::with_test_sessions_dir(dir.clone(), || {
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(
+                    config
+                        .plan_conversation_quit(QuitKind::SaveAndQuit)
+                        .unwrap(),
+                );
+            });
+            plan.unwrap()
+        });
+        let path = plan
+            .session_plan
+            .as_ref()
+            .and_then(|plan| plan.session_path.clone())
+            .unwrap();
+        fs::create_dir_all(&path).unwrap();
+
+        let mut result = None;
+        recorder::record(&[], || {
+            result = Some(config.commit_conversation_quit(plan));
+        });
+        assert!(result.unwrap().is_err());
+        let session = config.session.as_ref().unwrap();
+        assert!(session.dirty());
+        assert_eq!(session.messages().len(), 1);
+        assert!(
+            config
+                .tool_registry
+                .read()
+                .active_toolkits
+                .contains("wq")
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
     fn session_with_usage() -> Conversation {
         let mut config = Conversation::default();
         let mut model = Model::new("openai", "gpt-5");

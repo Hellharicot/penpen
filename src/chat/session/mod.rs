@@ -22,8 +22,8 @@ use std::path::PathBuf;
 
 /// The kind of quit requested by the user.
 ///
-/// `SaveAndQuit` is shared groundwork for the non-interactive save-and-quit
-/// command.  It is intentionally not wired to that command yet.
+/// `Ask` requests the confirmation-driven quit flow, while `SaveAndQuit`
+/// plans non-interactive saves for the `:wq` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QuitKind {
     Ask,

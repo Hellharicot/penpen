@@ -214,6 +214,7 @@ impl Session {
             let session_path = plan
                 .session_path
                 .context("A planned session quit save has no session path")?;
+            check_session_name(&session_name).map_err(anyhow::Error::msg)?;
             self.save(&session_name, &session_path, plan.is_repl)?;
         }
         Ok(())
@@ -429,8 +430,119 @@ mod tests {
     }
 
     #[test]
-    fn quit_save_and_quit_plan_is_non_interactive_and_uses_archive_destination() {
-        let dir = quit_temp_dir("save-and-quit");
+    fn wq_save_and_quit_keeps_empty_and_clean_sessions_without_writing() {
+        for (label, empty, dirty) in [("empty", true, true), ("clean", false, false)] {
+            let dir = quit_temp_dir(&format!("wq-{label}"));
+            let mut session = quit_session(Some("planned"), None, dirty, empty);
+            let original_name = session.name().map(str::to_string);
+            let original_messages = session.messages().len();
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(
+                    session
+                        .plan_quit(&dir, true, QuitKind::SaveAndQuit)
+                        .unwrap(),
+                );
+            });
+            let plan = plan.unwrap();
+            assert_eq!(plan.action, QuitAction::Keep);
+            assert_eq!(session.name(), original_name.as_deref());
+            assert_eq!(session.messages().len(), original_messages);
+            assert_eq!(session.dirty, dirty);
+            assert!(!dir.exists(), "planning must not write");
+
+            recorder::record(&[], || session.commit_quit(plan).unwrap());
+            assert!(!dir.exists(), "Keep must not write");
+            assert_eq!(session.dirty, dirty);
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn wq_save_and_quit_saves_named_dirty_sessions_for_every_policy() {
+        for (index, save_session) in [None, Some(true), Some(false)]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = quit_temp_dir(&format!("wq-named-{index}"));
+            let mut session = quit_session(Some("planned"), save_session, true, false);
+            let mut plan = None;
+            recorder::record(&[], || {
+                plan = Some(
+                    session
+                        .plan_quit(&dir, true, QuitKind::SaveAndQuit)
+                        .unwrap(),
+                );
+            });
+            let plan = plan.unwrap();
+            assert_eq!(plan.action, QuitAction::Save(Some(true)));
+            let path = plan.session_path.clone().unwrap();
+            assert_eq!(path, dir.join("planned.yaml"));
+            assert!(session.dirty);
+            assert_eq!(session.name(), Some("planned"));
+            assert_eq!(session.messages().len(), 1);
+            assert!(!dir.exists(), "planning must not write");
+
+            recorder::record(&[], || session.commit_quit(plan).unwrap());
+            assert!(path.is_file());
+            assert!(!session.dirty);
+            assert_eq!(session.messages().len(), 1);
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn wq_save_and_quit_write_failure_preserves_the_dirty_session() {
+        let dir = quit_temp_dir("wq-write-failure");
+        let mut session = quit_session(Some("planned"), None, true, false);
+        let mut plan = None;
+        recorder::record(&[], || {
+            plan = Some(
+                session
+                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
+                    .unwrap(),
+            );
+        });
+        let plan = plan.unwrap();
+        let path = plan.session_path.clone().unwrap();
+        fs::create_dir_all(&path).unwrap();
+
+        let mut result = None;
+        recorder::record(&[], || {
+            result = Some(session.commit_quit(plan));
+        });
+        assert!(result.unwrap().is_err());
+        assert!(session.dirty);
+        assert_eq!(session.name(), Some("planned"));
+        assert_eq!(session.messages().len(), 1);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn wq_save_and_quit_rejects_an_invalid_named_destination() {
+        let dir = quit_temp_dir("wq-invalid-name");
+        let mut session = quit_session(Some("../escape"), None, true, false);
+        let mut plan = None;
+        recorder::record(&[], || {
+            plan = Some(
+                session
+                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
+                    .unwrap(),
+            );
+        });
+        let mut result = None;
+        recorder::record(&[], || {
+            result = Some(session.commit_quit(plan.unwrap()));
+        });
+        assert!(result.unwrap().is_err());
+        assert!(session.dirty);
+        assert!(!dir.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn wq_save_and_quit_auto_archives_an_unnamed_session_without_prompting() {
+        let dir = quit_temp_dir("wq-unnamed");
         let mut session = quit_session(None, Some(false), true, false);
         let mut plan = None;
         recorder::record(&[], || {
@@ -444,11 +556,15 @@ mod tests {
         assert_eq!(plan.action, QuitAction::Save(Some(true)));
         let path = plan.session_path.clone().unwrap();
         assert_eq!(path.parent(), Some(dir.join("_").as_path()));
+        assert!(session.dirty);
+        assert_eq!(session.name(), None);
+        assert_eq!(session.messages().len(), 1);
         assert!(!dir.exists(), "planning must not create directories");
 
-        session.commit_quit(plan).unwrap();
-        assert!(path.exists());
+        recorder::record(&[], || session.commit_quit(plan).unwrap());
+        assert!(path.is_file());
         assert!(!session.dirty);
+        assert!(session.name().is_some_and(|name| name.starts_with("_/")));
         fs::remove_dir_all(dir).ok();
     }
 }
