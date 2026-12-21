@@ -1,6 +1,7 @@
 //! Help, information, model and settings, and leaving the TUI.
 use super::menu::choose_model;
 use super::{Flow, Invocation, REPL_COMMANDS, show_data_window};
+use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, Conversation};
 use crate::config::paths;
 use crate::config::settings::AutoMode;
@@ -354,7 +355,7 @@ pub fn auto(call: &Invocation) -> Result<Flow> {
 /// `:exit` and `:q`.
 pub fn exit(call: &Invocation) -> Result<Flow> {
     match call.args() {
-        None => Ok(Flow::Exit),
+        None => Ok(Flow::Quit(QuitKind::Ask)),
         Some(thing) => bail!("`:exit` leaves PenPen. Did you mean `:{thing} leave`?"),
     }
 }

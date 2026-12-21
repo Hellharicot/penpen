@@ -176,9 +176,9 @@ fn commands() -> Vec<ReplCommand> {
 
 /// Runs one line typed in the REPL and returns its explicit flow.
 ///
-/// This is the flow-returning counterpart used while migrating the worker and
-/// plain entry points.  Only `:exit`/`:q` are translated to `Flow::Quit` here;
-/// `:wq` intentionally retains its legacy save-first `Flow::Exit` behavior.
+/// This is the flow-returning entry point for workers and the TUI. The handler
+/// supplies the flow directly; `:wq` intentionally retains its legacy save-first
+/// `Flow::Exit` behavior.
 pub async fn run_repl_command_flow(
     config: &AppContext,
     abort_signal: AbortSignal,
@@ -189,8 +189,6 @@ pub async fn run_repl_command_flow(
     {
         line = text_match.as_str();
     }
-    let ask_quit = parse_command(line)
-        .is_some_and(|(cmd, _)| canonical_command(cmd) == ":exit");
     let flow = match parse_command(line) {
         Some((cmd, args)) => run_command(config, abort_signal, cmd, args).await?,
         None => {
@@ -198,30 +196,10 @@ pub async fn run_repl_command_flow(
             Flow::Continue
         }
     };
-    let flow = if ask_quit && flow == Flow::Exit {
-        Flow::Quit(QuitKind::Ask)
-    } else {
-        flow
-    };
     if flow == Flow::Continue {
         show!();
     }
     Ok(flow)
-}
-
-/// Runs one line typed in the REPL. Returns whether to exit.
-///
-/// This boolean wrapper is kept for the existing entry points until their
-/// migration to `run_repl_command_flow`.
-pub async fn run_repl_command(
-    config: &AppContext,
-    abort_signal: AbortSignal,
-    line: &str,
-) -> Result<bool> {
-    match run_repl_command_flow(config, abort_signal, line).await? {
-        Flow::Exit | Flow::Quit(_) => Ok(true),
-        Flow::Continue | Flow::Silent => Ok(false),
-    }
 }
 
 /// Sends what is no command, to the model or to the pilot of CODE mode.
@@ -431,7 +409,7 @@ fn why_not(command: &ReplCommand, state: S) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        REPL_COMMANDS, Flow, find_command, run_repl_command, run_repl_command_flow, why_not,
+        Flow, REPL_COMMANDS, find_command, run_plain_command, run_repl_command_flow, why_not,
     };
     use crate::chat::session::QuitKind;
     use crate::chat::{AppContext, StateFlags};
@@ -625,17 +603,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn quit_commands_return_ask_flow_and_keep_boolean_compatibility() {
+    async fn quit_commands_return_ask_flow_through_flow_and_plain_apis() {
         let config = AppContext::default();
         for command in [":exit", ":q"] {
             let flow = run_repl_command_flow(&config, create_abort_signal(), command)
                 .await
                 .unwrap();
             assert_eq!(flow, Flow::Quit(QuitKind::Ask));
-            assert!(
-                run_repl_command(&config, create_abort_signal(), command)
-                    .await
-                    .unwrap()
+            assert_eq!(
+                run_plain_command(&config, create_abort_signal(), command).unwrap(),
+                Flow::Quit(QuitKind::Ask)
             );
         }
     }
