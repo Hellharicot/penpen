@@ -60,10 +60,7 @@ fn is_document_still_draft(dir: &std::path::Path, file: &str) -> bool {
     }
 }
 
-fn is_template_document(dir: &std::path::Path, file: &str, content: &str) -> bool {
-    if !is_document_still_draft(dir, file) {
-        return false;
-    }
+fn is_template_content(file: &str, content: &str) -> bool {
     let Some(stem) = file.strip_suffix(".md") else {
         return false;
     };
@@ -71,6 +68,33 @@ fn is_template_document(dir: &std::path::Path, file: &str, content: &str) -> boo
         return false;
     };
     content.trim() == template.trim()
+}
+
+fn is_template_document(dir: &std::path::Path, file: &str, content: &str) -> bool {
+    is_document_still_draft(dir, file) && is_template_content(file, content)
+}
+
+fn is_increment_architecture_draft(root_dir: &std::path::Path, increment: &str) -> bool {
+    if crate::harness::increments::get(root_dir, increment).is_ok_and(|inc| inc.planned) {
+        return false;
+    }
+    if crate::harness::increments::planning_id(root_dir)
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some(increment)
+    {
+        return false;
+    }
+    is_document_still_draft(root_dir, "architecture.md")
+}
+
+fn template_document_response(file: &str) -> Value {
+    json!({
+        "file": file,
+        "status": "template",
+        "note": format!("`{file}` still contains only its initial template and has not been written yet. Continue with the available documents."),
+    })
 }
 
 fn blackboard_file(tool: &str) -> Result<&'static str> {
@@ -206,20 +230,30 @@ fn eval_blackboard_tool_in_with_role(
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
         if is_template_document(dir, file, &content) {
-            return Ok(json!({
-                "file": file,
-                "status": "template",
-                "note": format!("`{file}` still contains only its initial template and has not been written yet. Continue with the available documents."),
-            }));
+            return Ok(template_document_response(file));
         }
         if tool == "read_tasks" {
-            // The plan does not say what happened to its tasks.
+            // The plan does not say what happened to its tasks or deliverables.
             let tasks = crate::harness::backlog::load_backlog(dir)?;
             let status: serde_json::Map<String, Value> = tasks
                 .iter()
                 .map(|t| (t.id.clone(), t.status().as_str().into()))
                 .collect();
-            return Ok(json!({"file": file, "content": content, "status": status}));
+            let all_deliverables = crate::harness::backlog::load_deliverables(dir)?;
+            let runs = crate::harness::run::load_deliverable_runs(dir)?;
+            let deliverables: serde_json::Map<String, Value> = all_deliverables
+                .iter()
+                .map(|d| {
+                    let st = runs.get(&d.id).map(|r| r.status).unwrap_or_default();
+                    (d.id.clone(), st.as_str().into())
+                })
+                .collect();
+            return Ok(json!({
+                "file": file,
+                "content": content,
+                "status": status,
+                "deliverables": deliverables,
+            }));
         }
         Ok(json!({"file": file, "content": content}))
     } else {
@@ -966,6 +1000,15 @@ fn eval_versioned_in(
             _ => crate::harness::specs::SPECS_FILE,
         };
         if folder.join(file).is_file() {
+            if tool == "read_architecture" && is_increment_architecture_draft(dir, &increment) {
+                let content = read_to_string(folder.join(file))
+                    .with_context(|| format!("Unable to read `{}`", folder.join(file).display()))?;
+                if is_template_content(file, &content) {
+                    let mut output = template_document_response(file);
+                    output["increment"] = increment.into();
+                    return Ok(output);
+                }
+            }
             let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
             output["increment"] = increment.into();
             return Ok(output);
@@ -1264,6 +1307,19 @@ mod tests {
         seed_backlog(&dir, &tasks).unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_tasks", &json!({})).unwrap();
         assert_eq!(out["status"], json!({"T-1": "accepted", "T-2": "pending"}));
+        let d_id = crate::harness::backlog::add_deliverable(
+            &dir,
+            crate::harness::backlog::Deliverable {
+                title: "d".into(),
+                covers: vec!["OBJ-1".into()],
+                acceptance: "true".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::harness::run::mark_stale(&dir, &d_id).unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_tasks", &json!({})).unwrap();
+        assert_eq!(out["deliverables"][&d_id], json!("stale"));
         let note = json!({"task_id": "T-2", "notes": "use `a::b`"});
         eval_blackboard_tool_in(&dir, "note_task", &note).unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_task", &json!({"task_id": "T-2"})).unwrap();
@@ -1685,6 +1741,73 @@ mod tests {
         let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
         assert!(out["status"].is_null(), "{out}");
         assert_eq!(out["content"], "# Architecture: Real\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_draft_increment_template_architecture_returns_template_status_without_masking_approved()
+     {
+        use super::eval_versioned_in;
+        let dir = temp_harness_dir("read-increment-template");
+        crate::harness::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::increments::on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+        crate::harness::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
+
+        // Untouched template in the active draft increment is reported as template.
+        let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
+            .unwrap();
+        assert_eq!(out["increment"], "I-1");
+        assert_eq!(out["status"], "template");
+        assert!(out["content"].is_null(), "{out}");
+
+        // Once approved globally, even exact template content must be returned as content.
+        crate::harness::state::update_state_typed(
+            &dir,
+            "architecture.md",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
+        let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
+            .unwrap();
+        assert_eq!(out["increment"], "I-1");
+        assert!(out["status"].is_null(), "{out}");
+        assert!(out["content"].as_str().unwrap().contains("# Architecture:"));
+
+        // Once I-1 is planned and I-2 resets global architecture to DRAFT,
+        // I-1 must never be masked while untouched I-2 is reported as template.
+        crate::harness::increments::on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        crate::harness::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
+        crate::harness::increments::on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+        crate::harness::state::update_state_typed(
+            &dir,
+            "architecture.md",
+            &[("status", "DRAFT")],
+        )
+        .unwrap();
+        crate::harness::increments::ensure_increment_architecture(&dir, "I-2").unwrap();
+
+        let i1 =
+            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_dev")).unwrap();
+        assert_eq!(i1["increment"], "I-1");
+        assert!(i1["status"].is_null(), "{i1}");
+        assert!(i1["content"].as_str().unwrap().contains("# Architecture:"));
+
+        let i2 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
+            .unwrap();
+        assert_eq!(i2["increment"], "I-2");
+        assert_eq!(i2["status"], "template");
+
+        // Writing real content into I-2 exposes it even while still DRAFT.
+        let i2_arch = crate::harness::increments::increment_folder(&dir, "I-2")
+            .join("architecture.md");
+        fs::write(&i2_arch, "# Architecture: Real\n").unwrap();
+        let i2_written =
+            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
+        assert_eq!(i2_written["increment"], "I-2");
+        assert!(i2_written["status"].is_null(), "{i2_written}");
+        assert_eq!(i2_written["content"], "# Architecture: Real\n");
+
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -8,6 +8,19 @@ use std::path::Path;
 
 pub const REFUSED: &str = "is a dotfile, which is not read without asking";
 
+/// Rewrites a dotfile refusal for `run_read` without locking the agent onto a specific shell command.
+pub fn read_refusal_message(reason: &str, can_use_run_write: bool) -> String {
+    if !reason.contains(REFUSED) {
+        return reason.to_string();
+    }
+    let hint = if can_use_run_write {
+        "is a dotfile. Use `run_write` to read it or continue without it."
+    } else {
+        "is a dotfile. Do not retry reading it here; continue without it."
+    };
+    reason.replace(REFUSED, hint)
+}
+
 /// For `rg` and `grep`, which can be told to look into them. Each one twice, as an option
 /// before could take the first as its value.
 const RG: [&str; 2] = ["--iglob=!.*", "--iglob=!.*"];
@@ -229,12 +242,26 @@ pub fn prune_find(argv: &mut Vec<String>, hide_dotfiles: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::prune_find;
+    use super::{REFUSED, prune_find, read_refusal_message};
 
     fn run_prune(args: &[&str], hide_dotfiles: bool) -> Vec<String> {
         let mut argv: Vec<String> = args.iter().map(|v| v.to_string()).collect();
         prune_find(&mut argv, hide_dotfiles);
         argv
+    }
+
+    #[test]
+    fn read_refusal_message_adapts_to_run_write_access() {
+        let raw = format!("`.gitignore` {REFUSED}");
+        assert_eq!(
+            read_refusal_message(&raw, true),
+            "`.gitignore` is a dotfile. Use `run_write` to read it or continue without it."
+        );
+        assert_eq!(
+            read_refusal_message(&raw, false),
+            "`.gitignore` is a dotfile. Do not retry reading it here; continue without it."
+        );
+        assert_eq!(read_refusal_message("other error", true), "other error");
     }
 
     #[test]

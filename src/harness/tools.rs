@@ -226,10 +226,11 @@ async fn eval_tool(
     }
     if is_code_tool(&call.name) {
         let settings = &context.settings;
+        let has_run_write = can_use_run_write(context);
         let result = match context.project() {
-            Ok(root) => {
-                eval_code_tool(settings, &root, &call.name, &call.arguments, abort_signal).await
-            }
+            Ok(root) => eval_code_tool(settings, &root, &call.name, &call.arguments, abort_signal)
+                .await
+                .map_err(|err| rewrite_dotfile_error(err, has_run_write)),
             Err(err) => Err(err),
         };
         return Some(to_output(result.map(Some)));
@@ -369,6 +370,29 @@ fn print_intervention_banner(context: &AppContext, message: &str) {
     show!("\n───── INTERVENTION REQUIRED ─────");
     show!("{speaker} {message}");
     show!("────────────────────────────────");
+}
+
+fn can_use_run_write(context: &AppContext) -> bool {
+    if let Some(pilot) = current_pilot(context) {
+        return harness_role_tool_cap(&pilot).contains(&"run_write");
+    }
+    let conversation = context.conversation.read();
+    let role = conversation.extract_role();
+    conversation
+        .select_functions(&role)
+        .iter()
+        .any(|f| f.name == "run_write")
+}
+
+fn rewrite_dotfile_error(err: anyhow::Error, can_use_run_write: bool) -> anyhow::Error {
+    let text = err.to_string();
+    if !text.contains(crate::harness::dotfiles::REFUSED) {
+        return err;
+    }
+    anyhow::anyhow!(crate::harness::dotfiles::read_refusal_message(
+        &text,
+        can_use_run_write
+    ))
 }
 
 /// Fail-closed: with an active pilot, a harness tool must be in that role's cap.
@@ -807,7 +831,10 @@ async fn rename(
 ) -> Result<Value> {
     let project = context.project()?;
     let signal = abort_signal.clone();
-    let rename = prepare_rename(&context.settings, &project, &call.arguments, signal).await?;
+    let has_run_write = can_use_run_write(context);
+    let rename = prepare_rename(&context.settings, &project, &call.arguments, signal)
+        .await
+        .map_err(|err| rewrite_dotfile_error(err, has_run_write))?;
     let ignored = rename.files().into_iter().find(|v| is_ignored(&project, v));
     let danger = ignored.map(|v| format!("Git does not track {v:?}, and cannot undo this"));
     let lines: Vec<_> = rename.describe().lines().map(|v| v.to_string()).collect();
@@ -924,7 +951,14 @@ async fn eval_shell_command(
     let mut warning = None;
     let (job, reason) = match decision {
         Decision::Run(plan) => (Ok(plan), None),
-        Decision::Refuse(reason) => bail!("Command not run: {reason}"),
+        Decision::Refuse(reason) => {
+            let reason = if call.name == "run_read" {
+                crate::harness::dotfiles::read_refusal_message(&reason, can_use_run_write(context))
+            } else {
+                reason
+            };
+            bail!("Command not run: {reason}");
+        }
         Decision::Ask(reason) => {
             if call.name == "run_oracle" && line.contains(['|', ';']) {
                 warning = Some(

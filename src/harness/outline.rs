@@ -84,8 +84,10 @@ pub fn describe_request(task: &BacklogTask, changed: &[String]) -> String {
     if !changed.is_empty() {
         request += &format!(
             "\n## Changed since the plan\n\nThe build changed these files after this task was \
-             planned, so the task may describe code as it was:\n\n- {}\n\nTrace the scope in \
-             the code as it is now, and say in the outline what no longer matches the task.\n",
+             planned, so the task may describe code as it was:\n\n- {}\n\nInspect the current \
+             state of these files first (use diffs selectively only if you need to see what \
+             changed since the plan), trace the scope in the code as it is now, and say in the \
+             outline what no longer matches the task.\n",
             changed.join("\n- ")
         );
     }

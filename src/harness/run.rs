@@ -409,12 +409,15 @@ pub fn set_lead_notes(dir: &Path, task_id: &str, notes: &str) -> Result<()> {
     })
 }
 
-/// A planned deliverable whose objectives changed in a new increment: it is planned again.
+/// A planned or drafting deliverable whose objectives changed in a new increment: it is planned again.
 pub fn mark_stale(dir: &Path, id: &str) -> Result<()> {
     let _lock = crate::harness::lock::hold(&crate::harness::lock::RUN);
     let mut run = load(dir)?;
     let deliverable = run.deliverables.entry(id.to_string()).or_default();
-    if deliverable.status != DeliverableStatus::Planned {
+    if !matches!(
+        deliverable.status,
+        DeliverableStatus::Drafting | DeliverableStatus::Planned
+    ) {
         return Ok(());
     }
     deliverable.status = DeliverableStatus::Stale;
