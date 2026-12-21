@@ -48,7 +48,8 @@ impl Stamp {
 
     fn sign_with(&self, body: &str, what: CommitSignature, mascot: bool) -> String {
         let version = env!("CARGO_PKG_VERSION");
-        let human = (what == CommitSignature::Full).then_some(self.human.as_str());
+        let human = (what == CommitSignature::Full && !self.human.is_empty())
+            .then_some(self.human.as_str());
         let signature = match (what, mascot) {
             (CommitSignature::None, _) => return body.trim().to_string(),
             (_, true) => {
@@ -317,6 +318,23 @@ mod tests {
         assert_eq!(
             trailer_full,
             format!("body\n\nBuilt-with: PenPen {version}\nHuman-review: decided the specs")
+        );
+
+        let unsigned_task = Stamp {
+            ai: String::new(),
+            human: String::new(),
+        };
+        let task_mascot_full = unsigned_task.sign_with("body", CommitSignature::Full, true);
+        assert!(!task_mascot_full.contains("AI review"), "{task_mascot_full}");
+        assert!(!task_mascot_full.contains("Human:"), "{task_mascot_full}");
+        assert!(
+            task_mascot_full.contains(&format!("Built with PenPen {version}")),
+            "{task_mascot_full}"
+        );
+        let task_trailer_full = unsigned_task.sign_with("body", CommitSignature::Full, false);
+        assert_eq!(
+            task_trailer_full,
+            format!("body\n\nBuilt-with: PenPen {version}")
         );
     }
 

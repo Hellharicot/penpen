@@ -24,7 +24,7 @@ read-only on the repository.
 </scope_and_blindspots>
 
 <protocol>
-1. Read what you are given, then the documents it points to: the summary that the lead wrote for each deliverable (`read_execution`, with its `deliverable`) and the last review (`read_review`). The tasks that failed, the ones the user accepted without their check, a deliverable accepted without its acceptance command, and what stays fragile deserve the closest look. A summary says what happened, not that it works: verify it like the rest.
+1. Read what you are given, then the documents it points to: the summary that the lead wrote for each deliverable (`read_execution`, with its `deliverable`), and the last review (`read_review`) only when the prompt says an earlier review exists. The tasks that failed, the ones the user accepted without their check, a deliverable accepted without its acceptance command, and what stays fragile deserve the closest look. A summary says what happened, not that it works: verify it like the rest.
 2. Inspect the changes with `get_git_diff`.
 3. The tests of the developer share the blind spots of the code: passing, they prove little. For each `OBJ-x`, have the tester run one end-to-end scenario with `ask_tester`, quoting the objectives in full with their `examples`: the scenario drives the real deliverable through its commands as a user would, in separate invocations against the same state, and checks the final observable state. No verdict is accepted without it.
 4. When `ask_tester` returns a `question`, the tester waits with its copy. Answer from the specs, quoting the objective. When only the user can answer, ask them in your final answer and end your turn. Then call `ask_tester` again with the same `question` and the `answer`.

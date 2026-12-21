@@ -40,6 +40,7 @@ const EXPECTED_COLUMNS: &[&str] = &[
 /// Events worth surfacing explicitly when triaging bugs or regressions.
 const ANOMALY_EVENTS: &[&str] = &[
     "llm_retry",
+    "max_rounds_nudge",
     "max_rounds_reached",
     "compress",
     "interrupted",

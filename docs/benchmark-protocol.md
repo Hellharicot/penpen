@@ -36,7 +36,8 @@ verdict, and cost. Same prompt, same machine, fresh directory each time.
   concurrent increments (blackboard contention, backlog ordering, review of a
   branch that moves underneath).
 - **Existing repo, new feature**: start from a real codebase and add a feature,
-  to test the explorer/auditor paths (implicit assumptions) instead of greenfield.
+  to test the explorer/auditor paths (implicit assumptions) instead of
+  greenfield.
 - **Bug-fix run**: introduce a known bug, see whether the reviewer/tester catch
   it and how many rounds the correction loop costs.
 - **Spec gap handling**: ambiguous spec on purpose, to see spec_gaps routing to
@@ -47,12 +48,14 @@ verdict, and cost. Same prompt, same machine, fresh directory each time.
 ## Prompts for the planned tests
 
 ### T1 — Simple todo ab nihilo (reference prompt)
-"Build from scratch a todo CLI: commands `add`, `list`, `done`, `delete`;
-tasks persist in a single tasks file; unknown ids are rejected with a non-zero
-exit and leave the file unchanged. Provide a test suite driving the CLI
+
+"Build from scratch a todo CLI in python: commands `add`, `list`, `done`,
+`delete`; tasks persist in a single tasks file; unknown ids are rejected with a
+non-zero exit and leave the file unchanged. Provide a test suite driving the CLI
 end-to-end in separate processes."
 
 ### T2 — Parallelism test: T1 + a second feature sent mid-run
+
 Send T1 first. While the todo is still being specified, planned or built, send:
 
 "While the todo CLI (add/list/done/delete with a JSON tasks file) is still
@@ -66,6 +69,7 @@ due dates. Run it through the same pipeline and report how the plan, the
 builds and the reviews of the two features interleaved."
 
 ### T3 — Complex ab nihilo build
+
 "Build from scratch a task manager CLI with: add/list/done/delete tasks,
 tags on tasks, optional due dates (YYYY-MM-DD), and list filters
 (`--tag X`, `--pending`, `--overdue`). Tasks persist in a single JSON file.
@@ -73,23 +77,27 @@ Unknown ids and invalid dates are rejected with a non-zero exit. Provide a
 pytest suite driving the CLI end-to-end."
 
 ### T4 — Feature on an existing repo
+
 Take a small real repository (e.g. a flask or express demo app checked out
 locally) and prompt: "Add user authentication with sessions to this app, with
 tests. Do not break the existing routes." — exercises explorer/auditor on
 implicit assumptions of existing code.
 
 ### T5 — Seeded bug
+
 Run the T1 prompt, but pre-seed the target repo with a subtly wrong
 implementation (e.g. `done` writes the file before validating the id, so an
 unknown id still truncates the file). Observe whether reviewer/tester detect it
 and the cost of the correction loop.
 
 ### T6 — Ambiguous spec on purpose
+
 "Build a todo CLI. `todo done` should mark tasks complete. Persist tasks in
 a file." — deliberately vague on id semantics, ordering, output format: observe
 spec_gaps routing to the specifier and whether they block the deliverable.
 
 ### T7 — Small model everywhere
+
 Re-run the T1 prompt with every harness role set to `mistral-small`; compare
 per phase against the large-model run: where does it break (spec, plan, dev,
 review), rounds and tokens per phase, final verdict.

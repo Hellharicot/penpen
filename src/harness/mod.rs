@@ -245,8 +245,8 @@ fn repo_root() -> Result<PathBuf> {
 }
 
 /// The commit of a task, on the work branch: the type that the developer gave, and the
-/// scope of its deliverable. The body is optional. It is not signed: only what reaches the
-/// branch of the user is, once reviewed.
+/// scope of its deliverable. The body is optional. It carries the signature according to
+/// `code.commit_signature` and `code.commit_mascot`, without review or human lines yet.
 pub fn git_commit_task(
     dir: &Path,
     task_id: &str,
@@ -264,7 +264,11 @@ pub fn git_commit_task(
     let task = crate::harness::backlog::read_task(dir, task_id)?;
     git(&["add", "-A"])?;
     let subject = conventional_subject(commit_type, &task_scope(dir, &task), title);
-    let body = textwrap::fill(body.trim(), 72);
+    let stamp = crate::harness::stamp::Stamp {
+        ai: String::new(),
+        human: String::new(),
+    };
+    let body = stamp.sign(&textwrap::fill(body.trim(), 72));
     let mut args = vec!["commit", "-m", &subject];
     if !body.is_empty() {
         args.extend(["-m", &body]);

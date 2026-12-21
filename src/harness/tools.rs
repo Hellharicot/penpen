@@ -544,6 +544,13 @@ fn describe_task_change(dir: &Path, call: &ToolCall) -> Option<String> {
             ));
         }
     }
+    if let Some(validation_only) = change
+        .validation_only
+        .filter(|v| *v != task.validation_only)
+    {
+        let label = if validation_only { "mark" } else { "unmark" };
+        changes.push(format!("{label} {id} as validation_only"));
+    }
     (!changes.is_empty()).then(|| changes.join("\n"))
 }
 
@@ -662,6 +669,9 @@ async fn check_report(
     let refusal = verify_task(settings, &project, &task, abort_signal.clone()).await?;
     if refusal.is_some() || approval(context) == AskBefore::Merge {
         return Ok(refusal);
+    }
+    if !crate::harness::is_git_dirty()? {
+        return Ok(None);
     }
     let mode = context.settings.auto_mode();
     if mode.auto_approves_commits() {
@@ -1874,6 +1884,12 @@ mod tests {
         assert!(change("update_task", json!({"description": "new"})).is_some());
         assert!(change("update_task", json!({"depends_on": ["T-2"]})).is_some());
         assert!(change("update_task", json!({"covers": ["OBJ-2"]})).is_some());
+        assert!(
+            change("update_task", json!({"validation_only": true}))
+                .unwrap()
+                .contains("validation_only")
+        );
+        assert_eq!(change("update_task", json!({"validation_only": false})), None);
         assert_eq!(change("update_task", json!({"unknown": 1})), None);
         assert_eq!(change("update_task", json!({"depends_on": [42]})), None);
         assert_eq!(change("update_task", json!({"title": "   "})), None);

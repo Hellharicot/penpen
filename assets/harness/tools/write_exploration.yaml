@@ -1,5 +1,5 @@
 name: write_exploration
-description: Writes an exploration answer to the explorations/ folder of the harness blackboard (explorations/explorations-N.md).
+description: "Writes an exploration answer to the explorations/ folder of the harness blackboard (explorations/explorations-N.md). Set `durable: true` for reusable repo-wide facts that should survive phase and task transitions (stored in explorations/pinned/)."
 parameters:
   type: object
   properties:
@@ -9,5 +9,8 @@ parameters:
     name:
       type: string
       description: Optional file name (without extension or slash). If absent, the file explorations/explorations-(N+1).md is chosen automatically (N = highest existing).
+    durable:
+      type: boolean
+      description: "When true, stores the file in explorations/pinned/ so it persists across Design, Plan, and Build transitions."
   required:
     - body

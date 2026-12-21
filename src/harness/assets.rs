@@ -326,6 +326,7 @@ pub fn harness_role_tool_cap(role: &str) -> &'static [&'static str] {
         ],
         "explorer" => &[
             "read_architecture",
+            "read_exploration",
             "run_read",
             "outline_file",
             "find_symbol",
@@ -514,7 +515,14 @@ mod tests {
             ("read_review", &["specifier", "reviewer"]),
             (
                 "read_exploration",
-                &["specifier", "auditor", "planner", "lead", "fixer"],
+                &[
+                    "specifier",
+                    "auditor",
+                    "explorer",
+                    "planner",
+                    "lead",
+                    "fixer",
+                ],
             ),
             ("read_fix", &["lead"]),
             (

@@ -54,7 +54,7 @@ code:
     - command: rust-analyzer
       languages: { rs: rust }
   language_server_timeout_secs: 5
-  max_rounds: 3
+  max_rounds_before_nudge: 3
   activity_log: false
   activity_log_max_lines: 11
 requests: { stream: false, date: false, user_agent: agent/1 }
@@ -122,7 +122,7 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(code.oracle_timeout_secs, 7);
     assert_eq!(code.language_servers[0].command, "rust-analyzer");
     assert_eq!(code.language_server_timeout_secs, 5);
-    assert_eq!((code.max_rounds, code.activity_log), (3, false));
+    assert_eq!((code.max_rounds_before_nudge, code.activity_log), (3, false));
     assert_eq!(code.activity_log_max_lines, 11);
 
     let run = settings.run.read();
@@ -164,6 +164,7 @@ history:
   compress_keep_last: 6
   compress_merge: true
 code:
+  max_rounds_before_nudge: 12
   agents:
     reviewer:
       model: a:review
@@ -173,6 +174,7 @@ code:
       compress_threshold: 0
       compress_keep_last: 2
       compress_merge: false
+      max_rounds_before_nudge: 5
     specifier:
       model: null
       reasoning: null
@@ -181,6 +183,7 @@ code:
       compress_threshold: null
       compress_keep_last: null
       compress_merge: null
+      max_rounds_before_nudge: null
 "#,
     );
     let code = settings.harness.read();
@@ -195,8 +198,28 @@ code:
     assert_eq!(reviewer.compress_threshold, Some(0));
     assert_eq!(reviewer.compress_keep_last, Some(2));
     assert_eq!(reviewer.compress_merge, Some(false));
+    assert_eq!(reviewer.max_rounds_before_nudge, Some(5));
+    assert_eq!(code.max_rounds_before_nudge_for("reviewer"), 5);
+    assert_eq!(code.max_rounds_before_nudge_for("_reviewer"), 5);
+    assert_eq!(code.max_rounds_before_nudge_for("specifier"), 12);
+    assert_eq!(code.max_rounds_before_nudge_for("dev"), 12);
     assert_eq!(code.agents["specifier"], AgentSettings::default());
     drop(code);
+
+    let (legacy, _) = load(
+        r#"
+code:
+  max_rounds: 9
+  agents:
+    explorer:
+      max_rounds: 4
+"#,
+    );
+    let legacy_code = legacy.harness.read();
+    assert_eq!(legacy_code.max_rounds_before_nudge, 9);
+    assert_eq!(legacy_code.max_rounds_before_nudge_for("explorer"), 4);
+    assert_eq!(legacy_code.max_rounds_before_nudge_for("dev"), 9);
+    drop(legacy_code);
 
     let rev_comp = settings.compression_for_code_agent("_reviewer");
     assert_eq!(

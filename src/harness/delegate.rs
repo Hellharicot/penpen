@@ -20,12 +20,14 @@ use crate::harness::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::dev_state::{dev_state, dev_state_mut};
 use crate::harness::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::harness::oracle::{describe_listed_commands, is_oracle_tool};
-use crate::harness::outline::{close_if_already_done, describe_request, is_outlined};
+use crate::harness::outline::{
+    close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined,
+};
 use crate::harness::routing::{is_aborted, is_caller_asked};
 use crate::harness::tester::TesterTurn;
 use crate::render::render_stream;
 use crate::utils::ui::say;
-use crate::utils::{AbortSignal, wait_abort_signal};
+use crate::utils::{AbortSignal, strip_think_tag, wait_abort_signal};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -219,7 +221,7 @@ pub fn run_subagent_session_with_abort<'a>(
     session_name: &'a str,
     persistent: bool,
     user_message: &'a str,
-    max_rounds: i64,
+    max_rounds_before_nudge: i64,
     abort_signal: Option<AbortSignal>,
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
@@ -268,7 +270,7 @@ pub fn run_subagent_session_with_abort<'a>(
             config,
             role,
             &mut session,
-            max_rounds,
+            max_rounds_before_nudge,
             abort_signal.clone(),
         )
         .await;
@@ -655,12 +657,77 @@ pub(crate) async fn compress_after_code_turn(
         .is_err()
 }
 
+struct RoundNudge {
+    limit: i64,
+    sent: bool,
+}
+
+impl RoundNudge {
+    fn new(limit: i64) -> Self {
+        Self { limit, sent: false }
+    }
+
+    /// Injects a single wrap-up nudge per invocation once `round >= limit` (when `limit >= 0`),
+    /// without cutting off the session.
+    fn apply(
+        &mut self,
+        config: &AppContext,
+        role: &str,
+        model_id: &str,
+        round: i64,
+        usage: (u64, u64, u64),
+        messages: &mut Vec<Message>,
+    ) -> Option<Message> {
+        if self.sent || self.limit < 0 || round < self.limit {
+            return None;
+        }
+        self.sent = true;
+        let (total_in, total_cached, total_out) = usage;
+        let limit = self.limit;
+        say!(
+            Warning,
+            "Sub-agent _{role}_ reached {limit} rounds (max_rounds_before_nudge) — sending a wrap-up nudge; adjust code.agents.{role}.max_rounds_before_nudge or code.max_rounds_before_nudge in config.yaml if needed"
+        );
+        crate::harness::activity::log_event(
+            &config.settings.harness,
+            role,
+            "max_rounds_nudge",
+            "",
+            &format!(
+                "nudge sent at round {round}, in={total_in} cached={total_cached} out={total_out}"
+            ),
+            model_id,
+            // Each round has its own row.
+            0,
+            0,
+            0,
+            0.0,
+        );
+        let nudge = format!(
+            "You have reached {limit} rounds (`max_rounds_before_nudge`). Wrap up now with a concise, complete final answer using what you already have. Do not start new exploration; only call a tool if it is strictly required to record your final result (such as writing an outline, exploration note, or task report), otherwise reply directly without tool calls."
+        );
+        if let Some(last) = messages.last_mut()
+            && last.role == MessageRole::User
+            && let MessageContent::Text(text) = &mut last.content
+        {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&nudge);
+            return None;
+        }
+        let msg = Message::new(MessageRole::User, MessageContent::Text(nudge));
+        messages.push(msg.clone());
+        Some(msg)
+    }
+}
+
 /// Returns the final text, the usage, and the messages to add to the session.
 pub(crate) async fn run_subagent_session_inner(
     config: &AppContext,
     role: &str,
     session: &mut Session,
-    max_rounds: i64,
+    max_rounds_before_nudge: i64,
     abort_signal: Option<AbortSignal>,
 ) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
     let _pilot_guard = SubagentPilotGuard::new(config, role);
@@ -687,16 +754,11 @@ pub(crate) async fn run_subagent_session_inner(
     let mut total_cached = 0u64;
     let mut total_out = 0u64;
     let mut total_cost = 0.0f64;
-    let mut final_text = String::new();
+    let mut final_text;
 
     let mut round: i64 = 0;
-    let mut completed = false;
+    let mut nudge = RoundNudge::new(max_rounds_before_nudge);
     loop {
-        if max_rounds >= 0 && round >= max_rounds {
-            break;
-        }
-        let _round = round;
-        round += 1;
         if let Some(ref signal) = abort_signal
             && is_aborted(signal)
         {
@@ -704,6 +766,18 @@ pub(crate) async fn run_subagent_session_inner(
         }
         maybe_compress_code_session(config, role, session, &model, true, abort_signal.clone())
             .await?;
+        if let Some(nudge_msg) = nudge.apply(
+            config,
+            role,
+            &model.id(),
+            round,
+            (total_in, total_cached, total_out),
+            session.messages_mut(),
+        ) {
+            new_messages.push(nudge_msg);
+        }
+        let _round = round;
+        round += 1;
         let system_prompt_date = config.settings.run.read().system_prompt_date;
         patch_messages(session.messages_mut(), &model, system_prompt_date);
         let data = build_subagent_completion_data(config, session.messages(), &functions);
@@ -767,7 +841,6 @@ pub(crate) async fn run_subagent_session_inner(
                 // Its caller would take it for the whole answer.
                 final_text.push_str(&format!("\n\nWarning: {ANSWER_CUT}"));
             }
-            completed = true;
             break;
         }
         // Commands and sub-agents handle CTRL+C themselves: it must only stop them.
@@ -813,6 +886,10 @@ pub(crate) async fn run_subagent_session_inner(
         } else {
             results
         };
+        let outline_written = role == "outliner"
+            && results.iter().any(|r| {
+                r.call.name == "write_outline" && r.output["status"].as_str() == Some("written")
+            });
         let assistant_msg = Message::new(
             MessageRole::Assistant,
             MessageContent::ToolCalls(crate::client::MessageContentToolCalls::new(
@@ -824,32 +901,17 @@ pub(crate) async fn run_subagent_session_inner(
         new_messages.push(assistant_msg);
         if is_caller_asked() {
             final_text = "(waiting for the answer to my question)".to_string();
-            completed = true;
             break;
         }
-        final_text = output.text;
+        if outline_written {
+            final_text = "Outline recorded.".to_string();
+            break;
+        }
     }
 
-    if !completed && max_rounds >= 0 {
-        let warning = format!(
-            "Sub-agent _{role}_ reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
-        );
-        say!(Warning, "{warning}");
-        crate::harness::activity::log_event(
-            &config.settings.harness,
-            role,
-            "max_rounds_reached",
-            "",
-            &format!("round {round}, in={total_in} cached={total_cached} out={total_out}"),
-            &model.id(),
-            // Each round has its own row.
-            0,
-            0,
-            0,
-            0.0,
-        );
-        final_text = format!("{final_text}\n\nWarning: {warning}");
-    }
+    // Strip leading `<think>...</think>` only on the value returned to the parent;
+    // the sub-agent's own session history keeps its raw messages for continuity.
+    let final_text = strip_think_tag(&final_text).trim().to_string();
 
     Ok((
         final_text,
@@ -941,6 +1003,16 @@ async fn outline_task(
     abort_signal: &Option<AbortSignal>,
 ) -> Result<Option<String>> {
     let dir = crate::harness::project_harness_dir()?;
+    let task = validate_dispatch_task(&dir, task_id)?;
+    if !is_outlined(&task) {
+        let project = std::env::current_dir()?;
+        if let Some(closed) =
+            close_if_validation_only(&config.settings, &dir, &project, &task, abort_signal.clone())
+                .await?
+        {
+            return Ok(Some(closed));
+        }
+    }
     loop {
         let task = write_outline(config, &dir, task_id, abort_signal).await?;
         let signal = abort_signal.clone();
@@ -964,7 +1036,8 @@ async fn write_outline(
     say!(Next, "_outliner traces the scope of {task_id}");
     let session_name = format!("outliner-{task_id}");
     let run = crate::harness::run::deliverable_run(dir, &task.deliverable)?;
-    let mut request = describe_request(&task, &run.changed_since_plan);
+    let project = std::env::current_dir()?;
+    let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan);
     for _ in 0..MAX_OUTLINE_REQUESTS {
         let signal = abort_signal.clone();
         let tool = "dispatch_dev";
@@ -997,7 +1070,7 @@ async fn run_delegate(
     user_message: &str,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
-    let max_rounds = config.settings.harness.read().max_rounds;
+    let max_rounds_before_nudge = config.settings.harness.read().max_rounds_before_nudge_for(role);
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
@@ -1016,7 +1089,7 @@ async fn run_delegate(
         session_name,
         persistent,
         user_message,
-        max_rounds,
+        max_rounds_before_nudge,
         abort_signal.clone(),
     )
     .await;
@@ -1083,14 +1156,13 @@ async fn run_delegate(
 mod tests {
     use super::{
         AbortSignal, AppContext, ChatCompletionsData, Message, MessageContent, MessageRole, Model,
-        Result, SseHandler, SubagentPilotGuard, bail, build_subagent_completion_data,
+        Result, RoundNudge, SseHandler, SubagentPilotGuard, bail, build_subagent_completion_data,
         build_subagent_functions, build_subagent_system_prompt, eval_tool_calls,
         harness_role_tool_cap, is_aborted, is_delegate_tool, json, patch_messages,
         resolve_subagent_model, subagent_chat_completions,
     };
     use crate::client::FunctionDeclaration;
     use crate::harness::assets::{HARNESS_ROLES, HARNESS_TOOLS};
-    use crate::utils::ui::say;
 
     use anyhow::Context;
 
@@ -1294,31 +1366,60 @@ mod tests {
         assert_eq!(system_count, 1);
     }
 
-    struct AlwaysToolCallClient {
+    struct NudgeThenFinishClient {
         model: Model,
+        calls: std::sync::atomic::AtomicUsize,
+        finish_on_call: usize,
+        nudge_counts: std::sync::Mutex<Vec<usize>>,
+    }
+
+    impl NudgeThenFinishClient {
+        fn new(finish_on_call: usize) -> Self {
+            Self {
+                model: Model::new("mock", "mock-model"),
+                calls: std::sync::atomic::AtomicUsize::new(0),
+                finish_on_call,
+                nudge_counts: std::sync::Mutex::new(Vec::new()),
+            }
+        }
     }
 
     #[async_trait::async_trait]
-    impl crate::client::Client for AlwaysToolCallClient {
+    impl crate::client::Client for NudgeThenFinishClient {
         fn model(&self) -> &Model {
             &self.model
         }
         async fn chat_completions(
             &self,
-            _data: ChatCompletionsData,
+            data: ChatCompletionsData,
         ) -> Result<crate::client::ChatCompletionsOutput> {
+            let count = data
+                .messages
+                .iter()
+                .filter(|m| match &m.content {
+                    MessageContent::Text(t) => t.contains("max_rounds_before_nudge"),
+                    _ => false,
+                })
+                .count();
+            self.nudge_counts.lock().unwrap().push(count);
+            let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            if call >= self.finish_on_call {
+                return Ok(crate::client::ChatCompletionsOutput {
+                    text: "clean wrapped response".to_string(),
+                    tool_calls: vec![],
+                    input_tokens: Some(1),
+                    output_tokens: Some(1),
+                    cached_tokens: Some(0),
+                    cache_write_extra: 0,
+                    is_cut: false,
+                });
+            }
             Ok(crate::client::ChatCompletionsOutput {
-                text: "partial response".to_string(),
+                text: "working".to_string(),
                 tool_calls: vec![crate::client::ToolCall::new(
                     "read_spec".to_string(),
                     json!({"spec_id": "S-1"}),
-                    Some(format!(
-                        "call-{}",
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap()
-                            .as_nanos()
-                    )),
+                    Some(format!("call-{call}")),
                 )],
                 input_tokens: Some(1),
                 output_tokens: Some(1),
@@ -1337,7 +1438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn max_rounds_reached_returns_partial_with_warning() {
+    async fn max_rounds_before_nudge_sends_single_nudge_without_truncating() {
         let config = AppContext::default()
             .with_native_tools(std::sync::Arc::new(crate::harness::tools::HarnessTools));
         config.settings.run.write().stream = false;
@@ -1355,34 +1456,42 @@ mod tests {
             MessageRole::User,
             MessageContent::Text("question test".to_string()),
         )];
-        // `run_subagent_session_inner` needs a real provider config, so the mock goes
-        // through `run_inner_with_mock`.
-        let client = AlwaysToolCallClient {
-            model: Model::new("mock", "mock-model"),
-        };
+        // Finishes on call 3 even though the nudge triggers after round 1: no hard cutoff
+        // and the nudge is only injected once.
+        let client = NudgeThenFinishClient::new(3);
         let (text, _in, _cached, _out, _new) =
             run_inner_with_mock(&config, "explorer", &mut messages, 1, None, &client)
                 .await
                 .expect("expected no blocking Err");
-        assert!(
-            text.contains("partial response"),
-            "the partial response must be returned, got: {text}"
-        );
-        assert!(
-            text.contains("reached the limit of 1 rounds"),
-            "the explicit warning must be present, got: {text}"
-        );
-        assert!(
-            text.contains("max_rounds"),
-            "the warning must mention max_rounds, got: {text}"
-        );
+        assert_eq!(text, "clean wrapped response");
+        assert_eq!(*client.nudge_counts.lock().unwrap(), vec![0, 1, 1]);
+    }
+
+    #[test]
+    fn round_nudge_zero_merges_into_trailing_user_message() {
+        let config = AppContext::default();
+        let mut messages = vec![Message::new(
+            MessageRole::User,
+            MessageContent::Text("initial prompt".to_string()),
+        )];
+        let mut nudge = RoundNudge::new(0);
+        let pushed = nudge.apply(&config, "explorer", "mock:m", 0, (0, 0, 0), &mut messages);
+        assert!(pushed.is_none());
+        assert_eq!(messages.len(), 1);
+        match &messages[0].content {
+            MessageContent::Text(t) => {
+                assert!(t.contains("initial prompt"), "{t}");
+                assert!(t.contains("max_rounds_before_nudge"), "{t}");
+            }
+            other => panic!("expected text message, got {other:?}"),
+        }
     }
 
     async fn run_inner_with_mock(
         config: &AppContext,
         role: &str,
         messages: &mut Vec<Message>,
-        max_rounds: i64,
+        max_rounds_before_nudge: i64,
         abort_signal: Option<AbortSignal>,
         client: &dyn crate::client::Client,
     ) -> Result<(String, u64, u64, u64, Vec<Message>)> {
@@ -1400,21 +1509,27 @@ mod tests {
         let mut total_in = 0u64;
         let mut total_cached = 0u64;
         let mut total_out = 0u64;
-        let mut final_text = String::new();
+        let final_text;
         let _pilot_guard = SubagentPilotGuard::new(config, role);
         let mut round: i64 = 0;
-        let mut completed = false;
+        let mut nudge = RoundNudge::new(max_rounds_before_nudge);
         loop {
-            if max_rounds >= 0 && round >= max_rounds {
-                break;
-            }
-            let _round = round;
-            round += 1;
             if let Some(ref signal) = abort_signal
                 && is_aborted(signal)
             {
                 bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
             }
+            if let Some(nudge_msg) = nudge.apply(
+                config,
+                role,
+                &model.id(),
+                round,
+                (total_in, total_cached, total_out),
+                messages,
+            ) {
+                new_messages.push(nudge_msg);
+            }
+            round += 1;
             let system_prompt_date = config.settings.run.read().system_prompt_date;
             patch_messages(messages, &model, system_prompt_date);
             let data = build_subagent_completion_data(config, messages, &functions);
@@ -1429,7 +1544,6 @@ mod tests {
             }
             if output.tool_calls.is_empty() {
                 final_text = output.text;
-                completed = true;
                 break;
             }
             let results = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone())
@@ -1453,26 +1567,6 @@ mod tests {
             );
             messages.push(assistant_msg.clone());
             new_messages.push(assistant_msg);
-            final_text = output.text;
-        }
-        if !completed && max_rounds >= 0 {
-            let warning = format!(
-                "Sub-agent _{role}_ reached the limit of {max_rounds} rounds — partial response returned; increase max_rounds in config.yaml to go further"
-            );
-            say!(Warning, "{warning}");
-            crate::harness::activity::log_event(
-                &config.settings.harness,
-                role,
-                "max_rounds_reached",
-                "",
-                &format!("round {round}"),
-                &model.id(),
-                total_in,
-                total_cached,
-                total_out,
-                0.0,
-            );
-            final_text = format!("{final_text}\n\nWarning: {warning}");
         }
         Ok((final_text, total_in, total_cached, total_out, new_messages))
     }

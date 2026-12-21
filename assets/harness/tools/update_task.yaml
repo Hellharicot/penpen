@@ -28,5 +28,8 @@ parameters:
     notes:
       type: string
       description: Notes for whoever implements the task, replaced if non-empty.
+    validation_only:
+      type: boolean
+      description: Set to true when the task only validates existing behavior via its oracle and needs no code edits unless the oracle fails.
   required:
     - task_id

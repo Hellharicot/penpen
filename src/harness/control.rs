@@ -232,6 +232,11 @@ pub fn eval_control_tool_in(
             if deliverable.trim().is_empty() {
                 bail!("Missing required parameter `deliverable` for add_task");
             }
+            let validation_only = match arguments.get("validation_only") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => bail!("Parameter `validation_only` for `add_task` must be a boolean"),
+            };
             let task = crate::harness::backlog::PlannedTask {
                 title: text("title"),
                 description: text("description"),
@@ -239,6 +244,7 @@ pub fn eval_control_tool_in(
                 depends_on: list("depends_on"),
                 covers: list("covers"),
                 notes: text("notes"),
+                validation_only,
                 ..Default::default()
             };
             let covers = task.covers.clone();
@@ -962,6 +968,7 @@ mod tests {
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
+                validation_only: false,
             }],
         )
         .unwrap();
@@ -1267,8 +1274,10 @@ mod tests {
         let (_, log) = git_in_out(&repo, &["log", "-1", "--format=%B"]);
         assert!(log.starts_with(&expected), "{log}");
         assert!(log.contains("More about it"), "{log}");
-        // Only what reaches the branch of the user is signed.
-        assert!(!log.contains("Built with PenPen"), "{log}");
+        // Task commits carry the PenPen signature (without review or human lines yet).
+        assert!(log.contains("Built with PenPen"), "{log}");
+        assert!(!log.contains("AI review"), "{log}");
+        assert!(!log.contains("Human:"), "{log}");
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&repo);
     }
@@ -1327,6 +1336,7 @@ mod tests {
                     depends_on: Vec::new(),
                     covers: vec!["OBJ-1".into()],
                     notes: String::new(),
+                    validation_only: false,
                 },
                 crate::harness::backlog::PlannedTask {
                     id: "T-2".into(),
@@ -1336,6 +1346,7 @@ mod tests {
                     depends_on: Vec::new(),
                     covers: vec!["OBJ-2".into()],
                     notes: String::new(),
+                    validation_only: false,
                 },
             ],
         )
@@ -1418,6 +1429,7 @@ mod tests {
                 depends_on: Vec::new(),
                 covers: (1..=6).map(|i| format!("OBJ-{i}")).collect(),
                 notes: String::new(),
+                validation_only: false,
             }],
         )
         .unwrap();
@@ -1580,6 +1592,38 @@ mod tests {
                 .unwrap()
                 .planned
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn add_task_rejects_non_boolean_validation_only() {
+        let dir = temp_dir("add-task-validation-only");
+        phase3_blackboard(&dir);
+        let mut prompter = ReplPrompter;
+        let err = super::eval_control_tool_in(
+            &dir,
+            &mut prompter,
+            "add_task",
+            &serde_json::json!({"deliverable": "D-1", "title": "check", "validation_only": "yes"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("must be a boolean"), "{err}");
+
+        let ok = super::eval_control_tool_in(
+            &dir,
+            &mut prompter,
+            "add_task",
+            &serde_json::json!({"deliverable": "D-1", "title": "check", "validation_only": true}),
+        )
+        .unwrap();
+        let id = ok["task_id"].as_str().unwrap();
+        assert!(
+            crate::harness::backlog::read_task(&dir, id)
+                .unwrap()
+                .validation_only
+        );
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

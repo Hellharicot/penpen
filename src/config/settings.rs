@@ -26,7 +26,7 @@ pub const DEFAULT_COMPRESS_THRESHOLD: usize = 32_000;
 pub const DEFAULT_COMPRESS_KEEP_LAST: usize = 6;
 pub const DEFAULT_COMPRESS_MERGE: bool = true;
 /// `-1` means unlimited: CTRL+C remains the only stop.
-pub const DEFAULT_MAX_ROUNDS: i64 = -1;
+pub const DEFAULT_MAX_ROUNDS_BEFORE_NUDGE: i64 = -1;
 pub const DEFAULT_ACTIVITY_LOG: bool = true;
 pub const DEFAULT_ACTIVITY_LOG_MAX_LINES: usize = 50_000;
 pub const DEFAULT_MAX_COMMAND_LENGTH: usize = 500;
@@ -844,6 +844,8 @@ pub struct AgentSettings {
     pub compress_threshold: Option<usize>,
     pub compress_keep_last: Option<usize>,
     pub compress_merge: Option<bool>,
+    #[serde(alias = "max_rounds")]
+    pub max_rounds_before_nudge: Option<i64>,
 }
 
 /// Limits and pipeline options of the DEV orchestration harness.
@@ -886,7 +888,9 @@ pub struct HarnessSettings {
     /// Never guessed: a language server may run code of the project, such as `build.rs`.
     pub language_servers: Vec<LanguageServerConfig>,
     pub language_server_timeout_secs: u64,
-    pub max_rounds: i64,
+    /// Rounds per invocation before sending a wrap-up nudge (`-1` disables the nudge).
+    #[serde(alias = "max_rounds")]
+    pub max_rounds_before_nudge: i64,
     pub activity_log: bool,
     pub activity_log_max_lines: usize,
     /// Longest command line the harness accepts, in characters.
@@ -922,6 +926,15 @@ impl HarnessSettings {
         }
         self.split = unique;
         Ok(())
+    }
+
+    /// Rounds before nudging an internal CODE agent to wrap up (`code.agents.<role>.max_rounds_before_nudge`, else `code.max_rounds_before_nudge`).
+    pub fn max_rounds_before_nudge_for(&self, role: &str) -> i64 {
+        let role = role.strip_prefix('_').unwrap_or(role);
+        self.agents
+            .get(role)
+            .and_then(|v| v.max_rounds_before_nudge)
+            .unwrap_or(self.max_rounds_before_nudge)
     }
 
     /// Whether at least one review layer is active (`review_deliverables` or effective `review_global`).
@@ -964,7 +977,7 @@ impl Default for HarnessSettings {
             oracle_timeout_secs: DEFAULT_ORACLE_TIMEOUT_SECS,
             language_servers: vec![],
             language_server_timeout_secs: DEFAULT_LANGUAGE_SERVER_TIMEOUT_SECS,
-            max_rounds: DEFAULT_MAX_ROUNDS,
+            max_rounds_before_nudge: DEFAULT_MAX_ROUNDS_BEFORE_NUDGE,
             activity_log: DEFAULT_ACTIVITY_LOG,
             activity_log_max_lines: DEFAULT_ACTIVITY_LOG_MAX_LINES,
             max_command_length: DEFAULT_MAX_COMMAND_LENGTH,

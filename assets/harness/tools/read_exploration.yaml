@@ -1,9 +1,18 @@
 name: read_exploration
-description: Reads the explorations from the explorations/ folder of the harness blackboard. Without `name`, concatenates all explorations-*.md files (sorted by name); with `name`, reads the single file explorations/<name>.md.
+description: "Reads explorations from the explorations/ folder of the harness blackboard (plus durable files in explorations/pinned/ when `include_durable` is true, the default). Without `name`, concatenates all `.md` files (sorted by name); with `list_only: true` and no `name`, returns only a lightweight index (`name`, `file`, `heading`, `durable`). With `name`, reads the single file explorations/<name>.md (or explorations/pinned/<name>.md when `durable: true` or absent from ephemeral files)."
 parameters:
   type: object
   properties:
     name:
       type: string
       description: Optional name of a single file (without extension or slash) to read instead of all files.
+    durable:
+      type: boolean
+      description: "Optional with `name`: true reads only explorations/pinned/<name>.md, false reads only explorations/<name>.md."
+    list_only:
+      type: boolean
+      description: When true and `name` is omitted, returns only the list of `.md` files, their `name`, first non-empty line, and whether each is durable instead of full contents.
+    include_durable:
+      type: boolean
+      description: "When false and `name` is omitted, excludes durable files from explorations/pinned/ (default: true)."
   required: []

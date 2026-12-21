@@ -659,12 +659,12 @@ async fn run_pilot_turn(
             .take()
             .unwrap_or_default();
         session.push_message(user_msg);
-        let max_rounds = config.settings.harness.read().max_rounds;
+        let max_rounds_before_nudge = config.settings.harness.read().max_rounds_before_nudge_for(role);
         let mut result = run_subagent_session_inner(
             config,
             role,
             &mut session,
-            max_rounds,
+            max_rounds_before_nudge,
             Some(abort_signal.clone()),
         )
         .await;
@@ -2263,27 +2263,30 @@ async fn commit_task(
 ) -> Result<bool> {
     let ask_before = config.settings.harness.read().ask_before;
     let mode = config.settings.auto_mode();
-    if ask_before != AskBefore::Merge {
-        if mode.auto_approves_commits() {
-            say!(Dim, "Auto-approved ({}): commit {}.", mode.badge(), task.id);
-            note(
-                config,
-                "auto_approved",
-                &format!("{}: commit {}", mode.name(), task.id),
-            );
-        } else {
-            let dir = project_harness_dir()?;
-            let scope = crate::harness::task_scope(&dir, task);
-            let message = conventional_subject(commit_type, &scope, &task.title);
-            let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
-            if !matches!(decision, Decision::Commit { .. }) {
-                say!(Paused, "{} is not committed — `:resume` goes on.", task.id);
-                return Ok(false);
-            }
-            crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
+    if ask_before != AskBefore::Merge && !mode.auto_approves_commits() {
+        let dir = project_harness_dir()?;
+        let scope = crate::harness::task_scope(&dir, task);
+        let message = conventional_subject(commit_type, &scope, &task.title);
+        let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
+        if !matches!(decision, Decision::Commit { .. }) {
+            say!(Paused, "{} is not committed — `:resume` goes on.", task.id);
+            return Ok(false);
         }
+        crate::harness::stamp::record_approval(&dir, &task.id, ask_before, &decision)?;
     }
     let _worktree = crate::harness::lock::WORKTREE.lock().await;
+    if !is_git_dirty()? {
+        return Ok(true);
+    }
+    if ask_before != AskBefore::Merge && mode.auto_approves_commits() {
+        say!(Dim, "Auto-approved ({}): commit {}.", mode.badge(), task.id);
+        note(
+            config,
+            "auto_approved",
+            &format!("{}: commit {}", mode.name(), task.id),
+        );
+    }
+    crate::harness::stamp::use_settings(&config.settings.harness.read());
     git_commit_task(
         &project_harness_dir()?,
         &task.id,
@@ -2430,9 +2433,10 @@ async fn follow_route(
                 attempts::describe_failures(id)
             );
             let args = json!({"question": question});
+            let pinned_before = crate::harness::blackboard::snapshot_pinned_explorations(dir);
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
-            // The reply is only a summary: the facts are in the files.
-            let files = eval_blackboard_tool("read_exploration", &json!({}), None);
+            // The reply is only a summary: include ephemeral files plus any pinned file just written.
+            let files = crate::harness::blackboard::read_explorations_for_reply(dir, &pinned_before);
             ("_explorer", with_document(reply, files))
         }
         lead::Next::Fixer => {
@@ -4174,6 +4178,7 @@ mod tests {
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
+                validation_only: false,
             }],
         )
         .unwrap();
@@ -4257,6 +4262,7 @@ mod tests {
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
+                validation_only: false,
             }],
         )
         .unwrap();

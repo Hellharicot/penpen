@@ -83,7 +83,6 @@ fn script() -> Vec<Step> {
     vec![
         // The outline misses a file, then is completed. Nobody looks for a cause.
         step("outliner", "T-1", &[], outline("T-1", &["a.txt"], "first")),
-        step("outliner", "written", &[], None),
         step("dev", "first", &[], Some(("report_task", missing))),
         step("dev", "outline is completed", &[], None),
         step(
@@ -92,7 +91,6 @@ fn script() -> Vec<Step> {
             &[],
             outline("T-1", &["a.txt", "b.txt"], "second"),
         ),
-        step("outliner", "written", &[], None),
         // The scope is kept, whatever the developer says. Lock files are not its doing.
         step(
             "dev",
@@ -115,17 +113,14 @@ fn script() -> Vec<Step> {
         step("dev", "committed", &[], None),
         // Already done, which its command confirms: no developer.
         step("outliner", "T-2", &[], outline("T-2", &[], "by T-1")),
-        step("outliner", "written", &[], None),
         // Not done, whatever the outline says.
         step("outliner", "T-3", &[], outline("T-3", &[], "wrong")),
-        step("outliner", "written", &[], None),
         step(
             "outliner",
             "its success command `git grep later b.txt` fails",
             &[],
             outline("T-3", &["b.txt"], "right"),
         ),
-        step("outliner", "written", &[], None),
         step("dev", "right", &[("b.txt", "later")], done("T-3")),
         step("dev", "committed", &[], None),
         // Built, the deliverable is reviewed at once, with the evidence of the tester.

@@ -23,6 +23,9 @@ parameters:
     notes:
       type: string
       description: Free-form notes for the implementer.
+    validation_only:
+      type: boolean
+      description: Set to true when the task only checks existing behavior via its oracle and needs no code edits unless the oracle fails (skips _outliner and _dev when the oracle already passes on a clean tree).
     covers:
       type: array
       items:

@@ -41,6 +41,10 @@ pub fn plan_explorations_dir(dir: &Path) -> PathBuf {
     dir.join("explorations").join("plan")
 }
 
+pub fn pinned_explorations_dir(dir: &Path) -> PathBuf {
+    dir.join("explorations").join("pinned")
+}
+
 pub fn explorations_dir(dir: &Path) -> PathBuf {
     if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
         return plan_explorations_dir(dir);
@@ -50,7 +54,7 @@ pub fn explorations_dir(dir: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{execution_file, explorations_dir, fix_file};
+    use super::{execution_file, explorations_dir, fix_file, pinned_explorations_dir};
     use crate::harness::run::start_deliverable;
 
     #[test]
@@ -59,11 +63,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(fix_file(&dir), "fix.md");
         assert_eq!(explorations_dir(&dir), dir.join("explorations"));
+        assert_eq!(pinned_explorations_dir(&dir), dir.join("explorations/pinned"));
         start_deliverable(&dir, "D-2", "base").unwrap();
         assert_eq!(fix_file(&dir), "deliverables/D-2/fix.md");
         assert_eq!(
             explorations_dir(&dir),
             dir.join("deliverables/D-2/explorations")
+        );
+        assert_eq!(
+            pinned_explorations_dir(&dir),
+            dir.join("explorations/pinned")
         );
         assert_eq!(execution_file("D-2"), "deliverables/D-2/execution.md");
         // Plan lane uses its own explorations folder even while a deliverable is building.

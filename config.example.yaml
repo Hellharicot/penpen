@@ -191,7 +191,7 @@ code:
   #  - command: clangd --background-index             # Writes in `.cache/`: add it to .gitignore
   #    languages: { c: c, h: c, cpp: cpp, hpp: cpp }
   language_server_timeout_secs: 120                   # A server first has to index the project
-  max_rounds: -1                  # Of each agent. -1: no limit, Ctrl+C stops it
+  max_rounds_before_nudge: -1     # Per turn/invocation before a wrap-up nudge. -1: no nudge, Ctrl+C stops it
   activity_log: true
   activity_log_max_lines: 50000
   max_command_length: 500        # Longest command line agents may send, in characters

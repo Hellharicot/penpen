@@ -44,6 +44,35 @@ pub fn is_blackboard_tool(name: &str) -> bool {
     BLACKBOARD_TOOLS.contains(&name)
 }
 
+fn is_document_still_draft(dir: &std::path::Path, file: &str) -> bool {
+    use crate::harness::state::{Gate, Status, Verdict, audit_state, simple_state, state_path};
+    if !state_path(dir).is_file() {
+        return false;
+    }
+    match file {
+        "audit.md" => audit_state(dir)
+            .is_ok_and(|s| s.verdict == Some(Verdict::Pending) && s.gate == Some(Gate::Pending)),
+        "review.md" => simple_state(dir, file).is_ok_and(|s| s.verdict == Some(Verdict::Pending)),
+        "architecture.md" => {
+            simple_state(dir, file).is_ok_and(|s| s.status == Some(Status::Draft))
+        }
+        _ => false,
+    }
+}
+
+fn is_template_document(dir: &std::path::Path, file: &str, content: &str) -> bool {
+    if !is_document_still_draft(dir, file) {
+        return false;
+    }
+    let Some(stem) = file.strip_suffix(".md") else {
+        return false;
+    };
+    let Ok(template) = crate::harness::blackboard_file_content(stem, "") else {
+        return false;
+    };
+    content.trim() == template.trim()
+}
+
 fn blackboard_file(tool: &str) -> Result<&'static str> {
     match tool {
         "read_audit" | "write_audit" => Ok("audit.md"),
@@ -176,6 +205,13 @@ fn eval_blackboard_tool_in_with_role(
         }
         let content = read_to_string(&path)
             .with_context(|| format!("Unable to read `{}`", path.display()))?;
+        if is_template_document(dir, file, &content) {
+            return Ok(json!({
+                "file": file,
+                "status": "template",
+                "note": format!("`{file}` still contains only its initial template and has not been written yet. Continue with the available documents."),
+            }));
+        }
         if tool == "read_tasks" {
             // The plan does not say what happened to its tasks.
             let tasks = crate::harness::backlog::load_backlog(dir)?;
@@ -315,7 +351,7 @@ pub(crate) fn ensure_lead_deliverable_scope(
 pub(crate) fn parse_update_task_args(
     arguments: &Value,
 ) -> Result<(String, crate::harness::backlog::TaskChange)> {
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 8] = [
         "task_id",
         "title",
         "description",
@@ -323,6 +359,7 @@ pub(crate) fn parse_update_task_args(
         "covers",
         "oracle",
         "notes",
+        "validation_only",
     ];
     let obj = arguments
         .as_object()
@@ -368,6 +405,13 @@ pub(crate) fn parse_update_task_args(
             Some(_) => bail!("Parameter `{name}` for `update_task` must be an array of strings"),
         }
     };
+    let opt_bool = |name: &str| -> Result<Option<bool>> {
+        match obj.get(name) {
+            None => Ok(None),
+            Some(Value::Bool(b)) => Ok(Some(*b)),
+            Some(_) => bail!("Parameter `{name}` for `update_task` must be a boolean"),
+        }
+    };
     let change = crate::harness::backlog::TaskChange {
         title: opt_str("title")?,
         description: opt_str("description")?,
@@ -375,6 +419,7 @@ pub(crate) fn parse_update_task_args(
         covers: opt_vec("covers")?,
         notes: opt_str("notes")?,
         oracle: opt_str("oracle")?,
+        validation_only: opt_bool("validation_only")?,
     };
     Ok((id, change))
 }
@@ -423,6 +468,7 @@ fn eval_tasks_tool_in(
             "depends_on": t.depends_on,
             "covers": t.covers,
             "notes": t.notes,
+            "validation_only": t.validation_only,
             "lead_notes": t.run.lead_notes,
             "history": t.run.history,
             "outline": t.run.outline,
@@ -631,10 +677,13 @@ fn eval_read_execution_in(dir: &std::path::Path, arguments: &Value) -> Result<Va
     }))
 }
 
-/// Without `name`, a write creates the next `explorations-N.md` and a read returns them
-/// all. With `name`, both target that single file.
+/// Without `name`, a write creates the next `explorations-N.md` and a read returns all `.md`
+/// files (or only a lightweight index when `list_only` is true). With `name`, both target
+/// that single file. When `durable` is true on write, the file goes into `explorations/pinned/`
+/// and survives phase and task transitions.
 fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     let explorations = crate::harness::folders::explorations_dir(dir);
+    let pinned = crate::harness::folders::pinned_explorations_dir(dir);
     let name = arguments
         .get("name")
         .and_then(|v| v.as_str())
@@ -648,92 +697,235 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         std::fs::create_dir_all(&explorations)
             .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
         if let Some(n) = &name {
-            let path = explorations.join(format!("{n}.md"));
-            if !path.exists() {
-                bail!("`explorations/{n}.md` does not exist yet.");
-            }
+            let ephemeral_path = explorations.join(format!("{n}.md"));
+            let pinned_path = pinned.join(format!("{n}.md"));
+            let requested_durable = arguments.get("durable").and_then(|v| v.as_bool());
+            let (path, label, durable) = match requested_durable {
+                Some(true) if pinned_path.exists() => {
+                    (pinned_path, format!("explorations/pinned/{n}.md"), true)
+                }
+                Some(true) => bail!("`explorations/pinned/{n}.md` does not exist yet."),
+                Some(false) if ephemeral_path.exists() => {
+                    (ephemeral_path, format!("explorations/{n}.md"), false)
+                }
+                Some(false) => bail!("`explorations/{n}.md` does not exist yet."),
+                None if ephemeral_path.exists() => {
+                    (ephemeral_path, format!("explorations/{n}.md"), false)
+                }
+                None if pinned_path.exists() => {
+                    (pinned_path, format!("explorations/pinned/{n}.md"), true)
+                }
+                None => bail!("`explorations/{n}.md` does not exist yet."),
+            };
             let content = read_to_string(&path)
                 .with_context(|| format!("Unable to read `{}`", path.display()))?;
-            return Ok(json!({"file": format!("explorations/{n}.md"), "content": content}));
+            return Ok(json!({"file": label, "name": n, "durable": durable, "content": content}));
         }
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&explorations)
-            .with_context(|| format!("Unable to read `{}`", explorations.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("explorations-") && n.ends_with(".md"))
+        let include_durable = arguments
+            .get("include_durable")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        let mut entries: Vec<(std::path::PathBuf, String, bool)> = list_md_files(&explorations)?
+            .into_iter()
+            .map(|p| {
+                let label = p.file_name().unwrap().to_string_lossy().to_string();
+                (p, label, false)
             })
             .collect();
-        files.sort();
+        if include_durable && pinned != explorations && pinned.is_dir() {
+            entries.extend(list_md_files(&pinned)?.into_iter().map(|p| {
+                let label = format!("pinned/{}", p.file_name().unwrap().to_string_lossy());
+                (p, label, true)
+            }));
+        }
+        let file_names: Vec<String> = entries.iter().map(|(_, label, _)| label.clone()).collect();
+        if arguments
+            .get("list_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
+            let mut index = Vec::with_capacity(entries.len());
+            for (p, label, durable) in &entries {
+                let body = read_to_string(p)
+                    .with_context(|| format!("Unable to read `{}`", p.display()))?;
+                let heading = body
+                    .lines()
+                    .map(str::trim)
+                    .find(|line| !line.is_empty())
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
+                let stem = p
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                index.push(json!({
+                    "name": stem,
+                    "file": label,
+                    "heading": heading,
+                    "durable": durable,
+                }));
+            }
+            return Ok(json!({"file": "explorations/", "files": file_names, "index": index}));
+        }
         let mut content = String::new();
-        for p in &files {
-            let fname = p.file_name().unwrap().to_string_lossy().to_string();
+        for (p, label, _) in &entries {
             let body =
                 read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
-            content.push_str(&format!("## {fname}\n\n{body}"));
+            content.push_str(&format!("## {label}\n\n{body}"));
             if !body.ends_with('\n') {
                 content.push('\n');
             }
             content.push('\n');
         }
-        return Ok(
-            json!({"file": "explorations/", "files": files.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>(), "content": content}),
-        );
+        return Ok(json!({"file": "explorations/", "files": file_names, "content": content}));
     }
     let body = arguments
         .get("body")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
-    std::fs::create_dir_all(&explorations)
-        .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
+    let durable = arguments
+        .get("durable")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let target_dir = if durable { &pinned } else { &explorations };
+    std::fs::create_dir_all(target_dir)
+        .with_context(|| format!("Unable to create `{}`", target_dir.display()))?;
     let file_name = match &name {
         Some(n) => format!("{n}.md"),
         None => {
             let mut max_n = 0usize;
-            for entry in std::fs::read_dir(&explorations)
-                .into_iter()
-                .flatten()
-                .flatten()
-            {
-                if let Some(fname) = entry.file_name().to_str()
-                    && let Some(rest) = fname
-                        .strip_prefix("explorations-")
-                        .and_then(|r| r.strip_suffix(".md"))
-                    && let Ok(n) = rest.parse::<usize>()
+            for dir_to_scan in [&explorations, &pinned] {
+                for entry in std::fs::read_dir(dir_to_scan)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
                 {
-                    max_n = max_n.max(n);
+                    if let Some(fname) = entry.file_name().to_str()
+                        && let Some(rest) = fname
+                            .strip_prefix("explorations-")
+                            .and_then(|r| r.strip_suffix(".md"))
+                        && let Ok(n) = rest.parse::<usize>()
+                    {
+                        max_n = max_n.max(n);
+                    }
                 }
             }
             format!("explorations-{}.md", max_n + 1)
         }
     };
-    let path = explorations.join(&file_name);
+    let path = target_dir.join(&file_name);
     std::fs::write(&path, body.trim_start_matches('\n'))
         .with_context(|| format!("Unable to write `{}`", path.display()))?;
-    Ok(json!({"file": format!("explorations/{file_name}"), "status": "written"}))
+    let file_label = if durable {
+        format!("explorations/pinned/{file_name}")
+    } else {
+        format!("explorations/{file_name}")
+    };
+    Ok(json!({"file": file_label, "durable": durable, "status": "written"}))
 }
 
-/// Called whenever the phase or the active task changes.
+fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .with_context(|| format!("Unable to read `{}`", dir.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".md"))
+        })
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
+/// Snapshot of durable exploration contents (`explorations/pinned/*.md`), used to detect
+/// durable notes written or updated during a single `ask_explorer` turn.
+pub fn snapshot_pinned_explorations(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+    let pinned = crate::harness::folders::pinned_explorations_dir(dir);
+    let Ok(files) = list_md_files(&pinned) else {
+        return std::collections::BTreeMap::new();
+    };
+    files
+        .into_iter()
+        .filter_map(|p| {
+            let name = p.file_name()?.to_string_lossy().to_string();
+            let body = read_to_string(&p).ok()?;
+            Some((name, body))
+        })
+        .collect()
+}
+
+/// Returns ephemeral explorations plus any durable exploration added or changed since `before`.
+pub fn read_explorations_for_reply(
+    dir: &std::path::Path,
+    before: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<Value>> {
+    let mut out = eval_exploration_tool_in(
+        dir,
+        "read_exploration",
+        &json!({"include_durable": false}),
+    )?;
+    let after = snapshot_pinned_explorations(dir);
+    let mut files = out["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect::<Vec<_>>();
+    let mut content = out["content"].as_str().unwrap_or_default().to_string();
+    for (name, body) in after {
+        if before.get(&name).map(String::as_str) == Some(body.as_str()) {
+            continue;
+        }
+        files.push(format!("pinned/{name}"));
+        content.push_str(&format!("## pinned/{name}\n\n{body}"));
+        if !body.ends_with('\n') {
+            content.push('\n');
+        }
+        content.push('\n');
+    }
+    out["files"] = json!(files);
+    out["content"] = json!(content);
+    Ok(Some(out))
+}
+
+/// Called whenever the phase or the active task changes. Preserves `pinned/` (durable
+/// explorations) and `plan/` (managed by the Plan lane) inside the root `explorations/` folder.
 pub fn clear_explorations(dir: &std::path::Path) {
     let explorations = crate::harness::folders::explorations_dir(dir);
-    clear_dir_contents(&explorations);
+    let preserve: &[&str] = if explorations == dir.join("explorations") {
+        &["pinned", "plan"]
+    } else {
+        &["pinned"]
+    };
+    clear_dir_contents_except(&explorations, preserve);
 }
 
 /// Clears only the Plan lane's explorations (`explorations/plan/`) without touching Design
 /// or Build explorations.
 pub fn clear_plan_explorations(dir: &std::path::Path) {
-    clear_dir_contents(&crate::harness::folders::plan_explorations_dir(dir));
+    clear_dir_contents_except(&crate::harness::folders::plan_explorations_dir(dir), &[]);
 }
 
-fn clear_dir_contents(dir: &std::path::Path) {
+fn clear_dir_contents_except(dir: &std::path::Path, preserve: &[&str]) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        if path.is_dir()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| preserve.contains(&n))
+        {
+            continue;
+        }
         let _ = if path.is_dir() {
             std::fs::remove_dir_all(&path)
         } else {
@@ -904,6 +1096,159 @@ mod tests {
         let err =
             eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "a/b"})).unwrap_err();
         assert!(err.to_string().contains("Invalid `name`"), "err: {err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_exploration_includes_named_files_and_supports_list_only() {
+        let dir = temp_harness_dir("read-exploration-named-index");
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "# Auto fact\n\ndetails auto\n"}),
+        )
+        .unwrap();
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "\n# Named fact\n\ndetails named\n", "name": "project-purpose"}),
+        )
+        .unwrap();
+
+        let full = eval_blackboard_tool_in(&dir, "read_exploration", &json!({})).unwrap();
+        assert_eq!(
+            full["files"],
+            json!(["explorations-1.md", "project-purpose.md"])
+        );
+        let content = full["content"].as_str().unwrap();
+        assert!(content.contains("details auto"), "content: {content}");
+        assert!(content.contains("details named"), "content: {content}");
+
+        let index =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true})).unwrap();
+        assert_eq!(
+            index["files"],
+            json!(["explorations-1.md", "project-purpose.md"])
+        );
+        assert!(index.get("content").is_none());
+        assert_eq!(
+            index["index"],
+            json!([
+                {"name": "explorations-1", "file": "explorations-1.md", "heading": "# Auto fact", "durable": false},
+                {"name": "project-purpose", "file": "project-purpose.md", "heading": "# Named fact", "durable": false},
+            ])
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn durable_explorations_survive_clear_and_respect_include_durable() {
+        let dir = temp_harness_dir("durable-explorations");
+        let w_eph = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "# Temp\n\nephemeral detail\n", "name": "temp-note"}),
+        )
+        .unwrap();
+        assert_eq!(w_eph["durable"], false);
+        let w_dur = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "# Repo rule\n\ndurable detail\n", "name": "repo-rule", "durable": true}),
+        )
+        .unwrap();
+        assert_eq!(w_dur["file"], "explorations/pinned/repo-rule.md");
+        assert_eq!(w_dur["durable"], true);
+
+        // `include_durable: false` omits pinned files.
+        let only_eph = eval_blackboard_tool_in(
+            &dir,
+            "read_exploration",
+            &json!({"include_durable": false}),
+        )
+        .unwrap();
+        assert_eq!(only_eph["files"], json!(["temp-note.md"]));
+
+        // Clearing removes ephemeral files and preserves pinned/ (and plan/).
+        let plan_dir = crate::harness::folders::plan_explorations_dir(&dir);
+        fs::create_dir_all(&plan_dir).unwrap();
+        fs::write(plan_dir.join("p.md"), "plan note").unwrap();
+        super::clear_explorations(&dir);
+        assert!(!dir.join("explorations/temp-note.md").exists());
+        assert!(dir.join("explorations/pinned/repo-rule.md").exists());
+        assert!(plan_dir.join("p.md").exists());
+
+        // Reading by plain name falls back to pinned/, and listing shows it as durable.
+        let by_name =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"name": "repo-rule"}))
+                .unwrap();
+        assert_eq!(by_name["file"], "explorations/pinned/repo-rule.md");
+        assert_eq!(by_name["durable"], true);
+        assert!(by_name["content"].as_str().unwrap().contains("durable detail"));
+
+        let index =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true})).unwrap();
+        assert_eq!(index["files"], json!(["pinned/repo-rule.md"]));
+        assert_eq!(
+            index["index"],
+            json!([{"name": "repo-rule", "file": "pinned/repo-rule.md", "heading": "# Repo rule", "durable": true}])
+        );
+
+        // Auto-named writes share a single counter across ephemeral and pinned folders.
+        let auto_dur = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "auto durable", "durable": true}),
+        )
+        .unwrap();
+        assert_eq!(auto_dur["file"], "explorations/pinned/explorations-1.md");
+        let auto_eph =
+            eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "auto ephemeral"}))
+                .unwrap();
+        assert_eq!(auto_eph["file"], "explorations/explorations-2.md");
+
+        // Explicit `durable` disambiguates custom-name collisions.
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "shared", "body": "eph body", "durable": false}),
+        )
+        .unwrap();
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "shared", "body": "dur body", "durable": true}),
+        )
+        .unwrap();
+        let read_dur = eval_blackboard_tool_in(
+            &dir,
+            "read_exploration",
+            &json!({"name": "shared", "durable": true}),
+        )
+        .unwrap();
+        assert_eq!(read_dur["content"], "dur body");
+        let read_eph = eval_blackboard_tool_in(
+            &dir,
+            "read_exploration",
+            &json!({"name": "shared", "durable": false}),
+        )
+        .unwrap();
+        assert_eq!(read_eph["content"], "eph body");
+
+        // `read_explorations_for_reply` excludes pre-existing durable notes but includes newly written ones.
+        let before = super::snapshot_pinned_explorations(&dir);
+        eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"name": "new-durable", "body": "fresh durable fact", "durable": true}),
+        )
+        .unwrap();
+        let reply_docs = super::read_explorations_for_reply(&dir, &before)
+            .unwrap()
+            .unwrap();
+        let reply_content = reply_docs["content"].as_str().unwrap();
+        assert!(reply_content.contains("fresh durable fact"));
+        assert!(!reply_content.contains("durable detail"));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1293,6 +1638,53 @@ mod tests {
         assert_eq!(out["status"], "updated");
         assert_eq!(out["changed"], json!(["title", "description"]));
 
+        let err = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "validation_only": "yes"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("must be a boolean"), "{err}");
+
+        let out = eval_blackboard_tool_in(
+            &dir,
+            "update_task",
+            &json!({"task_id": t1, "validation_only": true}),
+        )
+        .unwrap();
+        assert_eq!(out["status"], "updated");
+        assert_eq!(out["changed"], json!(["validation_only"]));
+        let read = eval_blackboard_tool_in(&dir, "read_task", &json!({"task_id": t1})).unwrap();
+        assert_eq!(read["task"]["validation_only"], json!(true));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reading_untouched_template_document_returns_template_status() {
+        let dir = temp_harness_dir("read-template");
+        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
+        assert_eq!(out["status"], "template");
+        assert!(out["content"].is_null(), "{out}");
+        assert!(out["note"].as_str().unwrap().contains("template"));
+
+        // Once approved/finalized, even exact template content must be returned as content.
+        crate::harness::state::update_state_typed(
+            &dir,
+            "architecture.md",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
+        assert!(out["status"].is_null(), "{out}");
+        assert!(out["content"].as_str().unwrap().contains("# Architecture:"));
+
+        fs::write(dir.join("architecture.md"), "# Architecture: Real\n").unwrap();
+        let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
+        assert!(out["status"].is_null(), "{out}");
+        assert_eq!(out["content"], "# Architecture: Real\n");
         let _ = fs::remove_dir_all(&dir);
     }
 

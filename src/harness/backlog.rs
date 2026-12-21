@@ -89,6 +89,10 @@ pub struct PlannedTask {
     /// From the backlogger, for whoever implements it.
     #[serde(default)]
     pub notes: String,
+    /// True when the task only validates existing behavior via its `oracle` and is not expected
+    /// to edit code unless the oracle fails.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub validation_only: bool,
 }
 
 impl PlannedTask {
@@ -743,6 +747,7 @@ pub struct TaskChange {
     pub covers: Option<Vec<String>>,
     pub notes: Option<String>,
     pub oracle: Option<String>,
+    pub validation_only: Option<bool>,
 }
 
 /// Explicit user action to replace a pending task's success command (even after the task started).
@@ -851,6 +856,12 @@ pub fn update_task(dir: &Path, task_id: &str, change: TaskChange) -> Result<Vec<
     {
         task_entry.notes = notes;
         changed.push("notes");
+    }
+    if let Some(validation_only) = change.validation_only
+        && validation_only != task_entry.validation_only
+    {
+        task_entry.validation_only = validation_only;
+        changed.push("validation_only");
     }
     let mut event = None;
     if let Some(oracle) = change

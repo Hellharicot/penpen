@@ -150,6 +150,7 @@ mod tests {
                     depends_on: Vec::new(),
                     covers: Vec::new(),
                     notes: String::new(),
+                    validation_only: false,
                 },
                 crate::harness::backlog::PlannedTask {
                     id: "T-2".into(),
@@ -159,6 +160,7 @@ mod tests {
                     depends_on: Vec::new(),
                     covers: Vec::new(),
                     notes: String::new(),
+                    validation_only: false,
                 },
             ],
         )
@@ -292,6 +294,7 @@ mod tests {
                 depends_on: Vec::new(),
                 covers: Vec::new(),
                 notes: String::new(),
+                validation_only: false,
             }],
         )
         .unwrap();
@@ -321,6 +324,7 @@ mod tests {
             depends_on,
             covers: Vec::new(),
             notes: String::new(),
+            validation_only: false,
         };
         (task, status)
     }

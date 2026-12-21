@@ -1,5 +1,5 @@
 name: read_task
-description: Reads one atomic task of the backlog (backlog.yaml) from the harness blackboard — entry {id, title, description, oracle, status, depends_on, covers, notes, lead_notes, history, outline}. The status is pending, done, or accepted by the user without its check.
+description: Reads one atomic task of the backlog (backlog.yaml) from the harness blackboard — entry {id, title, description, oracle, status, depends_on, covers, notes, validation_only, lead_notes, history, outline}. The status is pending, done, or accepted by the user without its check.
 parameters:
   type: object
   properties:
