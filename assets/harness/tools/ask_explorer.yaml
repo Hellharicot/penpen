@@ -1,10 +1,10 @@
 name: ask_explorer
-description: "Asks the _explorer agent to look up information in the repository or on the web, and produces a new exploration file readable with read_exploration."
+description: "Asks the _explorer agent to look up specific facts in the repository or on the web, and produces a new exploration file readable with read_exploration. Keep the request bounded to what you need to decide."
 parameters:
   type: object
   properties:
     question:
       type: string
-      description: Information that _explorer must look up.
+      description: Bounded, self-contained question for _explorer (include known file paths, symbols, or areas to avoid broad sweeps).
   required:
     - question

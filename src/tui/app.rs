@@ -3229,8 +3229,7 @@ mod tests {
         assert!(app.next_idle_quip_at.is_none());
 
         // Subsequent sleeping frames still suppress new idle speech.
-        let MascotPose::Idle(frame) =
-            app.update_mascot_state(sleep_at + Duration::from_millis(10))
+        let MascotPose::Idle(frame) = app.update_mascot_state(sleep_at + Duration::from_millis(10))
         else {
             panic!("expected Idle");
         };

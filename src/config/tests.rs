@@ -122,7 +122,10 @@ requests: { stream: false, date: false, user_agent: agent/1 }
     assert_eq!(code.oracle_timeout_secs, 7);
     assert_eq!(code.language_servers[0].command, "rust-analyzer");
     assert_eq!(code.language_server_timeout_secs, 5);
-    assert_eq!((code.max_rounds_before_nudge, code.activity_log), (3, false));
+    assert_eq!(
+        (code.max_rounds_before_nudge, code.activity_log),
+        (3, false)
+    );
     assert_eq!(code.activity_log_max_lines, 11);
 
     let run = settings.run.read();

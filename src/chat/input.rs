@@ -154,7 +154,7 @@ impl Input {
         let session_date = {
             let mut conversation = self.config.conversation.write();
             self.session_mut(&mut conversation.session)
-                .map(|session| {
+                .and_then(|session| {
                     if system_prompt_date {
                         session.adopt_prompt_date();
                         session.initialize_prompt_date(current_date)
@@ -162,7 +162,6 @@ impl Input {
                         session.prompt_date()
                     }
                 })
-                .flatten()
         };
 
         let mut messages = self.build_messages()?;

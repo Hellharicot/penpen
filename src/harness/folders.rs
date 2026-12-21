@@ -63,7 +63,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(fix_file(&dir), "fix.md");
         assert_eq!(explorations_dir(&dir), dir.join("explorations"));
-        assert_eq!(pinned_explorations_dir(&dir), dir.join("explorations/pinned"));
+        assert_eq!(
+            pinned_explorations_dir(&dir),
+            dir.join("explorations/pinned")
+        );
         start_deliverable(&dir, "D-2", "base").unwrap();
         assert_eq!(fix_file(&dir), "deliverables/D-2/fix.md");
         assert_eq!(

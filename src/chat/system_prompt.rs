@@ -269,8 +269,10 @@ mod tests {
 
         // User-authored `Current date:` never suppresses the injected date line,
         // including as the first message of a `no_system_message` model.
-        let mut first_user_date =
-            vec![Message::new(MessageRole::User, text("Current date: 2000-01-01"))];
+        let mut first_user_date = vec![Message::new(
+            MessageRole::User,
+            text("Current date: 2000-01-01"),
+        )];
         patch_messages_with_date(&mut first_user_date, &no_sys, true, "2026-12-21");
         assert!(
             first_user_date[0]

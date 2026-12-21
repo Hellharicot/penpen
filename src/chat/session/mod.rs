@@ -175,11 +175,11 @@ impl Session {
     }
 
     fn set_prompt_date(&mut self, date: Option<String>) {
-        if self.prompt_date.is_none() {
-            if let Some(date) = date {
-                self.prompt_date = Some(date);
-                self.dirty = true;
-            }
+        if self.prompt_date.is_none()
+            && let Some(date) = date
+        {
+            self.prompt_date = Some(date);
+            self.dirty = true;
         }
     }
 

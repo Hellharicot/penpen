@@ -53,9 +53,7 @@ fn is_document_still_draft(dir: &std::path::Path, file: &str) -> bool {
         "audit.md" => audit_state(dir)
             .is_ok_and(|s| s.verdict == Some(Verdict::Pending) && s.gate == Some(Gate::Pending)),
         "review.md" => simple_state(dir, file).is_ok_and(|s| s.verdict == Some(Verdict::Pending)),
-        "architecture.md" => {
-            simple_state(dir, file).is_ok_and(|s| s.status == Some(Status::Draft))
-        }
+        "architecture.md" => simple_state(dir, file).is_ok_and(|s| s.status == Some(Status::Draft)),
         _ => false,
     }
 }
@@ -879,7 +877,9 @@ fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
 
 /// Snapshot of durable exploration contents (`explorations/pinned/*.md`), used to detect
 /// durable notes written or updated during a single `ask_explorer` turn.
-pub fn snapshot_pinned_explorations(dir: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+pub fn snapshot_pinned_explorations(
+    dir: &std::path::Path,
+) -> std::collections::BTreeMap<String, String> {
     let pinned = crate::harness::folders::pinned_explorations_dir(dir);
     let Ok(files) = list_md_files(&pinned) else {
         return std::collections::BTreeMap::new();
@@ -899,11 +899,8 @@ pub fn read_explorations_for_reply(
     dir: &std::path::Path,
     before: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<Value>> {
-    let mut out = eval_exploration_tool_in(
-        dir,
-        "read_exploration",
-        &json!({"include_durable": false}),
-    )?;
+    let mut out =
+        eval_exploration_tool_in(dir, "read_exploration", &json!({"include_durable": false}))?;
     let after = snapshot_pinned_explorations(dir);
     let mut files = out["files"]
         .as_array()
@@ -1204,12 +1201,9 @@ mod tests {
         assert_eq!(w_dur["durable"], true);
 
         // `include_durable: false` omits pinned files.
-        let only_eph = eval_blackboard_tool_in(
-            &dir,
-            "read_exploration",
-            &json!({"include_durable": false}),
-        )
-        .unwrap();
+        let only_eph =
+            eval_blackboard_tool_in(&dir, "read_exploration", &json!({"include_durable": false}))
+                .unwrap();
         assert_eq!(only_eph["files"], json!(["temp-note.md"]));
 
         // Clearing removes ephemeral files and preserves pinned/ (and plan/).
@@ -1227,7 +1221,12 @@ mod tests {
                 .unwrap();
         assert_eq!(by_name["file"], "explorations/pinned/repo-rule.md");
         assert_eq!(by_name["durable"], true);
-        assert!(by_name["content"].as_str().unwrap().contains("durable detail"));
+        assert!(
+            by_name["content"]
+                .as_str()
+                .unwrap()
+                .contains("durable detail")
+        );
 
         let index =
             eval_blackboard_tool_in(&dir, "read_exploration", &json!({"list_only": true})).unwrap();
@@ -1245,9 +1244,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(auto_dur["file"], "explorations/pinned/explorations-1.md");
-        let auto_eph =
-            eval_blackboard_tool_in(&dir, "write_exploration", &json!({"body": "auto ephemeral"}))
-                .unwrap();
+        let auto_eph = eval_blackboard_tool_in(
+            &dir,
+            "write_exploration",
+            &json!({"body": "auto ephemeral"}),
+        )
+        .unwrap();
         assert_eq!(auto_eph["file"], "explorations/explorations-2.md");
 
         // Explicit `durable` disambiguates custom-name collisions.
@@ -1755,8 +1757,8 @@ mod tests {
         crate::harness::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
 
         // Untouched template in the active draft increment is reported as template.
-        let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
-            .unwrap();
+        let out =
+            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
         assert_eq!(out["increment"], "I-1");
         assert_eq!(out["status"], "template");
         assert!(out["content"].is_null(), "{out}");
@@ -1768,8 +1770,8 @@ mod tests {
             &[("status", "APPROVED")],
         )
         .unwrap();
-        let out = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
-            .unwrap();
+        let out =
+            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
         assert_eq!(out["increment"], "I-1");
         assert!(out["status"].is_null(), "{out}");
         assert!(out["content"].as_str().unwrap().contains("# Architecture:"));
@@ -1779,28 +1781,23 @@ mod tests {
         crate::harness::increments::on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
         crate::harness::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::increments::on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
-        crate::harness::state::update_state_typed(
-            &dir,
-            "architecture.md",
-            &[("status", "DRAFT")],
-        )
-        .unwrap();
+        crate::harness::state::update_state_typed(&dir, "architecture.md", &[("status", "DRAFT")])
+            .unwrap();
         crate::harness::increments::ensure_increment_architecture(&dir, "I-2").unwrap();
 
-        let i1 =
-            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_dev")).unwrap();
+        let i1 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_dev")).unwrap();
         assert_eq!(i1["increment"], "I-1");
         assert!(i1["status"].is_null(), "{i1}");
         assert!(i1["content"].as_str().unwrap().contains("# Architecture:"));
 
-        let i2 = eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner"))
-            .unwrap();
+        let i2 =
+            eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();
         assert_eq!(i2["increment"], "I-2");
         assert_eq!(i2["status"], "template");
 
         // Writing real content into I-2 exposes it even while still DRAFT.
-        let i2_arch = crate::harness::increments::increment_folder(&dir, "I-2")
-            .join("architecture.md");
+        let i2_arch =
+            crate::harness::increments::increment_folder(&dir, "I-2").join("architecture.md");
         fs::write(&i2_arch, "# Architecture: Real\n").unwrap();
         let i2_written =
             eval_versioned_in(&dir, "read_architecture", &json!({}), Some("_planner")).unwrap();

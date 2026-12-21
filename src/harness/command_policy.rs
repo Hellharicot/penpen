@@ -608,11 +608,24 @@ impl Options {
     }
 }
 
+fn is_built_in_program(program: &str) -> bool {
+    HARMLESS.contains(&program)
+        || matches!(
+            program,
+            "file" | "find" | "git" | "grep" | "rg" | "sort" | "uniq"
+        )
+}
+
 fn refused_program_message(program: &str) -> Reason {
     match program {
         "sed" => "`sed` is not allowed here. Use `head`, `tail`, `nl`, `grep`, or `rg` to inspect specific lines.".into(),
         "awk" => "`awk` is not allowed here. Use `grep`, `rg`, `head`, `tail`, `sort`, or `uniq` instead.".into(),
-        _ => format!("`{program}` is not allowed here.{TRY_LISTED}"),
+        _ => match program.strip_suffix(':') {
+            Some(base) if is_built_in_program(base) => format!(
+                "`{program}` is not allowed here. Remove the trailing `:` to run `{base}` (or use `echo`/`printf` to print text)."
+            ),
+            _ => format!("`{program}` is not allowed here.{TRY_LISTED}"),
+        },
     }
 }
 
@@ -1480,6 +1493,7 @@ mod tests {
             ("grep -R foo .", "use `-r` instead of `-R`"),
             ("grep -e -- -R .", "use `-r` instead of `-R`"),
             ("sed -n '1,5p' a.txt", "Use `head`, `tail`, `nl`"),
+            ("head: -n 5 a.txt", "Remove the trailing `:` to run `head`"),
             ("python3 -c 'print(1)'", "not allowed here"),
             ("find . -exec rm {} +", "runs commands"),
             ("find .penpen -type f", "belongs to PenPen"),

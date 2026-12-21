@@ -325,7 +325,10 @@ mod tests {
             human: String::new(),
         };
         let task_mascot_full = unsigned_task.sign_with("body", CommitSignature::Full, true);
-        assert!(!task_mascot_full.contains("AI review"), "{task_mascot_full}");
+        assert!(
+            !task_mascot_full.contains("AI review"),
+            "{task_mascot_full}"
+        );
         assert!(!task_mascot_full.contains("Human:"), "{task_mascot_full}");
         assert!(
             task_mascot_full.contains(&format!("Built with PenPen {version}")),

@@ -1923,7 +1923,10 @@ mod tests {
                 .unwrap()
                 .contains("validation_only")
         );
-        assert_eq!(change("update_task", json!({"validation_only": false})), None);
+        assert_eq!(
+            change("update_task", json!({"validation_only": false})),
+            None
+        );
         assert_eq!(change("update_task", json!({"unknown": 1})), None);
         assert_eq!(change("update_task", json!({"depends_on": [42]})), None);
         assert_eq!(change("update_task", json!({"title": "   "})), None);

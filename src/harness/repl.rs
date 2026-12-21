@@ -659,7 +659,11 @@ async fn run_pilot_turn(
             .take()
             .unwrap_or_default();
         session.push_message(user_msg);
-        let max_rounds_before_nudge = config.settings.harness.read().max_rounds_before_nudge_for(role);
+        let max_rounds_before_nudge = config
+            .settings
+            .harness
+            .read()
+            .max_rounds_before_nudge_for(role);
         let mut result = run_subagent_session_inner(
             config,
             role,
@@ -2464,7 +2468,8 @@ async fn follow_route(
             let pinned_before = crate::harness::blackboard::snapshot_pinned_explorations(dir);
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
             // The reply is only a summary: include ephemeral files plus any pinned file just written.
-            let files = crate::harness::blackboard::read_explorations_for_reply(dir, &pinned_before);
+            let files =
+                crate::harness::blackboard::read_explorations_for_reply(dir, &pinned_before);
             ("_explorer", with_document(reply, files))
         }
         lead::Next::Fixer => {

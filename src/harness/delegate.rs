@@ -1034,9 +1034,14 @@ async fn outline_task(
     let task = validate_dispatch_task(&dir, task_id)?;
     if !is_outlined(&task) {
         let project = std::env::current_dir()?;
-        if let Some(closed) =
-            close_if_validation_only(&config.settings, &dir, &project, &task, abort_signal.clone())
-                .await?
+        if let Some(closed) = close_if_validation_only(
+            &config.settings,
+            &dir,
+            &project,
+            &task,
+            abort_signal.clone(),
+        )
+        .await?
         {
             return Ok(Some(closed));
         }
@@ -1098,7 +1103,11 @@ async fn run_delegate(
     user_message: &str,
     abort_signal: Option<AbortSignal>,
 ) -> Result<Value> {
-    let max_rounds_before_nudge = config.settings.harness.read().max_rounds_before_nudge_for(role);
+    let max_rounds_before_nudge = config
+        .settings
+        .harness
+        .read()
+        .max_rounds_before_nudge_for(role);
     crate::harness::activity::log_event(
         &config.settings.harness,
         role,
@@ -1488,18 +1497,17 @@ mod tests {
         // Finishes on call 3 even though the nudge triggers after round 1: no hard cutoff
         // and the nudge is only injected once.
         let client = NudgeThenFinishClient::new(3);
-        let (text, _in, _cached, _out, _new) =
-            run_inner_with_mock(
-                &config,
-                "explorer",
-                &mut messages,
-                1,
-                None,
-                "2026-12-21",
-                &client,
-            )
-                .await
-                .expect("expected no blocking Err");
+        let (text, _in, _cached, _out, _new) = run_inner_with_mock(
+            &config,
+            "explorer",
+            &mut messages,
+            1,
+            None,
+            "2026-12-21",
+            &client,
+        )
+        .await
+        .expect("expected no blocking Err");
         assert_eq!(text, "clean wrapped response");
         assert_eq!(*client.nudge_counts.lock().unwrap(), vec![0, 1, 1]);
     }

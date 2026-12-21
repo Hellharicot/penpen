@@ -759,7 +759,10 @@ mod tests {
             .unwrap();
         assert!(out.is_none());
         let gap = attempts::scope_gap(id).unwrap();
-        assert!(gap.contains("validation-only") && gap.contains("false"), "{gap}");
+        assert!(
+            gap.contains("validation-only") && gap.contains("false"),
+            "{gap}"
+        );
 
         // Clear gap, dirty tree -> bypassed check skips closing.
         attempts::forget_task(id);
@@ -859,7 +862,10 @@ mod tests {
         assert!(out.is_none());
         assert!(attempts::scope_gap(id).is_none());
         let failures = attempts::describe_failures(id);
-        assert!(failures.contains("validation-only") && failures.contains("false"), "{failures}");
+        assert!(
+            failures.contains("validation-only") && failures.contains("false"),
+            "{failures}"
+        );
         attempts::forget_task(id);
     }
 }

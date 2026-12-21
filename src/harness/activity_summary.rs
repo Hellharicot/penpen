@@ -478,12 +478,15 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
             }
 
             if let Some(&anomaly_key) = ANOMALY_EVENTS.iter().find(|&&k| k == event) {
-                anomalies.entry(anomaly_key).or_default().push(AnomalyEntry {
-                    timestamp: ts_raw.to_string(),
-                    subject: subject.to_string(),
-                    role: role.to_string(),
-                    detail: flatten(detail, 120),
-                });
+                anomalies
+                    .entry(anomaly_key)
+                    .or_default()
+                    .push(AnomalyEntry {
+                        timestamp: ts_raw.to_string(),
+                        subject: subject.to_string(),
+                        role: role.to_string(),
+                        detail: flatten(detail, 120),
+                    });
                 if anomaly_key == "compress"
                     && let Some((before, after)) = parse_compress_detail(detail)
                 {
