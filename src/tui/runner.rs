@@ -45,8 +45,6 @@ enum UserAction {
     },
     NewChatTab(Option<String>),
     CloseChatTab(ChatTabId),
-    /// Legacy save-first shutdown (`:wq`).
-    Quit,
     /// A process quit whose plans must be prepared before workers are stopped.
     QuitWithKind(QuitKind),
 }
@@ -54,7 +52,8 @@ enum UserAction {
 fn quit_action_for_flow(flow: Flow) -> Option<UserAction> {
     match flow {
         Flow::Quit(kind) => Some(UserAction::QuitWithKind(kind)),
-        Flow::Exit => Some(UserAction::Quit),
+        // Retain compatibility with legacy producers without bypassing the transaction.
+        Flow::Exit => Some(UserAction::QuitWithKind(QuitKind::Ask)),
         Flow::Continue | Flow::Silent => None,
     }
 }
@@ -193,14 +192,12 @@ impl ChatTabWorker {
                                 };
                                 worker_busy.store(false, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Chat(id), false);
-                                if let Some(flow) = flow {
-                                    let legacy_quit = matches!(flow, Flow::Exit);
-                                    if let Some(action) = quit_action_for_flow(flow) {
-                                        let _ = action_tx.send(action);
-                                    }
-                                    if legacy_quit {
-                                        break;
-                                    }
+                                if let Some(flow) = flow
+                                    && let Some(action) = quit_action_for_flow(flow)
+                                {
+                                    // The coordinator owns shutdown; a quit-requesting worker
+                                    // remains alive until the committed transaction stops it.
+                                    let _ = action_tx.send(action);
                                 }
                             }
                         }
@@ -373,14 +370,12 @@ impl CodeWorker {
                                 };
                                 worker_busy.store(false, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, false);
-                                if let Some(flow) = flow {
-                                    let legacy_quit = matches!(flow, Flow::Exit);
-                                    if let Some(action) = quit_action_for_flow(flow) {
-                                        let _ = action_tx.send(action);
-                                    }
-                                    if legacy_quit {
-                                        break;
-                                    }
+                                if let Some(flow) = flow
+                                    && let Some(action) = quit_action_for_flow(flow)
+                                {
+                                    // The coordinator owns shutdown; a quit-requesting worker
+                                    // remains alive until the committed transaction stops it.
+                                    let _ = action_tx.send(action);
                                 }
                             }
                         }
@@ -713,7 +708,6 @@ pub async fn run(
     let mut quit_transaction = None;
     while let Some(action) = action_rx.recv().await {
         match action {
-            UserAction::Quit => break,
             UserAction::QuitWithKind(kind) => {
                 let registry_snapshot = registry.read().clone();
                 match prepare_quit_request(&registry_snapshot, &code_config, kind, &handle) {
@@ -1022,39 +1016,17 @@ pub async fn run(
     }
     let mut exit_result: Result<()> = Ok(());
     if let Some(transaction) = quit_transaction {
-        // The transaction is final only after every plan was prepared.  Stop
+        // The transaction is final only after every plan was prepared. Stop
         // every worker before the first save or session removal.
         for worker in workers {
-            worker.stop(&handle).await;
+            let _ = worker.stop(&handle).await;
         }
         exit_result = tokio::task::spawn_blocking(move || transaction.commit()).await?;
     } else {
-        // Legacy quit keeps its old final-shutdown prompting path until T-3.
+        // If the action channel closes without a prepared transaction, shut down
+        // without reintroducing the legacy prompting/final-exit path.
         for worker in workers {
-            let tab_id = worker.id;
-            let tab_config = worker.stop(&handle).await;
-            if session_will_prompt_on_exit(&tab_config) {
-                {
-                    let mut reg = registry.write();
-                    reg.is_dev = false;
-                    reg.active_chat_tab = tab_id;
-                }
-                handle.select_chat_tab(tab_id);
-            }
-            let res = tokio::task::spawn_blocking(move || {
-                bridge::with_chat_tab(tab_id, || tab_config.conversation.write().exit_session())
-            })
-            .await?;
-            if exit_result.is_ok() {
-                exit_result = res;
-            }
-        }
-        let code_exit = code_config.clone();
-        let code_res =
-            tokio::task::spawn_blocking(move || code_exit.conversation.write().exit_session())
-                .await?;
-        if exit_result.is_ok() {
-            exit_result = code_res;
+            let _ = worker.stop(&handle).await;
         }
     }
 
@@ -1675,6 +1647,14 @@ mod tests {
         }
     }
 
+    fn stop_test_worker(worker: ChatTabWorker, handle: &TuiHandle) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(worker.stop(handle));
+    }
+
     /// Drives the real plain-command flow and its production action conversion, then the
     /// same coordinator preparation helper used by the runner action loop.
     fn prepare_plain_quit(
@@ -1691,8 +1671,11 @@ mod tests {
             let flow = run_plain_command(config, create_abort_signal(), command).unwrap();
             let action = quit_action_for_flow(flow).unwrap();
             action_tx.send(action).unwrap();
-            assert_ask_quit(next_quit_action(&mut action_rx));
-            prepared = Some(prepare_quit_request(registry, code, QuitKind::Ask, handle).unwrap());
+            let kind = match next_quit_action(&mut action_rx) {
+                UserAction::QuitWithKind(kind) => kind,
+                _ => panic!("plain command dispatched a non-quit action"),
+            };
+            prepared = Some(prepare_quit_request(registry, code, kind, handle).unwrap());
         });
         prepared.unwrap()
     }
@@ -2032,6 +2015,235 @@ mod tests {
             worker.send(TabWork::Submit(":exit".into()));
             assert_ask_quit(next_quit_action(&mut worker_action_rx));
             join_test_worker(worker);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wq_runner_saves_all_dirty_tabs_and_keeps_clean_or_empty_tabs() {
+        let dir = quit_runner_dir("wq-all-tabs");
+        with_test_sessions_dir(dir.clone(), || {
+            let first = quit_runner_tab("first", Some("first unsaved"), Some(false), true);
+            let second = quit_runner_tab("second", Some("second unsaved"), None, true);
+            let clean = quit_runner_tab("clean", Some("already saved"), None, false);
+            let empty = quit_runner_tab("empty", None, None, true);
+            let unnamed = AppContext::default();
+            {
+                let mut conversation = unnamed.conversation.write();
+                conversation.ensure_session();
+                let session = conversation.session.as_mut().unwrap();
+                session.set_save_session(Some(false));
+                session.messages_mut().push(Message::new(
+                    MessageRole::User,
+                    MessageContent::Text("unnamed unsaved".into()),
+                ));
+            }
+            let code = quit_runner_tab("code-context", Some("code unsaved"), Some(false), true);
+            let registry = quit_runner_registry(
+                vec![
+                    first.clone(),
+                    second.clone(),
+                    clean.clone(),
+                    empty.clone(),
+                    unnamed.clone(),
+                ],
+                code.clone(),
+            );
+            let (handle, _events) = TuiHandle::channel();
+
+            let prepared =
+                prepare_plain_quit(":wq", &first, &registry, &code, &handle, &[]);
+            let transaction = match prepared {
+                QuitPreparation::Commit(transaction) => transaction,
+                QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
+            };
+            assert!(!dir.exists(), "planning must not write any tab");
+            for context in [
+                &first,
+                &second,
+                &clean,
+                &empty,
+                &unnamed,
+                &code,
+            ] {
+                assert!(context.conversation.read().session.is_some());
+            }
+
+            let mut result = None;
+            recorder::record(&[], || result = Some(transaction.commit()));
+            result.unwrap().unwrap();
+            assert!(dir.join("first.yaml").is_file());
+            assert!(dir.join("second.yaml").is_file());
+            assert!(dir.join("code-context.yaml").is_file());
+            assert!(!dir.join("clean.yaml").exists());
+            assert!(!dir.join("empty.yaml").exists());
+            let archives = std::fs::read_dir(dir.join("_"))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_eq!(archives.len(), 1, "the unnamed tab must auto-archive");
+            for context in [
+                &first,
+                &second,
+                &clean,
+                &empty,
+                &unnamed,
+                &code,
+            ] {
+                assert!(context.conversation.read().session.is_none());
+            }
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wq_runner_write_failure_is_an_error_and_preserves_the_session() {
+        let dir = quit_runner_dir("wq-runner-write-failure");
+        with_test_sessions_dir(dir.clone(), || {
+            let tab = quit_runner_tab("blocked", Some("do not lose"), Some(false), true);
+            let code = AppContext::default();
+            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (handle, _events) = TuiHandle::channel();
+            let prepared =
+                prepare_plain_quit(":wq", &tab, &registry, &code, &handle, &[]);
+            let transaction = match prepared {
+                QuitPreparation::Commit(transaction) => transaction,
+                QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
+            };
+
+            // A directory at the destination makes the planned write fail without
+            // relying on platform-specific permission bits.
+            let path = tab.conversation.read().session_file("blocked");
+            std::fs::create_dir_all(&path).unwrap();
+            let mut result = None;
+            recorder::record(&[], || result = Some(transaction.commit()));
+            assert!(result.unwrap().is_err());
+            let conversation = tab.conversation.read();
+            let session = conversation.session.as_ref().unwrap();
+            assert!(session.dirty());
+            assert_eq!(session.messages().len(), 1);
+            assert_eq!(session.messages()[0].content.to_text(), "do not lose");
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wq_runner_worker_waits_for_commit_and_escape_cannot_cancel_it() {
+        let dir = quit_runner_dir("wq-worker-commit");
+        with_test_sessions_dir(dir.clone(), || {
+            let tab = quit_runner_tab("worker", Some("unsaved"), Some(false), true);
+            let code = AppContext::default();
+            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (handle, _events) = TuiHandle::channel();
+            let (action_tx, mut actions) = unbounded_channel();
+            let (id, config, abort) = &registry.chat_tabs[0];
+            let worker_abort = abort.clone();
+            let worker = ChatTabWorker::spawn(
+                *id,
+                config.clone(),
+                abort.clone(),
+                handle.clone(),
+                action_tx,
+            )
+            .unwrap();
+
+            worker.send(TabWork::Submit(":wq".into()));
+            let kind = match next_quit_action(&mut actions) {
+                UserAction::QuitWithKind(kind) => kind,
+                _ => panic!("worker dispatched a non-quit action"),
+            };
+            assert!(matches!(kind, QuitKind::SaveAndQuit));
+            assert!(!worker.join.as_ref().unwrap().is_finished());
+            assert!(!worker_abort.aborted());
+
+            let mut preparation = None;
+            recorder::record(&[], || {
+                preparation = Some(
+                    prepare_quit_request(&registry, &code, kind, &handle).unwrap(),
+                );
+            });
+            let transaction = match preparation.unwrap() {
+                QuitPreparation::Commit(transaction) => transaction,
+                QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
+            };
+            assert!(!dir.exists());
+            assert!(!worker.join.as_ref().unwrap().is_finished());
+            assert!(!worker_abort.aborted());
+            assert!(tab.conversation.read().session.as_ref().unwrap().dirty());
+
+            // Once Commit has been selected, an Escape key event is not another
+            // quit request and cannot turn the prepared transaction into Cancel.
+            let mut app = TuiApp::new(EditStyle::Emacs, true, true);
+            let escape = app.handle_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+            assert!(matches!(escape, AppCommand::None));
+            assert!(!app.should_quit);
+
+            stop_test_worker(worker, &handle);
+            assert!(worker_abort.aborted());
+            let mut result = None;
+            recorder::record(&[], || result = Some(transaction.commit()));
+            result.unwrap().unwrap();
+            assert!(dir.join("worker.yaml").is_file());
+            assert!(tab.conversation.read().session.is_none());
+            assert!(!app.should_quit);
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn wq_ordinary_q_escape_cancels_and_allows_retry() {
+        let dir = quit_runner_dir("wq-ordinary-q-cancel");
+        with_test_sessions_dir(dir.clone(), || {
+            let tab = quit_runner_tab("retry", Some("unsaved"), None, true);
+            let code = AppContext::default();
+            let registry = quit_runner_registry(vec![tab.clone()], code.clone());
+            let (handle, _events) = TuiHandle::channel();
+            let (action_tx, mut actions) = unbounded_channel();
+            let (id, config, abort) = &registry.chat_tabs[0];
+            let worker_abort = abort.clone();
+            let worker = ChatTabWorker::spawn(
+                *id,
+                config.clone(),
+                abort.clone(),
+                handle.clone(),
+                action_tx,
+            )
+            .unwrap();
+
+            worker.send(TabWork::Submit(":q".into()));
+            assert_ask_quit(next_quit_action(&mut actions));
+            let mut cancelled = None;
+            // No recorder answer is Escape in the ordinary Ask flow.
+            recorder::record(&[], || {
+                cancelled = Some(
+                    prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap(),
+                );
+            });
+            assert!(matches!(cancelled, Some(QuitPreparation::Cancel)));
+            assert!(!dir.exists());
+            assert!(tab.conversation.read().session.as_ref().unwrap().dirty());
+            assert!(!worker.join.as_ref().unwrap().is_finished());
+            assert!(!worker_abort.aborted());
+
+            // The same worker and session can retry :q, answer Yes, and commit.
+            worker.send(TabWork::Submit(":q".into()));
+            assert_ask_quit(next_quit_action(&mut actions));
+            let mut retry = None;
+            recorder::record(&["yes"], || {
+                retry = Some(
+                    prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap(),
+                );
+            });
+            let transaction = match retry.unwrap() {
+                QuitPreparation::Commit(transaction) => transaction,
+                QuitPreparation::Cancel => panic!("Yes must commit the retry"),
+            };
+            assert!(!dir.exists());
+            assert!(!worker.join.as_ref().unwrap().is_finished());
+            stop_test_worker(worker, &handle);
+            transaction.commit().unwrap();
+            assert!(dir.join("retry.yaml").is_file());
+            assert!(tab.conversation.read().session.is_none());
         });
         let _ = std::fs::remove_dir_all(dir);
     }
