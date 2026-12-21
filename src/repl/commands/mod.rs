@@ -15,9 +15,9 @@ mod session;
 
 pub use self::reply::manage_attachments;
 
+use super::QuitKind;
 use super::completer::extract_at_mention_paths;
 use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
-use super::QuitKind;
 use crate::chat::Attachments;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
@@ -34,8 +34,6 @@ pub enum Flow {
     Continue,
     /// Displayed in a floating viewer window or external editor: omit trailing blank line in chat.
     Silent,
-    /// Legacy immediate exit retained while runner cleanup is migrated.
-    Exit,
     Quit(QuitKind),
 }
 
@@ -635,10 +633,8 @@ mod tests {
         let config = AppContext::default();
         {
             let mut conversation = config.conversation.write();
-            let mut session = crate::chat::session::Session::new(
-                &conversation,
-                Some("wq-dirty-named-session"),
-            );
+            let mut session =
+                crate::chat::session::Session::new(&conversation, Some("wq-dirty-named-session"));
             // Changing this policy marks the session dirty without writing it.
             session.set_save_session(Some(!session.save_session().unwrap_or(false)));
             session.messages_mut().push(crate::client::Message::new(
@@ -665,8 +661,7 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(flow_error.to_string(), "There is no session to save");
-        let plain_error =
-            run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        let plain_error = run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
         assert_eq!(plain_error.to_string(), "There is no session to save");
     }
 
@@ -682,12 +677,8 @@ mod tests {
         let flow_error = run_repl_command_flow(&config, create_abort_signal(), ":wq")
             .await
             .unwrap_err();
-        assert_eq!(
-            flow_error.to_string(),
-            "`:wq` is not possible in CODE mode"
-        );
-        let plain_error =
-            run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
+        assert_eq!(flow_error.to_string(), "`:wq` is not possible in CODE mode");
+        let plain_error = run_plain_command(&config, create_abort_signal(), ":wq").unwrap_err();
         assert_eq!(
             plain_error.to_string(),
             "`:wq` is not possible in CODE mode"

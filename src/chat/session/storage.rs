@@ -370,11 +370,7 @@ mod tests {
                 let session = quit_session(Some("planned"), save_session, true, false);
                 let mut plan = None;
                 recorder::record(&answers, || {
-                    plan = Some(
-                        session
-                            .plan_quit(&dir, true, QuitKind::Ask)
-                            .unwrap(),
-                    );
+                    plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
                 });
                 let plan = plan.unwrap();
                 assert_eq!(plan.action, expected, "save_session={save_session:?}");
@@ -460,10 +456,7 @@ mod tests {
 
     #[test]
     fn wq_save_and_quit_saves_named_dirty_sessions_for_every_policy() {
-        for (index, save_session) in [None, Some(true), Some(false)]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, save_session) in [None, Some(true), Some(false)].into_iter().enumerate() {
             let dir = quit_temp_dir(&format!("wq-named-{index}"));
             let mut session = quit_session(Some("planned"), save_session, true, false);
             let mut plan = None;

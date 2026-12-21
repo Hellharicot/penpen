@@ -52,8 +52,6 @@ enum UserAction {
 fn quit_action_for_flow(flow: Flow) -> Option<UserAction> {
     match flow {
         Flow::Quit(kind) => Some(UserAction::QuitWithKind(kind)),
-        // Retain compatibility with legacy producers without bypassing the transaction.
-        Flow::Exit => Some(UserAction::QuitWithKind(QuitKind::Ask)),
         Flow::Continue | Flow::Silent => None,
     }
 }
@@ -437,7 +435,7 @@ struct QuitTransaction {
 
 enum QuitPreparation {
     Cancel,
-    Commit(QuitTransaction),
+    Commit(Box<QuitTransaction>),
 }
 
 impl QuitTransaction {
@@ -503,11 +501,11 @@ fn prepare_quit_transaction(
     if code_plan.is_cancelled() {
         return Ok(QuitPreparation::Cancel);
     }
-    Ok(QuitPreparation::Commit(QuitTransaction {
+    Ok(QuitPreparation::Commit(Box::new(QuitTransaction {
         chat_tabs,
         code_config: code_config.clone(),
         code: code_plan,
-    }))
+    })))
 }
 
 /// Applies the runner's cancellation/error contract at the same production seam used by
@@ -2051,21 +2049,13 @@ mod tests {
             );
             let (handle, _events) = TuiHandle::channel();
 
-            let prepared =
-                prepare_plain_quit(":wq", &first, &registry, &code, &handle, &[]);
+            let prepared = prepare_plain_quit(":wq", &first, &registry, &code, &handle, &[]);
             let transaction = match prepared {
                 QuitPreparation::Commit(transaction) => transaction,
                 QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
             };
             assert!(!dir.exists(), "planning must not write any tab");
-            for context in [
-                &first,
-                &second,
-                &clean,
-                &empty,
-                &unnamed,
-                &code,
-            ] {
+            for context in [&first, &second, &clean, &empty, &unnamed, &code] {
                 assert!(context.conversation.read().session.is_some());
             }
 
@@ -2082,14 +2072,7 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
             assert_eq!(archives.len(), 1, "the unnamed tab must auto-archive");
-            for context in [
-                &first,
-                &second,
-                &clean,
-                &empty,
-                &unnamed,
-                &code,
-            ] {
+            for context in [&first, &second, &clean, &empty, &unnamed, &code] {
                 assert!(context.conversation.read().session.is_none());
             }
         });
@@ -2104,8 +2087,7 @@ mod tests {
             let code = AppContext::default();
             let registry = quit_runner_registry(vec![tab.clone()], code.clone());
             let (handle, _events) = TuiHandle::channel();
-            let prepared =
-                prepare_plain_quit(":wq", &tab, &registry, &code, &handle, &[]);
+            let prepared = prepare_plain_quit(":wq", &tab, &registry, &code, &handle, &[]);
             let transaction = match prepared {
                 QuitPreparation::Commit(transaction) => transaction,
                 QuitPreparation::Cancel => panic!("SaveAndQuit must not be cancellable"),
@@ -2158,9 +2140,7 @@ mod tests {
 
             let mut preparation = None;
             recorder::record(&[], || {
-                preparation = Some(
-                    prepare_quit_request(&registry, &code, kind, &handle).unwrap(),
-                );
+                preparation = Some(prepare_quit_request(&registry, &code, kind, &handle).unwrap());
             });
             let transaction = match preparation.unwrap() {
                 QuitPreparation::Commit(transaction) => transaction,
@@ -2215,9 +2195,8 @@ mod tests {
             let mut cancelled = None;
             // No recorder answer is Escape in the ordinary Ask flow.
             recorder::record(&[], || {
-                cancelled = Some(
-                    prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap(),
-                );
+                cancelled =
+                    Some(prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap());
             });
             assert!(matches!(cancelled, Some(QuitPreparation::Cancel)));
             assert!(!dir.exists());
@@ -2230,9 +2209,8 @@ mod tests {
             assert_ask_quit(next_quit_action(&mut actions));
             let mut retry = None;
             recorder::record(&["yes"], || {
-                retry = Some(
-                    prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap(),
-                );
+                retry =
+                    Some(prepare_quit_request(&registry, &code, QuitKind::Ask, &handle).unwrap());
             });
             let transaction = match retry.unwrap() {
                 QuitPreparation::Commit(transaction) => transaction,

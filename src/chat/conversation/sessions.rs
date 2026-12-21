@@ -1,5 +1,5 @@
 use crate::chat::session::{
-    SOME_WITHOUT_PRICE, QuitAction, QuitKind, Session, SessionQuitPlan, check_session_name,
+    QuitAction, QuitKind, SOME_WITHOUT_PRICE, Session, SessionQuitPlan, check_session_name,
     dated_name,
 };
 use crate::chat::{
@@ -51,9 +51,9 @@ pub(crate) fn with_test_sessions_dir<T>(dir: PathBuf, f: impl FnOnce() -> T) -> 
 
 impl ConversationQuitPlan {
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.session_plan.as_ref().is_some_and(|plan| {
-            matches!(plan.action, QuitAction::Cancel(_))
-        })
+        self.session_plan
+            .as_ref()
+            .is_some_and(|plan| matches!(plan.action, QuitAction::Cancel(_)))
     }
 }
 
@@ -340,10 +340,7 @@ impl Conversation {
     /// CODE/DEV conversations are RAM-only and therefore produce a Keep plan.
     /// A missing session is also a no-op; in particular, it must not cause a
     /// prompt or an error while other tabs are being planned.
-    pub(crate) fn plan_conversation_quit(
-        &self,
-        kind: QuitKind,
-    ) -> Result<ConversationQuitPlan> {
+    pub(crate) fn plan_conversation_quit(&self, kind: QuitKind) -> Result<ConversationQuitPlan> {
         let Some(session) = self.session.as_ref() else {
             return Ok(ConversationQuitPlan { session_plan: None });
         };
@@ -357,11 +354,8 @@ impl Conversation {
                 }),
             });
         }
-        let session_plan = session.plan_quit(
-            &self.sessions_dir(),
-            self.working_mode.is_repl(),
-            kind,
-        )?;
+        let session_plan =
+            session.plan_quit(&self.sessions_dir(), self.working_mode.is_repl(), kind)?;
         Ok(ConversationQuitPlan {
             session_plan: Some(session_plan),
         })
@@ -370,10 +364,7 @@ impl Conversation {
     /// Apply a plan only after the runner has collected a complete transaction.
     /// Save errors are returned before the session is taken, so a failed write
     /// never turns into a successful removal.
-    pub(crate) fn commit_conversation_quit(
-        &mut self,
-        plan: ConversationQuitPlan,
-    ) -> Result<()> {
+    pub(crate) fn commit_conversation_quit(&mut self, plan: ConversationQuitPlan) -> Result<()> {
         let Some(session_plan) = plan.session_plan else {
             return Ok(());
         };
@@ -718,7 +709,11 @@ mod tests {
         dir
     }
 
-    fn quit_conversation(name: Option<&str>, save_session: Option<bool>, dirty: bool) -> Conversation {
+    fn quit_conversation(
+        name: Option<&str>,
+        save_session: Option<bool>,
+        dirty: bool,
+    ) -> Conversation {
         let mut config = Conversation::default();
         let mut session = Session::new(&config, name);
         if dirty {
@@ -758,9 +753,7 @@ mod tests {
             Some(QuitAction::Save(_))
         ));
         assert!(!dir.join("alpha.yaml").exists());
-        config
-            .commit_conversation_quit(plan)
-            .unwrap();
+        config.commit_conversation_quit(plan).unwrap();
         assert!(dir.join("alpha.yaml").exists());
         assert!(config.session.is_none());
         fs::remove_dir_all(dir).ok();
@@ -800,9 +793,7 @@ mod tests {
         assert!(!dir.exists());
 
         let no_session = Conversation::default();
-        let no_session_plan = no_session
-            .plan_conversation_quit(QuitKind::Ask)
-            .unwrap();
+        let no_session_plan = no_session.plan_conversation_quit(QuitKind::Ask).unwrap();
         assert!(no_session_plan.session_plan.is_none());
         fs::remove_dir_all(dir).ok();
     }
@@ -832,7 +823,12 @@ mod tests {
             plan.session_plan.as_ref().map(|p| p.action),
             Some(QuitAction::Save(_))
         ));
-        assert!(config.session.as_ref().is_some_and(|session| session.dirty()));
+        assert!(
+            config
+                .session
+                .as_ref()
+                .is_some_and(|session| session.dirty())
+        );
         assert!(!dir.exists(), "planning must not write");
 
         let mut result = None;
@@ -842,13 +838,7 @@ mod tests {
         result.unwrap().unwrap();
         assert!(dir.join("alpha.yaml").is_file());
         assert!(config.session.is_none());
-        assert!(
-            config
-                .tool_registry
-                .read()
-                .active_toolkits
-                .is_empty()
-        );
+        assert!(config.tool_registry.read().active_toolkits.is_empty());
         fs::remove_dir_all(dir).ok();
     }
 
@@ -917,13 +907,7 @@ mod tests {
         let session = config.session.as_ref().unwrap();
         assert!(session.dirty());
         assert_eq!(session.messages().len(), 1);
-        assert!(
-            config
-                .tool_registry
-                .read()
-                .active_toolkits
-                .contains("wq")
-        );
+        assert!(config.tool_registry.read().active_toolkits.contains("wq"));
         fs::remove_dir_all(dir).ok();
     }
 
