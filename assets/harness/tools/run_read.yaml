@@ -1,17 +1,10 @@
 name: run_read
 description: >-
-  Reads the project with a command, without asking the user: ls, cat, head, tail, nl, wc, du,
-  stat, file, grep (use -r, not -R), rg, find, sort, uniq, which, echo, printf, test, pwd,
-  and git status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list,
-  tag (to list), branch (to list) or rev-parse. Runs at the project root. Commands can be
-  joined with |, &&, || and ;, and a line can start with `cd <folder> &&`. Output can only be
-  redirected to /dev/null or with 2>&1. Variables, $(...), other redirections, interpreters
-  (python3, sed, awk), find -exec/-delete, grep -R, and paths outside the project are refused;
-  use head/tail/nl/grep/rg instead of sed. The error says why, so correct the command rather
-  than retrying it. `.penpen/` and dotfiles (such as .env or what is in .github) are excluded
-  automatically from searches, find, and diffs unless `read_dotfiles: true` is configured
-  (PenPen's own `.env` and `.penpen/` are never read). The result has the exit code of each
-  command.
+  Reads the project without asking the user. Runs at project root; chains with |, &&, ||, `;`, or leading `cd <dir> &&`. Max 500 chars.
+  Allowed: ls, cat, head, tail, nl, wc, du, stat, file, grep (-r only, not -R), rg, find (no -exec/-delete), sort, uniq, which, echo, printf, test, pwd, git (status, log, diff, diff-tree, show, blame, grep, ls-files, ls-tree, rev-list, tag/branch list, rev-parse).
+  Line range recipe (no sed): `nl -ba <file> | tail -n +START | head -n COUNT`.
+  Refused: sed, awk, python3, cargo, binaries (e.g. target/debug/deps/*), variables, $(...), grep -R, redirections except `/dev/null` or `2>&1`, paths outside project. Dotfiles (e.g. .env, .github) and `.penpen/` are excluded unless `read_dotfiles: true` (PenPen's `.env` and `.penpen/` are never read).
+  Returns each command's exit code; fix refused commands instead of retrying.
 parameters:
   type: object
   properties:
