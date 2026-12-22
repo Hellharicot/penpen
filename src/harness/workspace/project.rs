@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn projects_with_the_same_name_have_their_own_folder() {
-        let _lock = crate::harness::CWD_TEST_LOCK
+        let _lock = crate::harness::test_support::CWD_TEST_LOCK
             .lock()
             .unwrap_or_else(|v| v.into_inner());
         let (work, perso) = (repo("work", "api"), repo("perso", "api"));
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn tests_never_reach_the_session_of_this_repository() {
-        let _lock = crate::harness::CWD_TEST_LOCK
+        let _lock = crate::harness::test_support::CWD_TEST_LOCK
             .lock()
             .unwrap_or_else(|v| v.into_inner());
         let dir = project_harness_dir().unwrap();

@@ -60,3 +60,80 @@ pub(in crate::harness) fn start_afresh(config: &AppContext) {
     dev_state_mut(&mut conversation).reset_usage();
     conversation.forget_turn();
 }
+
+#[cfg(test)]
+mod tests {
+
+    #[test]
+    fn pilot_api_parameters_follow_code_agents_on_reload() {
+        use crate::config::settings::AgentSettings;
+
+        let config = crate::chat::AppContext::default();
+        config.settings.harness.write().agents.insert(
+            "reviewer".to_string(),
+            AgentSettings {
+                model: Some("mock:review".to_string()),
+                reasoning: Some(serde_json::json!("high")),
+                temperature: Some(0.2),
+                top_p: Some(0.8),
+                ..Default::default()
+            },
+        );
+        crate::harness::flow::pilot::load_pilot_agent_override(&config, "_reviewer");
+        {
+            let conversation = config.conversation.read();
+            let state = crate::harness::flow::dev_state::dev_state(&conversation);
+            assert_eq!(state.pilot_model.as_deref(), Some("mock:review"));
+            assert_eq!(state.pilot_reasoning, Some(serde_json::json!("high")));
+            assert_eq!(state.pilot_temperature, Some(0.2));
+            assert_eq!(state.pilot_top_p, Some(0.8));
+        }
+
+        // A config reload replaces the shared harness settings; the next turn reloads its pilot.
+        config
+            .settings
+            .harness
+            .write()
+            .agents
+            .insert("reviewer".to_string(), AgentSettings::default());
+        crate::harness::flow::pilot::load_pilot_agent_override(&config, "_reviewer");
+        let conversation = config.conversation.read();
+        let state = crate::harness::flow::dev_state::dev_state(&conversation);
+        assert_eq!(state.pilot_model, None);
+        assert_eq!(state.pilot_reasoning, None);
+        assert_eq!(state.pilot_temperature, None);
+        assert_eq!(state.pilot_top_p, None);
+    }
+
+    #[test]
+    fn a_new_blackboard_starts_from_zero_without_blocking() {
+        let config = crate::chat::AppContext::default();
+        {
+            let mut conversation = config.conversation.write();
+            let usage = crate::chat::TokenUsage {
+                input_tokens: 5,
+                ..Default::default()
+            };
+            *crate::harness::flow::dev_state::dev_state_mut(&mut conversation)
+                .usage
+                .lock() = usage.clone();
+            conversation.last_turn_usage = Some(usage);
+        }
+        let (done, is_done) = std::sync::mpsc::channel();
+        let shared = config.clone();
+        std::thread::spawn(move || {
+            crate::harness::flow::pilot::start_afresh(&shared);
+            let _ = done.send(());
+        });
+        let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(result.is_ok(), "it waits for a lock that it holds");
+        let conversation = config.conversation.read();
+        assert_eq!(
+            crate::harness::flow::dev_state::dev_state(&conversation)
+                .usage_snapshot()
+                .input_tokens,
+            0
+        );
+        assert!(conversation.last_turn_usage.is_none());
+    }
+}

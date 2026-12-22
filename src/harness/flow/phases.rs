@@ -314,3 +314,156 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
         _ => "",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::harness::board::setup::{ensure_blackboard_file, init_blackboard};
+    use crate::harness::board::state::read_state_file;
+    use crate::harness::board::transitions::update_state_typed;
+    use crate::utils::timestamp;
+    use anyhow::{Result, bail};
+    use std::env;
+    use std::path::Path;
+
+    /// `apply_phase_command` on an explicit directory, rather than one taken from a
+    /// process-wide environment variable.
+    fn apply_phase_command_in(dir: &Path, phase: &str) -> Result<()> {
+        let specs = dir.join("specs.yaml");
+        if !specs.exists() {
+            bail!(
+                "Blackboard not initialized (`{}` missing).",
+                specs.display()
+            );
+        }
+        let phase_files: &[&str] = match phase {
+            "specs" => &[],
+            "audit" => &["audit.md"],
+            "plan" => &["backlog.yaml", "architecture.md"],
+            "exec" => &[],
+            "review" => &["review.md"],
+            other => bail!("Unknown phase command `:{other}`"),
+        };
+        for f in phase_files {
+            if f.ends_with(".yaml") {
+                crate::harness::board::backlog::ensure_backlog_file(dir)?;
+            } else {
+                ensure_blackboard_file(dir, f)?;
+            }
+        }
+        crate::harness::board::folders::clear_explorations(
+            &crate::harness::flow::actor::capture(),
+            dir,
+        );
+        let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
+            update_state_typed(&crate::harness::flow::actor::capture(), dir, file, updates)
+        };
+        let update_if_exists = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
+            if dir.join(file).exists() {
+                update(file, updates)?;
+            }
+            Ok(())
+        };
+        match phase {
+            "specs" => {
+                update("specs.yaml", &[("status", "DRAFT")])?;
+                update_if_exists("audit.md", &[("gate", "PENDING"), ("verdict", "PENDING")])?;
+                update_if_exists("backlog.yaml", &[("status", "DRAFT")])?;
+                update_if_exists("review.md", &[("verdict", "PENDING")])?;
+            }
+            "audit" => {
+                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("audit.md", &[("verdict", "PENDING"), ("gate", "PENDING")])?;
+            }
+            "plan" => {
+                update("specs.yaml", &[("status", "LOCKED")])?;
+                update_if_exists("audit.md", &[("gate", "APPROVED")])?;
+                update("backlog.yaml", &[("status", "DRAFT")])?;
+                update_if_exists("review.md", &[("verdict", "PENDING")])?;
+            }
+            "exec" => {
+                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("backlog.yaml", &[("status", "APPROVED")])?;
+            }
+            "review" => {
+                update("specs.yaml", &[("status", "LOCKED")])?;
+                update("review.md", &[("verdict", "PENDING")])?;
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn apply_phase_command_audit_locks_spec_and_resets_audit() {
+        let root = env::temp_dir().join(format!(
+            "penpen-phase-test-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("bb");
+        init_blackboard(&dir, "main").unwrap();
+
+        apply_phase_command_in(&dir, "audit").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        assert!(
+            spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
+            "spec must be LOCKED: {spec_fm:?}"
+        );
+        let audit_fm = read_state_file(&dir, "audit.md").unwrap();
+        assert!(
+            audit_fm.contains(&("verdict".to_string(), "PENDING".to_string()))
+                && audit_fm.contains(&("gate".to_string(), "PENDING".to_string()))
+        );
+        assert!(
+            !dir.join("exploration.md").exists(),
+            "exploration.md is not created (explorations/ directory instead)"
+        );
+
+        apply_phase_command_in(&dir, "plan").unwrap();
+        assert!(
+            dir.join("backlog.yaml").exists(),
+            "backlog.yaml created in Phase 3"
+        );
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        assert!(
+            spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
+            "spec must be LOCKED after the plan: {spec_fm:?}"
+        );
+        apply_phase_command_in(&dir, "exec").unwrap();
+        let backlog_fm = read_state_file(&dir, "backlog.yaml").unwrap();
+        assert!(
+            backlog_fm.contains(&("status".to_string(), "APPROVED".to_string())),
+            "backlog must be APPROVED: {backlog_fm:?}"
+        );
+
+        let expl = dir.join("explorations");
+        std::fs::create_dir_all(&expl).unwrap();
+        std::fs::write(expl.join("q1.md"), "answer").unwrap();
+        apply_phase_command_in(&dir, "review").unwrap();
+        assert!(expl.is_dir());
+        assert_eq!(
+            std::fs::read_dir(&expl).unwrap().count(),
+            0,
+            "explorations/ emptied on phase transition"
+        );
+
+        apply_phase_command_in(&dir, "review").unwrap();
+        assert!(
+            dir.join("review.md").exists(),
+            "review.md created in Phase 5"
+        );
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        assert!(
+            spec_fm.contains(&("status".to_string(), "LOCKED".to_string())),
+            "spec must stay LOCKED after the review: {spec_fm:?}"
+        );
+        apply_phase_command_in(&dir, "specs").unwrap();
+        let spec_fm = read_state_file(&dir, "specs.yaml").unwrap();
+        assert!(spec_fm.contains(&("status".to_string(), "DRAFT".to_string())));
+        let review_fm = read_state_file(&dir, "review.md").unwrap();
+        assert!(review_fm.contains(&("verdict".to_string(), "PENDING".to_string())));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

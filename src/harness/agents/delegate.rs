@@ -2120,7 +2120,7 @@ mod tests {
         .unwrap();
         run::start_deliverable(&bb, &d1, "base").unwrap();
 
-        let _guard = crate::harness::CWD_TEST_LOCK.lock().unwrap();
+        let _guard = crate::harness::test_support::CWD_TEST_LOCK.lock().unwrap();
         let cwd = std::env::current_dir().unwrap();
         std::env::set_current_dir(&root).unwrap();
 

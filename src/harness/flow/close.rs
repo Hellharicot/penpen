@@ -538,7 +538,7 @@ mod tests {
     }
 
     fn with_cwd<T>(dir: &Path, f: impl FnOnce() -> T) -> T {
-        let _guard = crate::harness::CWD_TEST_LOCK.lock().unwrap();
+        let _guard = crate::harness::test_support::CWD_TEST_LOCK.lock().unwrap();
         let cwd = env::current_dir().unwrap();
         env::set_current_dir(dir).unwrap();
         let out = f();

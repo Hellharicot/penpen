@@ -23,7 +23,7 @@ mod tests {
     use std::process::Command;
 
     fn cwd_guard() -> std::sync::MutexGuard<'static, ()> {
-        crate::harness::CWD_TEST_LOCK
+        crate::harness::test_support::CWD_TEST_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner())
     }

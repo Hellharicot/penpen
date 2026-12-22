@@ -237,3 +237,48 @@ pub(in crate::harness) fn check_blackboard_with(
     }
     Ok(is_intact)
 }
+
+#[cfg(test)]
+mod blackboard_tests {
+    use crate::harness::board::setup::init_blackboard;
+    use crate::harness::board::transitions::update_state_typed;
+    use std::env;
+    use std::fs::write;
+
+    #[test]
+    fn only_an_explicit_no_unlocks_a_changed_document() {
+        use crate::harness::board::state::{Status, record_checksum, spec_state};
+        for (answer, expected) in [
+            (Some(true), Status::Locked),
+            (Some(false), Status::Draft),
+            (None, Status::Locked),
+        ] {
+            let dir =
+                env::temp_dir().join(format!("penpen-keep-{answer:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            init_blackboard(&dir, "main").unwrap();
+            update_state_typed(
+                &crate::harness::flow::actor::capture(),
+                &dir,
+                "specs.yaml",
+                &[("status", "LOCKED")],
+            )
+            .unwrap();
+            record_checksum(&dir, "specs.yaml").unwrap();
+            write(dir.join("specs.yaml"), "objectives: []\n# changed\n").unwrap();
+
+            let checked = crate::harness::flow::gate::check_blackboard_with(&dir, |_| answer);
+            assert_eq!(
+                spec_state(&dir).unwrap().status,
+                Some(expected),
+                "{answer:?}"
+            );
+            assert_eq!(checked.ok(), answer, "{answer:?}");
+            let asks_again = !crate::harness::board::state::changed_files(&dir)
+                .unwrap()
+                .is_empty();
+            assert_eq!(asks_again, answer.is_none(), "{answer:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}

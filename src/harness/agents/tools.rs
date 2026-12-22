@@ -1166,9 +1166,9 @@ mod tests {
     use crate::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
     use crate::client::ToolCall;
     use crate::config::settings::{AskBefore, Settings};
-    use crate::harness::CWD_TEST_LOCK;
     use crate::harness::flow::dev_state::dev_state_mut;
     use crate::harness::flow::routing::is_caller_asked;
+    use crate::harness::test_support::CWD_TEST_LOCK;
     use crate::utils::{create_abort_signal, git};
 
     use serde_json::{Value, json};

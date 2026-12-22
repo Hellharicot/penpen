@@ -491,9 +491,9 @@ mod tests {
         changes_outside, describe_request, describe_request_with_cache, eval_write_outline,
         is_outlined,
     };
-    use crate::harness::CWD_TEST_LOCK;
     use crate::harness::board::attempts;
     use crate::harness::board::backlog::{BacklogTask, build_task_context, read_task, save_tasks};
+    use crate::harness::test_support::CWD_TEST_LOCK;
     use crate::utils::git;
 
     use serde_json::json;

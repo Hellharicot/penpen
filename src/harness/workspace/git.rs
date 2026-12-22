@@ -309,10 +309,11 @@ pub fn checkout_workbench(parent: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::run_command_with_output;
-
+    use crate::harness::test_support::CWD_TEST_LOCK;
+    use crate::utils::{run_command_with_output, timestamp};
     use std::env;
     use std::fs::{create_dir_all, write};
+    use std::path::{Path, PathBuf};
 
     const PENPEN_BRANCH: &str = "penpen/main";
 
@@ -396,5 +397,115 @@ mod tests {
         commit("more work");
         assert_eq!(guard.restore().unwrap(), None);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    fn mk_penpen_repo(root: &Path, name: &str, file_content: &str) -> PathBuf {
+        let repo = root.join(name);
+        create_dir_all(&repo).unwrap();
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+        git_in(&["-C", &repo.to_string_lossy(), "init", "-b", "main"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.email", "t@t"]);
+        git_in(&["-C", &repo.to_string_lossy(), "config", "user.name", "t"]);
+        write(repo.join("f.txt"), file_content).unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "base"]);
+        git_in(&[
+            "-C",
+            &repo.to_string_lossy(),
+            "checkout",
+            "-b",
+            PENPEN_BRANCH,
+        ]);
+        write(repo.join("g.txt"), "penpen").unwrap();
+        git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+        git_in(&["-C", &repo.to_string_lossy(), "commit", "-m", "penpen work"]);
+        repo
+    }
+
+    #[test]
+    fn repo_fingerprint_stable_when_base_branch_advances() {
+        let root = env::temp_dir().join(format!(
+            "penpen-fp-base-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo = mk_penpen_repo(&root, "repo", "a");
+        let git_in = |args: &[&str]| {
+            run_command_with_output("git", args, None).unwrap();
+        };
+
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp1, fp2) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo).unwrap();
+            let fp1 = repo_fingerprint().unwrap();
+            git_in(&["-C", &repo.to_string_lossy(), "checkout", "main"]);
+            write(repo.join("f.txt"), "b").unwrap();
+            git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
+            git_in(&[
+                "-C",
+                &repo.to_string_lossy(),
+                "commit",
+                "-m",
+                "advance base",
+            ]);
+            git_in(&["-C", &repo.to_string_lossy(), "checkout", PENPEN_BRANCH]);
+            let fp2 = repo_fingerprint().unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp1, fp2)
+        };
+
+        assert_eq!(
+            fp1, fp2,
+            "base-branch commit must not change the fingerprint"
+        );
+        assert!(!crate::harness::board::state::repo_changed(
+            Some(&fp1),
+            &fp2
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repo_fingerprint_differs_for_different_repo_dirs() {
+        let root = env::temp_dir().join(format!(
+            "penpen-fp-diff-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let repo_a = mk_penpen_repo(&root, "a", "a");
+        let repo_b = mk_penpen_repo(&root, "b", "b");
+        let harness_dir = root.join("harness");
+        create_dir_all(&harness_dir).unwrap();
+
+        let (fp_a, fp_b) = {
+            let _guard = CWD_TEST_LOCK.lock().unwrap();
+            let cwd = env::current_dir().unwrap();
+            env::set_current_dir(&repo_a).unwrap();
+            let fp_a = repo_fingerprint().unwrap();
+            env::set_current_dir(&repo_b).unwrap();
+            let fp_b = repo_fingerprint().unwrap();
+            env::set_current_dir(cwd).unwrap();
+            (fp_a, fp_b)
+        };
+
+        assert_ne!(
+            fp_a, fp_b,
+            "different repo dirs must yield different fingerprints"
+        );
+        assert!(crate::harness::board::state::repo_changed(
+            Some(&fp_a),
+            &fp_b
+        ));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

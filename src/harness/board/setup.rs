@@ -121,3 +121,40 @@ pub(in crate::harness) fn verify_git_integrity(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::verify_git_integrity;
+    use crate::utils::timestamp;
+    use std::env;
+    use std::fs::{create_dir_all, write};
+
+    const PENPEN_BRANCH: &str = "penpen/main";
+
+    #[test]
+    fn ensure_git_integrity_fails_on_wrong_branch() {
+        let root = env::temp_dir().join(format!(
+            "penpen-gi-branch-{}-{}",
+            std::process::id(),
+            timestamp()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        create_dir_all(&root).unwrap();
+        let git_dir = root.join(".git");
+        create_dir_all(&git_dir).unwrap();
+        let harness = root.join("harness");
+        create_dir_all(&harness).unwrap();
+        write(harness.join("specs.yaml"), "objectives: []\n").unwrap();
+        let state = "specs:\n  status: DRAFT\n  base_branch: main\n";
+        write(harness.join("state.yaml"), state).unwrap();
+
+        let err = verify_git_integrity(&harness, &git_dir, "main").unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("main") && msg.contains(PENPEN_BRANCH),
+            "expected branch mismatch error, got: {msg}"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -321,3 +321,36 @@ fn restore_usage(config: &AppContext, dir: &Path) {
         *usage = logged;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::apply_orphan_session_choice;
+    use std::env;
+    use std::fs::{create_dir_all, write};
+
+    #[test]
+    fn an_orphan_session_is_archived_deleted_or_left_alone() {
+        for (choice, goes_on) in [
+            (Some(0), true),
+            (Some(1), true),
+            (Some(2), false),
+            (None, false),
+        ] {
+            let dir =
+                env::temp_dir().join(format!("penpen-orphan-{choice:?}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            create_dir_all(dir.join("archive/older")).unwrap();
+            write(dir.join("specs.yaml"), "objectives: []\n").unwrap();
+            let result = apply_orphan_session_choice(&dir, choice).unwrap();
+            assert_eq!(result.is_some(), goes_on, "{choice:?}");
+            assert_eq!(dir.join("specs.yaml").exists(), !goes_on, "{choice:?}");
+            let archives = std::fs::read_dir(dir.join("archive")).unwrap().count();
+            assert_eq!(
+                archives,
+                if choice == Some(0) { 2 } else { 1 },
+                "{choice:?}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
