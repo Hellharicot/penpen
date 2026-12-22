@@ -2,6 +2,7 @@
 //! feature then starts from the branch of the user.
 
 use crate::config::settings::History;
+use crate::harness::board::setup::{init_blackboard, remember_repo};
 use crate::harness::board::state::{Verdict, simple_state, spec_state};
 use crate::harness::board::transitions::update_state_typed;
 use crate::harness::sandbox::snapshot::Snapshot;
@@ -10,7 +11,6 @@ use crate::harness::workspace::git::{
     checkout_workbench, create_workbench, is_git_dirty, repo_root, workbench_branch,
 };
 use crate::harness::workspace::stamp::{Stamp, deliverable_stamp};
-use crate::harness::{init_blackboard, remember_repo};
 use crate::utils::git;
 use crate::utils::timestamp;
 

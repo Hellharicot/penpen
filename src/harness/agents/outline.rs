@@ -7,6 +7,7 @@ use crate::harness::board::lock;
 use crate::harness::board::run::Outline;
 use crate::harness::board::run::save_outline;
 use crate::harness::sandbox::oracle::run_success_command;
+use crate::harness::workspace::git::head_commit;
 use crate::utils::{AbortSignal, git, git_in_folder};
 
 use anyhow::{Result, bail};
@@ -313,13 +314,6 @@ fn is_committed(name: &str) -> bool {
 pub fn is_always_in_scope(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or_default();
     ALWAYS_IN_SCOPE.contains(&name)
-}
-
-pub fn head_commit() -> String {
-    match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
-        Ok((true, commit, _)) => commit.trim().to_string(),
-        _ => String::new(),
-    }
 }
 
 /// The files changed from `from` to `to`, such as since a deliverable was planned. Empty

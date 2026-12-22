@@ -1232,7 +1232,7 @@ mod tests {
     fn an_agent_is_refused_over_what_the_user_changed() {
         in_repository("seen", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
-            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let run = |pilot: &str, tool: &str, arguments: Value| {
@@ -1358,7 +1358,7 @@ mod tests {
         use crate::harness::board::transitions::update_state_typed;
         in_repository("skipped-audit", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
-            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             // Left by the round before.
             crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
             update_state_typed(
@@ -1428,7 +1428,7 @@ mod tests {
         use crate::harness::board::transitions::update_state_typed;
         in_repository("plan-without-audit", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
-            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             let gate = || {
                 let state = read_state_file(&dir, "audit.md").unwrap();
                 state.into_iter().find(|v| v.0 == "gate").map(|v| v.1)
@@ -1464,7 +1464,7 @@ mod tests {
         use crate::harness::board::backlog::{PlannedTask, mark_task_done, save_tasks};
         in_repository("lead-route", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
-            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             let task = json!({"id": "T-1", "title": "t", "oracle": "true"});
             let task: PlannedTask = serde_json::from_value(task).unwrap();
             save_tasks(&dir, &[task]).unwrap();
@@ -1540,7 +1540,7 @@ mod tests {
     fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
         in_repository("planner-backlog", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
-            crate::harness::init_blackboard(&dir, "main").unwrap();
+            crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             crate::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
             let config = test_config();
             dev_state_mut(&mut config.conversation.write()).pilot = Some("_planner".to_string());

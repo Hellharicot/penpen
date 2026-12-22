@@ -869,7 +869,7 @@ pub(crate) async fn run_subagent_session_inner(
             };
             let mut detail = format!("round {_round}, cache {cache_pct:.0}%");
             if spent.has_unknown_cost {
-                detail.push_str(crate::harness::logs::activity::WITHOUT_PRICE);
+                detail.push_str(crate::utils::activity::WITHOUT_PRICE);
             }
             crate::harness::logs::activity::log_event(
                 &config.settings.harness,

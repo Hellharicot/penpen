@@ -15,6 +15,7 @@ pub mod workspace;
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness::agents::assets::blackboard_template;
+use crate::harness::board::setup::init_blackboard;
 use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::workspace::archive::{archive_session, delete_session};
@@ -27,14 +28,14 @@ use workspace::project;
 
 use crate::harness::workspace::git::{
     checkout_workbench, create_workbench, determine_base_branch, ensure_gitignore, is_git_dirty,
-    is_git_repo, repo_root, workbench_branch, workbench_exists,
+    is_git_repo, repo_fingerprint, repo_root, workbench_branch, workbench_exists,
 };
 use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::timestamp;
 
 use anyhow::{Context, Result, bail};
 use std::env;
-use std::fs::{create_dir_all, write};
+use std::fs::write;
 use std::path::Path;
 
 /// The plan of an increment is approved: the build takes it, and the design goes back to
@@ -128,15 +129,10 @@ pub fn record_repo_state() {
     };
     if let Ok(dir) = project_harness_dir()
         && dir.join("specs.yaml").exists()
-        && let Ok(fingerprint) = current_repo_fingerprint(&dir)
+        && let Ok(fingerprint) = repo_fingerprint()
     {
         let _ = crate::harness::board::state::set_repo_fingerprint(&dir, &fingerprint);
     }
-}
-
-fn remember_repo(dir: &Path) -> Result<()> {
-    let fingerprint = current_repo_fingerprint(dir)?;
-    crate::harness::board::state::set_repo_fingerprint(dir, &fingerprint)
 }
 
 /// The user knows that the changes are fine.
@@ -155,31 +151,6 @@ pub enum BootstrapOutcome {
     /// The usage total goes on: it must not be reset.
     Resumed,
     BackToChat,
-}
-
-/// `"{branch}|{HEAD}|{sha256(git status)}"`: what the harness left behind.
-///
-/// New commits on the base branch do not change it; any change in the working tree
-/// does, untracked files included.
-fn current_repo_fingerprint(_harness_dir: &Path) -> Result<String> {
-    let (ok, branch, _) = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
-    if !ok || branch.trim().is_empty() {
-        bail!("Unable to compute repo fingerprint (`git rev-parse --abbrev-ref HEAD`)");
-    }
-    let (ok, head, _) = git(&["rev-parse", "HEAD"])?;
-    if !ok || head.trim().is_empty() {
-        bail!("Unable to compute repo fingerprint (`git rev-parse HEAD`)");
-    }
-    let (ok, status, _) = git(&["status", "--porcelain"])?;
-    if !ok {
-        bail!("Unable to compute repo fingerprint (`git status --porcelain`)");
-    }
-    Ok(format!(
-        "{}|{}|{}",
-        branch.trim(),
-        head.trim(),
-        crate::utils::sha256(&status)
-    ))
 }
 
 /// Resumes the project's session if there is one. Cancelling any question goes back to
@@ -221,7 +192,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
             }
         } else {
             let saved = crate::harness::board::state::repo_fingerprint(&harness_dir);
-            let current = current_repo_fingerprint(&harness_dir)?;
+            let current = repo_fingerprint()?;
             if crate::harness::board::state::repo_changed(saved.as_deref(), &current) {
                 let options = vec![
                     "Resume it anyway, on its work branch".to_string(),
@@ -352,7 +323,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
         );
     }
     init_blackboard(&harness_dir, &base_branch)?;
-    let fingerprint = current_repo_fingerprint(&harness_dir)?;
+    let fingerprint = repo_fingerprint()?;
     crate::harness::board::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
     say!(
         Done,
@@ -500,25 +471,6 @@ fn strip_leading_delimiter(text: &str) -> &str {
         return rest[end + 4..].trim_start_matches('\n');
     }
     trimmed
-}
-
-/// Only creates `specs.yaml` and `state.yaml`: the other files are created on entering
-/// their phase, by [`ensure_blackboard_file`].
-pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
-    if let Some(root) = project::root_of(dir) {
-        project::keep_out_of_git(root)?;
-    }
-    create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    create_dir_all(dir.join("explorations"))
-        .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
-    crate::harness::board::specs::ensure_specs_file(dir)?;
-    crate::harness::board::transitions::update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        "specs.yaml",
-        &[("status", "DRAFT"), ("base_branch", base_branch)],
-    )?;
-    Ok(())
 }
 
 pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
@@ -813,12 +765,13 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, create_dir_all,
-        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, update_state_typed,
-        verify_git_integrity, write,
+        CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, ensure_blackboard_file,
+        init_blackboard, update_state_typed, verify_git_integrity, write,
     };
     use crate::harness::board::state::read_state_file;
+    use crate::harness::workspace::git::repo_fingerprint;
     use crate::utils::timestamp;
+    use std::fs::create_dir_all;
     use std::path::PathBuf;
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
@@ -1013,7 +966,7 @@ mod tests {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
             env::set_current_dir(&repo).unwrap();
-            let fp1 = current_repo_fingerprint(&harness_dir).unwrap();
+            let fp1 = repo_fingerprint().unwrap();
             git_in(&["-C", &repo.to_string_lossy(), "checkout", "main"]);
             write(repo.join("f.txt"), "b").unwrap();
             git_in(&["-C", &repo.to_string_lossy(), "add", "."]);
@@ -1025,7 +978,7 @@ mod tests {
                 "advance base",
             ]);
             git_in(&["-C", &repo.to_string_lossy(), "checkout", PENPEN_BRANCH]);
-            let fp2 = current_repo_fingerprint(&harness_dir).unwrap();
+            let fp2 = repo_fingerprint().unwrap();
             env::set_current_dir(cwd).unwrap();
             (fp1, fp2)
         };
@@ -1059,9 +1012,9 @@ mod tests {
             let _guard = CWD_TEST_LOCK.lock().unwrap();
             let cwd = env::current_dir().unwrap();
             env::set_current_dir(&repo_a).unwrap();
-            let fp_a = current_repo_fingerprint(&harness_dir).unwrap();
+            let fp_a = repo_fingerprint().unwrap();
             env::set_current_dir(&repo_b).unwrap();
-            let fp_b = current_repo_fingerprint(&harness_dir).unwrap();
+            let fp_b = repo_fingerprint().unwrap();
             env::set_current_dir(cwd).unwrap();
             (fp_a, fp_b)
         };

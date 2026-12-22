@@ -9,6 +9,7 @@ pub mod increments;
 pub mod lock;
 pub mod run;
 pub mod seen;
+pub mod setup;
 pub mod specs;
 pub mod state;
 pub mod transitions;

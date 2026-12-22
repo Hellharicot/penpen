@@ -217,9 +217,9 @@ impl<'a> Seen<'a> {
 #[cfg(test)]
 mod tests {
     use super::Seen;
+    use crate::harness::board::setup::init_blackboard;
     use crate::harness::board::specs::{add_spec, read_specs};
     use crate::harness::board::state::write_body;
-    use crate::harness::init_blackboard;
 
     use std::fs;
     use std::path::PathBuf;

@@ -24,8 +24,41 @@ pub(in crate::harness) fn git_ok(args: &[&str]) -> Result<bool> {
     Ok(git(args)?.0)
 }
 
+/// Empty when there is no commit.
+pub fn head_commit() -> String {
+    match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
+        Ok((true, commit, _)) => commit.trim().to_string(),
+        _ => String::new(),
+    }
+}
+
 pub fn is_git_repo() -> bool {
     git_ok(&["rev-parse", "--is-inside-work-tree"]).unwrap_or(false)
+}
+
+/// `"{branch}|{HEAD}|{sha256(git status)}"`: what the harness left behind.
+///
+/// New commits on the base branch do not change it; any change in the working tree
+/// does, untracked files included.
+pub fn repo_fingerprint() -> Result<String> {
+    let (ok, branch, _) = git(&["rev-parse", "--abbrev-ref", "HEAD"])?;
+    if !ok || branch.trim().is_empty() {
+        bail!("Unable to compute repo fingerprint (`git rev-parse --abbrev-ref HEAD`)");
+    }
+    let (ok, head, _) = git(&["rev-parse", "HEAD"])?;
+    if !ok || head.trim().is_empty() {
+        bail!("Unable to compute repo fingerprint (`git rev-parse HEAD`)");
+    }
+    let (ok, status, _) = git(&["status", "--porcelain"])?;
+    if !ok {
+        bail!("Unable to compute repo fingerprint (`git status --porcelain`)");
+    }
+    Ok(format!(
+        "{}|{}|{}",
+        branch.trim(),
+        head.trim(),
+        crate::utils::sha256(&status)
+    ))
 }
 
 pub fn is_git_dirty() -> Result<bool> {

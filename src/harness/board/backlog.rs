@@ -575,7 +575,7 @@ fn add_deliverable_inner(
         scope: deliverable.scope.trim().to_string(),
         explorations: clean_exploration_names(deliverable.explorations)?,
         increment,
-        planned_at: crate::harness::agents::outline::head_commit(),
+        planned_at: crate::harness::workspace::git::head_commit(),
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;
@@ -657,7 +657,7 @@ pub fn update_deliverable(
     {
         let increment = crate::harness::board::increments::planning_id(actor, dir)?;
         deliverable.increment = increment.unwrap_or_default();
-        deliverable.planned_at = crate::harness::agents::outline::head_commit();
+        deliverable.planned_at = crate::harness::workspace::git::head_commit();
         if actor.lane == crate::harness::lane::Lane::Plan {
             run::set_deliverable_drafting(dir, id)?;
         } else {
@@ -712,7 +712,7 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
         );
     }
     let deliverable = deliverable_mut(&mut deliverables, id)?;
-    deliverable.planned_at = crate::harness::agents::outline::head_commit();
+    deliverable.planned_at = crate::harness::workspace::git::head_commit();
     save_deliverables(dir, &deliverables)?;
     run::release_deliverable(dir, id)?;
     if !build_running()

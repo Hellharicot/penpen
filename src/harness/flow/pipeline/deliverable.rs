@@ -4,7 +4,6 @@ use crate::config::settings::AskBefore;
 use crate::function::truncate_tool_output_with;
 use crate::harness::agents::lead;
 use crate::harness::agents::lead::Route;
-use crate::harness::agents::outline::head_commit;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{
     Deliverable, all_deliverables_finished, has_pending_plan_deliverables, load_backlog,
@@ -14,6 +13,7 @@ use crate::harness::board::folders::execution_file;
 use crate::harness::board::run;
 use crate::harness::board::run::DeliverableStatus;
 use crate::harness::sandbox::oracle::run_acceptance_command;
+use crate::harness::workspace::git::head_commit;
 use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::OK;
 use crate::utils::mascot::Eye;

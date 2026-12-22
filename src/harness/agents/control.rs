@@ -528,7 +528,7 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         deliverable,
         increment.clone(),
     )?;
-    let base = crate::harness::agents::outline::head_commit();
+    let base = crate::harness::workspace::git::head_commit();
     crate::harness::board::run::plan_corrections(dir, &id, &base, &defects)?;
     if crate::harness::board::increments::planning_id(&crate::harness::flow::actor::capture(), dir)?
         .as_deref()
@@ -1251,7 +1251,7 @@ mod tests {
             }
         }
         let dir = temp_dir("approval-superseded");
-        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
@@ -1616,7 +1616,7 @@ mod tests {
         };
         let dir = std::env::temp_dir().join(format!("penpen-ctrl-arch-inc-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
@@ -1667,7 +1667,7 @@ mod tests {
             }
         }
         let dir = temp_dir("arch-user-edit");
-        crate::harness::init_blackboard(&dir, "main").unwrap();
+        crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),

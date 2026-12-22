@@ -137,8 +137,8 @@ pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
 mod tests {
     use super::{Phase, check_document, existing_documents, open_document};
     use crate::config::settings::Settings;
+    use crate::harness::board::setup::init_blackboard;
     use crate::harness::board::state::changed_files;
-    use crate::harness::init_blackboard;
 
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
