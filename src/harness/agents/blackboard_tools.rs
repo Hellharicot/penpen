@@ -1543,7 +1543,7 @@ mod tests {
         let dir = temp_harness_dir("versions");
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         fs::write(dir.join("architecture.md"), "first design").unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
@@ -1551,7 +1551,7 @@ mod tests {
             "LOCKED",
         )
         .unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
@@ -1571,7 +1571,7 @@ mod tests {
             deliverable,
         )
         .unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
@@ -1583,7 +1583,7 @@ mod tests {
         // The design goes on while D-1 is built.
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         fs::write(dir.join("architecture.md"), "second design").unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
@@ -2007,7 +2007,7 @@ mod tests {
         let dir = temp_harness_dir("read-increment-template");
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
@@ -2040,7 +2040,7 @@ mod tests {
 
         // Once I-1 is planned and I-2 resets global architecture to DRAFT,
         // I-1 must never be masked while untouched I-2 is reported as template.
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
@@ -2049,7 +2049,7 @@ mod tests {
         )
         .unwrap();
         crate::harness::board::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
-        crate::harness::board::increments::on_lock(
+        crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",

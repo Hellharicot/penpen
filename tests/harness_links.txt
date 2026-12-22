@@ -10,13 +10,13 @@ board/backlog -> board/copies board/increments board/lock board/run board/state 
 board/copies -> board/lock
 board/folders -> board/run lane
 board/inbox -> board/lock board/yaml_text
-board/increments -> board/backlog board/lock board/run board/specs board/yaml_text lane
+board/increments -> board/lock board/specs board/yaml_text lane
 board/run -> board/lock board/yaml_text
 board/seen -> agents/pilot_session board/backlog board/copies board/run board/state sandbox/edit
 board/setup -> board/specs board/state workspace/git workspace/project
 board/specs -> board/copies board/lock board/state board/yaml_text
 board/state -> board/copies board/lock
-board/transitions -> board/increments board/lock board/state lane
+board/transitions -> board/backlog board/increments board/lock board/run board/state lane
 flow/actor -> flow/plan lane
 flow/approval -> decision flow/build flow/lanes sandbox/snapshot
 flow/build -> flow/lanes flow/plan lane

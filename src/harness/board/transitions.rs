@@ -1,7 +1,9 @@
 //! Changes of the states of the blackboard, with what follows from them: the increment keeps
 //! what gets locked or approved.
+use crate::harness::board::backlog;
 use crate::harness::board::increments;
 use crate::harness::board::lock;
+use crate::harness::board::run;
 use crate::harness::board::state::set_state;
 use crate::harness::lane::Actor;
 
@@ -19,9 +21,39 @@ pub fn update_state_typed(
     let _lock = lock::hold(&lock::STATE);
     set_state(dir, file, updates)?;
     for (key, value) in updates {
-        increments::on_lock(actor, dir, file, key, value)?;
+        on_lock(actor, dir, file, key, value)?;
     }
     Ok(())
+}
+
+/// Called whenever a lock of `state.yaml` changes: the increment follows the design.
+pub fn on_lock(actor: &Actor, dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
+    match (file, key, value) {
+        ("specs.yaml", "status", "LOCKED") => lock_specs(dir).map(|_| ()),
+        ("audit.md", "gate", "APPROVED") => increments::keep(actor, dir, "audit.md"),
+        ("architecture.md", "status", "APPROVED") => {
+            increments::keep(actor, dir, "architecture.md")
+        }
+        ("backlog.yaml", "status", "APPROVED") => increments::mark_planned(actor, dir),
+        _ => Ok(()),
+    }
+}
+
+/// Locks the specs as an increment, and returns it. A new one makes stale what was planned
+/// from the older specs: planned again.
+pub fn lock_specs(dir: &Path) -> Result<Option<String>> {
+    let _lock = lock::hold(&lock::INCREMENTS);
+    let before = increments::current(dir)?.map(|v| v.id);
+    let id = increments::lock(dir)?;
+    if let Some(new) = id.as_deref().filter(|v| before.as_deref() != Some(v)) {
+        let increment = increments::get(dir, new)?;
+        let deliverables = backlog::load_deliverables(dir)?;
+        let runs = run::load_deliverable_runs(dir)?;
+        for stale in backlog::outdated_by(&deliverables, &increment, &runs) {
+            run::mark_stale(dir, &stale)?;
+        }
+    }
+    Ok(id)
 }
 
 #[cfg(test)]

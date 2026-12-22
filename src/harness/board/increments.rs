@@ -264,12 +264,6 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
     save(dir, &increment)?;
     let folder = increment_folder(dir, &id);
     copy(dir.join(SPECS_FILE), folder.join(SPECS_FILE)).context("Unable to keep the specs")?;
-    // Planned from older specs: planned again.
-    let deliverables = crate::harness::board::backlog::load_deliverables(dir)?;
-    let runs = crate::harness::board::run::load_deliverable_runs(dir)?;
-    for stale in crate::harness::board::backlog::outdated_by(&deliverables, &increment, &runs) {
-        crate::harness::board::run::mark_stale(dir, &stale)?;
-    }
     Ok(Some(id))
 }
 
@@ -351,23 +345,11 @@ pub fn mark_planned(actor: &Actor, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Called whenever a lock of `state.yaml` changes: the increment follows the design.
-pub fn on_lock(actor: &Actor, dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
-    match (file, key, value) {
-        ("specs.yaml", "status", "LOCKED") => lock(dir).map(|_| ()),
-        ("audit.md", "gate", "APPROVED") => keep(actor, dir, "audit.md"),
-        ("architecture.md", "status", "APPROVED") => keep(actor, dir, "architecture.md"),
-        ("backlog.yaml", "status", "APPROVED") => mark_planned(actor, dir),
-        _ => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        create_followup, current, current_specs, get, lock, mark_planned, on_lock, specs_of,
-    };
+    use super::{create_followup, current, current_specs, get, mark_planned, specs_of};
     use crate::harness::board::specs::{add_spec, remove_spec, update_spec};
+    use crate::harness::board::transitions::{lock_specs, on_lock};
 
     #[test]
     fn followup_refuses_unplanned_draft_and_follows_last_planned() {
@@ -376,10 +358,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         mark_planned(&crate::harness::flow::actor::capture(), &dir).unwrap();
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
 
         let err = create_followup(&crate::harness::flow::actor::capture(), &dir).unwrap_err();
         assert!(err.to_string().contains("unplanned draft"), "{err}");
@@ -408,7 +390,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = Reset;
@@ -434,11 +416,11 @@ mod tests {
         for title in ["one", "two", "three"] {
             add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
         }
-        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-1"));
+        assert_eq!(lock_specs(&dir).unwrap().as_deref(), Some("I-1"));
         let first = current(&dir).unwrap().unwrap();
         assert!(first.is_first() && first.added.len() == 3, "{first:?}");
         // Nothing changed: the same increment.
-        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-1"));
+        assert_eq!(lock_specs(&dir).unwrap().as_deref(), Some("I-1"));
 
         update_spec(
             &dir,
@@ -534,7 +516,7 @@ mod tests {
             ..Default::default()
         };
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = Reset;
@@ -572,7 +554,7 @@ mod tests {
 
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(None);
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-2".into()));
         add_deliverable(
             &crate::harness::flow::actor::capture(),
@@ -603,7 +585,7 @@ mod tests {
         for title in ["one", "two", "three"] {
             add_spec(&dir, title, "g", "w", "t", &[], &[]).unwrap();
         }
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         let deliverable = |covers: &[&str]| Deliverable {
             title: "d".into(),
             covers: covers.iter().map(|v| v.to_string()).collect(),
@@ -655,7 +637,7 @@ mod tests {
         )
         .unwrap();
         remove_spec(&dir, "OBJ-3").unwrap();
-        assert_eq!(lock(&dir).unwrap().as_deref(), Some("I-2"));
+        assert_eq!(lock_specs(&dir).unwrap().as_deref(), Some("I-2"));
         let runs = run::load_deliverable_runs(&dir).unwrap();
         let status = |id: &str| runs.get(id).map(|v| v.status).unwrap_or_default();
         assert_eq!(status("D-1"), DeliverableStatus::Reviewed, "never the past");
@@ -713,7 +695,7 @@ mod tests {
 
         // Removing what D-1 built takes a deliverable of its own.
         remove_spec(&dir, "OBJ-1").unwrap();
-        lock(&dir).unwrap();
+        lock_specs(&dir).unwrap();
         let increment = current(&dir).unwrap().unwrap();
         let deliverables = load_deliverables(&dir).unwrap();
         let runs = run::load_deliverable_runs(&dir).unwrap();
