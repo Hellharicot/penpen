@@ -2258,34 +2258,6 @@ fn beside(art: &str, text: &str) -> String {
     }
 }
 
-/// Says `text` with the penguin, its eye showing `eye`. Without it, `fallback` comes first.
-pub fn say(eye: Eye, fallback: char, text: &str) {
-    set_mood(eye);
-    let text = text.to_string();
-    super::ui::show_message(super::ui::Message::Mood {
-        eye,
-        fallback,
-        text,
-    });
-}
-
-/// Before an error: knocked out, as the error follows.
-pub fn knocked_out() {
-    set_mood(Eye::KnockedOut);
-    let mood = super::ui::Message::Mood {
-        eye: Eye::KnockedOut,
-        fallback: ' ',
-        text: String::new(),
-    };
-    super::ui::show_message(mood);
-}
-
-/// When PenPen starts: it says hello, and blinks once.
-pub fn hello(side: &[&str]) {
-    let lines = side.iter().map(|v| v.to_string()).collect();
-    super::ui::show_message(super::ui::Message::Hello(lines));
-}
-
 /// How the terminal draws a mood: the penguin with its eye, and the text beside it.
 pub(super) fn draw_mood(eye: Eye, fallback: char, text: &str) {
     if text.is_empty() && eye == Eye::KnockedOut {

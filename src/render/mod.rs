@@ -139,7 +139,7 @@ pub fn render_error(err: anyhow::Error) {
     if text.starts_with("aborted") || text.starts_with("interrupted") {
         crate::utils::mascot::set_mood(crate::utils::mascot::Eye::Annoyed);
     } else {
-        crate::utils::mascot::knocked_out();
+        crate::utils::ui::mascot_knocked_out();
     }
     let formatted = pretty_error(&err);
     if crate::utils::ui::error(&formatted) {

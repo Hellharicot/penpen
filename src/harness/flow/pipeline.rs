@@ -20,7 +20,7 @@ use crate::harness::flow::routing::{is_aborted, route_free_message};
 use crate::harness::workspace::git::{is_git_dirty, workbench_branch};
 use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::{NEXT, OK};
-use crate::utils::mascot::{self, Eye};
+use crate::utils::mascot::Eye;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, confirm, dimmed_text, edit_text, select_menu};
 
@@ -1084,7 +1084,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                         "merged",
                         &format!("{merged} into {parent}; session kept open"),
                     );
-                    mascot::say(
+                    crate::utils::ui::mascot_say(
                         Eye::Happy,
                         OK,
                         &format!("{merged} merged into `{parent}`. The session stays open."),
@@ -1204,11 +1204,13 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 }
                 match action {
                     CloseAction::Merge if merges_each => {
-                        mascot::say(Eye::Happy, OK, "The feature is closed.")
+                        crate::utils::ui::mascot_say(Eye::Happy, OK, "The feature is closed.")
                     }
-                    CloseAction::Merge => {
-                        mascot::say(Eye::Happy, OK, &format!("Merged into `{parent}`."))
-                    }
+                    CloseAction::Merge => crate::utils::ui::mascot_say(
+                        Eye::Happy,
+                        OK,
+                        &format!("Merged into `{parent}`."),
+                    ),
                     _ => say!(Done, "Discarded. `{parent}` is as it was."),
                 }
                 say!(Done, "Its documents are in `{}`.", archive.display());

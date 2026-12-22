@@ -4,6 +4,7 @@
 //!
 //! The macros mirror `println!`: `say!(Done, "task {} done.", id)`, `show!("  {}", line)`.
 use super::icons::{ARCHIVE, FAILED, NEXT, OK, PAUSED, TOOLS, WARNING};
+use super::mascot::{self, Eye};
 use super::style::{Role, paint};
 
 use inquire::{Confirm, InquireError, MultiSelect, Password, PasswordDisplayMode, Select, Text};
@@ -36,7 +37,7 @@ pub enum Message {
     /// How PenPen feels about what happened, with what to say. `fallback` stands for it
     /// when the mascot is off.
     Mood {
-        eye: super::mascot::Eye,
+        eye: Eye,
         fallback: char,
         text: String,
     },
@@ -207,6 +208,28 @@ fn with<T>(f: impl FnOnce(&dyn Ui) -> T) -> T {
     let ui = UI.read().unwrap_or_else(|v| v.into_inner());
     let f = f.take().expect("not used yet");
     f(ui.as_ref())
+}
+
+/// Says `text` with the penguin, its eye showing `eye`. Without it, `fallback` comes first.
+pub fn mascot_say(eye: Eye, fallback: char, text: &str) {
+    mascot::set_mood(eye);
+    let text = text.to_string();
+    show_message(Message::Mood {
+        eye,
+        fallback,
+        text,
+    });
+}
+
+/// Before an error: knocked out, as the error follows.
+pub fn mascot_knocked_out() {
+    mascot_say(Eye::KnockedOut, ' ', "");
+}
+
+/// When PenPen starts: it says hello, and blinks once.
+pub fn mascot_hello(side: &[&str]) {
+    let lines = side.iter().map(|v| v.to_string()).collect();
+    show_message(Message::Hello(lines));
 }
 
 pub fn show_message(message: Message) {
@@ -415,8 +438,8 @@ impl Ui for Terminal {
                 eye,
                 fallback,
                 text,
-            } => super::mascot::draw_mood(eye, fallback, &text),
-            Message::Hello(lines) => super::mascot::draw_hello(&lines),
+            } => mascot::draw_mood(eye, fallback, &text),
+            Message::Hello(lines) => mascot::draw_hello(&lines),
             Message::ToolCall { name, detail } | Message::HistoryToolCall { name, detail, .. } => {
                 println!("{}", paint(Role::Dim, &format!("{TOOLS} {name}")));
                 if !detail.is_empty() {

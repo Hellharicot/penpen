@@ -16,7 +16,7 @@ use crate::harness::workspace::git::{CommitType, conventional_subject, is_git_di
 use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::AbortSignal;
 use crate::utils::icons::OK;
-use crate::utils::mascot::{self, Eye};
+use crate::utils::mascot::Eye;
 use crate::utils::ui::{say, show};
 
 use anyhow::{Result, bail};
@@ -86,7 +86,7 @@ pub async fn run_tasks(
                 "task_done",
                 &format!("{} attempt(s) failed before", failures_before),
             );
-            mascot::say(Eye::Happy, OK, &format!("task {} done.", task.id));
+            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("task {} done.", task.id));
             continue;
         }
         let is_new_failure = attempts::failure_count(&task.id) > failures_before;
@@ -146,7 +146,7 @@ async fn settle(
             accept_task(dir, &task.id)?;
             attempts::forget_task(&task.id);
             note(config, "task_accepted", "by the user, without its check");
-            mascot::say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
+            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("task {} accepted.", task.id));
             Ok(true)
         }
         Next::Stop => {

@@ -632,10 +632,10 @@ pub async fn run(
 
     let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
     if enter_code {
-        mascot::hello(&["", &welcome, "Type \":help\" for help."]);
+        crate::utils::ui::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
     } else {
         bridge::with_chat_tab(FIRST_CHAT_TAB, || {
-            mascot::hello(&["", &welcome, "Type \":help\" for help."]);
+            crate::utils::ui::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
             let conv = tab1_config.conversation.read();
             if let Some(session) = &conv.session
                 && !session.is_empty()

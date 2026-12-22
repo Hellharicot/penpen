@@ -367,7 +367,7 @@ fn print_intervention_banner(context: &AppContext, message: &str) {
     if crate::utils::mascot::is_shown() {
         show!();
         let eye = crate::utils::mascot::Eye::Surprised;
-        crate::utils::mascot::say(eye, ' ', &format!("{speaker} {message}"));
+        crate::utils::ui::mascot_say(eye, ' ', &format!("{speaker} {message}"));
         return;
     }
     show!("\n───── INTERVENTION REQUIRED ─────");

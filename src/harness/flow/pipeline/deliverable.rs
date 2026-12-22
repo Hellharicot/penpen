@@ -16,7 +16,7 @@ use crate::harness::board::run::DeliverableStatus;
 use crate::harness::sandbox::oracle::run_acceptance_command;
 use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::OK;
-use crate::utils::mascot::{self, Eye};
+use crate::utils::mascot::Eye;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, confirm};
 
@@ -196,7 +196,7 @@ async fn merge_reviewed(
                 "merged",
                 &format!("{} into {parent}", merged.join(" ")),
             );
-            mascot::say(
+            crate::utils::ui::mascot_say(
                 Eye::Happy,
                 OK,
                 &format!("{} merged into `{parent}`.", merged.join(", ")),
@@ -269,7 +269,7 @@ async fn build_deliverable(
                 "deliverable_built",
                 &format!("head {}", head_commit()),
             );
-            mascot::say(Eye::Happy, OK, &format!("deliverable {id} built."));
+            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("deliverable {id} built."));
             return Ok(true);
         }
         let max_chars = config.settings.tools.read().max_tool_output_chars;
@@ -345,7 +345,7 @@ async fn settle_acceptance(
                         "deliverable_built",
                         "accepted by the user, without its check",
                     );
-                    mascot::say(
+                    crate::utils::ui::mascot_say(
                         Eye::Happy,
                         OK,
                         &format!("deliverable {} accepted.", subject.id),

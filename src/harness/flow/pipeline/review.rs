@@ -7,7 +7,7 @@ use crate::harness::board::run;
 use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{open_document, read_label};
 use crate::utils::icons::{COMMENT, OK, PAUSED};
-use crate::utils::mascot::{self, Eye};
+use crate::utils::mascot::Eye;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, edit_text, select_menu};
 
@@ -159,7 +159,7 @@ pub(super) async fn run_reviewer_turn(
         }
         DeliverableStatus::Reviewed => {
             note(config, "review_approved", "");
-            mascot::say(Eye::Happy, OK, &format!("deliverable {id} reviewed."));
+            crate::utils::ui::mascot_say(Eye::Happy, OK, &format!("deliverable {id} reviewed."));
             Ok(true)
         }
         _ => {
@@ -233,7 +233,11 @@ pub(super) async fn correct_defects(
             Some(0) => {}
             Some(1) => {
                 run::accept_after_review(dir, id)?;
-                mascot::say(Eye::Happy, OK, &format!("deliverable {id} accepted."));
+                crate::utils::ui::mascot_say(
+                    Eye::Happy,
+                    OK,
+                    &format!("deliverable {id} accepted."),
+                );
                 return Ok(true);
             }
             _ => {
