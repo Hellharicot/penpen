@@ -1,0 +1,27 @@
+# Links that close a cycle today: `from -> to`, from `src/`. This list may only shrink.
+chat/attachments.rs -> chat/conversation/state.rs
+chat/attachments.rs -> chat/input.rs
+chat/context.rs -> chat/activity.rs
+chat/context.rs -> chat/conversation/state.rs
+chat/context.rs -> chat/tools.rs
+chat/conversation/state.rs -> chat/activity.rs
+chat/conversation/state.rs -> chat/dev_mode.rs
+chat/conversation/state.rs -> chat/input.rs
+chat/conversation/state.rs -> chat/session/mod.rs
+chat/conversation/state.rs -> chat/turn.rs
+chat/delegate.rs -> chat/turn.rs
+chat/input.rs -> chat/delegate.rs
+chat/input.rs -> chat/tools.rs
+client/model.rs -> client/available_models.rs
+client/model.rs -> client/providers/mod.rs
+commands/agent.rs -> commands/mod.rs
+commands/completer.rs -> commands/mod.rs
+commands/dev.rs -> commands/mod.rs
+commands/general.rs -> commands/mod.rs
+commands/mod.rs -> commands/session.rs
+commands/reply.rs -> commands/mod.rs
+function/web_search/linkup.rs -> function/web_search/mod.rs
+function/web_search/mod.rs -> function/web_search/staan.rs
+function/web_search/mod.rs -> function/web_search/tavily.rs
+utils/command.rs -> utils/git.rs
+utils/mod.rs -> utils/style.rs
