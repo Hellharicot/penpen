@@ -38,7 +38,11 @@ pub(super) fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id).cloned() else {
         bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
     };
-    let objectives = crate::harness::board::increments::specs_for(dir, &deliverable.increment)?;
+    let objectives = crate::harness::board::increments::specs_for(
+        &crate::harness::flow::lanes::actor(),
+        dir,
+        &deliverable.increment,
+    )?;
     let objectives = objectives.objectives;
     let run = run::deliverable_run(dir, id)?;
     let mut subject = lead::Subject::review(&deliverable, &load_backlog(dir)?, &objectives, &run);
@@ -61,7 +65,11 @@ fn describe_removals(
         let Some(built) = built else {
             continue;
         };
-        let specs = crate::harness::board::increments::specs_for(dir, &built.increment)?;
+        let specs = crate::harness::board::increments::specs_for(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            &built.increment,
+        )?;
         let found = specs.objectives.iter().find(|v| v.id == *objective);
         let what = found.map_or(String::new(), |v| {
             format!(": given {}, when {}, then {}", v.given, v.when, v.then)

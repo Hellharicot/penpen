@@ -84,15 +84,31 @@ pub fn apply_close_action(
     final_review: Option<bool>,
 ) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
-        update_state_typed(dir, "specs.yaml", &[("status", "DRAFT")])?;
         update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            "specs.yaml",
+            &[("status", "DRAFT")],
+        )?;
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
             dir,
             "audit.md",
             &[("verdict", "PENDING"), ("gate", "PENDING")],
         )?;
-        update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            "backlog.yaml",
+            &[("status", "DRAFT")],
+        )?;
         // An approved review would still mean the end of the pipeline.
-        update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            "review.md",
+            &[("verdict", "PENDING")],
+        )?;
         return Ok(CloseOutcome::BackToPhase1);
     }
     let parent = parent_branch(dir)?;
@@ -391,7 +407,11 @@ fn deliverable_message(
         &deliverable.scope,
         &deliverable.title,
     );
-    let specs = crate::harness::board::increments::specs_for(dir, &deliverable.increment)?;
+    let specs = crate::harness::board::increments::specs_for(
+        &crate::harness::flow::lanes::actor(),
+        dir,
+        &deliverable.increment,
+    )?;
     let delivered: Vec<String> = deliverable
         .covers
         .iter()
@@ -471,21 +491,37 @@ mod tests {
 
     fn init_bb(dir: &Path, base_branch: &str) {
         write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
             dir,
             "specs.yaml",
             &format!("status: LOCKED\nbase_branch: {base_branch}"),
             "objectives: []\n",
         )
         .unwrap();
-        write_blackboard_file(dir, "audit.md", "verdict: GO\ngate: APPROVED", "# Audit\n").unwrap();
         write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            "audit.md",
+            "verdict: GO\ngate: APPROVED",
+            "# Audit\n",
+        )
+        .unwrap();
+        write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
             dir,
             "backlog.yaml",
             "status: APPROVED",
             "deliverables: []\n",
         )
         .unwrap();
-        write_blackboard_file(dir, "review.md", "verdict: PENDING", "# Review\n").unwrap();
+        write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+            "review.md",
+            "verdict: PENDING",
+            "# Review\n",
+        )
+        .unwrap();
     }
 
     fn git_in(dir: &Path, args: &[&str]) -> (bool, String) {
@@ -515,7 +551,13 @@ mod tests {
         for verdict in ["APPROVED", "CHANGES_REQUESTED"] {
             let dir = temp_dir(&format!("back-to-specs-{verdict}"));
             init_bb(&dir, "main");
-            update_state_typed(&dir, "review.md", &[("verdict", verdict)]).unwrap();
+            update_state_typed(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+                "review.md",
+                &[("verdict", verdict)],
+            )
+            .unwrap();
             let out = apply_close_action(&dir, CloseAction::BackToSpecs, History::default(), None)
                 .unwrap();
             assert_eq!(out, CloseOutcome::BackToPhase1);
@@ -556,7 +598,13 @@ mod tests {
         assert!(git_in(&repo, &["checkout", "-q", "-b", &workbench_branch(parent)]).0);
         commit(&repo, "f.txt", "penpen\n");
         init_bb(&dir, parent);
-        update_state_typed(&dir, "review.md", &[("verdict", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "review.md",
+            &[("verdict", "APPROVED")],
+        )
+        .unwrap();
         (repo, dir)
     }
 

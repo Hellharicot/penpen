@@ -372,7 +372,12 @@ mod tests {
             acceptance: "true".into(),
             ..Default::default()
         };
-        let d_id = crate::harness::board::backlog::add_deliverable(&dir, d).unwrap();
+        let d_id = crate::harness::board::backlog::add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            d,
+        )
+        .unwrap();
         // Drafting deliverables also transition to stale when marked.
         crate::harness::board::run::mark_stale(&dir, &d_id).unwrap();
 

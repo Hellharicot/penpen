@@ -1363,8 +1363,20 @@ mod tests {
             crate::harness::init_blackboard(&dir, "main").unwrap();
             // Left by the round before.
             crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
-            update_state_typed(&dir, "specs.yaml", &[("status", "LOCKED")]).unwrap();
-            update_state_typed(&dir, "audit.md", &[("gate", "SKIPPED")]).unwrap();
+            update_state_typed(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+                "specs.yaml",
+                &[("status", "LOCKED")],
+            )
+            .unwrap();
+            update_state_typed(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+                "audit.md",
+                &[("gate", "SKIPPED")],
+            )
+            .unwrap();
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
             crate::harness::apply_phase_command("plan").unwrap();
             let audit = read_state_file(&dir, "audit.md").unwrap();
@@ -1384,7 +1396,13 @@ mod tests {
             assert!(read["content"].is_null(), "an old audit: {read}");
             assert!(read["skipped"].is_string(), "{read}");
 
-            update_state_typed(&dir, "architecture.md", &[("status", "APPROVED")]).unwrap();
+            update_state_typed(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+                "architecture.md",
+                &[("status", "APPROVED")],
+            )
+            .unwrap();
             let deliverable = json!({"title": "all", "covers": ["OBJ-1"], "acceptance": "true"});
             let added = run("_planner", "add_deliverable", deliverable);
             assert_eq!(added["deliverable"], "D-1", "{added}");
@@ -1422,7 +1440,13 @@ mod tests {
 
             apply_phase_command("specs").unwrap();
             apply_phase_command("audit").unwrap();
-            update_state_typed(&dir, "audit.md", &[("verdict", "GO")]).unwrap();
+            update_state_typed(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+                "audit.md",
+                &[("verdict", "GO")],
+            )
+            .unwrap();
             apply_phase_command("plan").unwrap();
             assert_eq!(gate().as_deref(), Some("APPROVED"));
 

@@ -122,14 +122,26 @@ mod tests {
         assert_eq!(fm_val(&bb, "specs.yaml", "base_branch"), "main");
 
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
-        update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "specs.yaml",
+            &[("status", "LOCKED")],
+        )
+        .unwrap();
         assert_eq!(fm_val(&bb, "specs.yaml", "status"), "LOCKED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         let transitions = finish_audit(&bb, "GO").unwrap();
         assert!(transitions.is_empty());
-        update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "audit.md",
+            &[("gate", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(fm_val(&bb, "audit.md", "verdict"), "GO");
         assert_eq!(fm_val(&bb, "audit.md", "gate"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
@@ -165,10 +177,22 @@ mod tests {
             ],
         )
         .unwrap();
-        update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "backlog.yaml",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "backlog.yaml",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
         crate::harness::board::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
@@ -470,11 +494,23 @@ mod tests {
         init_blackboard(&bb, "main").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
-        update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "specs.yaml",
+            &[("status", "LOCKED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
-        update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "audit.md",
+            &[("gate", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
@@ -485,7 +521,13 @@ mod tests {
             &[task("T-1", "t", TaskStatus::Pending, vec![])],
         )
         .unwrap();
-        update_state_typed(&bb, "backlog.yaml", &[("status", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "backlog.yaml",
+            &[("status", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::board::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
@@ -519,12 +561,24 @@ mod tests {
                 .iter()
                 .any(|o| o.id == "OBJ-2" && o.title == "objective two")
         );
-        update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "specs.yaml",
+            &[("status", "LOCKED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
-        update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "audit.md",
+            &[("gate", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
@@ -538,7 +592,12 @@ mod tests {
             acceptance: "cargo test".into(),
             ..Default::default()
         };
-        crate::harness::board::backlog::add_deliverable(&bb, deliverable).unwrap();
+        crate::harness::board::backlog::add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            deliverable,
+        )
+        .unwrap();
         let mut prompter = MockPrompter;
         let v = eval_control_tool_in(
             &bb,
@@ -566,10 +625,22 @@ mod tests {
         init_blackboard(&bb, "main").unwrap();
         add_spec(&bb, "covered", "g", "w", "t", &[], &[]).unwrap();
         add_spec(&bb, "not covered", "g", "w", "t", &[], &[]).unwrap();
-        update_state_typed(&bb, "specs.yaml", &[("status", "LOCKED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "specs.yaml",
+            &[("status", "LOCKED")],
+        )
+        .unwrap();
         crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
-        update_state_typed(&bb, "audit.md", &[("gate", "APPROVED")]).unwrap();
+        update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            "audit.md",
+            &[("gate", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
@@ -581,7 +652,12 @@ mod tests {
             acceptance: "cargo test".into(),
             ..Default::default()
         };
-        crate::harness::board::backlog::add_deliverable(&bb, deliverable).unwrap();
+        crate::harness::board::backlog::add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &bb,
+            deliverable,
+        )
+        .unwrap();
         let mut prompter = MockPrompter;
         eval_control_tool_in(
             &bb,

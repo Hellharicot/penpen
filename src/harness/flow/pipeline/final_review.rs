@@ -83,7 +83,12 @@ pub(super) async fn final_review(
     let _clear_pinned = ClearFinalReviewInc;
 
     crate::harness::ensure_blackboard_file(dir, "review.md")?;
-    crate::harness::board::state::update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
+    crate::harness::board::state::update_state_typed(
+        &crate::harness::flow::lanes::actor(),
+        dir,
+        "review.md",
+        &[("verdict", "PENDING")],
+    )?;
     crate::harness::board::state::set_tester_ran_tests(dir, false)?;
     crate::harness::set_dev_pilot(config, "_reviewer");
     about("");

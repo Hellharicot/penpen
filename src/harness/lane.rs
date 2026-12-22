@@ -36,6 +36,14 @@ impl Lane {
     }
 }
 
+/// Who is calling the blackboard. What it may change depends on it, so it is passed in.
+#[derive(Debug, Clone, Default)]
+pub struct Actor {
+    pub lane: Lane,
+    /// The increment that the Plan lane is working on, whoever calls.
+    pub planning: Option<String>,
+}
+
 thread_local! {
     static LANE: Cell<Lane> = const { Cell::new(Lane::Design) };
 }

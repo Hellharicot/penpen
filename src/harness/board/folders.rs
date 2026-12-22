@@ -3,6 +3,7 @@
 //! of the build reads only those of the deliverable that is building, and the others stay
 //! for reference. Outside of a deliverable, the working documents are at the root.
 use crate::harness::board::run::{building_deliverable, reviewing_deliverable};
+use crate::harness::lane::Actor;
 
 use std::path::{Path, PathBuf};
 
@@ -45,8 +46,8 @@ pub fn pinned_explorations_dir(dir: &Path) -> PathBuf {
     dir.join("explorations").join("pinned")
 }
 
-pub fn explorations_dir(dir: &Path) -> PathBuf {
-    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
+pub fn explorations_dir(actor: &Actor, dir: &Path) -> PathBuf {
+    if actor.lane == crate::harness::lane::Lane::Plan {
         return plan_explorations_dir(dir);
     }
     dir.join(working_file(dir, "explorations"))
@@ -62,7 +63,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("penpen-folders-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(fix_file(&dir), "fix.md");
-        assert_eq!(explorations_dir(&dir), dir.join("explorations"));
+        assert_eq!(
+            explorations_dir(&crate::harness::flow::lanes::actor(), &dir),
+            dir.join("explorations")
+        );
         assert_eq!(
             pinned_explorations_dir(&dir),
             dir.join("explorations/pinned")
@@ -70,7 +74,7 @@ mod tests {
         start_deliverable(&dir, "D-2", "base").unwrap();
         assert_eq!(fix_file(&dir), "deliverables/D-2/fix.md");
         assert_eq!(
-            explorations_dir(&dir),
+            explorations_dir(&crate::harness::flow::lanes::actor(), &dir),
             dir.join("deliverables/D-2/explorations")
         );
         assert_eq!(
@@ -84,7 +88,11 @@ mod tests {
         let handle = crate::harness::flow::lanes::spawn_plan(
             &crate::chat::AppContext::default(),
             move |_| async move {
-                tx.send(explorations_dir(&dir_for_plan)).unwrap();
+                tx.send(explorations_dir(
+                    &crate::harness::flow::lanes::actor(),
+                    &dir_for_plan,
+                ))
+                .unwrap();
             },
         )
         .unwrap();

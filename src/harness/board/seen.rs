@@ -380,6 +380,7 @@ mod tests {
 
         let dir = blackboard("lead-deliverable-seen");
         let d1 = add_deliverable(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             Deliverable {
                 title: "First".into(),
@@ -390,6 +391,7 @@ mod tests {
         )
         .unwrap();
         let _d2 = add_deliverable(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             Deliverable {
                 title: "Second".into(),
@@ -432,6 +434,7 @@ mod tests {
 
         let dir = blackboard("lead-deliverable-writes");
         let d1 = add_deliverable(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             Deliverable {
                 title: "First".into(),
@@ -442,6 +445,7 @@ mod tests {
         )
         .unwrap();
         let d2 = add_deliverable(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             Deliverable {
                 title: "Second".into(),
@@ -463,6 +467,7 @@ mod tests {
         // Agent-originated `save_deliverables` updates `current_deliverable.yaml` rather than
         // looking like a user edit.
         update_deliverable(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             &d1,
             DeliverableChange {

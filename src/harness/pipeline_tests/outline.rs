@@ -210,7 +210,13 @@ async fn in_its_own_process() {
         acceptance: Some("git grep later b.txt".into()),
         ..Default::default()
     };
-    update_deliverable(&dir, "D-1", acceptance).unwrap();
+    update_deliverable(
+        &crate::harness::flow::lanes::actor(),
+        &dir,
+        "D-1",
+        acceptance,
+    )
+    .unwrap();
     // The script has no turn for the summary of the lead.
     fs::create_dir_all(dir.join("deliverables/D-1")).unwrap();
     fs::write(

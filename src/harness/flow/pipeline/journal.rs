@@ -8,7 +8,11 @@ use anyhow::Result;
 
 pub(super) fn log_new_increment(config: &AppContext) -> Result<()> {
     let dir = project_harness_dir()?;
-    let Some(increment) = crate::harness::board::increments::take_unlogged(&dir)? else {
+    let Some(increment) = crate::harness::board::increments::take_unlogged(
+        &crate::harness::flow::lanes::actor(),
+        &dir,
+    )?
+    else {
         return Ok(());
     };
     let runs = run::load_deliverable_runs(&dir)?;

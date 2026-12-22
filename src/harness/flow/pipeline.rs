@@ -529,6 +529,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
     }
     if fresh {
         crate::harness::board::state::update_state_typed(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -537,6 +538,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
             && increment.planned
         {
             crate::harness::board::state::update_state_typed(
+                &crate::harness::flow::lanes::actor(),
                 &dir,
                 "specs.yaml",
                 &[("status", "DRAFT")],
@@ -646,6 +648,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
             match ask_gate(&config.settings, &dir, Phase::Phase2Audit, &question).await {
                 Ok(Answer::GoOn | Answer::SkipAudit) => {
                     if let Err(err) = crate::harness::board::state::update_state_typed(
+                        &crate::harness::flow::lanes::actor(),
                         &dir,
                         "audit.md",
                         &[("gate", "APPROVED")],
@@ -925,6 +928,7 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
         if next_deliverable(&dir)?.is_some() {
             if dir.join("review.md").exists() {
                 let _ = crate::harness::board::state::update_state_typed(
+                    &crate::harness::flow::lanes::actor(),
                     &dir,
                     "review.md",
                     &[("verdict", "PENDING")],
@@ -1280,6 +1284,7 @@ fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<
     match answer {
         Answer::SkipAudit => {
             crate::harness::board::state::update_state_typed(
+                &crate::harness::flow::lanes::actor(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1289,6 +1294,7 @@ fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<
         }
         _ if config.settings.harness.read().audit == AuditMode::Never => {
             crate::harness::board::state::update_state_typed(
+                &crate::harness::flow::lanes::actor(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1340,6 +1346,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
     if same_unplanned {
         if answer == Answer::SkipAudit {
             crate::harness::board::state::update_state_typed(
+                &crate::harness::flow::lanes::actor(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1354,6 +1361,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         let has_verdict = audit.verdict.is_some_and(|v| v != Verdict::Pending);
         if !gate_passed && has_verdict {
             crate::harness::board::state::update_state_typed(
+                &crate::harness::flow::lanes::actor(),
                 dir,
                 "audit.md",
                 &[("gate", "APPROVED")],
@@ -1365,6 +1373,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         let target = if gate_passed || config.settings.harness.read().audit == AuditMode::Never {
             if !gate_passed {
                 crate::harness::board::state::update_state_typed(
+                    &crate::harness::flow::lanes::actor(),
                     dir,
                     "audit.md",
                     &[("gate", "SKIPPED")],
@@ -1545,8 +1554,13 @@ mod tests {
             crate::harness::board::state::current_phase(&dir).unwrap(),
             Phase::Phase2Audit
         );
-        crate::harness::board::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])
-            .unwrap();
+        crate::harness::board::state::update_state_typed(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "audit.md",
+            &[("gate", "APPROVED")],
+        )
+        .unwrap();
         assert_eq!(
             crate::harness::board::state::current_phase(&dir).unwrap(),
             Phase::Phase3Plan
@@ -1576,6 +1590,7 @@ mod tests {
             Phase::Phase3Plan
         );
         crate::harness::board::state::write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             "architecture.md",
             "status: APPROVED",

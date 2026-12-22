@@ -7,6 +7,7 @@
 //! what changed. Only the harness writes here.
 use crate::harness::board::specs::{SPECS_FILE, SpecObjective, SpecsYaml, load_specs_yaml};
 use crate::harness::board::yaml_text::to_spaced_yaml;
+use crate::harness::lane::Actor;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -70,15 +71,15 @@ pub fn increment_folder(dir: &Path, id: &str) -> PathBuf {
 
 /// The Plan-scoped `architecture.md` path while Plan runs, or the live document otherwise.
 /// Already-scoped increment folders are accepted without being nested again.
-pub fn document_path(dir: &Path, file: &str) -> PathBuf {
+pub fn document_path(actor: &Actor, dir: &Path, file: &str) -> PathBuf {
     if file == "architecture.md"
-        && crate::harness::lane::current() == crate::harness::lane::Lane::Plan
-        && let Some(increment) = crate::harness::flow::plan::active_increment()
+        && actor.lane == crate::harness::lane::Lane::Plan
+        && let Some(increment) = actor.planning.as_deref()
     {
-        if dir.ends_with(Path::new(INCREMENTS_DIR).join(&increment)) {
+        if dir.ends_with(Path::new(INCREMENTS_DIR).join(increment)) {
             return dir.join(file);
         }
-        return increment_folder(dir, &increment).join(file);
+        return increment_folder(dir, increment).join(file);
     }
     dir.join(file)
 }
@@ -143,18 +144,18 @@ pub(crate) fn get(dir: &Path, id: &str) -> Result<Increment> {
 }
 
 /// The increment owned by the active Plan draft, or the latest locked one outside Plan.
-pub fn planning_id(dir: &Path) -> Result<Option<String>> {
-    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
-        && let Some(increment) = crate::harness::flow::plan::active_increment()
+pub fn planning_id(actor: &Actor, dir: &Path) -> Result<Option<String>> {
+    if actor.lane == crate::harness::lane::Lane::Plan
+        && let Some(increment) = actor.planning.as_deref()
     {
-        return Ok(Some(increment));
+        return Ok(Some(increment.to_string()));
     }
     Ok(current(dir)?.map(|increment| increment.id))
 }
 
 /// Whether a snapshot is mandatory: approved or currently being planned.
-pub fn is_active_increment(dir: &Path, id: &str) -> Result<bool> {
-    if crate::harness::flow::plan::active_increment().as_deref() == Some(id) {
+pub fn is_active_increment(actor: &Actor, dir: &Path, id: &str) -> Result<bool> {
+    if actor.planning.as_deref() == Some(id) {
         return Ok(true);
     }
     Ok(load_increments(dir)?
@@ -168,13 +169,13 @@ pub fn specs_of(dir: &Path, id: &str) -> Result<SpecsYaml> {
 }
 
 /// The specs of `id` when it has a snapshot, or else the live ones.
-pub fn specs_for(dir: &Path, id: &str) -> Result<SpecsYaml> {
+pub fn specs_for(actor: &Actor, dir: &Path, id: &str) -> Result<SpecsYaml> {
     if !id.is_empty() {
         let path = increment_folder(dir, id).join(SPECS_FILE);
         if path.is_file() {
             return specs_of(dir, id);
         }
-        if is_active_increment(dir, id)? {
+        if is_active_increment(actor, dir, id)? {
             bail!(
                 "Approved specs snapshot is missing for `{id}` at `{}`",
                 path.display()
@@ -185,9 +186,9 @@ pub fn specs_for(dir: &Path, id: &str) -> Result<SpecsYaml> {
 }
 
 /// The specs of the increment being designed, or the live ones before the first lock.
-pub fn current_specs(dir: &Path) -> Result<SpecsYaml> {
-    let id = planning_id(dir)?.unwrap_or_default();
-    specs_for(dir, &id)
+pub fn current_specs(actor: &Actor, dir: &Path) -> Result<SpecsYaml> {
+    let id = planning_id(actor, dir)?.unwrap_or_default();
+    specs_for(actor, dir, &id)
 }
 
 /// The last increment planned: what the branch is built from.
@@ -196,9 +197,9 @@ pub fn last_planned(dir: &Path) -> Result<Option<Increment>> {
 }
 
 /// The specs of the last increment planned.
-pub fn planned_specs(dir: &Path) -> Result<SpecsYaml> {
+pub fn planned_specs(actor: &Actor, dir: &Path) -> Result<SpecsYaml> {
     let id = last_planned(dir)?.map(|v| v.id).unwrap_or_default();
-    specs_for(dir, &id)
+    specs_for(actor, dir, &id)
 }
 
 fn save(dir: &Path, increment: &Increment) -> Result<()> {
@@ -273,7 +274,7 @@ pub fn lock(dir: &Path) -> Result<Option<String>> {
 }
 
 /// Creates a fresh increment for review corrections, even when specs did not change.
-pub fn create_followup(dir: &Path) -> Result<String> {
+pub fn create_followup(actor: &Actor, dir: &Path) -> Result<String> {
     let _backlog = crate::harness::board::lock::hold(&crate::harness::board::lock::BACKLOG);
     let _state = crate::harness::board::lock::hold(&crate::harness::board::lock::STATE);
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::INCREMENTS);
@@ -299,17 +300,17 @@ pub fn create_followup(dir: &Path) -> Result<String> {
         ..Default::default()
     };
     save(dir, &increment)?;
-    let specs = specs_for(dir, &last.id)?;
+    let specs = specs_for(actor, dir, &last.id)?;
     crate::harness::board::specs::persist_specs_yaml(&increment_folder(dir, &id), &specs)?;
     ensure_increment_architecture(dir, &id)?;
     Ok(id)
 }
 
 /// Keeps `file` of the blackboard with the current increment, once approved.
-pub fn keep(dir: &Path, file: &str) -> Result<()> {
+pub fn keep(actor: &Actor, dir: &Path, file: &str) -> Result<()> {
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::INCREMENTS);
-    let source = document_path(dir, file);
-    let (Some(id), true) = (planning_id(dir)?, source.is_file()) else {
+    let source = document_path(actor, dir, file);
+    let (Some(id), true) = (planning_id(actor, dir)?, source.is_file()) else {
         return Ok(());
     };
     let increment = get(dir, &id)?;
@@ -323,9 +324,9 @@ pub fn keep(dir: &Path, file: &str) -> Result<()> {
 }
 
 /// The current increment, the first time it is asked for after its lock: to log it once.
-pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
+pub fn take_unlogged(actor: &Actor, dir: &Path) -> Result<Option<Increment>> {
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::INCREMENTS);
-    let Some(id) = planning_id(dir)? else {
+    let Some(id) = planning_id(actor, dir)? else {
         return Ok(None);
     };
     let mut increment = get(dir, &id)?;
@@ -337,9 +338,9 @@ pub fn take_unlogged(dir: &Path) -> Result<Option<Increment>> {
     Ok(Some(increment))
 }
 
-pub fn mark_planned(dir: &Path) -> Result<()> {
+pub fn mark_planned(actor: &Actor, dir: &Path) -> Result<()> {
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::INCREMENTS);
-    let Some(id) = planning_id(dir)? else {
+    let Some(id) = planning_id(actor, dir)? else {
         return Ok(());
     };
     let mut increment = get(dir, &id)?;
@@ -351,12 +352,12 @@ pub fn mark_planned(dir: &Path) -> Result<()> {
 }
 
 /// Called whenever a lock of `state.yaml` changes: the increment follows the design.
-pub fn on_lock(dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
+pub fn on_lock(actor: &Actor, dir: &Path, file: &str, key: &str, value: &str) -> Result<()> {
     match (file, key, value) {
         ("specs.yaml", "status", "LOCKED") => lock(dir).map(|_| ()),
-        ("audit.md", "gate", "APPROVED") => keep(dir, "audit.md"),
-        ("architecture.md", "status", "APPROVED") => keep(dir, "architecture.md"),
-        ("backlog.yaml", "status", "APPROVED") => mark_planned(dir),
+        ("audit.md", "gate", "APPROVED") => keep(actor, dir, "audit.md"),
+        ("architecture.md", "status", "APPROVED") => keep(actor, dir, "architecture.md"),
+        ("backlog.yaml", "status", "APPROVED") => mark_planned(actor, dir),
         _ => Ok(()),
     }
 }
@@ -376,16 +377,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
-        mark_planned(&dir).unwrap();
+        mark_planned(&crate::harness::flow::lanes::actor(), &dir).unwrap();
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
 
-        let err = create_followup(&dir).unwrap_err();
+        let err = create_followup(&crate::harness::flow::lanes::actor(), &dir).unwrap_err();
         assert!(err.to_string().contains("unplanned draft"), "{err}");
         assert_eq!(current(&dir).unwrap().unwrap().id, "I-2");
 
-        mark_planned(&dir).unwrap();
-        let id = create_followup(&dir).unwrap();
+        mark_planned(&crate::harness::flow::lanes::actor(), &dir).unwrap();
+        let id = create_followup(&crate::harness::flow::lanes::actor(), &dir).unwrap();
         assert_eq!(id, "I-3");
         let followup = get(&dir, &id).unwrap();
         assert_eq!(followup.previous, "I-2");
@@ -414,7 +415,13 @@ mod tests {
 
         // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
-        assert_eq!(current_specs(&dir).unwrap().objectives.len(), 1);
+        assert_eq!(
+            current_specs(&crate::harness::flow::lanes::actor(), &dir)
+                .unwrap()
+                .objectives
+                .len(),
+            1
+        );
         assert_eq!(specs_of(&dir, "I-1").unwrap().objectives.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -446,7 +453,14 @@ mod tests {
         .unwrap();
         remove_spec(&dir, "OBJ-3").unwrap();
         add_spec(&dir, "four", "g", "w", "t", &[], &[]).unwrap();
-        on_lock(&dir, "specs.yaml", "status", "LOCKED").unwrap();
+        on_lock(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "specs.yaml",
+            "status",
+            "LOCKED",
+        )
+        .unwrap();
         let second = current(&dir).unwrap().unwrap();
         assert_eq!(second.id, "I-2");
         assert_eq!(second.previous, "I-1");
@@ -464,9 +478,23 @@ mod tests {
         assert_eq!(specs_of(&dir, "I-1").unwrap().objectives.len(), 3);
 
         std::fs::write(dir.join("architecture.md"), "# design").unwrap();
-        on_lock(&dir, "architecture.md", "status", "APPROVED").unwrap();
+        on_lock(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "architecture.md",
+            "status",
+            "APPROVED",
+        )
+        .unwrap();
         assert!(dir.join("increments/I-2/architecture.md").exists());
-        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        on_lock(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "backlog.yaml",
+            "status",
+            "APPROVED",
+        )
+        .unwrap();
         assert!(current(&dir).unwrap().unwrap().planned);
         // A deliverable is planned from the current one.
         let deliverable = crate::harness::board::backlog::Deliverable {
@@ -475,7 +503,12 @@ mod tests {
             acceptance: "true".into(),
             ..Default::default()
         };
-        crate::harness::board::backlog::add_deliverable(&dir, deliverable).unwrap();
+        crate::harness::board::backlog::add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable,
+        )
+        .unwrap();
         let deliverables = crate::harness::board::backlog::load_deliverables(&dir).unwrap();
         assert_eq!(deliverables[0].increment, "I-2");
         let _ = std::fs::remove_dir_all(&dir);
@@ -506,7 +539,12 @@ mod tests {
         crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = Reset;
 
-        add_deliverable(&dir, deliverable("first")).unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable("first"),
+        )
+        .unwrap();
         assert!(
             next_deliverable(&dir).unwrap().is_none(),
             "D-1 is still drafting"
@@ -523,13 +561,25 @@ mod tests {
         crate::harness::board::run::finish_deliverable(&dir, "D-1", true, "head").unwrap();
         crate::harness::board::run::start_review(&dir, "D-1").unwrap();
         crate::harness::board::run::approve_deliverable(&dir, "D-1").unwrap();
-        on_lock(&dir, "backlog.yaml", "status", "APPROVED").unwrap();
+        on_lock(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "backlog.yaml",
+            "status",
+            "APPROVED",
+        )
+        .unwrap();
 
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(None);
         lock(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-2".into()));
-        add_deliverable(&dir, deliverable("second")).unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable("second"),
+        )
+        .unwrap();
         assert!(
             next_deliverable(&dir).unwrap().is_none(),
             "D-2 is still drafting"
@@ -560,9 +610,24 @@ mod tests {
             acceptance: "true".into(),
             ..Default::default()
         };
-        add_deliverable(&dir, deliverable(&["OBJ-1"])).unwrap();
-        add_deliverable(&dir, deliverable(&["OBJ-2"])).unwrap();
-        add_deliverable(&dir, deliverable(&["OBJ-3"])).unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable(&["OBJ-1"]),
+        )
+        .unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable(&["OBJ-2"]),
+        )
+        .unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable(&["OBJ-3"]),
+        )
+        .unwrap();
         // D-1 is built and reviewed; D-2 and D-3 are still planned.
         run::start_deliverable(&dir, "D-1", "base").unwrap();
         run::build_and_approve(&dir, "D-1").unwrap();
@@ -621,9 +686,25 @@ mod tests {
             "{errors:#?}"
         );
 
-        update_deliverable(&dir, "D-2", DeliverableChange::default()).unwrap();
-        crate::harness::board::backlog::remove_deliverable(&dir, "D-3").unwrap();
-        add_deliverable(&dir, deliverable(&["OBJ-1"])).unwrap();
+        update_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "D-2",
+            DeliverableChange::default(),
+        )
+        .unwrap();
+        crate::harness::board::backlog::remove_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            "D-3",
+        )
+        .unwrap();
+        add_deliverable(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+            deliverable(&["OBJ-1"]),
+        )
+        .unwrap();
         let errors = check(&dir);
         assert!(errors.is_empty(), "{errors:#?}");
         let deliverables = load_deliverables(&dir).unwrap();
@@ -647,12 +728,12 @@ mod tests {
             removes: vec!["OBJ-1".into()],
             ..deliverable(&[])
         };
-        let id = add_deliverable(&dir, removal).unwrap();
+        let id = add_deliverable(&crate::harness::flow::lanes::actor(), &dir, removal).unwrap();
         let task = PlannedTask {
             covers: vec!["OBJ-1".into()],
             ..crate::harness::board::backlog::planned("", "take it out", &[])
         };
-        add_task(&dir, &id, task).unwrap();
+        add_task(&crate::harness::flow::lanes::actor(), &dir, &id, task).unwrap();
         let deliverables = load_deliverables(&dir).unwrap();
         let errors = check_increment(&deliverables, &increment, &runs);
         assert!(

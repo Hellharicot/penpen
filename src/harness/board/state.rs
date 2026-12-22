@@ -4,6 +4,7 @@
 //! writing one never changes a lock. Old projects kept the state at the top of those files:
 //! it is moved to `state.yaml` on load.
 
+use crate::harness::lane::Actor;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -356,7 +357,12 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
     Ok(out)
 }
 
-pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> Result<()> {
+pub fn update_state_typed(
+    actor: &Actor,
+    dir: &Path,
+    file: &str,
+    updates: &[(&str, &str)],
+) -> Result<()> {
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::STATE);
     let mut state = load_state(dir)?;
     let key = state_key(file).ok_or_else(|| anyhow::anyhow!("Not a blackboard file: {file}"))?;
@@ -402,7 +408,7 @@ pub fn update_state_typed(dir: &Path, file: &str, updates: &[(&str, &str)]) -> R
     save_state(dir, &state)?;
     // The increment follows the locks of the design.
     for (k, v) in updates {
-        crate::harness::board::increments::on_lock(dir, file, k, v)?;
+        crate::harness::board::increments::on_lock(actor, dir, file, k, v)?;
     }
     Ok(())
 }
@@ -437,7 +443,13 @@ pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-pub fn write_blackboard_file(dir: &Path, file: &str, header: &str, body: &str) -> Result<()> {
+pub fn write_blackboard_file(
+    actor: &Actor,
+    dir: &Path,
+    file: &str,
+    header: &str,
+    body: &str,
+) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     let pairs: Vec<(String, String)> = header
         .lines()
@@ -450,7 +462,7 @@ pub fn write_blackboard_file(dir: &Path, file: &str, header: &str, body: &str) -
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
-    update_state_typed(dir, file, &refs)?;
+    update_state_typed(actor, dir, file, &refs)?;
     write_body(dir, file, body)?;
     record_checksum(dir, file)
 }
@@ -629,7 +641,7 @@ pub fn changed_files(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// A file whose change is not approved has to be validated again.
-pub fn unlock_file(dir: &Path, file: &str) -> Result<()> {
+pub fn unlock_file(actor: &Actor, dir: &Path, file: &str) -> Result<()> {
     let reset: &[(&str, &str)] = match state_key(file) {
         Some("specs") => &[("status", "DRAFT")],
         Some("audit") => &[("verdict", "PENDING"), ("gate", "PENDING")],
@@ -637,7 +649,7 @@ pub fn unlock_file(dir: &Path, file: &str) -> Result<()> {
         None => &[],
     };
     if !reset.is_empty() {
-        update_state_typed(dir, file, reset)?;
+        update_state_typed(actor, dir, file, reset)?;
     }
     record_checksum(dir, file)
 }
@@ -780,6 +792,7 @@ mod tests {
     fn write_body_records_checksum_and_verify_detects_tampering() {
         let dir = tmp_dir("cksum");
         write_blackboard_file(
+            &crate::harness::flow::lanes::actor(),
             &dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",
@@ -791,7 +804,7 @@ mod tests {
         assert!(changed_files(&dir).unwrap().is_empty());
         std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
         let tampered = changed_files(&dir).unwrap();
-        unlock_file(&dir, "specs.yaml").unwrap();
+        unlock_file(&crate::harness::flow::lanes::actor(), &dir, "specs.yaml").unwrap();
         assert_eq!(tampered, vec!["specs.yaml".to_string()]);
         let s = spec_state(&dir).unwrap();
         assert_eq!(s.status, Some(Status::Draft));
