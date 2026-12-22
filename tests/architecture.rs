@@ -388,3 +388,160 @@ fn only_the_terminal_prints_or_prompts() {
         offenders.join("\n")
     );
 }
+
+/// The links between the files of `harness/`, one module per line: `module -> what it uses`.
+const HARNESS_LINKS: &str = include_str!("harness_links.txt");
+
+/// `agents/tools` for `harness/agents/tools.rs`, `flow` for `harness/flow/mod.rs`, and
+/// nothing for `harness/mod.rs`.
+fn harness_module(file: &Path) -> Vec<String> {
+    let relative = file.strip_prefix(src_dir().join("harness")).unwrap();
+    let mut module: Vec<String> = relative
+        .with_extension("")
+        .components()
+        .map(|v| v.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if module.last().is_some_and(|v| v == "mod") {
+        module.pop();
+    }
+    module
+}
+
+/// The paths of a `use` tree, or the single path of an expression, at the start of `text`.
+/// Returns them with the length read.
+fn paths_at(text: &str) -> (Vec<Vec<String>>, usize) {
+    let skip = |at: usize| at + text[at..].len() - text[at..].trim_start().len();
+    let mut at = skip(0);
+    if text[at..].starts_with('{') {
+        let mut paths = Vec::new();
+        at += 1;
+        loop {
+            at = skip(at);
+            if text[at..].starts_with('}') {
+                return (paths, at + 1);
+            }
+            let (inner, length) = paths_at(&text[at..]);
+            paths.extend(inner);
+            // Past the item, and whatever follows it up to the next one, such as `as x`.
+            at += length;
+            at += text[at..].find([',', '}']).unwrap_or(0);
+            if text[at..].starts_with(',') {
+                at += 1;
+            }
+        }
+    }
+    let word = word_at(&text[at..]);
+    at += word.len();
+    if word.is_empty() || !text[at..].starts_with("::") {
+        return (vec![vec![word]], at);
+    }
+    let (rest, length) = paths_at(&text[at + 2..]);
+    let paths = rest
+        .into_iter()
+        .map(|path| [vec![word.clone()], path].concat())
+        .collect();
+    (paths, at + 2 + length)
+}
+
+/// Where `prefix` starts a path: not inside a longer word or path.
+fn path_starts<'a>(code: &'a str, prefix: &'a str) -> impl Iterator<Item = usize> + 'a {
+    code.match_indices(prefix)
+        .map(|(position, _)| position)
+        .filter(|&position| {
+            !code[..position].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == ':')
+        })
+}
+
+/// Every path into `harness/` that the code of `module` names, from the root of `harness/`.
+fn harness_paths(code: &str, module: &[String], children: &[&String]) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    let mut add = |base: &[String], rest: &str| {
+        for path in paths_at(rest).0 {
+            found.push([base, &path].concat());
+        }
+    };
+    for prefix in ["crate::harness::", "harness::"] {
+        for position in path_starts(code, prefix) {
+            add(&[], &code[position + prefix.len()..]);
+        }
+    }
+    for position in path_starts(code, "super::") {
+        let mut rest = &code[position..];
+        let mut up = 0;
+        while let Some(after) = rest.strip_prefix("super::") {
+            rest = after;
+            up += 1;
+        }
+        if up <= module.len() {
+            add(&module[..module.len() - up], rest);
+        }
+    }
+    for child in children {
+        let prefix = format!("{child}::");
+        for position in path_starts(code, &prefix) {
+            add(module, &code[position..]);
+        }
+    }
+    found
+}
+
+/// Inside `harness/`, a new link between two files fails the suite, as between the
+/// top-level modules: coupling cannot grow without someone deciding it. A link that is gone
+/// must be deleted from the list, so it can only shrink.
+#[test]
+fn harness_links_match_the_recorded_list() {
+    let mut files = Vec::new();
+    rust_files(&src_dir().join("harness"), &mut files);
+    // The whole-pipeline tests may use anything.
+    files.retain(|file| !file.components().any(|v| v.as_os_str() == "pipeline_tests"));
+    let modules: BTreeSet<Vec<String>> = files.iter().map(|f| harness_module(f)).collect();
+    let name = |module: &[String]| match module.is_empty() {
+        true => "root".to_string(),
+        false => module.join("/"),
+    };
+
+    let mut actual = BTreeSet::new();
+    for file in &files {
+        let from = harness_module(file);
+        let children: Vec<&String> = modules
+            .iter()
+            .filter(|m| m.len() == from.len() + 1 && m.starts_with(&from))
+            .filter_map(|m| m.last())
+            .collect();
+        let code = production_code(&fs::read_to_string(file).unwrap());
+        for path in harness_paths(&code, &from, &children) {
+            // The longest module the path starts with: the rest names something inside it.
+            let to = (0..=path.len())
+                .rev()
+                .map(|length| &path[..length])
+                .find(|prefix| modules.contains(*prefix))
+                .unwrap_or_default();
+            if to != from {
+                actual.insert((name(&from), name(to)));
+            }
+        }
+    }
+
+    let recorded: BTreeSet<(String, String)> = HARNESS_LINKS
+        .lines()
+        .filter_map(|line| line.split_once(" -> "))
+        .flat_map(|(from, to)| {
+            to.split_whitespace()
+                .map(move |to| (from.to_string(), to.to_string()))
+        })
+        .collect();
+    let show = |links: Vec<&(String, String)>| {
+        let lines: Vec<String> = links.iter().map(|(a, b)| format!("{a} -> {b}")).collect();
+        lines.join("\n")
+    };
+    let added = show(actual.difference(&recorded).collect());
+    let removed = show(recorded.difference(&actual).collect());
+    assert!(
+        added.is_empty(),
+        "new links inside harness/ are not allowed:\n{added}"
+    );
+    assert!(
+        removed.is_empty(),
+        "these links are gone, delete them from tests/harness_links.txt:\n{removed}"
+    );
+}

@@ -23,6 +23,7 @@ Tests never touch your own configuration or CODE session: in tests, the configur
 - **Calls are stateless.** Each request carries what the model needs. Never turn on storage on the provider's side, such as `store: true`.
 - **European by default, open to all.** European services come first, and every provider and model stays supported as well as the others.
 - **The logic never prints nor prompts.** It goes through `utils::ui`: `say!`, `show!`, `ui::confirm`, `ui::choose`… An architecture test refuses anything else.
+- **Coupling does not grow by accident.** `tests/architecture.rs` records which module uses which: between the top-level modules, and between the files of `harness/` (`tests/harness_links.txt`). A new link fails the suite: add it there only if you mean it.
 - **Narrow agents in CODE mode.** Each agent has its mission and only the tools it needs. Its prompt says what to do, in positive statements, without human traits.
 
 ## Commits
