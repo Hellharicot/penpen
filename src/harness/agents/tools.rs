@@ -6,9 +6,7 @@ use crate::config::settings::{AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::agents::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
 use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
-use crate::harness::agents::control::{
-    ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool,
-};
+use crate::harness::agents::control::{eval_control_tool_in, is_control_tool};
 use crate::harness::agents::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::agents::outline::check_scope;
 use crate::harness::board::backlog::read_task;
@@ -20,6 +18,7 @@ use crate::harness::decision::Decision as CommitDecision;
 use crate::harness::flow::approval::{
     MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit, print_diff, printable, tell_refused,
 };
+use crate::harness::flow::approval::{ReplPrompter, UserPrompter};
 use crate::harness::flow::dev_state::dev_state;
 use crate::harness::flow::routing::{Caller, ask_caller};
 use crate::harness::logs::activity::log_event;
@@ -1974,7 +1973,7 @@ mod tests {
         crate::harness::board::run::save_outline(
             &dir,
             "T-1",
-            crate::harness::agents::outline::Outline {
+            crate::harness::board::run::Outline {
                 files: vec!["src/lib.rs".into()],
                 body: "plan".into(),
                 already_done: false,

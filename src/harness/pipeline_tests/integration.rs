@@ -6,12 +6,13 @@
 mod tests {
 
     use crate::harness::agents::control::{
-        UserPrompter, eval_control_tool_in, finish_architecture, finish_audit, finish_execution,
-        finish_review, report_task,
+        eval_control_tool_in, finish_architecture, finish_audit, finish_execution, finish_review,
+        report_task,
     };
     use crate::harness::board::state::{
         Phase, current_phase, read_state_file, state_path, update_state_typed, write_body,
     };
+    use crate::harness::flow::approval::UserPrompter;
     use crate::harness::flow::close::{CloseAction, CloseOutcome, apply_close_action};
     use crate::harness::init_blackboard;
     const PENPEN_BRANCH: &str = "penpen/main";

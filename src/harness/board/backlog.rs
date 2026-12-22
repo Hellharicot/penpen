@@ -2317,7 +2317,7 @@ mod tests {
         run::save_outline(
             &dir,
             "T-1",
-            crate::harness::agents::outline::Outline {
+            crate::harness::board::run::Outline {
                 files: vec!["src/lib.rs".into()],
                 body: "plan".into(),
                 already_done: false,

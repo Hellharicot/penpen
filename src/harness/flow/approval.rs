@@ -1,6 +1,5 @@
 //! What the user is shown, and asked, before an agent's work is kept.
 use crate::config::settings::{AskBefore, Settings};
-use crate::harness::agents::control::{ReplPrompter, UserPrompter};
 use crate::harness::decision::Decision;
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
@@ -8,7 +7,7 @@ use crate::utils::ui::{say, show};
 use crate::utils::{IS_STDIN_TERMINAL, color_text, select_menu};
 
 use crate::utils::style::Role;
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 
@@ -254,4 +253,23 @@ pub fn printable(text: &str) -> String {
     text.chars()
         .map(|c| if is_hidden(c) { '\u{fffd}' } else { c })
         .collect()
+}
+
+/// Where the blocking tools ask their question; tests answer with a mock.
+pub trait UserPrompter {
+    fn prompt(&mut self, question: &str) -> Result<String>;
+}
+
+pub struct ReplPrompter;
+
+impl UserPrompter for ReplPrompter {
+    fn prompt(&mut self, question: &str) -> Result<String> {
+        // Without a TTY, inquire fails or returns a default value, which must never
+        // pass for the user's consent.
+        if !*crate::utils::IS_STDIN_TERMINAL {
+            tell_refused("the question was not answered");
+            bail!("user prompt unavailable: stdin is not a terminal (fail-closed refusal)");
+        }
+        crate::utils::ui::answer(question).context("the question could not be asked")
+    }
 }

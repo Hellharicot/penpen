@@ -4,6 +4,7 @@ use crate::config::settings::Settings;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{BacklogTask, build_task_context, mark_task_done, read_task};
 use crate::harness::board::lock;
+use crate::harness::board::run::Outline;
 use crate::harness::board::run::save_outline;
 use crate::harness::sandbox::oracle::run_success_command;
 use crate::utils::{AbortSignal, git, git_in_folder};
@@ -48,19 +49,6 @@ const ALWAYS_IN_SCOPE: [&str; 12] = [
     "uv.lock",
     "yarn.lock",
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Outline {
-    /// What the task may change or create, from the project root.
-    pub files: Vec<String>,
-    pub body: String,
-    /// The code already does what the task asks.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub already_done: bool,
-    /// The code it describes.
-    #[serde(default)]
-    pub commit: String,
-}
 
 /// Whether the task can start with the outline it has.
 pub fn is_outlined(task: &BacklogTask) -> bool {

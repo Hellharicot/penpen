@@ -1,7 +1,6 @@
 //! `run.yaml`: what happened to each deliverable and task of the backlog. Only the harness
 //! writes it, from the events it handles: an agent never sets a status. `backlog.yaml`
 //! holds the plan.
-use crate::harness::agents::outline::Outline;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -47,6 +46,19 @@ impl TaskStatus {
     pub fn is_successful(self) -> bool {
         matches!(self, Self::Done | Self::Accepted)
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outline {
+    /// What the task may change or create, from the project root.
+    pub files: Vec<String>,
+    pub body: String,
+    /// The code already does what the task asks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub already_done: bool,
+    /// The code it describes.
+    #[serde(default)]
+    pub commit: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

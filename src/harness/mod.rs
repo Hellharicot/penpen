@@ -626,7 +626,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
                 dir, "plan",
             );
             ensure_blackboard_file(dir, "audit.md")?;
-            crate::harness::agents::blackboard_tools::clear_plan_explorations(dir);
+            crate::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
                 &crate::harness::flow::lanes::actor(),
                 dir,
@@ -663,7 +663,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             );
             crate::harness::board::backlog::ensure_backlog_file(dir)?;
             ensure_blackboard_file(dir, "architecture.md")?;
-            crate::harness::agents::blackboard_tools::clear_plan_explorations(dir);
+            crate::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
                 &crate::harness::flow::lanes::actor(),
                 dir,
@@ -746,7 +746,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    crate::harness::agents::blackboard_tools::clear_explorations(&dir);
+    crate::harness::board::folders::clear_explorations(&crate::harness::flow::lanes::actor(), &dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             &crate::harness::flow::lanes::actor(),
@@ -851,7 +851,10 @@ mod tests {
                 ensure_blackboard_file(dir, f)?;
             }
         }
-        crate::harness::agents::blackboard_tools::clear_explorations(dir);
+        crate::harness::board::folders::clear_explorations(
+            &crate::harness::flow::lanes::actor(),
+            dir,
+        );
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(&crate::harness::flow::lanes::actor(), dir, file, updates)
         };

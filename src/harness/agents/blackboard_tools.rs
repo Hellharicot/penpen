@@ -1025,52 +1025,6 @@ pub fn describe_deliverable_explorations(dir: &std::path::Path, deliverable_id: 
     section
 }
 
-/// Called whenever the phase or the active task changes. Preserves `pinned/` (durable
-/// explorations) and `plan/` (managed by the Plan lane) inside the root `explorations/` folder.
-pub fn clear_explorations(dir: &std::path::Path) {
-    let explorations = crate::harness::board::folders::explorations_dir(
-        &crate::harness::flow::lanes::actor(),
-        dir,
-    );
-    let preserve: &[&str] = if explorations == dir.join("explorations") {
-        &["pinned", "plan"]
-    } else {
-        &["pinned"]
-    };
-    clear_dir_contents_except(&explorations, preserve);
-}
-
-/// Clears only the Plan lane's explorations (`explorations/plan/`) without touching Design
-/// or Build explorations.
-pub fn clear_plan_explorations(dir: &std::path::Path) {
-    clear_dir_contents_except(
-        &crate::harness::board::folders::plan_explorations_dir(dir),
-        &[],
-    );
-}
-
-fn clear_dir_contents_except(dir: &std::path::Path, preserve: &[&str]) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir()
-            && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| preserve.contains(&n))
-        {
-            continue;
-        }
-        let _ = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-    }
-}
-
 /// `None` if `tool` is not a blackboard tool. `role` is the agent that calls it, such as
 /// `dev`: the specs and the architecture it reads are those of the version it works on.
 pub fn eval_blackboard_tool(
@@ -1326,7 +1280,10 @@ mod tests {
         let plan_dir = crate::harness::board::folders::plan_explorations_dir(&dir);
         fs::create_dir_all(&plan_dir).unwrap();
         fs::write(plan_dir.join("p.md"), "plan note").unwrap();
-        super::clear_explorations(&dir);
+        crate::harness::board::folders::clear_explorations(
+            &crate::harness::flow::lanes::actor(),
+            &dir,
+        );
         assert!(!dir.join("explorations/temp-note.md").exists());
         assert!(dir.join("explorations/pinned/repo-rule.md").exists());
         assert!(plan_dir.join("p.md").exists());

@@ -9,11 +9,11 @@ board/backlog -> agents/outline board/increments board/lock board/run board/seen
 board/folders -> board/run lane
 board/inbox -> board/lock board/yaml_text
 board/increments -> board/backlog board/lock board/run board/specs board/yaml_text lane
-board/run -> agents/outline board/lock board/yaml_text
+board/run -> board/lock board/yaml_text
 board/seen -> agents/pilot_session board/backlog board/lock board/run board/state sandbox/edit
 board/specs -> board/lock board/seen board/state board/yaml_text
 board/state -> board/increments board/lock board/seen lane
-flow/approval -> agents/control decision flow/build flow/lanes sandbox/snapshot
+flow/approval -> decision flow/build flow/lanes sandbox/snapshot
 flow/build -> flow/lanes flow/plan lane
 flow/close -> board/backlog board/increments board/run board/state flow/lanes root sandbox/snapshot workspace/archive workspace/git workspace/stamp
 flow/dev_state -> agents/pilot_session board/state sandbox/tester
@@ -29,14 +29,14 @@ flow/pipeline/journal -> board/increments board/run flow/lanes logs/activity wor
 flow/pipeline/prompts -> board/run flow/gate flow/pipeline/queue flow/plan root
 flow/pipeline/queue -> board/specs flow/build flow/gate flow/plan
 flow/pipeline/review -> agents/lead board/backlog board/folders board/increments board/run board/state flow/build flow/gate flow/lanes flow/pipeline/journal flow/pipeline/turn lane root
-flow/pipeline/task -> agents/blackboard_tools agents/lead board/attempts board/backlog board/lock board/run decision flow/approval flow/build flow/pipeline/escalation flow/pipeline/journal flow/pipeline/turn flow/routing root workspace/commit workspace/git workspace/project workspace/stamp
+flow/pipeline/task -> agents/lead board/attempts board/backlog board/folders board/lock board/run decision flow/approval flow/build flow/lanes flow/pipeline/escalation flow/pipeline/journal flow/pipeline/turn flow/routing root workspace/commit workspace/git workspace/project workspace/stamp
 flow/pipeline/turn -> agents/delegate agents/lead agents/pilot_session board/seen board/state flow/dev_state flow/routing lane logs/activity root workspace/project
 flow/plan -> flow/build flow/lanes
 flow/progress -> board/backlog board/increments board/run board/specs board/state flow/build flow/plan workspace/project
 flow/routing -> agents/pilot_session board/attempts board/state flow/dev_state lane sandbox/tester workspace/project
 logs/activity -> board/state lane logs/activity_summary workspace/project
 logs/activity_summary -> logs/activity
-root -> agents/assets agents/blackboard_tools agents/pilot_session board/backlog board/increments board/lock board/specs board/state flow/build flow/close flow/dev_state flow/lanes lane logs/activity workspace/archive workspace/git workspace/project
+root -> agents/assets agents/pilot_session board/backlog board/folders board/increments board/lock board/specs board/state flow/build flow/close flow/dev_state flow/lanes lane logs/activity workspace/archive workspace/git workspace/project
 sandbox/command_policy -> sandbox/dotfiles workspace/project
 sandbox/command_runner -> lane sandbox sandbox/command_policy sandbox/dotfiles sandbox/reading_git workspace/project
 sandbox/dotfiles -> workspace/project

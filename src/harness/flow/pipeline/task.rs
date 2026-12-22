@@ -51,7 +51,10 @@ pub async fn run_tasks(
         attempts::use_limits(&config.settings.harness_limits());
         crate::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         if current_task.as_deref() != Some(task.id.as_str()) {
-            crate::harness::agents::blackboard_tools::clear_explorations(&dir);
+            crate::harness::board::folders::clear_explorations(
+                &crate::harness::flow::lanes::actor(),
+                &dir,
+            );
             current_task = Some(task.id.clone());
         }
         let subject = lead::Subject::task(&task);

@@ -2,6 +2,7 @@
 //! None of them moves to the next phase: that is done with `:next`.
 use crate::harness::board::attempts::{forget_task, record_failure, report_scope_gap};
 use crate::harness::board::state::{Phase, Status, update_state_typed};
+use crate::harness::flow::approval::UserPrompter;
 use crate::harness::workspace::commit::git_commit_task;
 use crate::harness::workspace::git::CommitType;
 
@@ -913,25 +914,6 @@ pub fn report_task(
     }
 }
 
-/// Where the blocking tools ask their question; tests answer with a mock.
-pub trait UserPrompter {
-    fn prompt(&mut self, question: &str) -> Result<String>;
-}
-
-pub struct ReplPrompter;
-
-impl UserPrompter for ReplPrompter {
-    fn prompt(&mut self, question: &str) -> Result<String> {
-        // Without a TTY, inquire fails or returns a default value, which must never
-        // pass for the user's consent.
-        if !*crate::utils::IS_STDIN_TERMINAL {
-            crate::harness::flow::approval::tell_refused("the question was not answered");
-            bail!("user prompt unavailable: stdin is not a terminal (fail-closed refusal)");
-        }
-        crate::utils::ui::answer(question).context("the question could not be asked")
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockingResult {
     pub tool: &'static str,
@@ -974,10 +956,11 @@ pub fn request_info(prompter: &mut dyn UserPrompter, question: &str) -> Result<B
 #[cfg(test)]
 mod tests {
     use super::{
-        Path, ReplPrompter, TaskStatus, UserPrompter, backlog_approved, finish_architecture,
-        finish_backlog, finish_execution, report_task, update_state_typed,
+        Path, TaskStatus, backlog_approved, finish_architecture, finish_backlog, finish_execution,
+        report_task, update_state_typed,
     };
     use crate::harness::board::backlog::{Deliverable, add_task};
+    use crate::harness::flow::approval::{ReplPrompter, UserPrompter};
 
     use crate::harness::board::state::write_blackboard_file;
     use std::env;
