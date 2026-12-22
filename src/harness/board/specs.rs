@@ -1,7 +1,7 @@
 //! `specs.yaml`: the objectives `OBJ-x`. Every write also records the file's checksum in
 //! `state.yaml`.
 
-use crate::harness::board::seen::write_document;
+use crate::harness::board::copies::write_document;
 use crate::harness::board::state::record_checksum;
 
 use anyhow::{Context, Result, bail};

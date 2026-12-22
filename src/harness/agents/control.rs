@@ -642,7 +642,7 @@ pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
                 .iter()
                 .any(|file| file == "architecture.md");
         if !user_edited {
-            crate::harness::board::seen::write_document(dir, "architecture.md", &body)?;
+            crate::harness::board::copies::write_document(dir, "architecture.md", &body)?;
             crate::harness::board::state::record_checksum(dir, "architecture.md")?;
         }
     }

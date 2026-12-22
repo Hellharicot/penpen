@@ -438,7 +438,7 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
 }
 
 pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
-    crate::harness::board::seen::write_document(dir, file, body.trim_start_matches('\n'))?;
+    crate::harness::board::copies::write_document(dir, file, body.trim_start_matches('\n'))?;
     record_checksum(dir, file)
 }
 

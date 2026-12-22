@@ -3,6 +3,7 @@
 //! A copy of each document is kept with its conversation, and goes away with it: an agent that
 //! starts afresh reads the documents, so there is nothing to tell it.
 use crate::harness::agents::pilot_session::phase_session_name;
+use crate::harness::board::copies::DELIVERABLE_COPY;
 use crate::harness::board::state::pilot_phase;
 use crate::harness::sandbox::edit::diff;
 
@@ -14,8 +15,6 @@ use std::path::{Path, PathBuf};
 
 /// A longer diff costs more than it tells.
 const MAX_DIFF_CHARS: usize = 4000;
-/// Snapshot of the current building deliverable for `_lead`, kept apart from the full backlog.
-const DELIVERABLE_COPY: &str = "current_deliverable.yaml";
 
 fn current_deliverable_yaml(dir: &Path) -> Result<Option<(String, String)>> {
     let Some(id) = crate::harness::board::run::building_deliverable(dir)? else {
@@ -213,42 +212,6 @@ impl<'a> Seen<'a> {
             .with_context(|| format!("Unable to keep a copy of `{file}`"))?;
         Ok(())
     }
-}
-
-/// Writes a document for PenPen or for one of its agents: the user did not change it. But what
-/// they changed before, and that was not told yet, still has to be.
-pub fn write_document(dir: &Path, file: &str, text: &str) -> Result<()> {
-    let path = dir.join(file);
-    let before = fs::read_to_string(&path).ok();
-    crate::harness::board::lock::write_whole(&path, text)?;
-    let sessions = fs::read_dir(dir.join("pilot_sessions"));
-    for session in sessions.into_iter().flatten().flatten() {
-        let copy = session.path().join("seen").join(file);
-        let known = fs::read_to_string(&copy).ok();
-        if known.is_some() && known == before {
-            fs::write(&copy, text)
-                .with_context(|| format!("Unable to write `{}`", copy.display()))?;
-        }
-        if file == "backlog.yaml"
-            && let Some(before_text) = before.as_deref()
-            && let deliverable_copy = session.path().join("seen").join(DELIVERABLE_COPY)
-            && let Ok(known_deliverable) = fs::read_to_string(&deliverable_copy)
-            && let Ok(old_deliv) = serde_yaml_ng::from_str::<
-                crate::harness::board::backlog::Deliverable,
-            >(&known_deliverable)
-            && let Ok(before_list) = crate::harness::board::backlog::parse_deliverables(before_text)
-            && let Some(before_deliv) = before_list.iter().find(|d| d.id == old_deliv.id)
-            && let Ok(before_yaml) = serde_yaml_ng::to_string(before_deliv)
-            && known_deliverable == before_yaml
-            && let Ok(after_list) = crate::harness::board::backlog::parse_deliverables(text)
-            && let Some(after_deliv) = after_list.iter().find(|d| d.id == old_deliv.id)
-            && let Ok(after_yaml) = serde_yaml_ng::to_string(after_deliv)
-        {
-            fs::write(&deliverable_copy, after_yaml)
-                .with_context(|| format!("Unable to write `{}`", deliverable_copy.display()))?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

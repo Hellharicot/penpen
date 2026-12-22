@@ -1,18 +1,19 @@
 agents/blackboard_tools -> agents/control agents/outline board/backlog board/folders board/inbox board/increments board/run board/specs board/state flow/actor flow/build flow/plan lane root workspace/project
-agents/control -> agents/lead agents/outline board/attempts board/backlog board/folders board/inbox board/increments board/lock board/run board/seen board/specs board/state flow/actor flow/approval flow/build flow/routing logs/activity workspace/commit workspace/git workspace/project
+agents/control -> agents/lead agents/outline board/attempts board/backlog board/copies board/folders board/inbox board/increments board/lock board/run board/specs board/state flow/actor flow/approval flow/build flow/routing logs/activity workspace/commit workspace/git workspace/project
 agents/delegate -> agents/assets agents/blackboard_tools agents/lead agents/outline agents/pilot_session board/attempts board/backlog board/run board/state flow/dev_state flow/routing lane logs/activity root sandbox/lsp sandbox/oracle sandbox/tester workspace/project
 agents/lead -> agents/pilot_session board/backlog board/run board/specs
 agents/outline -> board/attempts board/backlog board/lock board/run sandbox/oracle
 agents/pilot_session -> board/state
 agents/tools -> agents/assets agents/blackboard_tools agents/control agents/delegate agents/outline board/attempts board/backlog board/lock board/run board/seen board/state decision flow/approval flow/build flow/dev_state flow/pipeline flow/routing logs/activity sandbox/command_runner sandbox/dotfiles sandbox/edit sandbox/lsp sandbox/oracle sandbox/snapshot sandbox/test_scope sandbox/tester workspace/commit workspace/git workspace/project workspace/stamp
-board/backlog -> agents/outline board/increments board/lock board/run board/seen board/state board/yaml_text lane workspace/git
+board/backlog -> agents/outline board/copies board/increments board/lock board/run board/state board/yaml_text lane workspace/git
+board/copies -> board/lock
 board/folders -> board/run lane
 board/inbox -> board/lock board/yaml_text
 board/increments -> board/backlog board/lock board/run board/specs board/yaml_text lane
 board/run -> board/lock board/yaml_text
-board/seen -> agents/pilot_session board/backlog board/lock board/run board/state sandbox/edit
-board/specs -> board/lock board/seen board/state board/yaml_text
-board/state -> board/increments board/lock board/seen lane
+board/seen -> agents/pilot_session board/backlog board/copies board/run board/state sandbox/edit
+board/specs -> board/copies board/lock board/state board/yaml_text
+board/state -> board/copies board/increments board/lock lane
 flow/actor -> flow/plan lane
 flow/approval -> decision flow/build flow/lanes sandbox/snapshot
 flow/build -> flow/lanes flow/plan lane

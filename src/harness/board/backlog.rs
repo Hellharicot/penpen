@@ -2,9 +2,9 @@
 //! and every write also records its checksum in `state.yaml`, which `changed_files`
 //! compares. What happens to each task is in `run.yaml`, which only the harness writes.
 
+use crate::harness::board::copies::{self, write_document};
 use crate::harness::board::run;
 use crate::harness::board::run::{DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
-use crate::harness::board::seen::write_document;
 use crate::harness::board::state::record_checksum;
 use crate::harness::board::yaml_text::to_spaced_yaml;
 use crate::harness::lane::Actor;
@@ -222,9 +222,28 @@ pub fn save_deliverables(dir: &Path, deliverables: &[Deliverable]) -> Result<()>
     let backlog = Backlog {
         deliverables: deliverables.to_vec(),
     };
-    write_document(dir, BACKLOG_FILE, &to_spaced_yaml(&backlog, BACKLOG_FILE)?)?;
+    let before = read_to_string(backlog_path(dir)).ok();
+    let text = to_spaced_yaml(&backlog, BACKLOG_FILE)?;
+    write_document(dir, BACKLOG_FILE, &text)?;
+    copies::refresh(dir, copies::DELIVERABLE_COPY, |known| {
+        refreshed_deliverable(known, before.as_deref()?, &text)
+    })?;
     record_checksum(dir, BACKLOG_FILE)?;
     Ok(())
+}
+
+/// The new copy of the deliverable that `known` holds, if it was as in `before`.
+fn refreshed_deliverable(known: &str, before: &str, after: &str) -> Option<String> {
+    let id = serde_yaml_ng::from_str::<Deliverable>(known).ok()?.id;
+    let as_copy = |text| {
+        let deliverables = parse_deliverables(text).ok()?;
+        let deliverable = deliverables.iter().find(|d| d.id == id)?;
+        serde_yaml_ng::to_string(deliverable).ok()
+    };
+    if as_copy(before)? != known {
+        return None;
+    }
+    as_copy(after)
 }
 
 /// Every task of the plan, deliverable after deliverable, with what happened to it.
