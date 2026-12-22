@@ -33,6 +33,7 @@ type Graph = BTreeMap<String, BTreeSet<String>>;
 #[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
 fn no_files_depend_on_each_other() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    require_std_sources(root);
     let mut files = index(root);
     drop_ignored_code(root, &mut files);
     let links = links(&files);
@@ -90,6 +91,23 @@ fn no_files_depend_on_each_other() {
         stale.is_empty(),
         "no longer a cycle, delete from tests/coupling_exceptions.txt:\n{}",
         stale.join("\n")
+    );
+}
+
+/// Without them, `rust-analyzer` follows no call through a type of the standard library,
+/// such as `Arc`, and the check would pass for lack of links.
+fn require_std_sources(root: &Path) {
+    let run = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .current_dir(root)
+        .output()
+        .expect("`rustc` must be installed");
+    let sysroot = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        Path::new(sysroot.trim())
+            .join("lib/rustlib/src/rust/library")
+            .is_dir(),
+        "the sources of the standard library are missing: `rustup component add rust-src`"
     );
 }
 

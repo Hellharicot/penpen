@@ -44,3 +44,22 @@ jobs:
 
     - name: Format
       run: cargo fmt --all --check
+
+  coupling:
+    name: Coupling
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # Pinned: `rust-analyzer scip` may change from one release to the next.
+    - name: Install Rust Toolchain Components
+      uses: dtolnay/rust-toolchain@1.99.1
+      with:
+        components: rust-analyzer, rust-src
+
+    - uses: Swatinem/rust-cache@v2
+
+    - name: Test
+      run: cargo test --test coupling -- --ignored
