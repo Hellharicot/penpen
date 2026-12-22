@@ -82,7 +82,7 @@ pub(super) async fn final_review(
     crate::harness::flow::build::set_final_review_increment(pinned);
     let _clear_pinned = ClearFinalReviewInc;
 
-    crate::harness::ensure_blackboard_file(dir, "review.md")?;
+    crate::harness::board::setup::ensure_blackboard_file(dir, "review.md")?;
     crate::harness::board::transitions::update_state_typed(
         &crate::harness::flow::actor::capture(),
         dir,

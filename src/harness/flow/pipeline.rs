@@ -319,7 +319,7 @@ async fn run_pilot_message(
             let subject = review_subject(&dir, &id)?;
             let reviewed = run_reviewer_turn(config, &dir, &subject, message, &abort_signal);
             let reviewed = reviewed.await;
-            crate::harness::record_repo_state();
+            crate::harness::board::setup::record_repo_state();
             return match reviewed {
                 Ok(true) => start_build(config, None),
                 Ok(false) => Ok(()),
@@ -337,7 +337,7 @@ async fn run_pilot_message(
     };
     let signal = abort_signal.clone();
     let reply = run_pilot_turn(config, signal, pilot, subject.as_ref(), message, is_kickoff).await;
-    crate::harness::record_repo_state();
+    crate::harness::board::setup::record_repo_state();
     let reply = reply?;
     if reply.is_none() {
         say!(Paused, "{pilot} interrupted — type a message to go on.");
@@ -399,7 +399,7 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
     use crate::harness::flow::build::{step, take_stopped_on};
     loop {
         let result = run_deliverables(config, abort_signal.clone(), route.take()).await;
-        crate::harness::record_repo_state();
+        crate::harness::board::setup::record_repo_state();
         match result {
             Ok(true) => {
                 // Recheck atomically under `handoff_lock` so a concurrent Plan start cannot
@@ -737,7 +737,7 @@ async fn run_plan_audit(
             false,
         )
         .await;
-        crate::harness::record_repo_state();
+        crate::harness::board::setup::record_repo_state();
         let reply = match reply {
             Ok(Some(text)) => text,
             Ok(None) => {
@@ -811,7 +811,7 @@ async fn run_plan_planner(
             false,
         )
         .await;
-        crate::harness::record_repo_state();
+        crate::harness::board::setup::record_repo_state();
         let reply = match reply {
             Ok(Some(text)) => text,
             Ok(None) => {
@@ -1073,7 +1073,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             };
             match integrated {
                 Ok(merged) => {
-                    crate::harness::record_repo_state();
+                    crate::harness::board::setup::record_repo_state();
                     let merged = if merged.is_empty() {
                         "finished work".to_string()
                     } else {

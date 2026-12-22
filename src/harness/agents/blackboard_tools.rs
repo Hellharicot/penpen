@@ -64,7 +64,7 @@ fn is_template_content(file: &str, content: &str) -> bool {
     let Some(stem) = file.strip_suffix(".md") else {
         return false;
     };
-    let Ok(template) = crate::harness::blackboard_file_content(stem, "") else {
+    let Ok(template) = crate::harness::board::setup::blackboard_file_content(stem, "") else {
         return false;
     };
     content.trim() == template.trim()
@@ -1975,7 +1975,7 @@ mod tests {
     #[test]
     fn reading_untouched_template_document_returns_template_status() {
         let dir = temp_harness_dir("read-template");
-        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         let out = eval_blackboard_tool_in(&dir, "read_architecture", &json!({})).unwrap();
         assert_eq!(out["status"], "template");
         assert!(out["content"].is_null(), "{out}");
@@ -2006,7 +2006,7 @@ mod tests {
         use super::eval_versioned_in;
         let dir = temp_harness_dir("read-increment-template");
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
-        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         crate::harness::board::transitions::on_lock(
             &crate::harness::flow::actor::capture(),
             &dir,

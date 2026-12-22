@@ -1,8 +1,14 @@
 //! What a blackboard starts from, and what it remembers of the repository.
 use crate::harness::board::specs::ensure_specs_file;
 use crate::harness::board::state::{set_repo_fingerprint, set_state};
+use crate::harness::board::templates::blackboard_template;
 use crate::harness::workspace::git::repo_fingerprint;
+use crate::harness::workspace::git::workbench_branch;
 use crate::harness::workspace::project;
+use crate::harness::workspace::project::project_harness_dir;
+use crate::utils::current_branch;
+use anyhow::bail;
+use std::fs::write;
 
 use anyhow::{Context, Result};
 
@@ -31,4 +37,87 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
 pub fn remember_repo(dir: &Path) -> Result<()> {
     let fingerprint = repo_fingerprint()?;
     set_repo_fingerprint(dir, &fingerprint)
+}
+
+pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
+    let path = dir.join(file);
+    if path.exists() {
+        return Ok(false);
+    }
+    let Some(fm) = crate::harness::board::state::default_state(file) else {
+        bail!("No default state for `{file}`");
+    };
+    let template = file.strip_suffix(".md").unwrap_or(file);
+    let content = blackboard_file_content(template, fm)?;
+    write(&path, content).with_context(|| format!("Unable to write `{}`", path.display()))?;
+    let pairs: Vec<(&str, &str)> = fm
+        .lines()
+        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
+        .collect();
+    crate::harness::board::state::set_state(dir, file, &pairs)?;
+    Ok(true)
+}
+
+pub fn blackboard_file_content(template_name: &str, _state: &str) -> Result<String> {
+    let template = blackboard_template(template_name)
+        .with_context(|| format!("Unknown blackboard template `{template_name}`"))?;
+    Ok(strip_leading_delimiter(template).to_string())
+}
+
+fn strip_leading_delimiter(text: &str) -> &str {
+    let trimmed = text.trim_start_matches('\u{feff}');
+    if let Some(rest) = trimmed.strip_prefix("---")
+        && let Some(end) = rest.find("\n---")
+    {
+        return rest[end + 4..].trim_start_matches('\n');
+    }
+    trimmed
+}
+
+/// Remembers how the harness leaves the repository, to recognize it on resume. To be
+/// called whenever control goes back to the user: the agents commit and edit files.
+pub fn record_repo_state() {
+    // A merge may have the worktree checked out on its parent branch. Skip this snapshot
+    // rather than recording that transient HEAD; a later turn will record the workbench.
+    let Ok(_worktree) = crate::harness::board::lock::WORKTREE.try_lock() else {
+        return;
+    };
+    if let Ok(dir) = project_harness_dir()
+        && dir.join("specs.yaml").exists()
+        && let Ok(fingerprint) = repo_fingerprint()
+    {
+        let _ = crate::harness::board::state::set_repo_fingerprint(&dir, &fingerprint);
+    }
+}
+
+/// `.git` must exist, and a resumed session must be on its work branch.
+pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
+    let current = current_branch()?;
+    verify_git_integrity(harness_dir, Path::new(".git"), &current)
+}
+
+/// The inputs are injected so that tests need not change the cwd.
+pub(in crate::harness) fn verify_git_integrity(
+    harness_dir: &Path,
+    git_dir: &Path,
+    current: &str,
+) -> Result<()> {
+    if !git_dir.exists() {
+        bail!(
+            "No `.git` directory at the project root (current cwd): the harness requires a Git repository. Stopping."
+        );
+    }
+    let specs = harness_dir.join("specs.yaml");
+    let parent = crate::harness::board::state::spec_state(harness_dir)
+        .ok()
+        .and_then(|v| v.base_branch)
+        .unwrap_or_default();
+    let expected = workbench_branch(&parent);
+    if specs.exists() && current != expected {
+        bail!(
+            "Current branch `{current}` != expected branch `{expected}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
+            harness_dir.display()
+        );
+    }
+    Ok(())
 }

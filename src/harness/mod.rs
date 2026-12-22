@@ -14,28 +14,39 @@ pub mod workspace;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
-use crate::harness::agents::assets::blackboard_template;
+use crate::harness::board::setup::ensure_blackboard_file;
+use crate::harness::board::setup::ensure_git_integrity;
 use crate::harness::board::setup::init_blackboard;
+pub use crate::harness::board::setup::record_repo_state;
+use crate::harness::board::state;
 use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::dev_state::dev_state_mut;
-use crate::harness::workspace::archive::{archive_session, delete_session};
+use crate::harness::workspace::archive::archive_session;
+use crate::harness::workspace::archive::delete_session;
+use crate::harness::workspace::git::checkout_workbench;
+use crate::harness::workspace::git::create_workbench;
+use crate::harness::workspace::git::determine_base_branch;
+use crate::harness::workspace::git::ensure_gitignore;
+use crate::harness::workspace::git::is_git_dirty;
+use crate::harness::workspace::git::is_git_repo;
+use crate::harness::workspace::git::repo_fingerprint;
+use crate::harness::workspace::git::repo_root;
+use crate::harness::workspace::git::workbench_branch;
+use crate::harness::workspace::git::workbench_exists;
+use crate::harness::workspace::project;
+use crate::harness::workspace::project::project_harness_dir;
+use crate::utils::CODE_NEEDS_TERMINAL;
+use crate::utils::IS_STDIN_TERMINAL;
+use crate::utils::confirm;
 use crate::utils::current_branch;
 use crate::utils::git;
-use crate::utils::ui::{say, show};
-use crate::utils::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, confirm, select_menu};
-use board::state;
-use workspace::project;
-
-use crate::harness::workspace::git::{
-    checkout_workbench, create_workbench, determine_base_branch, ensure_gitignore, is_git_dirty,
-    is_git_repo, repo_fingerprint, repo_root, workbench_branch, workbench_exists,
-};
-use crate::harness::workspace::project::project_harness_dir;
+use crate::utils::select_menu;
 use crate::utils::timestamp;
-
-use anyhow::{Context, Result, bail};
+use crate::utils::ui::say;
+use crate::utils::ui::show;
+use anyhow::Result;
+use anyhow::bail;
 use std::env;
-use std::fs::write;
 use std::path::Path;
 
 /// The plan of an increment is approved: the build takes it, and the design goes back to
@@ -73,34 +84,6 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
 #[cfg(test)]
 pub static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// `.git` must exist, and a resumed session must be on its work branch.
-pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
-    let current = current_branch()?;
-    verify_git_integrity(harness_dir, Path::new(".git"), &current)
-}
-
-/// The inputs are injected so that tests need not change the cwd.
-fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Result<()> {
-    if !git_dir.exists() {
-        bail!(
-            "No `.git` directory at the project root (current cwd): the harness requires a Git repository. Stopping."
-        );
-    }
-    let specs = harness_dir.join("specs.yaml");
-    let parent = crate::harness::board::state::spec_state(harness_dir)
-        .ok()
-        .and_then(|v| v.base_branch)
-        .unwrap_or_default();
-    let expected = workbench_branch(&parent);
-    if specs.exists() && current != expected {
-        bail!(
-            "Current branch `{current}` != expected branch `{expected}` (harness resume, `specs.yaml` present in `{}`): resume refused to avoid any change on the wrong branch.",
-            harness_dir.display()
-        );
-    }
-    Ok(())
-}
-
 /// For a session whose repository is gone or has changed: archive it (0), delete it (1)
 /// or cancel. Returns `None` to go back to CHAT, with nothing changed.
 fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Result<Option<()>> {
@@ -116,22 +99,6 @@ fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Res
             Ok(Some(()))
         }
         _ => Ok(None),
-    }
-}
-
-/// Remembers how the harness leaves the repository, to recognize it on resume. To be
-/// called whenever control goes back to the user: the agents commit and edit files.
-pub fn record_repo_state() {
-    // A merge may have the worktree checked out on its parent branch. Skip this snapshot
-    // rather than recording that transient HEAD; a later turn will record the workbench.
-    let Ok(_worktree) = crate::harness::board::lock::WORKTREE.try_lock() else {
-        return;
-    };
-    if let Ok(dir) = project_harness_dir()
-        && dir.join("specs.yaml").exists()
-        && let Ok(fingerprint) = repo_fingerprint()
-    {
-        let _ = crate::harness::board::state::set_repo_fingerprint(&dir, &fingerprint);
     }
 }
 
@@ -457,46 +424,6 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     Ok(())
 }
 
-pub fn blackboard_file_content(template_name: &str, _state: &str) -> Result<String> {
-    let template = blackboard_template(template_name)
-        .with_context(|| format!("Unknown blackboard template `{template_name}`"))?;
-    Ok(strip_leading_delimiter(template).to_string())
-}
-
-fn strip_leading_delimiter(text: &str) -> &str {
-    let trimmed = text.trim_start_matches('\u{feff}');
-    if let Some(rest) = trimmed.strip_prefix("---")
-        && let Some(end) = rest.find("\n---")
-    {
-        return rest[end + 4..].trim_start_matches('\n');
-    }
-    trimmed
-}
-
-pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
-    let path = dir.join(file);
-    if path.exists() {
-        return Ok(false);
-    }
-    let Some(fm) = crate::harness::board::state::default_state(file) else {
-        bail!("No default state for `{file}`");
-    };
-    let template = file.strip_suffix(".md").unwrap_or(file);
-    let content = blackboard_file_content(template, fm)?;
-    write(&path, content).with_context(|| format!("Unable to write `{}`", path.display()))?;
-    let pairs: Vec<(&str, &str)> = fm
-        .lines()
-        .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
-        .collect();
-    crate::harness::board::transitions::update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        file,
-        &pairs,
-    )?;
-    Ok(true)
-}
-
 pub fn phase_kickoff(phase: &str) -> &'static str {
     match phase {
         "specs" => {
@@ -766,12 +693,14 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 mod tests {
     use super::{
         CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, ensure_blackboard_file,
-        init_blackboard, update_state_typed, verify_git_integrity, write,
+        init_blackboard, update_state_typed,
     };
+    use crate::harness::board::setup::verify_git_integrity;
     use crate::harness::board::state::read_state_file;
     use crate::harness::workspace::git::repo_fingerprint;
     use crate::utils::timestamp;
     use std::fs::create_dir_all;
+    use std::fs::write;
     use std::path::PathBuf;
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;

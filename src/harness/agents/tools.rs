@@ -1361,7 +1361,7 @@ mod tests {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
             // Left by the round before.
-            crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
+            crate::harness::board::setup::ensure_blackboard_file(&dir, "audit.md").unwrap();
             update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 &dir,

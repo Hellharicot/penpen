@@ -38,7 +38,7 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
             if f.ends_with(".yaml") {
                 let _ = crate::harness::board::backlog::ensure_backlog_file(&dir);
             } else {
-                let _ = crate::harness::ensure_blackboard_file(&dir, f);
+                let _ = crate::harness::board::setup::ensure_blackboard_file(&dir, f);
             }
         }
     }

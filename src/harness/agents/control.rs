@@ -1260,7 +1260,7 @@ mod tests {
             &[("status", "LOCKED")],
         )
         .unwrap();
-        crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "audit.md").unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
@@ -1268,7 +1268,7 @@ mod tests {
             &[("gate", "SKIPPED")],
         )
         .unwrap();
-        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         crate::harness::board::state::write_body(&dir, "architecture.md", "# Architecture\n")
             .unwrap();
         finish_architecture(&dir).unwrap();
@@ -1625,7 +1625,7 @@ mod tests {
             &[("status", "LOCKED")],
         )
         .unwrap();
-        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         std::fs::write(dir.join("architecture.md"), "# Design\n").unwrap();
         finish_architecture(&dir).unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
@@ -1676,7 +1676,7 @@ mod tests {
             &[("status", "LOCKED")],
         )
         .unwrap();
-        crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         crate::harness::board::state::write_body(&dir, "architecture.md", "# Initial\n").unwrap();
         crate::harness::board::state::record_checksum(&dir, "architecture.md").unwrap();
         crate::harness::board::increments::ensure_increment_architecture(&dir, "I-1").unwrap();

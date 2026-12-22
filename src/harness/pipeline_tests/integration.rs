@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(fm_val(&bb, "specs.yaml", "status"), "LOCKED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
-        crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         let transitions = finish_audit(&bb, "GO").unwrap();
         assert!(transitions.is_empty());
         update_state_typed(
@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         write_body(&bb, "architecture.md", "# Architecture\n\nKey decisions.\n").unwrap();
         finish_architecture(&bb).unwrap();
         assert_eq!(fm_val(&bb, "architecture.md", "status"), "APPROVED");
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(file, "deliverables/D-1/execution.md");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
 
-        crate::harness::ensure_blackboard_file(&bb, "review.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "review.md").unwrap();
         let transitions = finish_review(&bb, "APPROVED").unwrap();
         assert!(transitions.is_empty());
         assert_eq!(fm_val(&bb, "review.md", "verdict"), "APPROVED");
@@ -360,7 +360,7 @@ mod tests {
         let dir = temp_dir("lock");
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
         let task = crate::harness::board::backlog::planned("", "t", &[]);
         let err = crate::harness::agents::control::add_task(&bb, "D-1", task).unwrap_err();
@@ -385,7 +385,7 @@ mod tests {
         let bb = dir.join("blackboard");
         init_blackboard(&bb, "main").unwrap();
         for f in ["audit.md", "architecture.md"] {
-            crate::harness::ensure_blackboard_file(&bb, f).unwrap();
+            crate::harness::board::setup::ensure_blackboard_file(&bb, f).unwrap();
         }
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         crate::harness::board::backlog::seed_backlog(
@@ -504,7 +504,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
-        crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
@@ -514,7 +514,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# A\n").unwrap();
         finish_architecture(&bb).unwrap();
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         crate::harness::board::state::set_active_phase(&bb, "exec").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase4Exec);
-        crate::harness::ensure_blackboard_file(&bb, "review.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "review.md").unwrap();
         finish_review(&bb, "APPROVED").unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::EndOfPipeline);
         let _ = fs::remove_dir_all(&repo);
@@ -572,7 +572,7 @@ mod tests {
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase2Audit);
 
-        crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
@@ -583,7 +583,7 @@ mod tests {
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
 
-        crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         finish_architecture(&bb).unwrap();
@@ -634,7 +634,7 @@ mod tests {
             &[("status", "LOCKED")],
         )
         .unwrap();
-        crate::harness::ensure_blackboard_file(&bb, "audit.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
             &crate::harness::flow::actor::capture(),
@@ -644,7 +644,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
-        crate::harness::ensure_blackboard_file(&bb, "architecture.md").unwrap();
+        crate::harness::board::setup::ensure_blackboard_file(&bb, "architecture.md").unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&bb).unwrap();
         write_body(&bb, "architecture.md", "# Archi\n").unwrap();
         finish_architecture(&bb).unwrap();

@@ -34,11 +34,6 @@ harness_asset!(MESSAGES_REVIEWER, "agents/reviewer/messages.md");
 harness_asset!(MESSAGES_SPECIFIER, "agents/specifier/messages.md");
 harness_asset!(MESSAGES_TESTER, "agents/tester/messages.md");
 
-harness_asset!(BLACKBOARD_ARCHITECTURE, "blackboard/architecture.md");
-harness_asset!(BLACKBOARD_AUDIT, "blackboard/audit.md");
-harness_asset!(BLACKBOARD_EXPLORATION, "blackboard/exploration.md");
-harness_asset!(BLACKBOARD_REVIEW, "blackboard/review.md");
-
 pub fn agent_card(role: &str) -> Option<&'static str> {
     match role {
         "auditor" => Some(AGENT_CARD_AUDITOR),
@@ -69,16 +64,6 @@ pub fn agent_messages(role: &str) -> Option<&'static str> {
         "reviewer" => Some(MESSAGES_REVIEWER),
         "specifier" => Some(MESSAGES_SPECIFIER),
         "tester" => Some(MESSAGES_TESTER),
-        _ => None,
-    }
-}
-
-pub fn blackboard_template(name: &str) -> Option<&'static str> {
-    match name {
-        "architecture" => Some(BLACKBOARD_ARCHITECTURE),
-        "audit" => Some(BLACKBOARD_AUDIT),
-        "exploration" => Some(BLACKBOARD_EXPLORATION),
-        "review" => Some(BLACKBOARD_REVIEW),
         _ => None,
     }
 }

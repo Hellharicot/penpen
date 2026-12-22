@@ -12,5 +12,6 @@ pub mod seen;
 pub mod setup;
 pub mod specs;
 pub mod state;
+pub mod templates;
 pub mod transitions;
 pub mod yaml_text;
