@@ -30,7 +30,7 @@ impl Drop for DiffPreviewGuard {
 /// Returns the refusal, if any. Only an explicit yes allows it: without a terminal, or if the
 /// menu is cancelled, the answer is no.
 pub async fn ask_edit(diff: &[String]) -> Option<Value> {
-    let Some(_turn) = crate::harness::flow::build::turn_async("A change to files").await else {
+    let Some(_turn) = crate::harness::flow::turns::turn_async("A change to files").await else {
         return Some(json!({"error": REFUSED}));
     };
     let is_tui = crate::utils::ui::is_tui();
@@ -130,7 +130,7 @@ pub async fn ask_commit(
         );
         return Ok(Decision::Stop);
     }
-    let Some(_turn) = crate::harness::flow::build::turn_async(&format!("Commit {message}?")).await
+    let Some(_turn) = crate::harness::flow::turns::turn_async(&format!("Commit {message}?")).await
     else {
         return Ok(Decision::Stop);
     };

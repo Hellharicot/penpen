@@ -641,7 +641,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
                     "Audit verdict ({increment_id}): BLOCKED. Move to Phase 3 (Plan) anyway?"
                 ),
             };
-            let Some(_turn) = crate::harness::flow::build::turn_async(&question).await else {
+            let Some(_turn) = crate::harness::flow::turns::turn_async(&question).await else {
                 about("");
                 return step("stopped — `:resume plan` goes on");
             };
@@ -762,7 +762,7 @@ async fn run_plan_audit(
         {
             return true;
         }
-        let Some(_turn) = crate::harness::flow::build::turn_async("_auditor asks").await else {
+        let Some(_turn) = crate::harness::flow::turns::turn_async("_auditor asks").await else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
@@ -836,7 +836,7 @@ async fn run_plan_planner(
         {
             return true;
         }
-        let Some(_turn) = crate::harness::flow::build::turn_async("_planner asks").await else {
+        let Some(_turn) = crate::harness::flow::turns::turn_async("_planner asks").await else {
             step("stopped — `:resume plan` goes on");
             return false;
         };
@@ -991,7 +991,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         bail!("The review has no verdict yet");
     }
     let history = config.settings.harness.read().history;
-    let Some(_turn) = crate::harness::flow::build::turn_async("What to do with the feature").await
+    let Some(_turn) = crate::harness::flow::turns::turn_async("What to do with the feature").await
     else {
         bail!("interrupted (CTRL+C)");
     };

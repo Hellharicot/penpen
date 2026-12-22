@@ -5,7 +5,7 @@ agents/lead -> agents/pilot_session board/backlog board/run board/specs
 agents/outline -> board/attempts board/backlog board/lock board/run sandbox/oracle workspace/git
 agents/pilot_session -> board/state
 agents/tester_turn -> flow/dev_state sandbox/snapshot sandbox/tester workspace/project
-agents/tools -> agents/assets agents/blackboard_tools agents/control agents/delegate agents/outline agents/tester_turn board/attempts board/backlog board/lock board/run board/seen board/state decision flow/approval flow/build flow/dev_state flow/pipeline flow/routing logs/activity sandbox/command_runner sandbox/dotfiles sandbox/edit sandbox/lsp sandbox/oracle sandbox/snapshot sandbox/test_scope sandbox/tester workspace/commit workspace/git workspace/project workspace/stamp
+agents/tools -> agents/assets agents/blackboard_tools agents/control agents/delegate agents/outline agents/tester_turn board/attempts board/backlog board/lock board/run board/seen board/state decision flow/approval flow/dev_state flow/pipeline flow/routing flow/turns logs/activity sandbox/command_runner sandbox/dotfiles sandbox/edit sandbox/lsp sandbox/oracle sandbox/snapshot sandbox/test_scope sandbox/tester workspace/commit workspace/git workspace/project workspace/stamp
 board/backlog -> board/copies board/increments board/lock board/run board/state board/yaml_text lane workspace/git
 board/copies -> board/lock
 board/folders -> board/run lane
@@ -18,27 +18,28 @@ board/specs -> board/copies board/lock board/state board/yaml_text
 board/state -> board/copies board/lock
 board/transitions -> board/backlog board/increments board/lock board/run board/state lane
 flow/actor -> flow/plan lane
-flow/approval -> decision flow/build flow/lanes sandbox/snapshot
-flow/build -> flow/lanes flow/plan lane
+flow/approval -> decision flow/lanes flow/turns sandbox/snapshot
+flow/build -> flow/lanes flow/turns lane
 flow/close -> board/backlog board/increments board/run board/setup board/state board/transitions flow/actor sandbox/snapshot workspace/archive workspace/git workspace/stamp
 flow/dev_state -> agents/pilot_session board/state sandbox/tester
 flow/gate -> board/backlog board/folders board/setup board/specs board/state flow
 flow/lanes -> lane
 flow/phases -> board/backlog board/state root workspace/project
-flow/pipeline -> agents/lead agents/pilot_session board/backlog board/increments board/lock board/run board/specs board/state board/transitions flow/actor flow/approval flow/build flow/close flow/gate flow/lanes flow/phases flow/pipeline/closing_choices flow/pipeline/deliverable flow/pipeline/final_review flow/pipeline/journal flow/pipeline/prompts flow/pipeline/queue flow/pipeline/review flow/pipeline/turn flow/plan flow/routing lane logs/activity root workspace/git workspace/project workspace/stamp
+flow/pipeline -> agents/lead agents/pilot_session board/backlog board/increments board/lock board/run board/specs board/state board/transitions flow/actor flow/approval flow/build flow/close flow/gate flow/lanes flow/phases flow/pipeline/closing_choices flow/pipeline/deliverable flow/pipeline/final_review flow/pipeline/journal flow/pipeline/prompts flow/pipeline/queue flow/pipeline/review flow/pipeline/turn flow/plan flow/routing flow/turns lane logs/activity root workspace/git workspace/project workspace/stamp
 flow/pipeline/closing_choices -> board/backlog board/folders board/state
 flow/pipeline/deliverable -> agents/control agents/lead agents/outline board/attempts board/backlog board/folders board/increments board/lock board/run flow/build flow/close flow/pipeline/escalation flow/pipeline/journal flow/pipeline/review flow/pipeline/task flow/pipeline/turn flow/plan root sandbox/oracle workspace/git workspace/project workspace/stamp
-flow/pipeline/escalation -> agents/blackboard_tools agents/lead board/attempts board/backlog board/folders board/lock flow/actor flow/build flow/gate flow/pipeline/journal flow/pipeline/turn flow/routing sandbox/oracle
+flow/pipeline/escalation -> agents/blackboard_tools agents/lead board/attempts board/backlog board/folders board/lock flow/actor flow/build flow/gate flow/pipeline/journal flow/pipeline/turn flow/routing flow/turns sandbox/oracle
 flow/pipeline/final_review -> agents/control board/increments board/run board/state board/transitions flow/actor flow/build flow/close flow/pipeline/journal flow/pipeline/turn flow/routing root
 flow/pipeline/journal -> board/increments board/run flow/actor logs/activity workspace/project
 flow/pipeline/prompts -> board/run flow/gate flow/pipeline/queue flow/plan root
 flow/pipeline/queue -> board/specs flow/build flow/gate flow/plan
-flow/pipeline/review -> agents/lead board/backlog board/folders board/increments board/run board/state flow/actor flow/build flow/gate flow/pipeline/journal flow/pipeline/turn lane root
+flow/pipeline/review -> agents/lead board/backlog board/folders board/increments board/run board/state flow/actor flow/build flow/gate flow/pipeline/journal flow/pipeline/turn flow/turns lane root
 flow/pipeline/task -> agents/lead board/attempts board/backlog board/folders board/lock board/run decision flow/actor flow/approval flow/build flow/pipeline/escalation flow/pipeline/journal flow/pipeline/turn flow/routing root workspace/commit workspace/git workspace/project workspace/stamp
 flow/pipeline/turn -> agents/delegate agents/lead agents/pilot_session board/seen board/state flow/dev_state flow/routing lane logs/activity root workspace/project
-flow/plan -> flow/build flow/lanes
+flow/plan -> flow/lanes flow/turns lane
 flow/progress -> board/backlog board/increments board/run board/specs board/state flow/build flow/plan workspace/project
 flow/routing -> agents/pilot_session agents/tester_turn board/attempts board/state flow/dev_state lane workspace/project
+flow/turns -> lane
 logs/activity -> board/state lane logs/activity_summary workspace/project
 root -> agents/assets agents/pilot_session board/backlog board/folders board/increments board/lock board/setup board/state board/transitions flow/actor flow/build flow/close flow/dev_state flow/lanes lane logs/activity workspace/archive workspace/git workspace/project
 sandbox/command_policy -> sandbox/dotfiles workspace/project

@@ -7,9 +7,9 @@
 //!   build lane (`Alt+A` / `:answer`).
 //! - `:stop plan` stops it, and `:resume plan` starts it again from where it was.
 use crate::chat::AppContext;
-use crate::harness::flow::build::LaneUi;
 use crate::harness::flow::lanes;
-use crate::utils::ui::{Message, Terminal, Ui};
+use crate::harness::flow::turns::{self, LaneUi};
+use crate::harness::lane::Lane;
 use crate::utils::{AbortSignal, create_abort_signal};
 
 use anyhow::Result;
@@ -19,16 +19,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
-static SIGNAL: Mutex<Option<AbortSignal>> = Mutex::new(None);
 static ACTIVE_INCREMENT: Mutex<Option<String>> = Mutex::new(None);
 
 /// One line in the Plan circuit of the TUI, or plain text outside it.
 pub fn step(text: &str) {
-    let summary = text.lines().next().unwrap_or_default();
-    if crate::utils::ui::step(summary) {
-        return;
-    }
-    Terminal.show(Message::Text(format!("  plan │ {summary}")));
+    turns::step(Lane::Plan, text);
 }
 
 pub fn is_running() -> bool {
@@ -46,10 +41,6 @@ pub fn active_increment() -> Option<String> {
 #[cfg(test)]
 pub fn set_active_increment_for_test(increment: Option<String>) {
     *ACTIVE_INCREMENT.lock() = increment;
-}
-
-pub fn is_stopped() -> bool {
-    SIGNAL.lock().as_ref().is_some_and(|s| s.aborted_ctrlc())
 }
 
 /// Starts the plan lane in the background with `work`, unless it runs already.
@@ -72,7 +63,7 @@ where
         crate::utils::ui::set_ui(Box::new(LaneUi));
     }
     let signal = create_abort_signal();
-    *SIGNAL.lock() = Some(signal.clone());
+    turns::set_signal(Lane::Plan, signal.clone());
     *ACTIVE_INCREMENT.lock() = increment;
     let started = lanes::spawn_plan(config, move |plan| async move {
         work(plan, signal).await;
@@ -95,11 +86,7 @@ pub fn stop() -> bool {
     if !is_running() {
         return false;
     }
-    if let Some(signal) = SIGNAL.lock().as_ref() {
-        signal.set_ctrlc();
-    }
-    crate::utils::ui::cancel_plan_prompts();
-    crate::harness::flow::build::notify_queue();
+    turns::stop(Lane::Plan);
     true
 }
 
@@ -107,7 +94,7 @@ pub fn stop() -> bool {
 mod tests {
     use super::{active_increment, is_running, start, stop};
     use crate::chat::AppContext;
-    use crate::harness::flow::build::{turn_async, waiting};
+    use crate::harness::flow::turns::{turn_async, waiting};
 
     #[test]
     fn plan_lane_tracks_running_increment_and_stop_wakes_waiting_question() {

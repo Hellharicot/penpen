@@ -206,7 +206,7 @@ pub(super) async fn ask_user_acceptance(
 ) -> Result<Next> {
     let id = &subject.id;
     let Some(_turn) =
-        crate::harness::flow::build::turn_async(&format!("{id} failed its acceptance")).await
+        crate::harness::flow::turns::turn_async(&format!("{id} failed its acceptance")).await
     else {
         return Ok(Next::Stop);
     };
@@ -288,7 +288,7 @@ pub(super) async fn ask_user(
     task: &BacklogTask,
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
-    let Some(_turn) = crate::harness::flow::build::turn_async(&format!("{} failed", task.id)).await
+    let Some(_turn) = crate::harness::flow::turns::turn_async(&format!("{} failed", task.id)).await
     else {
         return Ok(Next::Stop);
     };

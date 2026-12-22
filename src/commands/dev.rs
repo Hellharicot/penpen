@@ -309,7 +309,7 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
 /// its question is answered.
 pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
     Box::pin(async move {
-        let waiting = harness::flow::build::waiting();
+        let waiting = harness::flow::turns::waiting();
         if waiting.is_empty() {
             say!(Done, "Neither plan nor build asks anything.");
             return Ok(Flow::Continue);
@@ -317,7 +317,7 @@ pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         if waiting.len() > 1 {
             say!(Dim, "{} questions wait: the first one now.", waiting.len());
         }
-        tokio::task::spawn_blocking(harness::flow::build::answer).await?;
+        tokio::task::spawn_blocking(harness::flow::turns::answer).await?;
         let _ = harness::flow::pipeline::sync_new_feature(&call.config);
         Ok(Flow::Continue)
     })

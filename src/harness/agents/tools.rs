@@ -631,7 +631,7 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
         return false;
     }
     let Some(_turn) =
-        crate::harness::flow::build::turn_async(&format!("A change to the backlog: {change}"))
+        crate::harness::flow::turns::turn_async(&format!("A change to the backlog: {change}"))
             .await
     else {
         return false;
@@ -828,7 +828,7 @@ async fn ask_change(
     }
     let danger = danger.map(|v| format!("\n{WARNING} {}.", printable(&v)));
     let message = format!("wants to change files.{}", danger.unwrap_or_default());
-    let Some(_turn) = crate::harness::flow::build::turn_async("A change to files").await else {
+    let Some(_turn) = crate::harness::flow::turns::turn_async("A change to files").await else {
         return Some(json!({"error": REFUSED}));
     };
     print_intervention_banner(context, &message);
@@ -1119,7 +1119,7 @@ async fn ask_authorization(
         tell_refused(&format!("`{}` did not run", printable(line)));
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
-    let Some(_turn) = crate::harness::flow::build::turn_async(&format!("Run `{line}`?")).await
+    let Some(_turn) = crate::harness::flow::turns::turn_async(&format!("Run `{line}`?")).await
     else {
         return Some(json!({"error": REFUSED}));
     };

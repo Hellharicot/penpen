@@ -194,7 +194,7 @@ pub(super) async fn correct_defects(
     let review_rounds = config.settings.harness_limits().review_rounds;
     if run.rejections >= review_rounds {
         let Some(_turn) =
-            crate::harness::flow::build::turn_async(&format!("{id}: the reviews ask for changes"))
+            crate::harness::flow::turns::turn_async(&format!("{id}: the reviews ask for changes"))
                 .await
         else {
             return Ok(false);
