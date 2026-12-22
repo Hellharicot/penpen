@@ -1,6 +1,5 @@
 //! What a request is built from: a system prompt and the settings of the model. An agent, once
 //! loaded, is one; so is what a session or the base settings give.
-use crate::chat::input::Input;
 use crate::client::{Message, MessageContent, MessageRole, Model};
 use crate::config::ensure_parent_exists;
 use crate::utils::interpolate_variables;
@@ -256,8 +255,8 @@ impl Role {
         self.prompt.is_empty()
     }
 
-    pub fn build_messages(&self, input: &Input) -> Vec<Message> {
-        let content = input.message_content();
+    /// What to send for `content`, on its own: the prompt of the role, then the message.
+    pub fn build_messages(&self, content: MessageContent) -> Vec<Message> {
         let mut messages = vec![];
         if !self.is_empty_prompt() {
             let system = MessageContent::Text(self.prompt.clone());

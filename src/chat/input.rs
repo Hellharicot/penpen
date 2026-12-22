@@ -1,7 +1,7 @@
 use crate::chat::attachments::Attachments;
 use crate::chat::delegate::delegate_declaration;
 use crate::chat::role::{Role, RoleLike};
-use crate::chat::session::{Session, mask_old_tool_outputs};
+use crate::chat::session::{Exchange, Session, mask_old_tool_outputs};
 use crate::chat::{AppContext, Conversation, patch_messages, patch_messages_with_date};
 use crate::client::{
     ChatCompletionsData, Client, FunctionDeclaration, ImageUrl, Message, MessageContent,
@@ -73,8 +73,15 @@ impl Input {
         self.text.is_empty() && self.medias.is_empty()
     }
 
-    pub fn data_urls(&self) -> HashMap<String, String> {
-        self.data_urls.clone()
+    /// What a session keeps of this input, and sends from it.
+    pub fn exchange(&self) -> Exchange<'_> {
+        Exchange {
+            role: self.role(),
+            content: self.message_content(),
+            tool_rounds: &self.tool_rounds,
+            data_urls: &self.data_urls,
+            regenerate: self.regenerate,
+        }
     }
 
     pub fn tool_rounds(&self) -> &[MessageContentToolCalls] {
@@ -93,10 +100,6 @@ impl Input {
 
     pub fn last_reply(&self) -> Option<&str> {
         self.last_reply.as_deref()
-    }
-
-    pub fn regenerate(&self) -> bool {
-        self.regenerate
     }
 
     /// The user may have changed the model since.
@@ -233,9 +236,9 @@ impl Input {
     pub fn build_messages(&self) -> Result<Vec<Message>> {
         let mut messages =
             if let Some(session) = self.session(&self.config.conversation.read().session) {
-                session.build_messages(self)
+                session.build_messages(self.exchange())
             } else {
-                self.role().build_messages(self)
+                self.role().build_messages(self.message_content())
             };
         messages.extend(self.tool_rounds.iter().map(|round| {
             let content = MessageContent::ToolCalls(round.clone());

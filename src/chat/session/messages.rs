@@ -1,9 +1,22 @@
 //! The messages of a session, and what is sent to the model.
 use super::Session;
-use crate::chat::input::Input;
-use crate::client::{Message, MessageContent, MessageRole};
+use crate::chat::role::Role;
+use crate::client::{Message, MessageContent, MessageContentToolCalls, MessageRole};
 
 use anyhow::Result;
+
+use std::collections::HashMap;
+
+/// What a session takes from one input of the user.
+pub struct Exchange<'a> {
+    pub role: &'a Role,
+    pub content: MessageContent,
+    /// The tools that ran before the answer.
+    pub tool_rounds: &'a [MessageContentToolCalls],
+    pub data_urls: &'a HashMap<String, String>,
+    /// The last answer is done again.
+    pub regenerate: bool,
+}
 
 impl Session {
     pub fn messages(&self) -> &Vec<Message> {
@@ -58,27 +71,28 @@ impl Session {
         &mut self.compressed_messages
     }
 
-    pub fn add_message(&mut self, input: &Input, output: &str) -> Result<()> {
-        if input.regenerate() {
+    pub fn add_message(&mut self, exchange: Exchange, output: &str) -> Result<()> {
+        if exchange.regenerate {
             self.messages.truncate(self.len_without_answer());
-            self.push_rounds_and_answer(input, output);
+            self.push_rounds_and_answer(exchange.tool_rounds, output);
         } else {
             if self.messages.is_empty() {
-                self.messages.extend(input.role().build_messages(input));
+                let messages = exchange.role.build_messages(exchange.content);
+                self.messages.extend(messages);
             } else {
                 self.messages
-                    .push(Message::new(MessageRole::User, input.message_content()));
+                    .push(Message::new(MessageRole::User, exchange.content));
             }
-            self.data_urls.extend(input.data_urls());
-            self.push_rounds_and_answer(input, output);
+            self.data_urls.extend(exchange.data_urls.clone());
+            self.push_rounds_and_answer(exchange.tool_rounds, output);
         }
         self.dirty = true;
         self.update_tokens();
         Ok(())
     }
 
-    fn push_rounds_and_answer(&mut self, input: &Input, output: &str) {
-        for round in input.tool_rounds() {
+    fn push_rounds_and_answer(&mut self, tool_rounds: &[MessageContentToolCalls], output: &str) {
+        for round in tool_rounds {
             let content = MessageContent::ToolCalls(round.clone());
             self.messages.push(Message::new(MessageRole::Tool, content));
         }
@@ -116,20 +130,16 @@ impl Session {
         self.update_tokens();
     }
 
-    pub fn build_messages(&self, input: &Input) -> Vec<Message> {
+    pub fn build_messages(&self, exchange: Exchange) -> Vec<Message> {
         let mut messages = self.messages.clone();
-        if input.regenerate() {
+        if exchange.regenerate {
             messages.truncate(self.len_without_answer());
             return messages;
         }
-        let mut need_add_msg = true;
         if messages.is_empty() {
-            messages = input.role().build_messages(input);
-            need_add_msg = false;
+            return exchange.role.build_messages(exchange.content);
         }
-        if need_add_msg {
-            messages.push(Message::new(MessageRole::User, input.message_content()));
-        }
+        messages.push(Message::new(MessageRole::User, exchange.content));
         messages
     }
 }
@@ -314,7 +324,7 @@ mod tests {
         assert_eq!(session.compressed_messages.len(), 10);
 
         let input = Input::from_str(&crate::AppContext::default(), "nouveau", None);
-        let built = session.build_messages(&input);
+        let built = session.build_messages(input.exchange());
 
         let texts: Vec<String> = built.iter().map(|m| m.content.to_text()).collect();
         assert_eq!(texts, ["summary", "msg6", "reply6", "nouveau"]);

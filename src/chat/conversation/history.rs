@@ -90,7 +90,7 @@ impl Conversation {
 
     pub(in crate::chat) fn save_message(&mut self, input: &Input, output: &str) -> Result<()> {
         if let Some(session) = input.session_mut(&mut self.session) {
-            session.add_message(input, output)?;
+            session.add_message(input.exchange(), output)?;
         }
         Ok(())
     }

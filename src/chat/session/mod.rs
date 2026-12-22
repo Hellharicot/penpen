@@ -8,6 +8,8 @@ mod role;
 mod storage;
 mod usage;
 
+pub use self::messages::Exchange;
+
 pub(crate) use self::messages::mask_old_tool_outputs;
 pub(in crate::chat) use self::storage::{check_session_name, dated_name};
 pub(in crate::chat) use self::usage::SOME_WITHOUT_PRICE;

@@ -412,7 +412,7 @@ fn test_use_session_switches_without_saving() {
         cfg.session
             .as_mut()
             .unwrap()
-            .add_message(&input, "world")
+            .add_message(input.exchange(), "world")
             .unwrap();
         config = cfg;
     }
@@ -527,7 +527,7 @@ fn unnamed_sessions_auto_archive_when_save_session_is_true() {
                 .session
                 .as_mut()
                 .unwrap()
-                .add_message(&input, "world")
+                .add_message(input.exchange(), "world")
                 .unwrap();
             config.exit_session().unwrap();
             assert_eq!(config.list_saved_temp_sessions().len(), count);
@@ -675,7 +675,7 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
         let mut conversation = global.conversation.write();
         let session = conversation.session.as_mut().unwrap();
         session
-            .add_message(&input, &format!("answer {turn}"))
+            .add_message(input.exchange(), &format!("answer {turn}"))
             .unwrap();
         session.save("long", &session_path, false).unwrap();
     }
