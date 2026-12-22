@@ -10,8 +10,9 @@ mod tests {
         report_task,
     };
     use crate::harness::board::state::{
-        Phase, current_phase, read_state_file, state_path, update_state_typed, write_body,
+        Phase, current_phase, read_state_file, state_path, write_body,
     };
+    use crate::harness::board::transitions::update_state_typed;
     use crate::harness::flow::approval::UserPrompter;
     use crate::harness::flow::close::{CloseAction, CloseOutcome, apply_close_action};
     use crate::harness::init_blackboard;

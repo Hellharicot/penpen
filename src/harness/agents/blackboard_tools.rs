@@ -1159,7 +1159,8 @@ pub fn version_read_by(
 #[cfg(test)]
 mod tests {
     use super::{eval_blackboard_tool_in, json, read_to_string};
-    use crate::harness::board::state::{read_state_file, write_blackboard_file};
+    use crate::harness::board::state::read_state_file;
+    use crate::harness::board::transitions::write_blackboard_file;
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -1427,7 +1428,7 @@ mod tests {
         assert!(win_err.to_string().contains("Invalid exploration name"));
 
         // Strict argument parsing rejects malformed `explorations` without clearing existing values.
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
@@ -1981,7 +1982,7 @@ mod tests {
         assert!(out["note"].as_str().unwrap().contains("template"));
 
         // Once approved/finalized, even exact template content must be returned as content.
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
@@ -2024,7 +2025,7 @@ mod tests {
         assert!(out["content"].is_null(), "{out}");
 
         // Once approved globally, even exact template content must be returned as content.
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
@@ -2056,7 +2057,7 @@ mod tests {
             "LOCKED",
         )
         .unwrap();
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",

@@ -528,7 +528,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
         return Ok(false);
     }
     if fresh {
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
@@ -537,7 +537,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
         if let Some(increment) = crate::harness::board::increments::current(&dir)?
             && increment.planned
         {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 &dir,
                 "specs.yaml",
@@ -647,7 +647,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
             };
             match ask_gate(&config.settings, &dir, Phase::Phase2Audit, &question).await {
                 Ok(Answer::GoOn | Answer::SkipAudit) => {
-                    if let Err(err) = crate::harness::board::state::update_state_typed(
+                    if let Err(err) = crate::harness::board::transitions::update_state_typed(
                         &crate::harness::flow::actor::capture(),
                         &dir,
                         "audit.md",
@@ -927,7 +927,7 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
         let _handoff = handoff_lock();
         if next_deliverable(&dir)?.is_some() {
             if dir.join("review.md").exists() {
-                let _ = crate::harness::board::state::update_state_typed(
+                let _ = crate::harness::board::transitions::update_state_typed(
                     &crate::harness::flow::actor::capture(),
                     &dir,
                     "review.md",
@@ -1283,7 +1283,7 @@ fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
 fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<&'static str> {
     match answer {
         Answer::SkipAudit => {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 dir,
                 "audit.md",
@@ -1293,7 +1293,7 @@ fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<
             Ok("plan")
         }
         _ if config.settings.harness.read().audit == AuditMode::Never => {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 dir,
                 "audit.md",
@@ -1345,7 +1345,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
 
     if same_unplanned {
         if answer == Answer::SkipAudit {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 dir,
                 "audit.md",
@@ -1360,7 +1360,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         let gate_passed = audit.gate.is_some_and(Gate::is_passed);
         let has_verdict = audit.verdict.is_some_and(|v| v != Verdict::Pending);
         if !gate_passed && has_verdict {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 dir,
                 "audit.md",
@@ -1372,7 +1372,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         }
         let target = if gate_passed || config.settings.harness.read().audit == AuditMode::Never {
             if !gate_passed {
-                crate::harness::board::state::update_state_typed(
+                crate::harness::board::transitions::update_state_typed(
                     &crate::harness::flow::actor::capture(),
                     dir,
                     "audit.md",
@@ -1554,7 +1554,7 @@ mod tests {
             crate::harness::board::state::current_phase(&dir).unwrap(),
             Phase::Phase2Audit
         );
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "audit.md",
@@ -1589,7 +1589,7 @@ mod tests {
             crate::harness::board::state::current_phase_with_pilot(&dir, Some("_planner")).unwrap(),
             Phase::Phase3Plan
         );
-        crate::harness::board::state::write_blackboard_file(
+        crate::harness::board::transitions::write_blackboard_file(
             &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",

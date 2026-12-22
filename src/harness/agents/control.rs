@@ -1,7 +1,8 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
 use crate::harness::board::attempts::{forget_task, record_failure, report_scope_gap};
-use crate::harness::board::state::{Phase, Status, update_state_typed};
+use crate::harness::board::state::{Phase, Status};
+use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::approval::UserPrompter;
 use crate::harness::workspace::commit::git_commit_task;
 use crate::harness::workspace::git::CommitType;
@@ -262,7 +263,6 @@ pub fn eval_control_tool_in(
                 bail!("`release_deliverable` requires `deliverable`");
             }
             crate::harness::board::backlog::release_deliverable(
-                &crate::harness::flow::actor::capture(),
                 dir,
                 deliverable,
                 &crate::harness::flow::build::is_running,
@@ -442,7 +442,7 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
         .collect();
     match add_corrections(dir, &defects) {
         Ok(id) => {
-            crate::harness::board::state::update_state_typed(
+            crate::harness::board::transitions::update_state_typed(
                 &crate::harness::flow::actor::capture(),
                 dir,
                 "review.md",
@@ -964,7 +964,7 @@ mod tests {
     use crate::harness::board::backlog::{Deliverable, add_task};
     use crate::harness::flow::approval::{ReplPrompter, UserPrompter};
 
-    use crate::harness::board::state::write_blackboard_file;
+    use crate::harness::board::transitions::write_blackboard_file;
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -1218,7 +1218,7 @@ mod tests {
             review.verdict,
             Some(crate::harness::board::state::Verdict::ChangesRequested)
         );
-        crate::harness::board::state::update_state_typed(
+        crate::harness::board::transitions::update_state_typed(
             &crate::harness::flow::actor::capture(),
             &dir,
             "review.md",
@@ -1305,7 +1305,6 @@ mod tests {
         assert!(err.to_string().contains("still drafting"), "{err}");
 
         crate::harness::board::backlog::release_deliverable(
-            &crate::harness::flow::actor::capture(),
             &dir,
             "D-1",
             &crate::harness::flow::build::is_running,

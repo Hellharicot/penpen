@@ -4,7 +4,6 @@
 //! writing one never changes a lock. Old projects kept the state at the top of those files:
 //! it is moved to `state.yaml` on load.
 
-use crate::harness::lane::Actor;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -357,12 +356,9 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
     Ok(out)
 }
 
-pub fn update_state_typed(
-    actor: &Actor,
-    dir: &Path,
-    file: &str,
-    updates: &[(&str, &str)],
-) -> Result<()> {
+/// Changes the states of `file` and nothing else. A change that locks or approves a document
+/// goes through `transitions::update_state_typed`, so that the increment follows.
+pub(super) fn set_state(dir: &Path, file: &str, updates: &[(&str, &str)]) -> Result<()> {
     let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::STATE);
     let mut state = load_state(dir)?;
     let key = state_key(file).ok_or_else(|| anyhow::anyhow!("Not a blackboard file: {file}"))?;
@@ -406,10 +402,6 @@ pub fn update_state_typed(
         }
     }
     save_state(dir, &state)?;
-    // The increment follows the locks of the design.
-    for (k, v) in updates {
-        crate::harness::board::increments::on_lock(actor, dir, file, k, v)?;
-    }
     Ok(())
 }
 
@@ -439,31 +431,6 @@ pub fn record_checksum(dir: &Path, file: &str) -> Result<()> {
 
 pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
     crate::harness::board::copies::write_document(dir, file, body.trim_start_matches('\n'))?;
-    record_checksum(dir, file)
-}
-
-#[cfg(test)]
-pub fn write_blackboard_file(
-    actor: &Actor,
-    dir: &Path,
-    file: &str,
-    header: &str,
-    body: &str,
-) -> Result<()> {
-    create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
-    let pairs: Vec<(String, String)> = header
-        .lines()
-        .filter_map(|l| {
-            l.split_once(':')
-                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        })
-        .collect();
-    let refs: Vec<(&str, &str)> = pairs
-        .iter()
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .collect();
-    update_state_typed(actor, dir, file, &refs)?;
-    write_body(dir, file, body)?;
     record_checksum(dir, file)
 }
 
@@ -641,7 +608,7 @@ pub fn changed_files(dir: &Path) -> Result<Vec<String>> {
 }
 
 /// A file whose change is not approved has to be validated again.
-pub fn unlock_file(actor: &Actor, dir: &Path, file: &str) -> Result<()> {
+pub fn unlock_file(dir: &Path, file: &str) -> Result<()> {
     let reset: &[(&str, &str)] = match state_key(file) {
         Some("specs") => &[("status", "DRAFT")],
         Some("audit") => &[("verdict", "PENDING"), ("gate", "PENDING")],
@@ -649,7 +616,7 @@ pub fn unlock_file(actor: &Actor, dir: &Path, file: &str) -> Result<()> {
         None => &[],
     };
     if !reset.is_empty() {
-        update_state_typed(actor, dir, file, reset)?;
+        set_state(dir, file, reset)?;
     }
     record_checksum(dir, file)
 }
@@ -660,8 +627,8 @@ mod tests {
         AuditSnapshot, AuditState, BlackboardState, Gate, Phase, PlanSnapshot, ReviewSnapshot,
         SpecSnapshot, SpecState, Status, Verdict, changed_files, create_dir_all, current_phase,
         current_phase_with_pilot, deduce_phase, load_state, save_state, spec_state, unlock_file,
-        write_blackboard_file,
     };
+    use crate::harness::board::transitions::write_blackboard_file;
     use std::env;
     use std::path::PathBuf;
 
@@ -804,7 +771,7 @@ mod tests {
         assert!(changed_files(&dir).unwrap().is_empty());
         std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
         let tampered = changed_files(&dir).unwrap();
-        unlock_file(&crate::harness::flow::actor::capture(), &dir, "specs.yaml").unwrap();
+        unlock_file(&dir, "specs.yaml").unwrap();
         assert_eq!(tampered, vec!["specs.yaml".to_string()]);
         let s = spec_state(&dir).unwrap();
         assert_eq!(s.status, Some(Status::Draft));

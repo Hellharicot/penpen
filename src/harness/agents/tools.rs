@@ -1354,9 +1354,8 @@ mod tests {
 
     #[test]
     fn a_skipped_audit_opens_the_plan_and_stays_skipped() {
-        use crate::harness::board::state::{
-            Phase, current_phase, read_state_file, update_state_typed,
-        };
+        use crate::harness::board::state::{Phase, current_phase, read_state_file};
+        use crate::harness::board::transitions::update_state_typed;
         in_repository("skipped-audit", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
@@ -1425,7 +1424,8 @@ mod tests {
     #[test]
     fn the_plan_skips_an_audit_without_a_verdict_on_these_specs() {
         use crate::harness::apply_phase_command;
-        use crate::harness::board::state::{read_state_file, update_state_typed};
+        use crate::harness::board::state::read_state_file;
+        use crate::harness::board::transitions::update_state_typed;
         in_repository("plan-without-audit", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();

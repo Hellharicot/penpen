@@ -2,7 +2,8 @@
 //! feature then starts from the branch of the user.
 
 use crate::config::settings::History;
-use crate::harness::board::state::{Verdict, simple_state, spec_state, update_state_typed};
+use crate::harness::board::state::{Verdict, simple_state, spec_state};
+use crate::harness::board::transitions::update_state_typed;
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::harness::workspace::archive::archive_session;
 use crate::harness::workspace::git::{
@@ -470,9 +471,8 @@ mod tests {
         CloseAction, CloseOutcome, Feature, History, Path, apply_close_action, integrate,
         update_state_typed, workbench_branch,
     };
-    use crate::harness::board::state::{
-        Phase, current_phase, read_state_file, write_blackboard_file,
-    };
+    use crate::harness::board::state::{Phase, current_phase, read_state_file};
+    use crate::harness::board::transitions::write_blackboard_file;
     use std::env;
     use std::fs;
     use std::path::PathBuf;

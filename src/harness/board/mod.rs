@@ -11,4 +11,5 @@ pub mod run;
 pub mod seen;
 pub mod specs;
 pub mod state;
+pub mod transitions;
 pub mod yaml_text;

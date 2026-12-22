@@ -682,12 +682,7 @@ pub fn update_deliverable(
 
 /// Releases a drafted deliverable so Exec can pick it up immediately without waiting for
 /// the rest of the increment's deliverables.
-pub fn release_deliverable(
-    actor: &Actor,
-    dir: &Path,
-    id: &str,
-    build_running: &dyn Fn() -> bool,
-) -> Result<()> {
+pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> bool) -> Result<()> {
     let _locks = mutation_locks();
     let mut deliverables = load_deliverables(dir)?;
     let deliverable_runs = run::load_deliverable_runs(dir)?;
@@ -725,12 +720,7 @@ pub fn release_deliverable(
         && crate::harness::board::state::simple_state(dir, "review.md")?.verdict
             != Some(crate::harness::board::state::Verdict::Pending)
     {
-        crate::harness::board::state::update_state_typed(
-            actor,
-            dir,
-            "review.md",
-            &[("verdict", "PENDING")],
-        )?;
+        crate::harness::board::state::set_state(dir, "review.md", &[("verdict", "PENDING")])?;
     }
     Ok(())
 }
@@ -1718,13 +1708,7 @@ mod tests {
         run::start_review(&dir, "D-1").unwrap();
         run::approve_deliverable(&dir, "D-1").unwrap();
         assert!(next_deliverable(&dir).unwrap().is_none(), "D-3 is drafting");
-        release_deliverable(
-            &crate::harness::flow::actor::capture(),
-            &dir,
-            "D-3",
-            &crate::harness::flow::build::is_running,
-        )
-        .unwrap();
+        release_deliverable(&dir, "D-3", &crate::harness::flow::build::is_running).unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-3");
 
         let deliverable_runs = run::load_deliverable_runs(&dir).unwrap();
@@ -1771,13 +1755,7 @@ mod tests {
         assert!(next_deliverable(&dir).unwrap().is_none());
         assert!(has_pending_plan_deliverables(&dir).unwrap());
         assert!(
-            release_deliverable(
-                &crate::harness::flow::actor::capture(),
-                &dir,
-                "D-1",
-                &crate::harness::flow::build::is_running
-            )
-            .is_err()
+            release_deliverable(&dir, "D-1", &crate::harness::flow::build::is_running).is_err()
         );
 
         add_task(
@@ -1787,13 +1765,7 @@ mod tests {
             covering("task one", &["OBJ-1"], &[]),
         )
         .unwrap();
-        release_deliverable(
-            &crate::harness::flow::actor::capture(),
-            &dir,
-            "D-1",
-            &crate::harness::flow::build::is_running,
-        )
-        .unwrap();
+        release_deliverable(&dir, "D-1", &crate::harness::flow::build::is_running).unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
 
         // D-2 is still drafting while Exec starts D-1.
@@ -1831,13 +1803,7 @@ mod tests {
             covering("task two", &["OBJ-2"], &[]),
         )
         .unwrap();
-        release_deliverable(
-            &crate::harness::flow::actor::capture(),
-            &dir,
-            "D-2",
-            &crate::harness::flow::build::is_running,
-        )
-        .unwrap();
+        release_deliverable(&dir, "D-2", &crate::harness::flow::build::is_running).unwrap();
         assert!(!has_pending_plan_deliverables(&dir).unwrap());
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
         let _ = fs::remove_dir_all(&dir);
@@ -1887,13 +1853,7 @@ mod tests {
         );
         assert!(next_deliverable(&dir).unwrap().is_none());
 
-        release_deliverable(
-            &crate::harness::flow::actor::capture(),
-            &dir,
-            "D-1",
-            &crate::harness::flow::build::is_running,
-        )
-        .unwrap();
+        release_deliverable(&dir, "D-1", &crate::harness::flow::build::is_running).unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -2215,13 +2175,8 @@ mod tests {
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
-        let err = release_deliverable(
-            &crate::harness::flow::actor::capture(),
-            &dir,
-            "D-999",
-            &crate::harness::flow::build::is_running,
-        )
-        .unwrap_err();
+        let err = release_deliverable(&dir, "D-999", &crate::harness::flow::build::is_running)
+            .unwrap_err();
         assert!(err.to_string().contains("D-999"), "{err}");
         let run_err = run::release_deliverable(&dir, "D-999").unwrap_err();
         assert!(run_err.to_string().contains("D-999"), "{run_err}");

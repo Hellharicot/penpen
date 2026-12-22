@@ -15,7 +15,7 @@ pub mod workspace;
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
 use crate::harness::agents::assets::blackboard_template;
-use crate::harness::board::state::update_state_typed;
+use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::workspace::archive::{archive_session, delete_session};
 use crate::utils::current_branch;
@@ -512,7 +512,7 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir.join("explorations"))
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
     crate::harness::board::specs::ensure_specs_file(dir)?;
-    crate::harness::board::state::update_state_typed(
+    crate::harness::board::transitions::update_state_typed(
         &crate::harness::flow::actor::capture(),
         dir,
         "specs.yaml",
@@ -536,7 +536,7 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
         .lines()
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
         .collect();
-    crate::harness::board::state::update_state_typed(
+    crate::harness::board::transitions::update_state_typed(
         &crate::harness::flow::actor::capture(),
         dir,
         file,
@@ -584,11 +584,7 @@ fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Resu
         )) {
             Some(true) => crate::harness::board::state::record_checksum(dir, &file)?,
             Some(false) => {
-                crate::harness::board::state::unlock_file(
-                    &crate::harness::flow::actor::capture(),
-                    dir,
-                    &file,
-                )?;
+                crate::harness::board::state::unlock_file(dir, &file)?;
                 say!(
                     Warning,
                     "`{file}` is unlocked: its phase has to be validated again."
