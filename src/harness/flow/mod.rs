@@ -5,6 +5,7 @@ pub mod approval;
 pub mod build;
 pub mod close;
 pub mod dev_state;
+pub mod entry;
 pub mod gate;
 pub mod lanes;
 pub mod phases;
