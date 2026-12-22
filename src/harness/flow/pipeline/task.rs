@@ -39,7 +39,7 @@ pub async fn run_tasks(
     route: &mut Option<Route>,
     deliverable: Option<&str>,
 ) -> Result<bool> {
-    crate::harness::set_dev_pilot(config, "_lead");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
     while let Some(task) = next_task_in(&dir, deliverable)? {

@@ -578,7 +578,7 @@ impl SavedPilot {
             dev_state_mut(&mut config.conversation.write()).clear_pilot();
             return;
         };
-        crate::harness::restore_dev_pilot(config, pilot);
+        crate::harness::flow::pilot::restore_dev_pilot(config, pilot);
         let mut cfg = config.conversation.write();
         let state = dev_state_mut(&mut cfg);
         state.pilot_model = self.model.clone();
@@ -598,7 +598,7 @@ struct SubagentPilotGuard {
 impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = SavedPilot::capture(config);
-        crate::harness::set_dev_pilot(config, &format!("_{role}"));
+        crate::harness::flow::pilot::set_dev_pilot(config, &format!("_{role}"));
         Self {
             config: config.clone(),
             saved_pilot,
@@ -1747,7 +1747,7 @@ mod tests {
             .agents
             .insert("specifier".to_string(), AgentSettings::default());
 
-        crate::harness::set_dev_pilot(&config, "_reviewer");
+        crate::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
         let model = resolve_subagent_model(&config).unwrap();
         assert_eq!(model.id(), "mock:other");
         assert_eq!(model.reasoning(), Some(&reasoning));
@@ -1755,7 +1755,7 @@ mod tests {
         assert_eq!(data.temperature, Some(0.2));
         assert_eq!(data.top_p, Some(0.8));
 
-        crate::harness::set_dev_pilot(&config, "_specifier");
+        crate::harness::flow::pilot::set_dev_pilot(&config, "_specifier");
         let inherited = resolve_subagent_model(&config).unwrap();
         assert_eq!(inherited.id(), "mock:base");
         assert_eq!(inherited.reasoning(), Some(&json!("low")));
@@ -1790,7 +1790,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            crate::harness::set_dev_pilot(&config, "_specifier");
+            crate::harness::flow::pilot::set_dev_pilot(&config, "_specifier");
             let model = resolve_subagent_model(&config).unwrap();
             assert_eq!(model.id(), "mock:base");
             assert_eq!(model.reasoning(), Some(&json!("low")));
@@ -1823,7 +1823,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        crate::harness::set_dev_pilot(&config, "_reviewer");
+        crate::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
         {
             let guard = SubagentPilotGuard::new(&config, "dev");
             assert_eq!(
@@ -1854,7 +1854,7 @@ mod tests {
         }
 
         // The next complete parent turn loads the reloaded YAML.
-        crate::harness::set_dev_pilot(&config, "_reviewer");
+        crate::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
         let next_turn = resolve_subagent_model(&config).unwrap();
         assert_eq!(next_turn.id(), "mock:other");
         assert_eq!(next_turn.reasoning(), Some(&json!("low")));

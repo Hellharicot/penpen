@@ -23,7 +23,7 @@ use std::path::Path;
 /// Starts the review of a built deliverable. Returns whether to go on.
 pub(super) async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::start_review(dir, id)?;
-    crate::harness::set_dev_pilot(config, "_reviewer");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.
@@ -119,11 +119,11 @@ pub(super) async fn run_reviewer_turn(
     let id = &subject.id;
     let mut message = message.to_string();
     loop {
-        crate::harness::set_dev_pilot(config, "_reviewer");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
         let reply =
             run_pilot_turn(config, signal, "_reviewer", Some(subject), &message, false).await;
-        crate::harness::set_dev_pilot(config, "_lead");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_lead");
         let Some(reply) = reply? else {
             bail!("interrupted (CTRL+C)");
         };

@@ -557,7 +557,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
         crate::harness::board::increments::ensure_increment_architecture(&dir, increment)?;
     }
     crate::harness::flow::routing::reset_design_prompt_state();
-    crate::harness::set_dev_pilot(config, "_specifier");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_specifier");
     let phase_owned = start_phase.to_string();
     let started = crate::harness::flow::plan::start(
         config,
@@ -721,14 +721,14 @@ async fn run_plan_audit(
         return true;
     }
     step(&format!("{increment_id}: auditing specs (_auditor)"));
-    crate::harness::set_dev_pilot(config, "_auditor");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_auditor");
     let has_session = !fresh && load_pilot_session(dir, "audit").is_some();
     let mut message = match has_session {
         true => "Continue the audit from where you were.".to_string(),
         false => crate::harness::flow::phases::phase_kickoff("audit").to_string(),
     };
     loop {
-        crate::harness::set_dev_pilot(config, "_auditor");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_auditor");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
@@ -798,11 +798,11 @@ async fn run_plan_planner(
     use crate::harness::flow::plan::step;
 
     step(&format!("{increment_id}: planning deliverables (_planner)"));
-    crate::harness::set_dev_pilot(config, "_planner");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_planner");
     let has_session = !fresh && load_pilot_session(dir, "plan").is_some();
     let mut message = plan_kickoff_message(dir, has_session);
     loop {
-        crate::harness::set_dev_pilot(config, "_planner");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_planner");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
@@ -874,7 +874,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
     crate::harness::flow::phases::open_next_increment(&dir)?;
     if crate::harness::lane::current() == crate::harness::lane::Lane::Design {
         crate::harness::flow::routing::reset_design_prompt_state();
-        crate::harness::set_dev_pilot(config, "_specifier");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_specifier");
         say!(
             Done,
             "The plan of {increment} is approved, and the build starts on it. The specs are yours \
@@ -1242,8 +1242,8 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
     reset_deferred_work();
     crate::harness::flow::routing::purge_ram(config)?;
     crate::harness::flow::routing::set_next_prompted(false);
-    crate::harness::start_afresh(config);
-    crate::harness::set_dev_pilot(config, "_specifier");
+    crate::harness::flow::pilot::start_afresh(config);
+    crate::harness::flow::pilot::set_dev_pilot(config, "_specifier");
     Ok(true)
 }
 
@@ -1260,9 +1260,9 @@ async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Re
     }
     crate::harness::flow::routing::purge_ram(config)?;
     crate::harness::flow::routing::set_next_prompted(false);
-    crate::harness::start_afresh(config);
+    crate::harness::flow::pilot::start_afresh(config);
     let start = crate::harness::flow::phases::start_phase_pilot("specs")?;
-    crate::harness::set_dev_pilot(config, start.pilot);
+    crate::harness::flow::pilot::set_dev_pilot(config, start.pilot);
     say!(Next, "A new feature — `:chat` to leave CODE mode.");
     start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
 }
@@ -1278,7 +1278,7 @@ fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     crate::harness::flow::routing::purge_ram(config)?;
     crate::harness::flow::routing::set_next_prompted(false);
     let start = crate::harness::flow::phases::start_phase_pilot("specs")?;
-    crate::harness::set_dev_pilot(config, start.pilot);
+    crate::harness::flow::pilot::set_dev_pilot(config, start.pilot);
     Ok(())
 }
 

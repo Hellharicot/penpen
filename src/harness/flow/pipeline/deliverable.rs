@@ -43,7 +43,7 @@ pub async fn run_deliverables(
     abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
-    crate::harness::set_dev_pilot(config, "_lead");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;

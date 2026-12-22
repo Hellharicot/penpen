@@ -90,7 +90,7 @@ pub(super) async fn final_review(
         &[("verdict", "PENDING")],
     )?;
     crate::harness::board::state::set_tester_ran_tests(dir, false)?;
-    crate::harness::set_dev_pilot(config, "_reviewer");
+    crate::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
     about("");
     note(config, "final_review_start", "");
     say!(Next, "_reviewer reviews the whole branch");
@@ -99,7 +99,7 @@ pub(super) async fn final_review(
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
     loop {
-        crate::harness::set_dev_pilot(config, "_reviewer");
+        crate::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
         let reply = run_pilot_turn(config, signal, "_reviewer", None, &message, false).await?;
         let Some(reply) = reply else {

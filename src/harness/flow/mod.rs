@@ -8,6 +8,7 @@ pub mod dev_state;
 pub mod gate;
 pub mod lanes;
 pub mod phases;
+pub mod pilot;
 pub mod pipeline;
 pub mod plan;
 pub mod progress;

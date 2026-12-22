@@ -38,10 +38,10 @@ pub(super) async fn run_pilot_turn(
     is_kickoff: bool,
 ) -> Result<Option<String>> {
     // In CODE mode, only the agents of the harness talk.
-    crate::harness::clear_role_for_dev(config);
+    crate::harness::flow::pilot::clear_role_for_dev(config);
     let role = internal_agent_role(pilot)
         .ok_or_else(|| anyhow::anyhow!("Invalid harness pilot name `{pilot}`"))?;
-    crate::harness::load_pilot_agent_override(config, pilot);
+    crate::harness::flow::pilot::load_pilot_agent_override(config, pilot);
     say!(Dim, "{NEXT} pilot {pilot}");
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
@@ -244,7 +244,7 @@ pub(super) async fn run_pilot_turn(
         && let Ok(phase) = crate::harness::board::state::current_phase(&dir)
         && let Some(pilot) = pilot_after_phase_sync(phase)
     {
-        crate::harness::set_dev_pilot(config, pilot);
+        crate::harness::flow::pilot::set_dev_pilot(config, pilot);
     }
     // Streamed text has already been displayed.
     if !text.is_empty() && !config.settings.run.read().stream {
