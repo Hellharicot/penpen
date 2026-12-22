@@ -25,14 +25,14 @@ pub fn dev(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
         ui::clear_history();
         // Design always talks to `_specifier`; Plan and Build resume in their own lanes.
         harness::set_dev_pilot(config, "_specifier");
-        let plan_resumed = harness::flow::repl::resume_plan_if_needed(config)?;
-        harness::flow::repl::resume_build_if_needed(config)?;
+        let plan_resumed = harness::flow::pipeline::resume_plan_if_needed(config)?;
+        harness::flow::pipeline::resume_build_if_needed(config)?;
         if plan_resumed || harness::flow::build::is_running() {
             return Ok(Flow::Continue);
         }
         let kickoff = harness::phase_kickoff("specs");
         let abort_signal = call.abort_signal.clone();
-        harness::flow::repl::start_pilot_session(config, abort_signal, "_specifier", kickoff)
+        harness::flow::pipeline::start_pilot_session(config, abort_signal, "_specifier", kickoff)
             .await?;
         Ok(Flow::Continue)
     })
@@ -82,7 +82,7 @@ pub fn plan(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             Some("skip-audit" | "no-audit") => true,
             Some(other) => bail!("Unknown option `{other}` — use `:plan` or `:plan skip-audit`"),
         };
-        harness::flow::repl::plan_specs(&call.config, call.abort_signal.clone(), skip_audit)
+        harness::flow::pipeline::plan_specs(&call.config, call.abort_signal.clone(), skip_audit)
             .await?;
         Ok(Flow::Continue)
     })
@@ -98,7 +98,8 @@ pub fn finish(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             );
             return Ok(Flow::Continue);
         }
-        harness::flow::repl::close_pipeline_menu(&call.config, call.abort_signal.clone()).await?;
+        harness::flow::pipeline::close_pipeline_menu(&call.config, call.abort_signal.clone())
+            .await?;
         Ok(Flow::Continue)
     })
 }
@@ -298,7 +299,7 @@ pub async fn free_message(config: &AppContext, abort_signal: AbortSignal, line: 
     if line.trim().is_empty() {
         return;
     }
-    let routed = harness::flow::repl::route_and_run_free_message(config, abort_signal, line);
+    let routed = harness::flow::pipeline::route_and_run_free_message(config, abort_signal, line);
     if let Err(err) = routed.await {
         render_error(err);
     }
@@ -317,7 +318,7 @@ pub fn answer(call: Invocation) -> LocalBoxFuture<'static, Result<Flow>> {
             say!(Dim, "{} questions wait: the first one now.", waiting.len());
         }
         tokio::task::spawn_blocking(harness::flow::build::answer).await?;
-        let _ = harness::flow::repl::sync_new_feature(&call.config);
+        let _ = harness::flow::pipeline::sync_new_feature(&call.config);
         Ok(Flow::Continue)
     })
 }
@@ -378,7 +379,7 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
                 say!(Done, "The plan lane runs already.");
                 return Ok(Flow::Continue);
             }
-            if !harness::flow::repl::resume_plan_if_needed(&call.config)? {
+            if !harness::flow::pipeline::resume_plan_if_needed(&call.config)? {
                 bail!("Nothing to plan: lock specs with `:plan` or `:plan skip-audit`.");
             }
         }
@@ -391,18 +392,18 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
             if harness::board::increments::last_planned(&dir)?.is_none() {
                 bail!("Nothing to build yet: the build starts once a plan is approved.");
             }
-            harness::flow::repl::start_build(&call.config, None)?;
+            harness::flow::pipeline::start_build(&call.config, None)?;
         }
         None | Some("all") => {
             let mut resumed = false;
-            if harness::flow::repl::resume_plan_if_needed(&call.config)? {
+            if harness::flow::pipeline::resume_plan_if_needed(&call.config)? {
                 resumed = true;
             }
             let dir = harness::project_harness_dir()?;
             if !harness::flow::build::is_running()
                 && harness::board::increments::last_planned(&dir)?.is_some()
             {
-                harness::flow::repl::start_build(&call.config, None)?;
+                harness::flow::pipeline::start_build(&call.config, None)?;
                 resumed = true;
             }
             if !resumed {

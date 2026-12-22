@@ -204,7 +204,7 @@ async fn eval_tool(
             Err(err) => error_output(&err),
         };
         if call.name == "release_deliverable" && output.get("error").is_none() {
-            crate::harness::flow::repl::wake_build_on_release(context);
+            crate::harness::flow::pipeline::wake_build_on_release(context);
         }
         return Some(output);
     }

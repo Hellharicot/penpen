@@ -291,13 +291,17 @@ impl CodeWorker {
                                             handle.select_circuit(CircuitId::Design);
                                             harness::set_dev_pilot(&config, "_specifier");
                                             let plan_resumed =
-                                                harness::flow::repl::resume_plan_if_needed(&config)
-                                                    .unwrap_or_else(|err| {
-                                                        render_error(err);
-                                                        false
-                                                    });
+                                                harness::flow::pipeline::resume_plan_if_needed(
+                                                    &config,
+                                                )
+                                                .unwrap_or_else(|err| {
+                                                    render_error(err);
+                                                    false
+                                                });
                                             if let Err(err) =
-                                                harness::flow::repl::resume_build_if_needed(&config)
+                                                harness::flow::pipeline::resume_build_if_needed(
+                                                    &config,
+                                                )
                                             {
                                                 render_error(err);
                                             }
@@ -305,7 +309,7 @@ impl CodeWorker {
                                             {
                                                 let kickoff = harness::phase_kickoff("specs");
                                                 if let Err(err) =
-                                                    harness::flow::repl::start_pilot_session(
+                                                    harness::flow::pipeline::start_pilot_session(
                                                         &config,
                                                         worker_abort.clone(),
                                                         "_specifier",
@@ -346,7 +350,7 @@ impl CodeWorker {
                                 worker_abort.reset();
                                 mascot::set_mood(mascot::Eye::Open);
                                 if config.conversation.read().working_mode.is_dev() {
-                                    let _ = harness::flow::repl::sync_new_feature(&config);
+                                    let _ = harness::flow::pipeline::sync_new_feature(&config);
                                 }
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
@@ -676,10 +680,10 @@ pub async fn run(
         } else if code_config.conversation.read().working_mode.is_dev() {
             registry.write().is_dev = true;
             handle.select_circuit(CircuitId::Design);
-            if let Err(err) = harness::flow::repl::resume_plan_if_needed(&code_config) {
+            if let Err(err) = harness::flow::pipeline::resume_plan_if_needed(&code_config) {
                 render_error(err);
             }
-            if let Err(err) = harness::flow::repl::resume_build_if_needed(&code_config) {
+            if let Err(err) = harness::flow::pipeline::resume_build_if_needed(&code_config) {
                 render_error(err);
             }
         } else if first_message.is_some() {

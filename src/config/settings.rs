@@ -940,6 +940,11 @@ impl HarnessSettings {
         self.review_deliverables || self.effective_review_global()
     }
 
+    /// With `merge_after: deliverable`.
+    pub fn merges_each(&self) -> bool {
+        self.merge_after == MergeAfter::Deliverable
+    }
+
     /// Whether a global review of the whole branch will run at the end.
     /// Always `false` with `merge_after: deliverable` (deliverables are merged one by one).
     pub fn effective_review_global(&self) -> bool {

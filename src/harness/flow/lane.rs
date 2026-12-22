@@ -313,7 +313,7 @@ mod tests {
         );
 
         crate::harness::flow::build::request_new_feature();
-        assert!(crate::harness::flow::repl::sync_new_feature(&config).unwrap());
+        assert!(crate::harness::flow::pipeline::sync_new_feature(&config).unwrap());
         let after = dev_state(&config.conversation.read()).usage_snapshot();
         assert_eq!(
             (after.input_tokens, after.output_tokens, after.requests),
