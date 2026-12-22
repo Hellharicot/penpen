@@ -1492,7 +1492,7 @@ impl TuiApp {
             Some((c, r)) => (c, r.trim()),
             None => (trimmed, ""),
         };
-        let rest = match crate::repl::canonical_command(cmd) {
+        let rest = match crate::commands::canonical_command(cmd) {
             ":tab" => rest,
             ":tab new" => {
                 if rest.is_empty() {
@@ -1915,7 +1915,7 @@ impl TuiApp {
                     return AppCommand::None;
                 }
                 // `:commands` control the UI/session — never send or queue them as chat messages.
-                if crate::repl::parse_command(&line).is_some() {
+                if crate::commands::parse_command(&line).is_some() {
                     return AppCommand::Command(line);
                 }
                 let target = self.submit_target();

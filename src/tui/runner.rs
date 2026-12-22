@@ -8,16 +8,16 @@ use super::terminal::TuiTerminal;
 use super::view;
 use crate::chat::session::QuitKind;
 use crate::chat::{AppContext, ConversationQuitPlan, Input};
+use crate::commands::{
+    Flow, canonical_command, complete_at_mention, complete_line, is_concurrent_plain_command,
+    manage_attachments, parse_command, run_plain_command, run_repl_command_flow, send_message,
+};
 use crate::config::WorkingMode;
 use crate::config::paths;
 use crate::config::ui_state::UiState;
 use crate::config::watcher::{ConfigFiles, ConfigWatcher};
 use crate::harness;
 use crate::render::render_error;
-use crate::repl::{
-    Flow, canonical_command, complete_at_mention, complete_line, is_concurrent_plain_command,
-    manage_attachments, parse_command, run_plain_command, run_repl_command_flow, send_message,
-};
 use crate::utils::mascot;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, NO_COLOR, create_abort_signal, temp_file};
@@ -1540,8 +1540,8 @@ mod tests {
     use crate::chat::session::{QuitKind, Session};
     use crate::chat::{AppContext, with_test_sessions_dir};
     use crate::client::{Message, MessageContent, MessageRole};
+    use crate::commands::run_plain_command;
     use crate::config::ui_state::UiState;
-    use crate::repl::run_plain_command;
     use crate::tui::app::AppCommand;
     use crate::tui::bridge::TuiHandle;
     use crate::tui::event::{ChatTabId, FIRST_CHAT_TAB, TuiEvent};

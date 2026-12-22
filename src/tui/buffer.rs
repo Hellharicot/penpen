@@ -599,9 +599,7 @@ impl CircuitBuffer {
                 self.entries.pop();
             }
         }
-        if updated
-            && let Some(idx) = last_idx
-        {
+        if updated && let Some(idx) = last_idx {
             self.mark_dirty_from(idx);
         }
     }
@@ -820,10 +818,7 @@ impl CircuitBuffer {
         if cached_len < self.entries.len() {
             dirty_from = Some(dirty_from.map_or(cached_len, |p| p.min(cached_len)));
         } else if cached_len > self.entries.len() {
-            dirty_from = Some(
-                dirty_from
-                    .map_or(self.entries.len(), |p| p.min(self.entries.len())),
-            );
+            dirty_from = Some(dirty_from.map_or(self.entries.len(), |p| p.min(self.entries.len())));
         }
         if dirty_from != Some(0) {
             for &(idx, ref prev_label) in &self.render_cache.live_timers {
@@ -870,7 +865,9 @@ impl CircuitBuffer {
             {
                 self.fold_anchors.pop();
             }
-            self.render_cache.live_timers.retain(|&(idx, _)| idx < start);
+            self.render_cache
+                .live_timers
+                .retain(|&(idx, _)| idx < start);
         } else {
             // Appending after the last cached entry: drop any transient trailing copy lines.
             self.last_copy_lines
@@ -931,7 +928,8 @@ impl CircuitBuffer {
                     let effective_show = thinking_folded.map(|f| !f).unwrap_or(show_thinking);
                     let trimmed_think = thinking.trim();
                     if !trimmed_think.is_empty() {
-                        self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
+                        self.fold_anchors
+                            .push((base_lines_len + out.len(), entry_idx));
                     }
                     let body_w = if *compressed {
                         max_w.saturating_sub(2).max(10)
@@ -1045,7 +1043,8 @@ impl CircuitBuffer {
                     historical,
                 } => {
                     if !detail.is_empty() {
-                        self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
+                        self.fold_anchors
+                            .push((base_lines_len + out.len(), entry_idx));
                     }
                     let tool_w = if *compressed {
                         max_w.saturating_sub(2).max(10)
@@ -1073,7 +1072,8 @@ impl CircuitBuffer {
                     if has_prior_lines {
                         out.push(RenderedLine::blank());
                     }
-                    self.fold_anchors.push((base_lines_len + out.len(), entry_idx));
+                    self.fold_anchors
+                        .push((base_lines_len + out.len(), entry_idx));
                     let header_style = to_ratatui_style(
                         Style {
                             bold: true,
@@ -1165,7 +1165,9 @@ impl CircuitBuffer {
         }
         self.last_copy_lines
             .extend(out.iter().map(|r| r.copy.clone()));
-        self.render_cache.lines.extend(out.into_iter().map(|r| r.rat));
+        self.render_cache
+            .lines
+            .extend(out.into_iter().map(|r| r.rat));
         self.render_cache.base_copy_len = self.render_cache.lines.len();
     }
 }

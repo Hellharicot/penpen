@@ -1,7 +1,7 @@
 //! Multi-line input box supporting Emacs and Vi (Normal/Insert) keybindings,
 //! history navigation, bracketed paste, and `:command` completion.
 use crate::chat::StateFlags;
-use crate::repl::{CompletionCandidate, REPL_COMMANDS, active_at_token, complete_inline_path};
+use crate::commands::{CompletionCandidate, REPL_COMMANDS, active_at_token, complete_inline_path};
 
 use crate::config::paths;
 
@@ -1404,7 +1404,7 @@ mod tests {
 
         // Span-preserving argument replacement (e.g. `:set r` -> `:set reasoning `)
         input.load_text(":set r");
-        input.set_completions(vec![crate::repl::CompletionCandidate {
+        input.set_completions(vec![crate::commands::CompletionCandidate {
             display: "reasoning".into(),
             value: "reasoning ".into(),
             description: "effort".into(),

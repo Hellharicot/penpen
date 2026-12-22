@@ -72,7 +72,7 @@ Add its role to `ROLES` in `src/utils/style.rs`, in the group of where it shows 
 
 ### A Command
 
-Add a line to `REPL_COMMANDS` in `src/repl/commands/mod.rs`, and its function to the file of its thing. Add it to [docs/chat.md](docs/chat.md).
+Add a line to `REPL_COMMANDS` in `src/commands/mod.rs`, and its function to the file of its thing. Add it to [docs/chat.md](docs/chat.md).
 
 ### A Built-in Agent
 

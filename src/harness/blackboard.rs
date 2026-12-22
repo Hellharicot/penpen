@@ -982,7 +982,8 @@ pub fn describe_deliverable_explorations(dir: &std::path::Path, deliverable_id: 
         let header = format!("\n### explorations/pinned/{name}.md\n\n");
         let remaining = MAX_REFERENCED_EXPLORATIONS_BYTES.saturating_sub(section.len());
         if remaining <= header.len() {
-            section.push_str("\n[remaining referenced explorations omitted to fit context budget]\n");
+            section
+                .push_str("\n[remaining referenced explorations omitted to fit context budget]\n");
             break;
         }
         section.push_str(&header);

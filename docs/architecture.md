@@ -10,7 +10,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 | `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models` / `:sync` / `models.sync_on_startup`: providers, keys, endpoints, active models, and the cache of what the APIs list |
 | `acp/` | `penpen acp`: CHAT for editors, with the Agent Client Protocol on stdio |
 | `tui/` | The Ratatui terminal UI: Design/Build buffers, input box, inline & overlay modals, diff viewer, mascot, mouse selection |
-| `repl/` | Interactive commands (`:agent`, `:session`, `:auto`…) and completion |
+| `commands/` | Interactive commands (`:agent`, `:session`, `:auto`…) and completion |
 | `chat/` | A conversation: agents, sessions, the input of a turn, the tools a model calls, `delegate` |
 | `client/` | Talking to the providers: one folder per provider in `providers/`, and `transport/`, which moves the bytes |
 | `function/` | The tools that are not CODE mode's: `web_search`, `web_fetch`, the tools of the user |
@@ -21,7 +21,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 
 ## How a Message Goes
 
-1. **The TUI** reads a line. A command (`:agent coder`) runs in `repl/commands/`; anything else is a message.
+1. **The TUI** reads a line. A command (`:agent coder`) runs in `commands/`; anything else is a message.
 2. **The input** (`chat/input.rs`) gathers the message, its attachments, and the role: the system prompt and settings of the agent or session in use (`chat/role.rs`).
 3. **The turn** (`chat/turn.rs`) asks the client for a reply, streamed when it can.
 4. **The client** finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.

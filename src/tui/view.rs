@@ -5,11 +5,11 @@ use super::buffer::{CopyLine, format_elapsed};
 use super::event::CircuitId;
 use super::modal::render_diff_window;
 use super::style::to_ratatui_style;
+use crate::commands::extract_at_mention_paths;
 use crate::config::settings::{AutoMode, StatusSegment};
 use crate::harness::progress::{
     DeliverableStage, FinalReviewStage, HarnessProgress, IncrementStage, ObjectiveStage, TaskStage,
 };
-use crate::repl::extract_at_mention_paths;
 use crate::utils::icons::{ATTACH, AVAILABLE, CURRENT, HOURGLASS, NEXT, OK, WARNING, WORKING};
 use crate::utils::mascot;
 use crate::utils::style::{Color, Role, Style};

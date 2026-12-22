@@ -4,6 +4,7 @@ mod acp;
 mod chat;
 mod cli;
 mod client;
+mod commands;
 mod completion;
 mod config;
 mod first_run;
@@ -11,7 +12,6 @@ mod function;
 mod harness;
 mod model_picker;
 mod render;
-mod repl;
 mod tui;
 mod utils;
 
@@ -167,7 +167,8 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     if let Some(text) = first_message {
         let input = Input::from_str(&config, &text, None);
         crate::utils::ui::say!(Dim, ">> {}", input.summary());
-        if let Err(err) = crate::repl::send_message(&config, create_abort_signal(), &text).await {
+        if let Err(err) = crate::commands::send_message(&config, create_abort_signal(), &text).await
+        {
             render_error(err);
         }
         crate::utils::ui::show!();

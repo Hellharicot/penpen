@@ -110,7 +110,7 @@ pub fn complete_line(
             && conversation.working_mode.is_dev()
             && let Ok(dir) = crate::harness::project_harness_dir()
         {
-            let entries = super::commands::dev::blackboard_file_entries(&dir);
+            let entries = super::dev::blackboard_file_entries(&dir);
             let typed = args[0];
             let filtered = if typed.is_empty() {
                 entries

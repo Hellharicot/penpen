@@ -7,17 +7,23 @@
 //! names of their own after their command, `:role short`: those of the actions win.
 
 mod agent;
+mod completer;
 pub(crate) mod dev;
 mod general;
 mod menu;
+mod parse;
 mod reply;
 mod session;
 
+pub use self::completer::{
+    CompletionCandidate, active_at_token, complete_at_mention, complete_inline_path, complete_line,
+    extract_at_mention_paths,
+};
+pub use self::parse::parse_command;
 pub use self::reply::manage_attachments;
+pub(crate) use crate::chat::session::QuitKind;
 
-use super::QuitKind;
-use super::completer::extract_at_mention_paths;
-use super::parse::{MULTILINE_RE, parse_command, split_first_arg};
+use self::parse::{MULTILINE_RE, split_first_arg};
 use crate::chat::Attachments;
 use crate::chat::{AppContext, AssertState, Input, StateFlags};
 use crate::utils::AbortSignal;
@@ -409,7 +415,7 @@ mod tests {
         Flow, REPL_COMMANDS, find_command, run_plain_command, run_repl_command_flow, why_not,
     };
     use crate::chat::{AppContext, StateFlags};
-    use crate::repl::QuitKind;
+    use crate::commands::QuitKind;
     use crate::utils::create_abort_signal;
 
     use std::collections::HashSet;
