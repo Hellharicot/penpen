@@ -1363,14 +1363,14 @@ mod tests {
             // Left by the round before.
             crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
             )
             .unwrap();
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1396,7 +1396,7 @@ mod tests {
             assert!(read["skipped"].is_string(), "{read}");
 
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "architecture.md",
                 &[("status", "APPROVED")],
@@ -1440,7 +1440,7 @@ mod tests {
             apply_phase_command("specs").unwrap();
             apply_phase_command("audit").unwrap();
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "audit.md",
                 &[("verdict", "GO")],

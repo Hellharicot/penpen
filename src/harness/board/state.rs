@@ -792,7 +792,7 @@ mod tests {
     fn write_body_records_checksum_and_verify_detects_tampering() {
         let dir = tmp_dir("cksum");
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",
@@ -804,7 +804,7 @@ mod tests {
         assert!(changed_files(&dir).unwrap().is_empty());
         std::fs::write(dir.join("specs.yaml"), "objectives: []\n# modified\n").unwrap();
         let tampered = changed_files(&dir).unwrap();
-        unlock_file(&crate::harness::flow::lanes::actor(), &dir, "specs.yaml").unwrap();
+        unlock_file(&crate::harness::flow::actor::capture(), &dir, "specs.yaml").unwrap();
         assert_eq!(tampered, vec!["specs.yaml".to_string()]);
         let s = spec_state(&dir).unwrap();
         assert_eq!(s.status, Some(Status::Draft));

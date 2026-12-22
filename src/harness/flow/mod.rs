@@ -1,5 +1,6 @@
 //! The pipeline: its phases, its lanes, and what moves it from one to the next.
 
+pub mod actor;
 pub mod approval;
 pub mod build;
 pub mod close;

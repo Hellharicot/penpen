@@ -373,7 +373,7 @@ mod tests {
             ..Default::default()
         };
         let d_id = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             d,
         )

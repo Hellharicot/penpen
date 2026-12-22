@@ -84,7 +84,7 @@ pub(super) async fn final_review(
 
     crate::harness::ensure_blackboard_file(dir, "review.md")?;
     crate::harness::board::state::update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "review.md",
         &[("verdict", "PENDING")],

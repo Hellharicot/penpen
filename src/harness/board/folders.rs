@@ -104,7 +104,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(fix_file(&dir), "fix.md");
         assert_eq!(
-            explorations_dir(&crate::harness::flow::lanes::actor(), &dir),
+            explorations_dir(&crate::harness::flow::actor::capture(), &dir),
             dir.join("explorations")
         );
         assert_eq!(
@@ -114,7 +114,7 @@ mod tests {
         start_deliverable(&dir, "D-2", "base").unwrap();
         assert_eq!(fix_file(&dir), "deliverables/D-2/fix.md");
         assert_eq!(
-            explorations_dir(&crate::harness::flow::lanes::actor(), &dir),
+            explorations_dir(&crate::harness::flow::actor::capture(), &dir),
             dir.join("deliverables/D-2/explorations")
         );
         assert_eq!(
@@ -129,7 +129,7 @@ mod tests {
             &crate::chat::AppContext::default(),
             move |_| async move {
                 tx.send(explorations_dir(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     &dir_for_plan,
                 ))
                 .unwrap();

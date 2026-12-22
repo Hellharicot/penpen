@@ -260,7 +260,7 @@ pub(super) async fn ask_user_acceptance(
                 acceptance: Some(command.clone()),
                 ..Default::default()
             };
-            update_deliverable(&crate::harness::flow::lanes::actor(), dir, id, change)?;
+            update_deliverable(&crate::harness::flow::actor::capture(), dir, id, change)?;
             let event = format!("The user changed the acceptance command to `{command}`.");
             lead::tell(dir, id, &event);
             Ok(Next::Retry)
@@ -341,7 +341,7 @@ pub(super) async fn ask_user(
             let command = command.trim();
             if command.is_empty()
                 || !change_success_command(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     &task.id,
                     command,

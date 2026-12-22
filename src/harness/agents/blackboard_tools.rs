@@ -79,7 +79,7 @@ fn is_increment_architecture_draft(root_dir: &std::path::Path, increment: &str) 
         return false;
     }
     if crate::harness::board::increments::planning_id(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         root_dir,
     )
     .ok()
@@ -186,7 +186,7 @@ fn eval_blackboard_tool_in_with_role(
     }
     if tool == "read_increment" {
         let Some(id) = crate::harness::board::increments::planning_id(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         )?
         else {
@@ -216,7 +216,7 @@ fn eval_blackboard_tool_in_with_role(
     }
     let file = blackboard_file(tool)?;
     let path = crate::harness::board::increments::document_path(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         file,
     );
@@ -551,7 +551,8 @@ fn eval_tasks_tool_in(
                     "`update_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
-            let changed = hb::update_task(&crate::harness::flow::lanes::actor(), dir, &id, change)?;
+            let changed =
+                hb::update_task(&crate::harness::flow::actor::capture(), dir, &id, change)?;
             let status = if changed.is_empty() {
                 "unchanged"
             } else {
@@ -572,7 +573,7 @@ fn eval_tasks_tool_in(
                     "`remove_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
                 );
             }
-            hb::remove_task(&crate::harness::flow::lanes::actor(), dir, &id)?;
+            hb::remove_task(&crate::harness::flow::actor::capture(), dir, &id)?;
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "removed"}))
         }
         "add_deliverable" | "update_deliverable" | "remove_deliverable" => {
@@ -596,7 +597,7 @@ fn eval_tasks_tool_in(
                     ..Default::default()
                 };
                 let id =
-                    hb::add_deliverable(&crate::harness::flow::lanes::actor(), dir, deliverable)?;
+                    hb::add_deliverable(&crate::harness::flow::actor::capture(), dir, deliverable)?;
                 return Ok(
                     json!({"tool": tool, "file": file, "deliverable": id, "status": "added"}),
                 );
@@ -608,7 +609,7 @@ fn eval_tasks_tool_in(
                 );
             }
             if tool == "remove_deliverable" {
-                hb::remove_deliverable(&crate::harness::flow::lanes::actor(), dir, &id)?;
+                hb::remove_deliverable(&crate::harness::flow::actor::capture(), dir, &id)?;
                 return Ok(
                     json!({"tool": tool, "file": file, "deliverable": id, "status": "removed"}),
                 );
@@ -624,7 +625,7 @@ fn eval_tasks_tool_in(
                 scope: opt_str_arg("scope"),
                 removes: opt_vec_arg("removes"),
             };
-            hb::update_deliverable(&crate::harness::flow::lanes::actor(), dir, &id, change)?;
+            hb::update_deliverable(&crate::harness::flow::actor::capture(), dir, &id, change)?;
             Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "updated"}))
         }
         "note_task" => {
@@ -749,7 +750,7 @@ fn eval_read_execution_in(dir: &std::path::Path, arguments: &Value) -> Result<Va
 /// and survives phase and task transitions.
 fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
     let explorations = crate::harness::board::folders::explorations_dir(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
     );
     let pinned = crate::harness::board::folders::pinned_explorations_dir(dir);
@@ -1079,7 +1080,7 @@ fn eval_versioned_in(
             return Ok(output);
         }
         if crate::harness::board::increments::is_active_increment(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             &increment,
         )? {
@@ -1125,12 +1126,12 @@ pub fn version_read_by(
             Ok(crate::harness::flow::plan::active_increment().or(current(dir)?.map(|v| v.id)))
         }
         "auditor" | "planner" => crate::harness::board::increments::planning_id(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         ),
         "backlogger" if lane == crate::harness::lane::Lane::Plan => {
             crate::harness::board::increments::planning_id(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
             )
         }
@@ -1281,7 +1282,7 @@ mod tests {
         fs::create_dir_all(&plan_dir).unwrap();
         fs::write(plan_dir.join("p.md"), "plan note").unwrap();
         crate::harness::board::folders::clear_explorations(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
         );
         assert!(!dir.join("explorations/temp-note.md").exists());
@@ -1380,7 +1381,7 @@ mod tests {
         )
         .unwrap();
         let d_id = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "Cursor sync".into(),
@@ -1401,7 +1402,7 @@ mod tests {
         assert_eq!(section.matches("crossterm-api.md").count(), 1);
         assert!(!section.contains("missing"));
         let err = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "Bad ref".into(),
@@ -1413,7 +1414,7 @@ mod tests {
         .unwrap_err();
         assert!(err.to_string().contains("Invalid exploration name"));
         let win_err = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "Win prefix".into(),
@@ -1427,7 +1428,7 @@ mod tests {
 
         // Strict argument parsing rejects malformed `explorations` without clearing existing values.
         crate::harness::board::state::update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             &[("status", "APPROVED")],
@@ -1500,7 +1501,7 @@ mod tests {
         let out = eval_blackboard_tool_in(&dir, "read_tasks", &json!({})).unwrap();
         assert_eq!(out["status"], json!({"T-1": "accepted", "T-2": "pending"}));
         let d_id = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "d".into(),
@@ -1542,7 +1543,7 @@ mod tests {
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         fs::write(dir.join("architecture.md"), "first design").unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -1550,7 +1551,7 @@ mod tests {
         )
         .unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             "status",
@@ -1564,13 +1565,13 @@ mod tests {
             ..Default::default()
         };
         crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable,
         )
         .unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -1582,7 +1583,7 @@ mod tests {
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         fs::write(dir.join("architecture.md"), "second design").unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -1635,7 +1636,7 @@ mod tests {
     fn write_architecture_preserves_state() {
         let dir = temp_harness_dir("write-architecture");
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             "status: DRAFT",
@@ -1673,7 +1674,7 @@ mod tests {
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::increments::lock(&dir).unwrap();
         crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "first".into(),
@@ -1684,7 +1685,7 @@ mod tests {
         )
         .unwrap();
         crate::harness::board::increments::mark_planned(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
         )
         .unwrap();
@@ -1753,7 +1754,7 @@ mod tests {
         let dir = temp_harness_dir("lead-read-deliverable");
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         let d1 = add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             Deliverable {
                 title: "First deliverable".into(),
@@ -1764,7 +1765,7 @@ mod tests {
         )
         .unwrap();
         let d2 = add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             Deliverable {
                 title: "Second deliverable".into(),
@@ -1775,7 +1776,7 @@ mod tests {
         )
         .unwrap();
         let t1 = add_task(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             &d1,
             PlannedTask {
@@ -1787,7 +1788,7 @@ mod tests {
         )
         .unwrap();
         let t2 = add_task(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             &d2,
             PlannedTask {
@@ -1865,7 +1866,7 @@ mod tests {
         use crate::harness::board::backlog::{Deliverable, PlannedTask, add_deliverable, add_task};
         let dir = temp_harness_dir("update-task-tool");
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             "status: APPROVED",
@@ -1873,7 +1874,7 @@ mod tests {
         )
         .unwrap();
         let d1 = add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             Deliverable {
                 title: "D".into(),
@@ -1884,7 +1885,7 @@ mod tests {
         )
         .unwrap();
         let t1 = add_task(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             &d1,
             PlannedTask {
@@ -1981,7 +1982,7 @@ mod tests {
 
         // Once approved/finalized, even exact template content must be returned as content.
         crate::harness::board::state::update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             &[("status", "APPROVED")],
@@ -2006,7 +2007,7 @@ mod tests {
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::ensure_blackboard_file(&dir, "architecture.md").unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -2024,7 +2025,7 @@ mod tests {
 
         // Once approved globally, even exact template content must be returned as content.
         crate::harness::board::state::update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             &[("status", "APPROVED")],
@@ -2039,7 +2040,7 @@ mod tests {
         // Once I-1 is planned and I-2 resets global architecture to DRAFT,
         // I-1 must never be masked while untouched I-2 is reported as template.
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -2048,7 +2049,7 @@ mod tests {
         .unwrap();
         crate::harness::board::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::increments::on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -2056,7 +2057,7 @@ mod tests {
         )
         .unwrap();
         crate::harness::board::state::update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             &[("status", "DRAFT")],

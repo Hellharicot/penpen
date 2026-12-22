@@ -2097,7 +2097,7 @@ mod tests {
         let bb = root.join(".penpen/harness");
         std::fs::create_dir_all(&bb).unwrap();
         let d1 = add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &bb,
             Deliverable {
                 title: "D1".into(),
@@ -2108,7 +2108,7 @@ mod tests {
         )
         .unwrap();
         let d2 = add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &bb,
             Deliverable {
                 title: "D2".into(),

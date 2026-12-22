@@ -52,7 +52,7 @@ pub async fn run_tasks(
         crate::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::harness::board::folders::clear_explorations(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
             );
             current_task = Some(task.id.clone());

@@ -262,7 +262,7 @@ pub fn eval_control_tool_in(
                 bail!("`release_deliverable` requires `deliverable`");
             }
             crate::harness::board::backlog::release_deliverable(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 deliverable,
                 &crate::harness::flow::build::is_running,
@@ -322,7 +322,7 @@ pub fn finish_specs(dir: &Path) -> Result<()> {
 pub fn finish_audit(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     validate_verdict(verdict, &AUDIT_VERDICTS, "finish_audit")?;
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "audit.md",
         &[("verdict", verdict)],
@@ -335,7 +335,7 @@ pub fn finish_audit(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
 pub fn finish_review(dir: &Path, verdict: &str) -> Result<Vec<Phase>> {
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "review.md",
         &[("verdict", verdict)],
@@ -375,12 +375,12 @@ pub fn finish_final_review(
     validate_verdict(verdict, &REVIEW_VERDICTS, "finish_review")?;
     let specs = match crate::harness::flow::build::final_review_increment() {
         Some(id) => crate::harness::board::increments::specs_for(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             &id,
         )?,
         None => crate::harness::board::increments::planned_specs(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         )?,
     };
@@ -443,7 +443,7 @@ pub fn settle_final_defects(dir: &Path, make: bool) -> Result<Option<String>> {
     match add_corrections(dir, &defects) {
         Ok(id) => {
             crate::harness::board::state::update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 "review.md",
                 &[("verdict", "PENDING")],
@@ -504,7 +504,7 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
                 .id
         }
         _ => crate::harness::board::increments::create_followup(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         )?,
     };
@@ -523,24 +523,24 @@ fn add_corrections(dir: &Path, defects: &[Defect]) -> Result<String> {
         ..Default::default()
     };
     let id = add_followup_deliverable(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         deliverable,
         increment.clone(),
     )?;
     let base = crate::harness::agents::outline::head_commit();
     crate::harness::board::run::plan_corrections(dir, &id, &base, &defects)?;
-    if crate::harness::board::increments::planning_id(&crate::harness::flow::lanes::actor(), dir)?
+    if crate::harness::board::increments::planning_id(&crate::harness::flow::actor::capture(), dir)?
         .as_deref()
         == Some(increment.as_str())
     {
         crate::harness::board::increments::keep(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             crate::harness::board::backlog::BACKLOG_FILE,
         )?;
         crate::harness::board::increments::mark_planned(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         )?;
     }
@@ -622,7 +622,7 @@ pub fn finish_deliverable_review(
 /// Set by the planner, it unlocks `add_task`. Requires a non-empty `architecture.md`.
 pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
     let path = crate::harness::board::increments::document_path(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "architecture.md",
     );
@@ -647,7 +647,7 @@ pub fn finish_architecture(dir: &Path) -> Result<Vec<Phase>> {
         }
     }
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "architecture.md",
         &[("status", "APPROVED")],
@@ -704,7 +704,7 @@ pub fn add_task(
         );
     }
     crate::harness::board::backlog::add_task(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         deliverable,
         task,
@@ -742,12 +742,14 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
     }
     let deliverables = crate::harness::board::backlog::load_deliverables(dir)?;
     let specs = crate::harness::board::increments::current_specs(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
     )?;
     let objectives: Vec<String> = specs.objectives.into_iter().map(|v| v.id).collect();
-    let approval_id =
-        crate::harness::board::increments::planning_id(&crate::harness::flow::lanes::actor(), dir)?;
+    let approval_id = crate::harness::board::increments::planning_id(
+        &crate::harness::flow::actor::capture(),
+        dir,
+    )?;
     let deliverable_runs = crate::harness::board::run::load_deliverable_runs(dir)?;
     let task_runs = crate::harness::board::run::load_runs(dir)?;
     let mut errors = crate::harness::board::backlog::check_plan_with_status(
@@ -777,7 +779,7 @@ pub fn finish_backlog(dir: &Path) -> Result<Vec<Phase>> {
         );
     }
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "backlog.yaml",
         &[("status", "APPROVED")],
@@ -1000,7 +1002,7 @@ mod tests {
 
     fn phase4_blackboard(dir: &Path) {
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",
@@ -1008,7 +1010,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "audit.md",
             "verdict: GO\ngate: APPROVED",
@@ -1016,7 +1018,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "backlog.yaml",
             "status: APPROVED",
@@ -1024,7 +1026,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "architecture.md",
             "status: APPROVED",
@@ -1046,7 +1048,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "review.md",
             "verdict: PENDING",
@@ -1160,19 +1162,19 @@ mod tests {
         }
         crate::harness::board::increments::lock(&dir).unwrap();
         crate::harness::board::increments::mark_planned(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
         )
         .unwrap();
         // `phase4_blackboard` already has D-1, which covers nothing of these.
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-1"], "cargo test a"),
         )
         .unwrap();
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-1", "OBJ-2"], "cargo test b"),
         )
@@ -1217,7 +1219,7 @@ mod tests {
             Some(crate::harness::board::state::Verdict::ChangesRequested)
         );
         crate::harness::board::state::update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "review.md",
             &[("verdict", "PENDING")],
@@ -1252,7 +1254,7 @@ mod tests {
         crate::harness::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -1260,7 +1262,7 @@ mod tests {
         .unwrap();
         crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "audit.md",
             &[("gate", "SKIPPED")],
@@ -1275,7 +1277,7 @@ mod tests {
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = Reset;
         crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             Deliverable {
                 title: "only coverage".into(),
@@ -1286,7 +1288,7 @@ mod tests {
         )
         .unwrap();
         add_task(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "D-1",
             crate::harness::board::backlog::PlannedTask {
@@ -1303,14 +1305,14 @@ mod tests {
         assert!(err.to_string().contains("still drafting"), "{err}");
 
         crate::harness::board::backlog::release_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "D-1",
             &crate::harness::flow::build::is_running,
         )
         .unwrap();
         crate::harness::board::backlog::remove_task(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "T-1",
         )
@@ -1334,7 +1336,7 @@ mod tests {
         let dir = temp_dir("correction-restore");
         phase4_blackboard(&dir);
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             Deliverable {
                 title: "covered".into(),
@@ -1419,7 +1421,7 @@ mod tests {
 
     fn phase3_blackboard(dir: &Path) {
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",
@@ -1427,7 +1429,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "audit.md",
             "verdict: GO\ngate: APPROVED",
@@ -1435,7 +1437,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "architecture.md",
             "status: APPROVED",
@@ -1502,7 +1504,7 @@ mod tests {
         let dir = temp_dir("finish-backlog-specs");
         phase3_blackboard(&dir);
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             &[("status", "DRAFT")],
@@ -1519,7 +1521,7 @@ mod tests {
         let dir = temp_dir("finish-backlog-gate");
         phase3_blackboard(&dir);
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "audit.md",
             &[("verdict", "APPROVED"), ("gate", "PENDING")],
@@ -1536,7 +1538,7 @@ mod tests {
     fn coverage_rejects_cover_all_task_over_five_objectives() {
         let dir = temp_dir("coverage-coverall");
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",
@@ -1544,7 +1546,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "audit.md",
             "verdict: GO\ngate: APPROVED",
@@ -1552,7 +1554,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             "status: APPROVED",
@@ -1618,7 +1620,7 @@ mod tests {
         crate::harness::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "first", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -1629,7 +1631,7 @@ mod tests {
         finish_architecture(&dir).unwrap();
         crate::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
         let d_id = crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "first deliverable".into(),
@@ -1669,7 +1671,7 @@ mod tests {
         crate::harness::init_blackboard(&dir, "main").unwrap();
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -1711,12 +1713,12 @@ mod tests {
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::increments::lock(&dir).unwrap();
         crate::harness::board::increments::mark_planned(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
         )
         .unwrap();
         crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             crate::harness::board::backlog::Deliverable {
                 title: "first".into(),

@@ -85,26 +85,26 @@ pub fn apply_close_action(
 ) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "specs.yaml",
             &[("status", "DRAFT")],
         )?;
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "audit.md",
             &[("verdict", "PENDING"), ("gate", "PENDING")],
         )?;
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "backlog.yaml",
             &[("status", "DRAFT")],
         )?;
         // An approved review would still mean the end of the pipeline.
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "review.md",
             &[("verdict", "PENDING")],
@@ -408,7 +408,7 @@ fn deliverable_message(
         &deliverable.title,
     );
     let specs = crate::harness::board::increments::specs_for(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         &deliverable.increment,
     )?;
@@ -491,7 +491,7 @@ mod tests {
 
     fn init_bb(dir: &Path, base_branch: &str) {
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "specs.yaml",
             &format!("status: LOCKED\nbase_branch: {base_branch}"),
@@ -499,7 +499,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "audit.md",
             "verdict: GO\ngate: APPROVED",
@@ -507,7 +507,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "backlog.yaml",
             "status: APPROVED",
@@ -515,7 +515,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             "review.md",
             "verdict: PENDING",
@@ -552,7 +552,7 @@ mod tests {
             let dir = temp_dir(&format!("back-to-specs-{verdict}"));
             init_bb(&dir, "main");
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "review.md",
                 &[("verdict", verdict)],
@@ -599,7 +599,7 @@ mod tests {
         commit(&repo, "f.txt", "penpen\n");
         init_bb(&dir, parent);
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "review.md",
             &[("verdict", "APPROVED")],

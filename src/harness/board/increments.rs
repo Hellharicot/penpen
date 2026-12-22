@@ -377,16 +377,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
-        mark_planned(&crate::harness::flow::lanes::actor(), &dir).unwrap();
+        mark_planned(&crate::harness::flow::actor::capture(), &dir).unwrap();
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
 
-        let err = create_followup(&crate::harness::flow::lanes::actor(), &dir).unwrap_err();
+        let err = create_followup(&crate::harness::flow::actor::capture(), &dir).unwrap_err();
         assert!(err.to_string().contains("unplanned draft"), "{err}");
         assert_eq!(current(&dir).unwrap().unwrap().id, "I-2");
 
-        mark_planned(&crate::harness::flow::lanes::actor(), &dir).unwrap();
-        let id = create_followup(&crate::harness::flow::lanes::actor(), &dir).unwrap();
+        mark_planned(&crate::harness::flow::actor::capture(), &dir).unwrap();
+        let id = create_followup(&crate::harness::flow::actor::capture(), &dir).unwrap();
         assert_eq!(id, "I-3");
         let followup = get(&dir, &id).unwrap();
         assert_eq!(followup.previous, "I-2");
@@ -416,7 +416,7 @@ mod tests {
         // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(
-            current_specs(&crate::harness::flow::lanes::actor(), &dir)
+            current_specs(&crate::harness::flow::actor::capture(), &dir)
                 .unwrap()
                 .objectives
                 .len(),
@@ -454,7 +454,7 @@ mod tests {
         remove_spec(&dir, "OBJ-3").unwrap();
         add_spec(&dir, "four", "g", "w", "t", &[], &[]).unwrap();
         on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -479,7 +479,7 @@ mod tests {
 
         std::fs::write(dir.join("architecture.md"), "# design").unwrap();
         on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "architecture.md",
             "status",
@@ -488,7 +488,7 @@ mod tests {
         .unwrap();
         assert!(dir.join("increments/I-2/architecture.md").exists());
         on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -504,7 +504,7 @@ mod tests {
             ..Default::default()
         };
         crate::harness::board::backlog::add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable,
         )
@@ -540,7 +540,7 @@ mod tests {
         let _reset = Reset;
 
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable("first"),
         )
@@ -562,7 +562,7 @@ mod tests {
         crate::harness::board::run::start_review(&dir, "D-1").unwrap();
         crate::harness::board::run::approve_deliverable(&dir, "D-1").unwrap();
         on_lock(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -575,7 +575,7 @@ mod tests {
         lock(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-2".into()));
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable("second"),
         )
@@ -611,19 +611,19 @@ mod tests {
             ..Default::default()
         };
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-1"]),
         )
         .unwrap();
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-2"]),
         )
         .unwrap();
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-3"]),
         )
@@ -687,20 +687,20 @@ mod tests {
         );
 
         update_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "D-2",
             DeliverableChange::default(),
         )
         .unwrap();
         crate::harness::board::backlog::remove_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             "D-3",
         )
         .unwrap();
         add_deliverable(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             &dir,
             deliverable(&["OBJ-1"]),
         )
@@ -728,12 +728,12 @@ mod tests {
             removes: vec!["OBJ-1".into()],
             ..deliverable(&[])
         };
-        let id = add_deliverable(&crate::harness::flow::lanes::actor(), &dir, removal).unwrap();
+        let id = add_deliverable(&crate::harness::flow::actor::capture(), &dir, removal).unwrap();
         let task = PlannedTask {
             covers: vec!["OBJ-1".into()],
             ..crate::harness::board::backlog::planned("", "take it out", &[])
         };
-        add_task(&crate::harness::flow::lanes::actor(), &dir, &id, task).unwrap();
+        add_task(&crate::harness::flow::actor::capture(), &dir, &id, task).unwrap();
         let deliverables = load_deliverables(&dir).unwrap();
         let errors = check_increment(&deliverables, &increment, &runs);
         assert!(

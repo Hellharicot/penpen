@@ -211,7 +211,7 @@ async fn in_its_own_process() {
         ..Default::default()
     };
     update_deliverable(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         &dir,
         "D-1",
         acceptance,

@@ -41,26 +41,26 @@ use std::path::Path;
 /// the specs, for the next increment. Its locks belong to the next one.
 pub fn open_next_increment(dir: &Path) -> Result<()> {
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "specs.yaml",
         &[("status", "DRAFT")],
     )?;
     let audit = [("verdict", "PENDING"), ("gate", "PENDING")];
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "audit.md",
         &audit,
     )?;
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "architecture.md",
         &[("status", "DRAFT")],
     )?;
     update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "backlog.yaml",
         &[("status", "DRAFT")],
@@ -513,7 +513,7 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
     crate::harness::board::specs::ensure_specs_file(dir)?;
     crate::harness::board::state::update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         "specs.yaml",
         &[("status", "DRAFT"), ("base_branch", base_branch)],
@@ -537,7 +537,7 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
         .collect();
     crate::harness::board::state::update_state_typed(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         file,
         &pairs,
@@ -585,7 +585,7 @@ fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Resu
             Some(true) => crate::harness::board::state::record_checksum(dir, &file)?,
             Some(false) => {
                 crate::harness::board::state::unlock_file(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     &file,
                 )?;
@@ -628,20 +628,20 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             ensure_blackboard_file(dir, "audit.md")?;
             crate::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
             )?;
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 "audit.md",
                 &[("verdict", "PENDING"), ("gate", "PENDING")],
             )?;
             if dir.join("architecture.md").exists() {
                 update_state_typed(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     "architecture.md",
                     &[("status", "DRAFT")],
@@ -649,7 +649,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             }
             if dir.join("backlog.yaml").exists() {
                 update_state_typed(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     "backlog.yaml",
                     &[("status", "DRAFT")],
@@ -665,7 +665,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             ensure_blackboard_file(dir, "architecture.md")?;
             crate::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
@@ -679,27 +679,27 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             };
             if let Some(gate) = gate {
                 update_state_typed(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     "audit.md",
                     &[("gate", gate)],
                 )?;
             }
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
                 "backlog.yaml",
                 &[("status", "DRAFT")],
             )?;
             if let Some(id) = crate::harness::board::increments::planning_id(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 dir,
             )? {
                 crate::harness::board::increments::ensure_increment_architecture(dir, &id)?;
             }
             if dir.join("review.md").exists() && !crate::harness::flow::build::is_running() {
                 update_state_typed(
-                    &crate::harness::flow::lanes::actor(),
+                    &crate::harness::flow::actor::capture(),
                     dir,
                     "review.md",
                     &[("verdict", "PENDING")],
@@ -746,10 +746,13 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    crate::harness::board::folders::clear_explorations(&crate::harness::flow::lanes::actor(), &dir);
+    crate::harness::board::folders::clear_explorations(
+        &crate::harness::flow::actor::capture(),
+        &dir,
+    );
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             path.parent().unwrap_or(Path::new(".")),
             &path.file_name().unwrap_or_default().to_string_lossy(),
             updates,
@@ -852,11 +855,11 @@ mod tests {
             }
         }
         crate::harness::board::folders::clear_explorations(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
         );
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
-            update_state_typed(&crate::harness::flow::lanes::actor(), dir, file, updates)
+            update_state_typed(&crate::harness::flow::actor::capture(), dir, file, updates)
         };
         let update_if_exists = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             if dir.join(file).exists() {
@@ -1091,7 +1094,7 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             init_blackboard(&dir, "main").unwrap();
             update_state_typed(
-                &crate::harness::flow::lanes::actor(),
+                &crate::harness::flow::actor::capture(),
                 &dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],

@@ -8,7 +8,7 @@
 //! of the conversation (its pilot, its sessions) while sharing token usage and the blackboard
 //! (whose files have one writer at a time via `lock`).
 use crate::chat::AppContext;
-use crate::harness::lane::{Actor, Lane, current, mark};
+use crate::harness::lane::{Lane, current, mark};
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
@@ -17,14 +17,6 @@ use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
-
-/// The calling thread, as the blackboard sees it.
-pub fn actor() -> Actor {
-    Actor {
-        lane: current(),
-        planning: crate::harness::flow::plan::active_increment(),
-    }
-}
 
 /// Whether the single sequential `Build` lane is currently running the review phase
 /// (`_reviewer` or `_tester`), visible from every thread of the lane (including

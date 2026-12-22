@@ -39,7 +39,7 @@ pub(super) fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
         bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
     };
     let objectives = crate::harness::board::increments::specs_for(
-        &crate::harness::flow::lanes::actor(),
+        &crate::harness::flow::actor::capture(),
         dir,
         &deliverable.increment,
     )?;
@@ -66,7 +66,7 @@ fn describe_removals(
             continue;
         };
         let specs = crate::harness::board::increments::specs_for(
-            &crate::harness::flow::lanes::actor(),
+            &crate::harness::flow::actor::capture(),
             dir,
             &built.increment,
         )?;
