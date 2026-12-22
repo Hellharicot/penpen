@@ -921,6 +921,15 @@ mod tests {
     use std::process::Command;
 
     #[test]
+    fn specs_without_an_objective_are_not_finished() {
+        let dir = std::env::temp_dir().join(format!("penpen-finish-specs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(super::finish_specs(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn repl_prompter_fails_closed_without_tty() {
         if *crate::utils::IS_STDIN_TERMINAL {
             return;

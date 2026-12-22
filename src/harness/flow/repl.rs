@@ -3193,113 +3193,6 @@ async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Re
     start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
 }
 
-/// What is missing to finish the current phase, if anything.
-#[cfg(test)]
-pub fn phase_completion_blocker(dir: &Path) -> Result<Option<String>> {
-    phase_completion_blocker_with_pilot(dir, None)
-}
-
-/// A pilot of an earlier phase holds the phase back to its own.
-#[cfg(test)]
-pub fn phase_completion_blocker_with_pilot(
-    dir: &Path,
-    dev_pilot: Option<&str>,
-) -> Result<Option<String>> {
-    use crate::harness::board::state::{
-        Gate, Status, Verdict, audit_state, current_phase_with_pilot, simple_state, spec_state,
-    };
-    let phase = current_phase_with_pilot(dir, dev_pilot)?;
-    match phase {
-        Phase::EndOfPipeline => Ok(None),
-        Phase::Phase1Spec => {
-            let s = spec_state(dir)?.status.unwrap_or(Status::Draft);
-            if s == Status::Locked {
-                Ok(None)
-            } else {
-                Ok(Some(
-                    "Phase 1 not finished: `specs.yaml` must be LOCKED (current status: DRAFT)"
-                        .to_string(),
-                ))
-            }
-        }
-        Phase::Phase2Audit => {
-            // The verdict is only indicative: the gate is the lock.
-            let a = audit_state(dir)?;
-            let g = a.gate.unwrap_or(Gate::Pending);
-            if g.is_passed() {
-                Ok(None)
-            } else {
-                Ok(Some(format!(
-                    "Phase 2 not finished: `audit.md` must be gate APPROVED (current: gate {})",
-                    g.as_str()
-                )))
-            }
-        }
-        Phase::Phase3Plan => {
-            // `audit: APPROVED` is not enough: the gate is the lock.
-            let s = simple_state(dir, "backlog.yaml")?
-                .status
-                .unwrap_or(Status::Draft);
-            let arch = crate::harness::agents::control::architecture_approved(dir).unwrap_or(false);
-            let has_tasks = dir.join("backlog.yaml").exists()
-                && !crate::harness::board::backlog::load_backlog(dir)
-                    .map(|t| t.is_empty())
-                    .unwrap_or(true);
-            let spec_locked = spec_state(dir)?.status == Some(Status::Locked);
-            let gate_ok = audit_state(dir)?.gate.is_some_and(Gate::is_passed);
-            if s == Status::Approved && arch && has_tasks && spec_locked && gate_ok {
-                Ok(None)
-            } else {
-                let mut missing = Vec::new();
-                if s != Status::Approved {
-                    missing.push(format!("`backlog.yaml` APPROVED (current: {})", s.as_str()));
-                }
-                if !arch {
-                    missing.push("`architecture: APPROVED` (finish_architecture)".to_string());
-                }
-                if !has_tasks {
-                    missing.push("non-empty backlog (add_task)".to_string());
-                }
-                if !spec_locked {
-                    missing.push("`specs: LOCKED`".to_string());
-                }
-                if !gate_ok {
-                    missing.push("`gate: APPROVED` (never `audit: APPROVED`)".to_string());
-                }
-                Ok(Some(format!(
-                    "Phase 3 not finished: {}",
-                    missing.join(", ")
-                )))
-            }
-        }
-        Phase::Phase4Exec => {
-            if !crate::harness::board::backlog::all_tasks_done(dir)? {
-                Ok(Some(
-                    "Phase 4 not finished: all tasks in `backlog.yaml` must be `done`".to_string(),
-                ))
-            } else if !crate::harness::agents::control::execution_approved(dir)? {
-                Ok(Some(
-                    "Phase 4 not finished: each deliverable must be built or accepted, with the \
-                     summary of _lead — `:resume` goes on"
-                        .to_string(),
-                ))
-            } else {
-                Ok(None)
-            }
-        }
-        Phase::Phase5Review => {
-            let v = simple_state(dir, "review.md")?
-                .verdict
-                .unwrap_or(Verdict::Pending);
-            if v != Verdict::Pending {
-                Ok(None)
-            } else {
-                Ok(Some("Phase 5 not finished: `review.md` must have a verdict (APPROVED or CHANGES_REQUESTED)".to_string()))
-            }
-        }
-    }
-}
-
 /// The locks already say Phase 1: hands over to `_specifier`, without asking anything —
 /// the user's next message goes straight to `_specifier`.
 fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
@@ -3313,44 +3206,6 @@ fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     let start = crate::harness::flow::phases::start_phase_pilot("specs")?;
     crate::harness::set_dev_pilot(config, start.pilot);
     Ok(())
-}
-
-/// The verdict of an audit that only waits for the user: its gate is their decision.
-#[cfg(test)]
-fn audit_to_approve(dir: &Path, dev_pilot: Option<&str>) -> Result<Option<Verdict>> {
-    use crate::harness::board::state::{Gate, audit_state, current_phase_with_pilot};
-    if current_phase_with_pilot(dir, dev_pilot)? != Phase::Phase2Audit {
-        return Ok(None);
-    }
-    let audit = audit_state(dir)?;
-    let is_open = !audit.gate.is_some_and(Gate::is_passed);
-    Ok(audit.verdict.filter(|v| is_open && *v != Verdict::Pending))
-}
-
-/// Returns what is missing to leave the phase, if anything: nothing is then locked.
-#[cfg(test)]
-fn lock_phase(dir: &Path, phase: Phase, dev_pilot: Option<&str>) -> Result<Option<String>> {
-    use crate::harness::board::state::update_state_typed;
-    let blocker = || phase_completion_blocker_with_pilot(dir, dev_pilot);
-    let Some(missing) = blocker()? else {
-        return Ok(None);
-    };
-    let (file, key, locked, open) = match phase {
-        Phase::Phase1Spec if read_specs(dir)?.is_empty() => {
-            return Ok(Some("`specs.yaml` has no objective yet".to_string()));
-        }
-        Phase::Phase1Spec => ("specs.yaml", "status", "LOCKED", "DRAFT"),
-        Phase::Phase2Audit => ("audit.md", "gate", "APPROVED", "PENDING"),
-        Phase::Phase3Plan => ("backlog.yaml", "status", "APPROVED", "DRAFT"),
-        _ => return Ok(Some(missing)),
-    };
-    update_state_typed(dir, file, &[(key, locked)])?;
-    if let Some(missing) = blocker()? {
-        update_state_typed(dir, file, &[(key, open)])?;
-        return Ok(Some(missing));
-    }
-    say!(Done, "{file} locked.");
-    Ok(None)
 }
 
 /// The phase of a fresh increment, including the audit choice made in the Design menu.
@@ -3789,8 +3644,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
 mod tests {
     use super::{
         Closing, DeferredPlan, Phase, PlanGateChoice, PlanTiming, Readiness, Verdict, WaitFor,
-        audit_to_approve, closing_choices, closing_choices_merged, exec_readiness_at, lock_phase,
-        phase_completion_blocker, phase_completion_blocker_with_pilot, plan_gate_choices,
+        closing_choices, closing_choices_merged, exec_readiness_at, plan_gate_choices,
         plan_timing_options, validate_deferred_plan,
     };
 
@@ -3808,39 +3662,6 @@ mod tests {
     /// Writes `state.yaml` as given.
     fn seed_state(dir: &std::path::Path, yaml: &str) {
         std::fs::write(dir.join("state.yaml"), yaml).unwrap();
-    }
-
-    #[test]
-    fn next_locks_the_phase_unless_something_is_missing() {
-        use crate::harness::board::state::{
-            audit_state, simple_state, spec_state, update_state_typed,
-        };
-        let dir = tmp_bb("lock");
-        seed_state(&dir, "specs:\n  status: DRAFT\n  base_branch: main\n");
-        let lock = |phase, pilot| lock_phase(&dir, phase, Some(pilot)).unwrap();
-        let missing = lock(Phase::Phase1Spec, "_specifier").unwrap();
-        assert!(missing.contains("no objective"), "{missing}");
-        assert!(crate::harness::agents::control::finish_specs(&dir).is_err());
-        crate::harness::board::specs::add_spec(&dir, "t", "g", "w", "t", &[], &[]).unwrap();
-        assert_eq!(lock(Phase::Phase1Spec, "_specifier"), None);
-        let specs = spec_state(&dir).unwrap().status;
-        assert_eq!(specs, Some(crate::harness::board::state::Status::Locked));
-
-        assert_eq!(lock(Phase::Phase2Audit, "_auditor"), None);
-        let gate = audit_state(&dir).unwrap().gate;
-        assert_eq!(gate, Some(crate::harness::board::state::Gate::Approved));
-
-        // There is nothing to do yet: it stays open.
-        update_state_typed(&dir, "backlog.yaml", &[("status", "DRAFT")]).unwrap();
-        let missing = lock(Phase::Phase3Plan, "_planner").unwrap();
-        assert!(missing.contains("non-empty backlog"), "{missing}");
-        let backlog = simple_state(&dir, "backlog.yaml").unwrap().status;
-        assert_eq!(backlog, Some(crate::harness::board::state::Status::Draft));
-
-        // Used to panic.
-        let missing = lock(Phase::Phase5Review, "_reviewer");
-        assert!(missing.is_some());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4162,29 +3983,7 @@ mod tests {
     }
 
     #[test]
-    fn blocker_phase1_requires_specs_locked() {
-        let dir = tmp_bb("p1");
-        seed_state(&dir, "specs:\n  status: DRAFT\n  base_branch: main\n");
-        assert_eq!(
-            crate::harness::board::state::current_phase(&dir).unwrap(),
-            Phase::Phase1Spec
-        );
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness::board::state::update_state_typed(
-            &dir,
-            "specs.yaml",
-            &[("status", "LOCKED")],
-        )
-        .unwrap();
-        let s = crate::harness::board::state::spec_state(&dir)
-            .unwrap()
-            .status;
-        assert_eq!(s, Some(crate::harness::board::state::Status::Locked));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn blocker_phase2_requires_gate_approved_only() {
+    fn an_approved_gate_moves_to_phase3() {
         let dir = tmp_bb("p2");
         seed_state(
             &dir,
@@ -4194,7 +3993,6 @@ mod tests {
             crate::harness::board::state::current_phase(&dir).unwrap(),
             Phase::Phase2Audit
         );
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
         crate::harness::board::state::update_state_typed(&dir, "audit.md", &[("gate", "APPROVED")])
             .unwrap();
         assert_eq!(
@@ -4207,119 +4005,6 @@ mod tests {
             Some(crate::harness::board::state::Verdict::Pending)
         );
         assert_eq!(a.gate, Some(crate::harness::board::state::Gate::Approved));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn an_audit_waits_for_the_user_once_it_has_a_verdict() {
-        let dir = tmp_bb("audit-prompt");
-        seed_state(&dir, "specs:\n  status: LOCKED\n");
-        let set = |updates: &[(&str, &str)]| {
-            crate::harness::board::state::update_state_typed(&dir, "audit.md", updates).unwrap();
-        };
-        let waiting = || audit_to_approve(&dir, Some("_auditor")).unwrap();
-        assert_eq!(waiting(), None);
-        set(&[("verdict", "GO")]);
-        assert_eq!(waiting(), Some(Verdict::Go));
-        set(&[("verdict", "BLOCKED")]);
-        assert_eq!(waiting(), Some(Verdict::Blocked));
-        set(&[("gate", "APPROVED")]);
-        assert_eq!(waiting(), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn blocker_phase3_requires_backlog_approved() {
-        let dir = tmp_bb("p3");
-        seed_state(
-            &dir,
-            "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: DRAFT\n",
-        );
-        assert_eq!(
-            crate::harness::board::state::current_phase(&dir).unwrap(),
-            Phase::Phase3Plan
-        );
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness::board::state::update_state_typed(
-            &dir,
-            "backlog.yaml",
-            &[("status", "APPROVED")],
-        )
-        .unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn blocker_phase4_requires_all_tasks_done() {
-        let dir = tmp_bb("p4");
-        seed_state(
-            &dir,
-            "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: APPROVED\n",
-        );
-        crate::harness::board::backlog::save_tasks(
-            &dir,
-            &[crate::harness::board::backlog::PlannedTask {
-                id: "T-1".into(),
-                title: "t".into(),
-                description: String::new(),
-                oracle: String::new(),
-                depends_on: Vec::new(),
-                covers: Vec::new(),
-                notes: String::new(),
-                validation_only: false,
-            }],
-        )
-        .unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness::board::backlog::mark_task_done(&dir, "T-1").unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness::board::state::write_blackboard_file(
-            &dir,
-            "architecture.md",
-            "status: APPROVED",
-            "# Archi\n",
-        )
-        .unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_none());
-        crate::harness::board::state::set_active_phase(&dir, "exec").unwrap();
-        let summary = phase_completion_blocker(&dir).unwrap().unwrap();
-        assert!(summary.contains("each deliverable"), "{summary}");
-        crate::harness::board::run::start_deliverable(&dir, "D-1", "base").unwrap();
-        crate::harness::agents::control::finish_execution(&dir, "# Execution").unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_some());
-        crate::harness::board::run::build_and_approve(&dir, "D-1").unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn blocker_phase5_and_end_of_pipeline() {
-        let dir = tmp_bb("p5");
-        seed_state(
-            &dir,
-            "specs:\n  status: LOCKED\n  base_branch: main\naudit:\n  verdict: GO\n  gate: APPROVED\nbacklog:\n  status: APPROVED\nreview:\n  verdict: PENDING\n",
-        );
-        crate::harness::board::state::set_active_phase(&dir, "exec").unwrap();
-        crate::harness::board::backlog::seed_backlog(
-            &dir,
-            &[(
-                crate::harness::board::backlog::planned("T-1", "t", &[]),
-                crate::harness::board::run::TaskStatus::Done,
-            )],
-        )
-        .unwrap();
-        crate::harness::board::run::start_deliverable(&dir, "D-1", "base").unwrap();
-        crate::harness::agents::control::finish_execution(&dir, "# Execution").unwrap();
-        crate::harness::board::run::build_and_approve(&dir, "D-1").unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_none());
-        crate::harness::board::state::update_state_typed(
-            &dir,
-            "review.md",
-            &[("verdict", "APPROVED")],
-        )
-        .unwrap();
-        assert!(phase_completion_blocker(&dir).unwrap().is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4359,11 +4044,6 @@ mod tests {
             }],
         )
         .unwrap();
-        assert!(
-            phase_completion_blocker_with_pilot(&dir, Some("_planner"))
-                .unwrap()
-                .is_none()
-        );
         crate::harness::board::state::set_active_phase(&dir, "exec").unwrap();
         assert_eq!(
             crate::harness::board::state::current_phase(&dir).unwrap(),
