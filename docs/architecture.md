@@ -63,6 +63,7 @@ Everything is drawn as lines of styled spans (`utils/style.rs`), colored by role
 | Rule | Guarded by |
 | --- | --- |
 | A module depends only on those it is allowed to, and there is no cycle | `module_dependencies_match_the_allowed_list` and `module_graph_has_no_cycle` in `tests/architecture.rs` |
+| No two files depend on each other in a cycle, apart from the exceptions still to remove | `tests/coupling.rs`, run by developers and CI: `cargo test --test coupling -- --ignored` |
 | `config` depends only on `utils` | `config_only_depends_on_utils` |
 | Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` |
 | Each provider is one folder, uses no other provider, and leaves the bytes to `transport` | `every_folder_is_one_provider`, `providers_use_no_other_provider`, `providers_do_not_use_transport`, `shared_provider_code_names_no_provider` |
