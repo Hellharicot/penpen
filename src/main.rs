@@ -34,7 +34,7 @@ use crate::utils::{
     get_env_name,
 };
 
-use crate::harness::tools::HarnessTools;
+use crate::harness::agents::tools::HarnessTools;
 use anyhow::{Result, bail};
 use clap::{CommandFactory, Parser};
 use clap_complete::CompleteEnv;
@@ -53,13 +53,13 @@ async fn main() -> Result<()> {
     if let Some(Command::Acp) = cli.command {
         setup_logger()?;
         let write_summary = Arc::new(|dir: &std::path::Path| {
-            if let Err(err) = crate::harness::activity::write_summary(dir) {
+            if let Err(err) = crate::harness::logs::activity::write_summary(dir) {
                 log::warn!("Could not write chat activity summary: {err:#}");
             }
         });
         let served = crate::acp::serve(Arc::new(HarnessTools), write_summary).await;
         // They would outlive PenPen.
-        drop(crate::harness::lsp::ServersGuard);
+        drop(crate::harness::sandbox::lsp::ServersGuard);
         return served;
     }
     let is_query = cli.is_query();
@@ -175,7 +175,7 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     }
     let exit_res = config.conversation.write().exit_session();
     if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&config.settings.chat)
-        && let Err(err) = crate::harness::activity::write_summary(&chat_dir)
+        && let Err(err) = crate::harness::logs::activity::write_summary(&chat_dir)
     {
         log::warn!("Could not write chat activity summary: {err:#}");
     }

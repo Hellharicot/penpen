@@ -6,7 +6,7 @@ use super::input::{EditStyle, InputAction, InputBox, ViMode};
 use super::modal::{ActiveModal, ModalOutcome};
 use crate::chat::StateFlags;
 use crate::config::settings::{AutoMode, CodePane, StatusSegment};
-use crate::harness::progress::HarnessProgress;
+use crate::harness::flow::progress::HarnessProgress;
 use crate::render::WrapJoin;
 use crate::utils::mascot;
 use crate::utils::style::Palette;

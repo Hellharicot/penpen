@@ -7,27 +7,27 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 - `_outliner` : 91 rounds, 644 489 tokens d'entrée non cachés, 1 compression.
 - `read_exploration` sans `name` ne retournait que `explorations-*.md`, rendant invisibles les fiches nommées de Phase 1.
 - Chaque `write_outline` consommait un round LLM supplémentaire juste pour accuser réception de `{"status": "written"}`.
-- `src/harness/delegate.rs` ne retirait pas les blocs `<think>` en tête de la réponse retournée au parent (contrairement à `src/chat/delegate.rs:202`).
-- L'outline est déjà injecté dans le message initial de `_dev` (`src/harness/delegate.rs:172` → `src/harness/backlog.rs:1293-1302`), mais les prompts l'incitaient à lire d'abord l'architecture puis à relire largement les fichiers.
+- `src/harness/agents/delegate.rs` ne retirait pas les blocs `<think>` en tête de la réponse retournée au parent (contrairement à `src/chat/delegate.rs:202`).
+- L'outline est déjà injecté dans le message initial de `_dev` (`src/harness/agents/delegate.rs:172` → `src/harness/board/backlog.rs:1293-1302`), mais les prompts l'incitaient à lire d'abord l'architecture puis à relire largement les fichiers.
 
 ## Déjà fait (avant ce plan)
 
-- [x] Compressions désactivées par configuration pour `_explorer` et `_outliner` (`src/harness/delegate.rs:617`).
+- [x] Compressions désactivées par configuration pour `_explorer` et `_outliner` (`src/harness/agents/delegate.rs:617`).
 - [x] Description de `run_read` clarifiée (`e799318`).
 
 ## Lot 1 — Correctifs rapides (terminé)
 
-- [x] **1. Corriger `read_exploration` (`src/harness/blackboard.rs`, `assets/harness/tools/read_exploration.yaml`)**
+- [x] **1. Corriger `read_exploration` (`src/harness/board/blackboard.rs`, `assets/harness/tools/read_exploration.yaml`)**
   - Sans `name`, inclure tous les fichiers `.md` de `explorations/` (pas seulement `explorations-*.md`), triés par nom.
   - Ajouter le paramètre optionnel `list_only: bool` pour obtenir uniquement un index léger (`file` + première ligne non vide) sans charger tous les corps.
-  - Conserver le comportement par défaut (`list_only: false`) pour la compatibilité avec `src/harness/repl.rs:2435` et les autres agents.
-- [x] **2. Donner `read_exploration` à `_explorer` (`src/harness/assets.rs`, `assets/harness/agents/explorer/messages.md`)**
-  - Les sessions `_explorer` restent jetables (`src/harness/delegate.rs:107-123`).
+  - Conserver le comportement par défaut (`list_only: false`) pour la compatibilité avec `src/harness/flow/repl.rs:2435` et les autres agents.
+- [x] **2. Donner `read_exploration` à `_explorer` (`src/harness/agents/assets.rs`, `assets/harness/agents/explorer/messages.md`)**
+  - Les sessions `_explorer` restent jetables (`src/harness/agents/delegate.rs:107-123`).
   - `_explorer` consulte l'index (`list_only: true`) avant de ré-explorer le dépôt et n'ouvre que les fiches pertinentes avec `name`.
-- [x] **3. Court-circuiter après `write_outline` réussi (`src/harness/delegate.rs`, `src/harness/outline_tests.rs`)**
+- [x] **3. Court-circuiter après `write_outline` réussi (`src/harness/agents/delegate.rs`, `src/harness/pipeline_tests/outline.rs`)**
   - Sortir immédiatement de la boucle lorsque `role == "outliner"` et qu'un appel `write_outline` retourne `status == "written"`.
   - `assistant_msg` reste poussé dans la session persistante `outliner-{task_id}` avant le `break`, pour que les compléments ultérieurs (`missing_scope`, échec d'oracle) fonctionnent normalement.
-- [x] **4. Retirer `<think>` uniquement sur le retour parent (`src/harness/delegate.rs`)**
+- [x] **4. Retirer `<think>` uniquement sur le retour parent (`src/harness/agents/delegate.rs`)**
   - Appliquer `strip_think_tag` sur `final_text` retourné au parent (aligné sur `src/chat/delegate.rs:202`).
   - Ne pas modifier `session.push_message` afin de préserver la continuité interne entre tours d'un même agent (en accord avec la littérature et les docs providers).
 - [x] **5. Faire de l'outline la base explicite de `_dev` (`assets/harness/agents/dev/messages.md`, `assets/harness/agents/outliner/messages.md`)**
@@ -36,12 +36,12 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 
 ## Lot 2 — Persistance sélective entre phases et tâches (terminé)
 
-- [x] **6. Explorations durables vs éphémères (`src/harness/folders.rs`, `src/harness/blackboard.rs`, `src/harness/repl.rs`, `assets/harness/tools/write_exploration.yaml`, `assets/harness/tools/read_exploration.yaml`, `assets/harness/agents/explorer/messages.md`)**
+- [x] **6. Explorations durables vs éphémères (`src/harness/board/folders.rs`, `src/harness/board/blackboard.rs`, `src/harness/flow/repl.rs`, `assets/harness/tools/write_exploration.yaml`, `assets/harness/tools/read_exploration.yaml`, `assets/harness/agents/explorer/messages.md`)**
   - Ajout de `explorations/pinned/` (`folders::pinned_explorations_dir`) et du paramètre `durable: bool` sur `write_exploration` et `read_exploration`.
   - `clear_explorations` préserve `pinned/` (et `plan/` dans la racine `explorations/`) aux transitions de phase/tâche.
   - Compteur auto-incrémenté `explorations-N.md` partagé entre éphémères et `pinned/` pour éviter les collisions ; `list_only: true` expose `{name, file, heading, durable}` et `read_exploration` accepte `durable` pour lever toute ambiguïté sur un nom personnalisé.
   - Dans `repl.rs` (`ask_explorer`), `snapshot_pinned_explorations` + `read_explorations_for_reply` joignent les fiches éphémères ainsi que toute fiche durable créée ou modifiée pendant l'appel, sans réinjecter tout l'historique `pinned/`.
-- [x] **7. Cache de connaissances par fichier pour `_outliner` (`src/harness/outline.rs`, `src/harness/delegate.rs`, `assets/harness/agents/outliner/messages.md`)**
+- [x] **7. Cache de connaissances par fichier pour `_outliner` (`src/harness/agents/outline.rs`, `src/harness/agents/delegate.rs`, `assets/harness/agents/outliner/messages.md`)**
   - Session persistante par tâche (`outliner-{task_id}`) conservée.
   - Index léger `outline_cache.yaml` mis à jour automatiquement lors de `write_outline` (hors `already_done`), invalidé par `git hash-object` quand un fichier change.
   - Extraction stricte par chemin exact (`contains_path_exact`) : un fichier absent du corps de l'outline n'est pas mis en cache (pas d'attribution erronée du corps entier).
@@ -49,13 +49,13 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 
 ## Lot 3 — Garde-fous optionnels (terminé)
 
-- [x] **8. `max_rounds_before_nudge` configurable par rôle (`src/config/settings.rs`, `src/harness/delegate.rs`, `src/harness/repl.rs`, `src/config/tests.rs`)**
+- [x] **8. `max_rounds_before_nudge` configurable par rôle (`src/config/settings.rs`, `src/harness/agents/delegate.rs`, `src/harness/flow/repl.rs`, `src/config/tests.rs`)**
   - Renommé `max_rounds` en `max_rounds_before_nudge` (défaut `-1`, surcharge `code.agents.<role>.max_rounds_before_nudge` via `HarnessSettings::max_rounds_before_nudge_for(role)`).
   - Remplacement de la coupure sèche par un nudge unique de synthèse (`max_rounds_nudge`) invitant l'agent à boucler proprement sans tronquer la réponse retournée au parent.
-- [x] **9. Contournement de `_outliner` pour les tâches de validation seule (`src/harness/backlog.rs`, `src/harness/outline.rs`, `src/harness/delegate.rs`, `src/harness/control.rs`, `src/harness/blackboard.rs`, `src/harness/tools.rs`, `assets/harness/tools/{add_task,update_task,read_task}.yaml`, `assets/harness/agents/backlogger/messages.md`)**
+- [x] **9. Contournement de `_outliner` pour les tâches de validation seule (`src/harness/board/backlog.rs`, `src/harness/agents/outline.rs`, `src/harness/agents/delegate.rs`, `src/harness/agents/control.rs`, `src/harness/board/blackboard.rs`, `src/harness/agents/tools.rs`, `assets/harness/tools/{add_task,update_task,read_task}.yaml`, `assets/harness/agents/backlogger/messages.md`)**
   - Ajout du champ booléen `validation_only` sur `PlannedTask` / `TaskChange` / `add_task` / `update_task` / `read_task`.
   - `outline::close_if_validation_only` court-circuite `_outliner` et `_dev` lorsque le worktree est propre et que l'oracle passe déjà ; en cas d'échec, l'erreur est enregistrée en `scope_gap` afin que `_outliner` trace immédiatement les fichiers à corriger.
-- [x] **10. Éviter les lectures de documents absents ou encore templates (`src/harness/blackboard.rs`, `assets/harness/agents/reviewer/messages.md`)**
+- [x] **10. Éviter les lectures de documents absents ou encore templates (`src/harness/board/blackboard.rs`, `assets/harness/agents/reviewer/messages.md`)**
   - Détection exacte (`is_template_document`) des documents encore à l'état de template initial : `read_audit`, `read_review` et `read_architecture` retournent `{file, status: "template", note}` au lieu de renvoyer le gabarit placeholder complet.
   - `_reviewer` est invité à n'appeler `read_review` que lorsque le prompt signale une revue précédente.
 
@@ -84,7 +84,7 @@ Constats et pistes retenus :
 2. **Stratégie tests dev vs prod (écrémage par `_reviewer`)** :
    - Les consignes purement textuelles (`ce71fdd`, `51b82a8`) n'ont pas suffi à éviter l'inflation de tests commités : `specifier/messages.md` n'avait pas été modifié et les incitations structurelles (`every OBJ-x belongs to a deliverable`, `examples` copiés dans chaque tâche, section `Tests` dans chaque outline) poussent à empiler des tests unitaires.
    - Piste privilégiée : distinguer les **tests de vérification temporaires** (utiles pendant dev/exec pour fiabiliser l'implémentation, comme le rôle de `_tester`) de la **suite minimale persistée en prod** — soit en gardant des tests riches en phase d'exécution puis en faisant écrémer/consolider par `_reviewer` avant le merge final (avec exécution de la suite temporaire robuste pendant la revue), soit en bloquant les tâches purement test-only non demandées.
-   - Ajouter un garde-fou mécanique dans `check_report` (`src/harness/tools.rs`) pour signaler toute modification/suppression d'assertions ou de fonctions `#[test]` existantes (ex. assertion modifiée dans `src/tui/view.rs` pendant Bench 2).
+   - Ajouter un garde-fou mécanique dans `check_report` (`src/harness/agents/tools.rs`) pour signaler toute modification/suppression d'assertions ou de fonctions `#[test]` existantes (ex. assertion modifiée dans `src/tui/view.rs` pendant Bench 2).
 3. **Workflow `_explorer` / docs externes → `_outliner` et `_dev`** :
    - `command_policy.rs` bloque `~/.cargo/registry/src` (hors projet).
    - `explorer/messages.md` demande d'écrire les docs d'API externes en `durable: true` (`explorations/pinned/`), mais ni `_outliner` ni `_dev` n'ont `read_exploration`, et `explorations/pinned/` ne leur est jamais injecté.
@@ -135,14 +135,14 @@ Constats et pistes retenus :
 
 ### Statut d'implémentation (Lot 4 — direction positive & annexes de livrables)
 
-- [x] **Lot A — Direction positive & flux aval (`assets/harness/agents/**`, `assets/harness/tools/**`, `src/harness/assets.rs`)**
+- [x] **Lot A — Direction positive & flux aval (`assets/harness/agents/**`, `assets/harness/tools/**`, `src/harness/agents/assets.rs`)**
   - `<position>` harmonisé sur le modèle 5 phases (Spécification 1/5, Audit 2/5, Planification 3/5, Exécution 4/5, Review 5/5) sans annuaire inter-agents ni formulation négative ; test `every_agent_knows_its_place` aligné.
   - `backlogger` : utilise `examples` pour concevoir un `oracle` précis et garde la `description` centrée sur le comportement à implémenter.
   - `outliner` + `write_outline.yaml` : carte d'horizon pure (`Critical path`, `To change`, `Affected`), sans section `Tests` prescrite.
   - `dev` + `report_task.yaml` : focus implémentation de production validée par l'`oracle` (+ lecture de `## Referenced explorations`).
   - `reviewer` + `tester` + `ask_tester.yaml` : assurance raisonnable via quelques scénarios E2E ciblés.
   - `run_read.yaml` : description positive (retrait de la liste `Refused:`).
-- [x] **Lot B — Explorations durables annexées aux livrables (`src/harness/backlog.rs`, `src/harness/blackboard.rs`, `src/harness/delegate.rs`, `assets/harness/tools/{add_deliverable,update_deliverable}.yaml`, `assets/harness/agents/planner/messages.md`)**
+- [x] **Lot B — Explorations durables annexées aux livrables (`src/harness/board/backlog.rs`, `src/harness/board/blackboard.rs`, `src/harness/agents/delegate.rs`, `assets/harness/tools/{add_deliverable,update_deliverable}.yaml`, `assets/harness/agents/planner/messages.md`)**
   - Champ optionnel `explorations: Vec<String>` sur `Deliverable` et `DeliverableChange`, validé via `clean_exploration_names`.
   - `describe_deliverable_explorations` injecte les fiches `explorations/pinned/` référencées dans le contexte de `outliner`, `dev` et `fixer`.
 - [ ] **À suivre (lots séparés)** : renommage complet `PenX` et routage `PenSpecs → PenCode` selon un seuil calibré après un prochain benchmark.

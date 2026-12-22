@@ -80,7 +80,7 @@ Add its file to `assets/agents/`, and to `BUILT_IN` in `src/chat/agents.rs`. Wri
 
 ### A Tool or an Agent of CODE Mode
 
-1. Add the schema of a tool to `assets/harness/tools/`, and its name to `HARNESS_TOOLS` and `harness_tool_schema` in `src/harness/assets.rs`.
+1. Add the schema of a tool to `assets/harness/tools/`, and its name to `HARNESS_TOOLS` and `harness_tool_schema` in `src/harness/agents/assets.rs`.
 2. Give it to the roles that need it in `harness_role_tool_cap`, and only to them, then update the matrix of the test `isp_matrix_exhaustive_*`.
 3. An agent's prompt is in `assets/harness/agents/<role>/messages.md`. It says its purpose, position, end and way out: a test checks these four.
 

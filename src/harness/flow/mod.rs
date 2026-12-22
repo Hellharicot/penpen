@@ -1,0 +1,13 @@
+//! The pipeline: its phases, its lanes, and what moves it from one to the next.
+
+pub mod approval;
+pub mod build;
+pub mod close;
+pub mod dev_state;
+pub mod gate;
+pub mod lane;
+pub mod phases;
+pub mod plan;
+pub mod progress;
+pub mod repl;
+pub mod routing;

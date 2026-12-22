@@ -1,0 +1,224 @@
+//! `specs.yaml`: the objectives `OBJ-x`. Every write also records the file's checksum in
+//! `state.yaml`.
+
+use crate::harness::board::seen::write_document;
+use crate::harness::board::state::record_checksum;
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+use std::fs::{create_dir_all, read_to_string};
+use std::path::Path;
+
+pub const SPECS_FILE: &str = "specs.yaml";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecObjective {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub given: String,
+    #[serde(default)]
+    pub when: String,
+    #[serde(default)]
+    pub then: String,
+    /// Inputs with their expected result, given or confirmed by the user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SpecsYaml {
+    #[serde(default)]
+    pub objectives: Vec<SpecObjective>,
+    /// Never goes down, so the id of a removed objective is not reused.
+    #[serde(default = "default_next_id")]
+    pub next_id: u64,
+}
+
+fn default_next_id() -> u64 {
+    1
+}
+
+impl SpecsYaml {
+    pub fn allocate_id(&mut self) -> String {
+        // `next_id` is missing from old files.
+        let max_present = self
+            .objectives
+            .iter()
+            .filter_map(|o| {
+                o.id.strip_prefix("OBJ-")
+                    .and_then(|n| n.parse::<u64>().ok())
+            })
+            .max()
+            .unwrap_or(0);
+        if self.next_id <= max_present {
+            self.next_id = max_present + 1;
+        }
+        let id = format!("OBJ-{}", self.next_id);
+        self.next_id += 1;
+        id
+    }
+}
+
+pub fn specs_path(dir: &Path) -> std::path::PathBuf {
+    dir.join(SPECS_FILE)
+}
+
+pub fn persist_specs_yaml(dir: &Path, specs: &SpecsYaml) -> Result<()> {
+    create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
+    let text = crate::harness::board::yaml_text::to_spaced_yaml(specs, SPECS_FILE)?;
+    write_document(dir, SPECS_FILE, &text)?;
+    record_checksum(dir, SPECS_FILE)?;
+    Ok(())
+}
+
+pub fn load_specs_yaml(dir: &Path) -> Result<SpecsYaml> {
+    let path = specs_path(dir);
+    if !path.exists() {
+        return Ok(SpecsYaml::default());
+    }
+    let text =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    let specs: SpecsYaml = serde_yaml_ng::from_str(&text)
+        .with_context(|| format!("Malformed `{}`", path.display()))?;
+    Ok(specs)
+}
+
+pub fn ensure_specs_file(dir: &Path) -> Result<bool> {
+    let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::SPECS);
+    let path = specs_path(dir);
+    if path.exists() {
+        return Ok(false);
+    }
+    persist_specs_yaml(dir, &SpecsYaml::default())?;
+    Ok(true)
+}
+
+pub fn add_spec(
+    dir: &Path,
+    title: &str,
+    given: &str,
+    when: &str,
+    then: &str,
+    examples: &[String],
+    covers: &[String],
+) -> Result<String> {
+    let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::SPECS);
+    let mut specs = load_specs_yaml(dir)?;
+    let id = specs.allocate_id();
+    specs.objectives.push(SpecObjective {
+        id: id.clone(),
+        title: title.to_string(),
+        given: given.to_string(),
+        when: when.to_string(),
+        then: then.to_string(),
+        examples: examples.to_vec(),
+        covers: covers.to_vec(),
+    });
+    persist_specs_yaml(dir, &specs)?;
+    Ok(id)
+}
+
+/// Only the given fields are replaced.
+#[allow(clippy::too_many_arguments)]
+pub fn update_spec(
+    dir: &Path,
+    id: &str,
+    title: Option<&str>,
+    given: Option<&str>,
+    when: Option<&str>,
+    then: Option<&str>,
+    examples: Option<&[String]>,
+    covers: Option<&[String]>,
+) -> Result<()> {
+    let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::SPECS);
+    let mut specs = load_specs_yaml(dir)?;
+    let obj = specs
+        .objectives
+        .iter_mut()
+        .find(|o| o.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown spec id `{id}` in `{SPECS_FILE}`"))?;
+    if let Some(v) = title {
+        obj.title = v.to_string();
+    }
+    if let Some(v) = given {
+        obj.given = v.to_string();
+    }
+    if let Some(v) = when {
+        obj.when = v.to_string();
+    }
+    if let Some(v) = then {
+        obj.then = v.to_string();
+    }
+    if let Some(v) = examples {
+        obj.examples = v.to_vec();
+    }
+    if let Some(v) = covers {
+        obj.covers = v.to_vec();
+    }
+    persist_specs_yaml(dir, &specs)?;
+    Ok(())
+}
+
+pub fn remove_spec(dir: &Path, id: &str) -> Result<()> {
+    let _lock = crate::harness::board::lock::hold(&crate::harness::board::lock::SPECS);
+    let mut specs = load_specs_yaml(dir)?;
+    let before = specs.objectives.len();
+    specs.objectives.retain(|o| o.id != id);
+    if specs.objectives.len() == before {
+        bail!("Unknown spec id `{id}` in `{SPECS_FILE}`");
+    }
+    persist_specs_yaml(dir, &specs)?;
+    Ok(())
+}
+
+pub fn read_spec(dir: &Path, id: &str) -> Result<SpecObjective> {
+    let specs = load_specs_yaml(dir)?;
+    specs
+        .objectives
+        .into_iter()
+        .find(|o| o.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown spec id `{id}` in `{SPECS_FILE}`"))
+}
+
+pub fn read_specs(dir: &Path) -> Result<Vec<SpecObjective>> {
+    Ok(load_specs_yaml(dir)?.objectives)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{add_spec, read_spec, read_specs, remove_spec};
+    use std::env;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let d = env::temp_dir().join(format!(
+            "penpen-specs-{tag}-{}-{}",
+            std::process::id(),
+            crate::harness::timestamp()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn add_spec_allocates_obj_1_then_obj_2_after_remove() {
+        let dir = tmp_dir("crud");
+        let examples = ["Alice 60, Bob 0 -> Bob owes Alice 30".to_string()];
+        let id1 = add_spec(&dir, "t1", "g", "w", "t", &examples, &[]).unwrap();
+        assert_eq!(read_spec(&dir, &id1).unwrap().examples, examples);
+        assert_eq!(id1, "OBJ-1");
+        remove_spec(&dir, "OBJ-1").unwrap();
+        let id2 = add_spec(&dir, "t2", "", "", "", &[], &[]).unwrap();
+        assert_eq!(id2, "OBJ-2", "the removed ID must not be reused");
+        let all = read_specs(&dir).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, "OBJ-2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

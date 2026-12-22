@@ -291,20 +291,21 @@ impl CodeWorker {
                                             handle.select_circuit(CircuitId::Design);
                                             harness::set_dev_pilot(&config, "_specifier");
                                             let plan_resumed =
-                                                harness::repl::resume_plan_if_needed(&config)
+                                                harness::flow::repl::resume_plan_if_needed(&config)
                                                     .unwrap_or_else(|err| {
                                                         render_error(err);
                                                         false
                                                     });
                                             if let Err(err) =
-                                                harness::repl::resume_build_if_needed(&config)
+                                                harness::flow::repl::resume_build_if_needed(&config)
                                             {
                                                 render_error(err);
                                             }
-                                            if !plan_resumed && !harness::build::is_running() {
+                                            if !plan_resumed && !harness::flow::build::is_running()
+                                            {
                                                 let kickoff = harness::phase_kickoff("specs");
                                                 if let Err(err) =
-                                                    harness::repl::start_pilot_session(
+                                                    harness::flow::repl::start_pilot_session(
                                                         &config,
                                                         worker_abort.clone(),
                                                         "_specifier",
@@ -345,7 +346,7 @@ impl CodeWorker {
                                 worker_abort.reset();
                                 mascot::set_mood(mascot::Eye::Open);
                                 if config.conversation.read().working_mode.is_dev() {
-                                    let _ = harness::repl::sync_new_feature(&config);
+                                    let _ = harness::flow::repl::sync_new_feature(&config);
                                 }
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
@@ -675,10 +676,10 @@ pub async fn run(
         } else if code_config.conversation.read().working_mode.is_dev() {
             registry.write().is_dev = true;
             handle.select_circuit(CircuitId::Design);
-            if let Err(err) = harness::repl::resume_plan_if_needed(&code_config) {
+            if let Err(err) = harness::flow::repl::resume_plan_if_needed(&code_config) {
                 render_error(err);
             }
-            if let Err(err) = harness::repl::resume_build_if_needed(&code_config) {
+            if let Err(err) = harness::flow::repl::resume_build_if_needed(&code_config) {
                 render_error(err);
             }
         } else if first_message.is_some() {
@@ -939,8 +940,9 @@ pub async fn run(
                             );
                             continue;
                         }
-                        let usage = harness::dev_state::dev_state(&code_config.conversation.read())
-                            .usage_snapshot();
+                        let usage =
+                            harness::flow::dev_state::dev_state(&code_config.conversation.read())
+                                .usage_snapshot();
                         harness::record_repo_state();
                         if let Err(err) = code_config
                             .conversation
@@ -1008,8 +1010,8 @@ pub async fn run(
     code_worker.stop(&handle).await;
     let used_harness = code_config.conversation.read().working_mode.is_dev();
     if used_harness {
-        harness::plan::stop();
-        harness::build::stop();
+        harness::flow::plan::stop();
+        harness::flow::build::stop();
         harness::record_repo_state();
     }
     let mut exit_result: Result<()> = Ok(());
@@ -1037,19 +1039,19 @@ pub async fn run(
     if let Some(watcher) = config_watcher.take() {
         watcher.stop();
     }
-    let last_archive = harness::activity::take_last_log_dir();
-    let has_new_log = harness::activity::take_logged_this_run();
-    let code_enabled = harness::activity::activity_log_enabled(&code_config.settings.harness);
-    if let Some(dir) = harness::activity::resolve_exit_log_dir(
+    let last_archive = harness::logs::activity::take_last_log_dir();
+    let has_new_log = harness::logs::activity::take_logged_this_run();
+    let code_enabled = harness::logs::activity::activity_log_enabled(&code_config.settings.harness);
+    if let Some(dir) = harness::logs::activity::resolve_exit_log_dir(
         code_enabled,
         has_new_log,
         harness::project_harness_dir().ok(),
         last_archive,
     ) {
-        harness::activity::print_and_save_summary(&dir);
+        harness::logs::activity::print_and_save_summary(&dir);
     }
     if let Some(chat_dir) = crate::chat::take_chat_log_dir_if_enabled(&code_config.settings.chat) {
-        harness::activity::print_and_save_summary(&chat_dir);
+        harness::logs::activity::print_and_save_summary(&chat_dir);
     }
     exit_result?;
     Ok(())
@@ -1265,7 +1267,7 @@ fn run_ui_thread(
                         }
                         AppCommand::Abort => {
                             if app.status.is_dev {
-                                harness::routing::trigger_global_abort(&code_abort);
+                                harness::flow::routing::trigger_global_abort(&code_abort);
                             } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
                             {
                                 sig.set_ctrlc();
@@ -1330,7 +1332,7 @@ fn run_ui_thread(
                         }
                         AppCommand::Abort => {
                             if app.status.is_dev {
-                                harness::routing::trigger_global_abort(&code_abort);
+                                harness::flow::routing::trigger_global_abort(&code_abort);
                             } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
                             {
                                 sig.set_ctrlc();
@@ -1396,8 +1398,8 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     let display = config.settings.display.read();
     let harness_cfg = config.settings.harness.read();
     let is_dev = registry.is_dev;
-    let build_active = harness::build::is_running();
-    let in_review = build_active && harness::lane::build_in_review();
+    let build_active = harness::flow::build::is_running();
+    let in_review = build_active && harness::flow::lane::build_in_review();
     StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -1406,12 +1408,14 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
         color: display.highlight && !*NO_COLOR,
         flags: conv.state(),
         is_dev,
-        plan_running: harness::plan::is_running(),
+        plan_running: harness::flow::plan::is_running(),
         build_running: build_active && !in_review,
         review_running: in_review,
         reviews_enabled: harness_cfg.reviews_enabled(),
         code_split: harness_cfg.split.clone(),
-        progress: is_dev.then(harness::progress::current_snapshot).flatten(),
+        progress: is_dev
+            .then(harness::flow::progress::current_snapshot)
+            .flatten(),
         auto_mode: config.settings.auto_mode(),
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -1428,8 +1432,8 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     let auto_mode = config.settings.run.try_read()?.auto_mode;
     let harness_cfg = config.settings.harness.try_read()?;
     let is_dev = registry.is_dev;
-    let build_active = harness::build::is_running();
-    let in_review = build_active && harness::lane::build_in_review();
+    let build_active = harness::flow::build::is_running();
+    let in_review = build_active && harness::flow::lane::build_in_review();
     Some(StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -1438,12 +1442,14 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
         color: display.highlight && !*NO_COLOR,
         flags: conv.state(),
         is_dev,
-        plan_running: harness::plan::is_running(),
+        plan_running: harness::flow::plan::is_running(),
         build_running: build_active && !in_review,
         review_running: in_review,
         reviews_enabled: harness_cfg.reviews_enabled(),
         code_split: harness_cfg.split.clone(),
-        progress: is_dev.then(harness::progress::current_snapshot).flatten(),
+        progress: is_dev
+            .then(harness::flow::progress::current_snapshot)
+            .flatten(),
         auto_mode,
         auto_modes: tui.auto_modes.clone(),
         mascot_speech_chance: display.mascot_speech_chance,
@@ -1470,13 +1476,13 @@ fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot
         status.reviews_enabled = harness_cfg.reviews_enabled();
         status.code_split = harness_cfg.split.clone();
     }
-    let build_active = harness::build::is_running();
-    let in_review = build_active && harness::lane::build_in_review();
-    status.plan_running = harness::plan::is_running();
+    let build_active = harness::flow::build::is_running();
+    let in_review = build_active && harness::flow::lane::build_in_review();
+    status.plan_running = harness::flow::plan::is_running();
     status.build_running = build_active && !in_review;
     status.review_running = in_review;
     if status.is_dev {
-        status.progress = harness::progress::current_snapshot();
+        status.progress = harness::flow::progress::current_snapshot();
     } else {
         status.progress = None;
     }

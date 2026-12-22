@@ -217,8 +217,8 @@ fn leaf_modules_do_not_take_the_whole_app_context() {
         "function/",
         "render/",
         "commands/completer.rs",
-        "harness/activity.rs",
-        "harness/oracle.rs",
+        "harness/logs/activity.rs",
+        "harness/sandbox/oracle.rs",
     ];
     let mut files = Vec::new();
     rust_files(&src_dir(), &mut files);

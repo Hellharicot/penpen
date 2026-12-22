@@ -1,66 +1,27 @@
 //! The DEV orchestration harness: entering DEV mode, the Git branch it works on, the
 //! phase commands.
 
-pub mod activity;
-mod activity_summary;
-
-pub mod approval;
-pub mod archive;
-pub mod assets;
-pub mod attempts;
-pub mod backlog;
-pub mod blackboard;
-pub mod build;
-pub mod close;
-pub mod command_policy;
-pub mod command_runner;
-pub mod control;
-pub mod delegate;
-pub mod dev_state;
-mod dotfiles;
-pub mod edit;
-pub mod folders;
-pub mod gate;
-pub mod inbox;
-pub mod increments;
-pub mod integration;
-pub mod lane;
-pub mod lead;
-pub mod lock;
-pub mod lsp;
-pub mod oracle;
-pub mod outline;
+pub mod agents;
+pub mod board;
+pub mod flow;
+pub mod logs;
 #[cfg(test)]
-mod outline_tests;
-pub mod phases;
-pub mod pilot_session;
-pub mod plan;
-pub mod progress;
-pub mod project;
-mod reading_git;
-pub mod repl;
-pub mod routing;
-pub mod run;
-pub mod seen;
-pub mod snapshot;
-pub mod specs;
-pub mod stamp;
-pub mod state;
-pub mod test_scope;
-pub mod tester;
-pub mod tools;
-pub mod yaml_text;
+mod pipeline_tests;
+pub mod sandbox;
+pub mod workspace;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
-use crate::harness::archive::{archive_session, delete_session};
-use crate::harness::assets::blackboard_template;
-use crate::harness::dev_state::dev_state_mut;
-use crate::harness::state::update_state_typed;
+use crate::harness::agents::assets::blackboard_template;
+use crate::harness::board::state::update_state_typed;
+use crate::harness::flow::dev_state::dev_state_mut;
+use crate::harness::workspace::archive::{archive_session, delete_session};
 use crate::utils::current_branch;
 use crate::utils::git;
 use crate::utils::ui::{say, show};
 use crate::utils::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, confirm, select_menu};
+use board::state;
+use workspace::project;
 
 use anyhow::{Context, Result, bail};
 use std::env;
@@ -79,7 +40,7 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
     update_state_typed(dir, "audit.md", &audit)?;
     update_state_typed(dir, "architecture.md", &[("status", "DRAFT")])?;
     update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
-    crate::harness::state::set_active_phase(dir, "specs")
+    crate::harness::board::state::set_active_phase(dir, "specs")
 }
 
 /// The work branch of the features that start from `parent`.
@@ -261,10 +222,10 @@ pub fn git_commit_task(
     if root.join(project::PRIVATE_FOLDER).exists() {
         project::keep_out_of_git(&root)?;
     }
-    let task = crate::harness::backlog::read_task(dir, task_id)?;
+    let task = crate::harness::board::backlog::read_task(dir, task_id)?;
     git(&["add", "-A"])?;
     let subject = conventional_subject(commit_type, &task_scope(dir, &task), title);
-    let stamp = crate::harness::stamp::Stamp {
+    let stamp = crate::harness::workspace::stamp::Stamp {
         ai: String::new(),
         human: String::new(),
     };
@@ -281,8 +242,8 @@ pub fn git_commit_task(
 }
 
 /// The scope of the deliverable of `task`, for its commits.
-pub fn task_scope(dir: &Path, task: &crate::harness::backlog::BacklogTask) -> String {
-    let deliverables = crate::harness::backlog::load_deliverables(dir).unwrap_or_default();
+pub fn task_scope(dir: &Path, task: &crate::harness::board::backlog::BacklogTask) -> String {
+    let deliverables = crate::harness::board::backlog::load_deliverables(dir).unwrap_or_default();
     let found = deliverables.into_iter().find(|d| d.id == task.deliverable);
     found.map(|d| d.scope).unwrap_or_default()
 }
@@ -401,7 +362,7 @@ fn verify_git_integrity(harness_dir: &Path, git_dir: &Path, current: &str) -> Re
         );
     }
     let specs = harness_dir.join("specs.yaml");
-    let parent = crate::harness::state::spec_state(harness_dir)
+    let parent = crate::harness::board::state::spec_state(harness_dir)
         .ok()
         .and_then(|v| v.base_branch)
         .unwrap_or_default();
@@ -438,25 +399,25 @@ fn apply_orphan_session_choice(harness_dir: &Path, choice: Option<usize>) -> Res
 pub fn record_repo_state() {
     // A merge may have the worktree checked out on its parent branch. Skip this snapshot
     // rather than recording that transient HEAD; a later turn will record the workbench.
-    let Ok(_worktree) = crate::harness::lock::WORKTREE.try_lock() else {
+    let Ok(_worktree) = crate::harness::board::lock::WORKTREE.try_lock() else {
         return;
     };
     if let Ok(dir) = project_harness_dir()
         && dir.join("specs.yaml").exists()
         && let Ok(fingerprint) = current_repo_fingerprint(&dir)
     {
-        let _ = crate::harness::state::set_repo_fingerprint(&dir, &fingerprint);
+        let _ = crate::harness::board::state::set_repo_fingerprint(&dir, &fingerprint);
     }
 }
 
 fn remember_repo(dir: &Path) -> Result<()> {
     let fingerprint = current_repo_fingerprint(dir)?;
-    crate::harness::state::set_repo_fingerprint(dir, &fingerprint)
+    crate::harness::board::state::set_repo_fingerprint(dir, &fingerprint)
 }
 
 /// The user knows that the changes are fine.
 fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
-    let parent = crate::harness::close::parent_branch(harness_dir)?;
+    let parent = crate::harness::flow::close::parent_branch(harness_dir)?;
     if current_branch()? != workbench_branch(&parent) {
         checkout_workbench(&parent)?;
     }
@@ -544,9 +505,9 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
                 }
             }
         } else {
-            let saved = crate::harness::state::repo_fingerprint(&harness_dir);
+            let saved = crate::harness::board::state::repo_fingerprint(&harness_dir);
             let current = current_repo_fingerprint(&harness_dir)?;
-            if crate::harness::state::repo_changed(saved.as_deref(), &current) {
+            if crate::harness::board::state::repo_changed(saved.as_deref(), &current) {
                 let options = vec![
                     "Resume it anyway, on its work branch".to_string(),
                     "Archive it and start from scratch".to_string(),
@@ -677,7 +638,7 @@ pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
     }
     init_blackboard(&harness_dir, &base_branch)?;
     let fingerprint = current_repo_fingerprint(&harness_dir)?;
-    crate::harness::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
+    crate::harness::board::state::set_repo_fingerprint(&harness_dir, &fingerprint)?;
     say!(
         Done,
         "Blackboard initialized in `{}`.",
@@ -707,11 +668,11 @@ pub(crate) fn restore_dev_pilot(config: &AppContext, pilot: &str) {
 
 fn select_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
-    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
-        crate::harness::lane::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
+    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Build {
+        crate::harness::flow::lane::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
     }
-    if let Some(phase) = crate::harness::state::pilot_phase(pilot) {
-        crate::harness::activity::set_phase(phase);
+    if let Some(phase) = crate::harness::board::state::pilot_phase(pilot) {
+        crate::harness::logs::activity::set_phase(phase);
     }
 }
 
@@ -747,7 +708,7 @@ fn start_afresh(config: &AppContext) {
 
 /// The total of the session goes on after a restart.
 fn restore_usage(config: &AppContext, dir: &Path) {
-    let logged = crate::harness::activity::total_usage(dir);
+    let logged = crate::harness::logs::activity::total_usage(dir);
     let mut conversation = config.conversation.write();
     let dev = dev_state_mut(&mut conversation);
     let mut usage = dev.usage.lock();
@@ -835,8 +796,8 @@ pub fn init_blackboard(dir: &Path, base_branch: &str) -> Result<()> {
     create_dir_all(dir).with_context(|| format!("Unable to create `{}`", dir.display()))?;
     create_dir_all(dir.join("explorations"))
         .with_context(|| format!("Unable to create `{}`", dir.join("explorations").display()))?;
-    crate::harness::specs::ensure_specs_file(dir)?;
-    crate::harness::state::update_state_typed(
+    crate::harness::board::specs::ensure_specs_file(dir)?;
+    crate::harness::board::state::update_state_typed(
         dir,
         "specs.yaml",
         &[("status", "DRAFT"), ("base_branch", base_branch)],
@@ -849,7 +810,7 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
     if path.exists() {
         return Ok(false);
     }
-    let Some(fm) = crate::harness::state::default_state(file) else {
+    let Some(fm) = crate::harness::board::state::default_state(file) else {
         bail!("No default state for `{file}`");
     };
     let template = file.strip_suffix(".md").unwrap_or(file);
@@ -859,7 +820,7 @@ pub fn ensure_blackboard_file(dir: &Path, file: &str) -> Result<bool> {
         .lines()
         .filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim(), v.trim())))
         .collect();
-    crate::harness::state::update_state_typed(dir, file, &pairs)?;
+    crate::harness::board::state::update_state_typed(dir, file, &pairs)?;
     Ok(true)
 }
 
@@ -896,13 +857,13 @@ pub fn check_blackboard(dir: &Path) -> Result<bool> {
 
 fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Result<bool> {
     let mut is_intact = true;
-    for file in crate::harness::state::changed_files(dir)? {
+    for file in crate::harness::board::state::changed_files(dir)? {
         match ask(&format!(
             "`{file}` was changed outside PenPen. Keep the change?"
         )) {
-            Some(true) => crate::harness::state::record_checksum(dir, &file)?,
+            Some(true) => crate::harness::board::state::record_checksum(dir, &file)?,
             Some(false) => {
-                crate::harness::state::unlock_file(dir, &file)?;
+                crate::harness::board::state::unlock_file(dir, &file)?;
                 say!(
                     Warning,
                     "`{file}` is unlocked: its phase has to be validated again."
@@ -931,12 +892,16 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
     }
     match phase {
         "audit" => {
-            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "audit");
-            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "audit");
-            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "plan");
-            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "plan");
+            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "audit");
+            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                dir, "audit",
+            );
+            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
+            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                dir, "plan",
+            );
             ensure_blackboard_file(dir, "audit.md")?;
-            crate::harness::blackboard::clear_plan_explorations(dir);
+            crate::harness::board::blackboard::clear_plan_explorations(dir);
             update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
             update_state_typed(
                 dir,
@@ -951,13 +916,15 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             }
         }
         "plan" => {
-            let _ = crate::harness::pilot_session::delete_pilot_session(dir, "plan");
-            let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(dir, "plan");
-            crate::harness::backlog::ensure_backlog_file(dir)?;
+            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
+            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                dir, "plan",
+            );
+            crate::harness::board::backlog::ensure_backlog_file(dir)?;
             ensure_blackboard_file(dir, "architecture.md")?;
-            crate::harness::blackboard::clear_plan_explorations(dir);
+            crate::harness::board::blackboard::clear_plan_explorations(dir);
             update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
-            let audit = crate::harness::state::audit_state(dir)?;
+            let audit = crate::harness::board::state::audit_state(dir)?;
             let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
             let gate = match audit.gate {
                 Some(state::Gate::Approved | state::Gate::Skipped) => None,
@@ -968,16 +935,16 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
                 update_state_typed(dir, "audit.md", &[("gate", gate)])?;
             }
             update_state_typed(dir, "backlog.yaml", &[("status", "DRAFT")])?;
-            if let Some(id) = crate::harness::increments::planning_id(dir)? {
-                crate::harness::increments::ensure_increment_architecture(dir, &id)?;
+            if let Some(id) = crate::harness::board::increments::planning_id(dir)? {
+                crate::harness::board::increments::ensure_increment_architecture(dir, &id)?;
             }
-            if dir.join("review.md").exists() && !crate::harness::build::is_running() {
+            if dir.join("review.md").exists() && !crate::harness::flow::build::is_running() {
                 update_state_typed(dir, "review.md", &[("verdict", "PENDING")])?;
             }
         }
         other => bail!("Plan lane only runs `audit` or `plan`, got `{other}`"),
     }
-    crate::harness::state::set_active_phase(dir, phase)?;
+    crate::harness::board::state::set_active_phase(dir, phase)?;
     Ok(())
 }
 
@@ -992,11 +959,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         );
     }
     // Coming back to the old phase later must start from a fresh session.
-    if let Ok(old_phase) = crate::harness::state::current_phase(&dir)
-        && let Some(name) = crate::harness::pilot_session::phase_session_name(old_phase)
+    if let Ok(old_phase) = crate::harness::board::state::current_phase(&dir)
+        && let Some(name) = crate::harness::agents::pilot_session::phase_session_name(old_phase)
     {
-        let _ = crate::harness::pilot_session::delete_pilot_session(&dir, name);
-        let _ = crate::harness::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
+        let _ = crate::harness::agents::pilot_session::delete_pilot_session(&dir, name);
+        let _ =
+            crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
     }
     let phase_files: &[&str] = match phase {
         "specs" => &[],
@@ -1009,12 +977,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     };
     for f in phase_files {
         if f.ends_with(".yaml") {
-            crate::harness::backlog::ensure_backlog_file(&dir)?;
+            crate::harness::board::backlog::ensure_backlog_file(&dir)?;
         } else {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    crate::harness::blackboard::clear_explorations(&dir);
+    crate::harness::board::blackboard::clear_explorations(&dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             path.parent().unwrap_or(Path::new(".")),
@@ -1049,7 +1017,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         "plan" => {
             update(&specs, &[("status", "LOCKED")])?;
             // Without a verdict on these specs, any `audit.md` is of earlier ones.
-            let audit = crate::harness::state::audit_state(&dir)?;
+            let audit = crate::harness::board::state::audit_state(&dir)?;
             let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
             let gate = match audit.gate {
                 Some(state::Gate::Approved | state::Gate::Skipped) => None,
@@ -1072,9 +1040,9 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         _ => unreachable!(),
     }
     // Each review has its own tests.
-    crate::harness::state::set_tester_ran_tests(&dir, false)?;
+    crate::harness::board::state::set_tester_ran_tests(&dir, false)?;
     // Wins over the phase deduced from the locks.
-    crate::harness::state::set_active_phase(&dir, phase)?;
+    crate::harness::board::state::set_active_phase(&dir, phase)?;
     Ok(())
 }
 
@@ -1085,7 +1053,7 @@ mod tests {
         current_repo_fingerprint, ensure_blackboard_file, init_blackboard, sanitize_commit_subject,
         timestamp, update_state_typed, verify_git_integrity, write,
     };
-    use crate::harness::state::read_state_file;
+    use crate::harness::board::state::read_state_file;
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
 
@@ -1123,12 +1091,12 @@ mod tests {
         };
         for f in phase_files {
             if f.ends_with(".yaml") {
-                crate::harness::backlog::ensure_backlog_file(dir)?;
+                crate::harness::board::backlog::ensure_backlog_file(dir)?;
             } else {
                 ensure_blackboard_file(dir, f)?;
             }
         }
-        crate::harness::blackboard::clear_explorations(dir);
+        crate::harness::board::blackboard::clear_explorations(dir);
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(dir, file, updates)
         };
@@ -1309,7 +1277,10 @@ mod tests {
             fp1, fp2,
             "base-branch commit must not change the fingerprint"
         );
-        assert!(!crate::harness::state::repo_changed(Some(&fp1), &fp2));
+        assert!(!crate::harness::board::state::repo_changed(
+            Some(&fp1),
+            &fp2
+        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1342,13 +1313,16 @@ mod tests {
             fp_a, fp_b,
             "different repo dirs must yield different fingerprints"
         );
-        assert!(crate::harness::state::repo_changed(Some(&fp_a), &fp_b));
+        assert!(crate::harness::board::state::repo_changed(
+            Some(&fp_a),
+            &fp_b
+        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn only_an_explicit_no_unlocks_a_changed_document() {
-        use crate::harness::state::{Status, record_checksum, spec_state};
+        use crate::harness::board::state::{Status, record_checksum, spec_state};
         for (answer, expected) in [
             (Some(true), Status::Locked),
             (Some(false), Status::Draft),
@@ -1369,7 +1343,7 @@ mod tests {
                 "{answer:?}"
             );
             assert_eq!(checked.ok(), answer, "{answer:?}");
-            let asks_again = !crate::harness::state::changed_files(&dir)
+            let asks_again = !crate::harness::board::state::changed_files(&dir)
                 .unwrap()
                 .is_empty();
             assert_eq!(asks_again, answer.is_none(), "{answer:?}");
@@ -1518,7 +1492,7 @@ mod tests {
         super::load_pilot_agent_override(&config, "_reviewer");
         {
             let conversation = config.conversation.read();
-            let state = crate::harness::dev_state::dev_state(&conversation);
+            let state = crate::harness::flow::dev_state::dev_state(&conversation);
             assert_eq!(state.pilot_model.as_deref(), Some("mock:review"));
             assert_eq!(state.pilot_reasoning, Some(serde_json::json!("high")));
             assert_eq!(state.pilot_temperature, Some(0.2));
@@ -1534,7 +1508,7 @@ mod tests {
             .insert("reviewer".to_string(), AgentSettings::default());
         super::load_pilot_agent_override(&config, "_reviewer");
         let conversation = config.conversation.read();
-        let state = crate::harness::dev_state::dev_state(&conversation);
+        let state = crate::harness::flow::dev_state::dev_state(&conversation);
         assert_eq!(state.pilot_model, None);
         assert_eq!(state.pilot_reasoning, None);
         assert_eq!(state.pilot_temperature, None);
@@ -1563,7 +1537,7 @@ mod tests {
         assert!(result.is_ok(), "it waits for a lock that it holds");
         let conversation = config.conversation.read();
         assert_eq!(
-            crate::harness::dev_state::dev_state(&conversation)
+            crate::harness::flow::dev_state::dev_state(&conversation)
                 .usage_snapshot()
                 .input_tokens,
             0

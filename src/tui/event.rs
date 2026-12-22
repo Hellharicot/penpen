@@ -1,6 +1,6 @@
 //! Events and synchronous prompt requests exchanged between business logic and the Ratatui loop.
 use crate::config::settings::CodePane;
-use crate::harness::lane::Lane;
+use crate::harness::flow::lane::Lane;
 use crate::utils::style::Line;
 use crate::utils::ui::{Message, Pick};
 

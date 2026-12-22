@@ -1,0 +1,5 @@
+//! The project: where the work on it is kept, and what it leaves behind.
+
+pub mod archive;
+pub mod project;
+pub mod stamp;

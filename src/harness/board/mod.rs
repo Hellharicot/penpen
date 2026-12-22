@@ -1,0 +1,14 @@
+//! The blackboard: the documents of CODE mode, and how they are read and written.
+
+pub mod attempts;
+pub mod backlog;
+pub mod blackboard;
+pub mod folders;
+pub mod inbox;
+pub mod increments;
+pub mod lock;
+pub mod run;
+pub mod seen;
+pub mod specs;
+pub mod state;
+pub mod yaml_text;

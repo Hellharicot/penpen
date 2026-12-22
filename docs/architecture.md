@@ -30,7 +30,7 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 
 With `penpen acp`, the client takes the place of the TUI and of `render/`. The conversation then has an `Editor` (`chat/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
-In CODE mode, the TUI sends messages to the pilot of the current phase (`harness/repl.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/assets.rs`), and the exec loop runs the tasks one at a time (`harness/repl.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
+In CODE mode, the TUI sends messages to the pilot of the current phase (`harness/flow/repl.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/agents/assets.rs`), and the exec loop runs the tasks one at a time (`harness/flow/repl.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 
 ## Where Things Are Kept
 
@@ -68,7 +68,7 @@ Everything is drawn as lines of styled spans (`utils/style.rs`), colored by role
 | Each provider is one folder, uses no other provider, and leaves the bytes to `transport` | `every_folder_is_one_provider`, `providers_use_no_other_provider`, `providers_do_not_use_transport`, `shared_provider_code_names_no_provider` |
 | `chat` does not name the harness | `chat_does_not_name_the_harness` |
 | What each provider is sent does not change by accident, such as storing data on its side | The snapshots of `tests/provider_traffic/`, written by `client/provider_traffic_tests.rs` |
-| Each agent of CODE mode has exactly its tools | The tool matrix in `harness/assets.rs` (`isp_matrix_exhaustive_*`) |
+| Each agent of CODE mode has exactly its tools | The tool matrix in `harness/agents/assets.rs` (`isp_matrix_exhaustive_*`) |
 | Each provider tells the user what to do for their data, and Mistral comes first | `the_user_is_told_about_the_data_of_each_provider_and_mistral_is_first` in `client/providers/mod.rs` |
 | Search tries the most European provider first | `search_providers_are_tried_from_the_most_european` in `config/tests.rs` |
 | What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `config/tests.rs` |
