@@ -19,12 +19,12 @@ use crate::harness::agents::assets::{
 use crate::harness::agents::outline::{
     close_if_already_done, close_if_validation_only, describe_request_with_cache, is_outlined,
 };
+use crate::harness::agents::tester_turn::TesterTurn;
 use crate::harness::board::backlog::{BacklogTask, validate_dispatch_task};
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
 use crate::harness::flow::routing::{is_aborted, is_caller_asked};
 use crate::harness::sandbox::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::harness::sandbox::oracle::{describe_listed_commands, is_oracle_tool};
-use crate::harness::sandbox::tester::TesterTurn;
 use crate::render::render_stream;
 use crate::utils::ui::say;
 use crate::utils::{AbortSignal, strip_think_tag, wait_abort_signal};
@@ -1003,7 +1003,7 @@ pub async fn eval_delegate_tool(
         let answer = arguments["answer"]
             .as_str()
             .filter(|v| !v.trim().is_empty());
-        match (answer, crate::harness::sandbox::tester::resume()) {
+        match (answer, crate::harness::agents::tester_turn::resume()) {
             (Some(answer), Some((session, turn))) => {
                 user_message = format!("Answer to your question:\n\n{}", answer.trim());
                 (session_name, tester) = (session, Some(turn));
@@ -1028,7 +1028,7 @@ pub async fn eval_delegate_tool(
         return output.map(Some);
     };
     if output.is_ok() && crate::harness::flow::routing::is_caller_asked() {
-        crate::harness::sandbox::tester::wait(&session_name, turn);
+        crate::harness::agents::tester_turn::wait(&session_name, turn);
         return output.map(Some);
     }
     // Its conversation is not kept: the next question starts afresh.

@@ -1,10 +1,11 @@
 agents/blackboard_tools -> agents/control agents/outline board/backlog board/folders board/inbox board/increments board/run board/specs board/state flow/actor flow/build flow/plan lane root workspace/project
 agents/control -> agents/lead board/attempts board/backlog board/copies board/folders board/inbox board/increments board/lock board/run board/specs board/state board/transitions flow/actor flow/approval flow/build flow/routing logs/activity workspace/commit workspace/git workspace/project
-agents/delegate -> agents/assets agents/blackboard_tools agents/lead agents/outline agents/pilot_session board/attempts board/backlog board/run board/state flow/dev_state flow/routing lane logs/activity root sandbox/lsp sandbox/oracle sandbox/tester workspace/project
+agents/delegate -> agents/assets agents/blackboard_tools agents/lead agents/outline agents/pilot_session agents/tester_turn board/attempts board/backlog board/run board/state flow/dev_state flow/routing lane logs/activity root sandbox/lsp sandbox/oracle workspace/project
 agents/lead -> agents/pilot_session board/backlog board/run board/specs
 agents/outline -> board/attempts board/backlog board/lock board/run sandbox/oracle workspace/git
 agents/pilot_session -> board/state
-agents/tools -> agents/assets agents/blackboard_tools agents/control agents/delegate agents/outline board/attempts board/backlog board/lock board/run board/seen board/state decision flow/approval flow/build flow/dev_state flow/pipeline flow/routing logs/activity sandbox/command_runner sandbox/dotfiles sandbox/edit sandbox/lsp sandbox/oracle sandbox/snapshot sandbox/test_scope sandbox/tester workspace/commit workspace/git workspace/project workspace/stamp
+agents/tester_turn -> flow/dev_state sandbox/snapshot sandbox/tester workspace/project
+agents/tools -> agents/assets agents/blackboard_tools agents/control agents/delegate agents/outline agents/tester_turn board/attempts board/backlog board/lock board/run board/seen board/state decision flow/approval flow/build flow/dev_state flow/pipeline flow/routing logs/activity sandbox/command_runner sandbox/dotfiles sandbox/edit sandbox/lsp sandbox/oracle sandbox/snapshot sandbox/test_scope sandbox/tester workspace/commit workspace/git workspace/project workspace/stamp
 board/backlog -> board/copies board/increments board/lock board/run board/state board/yaml_text lane workspace/git
 board/copies -> board/lock
 board/folders -> board/run lane
@@ -37,7 +38,7 @@ flow/pipeline/task -> agents/lead board/attempts board/backlog board/folders boa
 flow/pipeline/turn -> agents/delegate agents/lead agents/pilot_session board/seen board/state flow/dev_state flow/routing lane logs/activity root workspace/project
 flow/plan -> flow/build flow/lanes
 flow/progress -> board/backlog board/increments board/run board/specs board/state flow/build flow/plan workspace/project
-flow/routing -> agents/pilot_session board/attempts board/state flow/dev_state lane sandbox/tester workspace/project
+flow/routing -> agents/pilot_session agents/tester_turn board/attempts board/state flow/dev_state lane workspace/project
 logs/activity -> board/state lane logs/activity_summary workspace/project
 root -> agents/assets agents/pilot_session board/backlog board/folders board/increments board/lock board/setup board/state board/transitions flow/actor flow/build flow/close flow/dev_state flow/lanes lane logs/activity workspace/archive workspace/git workspace/project
 sandbox/command_policy -> sandbox/dotfiles workspace/project
@@ -52,7 +53,7 @@ sandbox/oracle -> board/backlog board/run board/state sandbox/command_policy san
 sandbox/reading_git -> sandbox/dotfiles
 sandbox/snapshot -> sandbox
 sandbox/test_scope -> agents/outline sandbox/snapshot
-sandbox/tester -> flow/dev_state sandbox sandbox/lsp sandbox/snapshot workspace/project
+sandbox/tester -> sandbox sandbox/lsp sandbox/snapshot
 workspace/archive -> board/specs workspace/project
 workspace/commit -> board/backlog workspace/git workspace/project workspace/stamp
 workspace/project -> root workspace

@@ -7,4 +7,5 @@ pub mod delegate;
 pub mod lead;
 pub mod outline;
 pub mod pilot_session;
+pub mod tester_turn;
 pub mod tools;

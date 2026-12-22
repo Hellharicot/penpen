@@ -9,6 +9,7 @@ use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboa
 use crate::harness::agents::control::{eval_control_tool_in, is_control_tool};
 use crate::harness::agents::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::agents::outline::check_scope;
+use crate::harness::agents::tester_turn::current_copy;
 use crate::harness::board::backlog::read_task;
 use crate::harness::board::seen::Seen;
 use crate::harness::board::state::{
@@ -34,7 +35,7 @@ use crate::harness::sandbox::oracle::{
 };
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::harness::sandbox::test_scope::undo_changes;
-use crate::harness::sandbox::tester::{TesterCopy, current_copy};
+use crate::harness::sandbox::tester::TesterCopy;
 use crate::harness::workspace::commit::task_scope;
 use crate::harness::workspace::git::{BranchGuard, CommitType, conventional_subject, repo_root};
 use crate::harness::workspace::project::project_harness_dir;
@@ -1768,7 +1769,7 @@ mod tests {
             let config = test_config();
             config.settings.harness.write().test_commands = vec!["sh -c".into()];
             crate::harness::workspace::project::keep_out_of_git(dir).unwrap();
-            let turn = crate::harness::sandbox::tester::TesterTurn::start(&config).unwrap();
+            let turn = crate::harness::agents::tester_turn::TesterTurn::start(&config).unwrap();
             dev_state_mut(&mut config.conversation.write()).pilot = Some("_tester".to_string());
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let run = |tool: &str, arguments: Value| {
