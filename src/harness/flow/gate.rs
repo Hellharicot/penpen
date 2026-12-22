@@ -4,9 +4,12 @@ use crate::harness::board::backlog::load_backlog;
 use crate::harness::board::folders::execution_file;
 use crate::harness::board::specs::read_specs;
 use crate::harness::board::state::{Phase, changed_files, record_checksum};
+use crate::utils::IS_STDIN_TERMINAL;
+use crate::utils::confirm;
 use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
 use crate::utils::ui::say;
 use crate::utils::{edit_file, select_menu};
+use anyhow::bail;
 
 use anyhow::{Context, Result};
 use tokio::task::spawn_blocking;
@@ -196,4 +199,41 @@ mod tests {
             .collect();
         assert_eq!(never, [Answer::SkipAudit, Answer::NotYet]);
     }
+}
+
+/// The user decides for the files changed outside the harness: an agent may have done it.
+/// Returns whether all the locks are still there. Only an explicit no unlocks: when the user
+/// cancels, or cannot be asked, nothing changes.
+pub fn check_blackboard(dir: &Path) -> Result<bool> {
+    check_blackboard_with(dir, |question| match *IS_STDIN_TERMINAL {
+        true => confirm(question, true),
+        false => None,
+    })
+}
+
+pub(in crate::harness) fn check_blackboard_with(
+    dir: &Path,
+    ask: impl Fn(&str) -> Option<bool>,
+) -> Result<bool> {
+    let mut is_intact = true;
+    for file in crate::harness::board::state::changed_files(dir)? {
+        match ask(&format!(
+            "`{file}` was changed outside PenPen. Keep the change?"
+        )) {
+            Some(true) => crate::harness::board::state::record_checksum(dir, &file)?,
+            Some(false) => {
+                crate::harness::board::state::unlock_file(dir, &file)?;
+                say!(
+                    Warning,
+                    "`{file}` is unlocked: its phase has to be validated again."
+                );
+                is_intact = false;
+            }
+            None => bail!(
+                "`{file}` was changed outside PenPen, and you did not say whether to keep the \
+                 change. Its lock is as it was, and nothing goes on until you answer"
+            ),
+        }
+    }
+    Ok(is_intact)
 }

@@ -158,7 +158,7 @@ fn start_deferred_plan() {
         if crate::harness::flow::plan::is_running() {
             bail!("the Plan lane is already running");
         }
-        crate::harness::check_blackboard(&plan.dir)?;
+        crate::harness::flow::gate::check_blackboard(&plan.dir)?;
         if read_specs(&plan.dir)?.is_empty() {
             bail!("`specs.yaml` has no objective yet");
         }
@@ -1400,7 +1400,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
 async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -> Result<()> {
     use crate::harness::board::state::current_phase;
     let dir = project_harness_dir()?;
-    crate::harness::check_blackboard(&dir)?;
+    crate::harness::flow::gate::check_blackboard(&dir)?;
     if crate::harness::flow::plan::is_running() {
         let inc = crate::harness::flow::plan::active_increment().unwrap_or_default();
         let on = match inc.is_empty() {

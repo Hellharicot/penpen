@@ -21,6 +21,7 @@ pub use crate::harness::board::setup::record_repo_state;
 use crate::harness::board::state;
 use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::dev_state::dev_state_mut;
+use crate::harness::flow::gate::check_blackboard;
 use crate::harness::workspace::archive::archive_session;
 use crate::harness::workspace::archive::delete_session;
 use crate::harness::workspace::git::checkout_workbench;
@@ -443,40 +444,6 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
         }
         _ => "",
     }
-}
-
-/// The user decides for the files changed outside the harness: an agent may have done it.
-/// Returns whether all the locks are still there. Only an explicit no unlocks: when the user
-/// cancels, or cannot be asked, nothing changes.
-pub fn check_blackboard(dir: &Path) -> Result<bool> {
-    check_blackboard_with(dir, |question| match *IS_STDIN_TERMINAL {
-        true => confirm(question, true),
-        false => None,
-    })
-}
-
-fn check_blackboard_with(dir: &Path, ask: impl Fn(&str) -> Option<bool>) -> Result<bool> {
-    let mut is_intact = true;
-    for file in crate::harness::board::state::changed_files(dir)? {
-        match ask(&format!(
-            "`{file}` was changed outside PenPen. Keep the change?"
-        )) {
-            Some(true) => crate::harness::board::state::record_checksum(dir, &file)?,
-            Some(false) => {
-                crate::harness::board::state::unlock_file(dir, &file)?;
-                say!(
-                    Warning,
-                    "`{file}` is unlocked: its phase has to be validated again."
-                );
-                is_intact = false;
-            }
-            None => bail!(
-                "`{file}` was changed outside PenPen, and you did not say whether to keep the \
-                 change. Its lock is as it was, and nothing goes on until you answer"
-            ),
-        }
-    }
-    Ok(is_intact)
 }
 
 /// Prepares the blackboard files, locks, and Plan-lane sessions/explorations for the
@@ -981,7 +948,7 @@ mod tests {
             record_checksum(&dir, "specs.yaml").unwrap();
             write(dir.join("specs.yaml"), "objectives: []\n# changed\n").unwrap();
 
-            let checked = super::check_blackboard_with(&dir, |_| answer);
+            let checked = crate::harness::flow::gate::check_blackboard_with(&dir, |_| answer);
             assert_eq!(
                 spec_state(&dir).unwrap().status,
                 Some(expected),
