@@ -36,7 +36,7 @@ fn stale_deliverables_notice(dir: &std::path::Path) -> Option<String> {
 pub(super) fn plan_kickoff_message(dir: &std::path::Path, resume: bool) -> String {
     let mut message = match resume {
         true => "Continue planning from where you were.".to_string(),
-        false => crate::harness::phase_kickoff("plan").to_string(),
+        false => crate::harness::flow::phases::phase_kickoff("plan").to_string(),
     };
     if let Some(notice) = stale_deliverables_notice(dir) {
         message.push_str("\n\n");
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn plan_kickoff_message_prioritizes_stale_deliverables() {
         let dir = tmp_bb("plan-kickoff-stale");
-        let base = crate::harness::phase_kickoff("plan");
+        let base = crate::harness::flow::phases::phase_kickoff("plan");
         assert_eq!(super::plan_kickoff_message(&dir, false), base);
         assert_eq!(
             super::plan_kickoff_message(&dir, true),

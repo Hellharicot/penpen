@@ -550,7 +550,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
             );
             return Ok(false);
         }
-        crate::harness::prepare_plan_phase(&dir, start_phase)?;
+        crate::harness::flow::phases::prepare_plan_phase(&dir, start_phase)?;
     }
     let increment_id = crate::harness::board::increments::current(&dir)?.map(|v| v.id);
     if let Some(increment) = increment_id.as_deref() {
@@ -657,7 +657,8 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
                         return step(&format!("failed: {err:#}"));
                     }
                     let _ = crate::harness::flow::routing::purge_phase_ram(config, "audit");
-                    if let Err(err) = crate::harness::prepare_plan_phase(&dir, "plan") {
+                    if let Err(err) = crate::harness::flow::phases::prepare_plan_phase(&dir, "plan")
+                    {
                         about("");
                         return step(&format!("failed: {err:#}"));
                     }
@@ -724,7 +725,7 @@ async fn run_plan_audit(
     let has_session = !fresh && load_pilot_session(dir, "audit").is_some();
     let mut message = match has_session {
         true => "Continue the audit from where you were.".to_string(),
-        false => crate::harness::phase_kickoff("audit").to_string(),
+        false => crate::harness::flow::phases::phase_kickoff("audit").to_string(),
     };
     loop {
         crate::harness::set_dev_pilot(config, "_auditor");
@@ -870,7 +871,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
         .unwrap_or_default();
     // Only clear the planner's session — never wipe Build's attempts/tester or Design's specifier.
     crate::harness::flow::routing::purge_phase_ram(config, "plan")?;
-    crate::harness::open_next_increment(&dir)?;
+    crate::harness::flow::phases::open_next_increment(&dir)?;
     if crate::harness::lane::current() == crate::harness::lane::Lane::Design {
         crate::harness::flow::routing::reset_design_prompt_state();
         crate::harness::set_dev_pilot(config, "_specifier");
@@ -1273,7 +1274,7 @@ fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "review");
     let _ =
         crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(dir, "review");
-    crate::harness::apply_phase_command("specs")?;
+    crate::harness::flow::phases::apply_phase_command("specs")?;
     crate::harness::flow::routing::purge_ram(config)?;
     crate::harness::flow::routing::set_next_prompted(false);
     let start = crate::harness::flow::phases::start_phase_pilot("specs")?;
@@ -1354,7 +1355,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
                 &[("gate", "SKIPPED")],
             )?;
             say!(Done, "Audit skipped.");
-            crate::harness::prepare_plan_phase(dir, "plan")?;
+            crate::harness::flow::phases::prepare_plan_phase(dir, "plan")?;
             start_plan(config, "plan", false)?;
             return Ok(());
         }
@@ -1368,7 +1369,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
                 "audit.md",
                 &[("gate", "APPROVED")],
             )?;
-            crate::harness::prepare_plan_phase(dir, "plan")?;
+            crate::harness::flow::phases::prepare_plan_phase(dir, "plan")?;
             start_plan(config, "plan", false)?;
             return Ok(());
         }
@@ -1381,7 +1382,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
                     &[("gate", "SKIPPED")],
                 )?;
                 say!(Done, "Audit skipped (`code.audit: never`).");
-                crate::harness::prepare_plan_phase(dir, "plan")?;
+                crate::harness::flow::phases::prepare_plan_phase(dir, "plan")?;
             }
             "plan"
         } else {

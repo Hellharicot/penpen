@@ -94,7 +94,7 @@ pub(super) async fn final_review(
     about("");
     note(config, "final_review_start", "");
     say!(Next, "_reviewer reviews the whole branch");
-    let mut message = crate::harness::phase_kickoff("review").to_string();
+    let mut message = crate::harness::flow::phases::phase_kickoff("review").to_string();
     if crate::harness::board::increments::current(dir)?.is_some_and(|v| !v.planned) {
         message += " A newer increment is being designed meanwhile: review what was built.";
     }

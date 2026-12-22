@@ -1643,7 +1643,7 @@ mod tests {
         .unwrap();
 
         // Opening the next increment resets global architecture.md back to DRAFT.
-        crate::harness::open_next_increment(&dir).unwrap();
+        crate::harness::flow::phases::open_next_increment(&dir).unwrap();
         assert!(!architecture_approved(&dir).unwrap());
         assert!(architecture_approved_for_deliverable(&dir, &d_id).unwrap());
 

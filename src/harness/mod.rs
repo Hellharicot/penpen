@@ -14,14 +14,12 @@ pub mod workspace;
 
 use crate::chat::AppContext;
 use crate::config::WorkingMode;
-use crate::harness::board::setup::ensure_blackboard_file;
 use crate::harness::board::setup::ensure_git_integrity;
 use crate::harness::board::setup::init_blackboard;
 pub use crate::harness::board::setup::record_repo_state;
-use crate::harness::board::state;
-use crate::harness::board::transitions::update_state_typed;
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::flow::gate::check_blackboard;
+pub use crate::harness::flow::phases::phase_kickoff;
 use crate::harness::workspace::archive::archive_session;
 use crate::harness::workspace::archive::delete_session;
 use crate::harness::workspace::git::checkout_workbench;
@@ -49,37 +47,6 @@ use anyhow::Result;
 use anyhow::bail;
 use std::env;
 use std::path::Path;
-
-/// The plan of an increment is approved: the build takes it, and the design goes back to
-/// the specs, for the next increment. Its locks belong to the next one.
-pub fn open_next_increment(dir: &Path) -> Result<()> {
-    update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        "specs.yaml",
-        &[("status", "DRAFT")],
-    )?;
-    let audit = [("verdict", "PENDING"), ("gate", "PENDING")];
-    update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        "audit.md",
-        &audit,
-    )?;
-    update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        "architecture.md",
-        &[("status", "DRAFT")],
-    )?;
-    update_state_typed(
-        &crate::harness::flow::actor::capture(),
-        dir,
-        "backlog.yaml",
-        &[("status", "DRAFT")],
-    )?;
-    crate::harness::board::state::set_active_phase(dir, "specs")
-}
 
 /// Shared by every test that changes the cwd, which belongs to the whole process.
 #[cfg(test)]
@@ -425,245 +392,13 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     Ok(())
 }
 
-pub fn phase_kickoff(phase: &str) -> &'static str {
-    match phase {
-        "specs" => {
-            "From `specs.yaml` (`DRAFT`) on the blackboard, invite the user to state their idea and refine it with them until you have a complete, verifiable spec, which you write to `specs.yaml` via `add_spec`/`update_spec`."
-        }
-        "audit" => {
-            "From `specs.yaml` (`LOCKED`) on the blackboard, check the spec against the actual repository and give your verdict in `audit.md`."
-        }
-        "plan" => {
-            "From `specs.yaml` (`LOCKED`) and `architecture.md` on the blackboard, cut the work into deliverables (`add_deliverable`), have the `T-x` tasks of each one produced in `backlog.yaml` (via `dispatch_backlogger`, one deliverable per call), and validate the coverage of the `specs.yaml` objectives before `finish_backlog` (which requires `architecture: APPROVED` + `specs: LOCKED` + `gate: APPROVED` or `SKIPPED` + a complete plan, which the build then takes)."
-        }
-        "exec" => {
-            "From `backlog.yaml` (`APPROVED`) on the blackboard, run the `pending` tasks in order via `_dev` until the backlog is exhausted."
-        }
-        "review" => {
-            "From `specs.yaml` and the diff of the work branch, assess compliance and give your verdict in `review.md`."
-        }
-        _ => "",
-    }
-}
-
-/// Prepares the blackboard files, locks, and Plan-lane sessions/explorations for the
-/// background Plan lane (`"audit"` or `"plan"`) without touching Design or Build state.
-pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
-    check_blackboard(dir)?;
-    let specs = dir.join("specs.yaml");
-    if !specs.exists() {
-        bail!(
-            "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
-            specs.display()
-        );
-    }
-    match phase {
-        "audit" => {
-            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "audit");
-            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
-                dir, "audit",
-            );
-            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
-            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
-                dir, "plan",
-            );
-            ensure_blackboard_file(dir, "audit.md")?;
-            crate::harness::board::folders::clear_plan_explorations(dir);
-            update_state_typed(
-                &crate::harness::flow::actor::capture(),
-                dir,
-                "specs.yaml",
-                &[("status", "LOCKED")],
-            )?;
-            update_state_typed(
-                &crate::harness::flow::actor::capture(),
-                dir,
-                "audit.md",
-                &[("verdict", "PENDING"), ("gate", "PENDING")],
-            )?;
-            if dir.join("architecture.md").exists() {
-                update_state_typed(
-                    &crate::harness::flow::actor::capture(),
-                    dir,
-                    "architecture.md",
-                    &[("status", "DRAFT")],
-                )?;
-            }
-            if dir.join("backlog.yaml").exists() {
-                update_state_typed(
-                    &crate::harness::flow::actor::capture(),
-                    dir,
-                    "backlog.yaml",
-                    &[("status", "DRAFT")],
-                )?;
-            }
-        }
-        "plan" => {
-            let _ = crate::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
-            let _ = crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
-                dir, "plan",
-            );
-            crate::harness::board::backlog::ensure_backlog_file(dir)?;
-            ensure_blackboard_file(dir, "architecture.md")?;
-            crate::harness::board::folders::clear_plan_explorations(dir);
-            update_state_typed(
-                &crate::harness::flow::actor::capture(),
-                dir,
-                "specs.yaml",
-                &[("status", "LOCKED")],
-            )?;
-            let audit = crate::harness::board::state::audit_state(dir)?;
-            let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
-            let gate = match audit.gate {
-                Some(state::Gate::Approved | state::Gate::Skipped) => None,
-                _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
-                _ => Some("SKIPPED"),
-            };
-            if let Some(gate) = gate {
-                update_state_typed(
-                    &crate::harness::flow::actor::capture(),
-                    dir,
-                    "audit.md",
-                    &[("gate", gate)],
-                )?;
-            }
-            update_state_typed(
-                &crate::harness::flow::actor::capture(),
-                dir,
-                "backlog.yaml",
-                &[("status", "DRAFT")],
-            )?;
-            if let Some(id) = crate::harness::board::increments::planning_id(
-                &crate::harness::flow::actor::capture(),
-                dir,
-            )? {
-                crate::harness::board::increments::ensure_increment_architecture(dir, &id)?;
-            }
-            if dir.join("review.md").exists() && !crate::harness::flow::build::is_running() {
-                update_state_typed(
-                    &crate::harness::flow::actor::capture(),
-                    dir,
-                    "review.md",
-                    &[("verdict", "PENDING")],
-                )?;
-            }
-        }
-        other => bail!("Plan lane only runs `audit` or `plan`, got `{other}`"),
-    }
-    crate::harness::board::state::set_active_phase(dir, phase)?;
-    Ok(())
-}
-
-pub fn apply_phase_command(phase: &str) -> Result<()> {
-    let dir = project_harness_dir()?;
-    check_blackboard(&dir)?;
-    let specs = dir.join("specs.yaml");
-    if !specs.exists() {
-        bail!(
-            "Blackboard not initialized (`{}` missing). Enter CODE mode first.",
-            specs.display()
-        );
-    }
-    // Coming back to the old phase later must start from a fresh session.
-    if let Ok(old_phase) = crate::harness::board::state::current_phase(&dir)
-        && let Some(name) = crate::harness::agents::pilot_session::phase_session_name(old_phase)
-    {
-        let _ = crate::harness::agents::pilot_session::delete_pilot_session(&dir, name);
-        let _ =
-            crate::harness::agents::pilot_session::delete_subagent_sessions_for_phase(&dir, name);
-    }
-    let phase_files: &[&str] = match phase {
-        "specs" => &[],
-        "audit" => &["audit.md"],
-        "plan" => &["backlog.yaml", "architecture.md"],
-        // Each deliverable has its own, made as it is built.
-        "exec" => &[],
-        "review" => &["review.md"],
-        other => bail!("Unknown phase command `:{other}`"),
-    };
-    for f in phase_files {
-        if f.ends_with(".yaml") {
-            crate::harness::board::backlog::ensure_backlog_file(&dir)?;
-        } else {
-            ensure_blackboard_file(&dir, f)?;
-        }
-    }
-    crate::harness::board::folders::clear_explorations(
-        &crate::harness::flow::actor::capture(),
-        &dir,
-    );
-    let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
-        update_state_typed(
-            &crate::harness::flow::actor::capture(),
-            path.parent().unwrap_or(Path::new(".")),
-            &path.file_name().unwrap_or_default().to_string_lossy(),
-            updates,
-        )
-    };
-    let update_if_exists = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
-        if path.exists() {
-            update(path, updates)?;
-        }
-        Ok(())
-    };
-    match phase {
-        "specs" => {
-            update(&specs, &[("status", "DRAFT")])?;
-            // Also without the file: a skip is only in `state.yaml`.
-            update(
-                &dir.join("audit.md"),
-                &[("gate", "PENDING"), ("verdict", "PENDING")],
-            )?;
-            update_if_exists(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
-            update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
-        }
-        "audit" => {
-            update(&specs, &[("status", "LOCKED")])?;
-            update(
-                &dir.join("audit.md"),
-                &[("verdict", "PENDING"), ("gate", "PENDING")],
-            )?;
-        }
-        "plan" => {
-            update(&specs, &[("status", "LOCKED")])?;
-            // Without a verdict on these specs, any `audit.md` is of earlier ones.
-            let audit = crate::harness::board::state::audit_state(&dir)?;
-            let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
-            let gate = match audit.gate {
-                Some(state::Gate::Approved | state::Gate::Skipped) => None,
-                _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
-                _ => Some("SKIPPED"),
-            };
-            if let Some(gate) = gate {
-                update(&dir.join("audit.md"), &[("gate", gate)])?;
-            }
-            update(&dir.join("backlog.yaml"), &[("status", "DRAFT")])?;
-            update_if_exists(&dir.join("review.md"), &[("verdict", "PENDING")])?;
-        }
-        // `check_exec` already requires an APPROVED backlog. A finished deliverable keeps
-        // its summary.
-        "exec" => {}
-        "review" => {
-            update(&specs, &[("status", "LOCKED")])?;
-            update(&dir.join("review.md"), &[("verdict", "PENDING")])?;
-        }
-        _ => unreachable!(),
-    }
-    // Each review has its own tests.
-    crate::harness::board::state::set_tester_ran_tests(&dir, false)?;
-    // Wins over the phase deduced from the locks.
-    crate::harness::board::state::set_active_phase(&dir, phase)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, ensure_blackboard_file,
-        init_blackboard, update_state_typed,
-    };
+    use super::{CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, init_blackboard};
+    use crate::harness::board::setup::ensure_blackboard_file;
     use crate::harness::board::setup::verify_git_integrity;
     use crate::harness::board::state::read_state_file;
+    use crate::harness::board::transitions::update_state_typed;
     use crate::harness::workspace::git::repo_fingerprint;
     use crate::utils::timestamp;
     use std::fs::create_dir_all;

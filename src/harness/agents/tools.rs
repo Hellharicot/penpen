@@ -1377,7 +1377,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(current_phase(&dir).unwrap(), Phase::Phase3Plan);
-            crate::harness::apply_phase_command("plan").unwrap();
+            crate::harness::flow::phases::apply_phase_command("plan").unwrap();
             let audit = read_state_file(&dir, "audit.md").unwrap();
             assert!(
                 audit.contains(&("gate".into(), "SKIPPED".into())),
@@ -1412,7 +1412,7 @@ mod tests {
             assert!(finished["error"].is_null(), "{finished}");
 
             std::fs::remove_file(dir.join("audit.md")).unwrap();
-            crate::harness::apply_phase_command("specs").unwrap();
+            crate::harness::flow::phases::apply_phase_command("specs").unwrap();
             let audit = read_state_file(&dir, "audit.md").unwrap();
             assert!(
                 audit.contains(&("gate".into(), "PENDING".into())),
@@ -1424,9 +1424,9 @@ mod tests {
 
     #[test]
     fn the_plan_skips_an_audit_without_a_verdict_on_these_specs() {
-        use crate::harness::apply_phase_command;
         use crate::harness::board::state::read_state_file;
         use crate::harness::board::transitions::update_state_typed;
+        use crate::harness::flow::phases::apply_phase_command;
         in_repository("plan-without-audit", |_| {
             let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::board::setup::init_blackboard(&dir, "main").unwrap();
@@ -1512,7 +1512,7 @@ mod tests {
             run::build_and_approve(&dir, "D-1").unwrap();
             assert!(crate::harness::agents::control::execution_approved(&dir).unwrap());
             // Entering the execution again keeps what is finished.
-            crate::harness::apply_phase_command("exec").unwrap();
+            crate::harness::flow::phases::apply_phase_command("exec").unwrap();
             assert!(crate::harness::agents::control::execution_approved(&dir).unwrap());
             let listed = run("_specifier", "read_execution", json!({}));
             assert_eq!(listed["deliverables"][0]["summary"], true, "{listed}");
