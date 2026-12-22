@@ -1,17 +1,19 @@
 //! The tasks of a deliverable, up to their commits.
 use crate::chat::AppContext;
 use crate::config::settings::AskBefore;
-use crate::harness::agents::lead::{self, Route};
+use crate::harness::agents::lead;
+use crate::harness::agents::lead::Route;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{
     BacklogTask, accept_task, load_backlog, next_task_in, read_task, waiting_tasks,
 };
 use crate::harness::board::run::TaskStatus;
-use crate::harness::flow::approval::{Decision, ask_commit};
+use crate::harness::decision::Decision;
+use crate::harness::flow::approval::ask_commit;
 use crate::harness::flow::routing::is_aborted;
-use crate::harness::{
-    CommitType, conventional_subject, git_commit_task, is_git_dirty, project_harness_dir, repo_root,
-};
+use crate::harness::workspace::commit::git_commit_task;
+use crate::harness::workspace::git::{CommitType, conventional_subject, is_git_dirty, repo_root};
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::AbortSignal;
 use crate::utils::icons::OK;
 use crate::utils::mascot::{self, Eye};
@@ -49,7 +51,7 @@ pub async fn run_tasks(
         attempts::use_limits(&config.settings.harness_limits());
         crate::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         if current_task.as_deref() != Some(task.id.as_str()) {
-            crate::harness::board::blackboard::clear_explorations(&dir);
+            crate::harness::agents::blackboard_tools::clear_explorations(&dir);
             current_task = Some(task.id.clone());
         }
         let subject = lead::Subject::task(&task);
@@ -172,7 +174,7 @@ async fn commit_task(
     let mode = config.settings.auto_mode();
     if ask_before != AskBefore::Merge && !mode.auto_approves_commits() {
         let dir = project_harness_dir()?;
-        let scope = crate::harness::task_scope(&dir, task);
+        let scope = crate::harness::workspace::commit::task_scope(&dir, task);
         let message = conventional_subject(commit_type, &scope, &task.title);
         let decision = ask_commit(&config.settings, &repo_root()?, &message, false).await?;
         if !matches!(decision, Decision::Commit { .. }) {

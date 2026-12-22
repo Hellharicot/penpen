@@ -2,7 +2,8 @@
 use crate::chat::AppContext;
 use crate::config::settings::AskBefore;
 use crate::function::truncate_tool_output_with;
-use crate::harness::agents::lead::{self, Route};
+use crate::harness::agents::lead;
+use crate::harness::agents::lead::Route;
 use crate::harness::agents::outline::head_commit;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{
@@ -10,9 +11,10 @@ use crate::harness::board::backlog::{
     load_deliverables, next_deliverable, waiting_tasks,
 };
 use crate::harness::board::folders::execution_file;
-use crate::harness::board::run::{self, DeliverableStatus};
-use crate::harness::project_harness_dir;
+use crate::harness::board::run;
+use crate::harness::board::run::DeliverableStatus;
 use crate::harness::sandbox::oracle::run_acceptance_command;
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::OK;
 use crate::utils::mascot::{self, Eye};
 use crate::utils::ui::{say, show};
@@ -420,7 +422,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

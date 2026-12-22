@@ -27,32 +27,32 @@ const EVENT_COLUMN: usize = 5;
 
 /// What the rows logged from now on are about, such as `I-1` or `D-2/T-5`, for each lane:
 /// design (`specs`), plan (`audit`/`plan`), and build (`exec`/`review`).
-static SUBJECT: Mutex<[String; crate::harness::flow::lane::Lane::COUNT]> =
+static SUBJECT: Mutex<[String; crate::harness::lane::Lane::COUNT]> =
     Mutex::new([String::new(), String::new(), String::new()]);
 
 /// The active phase of each lane, so design (`Phase 1`), plan (`Phase 2..3`), and build
 /// (`Phase 4..5`) do not stamp each other's rows with another lane's phase from `state.yaml`.
 static PHASE: Mutex<
-    [Option<crate::harness::board::state::Phase>; crate::harness::flow::lane::Lane::COUNT],
+    [Option<crate::harness::board::state::Phase>; crate::harness::lane::Lane::COUNT],
 > = Mutex::new([None, None, None]);
 
 pub fn set_subject(subject: &str) {
-    let lane = crate::harness::flow::lane::current().index();
+    let lane = crate::harness::lane::current().index();
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane] = subject.to_string();
 }
 
 pub fn current_subject() -> String {
-    let lane = crate::harness::flow::lane::current().index();
+    let lane = crate::harness::lane::current().index();
     SUBJECT.lock().unwrap_or_else(|v| v.into_inner())[lane].clone()
 }
 
 pub fn set_phase(phase: crate::harness::board::state::Phase) {
-    let lane = crate::harness::flow::lane::current().index();
+    let lane = crate::harness::lane::current().index();
     PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane] = Some(phase);
 }
 
 pub fn current_phase() -> Option<crate::harness::board::state::Phase> {
-    let lane = crate::harness::flow::lane::current().index();
+    let lane = crate::harness::lane::current().index();
     PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane]
 }
 
@@ -72,7 +72,7 @@ pub fn append_activity(
     total_tokens: u64,
     cost_usd: f64,
 ) -> Result<()> {
-    let lane = crate::harness::flow::lane::current().as_str();
+    let lane = crate::harness::lane::current().as_str();
     let subject = current_subject();
     append_activity_row(
         dir,
@@ -163,7 +163,7 @@ pub fn log_event(
     if !activity_log_enabled(harness) {
         return;
     }
-    let Ok(dir) = crate::harness::project_harness_dir() else {
+    let Ok(dir) = crate::harness::workspace::project::project_harness_dir() else {
         return;
     };
     let phase = current_phase_str(&dir);
@@ -328,7 +328,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "penpen-activity-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -377,7 +377,7 @@ mod tests {
         let design_phase = super::current_phase_str(&dir);
         assert_eq!(design_phase, "Phase 1 (Spec)");
         let dir_build = dir.clone();
-        let handle = crate::harness::flow::lane::spawn_build(
+        let handle = crate::harness::flow::lanes::spawn_build(
             &crate::chat::AppContext::default(),
             move |_| async move {
                 super::set_phase(crate::harness::board::state::Phase::Phase4Exec);
@@ -549,7 +549,7 @@ mod tests {
         set_phase(Phase::Phase1Spec);
 
         let (tx_p, rx_p) = std::sync::mpsc::channel();
-        let plan_h = crate::harness::flow::lane::spawn_plan(
+        let plan_h = crate::harness::flow::lanes::spawn_plan(
             &crate::chat::AppContext::default(),
             move |_| async move {
                 set_subject("I-2");
@@ -557,14 +557,14 @@ mod tests {
                 tx_p.send((
                     current_subject(),
                     current_phase(),
-                    crate::harness::flow::lane::current().as_str(),
+                    crate::harness::lane::current().as_str(),
                 ))
                 .unwrap();
             },
         )
         .unwrap();
         let (tx_b, rx_b) = std::sync::mpsc::channel();
-        let build_h = crate::harness::flow::lane::spawn_build(
+        let build_h = crate::harness::flow::lanes::spawn_build(
             &crate::chat::AppContext::default(),
             move |_| async move {
                 set_subject("D-1/T-3");
@@ -572,7 +572,7 @@ mod tests {
                 tx_b.send((
                     current_subject(),
                     current_phase(),
-                    crate::harness::flow::lane::current().as_str(),
+                    crate::harness::lane::current().as_str(),
                 ))
                 .unwrap();
             },

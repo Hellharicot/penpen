@@ -1,6 +1,7 @@
 //! Sync/async bridge between PenPen's `Ui` trait and the Ratatui event loop.
 use super::event::{ChatTabId, CircuitId, PromptRequest, StreamChunk, TuiEvent};
-use crate::harness::flow::lane;
+use crate::harness::flow::lanes;
+use crate::harness::lane;
 use crate::utils::style::Line;
 use crate::utils::ui::{Message, Pick, Terminal, Ui};
 
@@ -138,7 +139,7 @@ impl TuiHandle {
     ) -> Option<T> {
         let (reply_tx, reply_rx) = sync_channel(1);
         let request = make(reply_tx);
-        let global = lane::global_prompts() || is_command_mode();
+        let global = lanes::global_prompts() || is_command_mode();
         if self
             .tx
             .send(TuiEvent::Prompt {
@@ -233,7 +234,7 @@ pub fn current_circuit() -> CircuitId {
     match lane::current() {
         lane::Lane::Plan => CircuitId::Plan,
         lane::Lane::Build => {
-            if lane::build_in_review() {
+            if lanes::build_in_review() {
                 CircuitId::Review
             } else {
                 CircuitId::Build
@@ -550,7 +551,7 @@ mod tests {
         let (handle, mut rx) = TuiHandle::channel();
         let ui = TuiUi::new(handle);
         let thread =
-            crate::harness::flow::lane::spawn_build(&AppContext::default(), move |_| async move {
+            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
                 assert!(ui.shows_streams());
                 ui.show(Message::Text("from build".into()));
                 ui.stream_thinking("pondering");
@@ -635,7 +636,7 @@ mod tests {
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
         let thread =
-            crate::harness::flow::lane::spawn_plan(&AppContext::default(), move |_| async move {
+            crate::harness::flow::lanes::spawn_plan(&AppContext::default(), move |_| async move {
                 ui_clone.show(Message::Text("from plan".into()));
                 assert!(ui_clone.step("I-1: auditing specs"));
                 ui_clone.cancel_plan_prompts();
@@ -703,7 +704,7 @@ mod tests {
         let (handle, mut rx) = TuiHandle::channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
-        let thread = crate::harness::flow::lane::spawn_build(
+        let thread = crate::harness::flow::lanes::spawn_build(
             &AppContext::default(),
             move |ctx| async move {
                 crate::harness::set_dev_pilot(&ctx, "_lead");
@@ -759,8 +760,8 @@ mod tests {
         let (handle, mut rx) = TuiHandle::channel();
         let ui = TuiUi::new(handle);
         let thread =
-            crate::harness::flow::lane::spawn_build(&AppContext::default(), move |_| async move {
-                let _global = crate::harness::flow::lane::global_prompts_guard();
+            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
+                let _global = crate::harness::flow::lanes::global_prompts_guard();
                 let picked = tokio::task::spawn_blocking(move || {
                     ui.choose(
                         "Work finished",

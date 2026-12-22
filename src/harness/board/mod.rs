@@ -2,7 +2,6 @@
 
 pub mod attempts;
 pub mod backlog;
-pub mod blackboard;
 pub mod folders;
 pub mod inbox;
 pub mod increments;

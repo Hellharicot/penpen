@@ -1,7 +1,8 @@
 //! The rows the pipeline writes in `logs.csv`.
 use crate::chat::AppContext;
-use crate::harness::board::run::{self, DeliverableStatus};
-use crate::harness::project_harness_dir;
+use crate::harness::board::run;
+use crate::harness::board::run::DeliverableStatus;
+use crate::harness::workspace::project::project_harness_dir;
 
 use anyhow::Result;
 

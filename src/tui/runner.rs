@@ -1049,7 +1049,7 @@ pub async fn run(
     if let Some(dir) = harness::logs::activity::resolve_exit_log_dir(
         code_enabled,
         has_new_log,
-        harness::project_harness_dir().ok(),
+        harness::workspace::project::project_harness_dir().ok(),
         last_archive,
     ) {
         harness::logs::activity::print_and_save_summary(&dir);
@@ -1403,7 +1403,7 @@ fn read_status_snapshot(registry: &TabRegistry) -> StatusSnapshot {
     let harness_cfg = config.settings.harness.read();
     let is_dev = registry.is_dev;
     let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lane::build_in_review();
+    let in_review = build_active && harness::flow::lanes::build_in_review();
     StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -1437,7 +1437,7 @@ fn try_read_status_snapshot(registry: &TabRegistry) -> Option<StatusSnapshot> {
     let harness_cfg = config.settings.harness.try_read()?;
     let is_dev = registry.is_dev;
     let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lane::build_in_review();
+    let in_review = build_active && harness::flow::lanes::build_in_review();
     Some(StatusSnapshot {
         segments: conv.status_segments(),
         style: tui.status_style.clone(),
@@ -1481,7 +1481,7 @@ fn refresh_settings_into_status(config: &AppContext, status: &mut StatusSnapshot
         status.code_split = harness_cfg.split.clone();
     }
     let build_active = harness::flow::build::is_running();
-    let in_review = build_active && harness::flow::lane::build_in_review();
+    let in_review = build_active && harness::flow::lanes::build_in_review();
     status.plan_running = harness::flow::plan::is_running();
     status.build_running = build_active && !in_review;
     status.review_running = in_review;

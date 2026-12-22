@@ -46,7 +46,7 @@ pub fn pinned_explorations_dir(dir: &Path) -> PathBuf {
 }
 
 pub fn explorations_dir(dir: &Path) -> PathBuf {
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
         return plan_explorations_dir(dir);
     }
     dir.join(working_file(dir, "explorations"))
@@ -81,7 +81,7 @@ mod tests {
         // Plan lane uses its own explorations folder even while a deliverable is building.
         let dir_for_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::harness::flow::lane::spawn_plan(
+        let handle = crate::harness::flow::lanes::spawn_plan(
             &crate::chat::AppContext::default(),
             move |_| async move {
                 tx.send(explorations_dir(&dir_for_plan)).unwrap();

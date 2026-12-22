@@ -1,6 +1,6 @@
 //! The review of the whole branch.
 use crate::chat::AppContext;
-use crate::harness::board::run::{self};
+use crate::harness::board::run;
 use crate::harness::board::state::Verdict;
 use crate::harness::flow::close::current_review_verdict;
 use crate::utils::ui::{say, show};

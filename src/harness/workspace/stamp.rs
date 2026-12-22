@@ -7,7 +7,7 @@
 use crate::config::settings::{AskBefore, CommitSignature, HarnessSettings};
 use crate::harness::board::backlog::BacklogTask;
 use crate::harness::board::run::{DeliverableRun, DeliverableStatus, deliverable_run};
-use crate::harness::flow::approval::Decision;
+use crate::harness::decision::Decision;
 use crate::utils::mascot::{Eye, still};
 
 use anyhow::Result;

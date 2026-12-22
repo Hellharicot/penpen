@@ -1,9 +1,9 @@
 //! The tools pilots use to drive the phases, and those that ask the user a question.
 //! None of them moves to the next phase: that is done with `:next`.
-use crate::harness::CommitType;
 use crate::harness::board::attempts::{forget_task, record_failure, report_scope_gap};
 use crate::harness::board::state::{Phase, Status, update_state_typed};
-use crate::harness::git_commit_task;
+use crate::harness::workspace::commit::git_commit_task;
+use crate::harness::workspace::git::CommitType;
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -37,11 +37,11 @@ pub fn eval_control_tool_in(
 ) -> Result<Value> {
     use serde_json::json;
     // Read before the tool runs: `finish_backlog` would already make it Phase 4.
-    let phase_before = crate::harness::project_harness_dir()
+    let phase_before = crate::harness::workspace::project::project_harness_dir()
         .map(|dir_h| crate::harness::logs::activity::current_phase_str(&dir_h))
         .unwrap_or_default();
     let log_phase_transition = |tool: &str, detail: &str| {
-        if let Ok(dir_h) = crate::harness::project_harness_dir() {
+        if let Ok(dir_h) = crate::harness::workspace::project::project_harness_dir() {
             let phase = phase_before.clone();
             let _ = crate::harness::logs::activity::append_activity(
                 &dir_h,
@@ -821,8 +821,9 @@ pub fn report_task(
                 "" => &task.title,
                 title => title,
             };
-            let scope = crate::harness::task_scope(dir, &task);
-            let commit_message = crate::harness::conventional_subject(commit_type, &scope, title);
+            let scope = crate::harness::workspace::commit::task_scope(dir, &task);
+            let commit_message =
+                crate::harness::workspace::git::conventional_subject(commit_type, &scope, title);
             let committed = git_commit_task(dir, task_id, commit_type, title, summary)?;
             forget_task(task_id);
             Ok(TaskReport {
@@ -943,7 +944,7 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "penpen-control-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -1033,7 +1034,8 @@ mod tests {
     fn a_deliverable_review_sorts_defects_from_spec_gaps() {
         use super::{Defect, finish_deliverable_review};
         use crate::harness::board::backlog::{PlannedTask, planned, save_tasks};
-        use crate::harness::board::run::{self, DeliverableStatus};
+        use crate::harness::board::run;
+        use crate::harness::board::run::DeliverableStatus;
         let dir = temp_dir("deliverable-review");
         let task = PlannedTask {
             covers: vec!["OBJ-1".into()],
@@ -1079,7 +1081,8 @@ mod tests {
     fn the_final_review_has_its_defects_corrected_in_a_new_deliverable() {
         use super::{Defect, finish_final_review, settle_final_defects};
         use crate::harness::board::backlog::{Deliverable, add_deliverable, load_deliverables};
-        use crate::harness::board::run::{self, DeliverableStatus};
+        use crate::harness::board::run;
+        use crate::harness::board::run::DeliverableStatus;
         let dir = temp_dir("final-review");
         phase4_blackboard(&dir);
         let deliverable = |covers: &[&str], acceptance: &str| Deliverable {
@@ -1162,9 +1165,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -1179,7 +1180,7 @@ mod tests {
             .unwrap();
         finish_architecture(&dir).unwrap();
         crate::harness::board::increments::ensure_increment_architecture(&dir, "I-1").unwrap();
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = Reset;
         crate::harness::board::backlog::add_deliverable(
@@ -1524,9 +1525,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -1541,7 +1540,7 @@ mod tests {
 
         // Simulate user editing the live architecture while Plan edits the increment copy.
         std::fs::write(dir.join("architecture.md"), "# User Edited Live\n").unwrap();
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = Reset;
         let inc_arch = crate::harness::board::increments::increment_folder(&dir, "I-1")

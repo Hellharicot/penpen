@@ -200,7 +200,7 @@ impl HarnessProgress {
 
 /// Reads a best-effort macro progress snapshot from the active project harness directory.
 pub fn current_snapshot() -> Option<HarnessProgress> {
-    let dir = crate::harness::project_harness_dir().ok()?;
+    let dir = crate::harness::workspace::project::project_harness_dir().ok()?;
     if !dir.is_dir() {
         return None;
     }

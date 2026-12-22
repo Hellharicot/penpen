@@ -2,12 +2,13 @@
 //! and the menu starts a pilot again. What never calls back into that loop is in `pipeline/`.
 use crate::chat::AppContext;
 use crate::config::settings::AuditMode;
-use crate::harness::agents::lead::{self, Route};
+use crate::harness::agents::lead;
+use crate::harness::agents::lead::Route;
 use crate::harness::agents::pilot_session::load_pilot_session;
 use crate::harness::board::backlog::{
     all_deliverables_finished, has_pending_plan_deliverables, next_deliverable,
 };
-use crate::harness::board::run::{self};
+use crate::harness::board::run;
 use crate::harness::board::specs::{load_specs_yaml, read_specs};
 use crate::harness::board::state::{Phase, Verdict};
 use crate::harness::flow::approval::{print_diff, print_files, printable};
@@ -16,7 +17,8 @@ use crate::harness::flow::close::{
 };
 use crate::harness::flow::gate::{Answer, ask_gate};
 use crate::harness::flow::routing::{is_aborted, route_free_message};
-use crate::harness::{is_git_dirty, project_harness_dir, workbench_branch};
+use crate::harness::workspace::git::{is_git_dirty, workbench_branch};
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::{NEXT, OK};
 use crate::utils::mascot::{self, Eye};
 use crate::utils::ui::{say, show};
@@ -866,7 +868,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
     // Only clear the planner's session — never wipe Build's attempts/tester or Design's specifier.
     crate::harness::flow::routing::purge_phase_ram(config, "plan")?;
     crate::harness::open_next_increment(&dir)?;
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Design {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Design {
         crate::harness::flow::routing::reset_design_prompt_state();
         crate::harness::set_dev_pilot(config, "_specifier");
         say!(
@@ -989,7 +991,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
     else {
         bail!("interrupted (CTRL+C)");
     };
-    let _global_prompts = crate::harness::flow::lane::global_prompts_guard();
+    let _global_prompts = crate::harness::flow::lanes::global_prompts_guard();
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -1241,7 +1243,7 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
 /// With an empty blackboard: nothing is left of the previous one.
 async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     crate::utils::ui::select_design();
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Build {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
         crate::harness::flow::build::request_new_feature();
         say!(
             Next,
@@ -1474,7 +1476,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     use crate::harness::flow::routing::{
         next_prompted, set_next_prompted, set_specs_finished, specs_finished,
     };
-    if crate::harness::flow::lane::current() != crate::harness::flow::lane::Lane::Design {
+    if crate::harness::lane::current() != crate::harness::lane::Lane::Design {
         return Ok(());
     }
     if next_prompted() {
@@ -1525,7 +1527,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

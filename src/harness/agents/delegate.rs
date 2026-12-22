@@ -145,7 +145,7 @@ pub(crate) fn build_delegate_user_message_for_role(
             {
                 return Ok(format!("Answer to your question:\n\n{}", answer.trim()));
             }
-            let dir = crate::harness::project_harness_dir()?;
+            let dir = crate::harness::workspace::project::project_harness_dir()?;
             let tasks = crate::harness::board::backlog::load_backlog(&dir)?;
             let deliverables = crate::harness::board::backlog::load_deliverables(&dir)?;
             let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
@@ -154,7 +154,9 @@ pub(crate) fn build_delegate_user_message_for_role(
             let subject = crate::harness::agents::lead::Subject::acceptance(deliverable, &tasks);
             let failures = crate::harness::board::attempts::describe_failures(id);
             let explorations = if failures.is_empty() {
-                crate::harness::board::blackboard::describe_deliverable_explorations(&dir, id)
+                crate::harness::agents::blackboard_tools::describe_deliverable_explorations(
+                    &dir, id,
+                )
             } else {
                 String::new()
             };
@@ -169,7 +171,7 @@ pub(crate) fn build_delegate_user_message_for_role(
         }
         "dispatch_dev" | "dispatch_fixer" => {
             let task_id = required_task_id(tool, arguments)?;
-            let dir = crate::harness::project_harness_dir()?;
+            let dir = crate::harness::workspace::project::project_harness_dir()?;
             let task = validate_dispatch_task(&dir, &task_id)?;
             if let Some(answer) = arguments["answer"]
                 .as_str()
@@ -179,7 +181,7 @@ pub(crate) fn build_delegate_user_message_for_role(
             }
             let failures = crate::harness::board::attempts::describe_failures(&task_id);
             let explorations = if failures.is_empty() {
-                crate::harness::board::blackboard::describe_deliverable_explorations(
+                crate::harness::agents::blackboard_tools::describe_deliverable_explorations(
                     &dir,
                     &task.deliverable,
                 )
@@ -206,8 +208,10 @@ pub(crate) fn build_delegate_user_message_for_role(
             if id.is_empty() {
                 bail!("Missing required parameter `deliverable` for {tool}");
             }
-            let dir = crate::harness::project_harness_dir()?;
-            crate::harness::board::blackboard::ensure_lead_deliverable_scope(&dir, role, id)?;
+            let dir = crate::harness::workspace::project::project_harness_dir()?;
+            crate::harness::agents::blackboard_tools::ensure_lead_deliverable_scope(
+                &dir, role, id,
+            )?;
             let tasks = crate::harness::board::backlog::load_backlog(&dir)?;
             let deliverables = crate::harness::board::backlog::load_deliverables(&dir)?;
             let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
@@ -242,7 +246,7 @@ pub fn run_subagent_session_with_abort<'a>(
 ) -> SubagentFuture<'a> {
     Box::pin(async move {
         let _servers = ServersGuard;
-        let harness_dir = crate::harness::project_harness_dir().ok();
+        let harness_dir = crate::harness::workspace::project::project_harness_dir().ok();
         let phase_name = crate::harness::logs::activity::current_phase()
             .or_else(|| {
                 harness_dir
@@ -644,8 +648,7 @@ async fn maybe_compress_code_session(
     if abort_signal.as_ref().is_some_and(is_aborted) {
         bail!("Sub-agent `_{role}_` interrupted (CTRL+C)");
     }
-    let is_design =
-        crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Design;
+    let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
     let outcome = tokio::select! {
         biased;
         _ = wait_optional_abort(&abort_signal) => {
@@ -830,8 +833,7 @@ pub(crate) async fn run_subagent_session_inner(
             &functions,
             &crate::utils::current_date(),
         );
-        let is_design =
-            crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Design;
+        let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
         let output = tokio::select! {
             biased;
             _ = wait_optional_abort(&abort_signal) => {
@@ -1033,7 +1035,7 @@ pub async fn eval_delegate_tool(
     dev_state_mut(&mut config.conversation.write())
         .subagent_sessions
         .remove(&session_name);
-    if let Ok(dir) = crate::harness::project_harness_dir()
+    if let Ok(dir) = crate::harness::workspace::project::project_harness_dir()
         && let Ok(phase) = crate::harness::board::state::current_phase(&dir)
         && let Some(phase) = crate::harness::agents::pilot_session::phase_session_name(phase)
     {
@@ -1056,7 +1058,7 @@ async fn outline_task(
     task_id: &str,
     abort_signal: &Option<AbortSignal>,
 ) -> Result<Option<String>> {
-    let dir = crate::harness::project_harness_dir()?;
+    let dir = crate::harness::workspace::project::project_harness_dir()?;
     let task = validate_dispatch_task(&dir, task_id)?;
     if !is_outlined(&task) {
         let project = std::env::current_dir()?;
@@ -1097,7 +1099,7 @@ async fn write_outline(
     let run = crate::harness::board::run::deliverable_run(dir, &task.deliverable)?;
     let project = std::env::current_dir()?;
     let mut request = describe_request_with_cache(dir, &project, &task, &run.changed_since_plan)
-        + &crate::harness::board::blackboard::describe_deliverable_explorations(
+        + &crate::harness::agents::blackboard_tools::describe_deliverable_explorations(
             dir,
             &task.deliverable,
         );
@@ -1198,7 +1200,7 @@ async fn run_delegate(
     );
     let phase = crate::harness::logs::activity::current_phase()
         .or_else(|| {
-            crate::harness::project_harness_dir()
+            crate::harness::workspace::project::project_harness_dir()
                 .ok()
                 .and_then(|dir| crate::harness::board::state::current_phase(&dir).ok())
         })
@@ -2025,7 +2027,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "penpen-subagent-abort-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2090,7 +2092,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!(
             "penpen-lead-bl-scope-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let bb = root.join(".penpen/harness");
         std::fs::create_dir_all(&bb).unwrap();

@@ -296,6 +296,11 @@ pub fn decode_bin<T: serde::de::DeserializeOwned>(data: &[u8]) -> Result<T> {
     Ok(v)
 }
 
+/// The local time, fit for a file name.
+pub fn timestamp() -> String {
+    jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::extract_think_tag;

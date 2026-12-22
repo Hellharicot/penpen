@@ -5,7 +5,8 @@ use crate::chat::AppContext;
 use crate::harness::board::attempts;
 use crate::harness::board::state::{Phase, current_phase};
 use crate::harness::flow::dev_state::dev_state_mut;
-use crate::harness::flow::lane::{self, Lane};
+use crate::harness::lane;
+use crate::harness::lane::Lane;
 use crate::utils::AbortSignal;
 
 use anyhow::{Result, bail};
@@ -107,7 +108,7 @@ pub fn route_free_message(config: &AppContext, message: &str) -> Result<(String,
     if !config.conversation.read().working_mode.is_dev() {
         bail!("Harness routing only applies in CODE mode");
     }
-    let dir = crate::harness::project_harness_dir()?;
+    let dir = crate::harness::workspace::project::project_harness_dir()?;
     let phase = current_phase(&dir)?;
     let pilot = route_target_pilot(phase);
     if pilot.is_empty() {
@@ -131,7 +132,7 @@ pub fn is_aborted(abort_signal: &AbortSignal) -> bool {
 /// `"audit"` or `"plan"`) without disturbing Build's task attempts/tester or Design's specs state.
 pub fn purge_phase_ram(config: &AppContext, phase_name: &str) -> Result<()> {
     config.conversation.write().exit_session()?;
-    if let Ok(dir) = crate::harness::project_harness_dir()
+    if let Ok(dir) = crate::harness::workspace::project::project_harness_dir()
         && !phase_name.is_empty()
     {
         let _ = crate::harness::agents::pilot_session::delete_pilot_session(&dir, phase_name);
@@ -150,7 +151,7 @@ pub fn purge_phase_ram(config: &AppContext, phase_name: &str) -> Result<()> {
 /// feature reset or full phase reset.
 pub fn purge_ram(config: &AppContext) -> Result<()> {
     config.conversation.write().exit_session()?;
-    if let Ok(dir) = crate::harness::project_harness_dir()
+    if let Ok(dir) = crate::harness::workspace::project::project_harness_dir()
         && let Ok(phase) = current_phase(&dir)
         && let Some(name) = crate::harness::agents::pilot_session::phase_session_name(phase)
     {
@@ -191,7 +192,7 @@ mod tests {
 
         let (tx, rx) = std::sync::mpsc::channel();
         let handle =
-            crate::harness::flow::lane::spawn_plan(&AppContext::default(), move |_| async move {
+            crate::harness::flow::lanes::spawn_plan(&AppContext::default(), move |_| async move {
                 assert!(!is_caller_asked(), "plan lane has no caller yet");
                 let plan_caller = Caller::listen();
                 assert!(ask_caller("plan question"));

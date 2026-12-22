@@ -5,20 +5,20 @@ use crate::client::{FunctionDeclaration, ToolCall, ToolResult};
 use crate::config::settings::{AskBefore, AutoMode, DEFAULT_MAX_TOOL_OUTPUT_CHARS, Settings};
 use crate::function::{Toolkit, truncate_tool_output_with};
 use crate::harness::agents::assets::{HARNESS_TOOLS, harness_role_tool_cap, harness_tool_schema};
+use crate::harness::agents::blackboard_tools::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::agents::control::{
     ReplPrompter, UserPrompter, eval_control_tool_in, is_control_tool,
 };
 use crate::harness::agents::delegate::{eval_delegate_tool, is_delegate_tool};
 use crate::harness::agents::outline::check_scope;
 use crate::harness::board::backlog::read_task;
-use crate::harness::board::blackboard::{eval_blackboard_tool, is_blackboard_tool};
 use crate::harness::board::seen::Seen;
 use crate::harness::board::state::{
     Status, load_state, set_tester_ran_tests, simple_state, spec_state,
 };
+use crate::harness::decision::Decision as CommitDecision;
 use crate::harness::flow::approval::{
-    Decision as CommitDecision, MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit,
-    print_diff, printable, tell_refused,
+    MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit, print_diff, printable, tell_refused,
 };
 use crate::harness::flow::dev_state::dev_state;
 use crate::harness::flow::routing::{Caller, ask_caller};
@@ -36,9 +36,9 @@ use crate::harness::sandbox::oracle::{
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::harness::sandbox::test_scope::undo_changes;
 use crate::harness::sandbox::tester::{TesterCopy, current_copy};
-use crate::harness::{
-    BranchGuard, CommitType, conventional_subject, project_harness_dir, repo_root, task_scope,
-};
+use crate::harness::workspace::commit::task_scope;
+use crate::harness::workspace::git::{BranchGuard, CommitType, conventional_subject, repo_root};
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::{ACCEPT, COMMENT, REFUSE, WARNING};
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, IS_STDIN_TERMINAL, confirm, create_abort_signal, select_menu};
@@ -171,7 +171,7 @@ async fn eval_tool(
             .as_str()
             .filter(|s| !s.trim().is_empty())
         && let Ok(dir) = project_harness_dir()
-        && let Err(err) = crate::harness::board::blackboard::ensure_lead_deliverable_scope(
+        && let Err(err) = crate::harness::agents::blackboard_tools::ensure_lead_deliverable_scope(
             &dir,
             current_pilot(context).as_deref(),
             deliverable.trim(),
@@ -499,7 +499,7 @@ fn describe_backlog_change(dir: &Path, call: &ToolCall) -> Option<String> {
 
 fn describe_task_change(dir: &Path, call: &ToolCall) -> Option<String> {
     let (id, change) =
-        crate::harness::board::blackboard::parse_update_task_args(&call.arguments).ok()?;
+        crate::harness::agents::blackboard_tools::parse_update_task_args(&call.arguments).ok()?;
     let task = read_task(dir, &id).ok()?;
     let live = crate::harness::board::run::task_run(dir, &id).ok()?;
     if live.status != crate::harness::board::run::TaskStatus::Pending || live.outline.is_some() {
@@ -700,7 +700,7 @@ async fn check_report(
     if refusal.is_some() || approval(context) == AskBefore::Merge {
         return Ok(refusal);
     }
-    if !crate::harness::is_git_dirty()? {
+    if !crate::harness::workspace::git::is_git_dirty()? {
         return Ok(None);
     }
     let mode = context.settings.auto_mode();
@@ -1232,7 +1232,7 @@ mod tests {
     #[test]
     fn an_agent_is_refused_over_what_the_user_changed() {
         in_repository("seen", |_| {
-            let dir = crate::harness::project_harness_dir().unwrap();
+            let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1359,7 +1359,7 @@ mod tests {
             Phase, current_phase, read_state_file, update_state_typed,
         };
         in_repository("skipped-audit", |_| {
-            let dir = crate::harness::project_harness_dir().unwrap();
+            let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             // Left by the round before.
             crate::harness::ensure_blackboard_file(&dir, "audit.md").unwrap();
@@ -1410,7 +1410,7 @@ mod tests {
         use crate::harness::apply_phase_command;
         use crate::harness::board::state::{read_state_file, update_state_typed};
         in_repository("plan-without-audit", |_| {
-            let dir = crate::harness::project_harness_dir().unwrap();
+            let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             let gate = || {
                 let state = read_state_file(&dir, "audit.md").unwrap();
@@ -1440,7 +1440,7 @@ mod tests {
         use crate::harness::agents::lead;
         use crate::harness::board::backlog::{PlannedTask, mark_task_done, save_tasks};
         in_repository("lead-route", |_| {
-            let dir = crate::harness::project_harness_dir().unwrap();
+            let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             let task = json!({"id": "T-1", "title": "t", "oracle": "true"});
             let task: PlannedTask = serde_json::from_value(task).unwrap();
@@ -1516,7 +1516,7 @@ mod tests {
     #[test]
     fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
         in_repository("planner-backlog", |_| {
-            let dir = crate::harness::project_harness_dir().unwrap();
+            let dir = crate::harness::workspace::project::project_harness_dir().unwrap();
             crate::harness::init_blackboard(&dir, "main").unwrap();
             crate::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
             let config = test_config();
@@ -1787,7 +1787,7 @@ mod tests {
             );
             assert_eq!(report["tests_run"][0]["exit_code"], 0, "{report}");
             assert!(report["warning"].is_null(), "{report}");
-            let dir_state = crate::harness::project_harness_dir().unwrap();
+            let dir_state = crate::harness::workspace::project::project_harness_dir().unwrap();
             assert!(
                 crate::harness::board::state::load_state(&dir_state)
                     .unwrap()
@@ -2002,7 +2002,7 @@ mod tests {
         // Otherwise it would fall through to the external executor.
         for name in crate::harness::agents::assets::HARNESS_TOOLS {
             let internal = crate::harness::agents::control::is_control_tool(name)
-                || crate::harness::board::blackboard::is_blackboard_tool(name)
+                || crate::harness::agents::blackboard_tools::is_blackboard_tool(name)
                 || crate::harness::sandbox::oracle::is_oracle_tool(name)
                 || crate::harness::agents::delegate::is_delegate_tool(name)
                 || super::is_edit_tool(name)

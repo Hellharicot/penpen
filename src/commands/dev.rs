@@ -229,7 +229,7 @@ pub(crate) fn resolve_blackboard_file(dir: &Path, raw: &str) -> Result<PathBuf> 
 
 /// `:open [file]`: opens a blackboard file in `$EDITOR` (or lets you pick one).
 pub fn open(call: &Invocation) -> Result<Flow> {
-    let dir = harness::project_harness_dir()?;
+    let dir = harness::workspace::project::project_harness_dir()?;
     let target = match call.args().map(str::trim).filter(|v| !v.is_empty()) {
         Some(arg) => arg.to_string(),
         None => {
@@ -388,7 +388,7 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
                 say!(Done, "The build lane runs already.");
                 return Ok(Flow::Continue);
             }
-            let dir = harness::project_harness_dir()?;
+            let dir = harness::workspace::project::project_harness_dir()?;
             if harness::board::increments::last_planned(&dir)?.is_none() {
                 bail!("Nothing to build yet: the build starts once a plan is approved.");
             }
@@ -399,7 +399,7 @@ pub fn resume(call: &Invocation) -> Result<Flow> {
             if harness::flow::pipeline::resume_plan_if_needed(&call.config)? {
                 resumed = true;
             }
-            let dir = harness::project_harness_dir()?;
+            let dir = harness::workspace::project::project_harness_dir()?;
             if !harness::flow::build::is_running()
                 && harness::board::increments::last_planned(&dir)?.is_some()
             {

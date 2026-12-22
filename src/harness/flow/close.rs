@@ -5,12 +5,13 @@ use crate::config::settings::History;
 use crate::harness::board::state::{Verdict, simple_state, spec_state, update_state_typed};
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::harness::workspace::archive::archive_session;
-use crate::harness::workspace::stamp::{Stamp, deliverable_stamp};
-use crate::harness::{
-    checkout_workbench, create_workbench, init_blackboard, is_git_dirty, remember_repo, repo_root,
-    timestamp, workbench_branch,
+use crate::harness::workspace::git::{
+    checkout_workbench, create_workbench, is_git_dirty, repo_root, workbench_branch,
 };
+use crate::harness::workspace::stamp::{Stamp, deliverable_stamp};
+use crate::harness::{init_blackboard, remember_repo};
 use crate::utils::git;
+use crate::utils::timestamp;
 
 use anyhow::{Context, Result, bail};
 
@@ -383,10 +384,13 @@ fn deliverable_message(
     let Some(deliverable) = deliverables.iter().find(|d| d.id == id) else {
         bail!("Deliverable `{id}` not found in `backlog.yaml`");
     };
-    let kind = crate::harness::CommitType::parse(deliverable.commit_type.trim())
-        .unwrap_or(crate::harness::CommitType::Feat);
-    let subject =
-        crate::harness::conventional_subject(kind, &deliverable.scope, &deliverable.title);
+    let kind = crate::harness::workspace::git::CommitType::parse(deliverable.commit_type.trim())
+        .unwrap_or(crate::harness::workspace::git::CommitType::Feat);
+    let subject = crate::harness::workspace::git::conventional_subject(
+        kind,
+        &deliverable.scope,
+        &deliverable.title,
+    );
     let specs = crate::harness::board::increments::specs_for(dir, &deliverable.increment)?;
     let delivered: Vec<String> = deliverable
         .covers
@@ -458,7 +462,7 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "penpen-close-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

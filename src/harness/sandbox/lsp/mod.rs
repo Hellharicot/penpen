@@ -42,11 +42,11 @@ const MAX_LINE_CHARS: usize = 160;
 
 /// Those of the running agent of each lane, which stop with its session: they can take
 /// gigabytes. An agent of one lane that ends does not stop those of the other lanes.
-static SERVERS: [Mutex<Vec<LanguageServer>>; crate::harness::flow::lane::Lane::COUNT] =
+static SERVERS: [Mutex<Vec<LanguageServer>>; crate::harness::lane::Lane::COUNT] =
     [Mutex::new(vec![]), Mutex::new(vec![]), Mutex::new(vec![])];
 
 fn running_servers() -> MutexGuard<'static, Vec<LanguageServer>> {
-    let lane = crate::harness::flow::lane::current().index();
+    let lane = crate::harness::lane::current().index();
     SERVERS[lane].lock().unwrap_or_else(|err| err.into_inner())
 }
 

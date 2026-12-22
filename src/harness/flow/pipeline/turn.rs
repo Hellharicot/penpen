@@ -4,12 +4,12 @@ use crate::client::{Message, MessageContent, MessageRole};
 use crate::harness::agents::delegate::{
     compress_after_code_turn, eval_delegate_tool, note_interruption, run_subagent_session_inner,
 };
-use crate::harness::agents::lead::{self};
+use crate::harness::agents::lead;
 use crate::harness::agents::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::harness::board::seen::Seen;
 use crate::harness::board::state::Phase;
 use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
-use crate::harness::project_harness_dir;
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::icons::NEXT;
 use crate::utils::ui::{say, show};
 use crate::utils::{AbortSignal, dimmed_text};
@@ -239,7 +239,7 @@ pub(super) async fn run_pilot_turn(
     // The design session may have moved to another phase: the prompt shows its pilot. After
     // `finish_backlog` it stays `_planner` until the build takes the plan. The build manages
     // its own pilot (`_lead` / `_reviewer`).
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Design
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Design
         && let Ok(dir) = project_harness_dir()
         && let Ok(phase) = crate::harness::board::state::current_phase(&dir)
         && let Some(pilot) = pilot_after_phase_sync(phase)

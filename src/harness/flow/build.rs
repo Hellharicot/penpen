@@ -8,7 +8,9 @@
 //! The rest of what it shows is dropped from the screen: it is in the log and in the
 //! sessions of its agents.
 use crate::chat::AppContext;
-use crate::harness::flow::lane::{self, Lane};
+use crate::harness::flow::lanes;
+use crate::harness::lane;
+use crate::harness::lane::Lane;
 use crate::utils::ui::{Message, Pick, Terminal, Ui};
 use crate::utils::{AbortSignal, create_abort_signal};
 
@@ -67,7 +69,7 @@ where
     }
     let signal = create_abort_signal();
     *SIGNAL.lock() = Some(signal.clone());
-    let started = lane::spawn_build(config, move |build| async move {
+    let started = lanes::spawn_build(config, move |build| async move {
         work(build, signal).await;
         RUNNING.store(false, Ordering::SeqCst);
         GENERATION.fetch_add(1, Ordering::SeqCst);
@@ -359,7 +361,7 @@ mod tests {
         assert!(waiting().is_empty());
         let (sender, receiver) = std::sync::mpsc::channel();
         let handle =
-            crate::harness::flow::lane::spawn_build(&AppContext::default(), move |_| async move {
+            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
                 let turn = turn("Commit T-3?\nwith its diff").unwrap();
                 sender.send(super::is_quiet()).unwrap();
                 drop(turn);
@@ -382,7 +384,7 @@ mod tests {
         *super::SIGNAL.lock() = Some(signal.clone());
         super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
         let handle =
-            crate::harness::flow::lane::spawn_build(&AppContext::default(), move |_| async move {
+            crate::harness::flow::lanes::spawn_build(&AppContext::default(), move |_| async move {
                 let got = super::turn_async("Run `cargo run`?").await;
                 sender.send(got.is_some()).unwrap();
             })

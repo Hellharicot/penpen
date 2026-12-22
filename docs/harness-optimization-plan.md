@@ -17,7 +17,7 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 
 ## Lot 1 — Correctifs rapides (terminé)
 
-- [x] **1. Corriger `read_exploration` (`src/harness/board/blackboard.rs`, `assets/harness/tools/read_exploration.yaml`)**
+- [x] **1. Corriger `read_exploration` (`src/harness/agents/blackboard_tools.rs`, `assets/harness/tools/read_exploration.yaml`)**
   - Sans `name`, inclure tous les fichiers `.md` de `explorations/` (pas seulement `explorations-*.md`), triés par nom.
   - Ajouter le paramètre optionnel `list_only: bool` pour obtenir uniquement un index léger (`file` + première ligne non vide) sans charger tous les corps.
   - Conserver le comportement par défaut (`list_only: false`) pour la compatibilité avec `src/harness/flow/pipeline.rs:2435` et les autres agents.
@@ -36,7 +36,7 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 
 ## Lot 2 — Persistance sélective entre phases et tâches (terminé)
 
-- [x] **6. Explorations durables vs éphémères (`src/harness/board/folders.rs`, `src/harness/board/blackboard.rs`, `src/harness/flow/pipeline.rs`, `assets/harness/tools/write_exploration.yaml`, `assets/harness/tools/read_exploration.yaml`, `assets/harness/agents/explorer/messages.md`)**
+- [x] **6. Explorations durables vs éphémères (`src/harness/board/folders.rs`, `src/harness/agents/blackboard_tools.rs`, `src/harness/flow/pipeline.rs`, `assets/harness/tools/write_exploration.yaml`, `assets/harness/tools/read_exploration.yaml`, `assets/harness/agents/explorer/messages.md`)**
   - Ajout de `explorations/pinned/` (`folders::pinned_explorations_dir`) et du paramètre `durable: bool` sur `write_exploration` et `read_exploration`.
   - `clear_explorations` préserve `pinned/` (et `plan/` dans la racine `explorations/`) aux transitions de phase/tâche.
   - Compteur auto-incrémenté `explorations-N.md` partagé entre éphémères et `pinned/` pour éviter les collisions ; `list_only: true` expose `{name, file, heading, durable}` et `read_exploration` accepte `durable` pour lever toute ambiguïté sur un nom personnalisé.
@@ -52,10 +52,10 @@ Analyse initiale sur un run de 50m56s (`.penpen/harness/logs.csv`) :
 - [x] **8. `max_rounds_before_nudge` configurable par rôle (`src/config/settings.rs`, `src/harness/agents/delegate.rs`, `src/harness/flow/pipeline.rs`, `src/config/tests.rs`)**
   - Renommé `max_rounds` en `max_rounds_before_nudge` (défaut `-1`, surcharge `code.agents.<role>.max_rounds_before_nudge` via `HarnessSettings::max_rounds_before_nudge_for(role)`).
   - Remplacement de la coupure sèche par un nudge unique de synthèse (`max_rounds_nudge`) invitant l'agent à boucler proprement sans tronquer la réponse retournée au parent.
-- [x] **9. Contournement de `_outliner` pour les tâches de validation seule (`src/harness/board/backlog.rs`, `src/harness/agents/outline.rs`, `src/harness/agents/delegate.rs`, `src/harness/agents/control.rs`, `src/harness/board/blackboard.rs`, `src/harness/agents/tools.rs`, `assets/harness/tools/{add_task,update_task,read_task}.yaml`, `assets/harness/agents/backlogger/messages.md`)**
+- [x] **9. Contournement de `_outliner` pour les tâches de validation seule (`src/harness/board/backlog.rs`, `src/harness/agents/outline.rs`, `src/harness/agents/delegate.rs`, `src/harness/agents/control.rs`, `src/harness/agents/blackboard_tools.rs`, `src/harness/agents/tools.rs`, `assets/harness/tools/{add_task,update_task,read_task}.yaml`, `assets/harness/agents/backlogger/messages.md`)**
   - Ajout du champ booléen `validation_only` sur `PlannedTask` / `TaskChange` / `add_task` / `update_task` / `read_task`.
   - `outline::close_if_validation_only` court-circuite `_outliner` et `_dev` lorsque le worktree est propre et que l'oracle passe déjà ; en cas d'échec, l'erreur est enregistrée en `scope_gap` afin que `_outliner` trace immédiatement les fichiers à corriger.
-- [x] **10. Éviter les lectures de documents absents ou encore templates (`src/harness/board/blackboard.rs`, `assets/harness/agents/reviewer/messages.md`)**
+- [x] **10. Éviter les lectures de documents absents ou encore templates (`src/harness/agents/blackboard_tools.rs`, `assets/harness/agents/reviewer/messages.md`)**
   - Détection exacte (`is_template_document`) des documents encore à l'état de template initial : `read_audit`, `read_review` et `read_architecture` retournent `{file, status: "template", note}` au lieu de renvoyer le gabarit placeholder complet.
   - `_reviewer` est invité à n'appeler `read_review` que lorsque le prompt signale une revue précédente.
 
@@ -142,7 +142,7 @@ Constats et pistes retenus :
   - `dev` + `report_task.yaml` : focus implémentation de production validée par l'`oracle` (+ lecture de `## Referenced explorations`).
   - `reviewer` + `tester` + `ask_tester.yaml` : assurance raisonnable via quelques scénarios E2E ciblés.
   - `run_read.yaml` : description positive (retrait de la liste `Refused:`).
-- [x] **Lot B — Explorations durables annexées aux livrables (`src/harness/board/backlog.rs`, `src/harness/board/blackboard.rs`, `src/harness/agents/delegate.rs`, `assets/harness/tools/{add_deliverable,update_deliverable}.yaml`, `assets/harness/agents/planner/messages.md`)**
+- [x] **Lot B — Explorations durables annexées aux livrables (`src/harness/board/backlog.rs`, `src/harness/agents/blackboard_tools.rs`, `src/harness/agents/delegate.rs`, `assets/harness/tools/{add_deliverable,update_deliverable}.yaml`, `assets/harness/agents/planner/messages.md`)**
   - Champ optionnel `explorations: Vec<String>` sur `Deliverable` et `DeliverableChange`, validé via `clean_exploration_names`.
   - `describe_deliverable_explorations` injecte les fiches `explorations/pinned/` référencées dans le contexte de `outliner`, `dev` et `fixer`.
 - [ ] **À suivre (lots séparés)** : renommage complet `PenX` et routage `PenSpecs → PenCode` selon un seuil calibré après un prochain benchmark.

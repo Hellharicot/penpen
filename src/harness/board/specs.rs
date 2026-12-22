@@ -199,7 +199,7 @@ mod tests {
         let d = env::temp_dir().join(format!(
             "penpen-specs-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();

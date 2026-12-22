@@ -2,7 +2,8 @@
 //! and every write also records its checksum in `state.yaml`, which `changed_files`
 //! compares. What happens to each task is in `run.yaml`, which only the harness writes.
 
-use crate::harness::board::run::{self, DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
+use crate::harness::board::run;
+use crate::harness::board::run::{DeliverableRun, DeliverableStatus, TaskRun, TaskStatus};
 use crate::harness::board::seen::write_document;
 use crate::harness::board::state::record_checksum;
 use crate::harness::board::yaml_text::to_spaced_yaml;
@@ -409,8 +410,8 @@ fn ensure_plan_target(
     id: &str,
     status: crate::harness::board::run::DeliverableStatus,
 ) -> Result<()> {
-    match crate::harness::flow::lane::current() {
-        crate::harness::flow::lane::Lane::Plan => {
+    match crate::harness::lane::current() {
+        crate::harness::lane::Lane::Plan => {
             if !matches!(
                 status,
                 DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
@@ -421,7 +422,7 @@ fn ensure_plan_target(
                 );
             }
         }
-        crate::harness::flow::lane::Lane::Build => {
+        crate::harness::lane::Lane::Build => {
             if matches!(
                 status,
                 DeliverableStatus::Drafting
@@ -439,7 +440,7 @@ fn ensure_plan_target(
                 bail!("Deliverable `{id}` is not the active Exec deliverable (`{active}`)");
             }
         }
-        crate::harness::flow::lane::Lane::Design => {}
+        crate::harness::lane::Lane::Design => {}
     }
     Ok(())
 }
@@ -450,7 +451,7 @@ fn ensure_supersensible(
     status: crate::harness::board::run::DeliverableStatus,
 ) -> Result<()> {
     if status == DeliverableStatus::Superseded
-        && crate::harness::flow::lane::current() != crate::harness::flow::lane::Lane::Build
+        && crate::harness::lane::current() != crate::harness::lane::Lane::Build
     {
         return Ok(());
     }
@@ -468,7 +469,7 @@ fn ensure_supersensible(
 }
 
 fn ensure_new_increment(increment: &str) -> Result<()> {
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         && let Some(active) = crate::harness::flow::plan::active_increment()
         && active != increment
     {
@@ -535,7 +536,7 @@ fn add_deliverable_inner(
     }
     let commit_type = match deliverable.commit_type.trim() {
         "" => default_commit_type(),
-        value => crate::harness::CommitType::parse(value)?
+        value => crate::harness::workspace::git::CommitType::parse(value)?
             .as_str()
             .to_string(),
     };
@@ -567,7 +568,7 @@ fn add_deliverable_inner(
         ..deliverable
     });
     save_deliverables(dir, &deliverables)?;
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
         run::set_deliverable_drafting(dir, &id)?;
     }
     Ok(id)
@@ -611,7 +612,7 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
         deliverable.explorations = clean_exploration_names(explorations)?;
     }
     if let Some(value) = change.commit_type.filter(|v| !v.trim().is_empty()) {
-        deliverable.commit_type = crate::harness::CommitType::parse(value.trim())?
+        deliverable.commit_type = crate::harness::workspace::git::CommitType::parse(value.trim())?
             .as_str()
             .to_string();
     }
@@ -625,12 +626,12 @@ pub fn update_deliverable(dir: &Path, id: &str, change: DeliverableChange) -> Re
     if matches!(
         status,
         DeliverableStatus::Drafting | DeliverableStatus::Planned | DeliverableStatus::Stale
-    ) && crate::harness::flow::lane::current() != crate::harness::flow::lane::Lane::Build
+    ) && crate::harness::lane::current() != crate::harness::lane::Lane::Build
     {
         let increment = crate::harness::board::increments::planning_id(dir)?;
         deliverable.increment = increment.unwrap_or_default();
         deliverable.planned_at = crate::harness::agents::outline::head_commit();
-        if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan {
+        if crate::harness::lane::current() == crate::harness::lane::Lane::Plan {
             run::set_deliverable_drafting(dir, id)?;
         } else {
             run::refresh(dir, id)?;
@@ -763,7 +764,7 @@ pub fn add_task(dir: &Path, deliverable_id: &str, task: PlannedTask) -> Result<S
     }
     let status = run::deliverable_run(dir, deliverable_id)?.status;
     ensure_plan_target(dir, deliverable_id, status)?;
-    let plan_lane = crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan;
+    let plan_lane = crate::harness::lane::current() == crate::harness::lane::Lane::Plan;
     let allowed = matches!(
         (plan_lane, status),
         (
@@ -838,7 +839,7 @@ pub fn change_success_command(dir: &Path, task_id: &str, command: &str) -> Resul
     let event = format!("oracle `{}` -> `{command}`", task_entry.oracle);
     task_entry.oracle = command.to_string();
     save_deliverables(dir, &deliverables)?;
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         && status != DeliverableStatus::Drafting
     {
         run::set_deliverable_drafting(dir, &task.deliverable)?;
@@ -939,7 +940,7 @@ pub fn update_task(dir: &Path, task_id: &str, change: TaskChange) -> Result<Vec<
         return Ok(changed);
     }
     save_deliverables(dir, &deliverables)?;
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         && status != DeliverableStatus::Drafting
     {
         run::set_deliverable_drafting(dir, &task.deliverable)?;
@@ -962,13 +963,13 @@ pub fn remove_task(dir: &Path, task_id: &str) -> Result<()> {
         );
     }
     let status = run::deliverable_run(dir, &task.deliverable)?.status;
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Build {
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
         if status != DeliverableStatus::Building {
             ensure_supersensible(dir, &task.deliverable, status)?;
         }
     } else {
         ensure_supersensible(dir, &task.deliverable, status)?;
-        if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+        if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
             && !matches!(
                 status,
                 DeliverableStatus::Drafting | DeliverableStatus::Superseded
@@ -1442,7 +1443,8 @@ mod tests {
         next_deliverable, next_pending_task, planned, release_deliverable, remove_deliverable,
         remove_task, seed_backlog, update_deliverable, update_task, validate_dispatch_task,
     };
-    use crate::harness::board::run::{self, TaskStatus};
+    use crate::harness::board::run;
+    use crate::harness::board::run::TaskStatus;
     use std::env;
     use std::fs;
     use std::path::PathBuf;
@@ -1451,7 +1453,7 @@ mod tests {
         let d = env::temp_dir().join(format!(
             "penpen-backlog-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -1546,9 +1548,7 @@ mod tests {
         struct ResetLane;
         impl Drop for ResetLane {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
             }
         }
 
@@ -1559,7 +1559,7 @@ mod tests {
         add_task(&dir, "D-2", covering("pending task", &["OBJ-2"], &[])).unwrap();
         run::start_deliverable(&dir, "D-1", "base").unwrap();
 
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = ResetLane;
         let change = super::DeliverableChange {
             title: Some("changed by I-2".into()),
@@ -1649,9 +1649,7 @@ mod tests {
         struct ResetLanes;
         impl Drop for ResetLanes {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -1660,7 +1658,7 @@ mod tests {
         crate::harness::board::specs::add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::increments::lock(&dir).unwrap();
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = ResetLanes;
 
@@ -1712,9 +1710,7 @@ mod tests {
         struct ResetLanes;
         impl Drop for ResetLanes {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -1724,7 +1720,7 @@ mod tests {
         add_task(&dir, "D-1", covering("t1", &["OBJ-1"], &[])).unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
 
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = ResetLanes;
         update_deliverable(
             &dir,
@@ -1971,9 +1967,7 @@ mod tests {
         struct ResetLane;
         impl Drop for ResetLane {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
             }
         }
 
@@ -1985,7 +1979,7 @@ mod tests {
             run::DeliverableStatus::Planned
         );
 
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = ResetLane;
 
         // No-op update must not return a planned deliverable to drafting.

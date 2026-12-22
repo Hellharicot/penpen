@@ -108,7 +108,7 @@ pub fn complete_line(
         if canonical_cmd == ":open"
             && args.len() == 1
             && conversation.working_mode.is_dev()
-            && let Ok(dir) = crate::harness::project_harness_dir()
+            && let Ok(dir) = crate::harness::workspace::project::project_harness_dir()
         {
             let entries = super::dev::blackboard_file_entries(&dir);
             let typed = args[0];

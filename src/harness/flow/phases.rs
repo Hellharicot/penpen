@@ -2,7 +2,7 @@
 
 use crate::harness::board::state::Phase;
 use crate::harness::phase_kickoff;
-use crate::harness::project_harness_dir;
+use crate::harness::workspace::project::project_harness_dir;
 
 use anyhow::{Result, bail};
 

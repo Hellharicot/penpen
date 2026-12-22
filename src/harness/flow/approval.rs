@@ -1,6 +1,7 @@
 //! What the user is shown, and asked, before an agent's work is kept.
 use crate::config::settings::{AskBefore, Settings};
 use crate::harness::agents::control::{ReplPrompter, UserPrompter};
+use crate::harness::decision::Decision;
 use crate::harness::sandbox::snapshot::Snapshot;
 use crate::utils::icons::{ACCEPT, COMMENT, COMMIT, DIFF, PAUSED, REFUSE};
 use crate::utils::ui::{say, show};
@@ -18,20 +19,6 @@ pub const REFUSED: &str = "denied by the user. Do not try to get the same result
 
 pub const MAX_DIFF_LINES: usize = 120;
 const MAX_LISTED_FILES: usize = 30;
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Decision {
-    /// `is_changed` if the user changed files while they were asked, `viewed` if they
-    /// opened the diff, `asked` unless there was nothing to commit.
-    Commit {
-        is_changed: bool,
-        viewed: bool,
-        asked: bool,
-    },
-    /// With what they want to be different.
-    SendBack(String),
-    Stop,
-}
 
 struct DiffPreviewGuard;
 
@@ -105,7 +92,7 @@ pub fn tell_refused(what: &str) {
 }
 
 pub async fn ask_comment() -> Value {
-    let _global = crate::harness::flow::lane::global_prompts_guard();
+    let _global = crate::harness::flow::lanes::global_prompts_guard();
     match prompt("Your comment for the agent:").await {
         Some(text) => json!({"error": "denied by the user", "user_feedback": text}),
         None => json!({"error": REFUSED}),
@@ -199,7 +186,7 @@ pub async fn ask_commit(
                 });
             }
             Some(Choice::SendBack) => {
-                let _global = crate::harness::flow::lane::global_prompts_guard();
+                let _global = crate::harness::flow::lanes::global_prompts_guard();
                 if let Some(text) = prompt("What should be different?").await {
                     return Ok(Decision::SendBack(text));
                 }

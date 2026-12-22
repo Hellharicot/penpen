@@ -657,7 +657,7 @@ mod tests {
         let d = env::temp_dir().join(format!(
             "penpen-state-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         create_dir_all(&d).unwrap();

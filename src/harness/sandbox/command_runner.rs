@@ -72,8 +72,7 @@ pub async fn run_cancellable<T: Send + 'static>(
             None => std::future::pending().await,
         }
     };
-    let is_design =
-        crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Design;
+    let is_design = crate::harness::lane::current() == crate::harness::lane::Lane::Design;
     tokio::select! {
         result = &mut task => result.context("The command runner failed")?,
         _ = aborted => {

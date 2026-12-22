@@ -1,6 +1,7 @@
 //! What `_planner` is told first, and the questions about sending the specs to it.
 use crate::config::settings::AuditMode;
-use crate::harness::board::run::{self, DeliverableStatus};
+use crate::harness::board::run;
+use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{Answer, check_document, open_document, read_label};
 use crate::utils::icons::{ACCEPT, NEXT, PAUSED, READ};
 use crate::utils::select_menu;
@@ -248,7 +249,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!(
             "penpen-repl-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();

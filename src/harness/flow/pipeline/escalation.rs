@@ -1,13 +1,14 @@
 //! After a failure: who goes on, up to the user.
 use crate::chat::AppContext;
 use crate::function::truncate_tool_output_with;
-use crate::harness::agents::lead::{self, Route};
+use crate::harness::agents::blackboard_tools::eval_blackboard_tool;
+use crate::harness::agents::lead;
+use crate::harness::agents::lead::Route;
 use crate::harness::board::attempts;
 use crate::harness::board::backlog::{
     BacklogTask, DeliverableChange, change_success_command, load_deliverables, read_task,
     update_deliverable,
 };
-use crate::harness::board::blackboard::eval_blackboard_tool;
 use crate::harness::board::folders::fix_file;
 use crate::harness::flow::gate::{open_document, read_label};
 use crate::harness::flow::routing::Caller;
@@ -152,11 +153,13 @@ pub(super) async fn follow_route(
             );
             let args = json!({"question": question});
             let pinned_before =
-                crate::harness::board::blackboard::snapshot_pinned_explorations(dir);
+                crate::harness::agents::blackboard_tools::snapshot_pinned_explorations(dir);
             let reply = ask_agent(config, "ask_explorer", &args, abort_signal).await?;
             // The reply is only a summary: include ephemeral files plus any pinned file just written.
-            let files =
-                crate::harness::board::blackboard::read_explorations_for_reply(dir, &pinned_before);
+            let files = crate::harness::agents::blackboard_tools::read_explorations_for_reply(
+                dir,
+                &pinned_before,
+            );
             ("_explorer", with_document(reply, files))
         }
         lead::Next::Fixer => {

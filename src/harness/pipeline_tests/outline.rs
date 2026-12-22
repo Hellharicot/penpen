@@ -10,7 +10,7 @@ use crate::harness::board::state::Verdict;
 use crate::harness::flow::close::current_review_verdict;
 use crate::harness::flow::dev_state::dev_state_mut;
 use crate::harness::flow::pipeline::run_deliverables;
-use crate::harness::project_harness_dir;
+use crate::harness::workspace::project::project_harness_dir;
 use crate::utils::{create_abort_signal, git};
 
 use serde_json::{Value, json};

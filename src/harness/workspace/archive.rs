@@ -29,7 +29,9 @@ impl Archive {
 
 /// The archives of the current project, the newest first.
 pub fn list_archives() -> Result<Vec<Archive>> {
-    Ok(list_archives_in(&crate::harness::project_harness_dir()?))
+    Ok(list_archives_in(
+        &crate::harness::workspace::project::project_harness_dir()?,
+    ))
 }
 
 fn list_archives_in(project_dir: &Path) -> Vec<Archive> {

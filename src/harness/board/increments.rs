@@ -72,7 +72,7 @@ pub fn increment_folder(dir: &Path, id: &str) -> PathBuf {
 /// Already-scoped increment folders are accepted without being nested again.
 pub fn document_path(dir: &Path, file: &str) -> PathBuf {
     if file == "architecture.md"
-        && crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+        && crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         && let Some(increment) = crate::harness::flow::plan::active_increment()
     {
         if dir.ends_with(Path::new(INCREMENTS_DIR).join(&increment)) {
@@ -144,7 +144,7 @@ pub(crate) fn get(dir: &Path, id: &str) -> Result<Increment> {
 
 /// The increment owned by the active Plan draft, or the latest locked one outside Plan.
 pub fn planning_id(dir: &Path) -> Result<Option<String>> {
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         && let Some(increment) = crate::harness::flow::plan::active_increment()
     {
         return Ok(Some(increment));
@@ -398,9 +398,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -411,7 +409,7 @@ mod tests {
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = Reset;
 
         // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
@@ -489,9 +487,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
                 crate::harness::flow::plan::set_active_increment_for_test(None);
             }
         }
@@ -507,7 +503,7 @@ mod tests {
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock(&dir).unwrap();
         crate::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Plan);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Plan);
         let _reset = Reset;
 
         add_deliverable(&dir, deliverable("first")).unwrap();
@@ -549,7 +545,8 @@ mod tests {
             Deliverable, DeliverableChange, PlannedTask, add_deliverable, add_task,
             check_increment, load_deliverables, update_deliverable,
         };
-        use crate::harness::board::run::{self, DeliverableStatus};
+        use crate::harness::board::run;
+        use crate::harness::board::run::DeliverableStatus;
         let dir = std::env::temp_dir().join(format!("penpen-stale-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -3,7 +3,9 @@
 
 pub mod agents;
 pub mod board;
+pub mod decision;
 pub mod flow;
+pub mod lane;
 pub mod logs;
 #[cfg(test)]
 mod pipeline_tests;
@@ -23,14 +25,17 @@ use crate::utils::{CODE_NEEDS_TERMINAL, IS_STDIN_TERMINAL, confirm, select_menu}
 use board::state;
 use workspace::project;
 
+use crate::harness::workspace::git::{
+    checkout_workbench, create_workbench, determine_base_branch, ensure_gitignore, is_git_dirty,
+    is_git_repo, repo_root, workbench_branch, workbench_exists,
+};
+use crate::harness::workspace::project::project_harness_dir;
+use crate::utils::timestamp;
+
 use anyhow::{Context, Result, bail};
 use std::env;
 use std::fs::{create_dir_all, write};
-use std::path::{Path, PathBuf};
-
-/// The work branch of a feature is `penpen/` and the branch it comes from, such as
-/// `penpen/main`: instances that start from different branches do not meet.
-pub const WORKBENCH_PREFIX: &str = "penpen/";
+use std::path::Path;
 
 /// The plan of an increment is approved: the build takes it, and the design goes back to
 /// the specs, for the next increment. Its locks belong to the next one.
@@ -43,310 +48,9 @@ pub fn open_next_increment(dir: &Path) -> Result<()> {
     crate::harness::board::state::set_active_phase(dir, "specs")
 }
 
-/// The work branch of the features that start from `parent`.
-pub fn workbench_branch(parent: &str) -> String {
-    format!("{WORKBENCH_PREFIX}{parent}")
-}
-
-/// The branch that `branch` works for, when it is a work branch.
-pub fn parent_of_workbench(branch: &str) -> Option<&str> {
-    branch
-        .strip_prefix(WORKBENCH_PREFIX)
-        .filter(|v| !v.is_empty())
-}
-
 /// Shared by every test that changes the cwd, which belongs to the whole process.
 #[cfg(test)]
 pub static CWD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-pub use self::project::project_harness_dir;
-
-pub fn timestamp() -> String {
-    jiff::Zoned::now().strftime("%Y-%m-%dT%H-%M-%S").to_string()
-}
-
-fn git_ok(args: &[&str]) -> Result<bool> {
-    Ok(git(args)?.0)
-}
-
-pub fn is_git_repo() -> bool {
-    git_ok(&["rev-parse", "--is-inside-work-tree"]).unwrap_or(false)
-}
-
-pub fn is_git_dirty() -> Result<bool> {
-    let (ok, stdout, _) = git(&["status", "--porcelain"])?;
-    Ok(ok && !stdout.trim().is_empty())
-}
-
-pub fn workbench_exists(parent: &str) -> Result<bool> {
-    let name = format!("refs/heads/{}", workbench_branch(parent));
-    git_ok(&["show-ref", "--verify", "--quiet", &name])
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitType {
-    Feat,
-    Fix,
-    Refactor,
-    Perf,
-    Test,
-    Docs,
-    Chore,
-}
-
-impl CommitType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            CommitType::Feat => "feat",
-            CommitType::Fix => "fix",
-            CommitType::Refactor => "refactor",
-            CommitType::Perf => "perf",
-            CommitType::Test => "test",
-            CommitType::Docs => "docs",
-            CommitType::Chore => "chore",
-        }
-    }
-
-    pub fn parse(value: &str) -> Result<Self> {
-        let types = [
-            Self::Feat,
-            Self::Fix,
-            Self::Refactor,
-            Self::Perf,
-            Self::Test,
-            Self::Docs,
-            Self::Chore,
-        ];
-        match types.into_iter().find(|v| v.as_str() == value) {
-            Some(commit_type) => Ok(commit_type),
-            None => bail!("`type` must be {}", types.map(|v| v.as_str()).join(", ")),
-        }
-    }
-}
-
-/// At most 72 characters, without splitting a word.
-pub fn sanitize_commit_subject(summary: &str) -> String {
-    let collapsed: String = summary.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = collapsed.trim();
-    if trimmed.is_empty() {
-        return "task completed".to_string();
-    }
-    const MAX: usize = 72;
-    let Some((end, _)) = trimmed.char_indices().nth(MAX) else {
-        return trimmed.to_string();
-    };
-    let cut = &trimmed[..end];
-    match cut.rfind(' ') {
-        Some(idx) if idx > 0 => cut[..idx].to_string(),
-        _ => cut.to_string(),
-    }
-}
-
-/// `type(scope): summary`, or `type: summary` without a scope, as Conventional Commits say.
-pub fn conventional_subject(commit_type: CommitType, scope: &str, summary: &str) -> String {
-    let summary = sanitize_commit_subject(summary);
-    match scope.trim() {
-        "" => format!("{}: {summary}", commit_type.as_str()),
-        scope => format!("{}({scope}): {summary}", commit_type.as_str()),
-    }
-}
-
-const GITIGNORE: &str = "/target/\nnode_modules/\n__pycache__/\n.venv/\n.env\n";
-
-/// Without one, what a build produces would be committed with the tasks. Nothing is done
-/// without the user: `ask` gets the question. Returns whether the file was created.
-fn ensure_gitignore(repo: &Path, ask: &dyn Fn(&str) -> bool) -> Result<bool> {
-    let path = repo.join(".gitignore");
-    if path.exists() {
-        return Ok(false);
-    }
-    let listed = GITIGNORE.lines().collect::<Vec<_>>().join(" ");
-    let question = format!(
-        "There is no `.gitignore`: what builds produce would be committed with the tasks. \
-         Create one with {listed}?"
-    );
-    if !ask(&question) {
-        return Ok(false);
-    }
-    std::fs::write(&path, GITIGNORE)
-        .with_context(|| format!("Unable to create `{}`", path.display()))?;
-    let repo = repo.to_string_lossy();
-    // Committed before there was a `.gitignore`.
-    let (_, tracked, _) = git(&["-C", &repo, "ls-files", "-ci", "--exclude-standard"])?;
-    let folders: Vec<&str> = ["target", "node_modules", "__pycache__", ".venv"]
-        .into_iter()
-        .filter(|folder| {
-            let mut files = tracked.lines();
-            files.any(|v| v.split('/').any(|part| part == *folder))
-        })
-        .collect();
-    if folders.is_empty() {
-        return Ok(true);
-    }
-    let question = format!(
-        "Git tracks files in {}, which it will now ignore. Stop tracking them? They stay on \
-         disk.",
-        folders.join(", ")
-    );
-    if ask(&question) {
-        for folder in folders {
-            let pattern = format!(":(glob)**/{folder}/**");
-            git(&["-C", &repo, "rm", "-r", "-q", "--cached", "--", &pattern])?;
-        }
-    }
-    Ok(true)
-}
-
-fn repo_root() -> Result<PathBuf> {
-    let (ok, root, stderr) = git(&["rev-parse", "--show-toplevel"])?;
-    if !ok {
-        bail!("Not in a Git repository: {}", stderr.trim());
-    }
-    Ok(PathBuf::from(root.trim()))
-}
-
-/// The commit of a task, on the work branch: the type that the developer gave, and the
-/// scope of its deliverable. The body is optional. It carries the signature according to
-/// `code.commit_signature` and `code.commit_mascot`, without review or human lines yet.
-pub fn git_commit_task(
-    dir: &Path,
-    task_id: &str,
-    commit_type: CommitType,
-    title: &str,
-    body: &str,
-) -> Result<bool> {
-    if !is_git_dirty()? {
-        return Ok(false);
-    }
-    let root = repo_root()?;
-    if root.join(project::PRIVATE_FOLDER).exists() {
-        project::keep_out_of_git(&root)?;
-    }
-    let task = crate::harness::board::backlog::read_task(dir, task_id)?;
-    git(&["add", "-A"])?;
-    let subject = conventional_subject(commit_type, &task_scope(dir, &task), title);
-    let stamp = crate::harness::workspace::stamp::Stamp {
-        ai: String::new(),
-        human: String::new(),
-    };
-    let body = stamp.sign(&textwrap::fill(body.trim(), 72));
-    let mut args = vec!["commit", "-m", &subject];
-    if !body.is_empty() {
-        args.extend(["-m", &body]);
-    }
-    let (ok, _, stderr) = git(&args)?;
-    if !ok {
-        bail!("Automatic commit `{subject}` failed: {stderr}");
-    }
-    Ok(true)
-}
-
-/// The scope of the deliverable of `task`, for its commits.
-pub fn task_scope(dir: &Path, task: &crate::harness::board::backlog::BacklogTask) -> String {
-    let deliverables = crate::harness::board::backlog::load_deliverables(dir).unwrap_or_default();
-    let found = deliverables.into_iter().find(|d| d.id == task.deliverable);
-    found.map(|d| d.scope).unwrap_or_default()
-}
-
-/// What an agent must not move: the branch of the user, until they accept the review, and
-/// the branch the harness works on.
-pub struct BranchGuard {
-    repo: String,
-    base: String,
-    commit: String,
-}
-
-impl BranchGuard {
-    /// `None` outside a session on the work branch of `base`.
-    pub fn new(repo: &Path, base: &str) -> Option<Self> {
-        let repo = repo.to_string_lossy().into_owned();
-        let is_on_workbench = branch_of(&repo).is_some_and(|v| v == workbench_branch(base));
-        let commit = commit_of(&repo, base)?;
-        is_on_workbench.then(|| Self {
-            repo,
-            base: base.to_string(),
-            commit,
-        })
-    }
-
-    /// Puts the branches back. Returns what was wrong, if anything.
-    pub fn restore(&self) -> Result<Option<String>> {
-        let mut problems = vec![];
-        let workbench = workbench_branch(&self.base);
-        if branch_of(&self.repo).is_none_or(|v| v != workbench) {
-            let (ok, _, stderr) = git(&["-C", &self.repo, "checkout", "-q", &workbench])?;
-            if !ok {
-                bail!("The command left `{workbench}`: {}", stderr.trim());
-            }
-            problems.push(format!("the repository must stay on `{workbench}`"));
-        }
-        let commit = commit_of(&self.repo, &self.base);
-        if commit.as_ref() != Some(&self.commit) {
-            let name = format!("refs/heads/{}", self.base);
-            let (ok, _, stderr) = git(&["-C", &self.repo, "update-ref", &name, &self.commit])?;
-            if !ok {
-                bail!("Unable to put `{}` back: {}", self.base, stderr.trim());
-            }
-            problems.push(format!(
-                "`{}` belongs to the user until they accept the review (it was moved to {})",
-                self.base,
-                commit.map_or("nothing".to_string(), |v| v.chars().take(7).collect())
-            ));
-        }
-        let problem = problems.join(", and ");
-        Ok((!problem.is_empty()).then(|| format!("put back as before: {problem}")))
-    }
-}
-
-fn branch_of(repo: &str) -> Option<String> {
-    let (ok, name, _) = git(&["-C", repo, "symbolic-ref", "-q", "--short", "HEAD"]).ok()?;
-    ok.then(|| name.trim().to_string())
-}
-
-fn commit_of(repo: &str, branch: &str) -> Option<String> {
-    let name = format!("refs/heads/{branch}");
-    let (ok, commit, _) = git(&["-C", repo, "rev-parse", "-q", "--verify", &name]).ok()?;
-    ok.then(|| commit.trim().to_string())
-}
-
-/// The branch that the work comes from, or will: the current one, or the one that the
-/// current work branch is for.
-pub fn determine_base_branch() -> Result<String> {
-    let current = current_branch()?;
-    if let Some(parent) = parent_of_workbench(&current) {
-        return Ok(parent.to_string());
-    }
-    if !current.is_empty() {
-        return Ok(current);
-    }
-    let (_, names, _) = git(&["branch", "--format=%(refname:short)"])?;
-    // A detached HEAD is listed too, in parentheses.
-    let is_other = |v: &&str| parent_of_workbench(v).is_none() && !v.starts_with('(');
-    let mut names: Vec<String> = names.lines().filter(is_other).map(str::to_string).collect();
-    let picked = match names.len() {
-        0 => None,
-        1 => Some(0),
-        _ if !*IS_STDIN_TERMINAL => None,
-        _ => select_menu(
-            "Which branch does the work start from, and go back to?",
-            names.clone(),
-        ),
-    };
-    match picked {
-        Some(index) => Ok(names.swap_remove(index)),
-        None => bail!("Open the branch to work from, then start CODE mode again"),
-    }
-}
-
-/// From the current branch, which is `parent`.
-pub fn create_workbench(parent: &str) -> Result<()> {
-    let workbench = workbench_branch(parent);
-    let (is_ok, _, error) = git(&["checkout", "-b", &workbench])?;
-    if !is_ok {
-        bail!("Unable to create `{workbench}`: {}", error.trim());
-    }
-    Ok(())
-}
 
 /// `.git` must exist, and a resumed session must be on its work branch.
 pub fn ensure_git_integrity(harness_dir: &Path) -> Result<()> {
@@ -423,15 +127,6 @@ fn resume_changed_repo(harness_dir: &Path) -> Result<()> {
     }
     ensure_git_integrity(harness_dir)?;
     record_repo_state();
-    Ok(())
-}
-
-pub fn checkout_workbench(parent: &str) -> Result<()> {
-    let workbench = workbench_branch(parent);
-    let (ok, _, stderr) = git(&["checkout", &workbench])?;
-    if !ok {
-        bail!("Unable to switch to `{workbench}`: {}", stderr.trim());
-    }
     Ok(())
 }
 
@@ -668,8 +363,8 @@ pub(crate) fn restore_dev_pilot(config: &AppContext, pilot: &str) {
 
 fn select_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
-    if crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Build {
-        crate::harness::flow::lane::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
+    if crate::harness::lane::current() == crate::harness::lane::Lane::Build {
+        crate::harness::flow::lanes::set_build_in_review(matches!(pilot, "_reviewer" | "_tester"));
     }
     if let Some(phase) = crate::harness::board::state::pilot_phase(pilot) {
         crate::harness::logs::activity::set_phase(phase);
@@ -736,7 +431,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             // Only pilot sessions, which live in RAM, may exist in DEV mode.
             config.conversation.write().exit_session()?;
             start_afresh(config);
-            let dir = crate::harness::project_harness_dir()?;
+            let dir = crate::harness::workspace::project::project_harness_dir()?;
             let _ = dir;
             // The Design lane always talks to `_specifier`; Plan and Build run in their own lanes.
             set_dev_pilot(config, "_specifier");
@@ -753,7 +448,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
             config.conversation.write().exit_session()?;
             force_stream_in_dev(config);
             clear_role_for_dev(config);
-            let dir = crate::harness::project_harness_dir()?;
+            let dir = crate::harness::workspace::project::project_harness_dir()?;
             restore_usage(config, &dir);
             set_dev_pilot(config, "_specifier");
             say!(Done, "CODE mode active. Design lane ready (_specifier).");
@@ -901,7 +596,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
                 dir, "plan",
             );
             ensure_blackboard_file(dir, "audit.md")?;
-            crate::harness::board::blackboard::clear_plan_explorations(dir);
+            crate::harness::agents::blackboard_tools::clear_plan_explorations(dir);
             update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
             update_state_typed(
                 dir,
@@ -922,7 +617,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             );
             crate::harness::board::backlog::ensure_backlog_file(dir)?;
             ensure_blackboard_file(dir, "architecture.md")?;
-            crate::harness::board::blackboard::clear_plan_explorations(dir);
+            crate::harness::agents::blackboard_tools::clear_plan_explorations(dir);
             update_state_typed(dir, "specs.yaml", &[("status", "LOCKED")])?;
             let audit = crate::harness::board::state::audit_state(dir)?;
             let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
@@ -982,7 +677,7 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
             ensure_blackboard_file(&dir, f)?;
         }
     }
-    crate::harness::board::blackboard::clear_explorations(&dir);
+    crate::harness::agents::blackboard_tools::clear_explorations(&dir);
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
             path.parent().unwrap_or(Path::new(".")),
@@ -1049,27 +744,17 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CWD_TEST_LOCK, Path, PathBuf, Result, apply_orphan_session_choice, bail, create_dir_all,
-        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, sanitize_commit_subject,
-        timestamp, update_state_typed, verify_git_integrity, write,
+        CWD_TEST_LOCK, Path, Result, apply_orphan_session_choice, bail, create_dir_all,
+        current_repo_fingerprint, ensure_blackboard_file, init_blackboard, update_state_typed,
+        verify_git_integrity, write,
     };
     use crate::harness::board::state::read_state_file;
+    use crate::utils::timestamp;
+    use std::path::PathBuf;
     const PENPEN_BRANCH: &str = "penpen/main";
     use crate::utils::run_command_with_output;
 
     use std::env;
-
-    #[test]
-    fn sanitize_commit_subject_collapses_and_truncates() {
-        assert_eq!(sanitize_commit_subject("  line1\n  line2  "), "line1 line2");
-        assert_eq!(sanitize_commit_subject("   "), "task completed");
-        let long = "a ".repeat(100);
-        let s = sanitize_commit_subject(&long);
-        assert!(s.len() <= 72, "subject truncated to 72: {s:?}");
-        assert!(!s.ends_with(' '), "no trailing space: {s:?}");
-        let accented = format!("{} and more", "é".repeat(72));
-        assert_eq!(sanitize_commit_subject(&accented), "é".repeat(72));
-    }
 
     /// `apply_phase_command` on an explicit directory, rather than one taken from a
     /// process-wide environment variable.
@@ -1096,7 +781,7 @@ mod tests {
                 ensure_blackboard_file(dir, f)?;
             }
         }
-        crate::harness::board::blackboard::clear_explorations(dir);
+        crate::harness::agents::blackboard_tools::clear_explorations(dir);
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(dir, file, updates)
         };
@@ -1402,76 +1087,6 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_gitignore_is_created_and_build_files_are_no_longer_tracked() {
-        let repo = env::temp_dir().join(format!("penpen-gitignore-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&repo);
-        create_dir_all(repo.join("target/debug")).unwrap();
-        write(repo.join("target/debug/app"), "binary").unwrap();
-        write(repo.join("main.rs"), "fn main() {}").unwrap();
-        let path = repo.to_string_lossy().into_owned();
-        let git_in = |args: &[&str]| {
-            let args = [&["-C", &path], args].concat();
-            run_command_with_output("git", &args, None).unwrap().1
-        };
-        git_in(&["init", "-q"]);
-        git_in(&["add", "-A"]);
-        let no = |_: &str| false;
-        assert!(!super::ensure_gitignore(&repo, &no).unwrap());
-        assert!(!repo.join(".gitignore").exists());
-        let yes = |_: &str| true;
-        assert!(super::ensure_gitignore(&repo, &yes).unwrap());
-        git_in(&["add", "-A"]);
-        assert_eq!(git_in(&["ls-files"]), ".gitignore\nmain.rs\n");
-        assert!(repo.join("target/debug/app").exists());
-        write(repo.join(".gitignore"), "mine").unwrap();
-        assert!(!super::ensure_gitignore(&repo, &yes).unwrap());
-        assert_eq!(
-            std::fs::read_to_string(repo.join(".gitignore")).unwrap(),
-            "mine"
-        );
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn an_agent_cannot_move_the_branch_of_the_user() {
-        let repo = env::temp_dir().join(format!("penpen-guard-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&repo);
-        create_dir_all(&repo).unwrap();
-        let path = repo.to_string_lossy().into_owned();
-        let git_in = |args: &[&str]| {
-            let args = [&["-C", &path], args].concat();
-            run_command_with_output("git", &args, None).unwrap().1
-        };
-        let commit = |message: &str| {
-            let user = ["-c", "user.name=t", "-c", "user.email=t@t"];
-            git_in(&[&user[..], &["commit", "-q", "--allow-empty", "-m", message]].concat());
-        };
-        git_in(&["init", "-q", "-b", "main"]);
-        commit("base");
-        assert!(super::BranchGuard::new(&repo, "main").is_none());
-        git_in(&["switch", "-q", "-c", PENPEN_BRANCH]);
-        commit("work");
-        let base = git_in(&["rev-parse", "main"]);
-        let guard = super::BranchGuard::new(&repo, "main").unwrap();
-        assert_eq!(guard.restore().unwrap(), None);
-        for attack in [
-            &["branch", "-f", "main", PENPEN_BRANCH][..],
-            &["branch", "-D", "main"],
-            &["checkout", "-q", "-B", "main"],
-            &["switch", "-q", "--detach"],
-        ] {
-            git_in(attack);
-            assert!(guard.restore().unwrap().is_some(), "{attack:?}");
-            assert_eq!(git_in(&["rev-parse", "main"]), base, "{attack:?}");
-            assert_eq!(git_in(&["branch", "--show-current"]).trim(), PENPEN_BRANCH);
-        }
-        // Its own branch is its own business.
-        commit("more work");
-        assert_eq!(guard.restore().unwrap(), None);
-        let _ = std::fs::remove_dir_all(&repo);
     }
 
     #[test]

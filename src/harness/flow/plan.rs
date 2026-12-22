@@ -8,7 +8,7 @@
 //! - `:stop plan` stops it, and `:resume plan` starts it again from where it was.
 use crate::chat::AppContext;
 use crate::harness::flow::build::LaneUi;
-use crate::harness::flow::lane;
+use crate::harness::flow::lanes;
 use crate::utils::ui::{Message, Terminal, Ui};
 use crate::utils::{AbortSignal, create_abort_signal};
 
@@ -74,7 +74,7 @@ where
     let signal = create_abort_signal();
     *SIGNAL.lock() = Some(signal.clone());
     *ACTIVE_INCREMENT.lock() = increment;
-    let started = lane::spawn_plan(config, move |plan| async move {
+    let started = lanes::spawn_plan(config, move |plan| async move {
         work(plan, signal).await;
         *ACTIVE_INCREMENT.lock() = None;
         RUNNING.store(false, Ordering::SeqCst);

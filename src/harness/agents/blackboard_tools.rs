@@ -1,7 +1,7 @@
 //! The tools that read and write the blackboard. They only write Markdown bodies:
 //! the locks live in `state.yaml`, which belongs to the harness.
 use crate::harness::board::state::write_body;
-use crate::harness::project_harness_dir;
+use crate::harness::workspace::project::project_harness_dir;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -1075,7 +1075,7 @@ fn eval_versioned_in(
 ) -> Result<Value> {
     if let Some(increment) = version_read_by(dir, tool, role)? {
         if tool.starts_with("write_")
-            && crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Build
+            && crate::harness::lane::current() == crate::harness::lane::Lane::Build
         {
             bail!("Approved increment `{increment}` is frozen; create follow-up work instead");
         }
@@ -1099,7 +1099,7 @@ fn eval_versioned_in(
             return Ok(output);
         }
         if tool == "write_architecture"
-            && crate::harness::flow::lane::current() == crate::harness::flow::lane::Lane::Plan
+            && crate::harness::lane::current() == crate::harness::lane::Lane::Plan
         {
             crate::harness::board::increments::ensure_increment_architecture(dir, &increment)?;
             let mut output = eval_blackboard_tool_in(&folder, tool, arguments)?;
@@ -1139,17 +1139,17 @@ pub fn version_read_by(
     // - in Design, the live specs being drafted by `_specifier`;
     // - in Plan, the snapshotted increment specs for `_auditor`/`_planner`, and live `architecture.md`;
     // - in Build, the deliverable's increment.
-    let lane = crate::harness::flow::lane::current();
+    let lane = crate::harness::lane::current();
     // Extraire le rôle après le préfixe `_` si présent
     let role = role.strip_prefix('_').unwrap_or(role);
     match role {
         "specifier" => Ok(None),
-        "explorer" if lane == crate::harness::flow::lane::Lane::Design => Ok(None),
-        "explorer" if lane == crate::harness::flow::lane::Lane::Plan => {
+        "explorer" if lane == crate::harness::lane::Lane::Design => Ok(None),
+        "explorer" if lane == crate::harness::lane::Lane::Plan => {
             Ok(crate::harness::flow::plan::active_increment().or(current(dir)?.map(|v| v.id)))
         }
         "auditor" | "planner" => crate::harness::board::increments::planning_id(dir),
-        "backlogger" if lane == crate::harness::flow::lane::Lane::Plan => {
+        "backlogger" if lane == crate::harness::lane::Lane::Plan => {
             crate::harness::board::increments::planning_id(dir)
         }
         "backlogger" | "outliner" | "dev" | "lead" | "explorer" | "fixer" | "reviewer"
@@ -1185,7 +1185,7 @@ mod tests {
         let dir = env::temp_dir().join(format!(
             "penpen-bb-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -1590,7 +1590,7 @@ mod tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         let build_dir = dir.clone();
         let config = crate::chat::AppContext::default();
-        crate::harness::flow::lane::spawn_build(&config, move |_| async move {
+        crate::harness::flow::lanes::spawn_build(&config, move |_| async move {
             let out = eval_versioned_in(
                 &build_dir,
                 "read_architecture",
@@ -1638,9 +1638,7 @@ mod tests {
         struct Reset;
         impl Drop for Reset {
             fn drop(&mut self) {
-                crate::harness::flow::lane::set_current_for_test(
-                    crate::harness::flow::lane::Lane::Design,
-                );
+                crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Design);
             }
         }
         let dir = temp_harness_dir("build-backlogger-version");
@@ -1660,7 +1658,7 @@ mod tests {
         crate::harness::board::run::start_deliverable(&dir, "D-1", "base").unwrap();
         crate::harness::board::specs::add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         crate::harness::board::increments::lock(&dir).unwrap();
-        crate::harness::flow::lane::set_current_for_test(crate::harness::flow::lane::Lane::Build);
+        crate::harness::lane::set_current_for_test(crate::harness::lane::Lane::Build);
         let _reset = Reset;
 
         assert_eq!(
@@ -1694,7 +1692,7 @@ mod tests {
         // In Plan, explorer reads locked increment `I-1` for specs and its draft architecture.
         let dir_plan = dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::harness::flow::lane::spawn_plan(
+        let handle = crate::harness::flow::lanes::spawn_plan(
             &crate::chat::AppContext::default(),
             move |_| async move {
                 let specs_ver =

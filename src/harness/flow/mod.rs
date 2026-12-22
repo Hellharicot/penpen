@@ -5,7 +5,7 @@ pub mod build;
 pub mod close;
 pub mod dev_state;
 pub mod gate;
-pub mod lane;
+pub mod lanes;
 pub mod phases;
 pub mod pipeline;
 pub mod plan;

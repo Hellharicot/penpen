@@ -1,9 +1,10 @@
 //! The review of a deliverable, and what corrects it.
 use crate::chat::AppContext;
-use crate::harness::agents::lead::{self};
+use crate::harness::agents::lead;
 use crate::harness::board::backlog::{Deliverable, load_backlog, load_deliverables};
 use crate::harness::board::folders::execution_file;
-use crate::harness::board::run::{self, DeliverableStatus};
+use crate::harness::board::run;
+use crate::harness::board::run::DeliverableStatus;
 use crate::harness::flow::gate::{open_document, read_label};
 use crate::utils::icons::{COMMENT, OK, PAUSED};
 use crate::utils::mascot::{self, Eye};
@@ -119,9 +120,7 @@ pub(super) async fn run_reviewer_turn(
             bail!("interrupted (CTRL+C)");
         };
         let is_waiting = run::deliverable_run(dir, id)?.status == DeliverableStatus::Reviewing;
-        if !is_waiting
-            || crate::harness::flow::lane::current() != crate::harness::flow::lane::Lane::Build
-        {
+        if !is_waiting || crate::harness::lane::current() != crate::harness::lane::Lane::Build {
             break;
         }
         // In the background, its question waits for `:answer`.

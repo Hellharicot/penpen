@@ -6,7 +6,8 @@ use crate::config::settings::{HarnessSettings, Settings};
 use crate::function::truncate_tool_output_with;
 use crate::harness::board::backlog::{BacklogTask, Deliverable};
 use crate::harness::sandbox::command_policy::{CommandPolicy, Plan, TRY_LISTED};
-use crate::harness::sandbox::command_runner::{self, Job};
+use crate::harness::sandbox::command_runner;
+use crate::harness::sandbox::command_runner::Job;
 use crate::harness::sandbox::reading_git::reading_git;
 #[cfg(test)]
 use crate::utils::git_command;
@@ -346,18 +347,18 @@ fn git_in(cwd: &Path, args: &[&str]) -> Result<(bool, String, String)> {
 /// review, what changed since the base branch.
 fn diff_base_for_current_phase() -> String {
     use crate::harness::board::state::{Phase, current_phase, spec_state};
-    if let Ok(dir) = crate::harness::project_harness_dir()
+    if let Ok(dir) = crate::harness::workspace::project::project_harness_dir()
         && let Ok(Some(id)) = crate::harness::board::run::reviewing_deliverable(&dir)
         && let Ok(run) = crate::harness::board::run::deliverable_run(&dir, &id)
         && !run.base.is_empty()
     {
         return run.base;
     }
-    let base = crate::harness::project_harness_dir()
+    let base = crate::harness::workspace::project::project_harness_dir()
         .ok()
         .and_then(|dir| spec_state(&dir).ok())
         .and_then(|spec| spec.base_branch);
-    match crate::harness::project_harness_dir()
+    match crate::harness::workspace::project::project_harness_dir()
         .ok()
         .map(|d| current_phase(&d))
     {
@@ -633,7 +634,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "penpen-oracle-{tag}-{}-{}",
             std::process::id(),
-            crate::harness::timestamp()
+            crate::utils::timestamp()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();

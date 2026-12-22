@@ -8,54 +8,15 @@
 //! of the conversation (its pilot, its sessions) while sharing token usage and the blackboard
 //! (whose files have one writer at a time via `lock`).
 use crate::chat::AppContext;
+use crate::harness::lane::{Lane, current, mark};
 
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
 
-use std::cell::Cell;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::thread::JoinHandle;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Lane {
-    /// The specs: the user talks to `_specifier`.
-    #[default]
-    Design,
-    /// Audit and planning of a locked increment (`_auditor`, `_planner`).
-    Plan,
-    /// The deliverables, built and reviewed one at a time.
-    Build,
-}
-
-impl Lane {
-    pub const COUNT: usize = 3;
-
-    pub fn index(self) -> usize {
-        match self {
-            Self::Design => 0,
-            Self::Plan => 1,
-            Self::Build => 2,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Design => "design",
-            Self::Plan => "plan",
-            Self::Build => "build",
-        }
-    }
-
-    pub fn is_background(self) -> bool {
-        self != Self::Design
-    }
-}
-
-thread_local! {
-    static LANE: Cell<Lane> = const { Cell::new(Lane::Design) };
-}
 
 /// Whether the single sequential `Build` lane is currently running the review phase
 /// (`_reviewer` or `_tester`), visible from every thread of the lane (including
@@ -100,20 +61,6 @@ pub fn global_prompts_guard() -> GlobalPromptsGuard {
 
 pub fn global_prompts() -> bool {
     GLOBAL_PROMPTS[current().index()].load(Ordering::Relaxed) > 0
-}
-
-/// The lane of the calling thread: `Design`, unless it belongs to `Plan` or `Build`.
-pub fn current() -> Lane {
-    LANE.with(Cell::get)
-}
-
-fn mark(lane: Lane) {
-    LANE.with(|v| v.set(lane));
-}
-
-#[cfg(test)]
-pub fn set_current_for_test(lane: Lane) {
-    mark(lane);
 }
 
 /// What a background lane works with: the same settings, tools and blackboard, and a copy
@@ -196,9 +143,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{Lane, build_context, current, spawn_build, spawn_plan};
+    use super::{build_context, spawn_build, spawn_plan};
     use crate::chat::AppContext;
     use crate::harness::flow::dev_state::{dev_state, dev_state_mut};
+    use crate::harness::lane::{Lane, current};
 
     #[test]
     fn global_prompts_guard_is_per_lane_visible_across_blocking_and_resets_on_drop() {
