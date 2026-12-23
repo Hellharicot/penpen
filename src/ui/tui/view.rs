@@ -236,6 +236,190 @@ fn draw_diff_preview_window(frame: &mut Frame, app: &mut TuiApp, pane_area: Rect
     }
 }
 
+fn compute_chat_tab_window(
+    pills: &[(crate::ui::tui::event::ChatTabId, String, RatStyle, usize)],
+    active_idx: usize,
+    tabs_budget: usize,
+) -> (usize, usize) {
+    let mut start = active_idx;
+    let mut end = (active_idx + 1).min(pills.len());
+    let cand_width = |s: usize, e: usize| -> usize {
+        let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
+        let seps = e.saturating_sub(s).saturating_sub(1);
+        let ovf = (if s > 0 { 2 } else { 0 }) + (if e < pills.len() { 2 } else { 0 });
+        tabs_w + seps + ovf
+    };
+    loop {
+        let mut grew = false;
+        if end < pills.len() && cand_width(start, end + 1) <= tabs_budget {
+            end += 1;
+            grew = true;
+        }
+        if start > 0 && cand_width(start - 1, end) <= tabs_budget {
+            start -= 1;
+            grew = true;
+        }
+        if !grew {
+            break;
+        }
+    }
+    (start, end)
+}
+
+fn right_toggle_labels(app: &TuiApp) -> (&'static str, &'static str, &'static str) {
+    let think = if app.show_thinking {
+        " [Reason:ON Alt+R] "
+    } else {
+        " [Reason:OFF Alt+R] "
+    };
+    let tools = if app.fold_tools {
+        " [Tools:OFF Alt+T] "
+    } else {
+        " [Tools:ON Alt+T] "
+    };
+    let mouse = if app.mouse_enabled {
+        " [Mouse:ON] "
+    } else {
+        " [Mouse:OFF] "
+    };
+    (think, tools, mouse)
+}
+
+fn build_chat_tab_pills(
+    app: &TuiApp,
+    active_tab: RatStyle,
+    warn: RatStyle,
+    dim: RatStyle,
+) -> Vec<(crate::ui::tui::event::ChatTabId, String, RatStyle, usize)> {
+    app.chat_tabs
+        .iter()
+        .enumerate()
+        .map(|(idx, tab)| {
+            let circuit = CircuitId::Chat(tab.id);
+            let base = format!("[{}] {}", idx + 1, truncate_cells(&tab.title, 16));
+            let label = tab_label(app, circuit, &base);
+            let w = label.chars().count();
+            let style = if tab.id == app.active_chat_tab {
+                active_tab
+            } else if app.queued_prompt_count(circuit) > 0 {
+                warn
+            } else {
+                dim
+            };
+            (tab.id, label, style, w)
+        })
+        .collect()
+}
+
+fn draw_chat_tab_bar(
+    frame: &mut Frame,
+    app: &mut TuiApp,
+    area: Rect,
+    accent: RatStyle,
+    warn: RatStyle,
+    dim: RatStyle,
+    active_tab: RatStyle,
+) {
+    let (think_label, tools_label, mouse_label) = right_toggle_labels(app);
+    let (t_w, z_w, m_w) = (
+        think_label.chars().count() as u16,
+        tools_label.chars().count() as u16,
+        mouse_label.chars().count() as u16,
+    );
+    app.regions.code_tabs = [Rect::default(); CircuitId::COUNT];
+    app.regions.btn_split = Rect::default();
+    app.regions.chat_tabs.clear();
+    app.regions.btn_new_tab = Rect::default();
+
+    let right_total = t_w + z_w + m_w;
+    let right_start = area.x + area.width.saturating_sub(right_total);
+    app.regions.btn_think = Rect::new(right_start, area.y, t_w, 1);
+    app.regions.btn_tools = Rect::new(right_start + t_w, area.y, z_w, 1);
+    app.regions.btn_mouse = Rect::new(right_start + t_w + z_w, area.y, m_w, 1);
+
+    let left_avail = area.width.saturating_sub(right_total) as usize;
+    let pills = build_chat_tab_pills(app, active_tab, warn, dim);
+    let new_btn = "[+]";
+    let new_btn_w = new_btn.chars().count();
+    let active_idx = app
+        .chat_tabs
+        .iter()
+        .position(|t| t.id == app.active_chat_tab)
+        .unwrap_or(0);
+    let (start, end) =
+        compute_chat_tab_window(&pills, active_idx, left_avail.saturating_sub(new_btn_w + 1));
+
+    let mut spans: Vec<RatSpan<'static>> = Vec::new();
+    let mut used_left: usize = 0;
+    if start > 0 && used_left + 2 <= left_avail {
+        spans.push(RatSpan::styled("◀ ", dim));
+        used_left += 2;
+    }
+    for (offset, (id, label, style, w)) in pills[start..end].iter().enumerate() {
+        if offset > 0 {
+            if used_left + 1 > left_avail {
+                break;
+            }
+            spans.push(RatSpan::raw(" "));
+            used_left += 1;
+        }
+        let remaining = left_avail.saturating_sub(used_left);
+        if remaining == 0 {
+            break;
+        }
+        let (shown, shown_w) = if *w <= remaining {
+            (label.clone(), *w)
+        } else {
+            let t = truncate_cells(label, remaining);
+            let tw = t.chars().count();
+            (t, tw)
+        };
+        app.regions.chat_tabs.push((
+            *id,
+            Rect::new(
+                area.x.saturating_add(used_left as u16),
+                area.y,
+                shown_w as u16,
+                1,
+            ),
+        ));
+        spans.push(RatSpan::styled(shown, *style));
+        used_left += shown_w;
+    }
+    if end < pills.len() && used_left + 2 <= left_avail {
+        spans.push(RatSpan::styled(" ▶", dim));
+        used_left += 2;
+    }
+    if used_left + 1 + new_btn_w <= left_avail {
+        spans.push(RatSpan::raw(" "));
+        used_left += 1;
+        app.regions.btn_new_tab = Rect::new(
+            area.x.saturating_add(used_left as u16),
+            area.y,
+            new_btn_w as u16,
+            1,
+        );
+        spans.push(RatSpan::styled(new_btn, dim));
+        used_left += new_btn_w;
+    }
+    spans.push(RatSpan::raw(
+        " ".repeat(left_avail.saturating_sub(used_left)),
+    ));
+    spans.push(RatSpan::styled(
+        think_label,
+        if app.show_thinking { accent } else { dim },
+    ));
+    spans.push(RatSpan::styled(
+        tools_label,
+        if !app.fold_tools { accent } else { dim },
+    ));
+    spans.push(RatSpan::styled(
+        mouse_label,
+        if app.mouse_enabled { dim } else { warn },
+    ));
+    frame.render_widget(Paragraph::new(RatLine::from(spans)), area);
+}
+
 fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let palette = &app.status.palette;
     let color = app.status.color;
@@ -258,182 +442,15 @@ fn draw_tab_bar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
     let active_tab = accent.add_modifier(Modifier::REVERSED);
 
-    let think_label = if app.show_thinking {
-        " [Reason:ON Alt+R] "
-    } else {
-        " [Reason:OFF Alt+R] "
-    };
-    let tools_label = if app.fold_tools {
-        " [Tools:OFF Alt+T] "
-    } else {
-        " [Tools:ON Alt+T] "
-    };
-    let mouse_label = if app.mouse_enabled {
-        " [Mouse:ON] "
-    } else {
-        " [Mouse:OFF] "
-    };
+    if !app.status.is_dev {
+        draw_chat_tab_bar(frame, app, area, accent, warn, dim, active_tab);
+        return;
+    }
+
+    let (think_label, tools_label, mouse_label) = right_toggle_labels(app);
     let t_w = think_label.chars().count() as u16;
     let z_w = tools_label.chars().count() as u16;
     let m_w = mouse_label.chars().count() as u16;
-
-    if !app.status.is_dev {
-        app.regions.code_tabs = [Rect::default(); CircuitId::COUNT];
-        app.regions.btn_split = Rect::default();
-        app.regions.chat_tabs.clear();
-        app.regions.btn_new_tab = Rect::default();
-
-        let right_total = t_w + z_w + m_w;
-        let right_start = area.x + area.width.saturating_sub(right_total);
-        app.regions.btn_think = Rect::new(right_start, area.y, t_w, 1);
-        app.regions.btn_tools = Rect::new(right_start + t_w, area.y, z_w, 1);
-        app.regions.btn_mouse = Rect::new(right_start + t_w + z_w, area.y, m_w, 1);
-
-        let left_avail = area.width.saturating_sub(right_total) as usize;
-        let pills: Vec<(crate::ui::tui::event::ChatTabId, String, RatStyle, usize)> = app
-            .chat_tabs
-            .iter()
-            .enumerate()
-            .map(|(idx, tab)| {
-                let circuit = CircuitId::Chat(tab.id);
-                let short_title = truncate_cells(&tab.title, 16);
-                let base = format!("[{}] {}", idx + 1, short_title);
-                let label = tab_label(app, circuit, &base);
-                let w = label.chars().count();
-                let pending = app.queued_prompt_count(circuit) > 0;
-                let style = if tab.id == app.active_chat_tab {
-                    active_tab
-                } else if pending {
-                    warn
-                } else {
-                    dim
-                };
-                (tab.id, label, style, w)
-            })
-            .collect();
-
-        let new_btn = "[+]";
-        let new_btn_w = new_btn.chars().count();
-        let active_idx = app
-            .chat_tabs
-            .iter()
-            .position(|t| t.id == app.active_chat_tab)
-            .unwrap_or(0);
-
-        // Select a contiguous window of chat tabs containing `active_idx` that fits in `left_avail`.
-        let mut start = active_idx;
-        let mut end = (active_idx + 1).min(pills.len());
-        let window_width = |s: usize, e: usize| -> usize {
-            let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
-            let seps = e.saturating_sub(s).saturating_sub(1);
-            let left_ovf = if s > 0 { 2 } else { 0 };
-            let right_ovf = if e < pills.len() { 2 } else { 0 };
-            let plus = if left_avail >= tabs_w + seps + left_ovf + right_ovf + 1 + new_btn_w {
-                1 + new_btn_w
-            } else {
-                0
-            };
-            tabs_w + seps + left_ovf + right_ovf + plus
-        };
-        let tabs_budget = left_avail.saturating_sub(new_btn_w + 1);
-        loop {
-            let mut grew = false;
-            if end < pills.len() {
-                let cand_w = {
-                    let s = start;
-                    let e = end + 1;
-                    let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
-                    let seps = e.saturating_sub(s).saturating_sub(1);
-                    let ovf = (if s > 0 { 2 } else { 0 }) + (if e < pills.len() { 2 } else { 0 });
-                    tabs_w + seps + ovf
-                };
-                if cand_w <= tabs_budget {
-                    end += 1;
-                    grew = true;
-                }
-            }
-            if start > 0 {
-                let cand_w = {
-                    let s = start - 1;
-                    let e = end;
-                    let tabs_w: usize = pills[s..e].iter().map(|p| p.3).sum();
-                    let seps = e.saturating_sub(s).saturating_sub(1);
-                    let ovf = (if s > 0 { 2 } else { 0 }) + (if e < pills.len() { 2 } else { 0 });
-                    tabs_w + seps + ovf
-                };
-                if cand_w <= tabs_budget {
-                    start -= 1;
-                    grew = true;
-                }
-            }
-            if !grew {
-                break;
-            }
-        }
-        let _ = window_width(start, end);
-
-        let mut spans: Vec<RatSpan<'static>> = Vec::new();
-        let mut used_left: usize = 0;
-        if start > 0 && used_left + 2 <= left_avail {
-            spans.push(RatSpan::styled("◀ ", dim));
-            used_left += 2;
-        }
-        for (offset, (id, label, style, w)) in pills[start..end].iter().enumerate() {
-            if offset > 0 {
-                if used_left + 1 > left_avail {
-                    break;
-                }
-                spans.push(RatSpan::raw(" "));
-                used_left += 1;
-            }
-            let remaining = left_avail.saturating_sub(used_left);
-            if remaining == 0 {
-                break;
-            }
-            let (shown, shown_w) = if *w <= remaining {
-                (label.clone(), *w)
-            } else {
-                let t = truncate_cells(label, remaining);
-                let tw = t.chars().count();
-                (t, tw)
-            };
-            let rect_x = area.x.saturating_add(used_left as u16);
-            app.regions
-                .chat_tabs
-                .push((*id, Rect::new(rect_x, area.y, shown_w as u16, 1)));
-            spans.push(RatSpan::styled(shown, *style));
-            used_left += shown_w;
-        }
-        if end < pills.len() && used_left + 2 <= left_avail {
-            spans.push(RatSpan::styled(" ▶", dim));
-            used_left += 2;
-        }
-        if used_left + 1 + new_btn_w <= left_avail {
-            spans.push(RatSpan::raw(" "));
-            used_left += 1;
-            let btn_x = area.x.saturating_add(used_left as u16);
-            app.regions.btn_new_tab = Rect::new(btn_x, area.y, new_btn_w as u16, 1);
-            spans.push(RatSpan::styled(new_btn, dim));
-            used_left += new_btn_w;
-        }
-
-        let gap = left_avail.saturating_sub(used_left);
-        spans.push(RatSpan::raw(" ".repeat(gap)));
-        spans.push(RatSpan::styled(
-            think_label,
-            if app.show_thinking { accent } else { dim },
-        ));
-        spans.push(RatSpan::styled(
-            tools_label,
-            if !app.fold_tools { accent } else { dim },
-        ));
-        spans.push(RatSpan::styled(
-            mouse_label,
-            if app.mouse_enabled { dim } else { warn },
-        ));
-        frame.render_widget(Paragraph::new(RatLine::from(spans)), area);
-        return;
-    }
 
     app.regions.chat_tabs.clear();
     app.regions.btn_new_tab = Rect::default();
@@ -613,48 +630,52 @@ fn draw_main_panes(frame: &mut Frame, app: &mut TuiApp, area: Rect, input_box_w:
 
 /// Renders a synthetic Plan & Backlog sidebar listing all objectives, increments,
 /// deliverables, and tasks by human-readable name and status (scrollable with mouse wheel).
-fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
-    app.regions.sidebar = area;
-    let palette = &app.status.palette;
-    let color = app.status.color;
-    let border_style = to_ratatui_style(Style::role(Role::Dim), palette, color);
-    let accent = to_ratatui_style(
-        Style {
-            bold: true,
-            ..Style::role(Role::UiAccent)
-        },
-        palette,
-        color,
-    );
-    let ok = to_ratatui_style(Style::role(Role::Success), palette, color);
-    let warn = to_ratatui_style(Style::role(Role::Warning), palette, color);
-    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
-    let text = to_ratatui_style(Style::role(Role::Text), palette, color);
+#[derive(Clone, Copy)]
+struct PlanPalette {
+    accent: RatStyle,
+    bold_text: RatStyle,
+    ok: RatStyle,
+    warn: RatStyle,
+    dim: RatStyle,
+    text: RatStyle,
+    code: RatStyle,
+}
 
-    let full_hint = if area.width >= 26 {
-        " Alt+P / click: full "
-    } else {
-        " Alt+P: full "
-    };
-    let block = Block::default()
-        .title(RatSpan::styled(" Plan & Backlog ", accent))
-        .title_bottom(RatLine::from(RatSpan::styled(full_hint, dim)).right_aligned())
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(border_style);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    if inner.width < 10 || inner.height < 4 {
-        return;
+impl PlanPalette {
+    fn from_palette(palette: &crate::base::style::Palette, color: bool) -> Self {
+        Self {
+            accent: to_ratatui_style(
+                Style {
+                    bold: true,
+                    ..Style::role(Role::UiAccent)
+                },
+                palette,
+                color,
+            ),
+            bold_text: to_ratatui_style(
+                Style {
+                    bold: true,
+                    ..Style::role(Role::Text)
+                },
+                palette,
+                color,
+            ),
+            ok: to_ratatui_style(Style::role(Role::Success), palette, color),
+            warn: to_ratatui_style(Style::role(Role::Warning), palette, color),
+            dim: to_ratatui_style(Style::role(Role::Dim), palette, color),
+            text: to_ratatui_style(Style::role(Role::Text), palette, color),
+            code: to_ratatui_style(Style::role(Role::InlineCode), palette, color),
+        }
     }
+}
 
-    let w = inner.width.saturating_sub(1) as usize;
-    let default_progress = HarnessProgress::default();
-    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
-    let mut lines: Vec<RatLine<'static>> = Vec::new();
-    let bar_w = w.saturating_sub(18).clamp(4, 10);
-
-    // --- OBJECTIVES (SPECS) SECTION ---
+fn push_sidebar_objectives(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (obj_done, obj_total) = progress.objectives_counts();
     let obj_ratio = if obj_total == 0 {
         0.0
@@ -674,11 +695,10 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         bar_w,
         obj_counter,
         !progress.specs_locked && obj_total > 0,
-        accent,
-        ok,
-        dim,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.objectives.is_empty() {
         let note = if progress.specs_objectives == 0 {
             format!("  {AVAILABLE} No objectives yet")
@@ -695,41 +715,47 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         };
         lines.push(RatLine::from(RatSpan::styled(
             truncate_cells(&note, w),
-            dim,
+            st.dim,
         )));
-    } else {
-        for obj in &progress.objectives {
-            let (glyph, style) = match obj.stage {
-                ObjectiveStage::Done => (OK, ok),
-                ObjectiveStage::InProgress => (WORKING, accent),
-                ObjectiveStage::Planned => (NEXT, text),
-                ObjectiveStage::Draft => (AVAILABLE, dim),
-            };
-            let title = if obj.title.is_empty() {
-                "(untitled objective)"
-            } else {
-                obj.title.as_str()
-            };
-            let id_prefix = format!(" {glyph} {} ", obj.id);
-            let title_w = w.saturating_sub(id_prefix.width());
-            lines.push(RatLine::from(vec![
-                RatSpan::styled(format!(" {glyph} "), style),
-                RatSpan::styled(format!("{} ", obj.id), dim),
-                RatSpan::styled(
-                    truncate_cells(title, title_w),
-                    if obj.stage == ObjectiveStage::Done {
-                        dim
-                    } else {
-                        text
-                    },
-                ),
-            ]));
-        }
+        return;
     }
+    for obj in &progress.objectives {
+        let (glyph, style) = match obj.stage {
+            ObjectiveStage::Done => (OK, st.ok),
+            ObjectiveStage::InProgress => (WORKING, st.accent),
+            ObjectiveStage::Planned => (NEXT, st.text),
+            ObjectiveStage::Draft => (AVAILABLE, st.dim),
+        };
+        let title = if obj.title.is_empty() {
+            "(untitled objective)"
+        } else {
+            obj.title.as_str()
+        };
+        let id_prefix = format!(" {glyph} {} ", obj.id);
+        let title_w = w.saturating_sub(id_prefix.width());
+        lines.push(RatLine::from(vec![
+            RatSpan::styled(format!(" {glyph} "), style),
+            RatSpan::styled(format!("{} ", obj.id), st.dim),
+            RatSpan::styled(
+                truncate_cells(title, title_w),
+                if obj.stage == ObjectiveStage::Done {
+                    st.dim
+                } else {
+                    st.text
+                },
+            ),
+        ]));
+    }
+}
 
-    lines.push(RatLine::default());
-
-    // --- PLAN (INCREMENTS) SECTION ---
+fn push_sidebar_increments(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    plan_running: bool,
+    w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (plan_done, plan_total) = progress.plan_counts();
     let plan_ratio = if plan_total == 0 {
         0.0
@@ -745,43 +771,94 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         } else {
             "draft".to_string()
         },
-        app.status.plan_running,
-        accent,
-        ok,
-        dim,
+        plan_running,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.increments.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(
             truncate_cells(&format!("  {AVAILABLE} Lock specs with :plan to plan"), w),
-            dim,
+            st.dim,
         )));
-    } else {
-        for inc in &progress.increments {
-            let (glyph, style, state_str) = match inc.stage {
-                IncrementStage::Planned => (OK, ok, "planned"),
-                IncrementStage::Auditing => (WORKING, accent, "auditing…"),
-                IncrementStage::Planning => (WORKING, accent, "planning…"),
-                IncrementStage::Queued => (AVAILABLE, dim, "queued"),
-            };
-            let suffix = if inc.objectives_count > 0 {
-                format!("{state_str} ({} obj)", inc.objectives_count)
-            } else {
-                state_str.to_string()
-            };
-            let head = format!("Increment {} · ", inc.id);
-            let suffix_w = w.saturating_sub(3 + head.width());
-            lines.push(RatLine::from(vec![
-                RatSpan::styled(format!(" {glyph} "), style),
-                RatSpan::styled(head, text),
-                RatSpan::styled(truncate_cells(&suffix, suffix_w), style),
-            ]));
-        }
+        return;
     }
+    for inc in &progress.increments {
+        let (glyph, style, state_str) = match inc.stage {
+            IncrementStage::Planned => (OK, st.ok, "planned"),
+            IncrementStage::Auditing => (WORKING, st.accent, "auditing…"),
+            IncrementStage::Planning => (WORKING, st.accent, "planning…"),
+            IncrementStage::Queued => (AVAILABLE, st.dim, "queued"),
+        };
+        let suffix = if inc.objectives_count > 0 {
+            format!("{state_str} ({} obj)", inc.objectives_count)
+        } else {
+            state_str.to_string()
+        };
+        let head = format!("Increment {} · ", inc.id);
+        let suffix_w = w.saturating_sub(3 + head.width());
+        lines.push(RatLine::from(vec![
+            RatSpan::styled(format!(" {glyph} "), style),
+            RatSpan::styled(head, st.text),
+            RatSpan::styled(truncate_cells(&suffix, suffix_w), style),
+        ]));
+    }
+}
 
-    lines.push(RatLine::default());
+fn deliverable_badge(
+    d: &crate::domain::harness::progress::DeliverableProgress,
+    st: PlanPalette,
+    verbose: bool,
+) -> (char, RatStyle, String) {
+    match d.stage {
+        DeliverableStage::Merged => (OK, st.ok, "merged".to_string()),
+        DeliverableStage::Reviewed => (OK, st.ok, "reviewed".to_string()),
+        DeliverableStage::Done => (OK, st.ok, "done".to_string()),
+        DeliverableStage::Reviewing => (WORKING, st.accent, "reviewing…".to_string()),
+        DeliverableStage::Built => (WORKING, st.accent, "built".to_string()),
+        DeliverableStage::Building => (
+            WORKING,
+            st.accent,
+            if d.tasks_total > 0 {
+                let word = if verbose { "building" } else { "build" };
+                format!("{word} {}/{}", d.tasks_done, d.tasks_total)
+            } else {
+                "building…".to_string()
+            },
+        ),
+        DeliverableStage::Drafting => (
+            WORKING,
+            st.dim,
+            if d.tasks_total > 0 {
+                format!("drafting ({})", d.tasks_total)
+            } else {
+                "drafting".to_string()
+            },
+        ),
+        DeliverableStage::Stale => (WARNING, st.warn, "stale".to_string()),
+        DeliverableStage::Superseded => (WARNING, st.warn, "superseded".to_string()),
+        DeliverableStage::Planned => (
+            AVAILABLE,
+            st.dim,
+            if d.tasks_total > 0 && verbose {
+                format!("planned ({} tasks)", d.tasks_total)
+            } else if d.tasks_total > 0 {
+                format!("planned ({})", d.tasks_total)
+            } else {
+                "planned".to_string()
+            },
+        ),
+    }
+}
 
-    // --- BUILD (BACKLOG: DELIVERABLES & TASKS) SECTION ---
+fn push_sidebar_deliverables(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    build_running: bool,
+    w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (build_done, build_total) = progress.build_counts();
     lines.push(progress_header_line(
         "BUILD",
@@ -792,105 +869,100 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         } else {
             "idle".to_string()
         },
-        app.status.build_running,
-        accent,
-        ok,
-        dim,
+        build_running,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.deliverables.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(
             format!("  {AVAILABLE} Waiting for plan"),
-            dim,
+            st.dim,
         )));
-    } else {
-        for d in &progress.deliverables {
-            let (glyph, style, label) = match d.stage {
-                DeliverableStage::Merged => (OK, ok, "merged".to_string()),
-                DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
-                DeliverableStage::Done => (OK, ok, "done".to_string()),
-                DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
-                DeliverableStage::Built => (WORKING, accent, "built".to_string()),
-                DeliverableStage::Building => (
-                    WORKING,
-                    accent,
-                    if d.tasks_total > 0 {
-                        format!("build {}/{}", d.tasks_done, d.tasks_total)
-                    } else {
-                        "building…".to_string()
-                    },
-                ),
-                DeliverableStage::Drafting => (
-                    WORKING,
-                    dim,
-                    if d.tasks_total > 0 {
-                        format!("drafting ({})", d.tasks_total)
-                    } else {
-                        "drafting".to_string()
-                    },
-                ),
-                DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
-                DeliverableStage::Superseded => (WARNING, warn, "superseded".to_string()),
-                DeliverableStage::Planned => (
-                    AVAILABLE,
-                    dim,
-                    if d.tasks_total > 0 {
-                        format!("planned ({})", d.tasks_total)
-                    } else {
-                        "planned".to_string()
-                    },
-                ),
-            };
-            lines.push(RatLine::from(vec![
-                RatSpan::styled(format!(" {glyph} "), style),
-                RatSpan::styled(format!("{:<4} ", d.id), text),
-                RatSpan::styled(truncate_cells(&label, w.saturating_sub(8)), style),
-            ]));
-            if !d.title.is_empty() {
-                let title_line = if d.covers.is_empty() {
-                    d.title.clone()
-                } else {
-                    format!("{} [{}]", d.title, d.covers.join(","))
-                };
-                lines.push(RatLine::from(RatSpan::styled(
-                    format!("   {}", truncate_cells(&title_line, w.saturating_sub(3))),
-                    if d.stage.is_done() { dim } else { text },
-                )));
-            }
-            for t in &d.tasks {
-                let (t_glyph, t_style) = match t.stage {
-                    TaskStage::Done => (OK, ok),
-                    TaskStage::Superseded => (WARNING, warn),
-                    TaskStage::InProgress => (WORKING, accent),
-                    TaskStage::Pending => (AVAILABLE, dim),
-                };
-                let t_prefix = format!("   {t_glyph} {} ", t.id);
-                let t_w = w.saturating_sub(t_prefix.width());
-                lines.push(RatLine::from(vec![
-                    RatSpan::styled(format!("   {t_glyph} "), t_style),
-                    RatSpan::styled(format!("{} ", t.id), dim),
-                    RatSpan::styled(
-                        truncate_cells(&t.title, t_w),
-                        if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
-                            dim
-                        } else {
-                            text
-                        },
-                    ),
-                ]));
-            }
-        }
-        let (fr_glyph, fr_style, fr_label) = match progress.final_review {
-            FinalReviewStage::Approved => (OK, ok, "Final review: approved"),
-            FinalReviewStage::ChangesRequested => (WARNING, warn, "Final review: fixes needed"),
-            FinalReviewStage::Running => (WORKING, accent, "Final review: running…"),
-            FinalReviewStage::Pending => (AVAILABLE, dim, "Final review: pending"),
-        };
-        lines.push(RatLine::from(vec![
-            RatSpan::styled(format!(" {fr_glyph} "), fr_style),
-            RatSpan::styled(truncate_cells(fr_label, w.saturating_sub(3)), fr_style),
-        ]));
+        return;
     }
+    for d in &progress.deliverables {
+        let (glyph, style, label) = deliverable_badge(d, st, false);
+        lines.push(RatLine::from(vec![
+            RatSpan::styled(format!(" {glyph} "), style),
+            RatSpan::styled(format!("{:<4} ", d.id), st.text),
+            RatSpan::styled(truncate_cells(&label, w.saturating_sub(8)), style),
+        ]));
+        if !d.title.is_empty() {
+            let title_line = if d.covers.is_empty() {
+                d.title.clone()
+            } else {
+                format!("{} [{}]", d.title, d.covers.join(","))
+            };
+            lines.push(RatLine::from(RatSpan::styled(
+                format!("   {}", truncate_cells(&title_line, w.saturating_sub(3))),
+                if d.stage.is_done() { st.dim } else { st.text },
+            )));
+        }
+        for t in &d.tasks {
+            let (t_glyph, t_style) = match t.stage {
+                TaskStage::Done => (OK, st.ok),
+                TaskStage::Superseded => (WARNING, st.warn),
+                TaskStage::InProgress => (WORKING, st.accent),
+                TaskStage::Pending => (AVAILABLE, st.dim),
+            };
+            let t_prefix = format!("   {t_glyph} {} ", t.id);
+            let t_w = w.saturating_sub(t_prefix.width());
+            lines.push(RatLine::from(vec![
+                RatSpan::styled(format!("   {t_glyph} "), t_style),
+                RatSpan::styled(format!("{} ", t.id), st.dim),
+                RatSpan::styled(
+                    truncate_cells(&t.title, t_w),
+                    if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
+                        st.dim
+                    } else {
+                        st.text
+                    },
+                ),
+            ]));
+        }
+    }
+    let (fr_glyph, fr_style, fr_label) = match progress.final_review {
+        FinalReviewStage::Approved => (OK, st.ok, "Final review: approved"),
+        FinalReviewStage::ChangesRequested => (WARNING, st.warn, "Final review: fixes needed"),
+        FinalReviewStage::Running => (WORKING, st.accent, "Final review: running…"),
+        FinalReviewStage::Pending => (AVAILABLE, st.dim, "Final review: pending"),
+    };
+    lines.push(RatLine::from(vec![
+        RatSpan::styled(format!(" {fr_glyph} "), fr_style),
+        RatSpan::styled(truncate_cells(fr_label, w.saturating_sub(3)), fr_style),
+    ]));
+}
+
+fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    app.regions.sidebar = area;
+    let st = PlanPalette::from_palette(&app.status.palette, app.status.color);
+    let full_hint = if area.width >= 26 {
+        " Alt+P / click: full "
+    } else {
+        " Alt+P: full "
+    };
+    let block = Block::default()
+        .title(RatSpan::styled(" Plan & Backlog ", st.accent))
+        .title_bottom(RatLine::from(RatSpan::styled(full_hint, st.dim)).right_aligned())
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(st.dim);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width < 10 || inner.height < 4 {
+        return;
+    }
+    let w = inner.width.saturating_sub(1) as usize;
+    let default_progress = HarnessProgress::default();
+    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
+    let bar_w = w.saturating_sub(18).clamp(4, 10);
+    let mut lines: Vec<RatLine<'static>> = Vec::new();
+    push_sidebar_objectives(&mut lines, progress, w, bar_w, st);
+    lines.push(RatLine::default());
+    push_sidebar_increments(&mut lines, progress, app.status.plan_running, w, bar_w, st);
+    lines.push(RatLine::default());
+    push_sidebar_deliverables(&mut lines, progress, app.status.build_running, w, bar_w, st);
 
     let view_h = inner.height as usize;
     let total = lines.len();
@@ -953,51 +1025,13 @@ fn progress_header_line(
 
 /// Renders the full, untruncated, word-wrapped Plan & Backlog overlay window (opened via
 /// `Alt+P` or clicking the synthetic Plan & Backlog sidebar).
-fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
-    let w = ((area.width as usize * 90) / 100)
-        .clamp(40.min(area.width as usize), area.width as usize) as u16;
-    let h = ((area.height as usize * 86) / 100)
-        .clamp(12.min(area.height as usize), area.height as usize) as u16;
-    let x = area.x + area.width.saturating_sub(w) / 2;
-    let y = area.y + area.height.saturating_sub(h) / 2;
-    let rect = Rect::new(x, y, w, h);
-    app.regions.plan_window = rect;
-
-    frame.render_widget(Clear, rect);
-
-    let palette = &app.status.palette;
-    let color = app.status.color;
-    let border_style = to_ratatui_style(Style::role(Role::UiBorder), palette, color);
-    let accent = to_ratatui_style(
-        Style {
-            bold: true,
-            ..Style::role(Role::UiAccent)
-        },
-        palette,
-        color,
-    );
-    let bold_text = to_ratatui_style(
-        Style {
-            bold: true,
-            ..Style::role(Role::Text)
-        },
-        palette,
-        color,
-    );
-    let ok = to_ratatui_style(Style::role(Role::Success), palette, color);
-    let warn = to_ratatui_style(Style::role(Role::Warning), palette, color);
-    let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
-    let text = to_ratatui_style(Style::role(Role::Text), palette, color);
-    let code = to_ratatui_style(Style::role(Role::InlineCode), palette, color);
-
-    let inner_w = rect.width.saturating_sub(3).max(12) as usize;
-    let default_progress = HarnessProgress::default();
-    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
-    let bar_w = inner_w.saturating_sub(24).clamp(6, 18);
-
-    let mut lines: Vec<RatLine<'static>> = Vec::new();
-
-    // --- OBJECTIVES (SPECS) ---
+fn push_overlay_objectives(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    inner_w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (obj_done, obj_total) = progress.objectives_counts();
     let obj_ratio = if obj_total == 0 {
         0.0
@@ -1017,11 +1051,10 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         bar_w,
         obj_counter,
         !progress.specs_locked && obj_total > 0,
-        accent,
-        ok,
-        dim,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.objectives.is_empty() {
         let note = if progress.specs_objectives == 0 {
             format!("  {AVAILABLE} No objectives yet")
@@ -1036,70 +1069,76 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
                 progress.specs_objectives
             )
         };
-        lines.push(RatLine::from(RatSpan::styled(note, dim)));
-    } else {
-        for obj in &progress.objectives {
-            let (glyph, g_style) = match obj.stage {
-                ObjectiveStage::Done => (OK, ok),
-                ObjectiveStage::InProgress => (WORKING, accent),
-                ObjectiveStage::Planned => (NEXT, text),
-                ObjectiveStage::Draft => (AVAILABLE, dim),
-            };
-            let title = if obj.title.is_empty() {
-                "(untitled objective)"
-            } else {
-                obj.title.as_str()
-            };
-            let title_style = if obj.stage == ObjectiveStage::Done {
-                dim
-            } else {
-                bold_text
-            };
-            push_wrapped_item_header(
-                &mut lines,
-                inner_w,
-                format!(" {glyph} "),
-                g_style,
-                format!("{} — ", obj.id),
-                dim,
-                title,
-                title_style,
-                "   ",
+        lines.push(RatLine::from(RatSpan::styled(note, st.dim)));
+        return;
+    }
+    for obj in &progress.objectives {
+        let (glyph, g_style) = match obj.stage {
+            ObjectiveStage::Done => (OK, st.ok),
+            ObjectiveStage::InProgress => (WORKING, st.accent),
+            ObjectiveStage::Planned => (NEXT, st.text),
+            ObjectiveStage::Draft => (AVAILABLE, st.dim),
+        };
+        let title = if obj.title.is_empty() {
+            "(untitled objective)"
+        } else {
+            obj.title.as_str()
+        };
+        let title_style = if obj.stage == ObjectiveStage::Done {
+            st.dim
+        } else {
+            st.bold_text
+        };
+        push_wrapped_item_header(
+            lines,
+            inner_w,
+            format!(" {glyph} "),
+            g_style,
+            format!("{} — ", obj.id),
+            st.dim,
+            title,
+            title_style,
+            "   ",
+        );
+        if !obj.given.trim().is_empty() {
+            push_wrapped_field(
+                lines, inner_w, "    ", "Given: ", &obj.given, st.dim, st.text,
             );
-            if !obj.given.trim().is_empty() {
-                push_wrapped_field(
-                    &mut lines, inner_w, "    ", "Given: ", &obj.given, dim, text,
-                );
-            }
-            if !obj.when.trim().is_empty() {
-                push_wrapped_field(&mut lines, inner_w, "    ", "When: ", &obj.when, dim, text);
-            }
-            if !obj.then.trim().is_empty() {
-                push_wrapped_field(&mut lines, inner_w, "    ", "Then: ", &obj.then, dim, text);
-            }
-            if !obj.examples.is_empty() {
-                lines.push(RatLine::from(RatSpan::styled("    Examples:", dim)));
-                for ex in &obj.examples {
-                    push_wrapped_field(&mut lines, inner_w, "      ", "• ", ex, dim, text);
-                }
-            }
-            if !obj.covers.is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "Covers: ",
-                    &obj.covers.join(", "),
-                    dim,
-                    dim,
-                );
+        }
+        if !obj.when.trim().is_empty() {
+            push_wrapped_field(lines, inner_w, "    ", "When: ", &obj.when, st.dim, st.text);
+        }
+        if !obj.then.trim().is_empty() {
+            push_wrapped_field(lines, inner_w, "    ", "Then: ", &obj.then, st.dim, st.text);
+        }
+        if !obj.examples.is_empty() {
+            lines.push(RatLine::from(RatSpan::styled("    Examples:", st.dim)));
+            for ex in &obj.examples {
+                push_wrapped_field(lines, inner_w, "      ", "• ", ex, st.dim, st.text);
             }
         }
+        if !obj.covers.is_empty() {
+            push_wrapped_field(
+                lines,
+                inner_w,
+                "    ",
+                "Covers: ",
+                &obj.covers.join(", "),
+                st.dim,
+                st.dim,
+            );
+        }
     }
+}
 
-    lines.push(RatLine::default());
-
-    // --- PLAN (INCREMENTS) ---
+fn push_overlay_increments(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    plan_running: bool,
+    inner_w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (plan_done, plan_total) = progress.plan_counts();
     let plan_ratio = if plan_total == 0 {
         0.0
@@ -1115,83 +1154,190 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         } else {
             "draft".to_string()
         },
-        app.status.plan_running,
-        accent,
-        ok,
-        dim,
+        plan_running,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.increments.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(
             format!("  {AVAILABLE} Lock specs with :plan to plan"),
-            dim,
+            st.dim,
         )));
-    } else {
-        for inc in &progress.increments {
-            let (glyph, g_style, state_str) = match inc.stage {
-                IncrementStage::Planned => (OK, ok, "planned"),
-                IncrementStage::Auditing => (WORKING, accent, "auditing…"),
-                IncrementStage::Planning => (WORKING, accent, "planning…"),
-                IncrementStage::Queued => (AVAILABLE, dim, "queued"),
-            };
-            let mut summary = if inc.objectives_count > 0 {
-                format!("{state_str} ({} objectives)", inc.objectives_count)
-            } else {
-                state_str.to_string()
-            };
-            if !inc.previous.is_empty() {
-                summary.push_str(&format!(" · follows {}", inc.previous));
-            }
-            push_wrapped_item_header(
-                &mut lines,
+        return;
+    }
+    for inc in &progress.increments {
+        let (glyph, g_style, state_str) = match inc.stage {
+            IncrementStage::Planned => (OK, st.ok, "planned"),
+            IncrementStage::Auditing => (WORKING, st.accent, "auditing…"),
+            IncrementStage::Planning => (WORKING, st.accent, "planning…"),
+            IncrementStage::Queued => (AVAILABLE, st.dim, "queued"),
+        };
+        let mut summary = if inc.objectives_count > 0 {
+            format!("{state_str} ({} objectives)", inc.objectives_count)
+        } else {
+            state_str.to_string()
+        };
+        if !inc.previous.is_empty() {
+            summary.push_str(&format!(" · follows {}", inc.previous));
+        }
+        push_wrapped_item_header(
+            lines,
+            inner_w,
+            format!(" {glyph} "),
+            g_style,
+            format!("Increment {} · ", inc.id),
+            st.bold_text,
+            &summary,
+            g_style,
+            "   ",
+        );
+        if !inc.added.is_empty() {
+            push_wrapped_field(
+                lines,
                 inner_w,
-                format!(" {glyph} "),
-                g_style,
-                format!("Increment {} · ", inc.id),
-                bold_text,
-                &summary,
-                g_style,
-                "   ",
+                "    ",
+                "Added: ",
+                &inc.added.join(", "),
+                st.dim,
+                st.ok,
             );
-            if !inc.added.is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "Added: ",
-                    &inc.added.join(", "),
-                    dim,
-                    ok,
-                );
-            }
-            if !inc.changed.is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "Changed: ",
-                    &inc.changed.join(", "),
-                    dim,
-                    warn,
-                );
-            }
-            if !inc.removed.is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "Removed: ",
-                    &inc.removed.join(", "),
-                    dim,
-                    dim,
-                );
-            }
+        }
+        if !inc.changed.is_empty() {
+            push_wrapped_field(
+                lines,
+                inner_w,
+                "    ",
+                "Changed: ",
+                &inc.changed.join(", "),
+                st.dim,
+                st.warn,
+            );
+        }
+        if !inc.removed.is_empty() {
+            push_wrapped_field(
+                lines,
+                inner_w,
+                "    ",
+                "Removed: ",
+                &inc.removed.join(", "),
+                st.dim,
+                st.dim,
+            );
         }
     }
+}
 
-    lines.push(RatLine::default());
+fn push_overlay_task(
+    lines: &mut Vec<RatLine<'static>>,
+    t: &crate::domain::harness::progress::TaskProgress,
+    inner_w: usize,
+    st: PlanPalette,
+) {
+    let (t_glyph, t_style) = match t.stage {
+        TaskStage::Done => (OK, st.ok),
+        TaskStage::Superseded => (WARNING, st.warn),
+        TaskStage::InProgress => (WORKING, st.accent),
+        TaskStage::Pending => (AVAILABLE, st.dim),
+    };
+    let t_title_style = if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
+        st.dim
+    } else {
+        st.text
+    };
+    push_wrapped_item_header(
+        lines,
+        inner_w,
+        format!("    {t_glyph} "),
+        t_style,
+        format!("{} — ", t.id),
+        st.dim,
+        &t.title,
+        t_title_style,
+        "      ",
+    );
+    let mut t_meta: Vec<String> = Vec::new();
+    if !t.covers.is_empty() {
+        t_meta.push(format!("Covers: {}", t.covers.join(", ")));
+    }
+    if !t.depends_on.is_empty() {
+        t_meta.push(format!("Depends on: {}", t.depends_on.join(", ")));
+    }
+    if !t_meta.is_empty() {
+        push_wrapped_field(
+            lines,
+            inner_w,
+            "        ",
+            "",
+            &t_meta.join(" · "),
+            st.dim,
+            st.dim,
+        );
+    }
+    if !t.description.trim().is_empty() {
+        push_wrapped_field(
+            lines,
+            inner_w,
+            "        ",
+            "",
+            &t.description,
+            st.dim,
+            st.text,
+        );
+    }
+    if !t.oracle.trim().is_empty() {
+        push_wrapped_field(
+            lines,
+            inner_w,
+            "        ",
+            "Oracle: ",
+            t.oracle.trim(),
+            st.dim,
+            st.code,
+        );
+    }
+    if !t.notes.trim().is_empty() {
+        push_wrapped_field(
+            lines, inner_w, "        ", "Notes: ", &t.notes, st.dim, st.dim,
+        );
+    }
+}
 
-    // --- BUILD (DELIVERABLES & TASKS) ---
+fn deliverable_meta_parts(
+    d: &crate::domain::harness::progress::DeliverableProgress,
+) -> Vec<String> {
+    let mut meta_parts: Vec<String> = Vec::new();
+    if !d.increment.is_empty() {
+        meta_parts.push(format!("Increment: {}", d.increment));
+    }
+    if !d.covers.is_empty() {
+        meta_parts.push(format!("Covers: {}", d.covers.join(", ")));
+    }
+    if !d.removes.is_empty() {
+        meta_parts.push(format!("Removes: {}", d.removes.join(", ")));
+    }
+    if !d.depends_on.is_empty() {
+        meta_parts.push(format!("Depends on: {}", d.depends_on.join(", ")));
+    }
+    if !d.commit_type.is_empty() {
+        let commit_tag = if d.scope.is_empty() {
+            d.commit_type.clone()
+        } else {
+            format!("{}({})", d.commit_type, d.scope)
+        };
+        meta_parts.push(format!("Commit: {commit_tag}"));
+    }
+    meta_parts
+}
+
+fn push_overlay_deliverables(
+    lines: &mut Vec<RatLine<'static>>,
+    progress: &HarnessProgress,
+    build_running: bool,
+    inner_w: usize,
+    bar_w: usize,
+    st: PlanPalette,
+) {
     let (build_done, build_total) = progress.build_counts();
     lines.push(progress_header_line(
         "BUILD     ",
@@ -1202,206 +1348,132 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         } else {
             "idle".to_string()
         },
-        app.status.build_running,
-        accent,
-        ok,
-        dim,
+        build_running,
+        st.accent,
+        st.ok,
+        st.dim,
     ));
-
     if progress.deliverables.is_empty() {
         lines.push(RatLine::from(RatSpan::styled(
             format!("  {AVAILABLE} Waiting for plan"),
-            dim,
+            st.dim,
         )));
-    } else {
-        for (idx, d) in progress.deliverables.iter().enumerate() {
-            if idx > 0 {
-                lines.push(RatLine::default());
-            }
-            let (glyph, g_style, stage_label) = match d.stage {
-                DeliverableStage::Merged => (OK, ok, "merged".to_string()),
-                DeliverableStage::Reviewed => (OK, ok, "reviewed".to_string()),
-                DeliverableStage::Done => (OK, ok, "done".to_string()),
-                DeliverableStage::Reviewing => (WORKING, accent, "reviewing…".to_string()),
-                DeliverableStage::Built => (WORKING, accent, "built".to_string()),
-                DeliverableStage::Building => (
-                    WORKING,
-                    accent,
-                    if d.tasks_total > 0 {
-                        format!("building {}/{}", d.tasks_done, d.tasks_total)
-                    } else {
-                        "building…".to_string()
-                    },
-                ),
-                DeliverableStage::Drafting => (
-                    WORKING,
-                    dim,
-                    if d.tasks_total > 0 {
-                        format!("drafting ({})", d.tasks_total)
-                    } else {
-                        "drafting".to_string()
-                    },
-                ),
-                DeliverableStage::Stale => (WARNING, warn, "stale".to_string()),
-                DeliverableStage::Superseded => (WARNING, warn, "superseded".to_string()),
-                DeliverableStage::Planned => (
-                    AVAILABLE,
-                    dim,
-                    if d.tasks_total > 0 {
-                        format!("planned ({} tasks)", d.tasks_total)
-                    } else {
-                        "planned".to_string()
-                    },
-                ),
-            };
-            let title_body = if d.title.is_empty() {
-                format!("[{stage_label}]")
-            } else {
-                format!("{}  [{stage_label}]", d.title)
-            };
-            let title_style = if d.stage.is_done() { dim } else { bold_text };
-            push_wrapped_item_header(
-                &mut lines,
-                inner_w,
-                format!(" {glyph} "),
-                g_style,
-                format!("{} — ", d.id),
-                g_style,
-                &title_body,
-                title_style,
-                "   ",
-            );
-
-            let mut meta_parts: Vec<String> = Vec::new();
-            if !d.increment.is_empty() {
-                meta_parts.push(format!("Increment: {}", d.increment));
-            }
-            if !d.covers.is_empty() {
-                meta_parts.push(format!("Covers: {}", d.covers.join(", ")));
-            }
-            if !d.removes.is_empty() {
-                meta_parts.push(format!("Removes: {}", d.removes.join(", ")));
-            }
-            if !d.depends_on.is_empty() {
-                meta_parts.push(format!("Depends on: {}", d.depends_on.join(", ")));
-            }
-            if !d.commit_type.is_empty() {
-                let commit_tag = if d.scope.is_empty() {
-                    d.commit_type.clone()
-                } else {
-                    format!("{}({})", d.commit_type, d.scope)
-                };
-                meta_parts.push(format!("Commit: {commit_tag}"));
-            }
-            if !meta_parts.is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "",
-                    &meta_parts.join(" · "),
-                    dim,
-                    dim,
-                );
-            }
-            if !d.description.trim().is_empty() {
-                push_wrapped_field(&mut lines, inner_w, "    ", "", &d.description, dim, text);
-            }
-            if !d.acceptance.trim().is_empty() {
-                push_wrapped_field(
-                    &mut lines,
-                    inner_w,
-                    "    ",
-                    "Acceptance: ",
-                    d.acceptance.trim(),
-                    dim,
-                    code,
-                );
-            }
-
-            for t in &d.tasks {
-                let (t_glyph, t_style) = match t.stage {
-                    TaskStage::Done => (OK, ok),
-                    TaskStage::Superseded => (WARNING, warn),
-                    TaskStage::InProgress => (WORKING, accent),
-                    TaskStage::Pending => (AVAILABLE, dim),
-                };
-                let t_title_style = if matches!(t.stage, TaskStage::Done | TaskStage::Superseded) {
-                    dim
-                } else {
-                    text
-                };
-                push_wrapped_item_header(
-                    &mut lines,
-                    inner_w,
-                    format!("    {t_glyph} "),
-                    t_style,
-                    format!("{} — ", t.id),
-                    dim,
-                    &t.title,
-                    t_title_style,
-                    "      ",
-                );
-                let mut t_meta: Vec<String> = Vec::new();
-                if !t.covers.is_empty() {
-                    t_meta.push(format!("Covers: {}", t.covers.join(", ")));
-                }
-                if !t.depends_on.is_empty() {
-                    t_meta.push(format!("Depends on: {}", t.depends_on.join(", ")));
-                }
-                if !t_meta.is_empty() {
-                    push_wrapped_field(
-                        &mut lines,
-                        inner_w,
-                        "        ",
-                        "",
-                        &t_meta.join(" · "),
-                        dim,
-                        dim,
-                    );
-                }
-                if !t.description.trim().is_empty() {
-                    push_wrapped_field(
-                        &mut lines,
-                        inner_w,
-                        "        ",
-                        "",
-                        &t.description,
-                        dim,
-                        text,
-                    );
-                }
-                if !t.oracle.trim().is_empty() {
-                    push_wrapped_field(
-                        &mut lines,
-                        inner_w,
-                        "        ",
-                        "Oracle: ",
-                        t.oracle.trim(),
-                        dim,
-                        code,
-                    );
-                }
-                if !t.notes.trim().is_empty() {
-                    push_wrapped_field(
-                        &mut lines, inner_w, "        ", "Notes: ", &t.notes, dim, dim,
-                    );
-                }
-            }
-        }
-
-        lines.push(RatLine::default());
-        let (fr_glyph, fr_style, fr_label) = match progress.final_review {
-            FinalReviewStage::Approved => (OK, ok, "Final review: approved"),
-            FinalReviewStage::ChangesRequested => (WARNING, warn, "Final review: fixes needed"),
-            FinalReviewStage::Running => (WORKING, accent, "Final review: running…"),
-            FinalReviewStage::Pending => (AVAILABLE, dim, "Final review: pending"),
-        };
-        lines.push(RatLine::from(vec![
-            RatSpan::styled(format!(" {fr_glyph} "), fr_style),
-            RatSpan::styled(fr_label, fr_style),
-        ]));
+        return;
     }
+    for (idx, d) in progress.deliverables.iter().enumerate() {
+        if idx > 0 {
+            lines.push(RatLine::default());
+        }
+        let (glyph, g_style, stage_label) = deliverable_badge(d, st, true);
+        let title_body = if d.title.is_empty() {
+            format!("[{stage_label}]")
+        } else {
+            format!("{}  [{stage_label}]", d.title)
+        };
+        let title_style = if d.stage.is_done() {
+            st.dim
+        } else {
+            st.bold_text
+        };
+        push_wrapped_item_header(
+            lines,
+            inner_w,
+            format!(" {glyph} "),
+            g_style,
+            format!("{} — ", d.id),
+            g_style,
+            &title_body,
+            title_style,
+            "   ",
+        );
+        let meta_parts = deliverable_meta_parts(d);
+        if !meta_parts.is_empty() {
+            push_wrapped_field(
+                lines,
+                inner_w,
+                "    ",
+                "",
+                &meta_parts.join(" · "),
+                st.dim,
+                st.dim,
+            );
+        }
+        if !d.description.trim().is_empty() {
+            push_wrapped_field(lines, inner_w, "    ", "", &d.description, st.dim, st.text);
+        }
+        if !d.acceptance.trim().is_empty() {
+            push_wrapped_field(
+                lines,
+                inner_w,
+                "    ",
+                "Acceptance: ",
+                d.acceptance.trim(),
+                st.dim,
+                st.code,
+            );
+        }
+        for t in &d.tasks {
+            push_overlay_task(lines, t, inner_w, st);
+        }
+    }
+    lines.push(RatLine::default());
+    let (fr_glyph, fr_style, fr_label) = match progress.final_review {
+        FinalReviewStage::Approved => (OK, st.ok, "Final review: approved"),
+        FinalReviewStage::ChangesRequested => (WARNING, st.warn, "Final review: fixes needed"),
+        FinalReviewStage::Running => (WORKING, st.accent, "Final review: running…"),
+        FinalReviewStage::Pending => (AVAILABLE, st.dim, "Final review: pending"),
+    };
+    lines.push(RatLine::from(vec![
+        RatSpan::styled(format!(" {fr_glyph} "), fr_style),
+        RatSpan::styled(fr_label, fr_style),
+    ]));
+}
+
+fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
+    let w = ((area.width as usize * 90) / 100)
+        .clamp(40.min(area.width as usize), area.width as usize) as u16;
+    let h = ((area.height as usize * 86) / 100)
+        .clamp(12.min(area.height as usize), area.height as usize) as u16;
+    let rect = Rect::new(
+        area.x + area.width.saturating_sub(w) / 2,
+        area.y + area.height.saturating_sub(h) / 2,
+        w,
+        h,
+    );
+    app.regions.plan_window = rect;
+    frame.render_widget(Clear, rect);
+
+    let border_style = to_ratatui_style(
+        Style::role(Role::UiBorder),
+        &app.status.palette,
+        app.status.color,
+    );
+    let st = PlanPalette::from_palette(&app.status.palette, app.status.color);
+    let inner_w = rect.width.saturating_sub(3).max(12) as usize;
+    let default_progress = HarnessProgress::default();
+    let progress = app.status.progress.as_ref().unwrap_or(&default_progress);
+    let bar_w = inner_w.saturating_sub(24).clamp(6, 18);
+
+    let mut lines: Vec<RatLine<'static>> = Vec::new();
+    push_overlay_objectives(&mut lines, progress, inner_w, bar_w, st);
+    lines.push(RatLine::default());
+    push_overlay_increments(
+        &mut lines,
+        progress,
+        app.status.plan_running,
+        inner_w,
+        bar_w,
+        st,
+    );
+    lines.push(RatLine::default());
+    push_overlay_deliverables(
+        &mut lines,
+        progress,
+        app.status.build_running,
+        inner_w,
+        bar_w,
+        st,
+    );
 
     let inner_h = rect.height.saturating_sub(2) as usize;
     let total = lines.len();
@@ -1426,8 +1498,8 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     };
 
     let block = Block::default()
-        .title(RatSpan::styled(title, accent))
-        .title_bottom(RatLine::from(RatSpan::styled(footer, dim)).centered())
+        .title(RatSpan::styled(title, st.accent))
+        .title_bottom(RatLine::from(RatSpan::styled(footer, st.dim)).centered())
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(border_style);
@@ -1631,38 +1703,15 @@ fn truncate_cells(text: &str, max_w: usize) -> String {
     out
 }
 
-fn draw_circuit_pane(
-    frame: &mut Frame,
-    app: &mut TuiApp,
+fn build_pane_extra_lines(
+    buf: &super::buffer::CircuitBuffer,
     circuit: CircuitId,
-    area: Rect,
-    input_box_w: u16,
-) -> Rect {
-    let palette = app.status.palette.clone();
-    let color = app.status.color;
-    let show_thinking = app.show_thinking;
-    let focused = app.active == circuit;
-
-    let border_style = if focused {
-        to_ratatui_style(Style::role(Role::UiBorder), &palette, color)
-    } else {
-        to_ratatui_style(Style::role(Role::Dim), &palette, color)
-    };
-    let dim = to_ratatui_style(Style::role(Role::Dim), &palette, color);
-
-    let inner_w = area.width.saturating_sub(3).max(10);
-    let inner_h = area.height.saturating_sub(2) as usize;
-    let target_user_w = input_box_w.saturating_sub(2);
-    let user_block_w = if target_user_w <= inner_w.saturating_sub(4) {
-        target_user_w.max(10.min(inner_w))
-    } else {
-        let fallback = ((inner_w as usize) * 4 / 5) as u16;
-        fallback.min(inner_w.saturating_sub(4)).max(10.min(inner_w))
-    };
-
-    let buf = app.buffer_mut(circuit);
-    buf.ensure_rendered(inner_w, user_block_w, &palette, color, show_thinking);
-    let base_total = buf.rendered_line_count();
+    base_total: usize,
+    border_style: RatStyle,
+    dim: RatStyle,
+    palette: &crate::base::style::Palette,
+    color: bool,
+) -> (Vec<RatLine<'static>>, Vec<CopyLine>) {
     let mut extra_lines: Vec<RatLine<'static>> = Vec::new();
     let mut extra_copy_lines: Vec<CopyLine> = Vec::new();
     if base_total == 0 {
@@ -1697,7 +1746,7 @@ fn draw_circuit_pane(
         let dots = ".".repeat((elapsed_ms / 420) % 3 + 1);
         let timer = format_elapsed(elapsed);
         let timer_style = if elapsed.as_secs() >= 30 {
-            to_ratatui_style(Style::role(Role::Warning), &palette, color)
+            to_ratatui_style(Style::role(Role::Warning), palette, color)
         } else {
             dim
         };
@@ -1717,6 +1766,43 @@ fn draw_circuit_pane(
         extra_copy_lines.push(CopyLine::chrome(spinner_line.to_string()));
         extra_lines.push(spinner_line);
     }
+    (extra_lines, extra_copy_lines)
+}
+
+fn draw_circuit_pane(
+    frame: &mut Frame,
+    app: &mut TuiApp,
+    circuit: CircuitId,
+    area: Rect,
+    input_box_w: u16,
+) -> Rect {
+    let palette = app.status.palette.clone();
+    let color = app.status.color;
+    let show_thinking = app.show_thinking;
+    let focused = app.active == circuit;
+
+    let border_style = if focused {
+        to_ratatui_style(Style::role(Role::UiBorder), &palette, color)
+    } else {
+        to_ratatui_style(Style::role(Role::Dim), &palette, color)
+    };
+    let dim = to_ratatui_style(Style::role(Role::Dim), &palette, color);
+
+    let inner_w = area.width.saturating_sub(3).max(10);
+    let inner_h = area.height.saturating_sub(2) as usize;
+    let target_user_w = input_box_w.saturating_sub(2);
+    let user_block_w = if target_user_w <= inner_w.saturating_sub(4) {
+        target_user_w.max(10.min(inner_w))
+    } else {
+        let fallback = ((inner_w as usize) * 4 / 5) as u16;
+        fallback.min(inner_w.saturating_sub(4)).max(10.min(inner_w))
+    };
+
+    let buf = app.buffer_mut(circuit);
+    buf.ensure_rendered(inner_w, user_block_w, &palette, color, show_thinking);
+    let base_total = buf.rendered_line_count();
+    let (extra_lines, extra_copy_lines) =
+        build_pane_extra_lines(buf, circuit, base_total, border_style, dim, &palette, color);
     buf.set_extra_copy_lines(&extra_copy_lines);
 
     let total = base_total + extra_lines.len();
@@ -2098,6 +2184,60 @@ fn auto_mode_color(mode: AutoMode, palette: &crate::base::style::Palette) -> Col
     }
 }
 
+fn build_input_lines(
+    input: &mut super::input::InputBox,
+    inner_h: usize,
+    wrap_w: usize,
+    prompt_style: RatStyle,
+    dim: RatStyle,
+) -> (Vec<RatLine<'static>>, usize, usize, usize) {
+    if input.is_empty() {
+        input.scroll_top = 0;
+        let placeholder = vec![RatLine::from(vec![
+            RatSpan::styled("❯ ", prompt_style),
+            RatSpan::styled("Type a message or :help...", dim),
+        ])];
+        return (placeholder, 0, 0, 1);
+    }
+    let vlines = input.visual_lines(wrap_w);
+    let total = vlines.len();
+    let (cv_row, cv_col) = input.cursor_visual_pos(&vlines);
+    if cv_row < input.scroll_top {
+        input.scroll_top = cv_row;
+    } else if inner_h > 0 && cv_row >= input.scroll_top + inner_h {
+        input.scroll_top = cv_row + 1 - inner_h;
+    }
+    let max_scroll = total.saturating_sub(inner_h);
+    if input.scroll_top > max_scroll {
+        input.scroll_top = max_scroll;
+    }
+    let scroll_top = input.scroll_top;
+    let visible: Vec<RatLine<'static>> = vlines
+        .into_iter()
+        .enumerate()
+        .skip(scroll_top)
+        .take(inner_h)
+        .map(|(vi, vl)| {
+            let prefix = if vi == 0 { "❯ " } else { "  " };
+            RatLine::from(vec![
+                RatSpan::styled(prefix, prompt_style),
+                RatSpan::raw(vl.text),
+            ])
+        })
+        .collect();
+    (visible, cv_row, cv_col, total)
+}
+
+fn input_hint_text(width: u16) -> &'static str {
+    if width >= 98 {
+        " · Shift+Tab: mode · Enter: send · Alt+Enter: newline · ^O: edit · Tab: :cmd "
+    } else if width >= 76 {
+        " · Shift+Tab: mode · Enter: send · ^O: edit · Tab: :cmd "
+    } else {
+        " · Enter: send · Tab: :cmd "
+    }
+}
+
 fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let palette = &app.status.palette;
     let color = app.status.color;
@@ -2142,22 +2282,14 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
         top_spans.push(RatSpan::raw(" "));
     }
 
-    let edit_badge_style = auto_badge_style;
-    let hint_text = if area.width >= 98 {
-        " · Shift+Tab: mode · Enter: send · Alt+Enter: newline · ^O: edit · Tab: :cmd "
-    } else if area.width >= 76 {
-        " · Shift+Tab: mode · Enter: send · ^O: edit · Tab: :cmd "
-    } else {
-        " · Enter: send · Tab: :cmd "
-    };
     let bottom_title = RatLine::from(vec![
         RatSpan::styled(
             format!(" {}", app.status.auto_mode.badge()),
             auto_badge_style,
         ),
         RatSpan::styled(" · ", dim),
-        RatSpan::styled(app.input.mode_badge(), edit_badge_style),
-        RatSpan::styled(hint_text, dim),
+        RatSpan::styled(app.input.mode_badge(), auto_badge_style),
+        RatSpan::styled(input_hint_text(area.width), dim),
     ])
     .right_aligned();
 
@@ -2186,46 +2318,8 @@ fn draw_input_box(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     let inner_h = inner.height as usize;
     let wrap_w = inner.width.saturating_sub(3).max(1) as usize;
     app.input.set_wrap_width(wrap_w);
-    let prompt_style = auto_badge_style;
-
-    let (lines, cur_vrow, cur_vcol, total_vlines) = if app.input.is_empty() {
-        app.input.scroll_top = 0;
-        let placeholder = vec![RatLine::from(vec![
-            RatSpan::styled("❯ ", prompt_style),
-            RatSpan::styled("Type a message or :help...", dim),
-        ])];
-        (placeholder, 0usize, 0usize, 1usize)
-    } else {
-        let vlines = app.input.visual_lines(wrap_w);
-        let total = vlines.len();
-        let (cv_row, cv_col) = app.input.cursor_visual_pos(&vlines);
-
-        if cv_row < app.input.scroll_top {
-            app.input.scroll_top = cv_row;
-        } else if inner_h > 0 && cv_row >= app.input.scroll_top + inner_h {
-            app.input.scroll_top = cv_row + 1 - inner_h;
-        }
-        let max_scroll = total.saturating_sub(inner_h);
-        if app.input.scroll_top > max_scroll {
-            app.input.scroll_top = max_scroll;
-        }
-        let scroll_top = app.input.scroll_top;
-
-        let visible: Vec<RatLine<'static>> = vlines
-            .into_iter()
-            .enumerate()
-            .skip(scroll_top)
-            .take(inner_h)
-            .map(|(vi, vl)| {
-                let prefix = if vi == 0 { "❯ " } else { "  " };
-                RatLine::from(vec![
-                    RatSpan::styled(prefix, prompt_style),
-                    RatSpan::raw(vl.text),
-                ])
-            })
-            .collect();
-        (visible, cv_row, cv_col, total)
-    };
+    let (lines, cur_vrow, cur_vcol, total_vlines) =
+        build_input_lines(&mut app.input, inner_h, wrap_w, auto_badge_style, dim);
     frame.render_widget(Paragraph::new(lines), inner);
 
     if total_vlines > inner_h && inner_h > 0 {
@@ -2455,6 +2549,185 @@ fn push_text_with_sep(
     }
 }
 
+struct StatusStyleCtx<'a> {
+    sep_str: &'a str,
+    color_sep: bool,
+    auto_color: Color,
+    palette: &'a crate::base::style::Palette,
+    color: bool,
+}
+
+impl StatusStyleCtx<'_> {
+    fn bg_as_fg(&self, b: BlockBg) -> Color {
+        match b {
+            BlockBg::InvertedAuto => self.auto_color,
+            BlockBg::Color(c) => c,
+        }
+    }
+
+    fn block_edge(&self, previous: Option<BlockBg>, bg: BlockBg) -> (&'static str, RatStyle) {
+        let (edge, color, bg_color) = match (previous, bg) {
+            (None, curr) => ("░▒▓", Some(self.bg_as_fg(curr)), None),
+            (Some(before), BlockBg::Color(curr_c)) => {
+                ("▓▒░", Some(self.bg_as_fg(before)), Some(curr_c))
+            }
+            (Some(before), BlockBg::InvertedAuto) if self.auto_color == Color::Default => {
+                ("░▒▓", Some(Color::Default), Some(self.bg_as_fg(before)))
+            }
+            (Some(before), BlockBg::InvertedAuto) => {
+                ("▓▒░", Some(self.bg_as_fg(before)), Some(self.auto_color))
+            }
+        };
+        (
+            edge,
+            to_ratatui_style(
+                Style {
+                    color,
+                    bg: bg_color,
+                    ..Style::default()
+                },
+                self.palette,
+                self.color,
+            ),
+        )
+    }
+
+    fn block_body_style(&self, segment: &StatusSegment, bg: BlockBg, is_first: bool) -> RatStyle {
+        match bg {
+            BlockBg::InvertedAuto if self.auto_color == Color::Default => {
+                let mut st = to_ratatui_style(
+                    Style {
+                        color: Some(Color::Default),
+                        bold: true,
+                        ..Style::default()
+                    },
+                    self.palette,
+                    self.color,
+                );
+                if self.color {
+                    st = st.add_modifier(Modifier::REVERSED);
+                }
+                st
+            }
+            BlockBg::InvertedAuto => {
+                let inverted_fg = crate::base::style::detected_terminal_bg()
+                    .map(|(r, g, b)| Color::Rgb(r, g, b))
+                    .unwrap_or(Color::Ansi(0));
+                to_ratatui_style(
+                    Style {
+                        color: Some(segment.text().unwrap_or(inverted_fg)),
+                        bg: Some(self.auto_color),
+                        bold: true,
+                        ..Style::default()
+                    },
+                    self.palette,
+                    self.color,
+                )
+            }
+            BlockBg::Color(c) => to_ratatui_style(
+                Style {
+                    color: segment.text().or(Some(Color::Default)),
+                    bg: Some(c),
+                    bold: is_first,
+                    ..Style::default()
+                },
+                self.palette,
+                self.color,
+            ),
+        }
+    }
+
+    fn push_blocks_spans(
+        &self,
+        cleaned: &[(String, &StatusSegment, Option<BlockBg>)],
+        spans: &mut Vec<RatSpan<'static>>,
+    ) {
+        let (on_blocks, after): (Vec<_>, Vec<_>) = cleaned.iter().partition(|v| v.2.is_some());
+        let mut previous: Option<BlockBg> = None;
+        for (i, (text, segment, bg)) in on_blocks.iter().enumerate() {
+            let bg = bg.expect("partitioned on Some");
+            let same_bg = previous == Some(bg);
+            let sep_bg = match bg {
+                BlockBg::InvertedAuto => None,
+                BlockBg::Color(c) => Some(c),
+            };
+            let sep_style = to_ratatui_style(
+                Style {
+                    color: Some(self.auto_color),
+                    bg: sep_bg,
+                    ..Style::default()
+                },
+                self.palette,
+                self.color,
+            );
+            if same_bg {
+                spans.push(RatSpan::styled(self.sep_str.to_string(), sep_style));
+            } else {
+                let (edge, edge_style) = self.block_edge(previous, bg);
+                spans.push(RatSpan::styled(edge, edge_style));
+            }
+            let body_style = self.block_body_style(segment, bg, i == 0);
+            let pad_left = if same_bg { "" } else { " " };
+            let next_same_bg = on_blocks.get(i + 1).is_some_and(|n| n.2 == Some(bg));
+            let pad_right = if next_same_bg { "" } else { " " };
+            let padded = format!("{pad_left}{text}{pad_right}");
+            let inner_sep_style = if matches!(bg, BlockBg::InvertedAuto) {
+                body_style
+            } else {
+                sep_style
+            };
+            push_text_with_sep(
+                spans,
+                &padded,
+                self.sep_str,
+                self.color_sep,
+                body_style,
+                inner_sep_style,
+            );
+            previous = Some(bg);
+        }
+        if let Some(last) = previous {
+            spans.push(RatSpan::styled(
+                "▓▒░",
+                to_ratatui_style(
+                    Style {
+                        color: Some(self.bg_as_fg(last)),
+                        ..Style::default()
+                    },
+                    self.palette,
+                    self.color,
+                ),
+            ));
+        }
+        let plain_sep = to_ratatui_style(
+            Style {
+                color: Some(self.auto_color),
+                ..Style::default()
+            },
+            self.palette,
+            self.color,
+        );
+        for (text, segment, _) in &after {
+            let st = to_ratatui_style(
+                Style {
+                    color: segment.text(),
+                    ..Style::role(Role::Dim)
+                },
+                self.palette,
+                self.color,
+            );
+            push_text_with_sep(
+                spans,
+                &format!(" {text}"),
+                self.sep_str,
+                self.color_sep,
+                st,
+                plain_sep,
+            );
+        }
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "view rendering helper takes layout rectangles and display flags directly"
@@ -2494,195 +2767,15 @@ fn build_status_spans(
         })
         .collect();
 
-    let bg_as_fg = |b: BlockBg| -> Color {
-        match b {
-            BlockBg::InvertedAuto => auto_color,
-            BlockBg::Color(c) => c,
-        }
-    };
-
     if style_name == "blocks" {
-        let (on_blocks, after): (Vec<_>, Vec<_>) = cleaned.iter().partition(|v| v.2.is_some());
-        let mut previous: Option<BlockBg> = None;
-        for (i, (text, segment, bg)) in on_blocks.iter().enumerate() {
-            let bg = bg.expect("partitioned on Some");
-            let same_bg = previous == Some(bg);
-            let sep_bg = match bg {
-                BlockBg::InvertedAuto => None,
-                BlockBg::Color(c) => Some(c),
-            };
-            let sep_style = to_ratatui_style(
-                Style {
-                    color: Some(auto_color),
-                    bg: sep_bg,
-                    ..Style::default()
-                },
-                palette,
-                color,
-            );
-            if same_bg {
-                spans.push(RatSpan::styled(sep_str.clone(), sep_style));
-            } else {
-                let (edge, edge_style) = match (previous, bg) {
-                    (None, curr) => (
-                        "░▒▓",
-                        to_ratatui_style(
-                            Style {
-                                color: Some(bg_as_fg(curr)),
-                                ..Style::default()
-                            },
-                            palette,
-                            color,
-                        ),
-                    ),
-                    (Some(before), BlockBg::Color(curr_c)) => (
-                        "▓▒░",
-                        to_ratatui_style(
-                            Style {
-                                color: Some(bg_as_fg(before)),
-                                bg: Some(curr_c),
-                                ..Style::default()
-                            },
-                            palette,
-                            color,
-                        ),
-                    ),
-                    (Some(before), BlockBg::InvertedAuto) => {
-                        if auto_color == Color::Default {
-                            (
-                                "░▒▓",
-                                to_ratatui_style(
-                                    Style {
-                                        color: Some(Color::Default),
-                                        bg: Some(bg_as_fg(before)),
-                                        ..Style::default()
-                                    },
-                                    palette,
-                                    color,
-                                ),
-                            )
-                        } else {
-                            (
-                                "▓▒░",
-                                to_ratatui_style(
-                                    Style {
-                                        color: Some(bg_as_fg(before)),
-                                        bg: Some(auto_color),
-                                        ..Style::default()
-                                    },
-                                    palette,
-                                    color,
-                                ),
-                            )
-                        }
-                    }
-                };
-                spans.push(RatSpan::styled(edge, edge_style));
-            }
-            let body_style = match bg {
-                BlockBg::InvertedAuto => {
-                    if auto_color == Color::Default {
-                        let mut st = to_ratatui_style(
-                            Style {
-                                color: Some(Color::Default),
-                                bold: true,
-                                ..Style::default()
-                            },
-                            palette,
-                            color,
-                        );
-                        if color {
-                            st = st.add_modifier(Modifier::REVERSED);
-                        }
-                        st
-                    } else {
-                        let inverted_fg = crate::base::style::detected_terminal_bg()
-                            .map(|(r, g, b)| Color::Rgb(r, g, b))
-                            .unwrap_or(Color::Ansi(0));
-                        to_ratatui_style(
-                            Style {
-                                color: Some(segment.text().unwrap_or(inverted_fg)),
-                                bg: Some(auto_color),
-                                bold: true,
-                                ..Style::default()
-                            },
-                            palette,
-                            color,
-                        )
-                    }
-                }
-                BlockBg::Color(c) => {
-                    let text_color = segment.text().or(Some(Color::Default));
-                    to_ratatui_style(
-                        Style {
-                            color: text_color,
-                            bg: Some(c),
-                            bold: i == 0,
-                            ..Style::default()
-                        },
-                        palette,
-                        color,
-                    )
-                }
-            };
-            let pad_left = if same_bg { "" } else { " " };
-            let next_same_bg = on_blocks.get(i + 1).is_some_and(|n| n.2 == Some(bg));
-            let pad_right = if next_same_bg { "" } else { " " };
-            let padded = format!("{pad_left}{text}{pad_right}");
-            let inner_sep_style = if matches!(bg, BlockBg::InvertedAuto) {
-                body_style
-            } else {
-                sep_style
-            };
-            push_text_with_sep(
-                &mut spans,
-                &padded,
-                &sep_str,
-                color_sep,
-                body_style,
-                inner_sep_style,
-            );
-            previous = Some(bg);
-        }
-        if let Some(last) = previous {
-            spans.push(RatSpan::styled(
-                "▓▒░",
-                to_ratatui_style(
-                    Style {
-                        color: Some(bg_as_fg(last)),
-                        ..Style::default()
-                    },
-                    palette,
-                    color,
-                ),
-            ));
-        }
-        let plain_sep = to_ratatui_style(
-            Style {
-                color: Some(auto_color),
-                ..Style::default()
-            },
+        let ctx = StatusStyleCtx {
+            sep_str: &sep_str,
+            color_sep,
+            auto_color,
             palette,
             color,
-        );
-        for (text, segment, _) in &after {
-            let st = to_ratatui_style(
-                Style {
-                    color: segment.text(),
-                    ..Style::role(Role::Dim)
-                },
-                palette,
-                color,
-            );
-            push_text_with_sep(
-                &mut spans,
-                &format!(" {text}"),
-                &sep_str,
-                color_sep,
-                st,
-                plain_sep,
-            );
-        }
+        };
+        ctx.push_blocks_spans(&cleaned, &mut spans);
     } else {
         let sep = to_ratatui_style(
             Style {

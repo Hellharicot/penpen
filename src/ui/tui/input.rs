@@ -506,20 +506,24 @@ impl InputBox {
         InputAction::None
     }
 
+    fn delete_current_line(&mut self) {
+        self.push_undo();
+        if self.lines.len() > 1 {
+            self.lines.remove(self.row);
+            if self.row >= self.lines.len() {
+                self.row = self.lines.len() - 1;
+            }
+        } else {
+            self.lines[0].clear();
+        }
+        self.clamp_col_normal();
+    }
+
     fn handle_vi_normal(&mut self, key: KeyEvent) -> InputAction {
         if self.pending_d {
             self.pending_d = false;
             if key.code == KeyCode::Char('d') && key.modifiers == KeyModifiers::NONE {
-                self.push_undo();
-                if self.lines.len() > 1 {
-                    self.lines.remove(self.row);
-                    if self.row >= self.lines.len() {
-                        self.row = self.lines.len() - 1;
-                    }
-                } else {
-                    self.lines[0].clear();
-                }
-                self.clamp_col_normal();
+                self.delete_current_line();
                 return InputAction::None;
             }
         }
@@ -617,34 +621,53 @@ impl InputBox {
         InputAction::None
     }
 
+    fn submit_vi_command(&mut self) -> InputAction {
+        let cmd = self.cmd_line.trim().to_string();
+        self.cmd_line.clear();
+        self.cmd_col = 0;
+        self.completion = None;
+        self.vi_mode = ViMode::Normal;
+        if cmd.len() <= 1 {
+            return InputAction::None;
+        }
+        if self.history.last().map(String::as_str) != Some(cmd.as_str()) {
+            self.history.push(cmd.clone());
+            if self.history.len() > MAX_HISTORY {
+                let excess = self.history.len() - MAX_HISTORY;
+                self.history.drain(..excess);
+            }
+            if let Some(path) = &self.history_path {
+                save_history_file(path, &self.history);
+            }
+        }
+        InputAction::Submit(cmd)
+    }
+
+    fn cmd_delete_word_backward(&mut self) {
+        if self.cmd_col <= 1 {
+            return;
+        }
+        let chars: Vec<char> = self.cmd_line.chars().collect();
+        let mut i = self.cmd_col;
+        while i > 1 && chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 1 && !chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        let start = Self::char_byte_index(&self.cmd_line, i);
+        let end = Self::char_byte_index(&self.cmd_line, self.cmd_col);
+        self.cmd_line.replace_range(start..end, "");
+        self.cmd_col = i;
+    }
+
     fn handle_vi_command(&mut self, key: KeyEvent) -> InputAction {
         match (key.code, key.modifiers) {
             (KeyCode::Esc, _) => {
                 self.cancel_vi_command();
                 InputAction::None
             }
-            (KeyCode::Enter, KeyModifiers::NONE) => {
-                let cmd = self.cmd_line.trim().to_string();
-                self.cmd_line.clear();
-                self.cmd_col = 0;
-                self.completion = None;
-                self.vi_mode = ViMode::Normal;
-                if cmd.len() > 1 {
-                    if self.history.last().map(String::as_str) != Some(cmd.as_str()) {
-                        self.history.push(cmd.clone());
-                        if self.history.len() > MAX_HISTORY {
-                            let excess = self.history.len() - MAX_HISTORY;
-                            self.history.drain(..excess);
-                        }
-                        if let Some(path) = &self.history_path {
-                            save_history_file(path, &self.history);
-                        }
-                    }
-                    InputAction::Submit(cmd)
-                } else {
-                    InputAction::None
-                }
-            }
+            (KeyCode::Enter, KeyModifiers::NONE) => self.submit_vi_command(),
             (KeyCode::Tab, KeyModifiers::NONE) => InputAction::RequestCompletion,
             (KeyCode::Backspace, _) => {
                 if self.cmd_col <= 1 {
@@ -694,20 +717,7 @@ impl InputBox {
                 InputAction::None
             }
             (KeyCode::Char('w'), KeyModifiers::CONTROL) => {
-                if self.cmd_col > 1 {
-                    let chars: Vec<char> = self.cmd_line.chars().collect();
-                    let mut i = self.cmd_col;
-                    while i > 1 && chars[i - 1].is_whitespace() {
-                        i -= 1;
-                    }
-                    while i > 1 && !chars[i - 1].is_whitespace() {
-                        i -= 1;
-                    }
-                    let start = Self::char_byte_index(&self.cmd_line, i);
-                    let end = Self::char_byte_index(&self.cmd_line, self.cmd_col);
-                    self.cmd_line.replace_range(start..end, "");
-                    self.cmd_col = i;
-                }
+                self.cmd_delete_word_backward();
                 InputAction::None
             }
             (KeyCode::Char(c), m)

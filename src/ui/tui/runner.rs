@@ -371,6 +371,89 @@ struct CodeWorker {
     join: Option<std::thread::JoinHandle<()>>,
 }
 
+async fn run_code_enter_dev(
+    config: &Arc<dyn TuiContext>,
+    worker_abort: &AbortSignal,
+    registry: &Arc<RwLock<TabRegistry>>,
+    handle: &TuiHandle,
+    harness: &Arc<dyn TuiHarness>,
+    from_chat_tab: ChatTabId,
+) {
+    match config.enter_dev_mode().await {
+        Ok(()) if config.is_dev() => {
+            registry.write().is_dev = true;
+            handle.clear(CircuitId::Design);
+            handle.select_circuit(CircuitId::Design);
+            config.set_dev_pilot("_specifier");
+            let plan_resumed = config.resume_plan_if_needed().unwrap_or_else(|err| {
+                render_error(err);
+                false
+            });
+            if let Err(err) = config.resume_build_if_needed() {
+                render_error(err);
+            }
+            if !plan_resumed && !harness.build_is_running() {
+                let kickoff = harness.phase_kickoff("specs");
+                if let Err(err) = config
+                    .start_pilot_session(worker_abort.clone(), "_specifier", kickoff.to_string())
+                    .await
+                {
+                    render_error(err);
+                }
+            }
+        }
+        Ok(()) => {}
+        Err(err) => {
+            bridge::with_chat_tab(from_chat_tab, || {
+                render_error(err);
+                show!();
+            });
+        }
+    }
+}
+
+async fn run_code_submit(
+    config: &Arc<dyn TuiContext>,
+    worker_abort: &AbortSignal,
+    worker_busy: &Arc<AtomicBool>,
+    handle: &TuiHandle,
+    action_tx: &UnboundedSender<UserAction>,
+    line: &str,
+) {
+    worker_abort.reset();
+    mascot::set_mood(mascot::Eye::Open);
+    if config.is_dev() {
+        let _ = config.sync_new_feature();
+    }
+    worker_busy.store(true, Ordering::SeqCst);
+    handle.set_busy(CircuitId::Design, true);
+    let flow = match config
+        .run_repl_command_flow(worker_abort.clone(), line)
+        .await
+    {
+        Ok(flow) => Some(flow),
+        Err(err) => {
+            if worker_abort.aborted_ctrlc() && err.to_string().to_lowercase().starts_with("aborted")
+            {
+                say!(Dim, "Interrupted.");
+            } else {
+                render_error(err);
+                show!();
+            }
+            None
+        }
+    };
+    worker_busy.store(false, Ordering::SeqCst);
+    handle.set_busy(CircuitId::Design, false);
+    if let Some(flow) = flow
+        && let Some(action) = quit_action_for_flow(flow)
+    {
+        // The coordinator owns shutdown; a quit-requesting worker
+        // remains alive until the committed transaction stops it.
+        let _ = action_tx.send(action);
+    }
+}
+
 impl CodeWorker {
     fn spawn(
         config: Arc<dyn TuiContext>,
@@ -387,10 +470,10 @@ impl CodeWorker {
         let join = std::thread::Builder::new()
             .name("penpen-code-design".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
-                    .build();
-                let Ok(runtime) = runtime else {
+                    .build()
+                else {
                     handle.error(CircuitId::Design, "Unable to start CODE mode worker");
                     return;
                 };
@@ -410,44 +493,15 @@ impl CodeWorker {
                                 mascot::set_mood(mascot::Eye::Open);
                                 worker_busy.store(true, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, true);
-                                match config.enter_dev_mode().await {
-                                    Ok(()) => {
-                                        if config.is_dev() {
-                                            registry.write().is_dev = true;
-                                            handle.clear(CircuitId::Design);
-                                            handle.select_circuit(CircuitId::Design);
-                                            config.set_dev_pilot("_specifier");
-                                            let plan_resumed = config
-                                                .resume_plan_if_needed()
-                                                .unwrap_or_else(|err| {
-                                                    render_error(err);
-                                                    false
-                                                });
-                                            if let Err(err) = config.resume_build_if_needed() {
-                                                render_error(err);
-                                            }
-                                            if !plan_resumed && !harness.build_is_running() {
-                                                let kickoff = harness.phase_kickoff("specs");
-                                                if let Err(err) = config
-                                                    .start_pilot_session(
-                                                        worker_abort.clone(),
-                                                        "_specifier",
-                                                        kickoff.to_string(),
-                                                    )
-                                                    .await
-                                                {
-                                                    render_error(err);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Err(err) => {
-                                        bridge::with_chat_tab(from_chat_tab, || {
-                                            render_error(err);
-                                            show!();
-                                        });
-                                    }
-                                }
+                                run_code_enter_dev(
+                                    &config,
+                                    &worker_abort,
+                                    &registry,
+                                    &handle,
+                                    &harness,
+                                    from_chat_tab,
+                                )
+                                .await;
                                 worker_busy.store(false, Ordering::SeqCst);
                                 handle.set_busy(CircuitId::Design, false);
                             }
@@ -466,39 +520,15 @@ impl CodeWorker {
                                 handle.set_busy(CircuitId::Design, false);
                             }
                             CodeWork::Submit(line) => {
-                                worker_abort.reset();
-                                mascot::set_mood(mascot::Eye::Open);
-                                if config.is_dev() {
-                                    let _ = config.sync_new_feature();
-                                }
-                                worker_busy.store(true, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, true);
-                                let result = config
-                                    .run_repl_command_flow(worker_abort.clone(), &line)
-                                    .await;
-                                let flow = match result {
-                                    Ok(flow) => Some(flow),
-                                    Err(err) => {
-                                        if worker_abort.aborted_ctrlc()
-                                            && err.to_string().to_lowercase().starts_with("aborted")
-                                        {
-                                            say!(Dim, "Interrupted.");
-                                        } else {
-                                            render_error(err);
-                                            show!();
-                                        }
-                                        None
-                                    }
-                                };
-                                worker_busy.store(false, Ordering::SeqCst);
-                                handle.set_busy(CircuitId::Design, false);
-                                if let Some(flow) = flow
-                                    && let Some(action) = quit_action_for_flow(flow)
-                                {
-                                    // The coordinator owns shutdown; a quit-requesting worker
-                                    // remains alive until the committed transaction stops it.
-                                    let _ = action_tx.send(action);
-                                }
+                                run_code_submit(
+                                    &config,
+                                    &worker_abort,
+                                    &worker_busy,
+                                    &handle,
+                                    &action_tx,
+                                    &line,
+                                )
+                                .await;
                             }
                         }
                     }
@@ -656,6 +686,438 @@ fn create_chat_tab_context(
 const FRAME_POLL: Duration = Duration::from_millis(16);
 const STATUS_REFRESH: Duration = Duration::from_millis(500);
 
+struct RunnerCoordinator {
+    registry: Arc<RwLock<TabRegistry>>,
+    workers: Vec<ChatTabWorker>,
+    code_worker: CodeWorker,
+    code_config: Arc<dyn TuiContext>,
+    handle: TuiHandle,
+    action_tx: UnboundedSender<UserAction>,
+    services: TuiServices,
+    next_tab_id: ChatTabId,
+    tab1_needs_start: bool,
+}
+
+impl RunnerCoordinator {
+    fn handle_open_files(&self, target: CircuitId) {
+        match target {
+            CircuitId::Chat(id) => {
+                if let Some(worker) = self.workers.iter().find(|w| w.id == id) {
+                    if worker.is_busy() {
+                        self.handle.notice(
+                            "Wait for the current reply to finish (or Ctrl+C) before managing files",
+                        );
+                    } else {
+                        worker.send(TabWork::OpenFiles);
+                    }
+                }
+            }
+            _ if self.code_worker.is_busy() => {
+                self.handle.notice(
+                    "Wait for the current turn to finish (or Ctrl+C) before managing files",
+                );
+            }
+            _ => self.code_worker.send(CodeWork::OpenFiles),
+        }
+    }
+
+    fn handle_new_chat_tab(&mut self, opt_arg: Option<String>) {
+        let active_id = self.registry.read().active_chat_tab;
+        if let Some(arg) = opt_arg.as_deref() {
+            if let Some(existing_id) = self.registry.read().find_open_session(arg) {
+                self.registry.write().active_chat_tab = existing_id;
+                self.handle.select_chat_tab(existing_id);
+                self.handle.notice(format!("Switched to open tab: {arg}"));
+                return;
+            }
+            if let Ok(index) = arg.parse::<usize>()
+                && index >= 1
+                && index <= self.workers.len()
+                && !self.workers[0].config.session_file_exists(arg)
+            {
+                let target_id = self.workers[index - 1].id;
+                self.registry.write().active_chat_tab = target_id;
+                self.handle.select_chat_tab(target_id);
+                return;
+            }
+        }
+        let tab_config = match create_chat_tab_context(&self.workers[0].config, opt_arg.as_deref())
+        {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                self.handle
+                    .error(CircuitId::Chat(active_id), format!("{err:#}"));
+                return;
+            }
+        };
+        let new_id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let title = tab_config.tab_title();
+        let tab_abort = create_abort_signal();
+        let worker = match ChatTabWorker::spawn(
+            new_id,
+            tab_config.clone(),
+            tab_abort.clone(),
+            self.handle.clone(),
+            self.action_tx.clone(),
+        ) {
+            Ok(w) => w,
+            Err(err) => {
+                self.handle
+                    .error(CircuitId::Chat(active_id), format!("{err:#}"));
+                return;
+            }
+        };
+        self.workers.push(worker);
+        {
+            let mut reg = self.registry.write();
+            reg.chat_tabs.push((new_id, tab_config.clone(), tab_abort));
+            reg.active_chat_tab = new_id;
+        }
+        self.handle.add_chat_tab(new_id, title, true);
+        bridge::with_chat_tab(new_id, || {
+            if let Some(name) = opt_arg.as_deref() {
+                say!(Done, "Session: {name}.");
+                tab_config.replay_non_empty_session(false);
+            } else {
+                say!(Done, "New chat tab.");
+            }
+        });
+    }
+
+    async fn handle_close_chat_tab(&mut self, id: ChatTabId) {
+        if self.workers.len() <= 1 {
+            self.handle
+                .notice("Last chat tab — use :new to reset or :exit to quit");
+            return;
+        }
+        let Some(pos) = self.workers.iter().position(|w| w.id == id) else {
+            return;
+        };
+        let worker = self.workers.remove(pos);
+        let tab_config = worker.stop(&self.handle).await;
+        if tab_config.session_will_prompt_on_exit() {
+            self.registry.write().active_chat_tab = id;
+            self.handle.select_chat_tab(id);
+        }
+        let exit_cfg = tab_config.clone();
+        let exit_res = tokio::task::spawn_blocking(move || {
+            bridge::with_chat_tab(id, || exit_cfg.exit_session())
+        })
+        .await;
+        if let Ok(Err(err)) = exit_res {
+            log::warn!("Failed to close session for tab {id}: {err:#}");
+        }
+        {
+            let mut reg = self.registry.write();
+            if let Some(rpos) = reg.chat_tabs.iter().position(|(tid, _, _)| *tid == id) {
+                reg.chat_tabs.remove(rpos);
+                if reg.active_chat_tab == id {
+                    let next_idx = rpos.saturating_sub(1).min(reg.chat_tabs.len() - 1);
+                    reg.active_chat_tab = reg.chat_tabs[next_idx].0;
+                }
+            }
+        }
+        self.handle.remove_chat_tab(id);
+    }
+
+    fn spawn_plain_command(&self, target: CircuitId, line: String) {
+        let cfg = match target {
+            CircuitId::Chat(cur_id) => self
+                .registry
+                .read()
+                .config_for(cur_id)
+                .unwrap_or_else(|| self.code_config.clone()),
+            _ => self.code_config.clone(),
+        };
+        let cmd_handle = self.handle.clone();
+        let cmd_action_tx = self.action_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let run = || {
+                bridge::with_command_mode(|| cfg.run_plain_command(create_abort_signal(), &line))
+            };
+            let res = match target {
+                CircuitId::Chat(cur_id) => bridge::with_chat_tab(cur_id, run),
+                _ => run(),
+            };
+            match res {
+                Ok(flow) => {
+                    if let Some(action) = quit_action_for_flow(flow) {
+                        let _ = cmd_action_tx.send(action);
+                    }
+                }
+                Err(err) => {
+                    let first = err
+                        .to_string()
+                        .lines()
+                        .next()
+                        .unwrap_or("Command failed")
+                        .to_string();
+                    cmd_handle.notice(first);
+                }
+            }
+        });
+    }
+
+    fn switch_back_to_chat(&mut self) {
+        if self.code_worker.is_busy() {
+            self.handle
+                .notice("Spec turn in progress — press Ctrl+C before switching to :chat");
+            return;
+        }
+        let usage = self.code_config.dev_usage_snapshot();
+        self.services.harness.record_repo_state();
+        if let Err(err) = self.code_config.set_working_mode_repl() {
+            self.handle.notice(format!("{err}"));
+            return;
+        }
+        self.handle.clear(CircuitId::Design);
+        self.handle.set_busy(CircuitId::Design, false);
+        let active_id = {
+            let mut reg = self.registry.write();
+            reg.is_dev = false;
+            reg.active_chat_tab
+        };
+        if self.tab1_needs_start {
+            self.tab1_needs_start = false;
+            if let Some(tab1_cfg) = self.registry.read().config_for(FIRST_CHAT_TAB) {
+                let _ = tab1_cfg.apply_start();
+                bridge::with_chat_tab(FIRST_CHAT_TAB, || {
+                    tab1_cfg.replay_non_empty_session(false);
+                });
+            }
+        }
+        self.handle.select_chat_tab(active_id);
+        self.handle.notice(format!(
+            "Switched back to CHAT mode. CODE usage: {:.1}k/{:.1}k tok ~${:.3}",
+            usage.input_tokens as f64 / 1000.0,
+            usage.output_tokens as f64 / 1000.0,
+            usage.cost_usd
+        ));
+    }
+
+    fn handle_command(&mut self, target: CircuitId, line: String) {
+        let parsed = parse_command(&line);
+        // UI / inspection / config / control commands run immediately in parallel,
+        // even while an LLM turn is streaming, and never pollute the chat buffer.
+        if is_concurrent_plain_command(&line) {
+            self.spawn_plain_command(target, line);
+            return;
+        }
+        let CircuitId::Chat(cur_id) = target else {
+            // Leaving CODE mode returns directly to the active CHAT tab with all tabs intact.
+            if matches!(parsed, Some((":chat", None))) {
+                self.switch_back_to_chat();
+            } else if self.code_worker.is_busy() {
+                let cmd_name = parsed.map_or(line.as_str(), |(c, _)| c);
+                self.handle.notice(format!(
+                    "Wait for the current turn to finish (or Ctrl+C) before running {cmd_name}"
+                ));
+            } else {
+                self.code_worker.send(CodeWork::Submit(line));
+            }
+            return;
+        };
+        // Entering CODE mode from CHAT keeps all open chat tabs alive.
+        if matches!(parsed, Some((":code", None))) {
+            if self.code_worker.is_busy() {
+                self.handle
+                    .notice("CODE mode is busy — wait a moment or press Ctrl+C");
+            } else {
+                self.code_worker.send(CodeWork::EnterDev {
+                    from_chat_tab: cur_id,
+                });
+            }
+            return;
+        }
+        // Switching to a session that is already open in another tab jumps to it.
+        if let Some((cmd, Some(name))) = parsed
+            && canonical_command(cmd) == ":session"
+        {
+            let trimmed = name.trim();
+            if let Some(other_id) = self.registry.read().find_open_session(trimmed)
+                && other_id != cur_id
+            {
+                self.registry.write().active_chat_tab = other_id;
+                self.handle.select_chat_tab(other_id);
+                self.handle
+                    .notice(format!("Switched to open tab: {trimmed}"));
+                return;
+            }
+        }
+        if let Some(worker) = self.workers.iter().find(|w| w.id == cur_id) {
+            if worker.is_busy() {
+                let cmd_name = parsed.map_or(line.as_str(), |(c, _)| c);
+                self.handle.notice(format!(
+                    "Wait for the current reply to finish (or Ctrl+C) before running {cmd_name}"
+                ));
+            } else {
+                worker.send(TabWork::Submit(line));
+            }
+        }
+    }
+}
+
+fn spawn_model_sync_thread(config: &Arc<dyn TuiContext>, services: &TuiServices) -> Result<()> {
+    if !config.settings().run.read().sync_on_startup {
+        return Ok(());
+    }
+    let settings = config.settings().clone();
+    let sync_models = services.sync_models.clone();
+    std::thread::Builder::new()
+        .name("penpen-sync-models".into())
+        .spawn(move || {
+            bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB));
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .on_thread_start(|| bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB)))
+                .build()
+            else {
+                log::warn!("Unable to start the model sync thread");
+                return;
+            };
+            runtime.block_on(async move {
+                if let Err(err) = sync_models(settings).await {
+                    log::warn!("Could not sync the models: {err:#}");
+                }
+            });
+        })?;
+    Ok(())
+}
+
+async fn enter_initial_code_mode(
+    code_config: &Arc<dyn TuiContext>,
+    registry: &Arc<RwLock<TabRegistry>>,
+    handle: &TuiHandle,
+    has_first_message: bool,
+) -> bool {
+    let mut startup_ok = true;
+    handle.set_busy(CircuitId::Design, true);
+    if let Err(err) = code_config.enter_dev_mode().await {
+        render_error(err);
+        startup_ok = false;
+    } else if code_config.is_dev() {
+        registry.write().is_dev = true;
+        handle.select_circuit(CircuitId::Design);
+        if let Err(err) = code_config.resume_plan_if_needed() {
+            render_error(err);
+        }
+        if let Err(err) = code_config.resume_build_if_needed() {
+            render_error(err);
+        }
+    } else if has_first_message {
+        say!(
+            Warning,
+            "CODE mode was not started, so your message was not sent."
+        );
+        startup_ok = false;
+    }
+    handle.set_busy(CircuitId::Design, false);
+    startup_ok
+}
+
+impl RunnerCoordinator {
+    async fn run_action_loop(
+        &mut self,
+        action_rx: &mut UnboundedReceiver<UserAction>,
+    ) -> Option<Box<QuitTransaction>> {
+        while let Some(action) = action_rx.recv().await {
+            match action {
+                UserAction::QuitWithKind(kind) => {
+                    let registry_snapshot = self.registry.read().clone();
+                    match prepare_quit_request(
+                        &registry_snapshot,
+                        &self.code_config,
+                        kind,
+                        &self.handle,
+                    ) {
+                        Ok(QuitPreparation::Commit(transaction)) => return Some(transaction),
+                        Ok(QuitPreparation::Cancel) => continue,
+                        Err(err) => self
+                            .handle
+                            .error(CircuitId::Design, format!("Quit failed: {err:#}")),
+                    }
+                }
+                UserAction::OpenFiles { target } => self.handle_open_files(target),
+                UserAction::NewChatTab(opt_arg) => self.handle_new_chat_tab(opt_arg),
+                UserAction::CloseChatTab(id) => self.handle_close_chat_tab(id).await,
+                UserAction::Command { target, line } => self.handle_command(target, line),
+                UserAction::Submit { target, line } => {
+                    if let CircuitId::Chat(cur_id) = target {
+                        if let Some(worker) = self.workers.iter().find(|w| w.id == cur_id) {
+                            worker.send(TabWork::Submit(line));
+                        } else {
+                            self.handle.set_busy(target, false);
+                        }
+                    } else {
+                        self.code_worker.send(CodeWork::Submit(line));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+fn show_startup_banner(enter_code: bool, tab1_config: &Arc<dyn TuiContext>) {
+    let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
+    if enter_code {
+        ui_port::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
+    } else {
+        bridge::with_chat_tab(FIRST_CHAT_TAB, || {
+            ui_port::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
+            tab1_config.replay_non_empty_session(true);
+        });
+    }
+}
+
+fn dispatch_first_message(
+    coord: &RunnerCoordinator,
+    tab1_config: &Arc<dyn TuiContext>,
+    text: String,
+) {
+    if coord.registry.read().is_dev {
+        let summary = coord.code_config.input_summary(&text);
+        coord.handle.user_message(CircuitId::Design, summary);
+        coord.code_worker.send(CodeWork::FirstMessage(text));
+    } else {
+        let summary = tab1_config.input_summary(&text);
+        coord
+            .handle
+            .user_message(CircuitId::Chat(FIRST_CHAT_TAB), summary);
+        coord.workers[0].send(TabWork::Submit(text));
+    }
+}
+
+async fn finish_runner_shutdown(
+    coord: RunnerCoordinator,
+    tui_thread: std::thread::JoinHandle<Result<()>>,
+    quit_transaction: Option<Box<QuitTransaction>>,
+) -> Result<()> {
+    coord.code_worker.stop(&coord.handle).await;
+    if coord.code_config.is_dev() {
+        coord.services.harness.stop_lanes();
+        coord.services.harness.record_repo_state();
+    }
+    // Stop every worker before the first save or session removal.
+    for worker in coord.workers {
+        let _ = worker.stop(&coord.handle).await;
+    }
+    let exit_result: Result<()> = if let Some(transaction) = quit_transaction {
+        match tokio::task::spawn_blocking(move || transaction.commit()).await {
+            Ok(res) => res,
+            Err(err) => Err(err.into()),
+        }
+    } else {
+        Ok(())
+    };
+    coord.handle.shutdown();
+    if let Ok(Err(err)) = tui_thread.join() {
+        log::warn!("TUI thread exited with error: {err}");
+    }
+    exit_result
+}
+
 pub async fn run(
     config: Arc<dyn TuiContext>,
     enter_code: bool,
@@ -664,26 +1126,23 @@ pub async fn run(
 ) -> Result<()> {
     let code_abort = create_abort_signal();
     let mut config_watcher = Some((services.start_watcher)(config.settings()));
-
     let (handle, event_rx, _ui_guard) = activate(services.harness.clone());
     let (action_tx, mut action_rx) = unbounded_channel::<UserAction>();
 
-    let (tab1_config, code_config, mut tab1_needs_start) = if enter_code {
+    let (tab1_config, code_config, tab1_needs_start) = if enter_code {
         (config.fork_chat_tab(), config.clone(), true)
     } else {
         (config.clone(), config.fork_code_context(), false)
     };
     let tab1_abort = create_abort_signal();
     let tab1_title = tab1_config.tab_title();
-
     let registry = Arc::new(RwLock::new(TabRegistry {
         is_dev: false,
         active_chat_tab: FIRST_CHAT_TAB,
         code_config: code_config.clone(),
         chat_tabs: vec![(FIRST_CHAT_TAB, tab1_config.clone(), tab1_abort.clone())],
     }));
-
-    let mut workers: Vec<ChatTabWorker> = vec![ChatTabWorker::spawn(
+    let workers = vec![ChatTabWorker::spawn(
         FIRST_CHAT_TAB,
         tab1_config.clone(),
         tab1_abort,
@@ -698,423 +1157,61 @@ pub async fn run(
         action_tx.clone(),
         services.harness.clone(),
     )?;
-    let mut next_tab_id: ChatTabId = FIRST_CHAT_TAB + 1;
 
     let initial_style = EditStyle::from_config(&config.settings().tui.read().keybindings);
     let initial_prefs = load_initial_display_prefs(&*config, &*services.load_ui_prefs);
     let initial_status = read_status_snapshot(&registry.read(), &*services.harness);
-
-    let thread_registry = registry.clone();
-    let thread_code_abort = code_abort.clone();
-    let thread_action_tx = action_tx.clone();
-    let thread_services = services.clone();
+    let (t_reg, t_abort, t_tx, t_svc) = (
+        registry.clone(),
+        code_abort.clone(),
+        action_tx.clone(),
+        services.clone(),
+    );
     let tui_thread = std::thread::Builder::new()
         .name("penpen-tui".into())
         .spawn(move || {
             run_ui_thread(
-                thread_registry,
-                thread_code_abort,
+                t_reg,
+                t_abort,
                 event_rx,
-                thread_action_tx,
+                t_tx,
                 initial_style,
                 initial_prefs,
                 initial_status,
                 tab1_title,
-                thread_services,
+                t_svc,
             )
         })?;
 
-    let welcome = format!("Welcome to PenPen {}", env!("CARGO_PKG_VERSION"));
-    if enter_code {
-        ui_port::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
+    show_startup_banner(enter_code, &tab1_config);
+    spawn_model_sync_thread(&config, &services)?;
+    let startup_ok = if enter_code {
+        enter_initial_code_mode(&code_config, &registry, &handle, first_message.is_some()).await
     } else {
-        bridge::with_chat_tab(FIRST_CHAT_TAB, || {
-            ui_port::mascot_hello(&["", &welcome, "Type \":help\" for help."]);
-            tab1_config.replay_non_empty_session(true);
-        });
-    }
-
-    // `models.sync_on_startup`: ask the configured providers for their models in the
-    // background, and offer to update `clients.yaml` when some changed. Never in ACP mode:
-    // `penpen acp` does not come here.
-    if config.settings().run.read().sync_on_startup {
-        let settings = config.settings().clone();
-        std::thread::Builder::new()
-            .name("penpen-sync-models".into())
-            .spawn(move || {
-                bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB));
-                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .on_thread_start(|| bridge::set_current_chat_tab(Some(FIRST_CHAT_TAB)))
-                    .build()
-                else {
-                    log::warn!("Unable to start the model sync thread");
-                    return;
-                };
-                let sync_models = services.sync_models.clone();
-                runtime.block_on(async move {
-                    if let Err(err) = sync_models(settings).await {
-                        log::warn!("Could not sync the models: {err:#}");
-                    }
-                });
-            })?;
-    }
-
-    let mut startup_ok = true;
-    if enter_code {
-        handle.set_busy(CircuitId::Design, true);
-        if let Err(err) = code_config.enter_dev_mode().await {
-            render_error(err);
-            startup_ok = false;
-        } else if code_config.is_dev() {
-            registry.write().is_dev = true;
-            handle.select_circuit(CircuitId::Design);
-            if let Err(err) = code_config.resume_plan_if_needed() {
-                render_error(err);
-            }
-            if let Err(err) = code_config.resume_build_if_needed() {
-                render_error(err);
-            }
-        } else if first_message.is_some() {
-            say!(
-                Warning,
-                "CODE mode was not started, so your message was not sent."
-            );
-            startup_ok = false;
-        }
-        handle.set_busy(CircuitId::Design, false);
-    }
-
+        true
+    };
+    let mut coord = RunnerCoordinator {
+        registry,
+        workers,
+        code_worker,
+        code_config: code_config.clone(),
+        handle,
+        action_tx,
+        services: services.clone(),
+        next_tab_id: FIRST_CHAT_TAB + 1,
+        tab1_needs_start,
+    };
     if startup_ok && let Some(text) = first_message {
-        if registry.read().is_dev {
-            let summary = code_config.input_summary(&text);
-            handle.user_message(CircuitId::Design, summary);
-            code_worker.send(CodeWork::FirstMessage(text));
-        } else {
-            let summary = tab1_config.input_summary(&text);
-            handle.user_message(CircuitId::Chat(FIRST_CHAT_TAB), summary);
-            workers[0].send(TabWork::Submit(text));
-        }
+        dispatch_first_message(&coord, &tab1_config, text);
     }
-
-    let mut quit_transaction = None;
-    while let Some(action) = action_rx.recv().await {
-        match action {
-            UserAction::QuitWithKind(kind) => {
-                let registry_snapshot = registry.read().clone();
-                match prepare_quit_request(&registry_snapshot, &code_config, kind, &handle) {
-                    Ok(QuitPreparation::Commit(transaction)) => {
-                        quit_transaction = Some(transaction);
-                        break;
-                    }
-                    Ok(QuitPreparation::Cancel) => continue,
-                    Err(err) => {
-                        handle.error(CircuitId::Design, format!("Quit failed: {err:#}"));
-                        continue;
-                    }
-                }
-            }
-            UserAction::OpenFiles { target } => {
-                match target {
-                    CircuitId::Chat(id) => {
-                        if let Some(worker) = workers.iter().find(|w| w.id == id) {
-                            if worker.is_busy() {
-                                handle.notice("Wait for the current reply to finish (or Ctrl+C) before managing files");
-                            } else {
-                                worker.send(TabWork::OpenFiles);
-                            }
-                        }
-                    }
-                    _ => {
-                        if code_worker.is_busy() {
-                            handle.notice("Wait for the current turn to finish (or Ctrl+C) before managing files");
-                        } else {
-                            code_worker.send(CodeWork::OpenFiles);
-                        }
-                    }
-                }
-            }
-            UserAction::NewChatTab(opt_arg) => {
-                let active_id = registry.read().active_chat_tab;
-                if let Some(arg) = opt_arg.as_deref() {
-                    if let Some(existing_id) = registry.read().find_open_session(arg) {
-                        registry.write().active_chat_tab = existing_id;
-                        handle.select_chat_tab(existing_id);
-                        handle.notice(format!("Switched to open tab: {arg}"));
-                        continue;
-                    }
-                    if let Ok(index) = arg.parse::<usize>()
-                        && index >= 1
-                        && index <= workers.len()
-                    {
-                        let exists_on_disk = workers[0].config.session_file_exists(arg);
-                        if !exists_on_disk {
-                            let target_id = workers[index - 1].id;
-                            registry.write().active_chat_tab = target_id;
-                            handle.select_chat_tab(target_id);
-                            continue;
-                        }
-                    }
-                }
-
-                let tab_config =
-                    match create_chat_tab_context(&workers[0].config, opt_arg.as_deref()) {
-                        Ok(cfg) => cfg,
-                        Err(err) => {
-                            handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
-                            continue;
-                        }
-                    };
-
-                let new_id = next_tab_id;
-                next_tab_id += 1;
-                let title = tab_config.tab_title();
-                let tab_abort = create_abort_signal();
-                let worker = match ChatTabWorker::spawn(
-                    new_id,
-                    tab_config.clone(),
-                    tab_abort.clone(),
-                    handle.clone(),
-                    action_tx.clone(),
-                ) {
-                    Ok(w) => w,
-                    Err(err) => {
-                        handle.error(CircuitId::Chat(active_id), format!("{err:#}"));
-                        continue;
-                    }
-                };
-                workers.push(worker);
-                {
-                    let mut reg = registry.write();
-                    reg.chat_tabs.push((new_id, tab_config.clone(), tab_abort));
-                    reg.active_chat_tab = new_id;
-                }
-                handle.add_chat_tab(new_id, title, true);
-                bridge::with_chat_tab(new_id, || {
-                    if let Some(name) = opt_arg.as_deref() {
-                        say!(Done, "Session: {name}.");
-                        tab_config.replay_non_empty_session(false);
-                    } else {
-                        say!(Done, "New chat tab.");
-                    }
-                });
-            }
-            UserAction::CloseChatTab(id) => {
-                if workers.len() <= 1 {
-                    handle.notice("Last chat tab — use :new to reset or :exit to quit");
-                    continue;
-                }
-                let Some(pos) = workers.iter().position(|w| w.id == id) else {
-                    continue;
-                };
-                let worker = workers.remove(pos);
-                let tab_config = worker.stop(&handle).await;
-                if tab_config.session_will_prompt_on_exit() {
-                    registry.write().active_chat_tab = id;
-                    handle.select_chat_tab(id);
-                }
-                let exit_cfg = tab_config.clone();
-                let exit_res = tokio::task::spawn_blocking(move || {
-                    bridge::with_chat_tab(id, || exit_cfg.exit_session())
-                })
-                .await;
-                if let Ok(Err(err)) = exit_res {
-                    log::warn!("Failed to close session for tab {id}: {err:#}");
-                }
-                {
-                    let mut reg = registry.write();
-                    if let Some(rpos) = reg.chat_tabs.iter().position(|(tid, _, _)| *tid == id) {
-                        reg.chat_tabs.remove(rpos);
-                        if reg.active_chat_tab == id {
-                            let next_idx = rpos.saturating_sub(1).min(reg.chat_tabs.len() - 1);
-                            reg.active_chat_tab = reg.chat_tabs[next_idx].0;
-                        }
-                    }
-                }
-                handle.remove_chat_tab(id);
-            }
-            UserAction::Command { target, line } => {
-                let parsed = parse_command(&line);
-                // UI / inspection / config / control commands run immediately in parallel,
-                // even while an LLM turn is streaming, and never pollute the chat buffer.
-                if is_concurrent_plain_command(&line) {
-                    let cfg = match target {
-                        CircuitId::Chat(cur_id) => registry
-                            .read()
-                            .config_for(cur_id)
-                            .unwrap_or_else(|| code_config.clone()),
-                        _ => code_config.clone(),
-                    };
-                    let cmd_handle = handle.clone();
-                    let cmd_action_tx = action_tx.clone();
-                    let cmd_line = line.clone();
-                    tokio::task::spawn_blocking(move || {
-                        let run = || {
-                            bridge::with_command_mode(|| {
-                                cfg.run_plain_command(create_abort_signal(), &cmd_line)
-                            })
-                        };
-                        let res = match target {
-                            CircuitId::Chat(cur_id) => bridge::with_chat_tab(cur_id, run),
-                            _ => run(),
-                        };
-                        match res {
-                            Ok(flow) => {
-                                if let Some(action) = quit_action_for_flow(flow) {
-                                    let _ = cmd_action_tx.send(action);
-                                }
-                            }
-                            Err(err) => {
-                                let first = err
-                                    .to_string()
-                                    .lines()
-                                    .next()
-                                    .unwrap_or("Command failed")
-                                    .to_string();
-                                cmd_handle.notice(first);
-                            }
-                        }
-                    });
-                    continue;
-                }
-
-                if let CircuitId::Chat(cur_id) = target {
-                    // Entering CODE mode from CHAT keeps all open chat tabs alive.
-                    if matches!(parsed, Some((":code", None))) {
-                        if code_worker.is_busy() {
-                            handle.notice("CODE mode is busy — wait a moment or press Ctrl+C");
-                        } else {
-                            code_worker.send(CodeWork::EnterDev {
-                                from_chat_tab: cur_id,
-                            });
-                        }
-                        continue;
-                    }
-                    // Switching to a session that is already open in another tab jumps to it.
-                    if let Some((cmd, Some(name))) = parsed
-                        && canonical_command(cmd) == ":session"
-                    {
-                        let trimmed = name.trim();
-                        if let Some(other_id) = registry.read().find_open_session(trimmed)
-                            && other_id != cur_id
-                        {
-                            registry.write().active_chat_tab = other_id;
-                            handle.select_chat_tab(other_id);
-                            handle.notice(format!("Switched to open tab: {trimmed}"));
-                            continue;
-                        }
-                    }
-                    if let Some(worker) = workers.iter().find(|w| w.id == cur_id) {
-                        if worker.is_busy() {
-                            let cmd_name = parsed.map_or(line.as_str(), |(c, _)| c);
-                            handle.notice(format!(
-                                "Wait for the current reply to finish (or Ctrl+C) before running {cmd_name}"
-                            ));
-                        } else {
-                            worker.send(TabWork::Submit(line));
-                        }
-                    }
-                } else {
-                    // Leaving CODE mode returns directly to the active CHAT tab with all tabs intact.
-                    if matches!(parsed, Some((":chat", None))) {
-                        if code_worker.is_busy() {
-                            handle.notice(
-                                "Spec turn in progress — press Ctrl+C before switching to :chat",
-                            );
-                            continue;
-                        }
-                        let usage = code_config.dev_usage_snapshot();
-                        services.harness.record_repo_state();
-                        if let Err(err) = code_config.set_working_mode_repl() {
-                            handle.notice(format!("{err}"));
-                            continue;
-                        }
-                        handle.clear(CircuitId::Design);
-                        handle.set_busy(CircuitId::Design, false);
-                        let active_id = {
-                            let mut reg = registry.write();
-                            reg.is_dev = false;
-                            reg.active_chat_tab
-                        };
-                        if tab1_needs_start {
-                            tab1_needs_start = false;
-                            if let Some(tab1_cfg) = registry.read().config_for(FIRST_CHAT_TAB) {
-                                let _ = tab1_cfg.apply_start();
-                                bridge::with_chat_tab(FIRST_CHAT_TAB, || {
-                                    tab1_cfg.replay_non_empty_session(false);
-                                });
-                            }
-                        }
-                        handle.select_chat_tab(active_id);
-                        handle.notice(format!(
-                            "Switched back to CHAT mode. CODE usage: {:.1}k/{:.1}k tok ~${:.3}",
-                            usage.input_tokens as f64 / 1000.0,
-                            usage.output_tokens as f64 / 1000.0,
-                            usage.cost_usd
-                        ));
-                        continue;
-                    }
-
-                    if code_worker.is_busy() {
-                        let cmd_name = parsed.map_or(line.as_str(), |(c, _)| c);
-                        handle.notice(format!(
-                            "Wait for the current turn to finish (or Ctrl+C) before running {cmd_name}"
-                        ));
-                    } else {
-                        code_worker.send(CodeWork::Submit(line));
-                    }
-                }
-            }
-            UserAction::Submit { target, line } => {
-                if let CircuitId::Chat(cur_id) = target {
-                    if let Some(worker) = workers.iter().find(|w| w.id == cur_id) {
-                        worker.send(TabWork::Submit(line));
-                    } else {
-                        handle.set_busy(target, false);
-                    }
-                } else {
-                    code_worker.send(CodeWork::Submit(line));
-                }
-            }
-        }
-    }
-
-    code_worker.stop(&handle).await;
-    let used_harness = code_config.is_dev();
-    if used_harness {
-        services.harness.stop_lanes();
-        services.harness.record_repo_state();
-    }
-    let mut exit_result: Result<()> = Ok(());
-    if let Some(transaction) = quit_transaction {
-        // The transaction is final only after every plan was prepared. Stop
-        // every worker before the first save or session removal.
-        for worker in workers {
-            let _ = worker.stop(&handle).await;
-        }
-        exit_result = tokio::task::spawn_blocking(move || transaction.commit()).await?;
-    } else {
-        // If the action channel closes without a prepared transaction, shut down
-        // without reintroducing the legacy prompting/final-exit path.
-        for worker in workers {
-            let _ = worker.stop(&handle).await;
-        }
-    }
-
-    handle.shutdown();
-    if let Ok(Err(err)) = tui_thread.join() {
-        log::warn!("TUI thread exited with error: {err}");
-    }
+    let quit_transaction = coord.run_action_loop(&mut action_rx).await;
+    let exit_result = finish_runner_shutdown(coord, tui_thread, quit_transaction).await;
     drop(_ui_guard);
-
-    if let Some(watcher) = config_watcher.take() {
-        drop(watcher);
-    }
+    drop(config_watcher.take());
     services
         .harness
         .print_exit_summaries(code_config.settings(), &|| code_config.take_chat_log_dir());
-    exit_result?;
-    Ok(())
+    exit_result
 }
 
 fn load_initial_display_prefs(
@@ -1164,6 +1261,153 @@ fn persist_display_prefs_diff(
     }
 }
 
+fn drain_tui_events(
+    event_rx: &mut UnboundedReceiver<TuiEvent>,
+    terminal: &mut TuiTerminal,
+    registry: &Arc<RwLock<TabRegistry>>,
+    app: &mut TuiApp,
+) -> Result<bool> {
+    let mut need_status_refresh = false;
+    while let Ok(evt) = event_rx.try_recv() {
+        match evt {
+            TuiEvent::Suspend { ready, resume } => {
+                terminal.suspend()?;
+                let _ = ready.send(());
+                let _ = resume.recv();
+                terminal.resume()?;
+                need_status_refresh = true;
+            }
+            other => {
+                let sync_tab = matches!(
+                    other,
+                    TuiEvent::AddChatTab { .. }
+                        | TuiEvent::RemoveChatTab { .. }
+                        | TuiEvent::SelectChatTab { .. }
+                );
+                if sync_tab
+                    || matches!(
+                        other,
+                        TuiEvent::StreamEnd { .. }
+                            | TuiEvent::Busy { busy: false, .. }
+                            | TuiEvent::Show { .. }
+                            | TuiEvent::SelectCircuit { .. }
+                    )
+                {
+                    need_status_refresh = true;
+                }
+                app.apply_event(other);
+                if sync_tab {
+                    registry.write().active_chat_tab = app.active_chat_tab;
+                }
+            }
+        }
+    }
+    Ok(need_status_refresh)
+}
+
+struct UiLoopCtx<'a> {
+    registry: &'a Arc<RwLock<TabRegistry>>,
+    code_abort: &'a AbortSignal,
+    action_tx: &'a UnboundedSender<UserAction>,
+    services: &'a TuiServices,
+    terminal: &'a mut TuiTerminal,
+    app: &'a mut TuiApp,
+    last_status: &'a mut Instant,
+}
+
+impl UiLoopCtx<'_> {
+    fn handle_app_command(&mut self, active_cfg: &dyn TuiContext, cmd: AppCommand) -> bool {
+        match cmd {
+            AppCommand::None => {}
+            AppCommand::Submit(line) => {
+                let target = self.app.submit_target();
+                let _ = self.action_tx.send(UserAction::Submit { target, line });
+            }
+            AppCommand::Command(line) => {
+                let target = self.app.submit_target();
+                let _ = self.action_tx.send(UserAction::Command { target, line });
+            }
+            AppCommand::Complete => {
+                if let Some((line, byte_pos)) = self.app.input.completion_query() {
+                    let candidates =
+                        active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
+                            self.app.input.fallback_completions(
+                                self.app.status.flags,
+                                &*self.services.complete_inline_path,
+                            )
+                        });
+                    self.app.input.set_completions(candidates);
+                    if self.app.input.completion.is_none()
+                        && self.app.input.has_active_at_mention()
+                        && let Some((line, byte_pos)) = self.app.input.completion_query()
+                    {
+                        let next =
+                            (self.services.complete_at_mention)(line, byte_pos).unwrap_or_default();
+                        self.app.input.set_completions_live(next);
+                    }
+                }
+            }
+            AppCommand::LiveComplete => {
+                if let Some((line, byte_pos)) = self.app.input.completion_query() {
+                    let candidates =
+                        (self.services.complete_at_mention)(line, byte_pos).unwrap_or_default();
+                    self.app.input.set_completions_live(candidates);
+                } else {
+                    self.app.input.completion = None;
+                }
+            }
+            AppCommand::OpenFiles => {
+                let target = self.app.submit_target();
+                let _ = self.action_tx.send(UserAction::OpenFiles { target });
+            }
+            AppCommand::OpenEditor => {
+                open_input_in_editor(active_cfg, self.services, self.terminal, self.app);
+                *self.last_status = Instant::now();
+            }
+            AppCommand::Abort => {
+                if self.app.status.is_dev {
+                    self.services.harness.trigger_global_abort(self.code_abort);
+                } else if let Some(sig) = self.registry.read().abort_for(self.app.active_chat_tab) {
+                    sig.set_ctrlc();
+                }
+            }
+            AppCommand::Quit => {
+                // Keep the request cancellable: Escape must not abort CODE work.
+                if !send_quit_request(self.action_tx, QuitKind::Ask) {
+                    return false;
+                }
+            }
+            AppCommand::ToggleMouse(enabled) => {
+                let _ = self.terminal.set_mouse(enabled);
+            }
+            AppCommand::SetAutoMode(mode) => {
+                active_cfg.settings().set_auto_mode(mode);
+            }
+            AppCommand::Copy(text) => {
+                if let Err(err) = (self.services.copy_text)(&text) {
+                    self.app.set_notice(format!("Copy failed: {err}"));
+                }
+            }
+            AppCommand::NewChatTab(arg) => {
+                let _ = self.action_tx.send(UserAction::NewChatTab(arg));
+            }
+            AppCommand::CloseChatTab(id) => {
+                let _ = self.action_tx.send(UserAction::CloseChatTab(id));
+            }
+            AppCommand::SelectChatTab(id) => {
+                self.registry.write().active_chat_tab = id;
+                if let Some(snapshot) =
+                    try_read_status_snapshot(&self.registry.read(), &*self.services.harness)
+                {
+                    self.app.set_status(snapshot);
+                    *self.last_status = Instant::now();
+                }
+            }
+        }
+        true
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "worker runner helper forwards services and tab state"
@@ -1196,57 +1440,14 @@ fn run_ui_thread(
     let mut last_status = Instant::now();
 
     while !app.should_quit {
-        let mut need_status_refresh = false;
-        while let Ok(evt) = event_rx.try_recv() {
-            match evt {
-                TuiEvent::Suspend { ready, resume } => {
-                    terminal.suspend()?;
-                    let _ = ready.send(());
-                    let _ = resume.recv();
-                    terminal.resume()?;
-                    need_status_refresh = true;
-                }
-                other => {
-                    let sync_tab = matches!(
-                        other,
-                        TuiEvent::AddChatTab { .. }
-                            | TuiEvent::RemoveChatTab { .. }
-                            | TuiEvent::SelectChatTab { .. }
-                    );
-                    if sync_tab
-                        || matches!(
-                            other,
-                            TuiEvent::StreamEnd { .. }
-                                | TuiEvent::Busy { busy: false, .. }
-                                | TuiEvent::Show { .. }
-                                | TuiEvent::SelectCircuit { .. }
-                        )
-                    {
-                        need_status_refresh = true;
-                    }
-                    app.apply_event(other);
-                    if sync_tab {
-                        registry.write().active_chat_tab = app.active_chat_tab;
-                    }
-                }
-            }
-        }
-
-        if app.should_quit {
+        let need_status_refresh =
+            drain_tui_events(&mut event_rx, &mut terminal, &registry, &mut app)?;
+        if app.should_quit || !poll_background_quit(&mut app, &action_tx) {
             break;
         }
-
-        // The harness may ask to quit from a background lane (e.g. "Discard and quit").
-        // Keep the UI loop alive while the runner prepares the transaction.  The
-        // app latch prevents this request from being enqueued repeatedly.
-        if !poll_background_quit(&mut app, &action_tx) {
-            break;
-        }
-
         for (target, line) in app.take_ready_pending_inputs() {
             let _ = action_tx.send(UserAction::Submit { target, line });
         }
-
         if need_status_refresh || last_status.elapsed() >= STATUS_REFRESH {
             if let Some(reg) = registry.try_read() {
                 if let Some(snapshot) = try_read_status_snapshot(&reg, &*services.harness) {
@@ -1265,173 +1466,56 @@ fn run_ui_thread(
             }
             last_status = Instant::now();
         }
-
         app.tick_drag_scroll(Instant::now());
         terminal
             .terminal_mut()
             .draw(|frame| view::draw(frame, &mut app))?;
-
-        if event::poll(FRAME_POLL)? {
-            match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => {
-                    let prefs_before = app.display_prefs();
-                    let cmd = app.handle_key(key);
-                    let active_cfg = registry.read().active_config();
-                    persist_display_prefs_diff(
-                        &*active_cfg,
-                        &*services.save_ui_prefs,
-                        prefs_before,
-                        app.display_prefs(),
-                    );
-                    match cmd {
-                        AppCommand::None => {}
-                        AppCommand::Submit(line) => {
-                            let target = app.submit_target();
-                            let _ = action_tx.send(UserAction::Submit { target, line });
-                        }
-                        AppCommand::Command(line) => {
-                            let target = app.submit_target();
-                            let _ = action_tx.send(UserAction::Command { target, line });
-                        }
-                        AppCommand::Complete => {
-                            if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates =
-                                    active_cfg.complete_line(line, byte_pos).unwrap_or_else(|| {
-                                        app.input.fallback_completions(
-                                            app.status.flags,
-                                            &*services.complete_inline_path,
-                                        )
-                                    });
-                                app.input.set_completions(candidates);
-                                if app.input.completion.is_none()
-                                    && app.input.has_active_at_mention()
-                                    && let Some((line, byte_pos)) = app.input.completion_query()
-                                {
-                                    let next = (services.complete_at_mention)(line, byte_pos)
-                                        .unwrap_or_default();
-                                    app.input.set_completions_live(next);
-                                }
-                            }
-                        }
-                        AppCommand::LiveComplete => {
-                            if let Some((line, byte_pos)) = app.input.completion_query() {
-                                let candidates = (services.complete_at_mention)(line, byte_pos)
-                                    .unwrap_or_default();
-                                app.input.set_completions_live(candidates);
-                            } else {
-                                app.input.completion = None;
-                            }
-                        }
-                        AppCommand::OpenFiles => {
-                            let target = app.submit_target();
-                            let _ = action_tx.send(UserAction::OpenFiles { target });
-                        }
-                        AppCommand::OpenEditor => {
-                            open_input_in_editor(&*active_cfg, &services, &mut terminal, &mut app);
-                            last_status = Instant::now();
-                        }
-                        AppCommand::Abort => {
-                            if app.status.is_dev {
-                                services.harness.trigger_global_abort(&code_abort);
-                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
-                            {
-                                sig.set_ctrlc();
-                            }
-                        }
-                        AppCommand::Quit => {
-                            // Keep the request cancellable: Escape must not abort CODE work.
-                            if !send_quit_request(&action_tx, QuitKind::Ask) {
-                                break;
-                            }
-                        }
-                        AppCommand::ToggleMouse(enabled) => {
-                            let _ = terminal.set_mouse(enabled);
-                        }
-                        AppCommand::SetAutoMode(mode) => {
-                            active_cfg.settings().set_auto_mode(mode);
-                        }
-                        AppCommand::Copy(text) => {
-                            if let Err(err) = (services.copy_text)(&text) {
-                                app.set_notice(format!("Copy failed: {err}"));
-                            }
-                        }
-                        AppCommand::NewChatTab(arg) => {
-                            let _ = action_tx.send(UserAction::NewChatTab(arg));
-                        }
-                        AppCommand::CloseChatTab(id) => {
-                            let _ = action_tx.send(UserAction::CloseChatTab(id));
-                        }
-                        AppCommand::SelectChatTab(id) => {
-                            registry.write().active_chat_tab = id;
-                            if let Some(snapshot) =
-                                try_read_status_snapshot(&registry.read(), &*services.harness)
-                            {
-                                app.set_status(snapshot);
-                                last_status = Instant::now();
-                            }
-                        }
-                    }
-                }
-                Event::Paste(text) => {
-                    app.handle_paste(&text);
-                }
-                Event::Mouse(mouse) => {
-                    let prefs_before = app.display_prefs();
-                    let cmd = app.handle_mouse(mouse);
-                    let active_cfg = registry.read().active_config();
-                    persist_display_prefs_diff(
-                        &*active_cfg,
-                        &*services.save_ui_prefs,
-                        prefs_before,
-                        app.display_prefs(),
-                    );
-                    match cmd {
-                        AppCommand::ToggleMouse(enabled) => {
-                            let _ = terminal.set_mouse(enabled);
-                        }
-                        AppCommand::Submit(line) => {
-                            let target = app.submit_target();
-                            let _ = action_tx.send(UserAction::Submit { target, line });
-                        }
-                        AppCommand::Command(line) => {
-                            let target = app.submit_target();
-                            let _ = action_tx.send(UserAction::Command { target, line });
-                        }
-                        AppCommand::Abort => {
-                            if app.status.is_dev {
-                                services.harness.trigger_global_abort(&code_abort);
-                            } else if let Some(sig) = registry.read().abort_for(app.active_chat_tab)
-                            {
-                                sig.set_ctrlc();
-                            }
-                        }
-                        AppCommand::SetAutoMode(mode) => {
-                            active_cfg.settings().set_auto_mode(mode);
-                        }
-                        AppCommand::Copy(text) => {
-                            if let Err(err) = (services.copy_text)(&text) {
-                                app.set_notice(format!("Copy failed: {err}"));
-                            }
-                        }
-                        AppCommand::NewChatTab(arg) => {
-                            let _ = action_tx.send(UserAction::NewChatTab(arg));
-                        }
-                        AppCommand::CloseChatTab(id) => {
-                            let _ = action_tx.send(UserAction::CloseChatTab(id));
-                        }
-                        AppCommand::SelectChatTab(id) => {
-                            registry.write().active_chat_tab = id;
-                            if let Some(snapshot) =
-                                try_read_status_snapshot(&registry.read(), &*services.harness)
-                            {
-                                app.set_status(snapshot);
-                                last_status = Instant::now();
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
+        if !event::poll(FRAME_POLL)? {
+            continue;
+        }
+        let cmd = match event::read()? {
+            Event::Key(key) if key.kind != KeyEventKind::Release => {
+                let prefs_before = app.display_prefs();
+                let cmd = app.handle_key(key);
+                let active_cfg = registry.read().active_config();
+                persist_display_prefs_diff(
+                    &*active_cfg,
+                    &*services.save_ui_prefs,
+                    prefs_before,
+                    app.display_prefs(),
+                );
+                Some((active_cfg, cmd))
+            }
+            Event::Paste(text) => {
+                app.handle_paste(&text);
+                None
+            }
+            Event::Mouse(mouse) => {
+                let prefs_before = app.display_prefs();
+                let cmd = app.handle_mouse(mouse);
+                let active_cfg = registry.read().active_config();
+                persist_display_prefs_diff(
+                    &*active_cfg,
+                    &*services.save_ui_prefs,
+                    prefs_before,
+                    app.display_prefs(),
+                );
+                Some((active_cfg, cmd))
+            }
+            _ => None,
+        };
+        if let Some((active_cfg, cmd)) = cmd {
+            let mut ctx = UiLoopCtx {
+                registry: &registry,
+                code_abort: &code_abort,
+                action_tx: &action_tx,
+                services: &services,
+                terminal: &mut terminal,
+                app: &mut app,
+                last_status: &mut last_status,
+            };
+            if !ctx.handle_app_command(&*active_cfg, cmd) {
+                break;
             }
         }
     }

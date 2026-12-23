@@ -1247,167 +1247,149 @@ impl TuiApp {
         false
     }
 
+    fn apply_show_event(&mut self, circuit: CircuitId, message: crate::domain::ui_port::Message) {
+        if !self.has_circuit(circuit) {
+            return;
+        }
+        match &message {
+            crate::domain::ui_port::Message::Note(crate::domain::ui_port::Kind::Warning, _) => {
+                if mascot::mood() != mascot::Eye::KnockedOut {
+                    mascot::set_mood(mascot::Eye::PokerFace);
+                }
+                self.trigger_mascot_speech(mascot::SpeechTrigger::Warning, Instant::now());
+            }
+            crate::domain::ui_port::Message::Note(crate::domain::ui_port::Kind::Failed, _) => {
+                if mascot::mood() != mascot::Eye::KnockedOut {
+                    mascot::set_mood(mascot::Eye::PokerFace);
+                }
+                self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
+            }
+            crate::domain::ui_port::Message::Note(crate::domain::ui_port::Kind::Dim, text)
+                if text.trim() == "Interrupted." =>
+            {
+                if mascot::mood() != mascot::Eye::KnockedOut {
+                    mascot::set_mood(mascot::Eye::Annoyed);
+                }
+                self.trigger_mascot_speech(mascot::SpeechTrigger::Interrupted, Instant::now());
+            }
+            _ => {}
+        }
+        let visible = self.is_visible(circuit);
+        let buf = self.buffer_mut(circuit);
+        buf.push_message(message);
+        buf.bump_unread(visible);
+    }
+
+    fn apply_prompt_event(&mut self, circuit: CircuitId, request: PromptRequest, global: bool) {
+        if !self.has_circuit(circuit) {
+            request.cancel();
+            return;
+        }
+        let reopen = self.reopen_prompt_circuit == Some(circuit);
+        if reopen {
+            self.reopen_prompt_circuit = None;
+        }
+        let opens_everywhere =
+            global || circuit == CircuitId::Design || request.is_overlay_viewer() || reopen;
+        let immediate =
+            self.active_modal.is_none() && (opens_everywhere || self.is_visible(circuit));
+        if immediate {
+            self.active_modal = Some(ActiveModal::from_request(circuit, request));
+            self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
+        } else {
+            self.queued_prompts.push_back(QueuedPrompt {
+                circuit,
+                request,
+                global: global || reopen,
+            });
+        }
+    }
+
+    fn apply_error_event(&mut self, circuit: CircuitId, text: String) {
+        if !self.has_circuit(circuit) {
+            return;
+        }
+        if mascot::mood() != mascot::Eye::KnockedOut {
+            mascot::set_mood(mascot::Eye::PokerFace);
+        }
+        let visible = self.is_visible(circuit);
+        let buf = self.buffer_mut(circuit);
+        buf.push_error(text);
+        buf.bump_unread(visible);
+        self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
+    }
+
+    fn apply_busy_event(&mut self, circuit: CircuitId, busy: bool) {
+        if !self.has_circuit(circuit) {
+            return;
+        }
+        let buf = self.buffer_mut(circuit);
+        buf.busy = busy;
+        if !busy {
+            buf.spinner = None;
+            buf.stream_end();
+            buf.finish_active_tools();
+        }
+    }
+
+    fn apply_notice_event(&mut self, text: String) {
+        if text.starts_with("Error:") {
+            if mascot::mood() != mascot::Eye::KnockedOut {
+                mascot::set_mood(mascot::Eye::PokerFace);
+            }
+            self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
+        }
+        self.set_notice(text);
+    }
+
     pub fn apply_event(&mut self, event: TuiEvent) {
         self.note_activity(Instant::now());
         match event {
-            TuiEvent::UserMessage { circuit, text } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::UserMessage { circuit, text } if self.has_circuit(circuit) => {
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_user(text);
                 buf.bump_unread(visible);
             }
-            TuiEvent::Busy { circuit, busy } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
-                let buf = self.buffer_mut(circuit);
-                buf.busy = busy;
-                if !busy {
-                    buf.spinner = None;
-                    buf.stream_end();
-                    buf.finish_active_tools();
-                }
-            }
-            TuiEvent::Show { circuit, message } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
-                match &message {
-                    crate::domain::ui_port::Message::Note(
-                        crate::domain::ui_port::Kind::Warning,
-                        _,
-                    ) => {
-                        if mascot::mood() != mascot::Eye::KnockedOut {
-                            mascot::set_mood(mascot::Eye::PokerFace);
-                        }
-                        self.trigger_mascot_speech(mascot::SpeechTrigger::Warning, Instant::now());
-                    }
-                    crate::domain::ui_port::Message::Note(
-                        crate::domain::ui_port::Kind::Failed,
-                        _,
-                    ) => {
-                        if mascot::mood() != mascot::Eye::KnockedOut {
-                            mascot::set_mood(mascot::Eye::PokerFace);
-                        }
-                        self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
-                    }
-                    crate::domain::ui_port::Message::Note(
-                        crate::domain::ui_port::Kind::Dim,
-                        text,
-                    ) if text.trim() == "Interrupted." => {
-                        if mascot::mood() != mascot::Eye::KnockedOut {
-                            mascot::set_mood(mascot::Eye::Annoyed);
-                        }
-                        self.trigger_mascot_speech(
-                            mascot::SpeechTrigger::Interrupted,
-                            Instant::now(),
-                        );
-                    }
-                    _ => {}
-                }
-                let visible = self.is_visible(circuit);
-                let buf = self.buffer_mut(circuit);
-                buf.push_message(message);
-                buf.bump_unread(visible);
-            }
-            TuiEvent::StyledLines { circuit, lines } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::Busy { circuit, busy } => self.apply_busy_event(circuit, busy),
+            TuiEvent::Show { circuit, message } => self.apply_show_event(circuit, message),
+            TuiEvent::StyledLines { circuit, lines } if self.has_circuit(circuit) => {
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_styled(lines);
                 buf.bump_unread(visible);
             }
-            TuiEvent::StreamStart { circuit } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::StreamStart { circuit } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).stream_start();
             }
-            TuiEvent::StreamChunk { circuit, chunk } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::StreamChunk { circuit, chunk } if self.has_circuit(circuit) => {
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.stream_chunk(chunk);
                 buf.bump_unread(visible);
             }
-            TuiEvent::StreamEnd { circuit } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::StreamEnd { circuit } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).stream_end();
             }
-            TuiEvent::Spinner { circuit, message } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::Spinner { circuit, message } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).set_spinner(message);
             }
-            TuiEvent::Step { circuit, text } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::Step { circuit, text } if self.has_circuit(circuit) => {
                 let visible = self.is_visible(circuit);
                 let buf = self.buffer_mut(circuit);
                 buf.push_step(text);
                 buf.bump_unread(visible);
             }
-            TuiEvent::StartLine { circuit } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::StartLine { circuit } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).start_line();
             }
-            TuiEvent::Error { circuit, text } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
-                if mascot::mood() != mascot::Eye::KnockedOut {
-                    mascot::set_mood(mascot::Eye::PokerFace);
-                }
-                let visible = self.is_visible(circuit);
-                let buf = self.buffer_mut(circuit);
-                buf.push_error(text);
-                buf.bump_unread(visible);
-                self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
-            }
+            TuiEvent::Error { circuit, text } => self.apply_error_event(circuit, text),
             TuiEvent::Prompt {
                 circuit,
                 request,
                 global,
-            } => {
-                if !self.has_circuit(circuit) {
-                    request.cancel();
-                    return;
-                }
-                let reopen = self.reopen_prompt_circuit == Some(circuit);
-                if reopen {
-                    self.reopen_prompt_circuit = None;
-                }
-                let opens_everywhere =
-                    global || circuit == CircuitId::Design || request.is_overlay_viewer() || reopen;
-                let immediate =
-                    self.active_modal.is_none() && (opens_everywhere || self.is_visible(circuit));
-                if immediate {
-                    self.active_modal = Some(ActiveModal::from_request(circuit, request));
-                    self.trigger_mascot_speech(mascot::SpeechTrigger::Asking, Instant::now());
-                } else {
-                    self.queued_prompts.push_back(QueuedPrompt {
-                        circuit,
-                        request,
-                        global: global || reopen,
-                    });
-                }
-            }
-            TuiEvent::CancelPrompts { circuit } => {
-                self.cancel_prompts_for(circuit);
-            }
+            } => self.apply_prompt_event(circuit, request, global),
+            TuiEvent::CancelPrompts { circuit } => self.cancel_prompts_for(circuit),
             TuiEvent::DiffPreview { preview } => {
                 self.diff_preview = preview.map(|(title, lines)| {
                     let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
@@ -1420,48 +1402,25 @@ impl TuiApp {
                     }
                 });
             }
-            TuiEvent::ToolEnd { circuit } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::ToolEnd { circuit } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).tool_end();
             }
-            TuiEvent::SelectCircuit { circuit } => {
-                self.select_circuit(circuit);
-            }
-            TuiEvent::Clear { circuit } => {
-                if !self.has_circuit(circuit) {
-                    return;
-                }
+            TuiEvent::SelectCircuit { circuit } => self.select_circuit(circuit),
+            TuiEvent::Clear { circuit } if self.has_circuit(circuit) => {
                 self.buffer_mut(circuit).clear();
             }
-            TuiEvent::AddChatTab { id, title, select } => {
-                self.add_chat_tab(id, title, select);
-            }
+            TuiEvent::AddChatTab { id, title, select } => self.add_chat_tab(id, title, select),
             TuiEvent::RemoveChatTab { id } => {
                 self.remove_chat_tab(id);
             }
             TuiEvent::SelectChatTab { id } => {
                 self.select_chat_tab(id);
             }
-            TuiEvent::Notice(text) => {
-                if text.starts_with("Error:") {
-                    if mascot::mood() != mascot::Eye::KnockedOut {
-                        mascot::set_mood(mascot::Eye::PokerFace);
-                    }
-                    self.trigger_mascot_speech(mascot::SpeechTrigger::Error, Instant::now());
-                }
-                self.set_notice(text);
-            }
-            TuiEvent::Shutdown => {
-                self.should_quit = true;
-            }
-            TuiEvent::ResetQuitRequest => {
-                self.quit_requested = false;
-            }
-            TuiEvent::Suspend { .. } => {
-                // Handled directly by the terminal runner loop before dispatch.
-            }
+            TuiEvent::Notice(text) => self.apply_notice_event(text),
+            TuiEvent::Shutdown => self.should_quit = true,
+            TuiEvent::ResetQuitRequest => self.quit_requested = false,
+            // Handled directly by the terminal runner loop before dispatch, or unknown circuit.
+            _ => {}
         }
     }
 
@@ -1544,205 +1503,184 @@ impl TuiApp {
         }
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> AppCommand {
-        self.note_activity(Instant::now());
-        self.selection = None;
-        if let Some(modal) = &mut self.active_modal {
-            if modal.is_inline() {
-                // Keep conversation / diff preview scrollable while an inline prompt is open.
-                match (key.code, key.modifiers) {
-                    (KeyCode::PageUp, _) => {
-                        if let Some(diff) = &mut self.diff_preview {
-                            let step = diff.last_page_h.saturating_sub(2).max(4) as isize;
-                            diff.scroll_by(-step);
-                        } else {
-                            let step = self.last_view_height.saturating_sub(2).max(3);
-                            self.buffer_mut(self.active).scroll_up(step);
-                        }
-                        return AppCommand::None;
-                    }
-                    (KeyCode::PageDown, _) => {
-                        if let Some(diff) = &mut self.diff_preview {
-                            let step = diff.last_page_h.saturating_sub(2).max(4) as isize;
-                            diff.scroll_by(step);
-                        } else {
-                            let step = self.last_view_height.saturating_sub(2).max(3);
-                            self.buffer_mut(self.active).scroll_down(step);
-                        }
-                        return AppCommand::None;
-                    }
-                    (KeyCode::Up, KeyModifiers::SHIFT) => {
-                        if let Some(diff) = &mut self.diff_preview {
-                            diff.scroll_by(-3);
-                        } else {
-                            self.buffer_mut(self.active).scroll_up(3);
-                        }
-                        return AppCommand::None;
-                    }
-                    (KeyCode::Down, KeyModifiers::SHIFT) => {
-                        if let Some(diff) = &mut self.diff_preview {
-                            diff.scroll_by(3);
-                        } else {
-                            self.buffer_mut(self.active).scroll_down(3);
-                        }
-                        return AppCommand::None;
-                    }
-                    _ => {}
+    fn handle_modal_key(&mut self, key: KeyEvent) {
+        let Some(modal) = &mut self.active_modal else {
+            return;
+        };
+        if modal.is_inline() {
+            // Keep conversation / diff preview scrollable while an inline prompt is open.
+            let scroll_delta = match (key.code, key.modifiers) {
+                (KeyCode::PageUp, _) => {
+                    Some(-(self.last_view_height.saturating_sub(2).max(3) as isize))
+                }
+                (KeyCode::PageDown, _) => {
+                    Some(self.last_view_height.saturating_sub(2).max(3) as isize)
+                }
+                (KeyCode::Up, KeyModifiers::SHIFT) => Some(-3),
+                (KeyCode::Down, KeyModifiers::SHIFT) => Some(3),
+                _ => None,
+            };
+            if let Some(delta) = scroll_delta {
+                if let Some(diff) = &mut self.diff_preview {
+                    let step = match key.code {
+                        KeyCode::PageUp => -(diff.last_page_h.saturating_sub(2).max(4) as isize),
+                        KeyCode::PageDown => diff.last_page_h.saturating_sub(2).max(4) as isize,
+                        _ => delta,
+                    };
+                    diff.scroll_by(step);
+                } else if delta < 0 {
+                    self.buffer_mut(self.active).scroll_up((-delta) as usize);
+                } else {
+                    self.buffer_mut(self.active).scroll_down(delta as usize);
+                }
+                return;
+            }
+        }
+        if modal.handle_key(key) == ModalOutcome::Finished {
+            let finished_viewer = modal.is_diff().then_some(modal.circuit);
+            self.active_modal = None;
+            self.reopen_prompt_circuit = finished_viewer;
+            self.promote_waiting_modal();
+        }
+    }
+
+    fn handle_plan_overlay_key(&mut self, key: KeyEvent) {
+        let page = self.plan_overlay_page_h.saturating_sub(2).max(4);
+        match (key.code, key.modifiers) {
+            (KeyCode::Esc, _)
+            | (KeyCode::Char('q'), KeyModifiers::NONE)
+            | (KeyCode::Enter, KeyModifiers::NONE)
+            | (KeyCode::Char('p'), KeyModifiers::ALT)
+            | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                self.close_plan_overlay();
+            }
+            (KeyCode::Char('a'), KeyModifiers::ALT) => {
+                self.close_plan_overlay();
+                if !self.open_next_background_prompt() {
+                    self.set_notice("No pending plan or build prompt");
                 }
             }
-            if modal.handle_key(key) == ModalOutcome::Finished {
-                let finished_viewer = modal.is_diff().then_some(modal.circuit);
-                self.active_modal = None;
-                self.reopen_prompt_circuit = finished_viewer;
-                self.promote_waiting_modal();
+            (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
+                self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(1);
             }
-            return AppCommand::None;
-        }
-
-        self.reopen_prompt_circuit = None;
-
-        if self.status.is_dev && self.plan_overlay_open {
-            let page = self.plan_overlay_page_h.saturating_sub(2).max(4);
-            match (key.code, key.modifiers) {
-                (KeyCode::Esc, _)
-                | (KeyCode::Char('q'), KeyModifiers::NONE)
-                | (KeyCode::Enter, KeyModifiers::NONE)
-                | (KeyCode::Char('p'), KeyModifiers::ALT)
-                | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
-                    self.close_plan_overlay();
-                }
-                (KeyCode::Char('a'), KeyModifiers::ALT) => {
-                    self.close_plan_overlay();
-                    if !self.open_next_background_prompt() {
-                        self.set_notice("No pending plan or build prompt");
-                    }
-                }
-                (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
-                    self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(1);
-                }
-                (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
-                    self.plan_overlay_scroll =
-                        (self.plan_overlay_scroll + 1).min(self.plan_overlay_max_scroll);
-                }
-                (KeyCode::PageUp, _)
-                | (KeyCode::Char('u'), KeyModifiers::CONTROL)
-                | (KeyCode::Char('b'), KeyModifiers::NONE) => {
-                    self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(page);
-                }
-                (KeyCode::PageDown, _)
-                | (KeyCode::Char('d'), KeyModifiers::CONTROL)
-                | (KeyCode::Char('f'), KeyModifiers::NONE)
-                | (KeyCode::Char(' '), KeyModifiers::NONE) => {
-                    self.plan_overlay_scroll =
-                        (self.plan_overlay_scroll + page).min(self.plan_overlay_max_scroll);
-                }
-                (KeyCode::Home, _) | (KeyCode::Char('g'), KeyModifiers::NONE) => {
-                    self.plan_overlay_scroll = 0;
-                }
-                (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
-                    self.plan_overlay_scroll = self.plan_overlay_max_scroll;
-                }
-                _ => {}
+            (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
+                self.plan_overlay_scroll =
+                    (self.plan_overlay_scroll + 1).min(self.plan_overlay_max_scroll);
             }
-            return AppCommand::None;
+            (KeyCode::PageUp, _)
+            | (KeyCode::Char('u'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('b'), KeyModifiers::NONE) => {
+                self.plan_overlay_scroll = self.plan_overlay_scroll.saturating_sub(page);
+            }
+            (KeyCode::PageDown, _)
+            | (KeyCode::Char('d'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('f'), KeyModifiers::NONE)
+            | (KeyCode::Char(' '), KeyModifiers::NONE) => {
+                self.plan_overlay_scroll =
+                    (self.plan_overlay_scroll + page).min(self.plan_overlay_max_scroll);
+            }
+            (KeyCode::Home, _) | (KeyCode::Char('g'), KeyModifiers::NONE) => {
+                self.plan_overlay_scroll = 0;
+            }
+            (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
+                self.plan_overlay_scroll = self.plan_overlay_max_scroll;
+            }
+            _ => {}
         }
+    }
 
-        // Global navigation & view shortcuts
-        if self.input.completion.is_none()
-            && key.code == KeyCode::BackTab
-            && !key.modifiers.contains(KeyModifiers::ALT)
-            && !key.modifiers.contains(KeyModifiers::CONTROL)
-        {
-            let next = self.status.auto_mode.next_in(&self.status.auto_modes);
-            self.status.auto_mode = next;
-            self.set_notice(format!("{} — {}", next.badge(), next.short_description()));
-            self.trigger_mascot_speech(mascot::SpeechTrigger::ModeChange, Instant::now());
-            return AppCommand::SetAutoMode(next);
-        }
+    fn handle_tab_shortcut(&mut self, key: KeyEvent) -> Option<AppCommand> {
         match (key.code, key.modifiers) {
             (KeyCode::Char(d @ '1'..='9'), KeyModifiers::ALT) => {
                 let idx = (d as u8 - b'1') as usize;
-                if self.status.is_dev {
-                    if let Some(&circuit) = self.visible_code_tabs().get(idx) {
-                        self.select_circuit(circuit);
-                    }
-                    return AppCommand::None;
-                }
-                if let Some(id) = self.select_chat_tab_by_index(idx) {
-                    return AppCommand::SelectChatTab(id);
-                }
-                return AppCommand::None;
+                Some(self.select_tab_by_index_cmd(idx))
             }
-            (KeyCode::F(n @ 1..=9), _) => {
-                let idx = (n - 1) as usize;
-                if self.status.is_dev {
-                    if let Some(&circuit) = self.visible_code_tabs().get(idx) {
-                        self.select_circuit(circuit);
-                    }
-                    return AppCommand::None;
-                }
-                if let Some(id) = self.select_chat_tab_by_index(idx) {
-                    return AppCommand::SelectChatTab(id);
-                }
-                return AppCommand::None;
-            }
+            (KeyCode::F(n @ 1..=9), _) => Some(self.select_tab_by_index_cmd((n - 1) as usize)),
             (KeyCode::Tab, KeyModifiers::ALT)
             | (KeyCode::Tab, KeyModifiers::CONTROL)
             | (KeyCode::Char(']'), KeyModifiers::ALT)
-            | (KeyCode::PageDown, KeyModifiers::CONTROL) => {
-                if self.status.is_dev {
-                    let tabs = self.visible_code_tabs();
-                    let cur = tabs.iter().position(|&c| c == self.active).unwrap_or(0);
-                    let next = tabs[(cur + 1) % tabs.len()];
-                    self.select_circuit(next);
-                    return AppCommand::None;
-                }
-                if let Some(id) = self.cycle_chat_tab(1) {
-                    return AppCommand::SelectChatTab(id);
-                }
-                return AppCommand::None;
-            }
+            | (KeyCode::PageDown, KeyModifiers::CONTROL) => Some(self.cycle_active_tab(1)),
             (KeyCode::BackTab, KeyModifiers::ALT)
             | (KeyCode::Char('['), KeyModifiers::ALT)
-            | (KeyCode::PageUp, KeyModifiers::CONTROL) => {
-                if self.status.is_dev {
-                    let tabs = self.visible_code_tabs();
-                    let cur = tabs.iter().position(|&c| c == self.active).unwrap_or(0);
-                    let prev = tabs[(cur + tabs.len() - 1) % tabs.len()];
-                    self.select_circuit(prev);
-                    return AppCommand::None;
+            | (KeyCode::PageUp, KeyModifiers::CONTROL) => Some(self.cycle_active_tab(-1)),
+            (KeyCode::Char('n'), KeyModifiers::ALT) => Some(if !self.status.is_dev {
+                AppCommand::NewChatTab(None)
+            } else {
+                AppCommand::None
+            }),
+            (KeyCode::Char('w'), KeyModifiers::ALT) => Some(if !self.status.is_dev {
+                if self.chat_tabs.len() <= 1 {
+                    self.set_notice("Last chat tab — use :new to reset or :exit to quit");
+                    AppCommand::None
+                } else {
+                    AppCommand::CloseChatTab(self.active_chat_tab)
                 }
-                if let Some(id) = self.cycle_chat_tab(-1) {
-                    return AppCommand::SelectChatTab(id);
-                }
-                return AppCommand::None;
+            } else {
+                AppCommand::None
+            }),
+            _ => None,
+        }
+    }
+
+    fn select_tab_by_index_cmd(&mut self, idx: usize) -> AppCommand {
+        if self.status.is_dev {
+            if let Some(&circuit) = self.visible_code_tabs().get(idx) {
+                self.select_circuit(circuit);
             }
-            (KeyCode::Char('n'), KeyModifiers::ALT) => {
-                if !self.status.is_dev {
-                    return AppCommand::NewChatTab(None);
-                }
-                return AppCommand::None;
+            return AppCommand::None;
+        }
+        self.select_chat_tab_by_index(idx)
+            .map_or(AppCommand::None, AppCommand::SelectChatTab)
+    }
+
+    fn cycle_active_tab(&mut self, dir: isize) -> AppCommand {
+        if self.status.is_dev {
+            let tabs = self.visible_code_tabs();
+            let cur = tabs.iter().position(|&c| c == self.active).unwrap_or(0);
+            let next = if dir >= 0 {
+                tabs[(cur + 1) % tabs.len()]
+            } else {
+                tabs[(cur + tabs.len() - 1) % tabs.len()]
+            };
+            self.select_circuit(next);
+            return AppCommand::None;
+        }
+        self.cycle_chat_tab(dir)
+            .map_or(AppCommand::None, AppCommand::SelectChatTab)
+    }
+
+    fn handle_ctrl_c(&mut self) -> AppCommand {
+        if self.input.is_vi_command() {
+            self.input.cancel_vi_command();
+            return AppCommand::None;
+        }
+        let target = self.submit_target();
+        if self.buffer(target).is_active() {
+            if let Some(queued) = self.take_active_pending_input()
+                && self.input.is_empty()
+            {
+                self.input.load_text(&queued);
             }
-            (KeyCode::Char('w'), KeyModifiers::ALT) => {
-                if !self.status.is_dev {
-                    if self.chat_tabs.len() <= 1 {
-                        self.set_notice("Last chat tab — use :new to reset or :exit to quit");
-                        return AppCommand::None;
-                    }
-                    return AppCommand::CloseChatTab(self.active_chat_tab);
-                }
-                return AppCommand::None;
+            self.set_active_pending_interrupt(false);
+            self.set_notice("Aborting current turn...");
+            return AppCommand::Abort;
+        }
+        if !self.input.is_empty() {
+            self.input.clear();
+            self.set_notice("Input cleared");
+            return AppCommand::None;
+        }
+        self.set_notice("Press Ctrl+D or type :exit to quit");
+        AppCommand::None
+    }
+
+    fn handle_view_shortcut(&mut self, key: KeyEvent) -> Option<AppCommand> {
+        match (key.code, key.modifiers) {
+            (KeyCode::Char('s'), KeyModifiers::ALT) => self.toggle_split(),
+            (KeyCode::Char('p'), KeyModifiers::ALT) if self.status.is_dev => {
+                self.toggle_plan_overlay();
             }
-            (KeyCode::Char('s'), KeyModifiers::ALT) => {
-                self.toggle_split();
-                return AppCommand::None;
-            }
-            (KeyCode::Char('p'), KeyModifiers::ALT) => {
-                if self.status.is_dev {
-                    self.toggle_plan_overlay();
-                }
-                return AppCommand::None;
-            }
+            (KeyCode::Char('p'), KeyModifiers::ALT) => {}
             (KeyCode::Char('b'), KeyModifiers::ALT) => {
                 if self.status.is_dev {
                     self.show_progress = !self.show_progress;
@@ -1753,7 +1691,6 @@ impl TuiApp {
                     };
                     self.set_notice(format!("Progress panel {state}"));
                 }
-                return AppCommand::None;
             }
             (KeyCode::Char('r'), KeyModifiers::ALT) => {
                 self.show_thinking = !self.show_thinking;
@@ -1769,7 +1706,6 @@ impl TuiApp {
                     "folded"
                 };
                 self.set_notice(format!("Reasoning {state}"));
-                return AppCommand::None;
             }
             (KeyCode::Char('t'), KeyModifiers::ALT) => {
                 self.fold_tools = !self.fold_tools;
@@ -1786,27 +1722,9 @@ impl TuiApp {
                     "expanded"
                 };
                 self.set_notice(format!("Tools {state}"));
-                return AppCommand::None;
             }
-            (KeyCode::Char('f'), KeyModifiers::ALT) => {
-                return AppCommand::OpenFiles;
-            }
-            (KeyCode::Char('a'), KeyModifiers::ALT) => {
-                let prev_tab = self.active_chat_tab;
-                if !self.open_next_background_prompt() {
-                    let msg = if self.status.is_dev {
-                        "No pending plan or build prompt"
-                    } else {
-                        "No pending background prompt"
-                    };
-                    self.set_notice(msg);
-                    return AppCommand::None;
-                }
-                if !self.status.is_dev && self.active_chat_tab != prev_tab {
-                    return AppCommand::SelectChatTab(self.active_chat_tab);
-                }
-                return AppCommand::None;
-            }
+            (KeyCode::Char('f'), KeyModifiers::ALT) => return Some(AppCommand::OpenFiles),
+            (KeyCode::Char('a'), KeyModifiers::ALT) => return Some(self.open_prompt_cmd(true)),
             (KeyCode::Char('m'), KeyModifiers::ALT) => {
                 self.mouse_enabled = !self.mouse_enabled;
                 let msg = if self.mouse_enabled {
@@ -1815,134 +1733,143 @@ impl TuiApp {
                     "Mouse capture OFF (terminal text selection enabled)"
                 };
                 self.set_notice(msg);
-                return AppCommand::ToggleMouse(self.mouse_enabled);
+                return Some(AppCommand::ToggleMouse(self.mouse_enabled));
             }
             (KeyCode::PageUp, _) => {
                 let step = self.last_view_height.saturating_sub(2).max(3);
                 self.buffer_mut(self.active).scroll_up(step);
-                return AppCommand::None;
             }
             (KeyCode::PageDown, _) => {
                 let step = self.last_view_height.saturating_sub(2).max(3);
                 self.buffer_mut(self.active).scroll_down(step);
-                return AppCommand::None;
             }
-            (KeyCode::Up, KeyModifiers::SHIFT) => {
-                self.buffer_mut(self.active).scroll_up(3);
-                return AppCommand::None;
-            }
-            (KeyCode::Down, KeyModifiers::SHIFT) => {
-                self.buffer_mut(self.active).scroll_down(3);
-                return AppCommand::None;
-            }
-            (KeyCode::End, KeyModifiers::ALT) => {
-                self.buffer_mut(self.active).scroll_to_bottom();
-                return AppCommand::None;
-            }
+            (KeyCode::Up, KeyModifiers::SHIFT) => self.buffer_mut(self.active).scroll_up(3),
+            (KeyCode::Down, KeyModifiers::SHIFT) => self.buffer_mut(self.active).scroll_down(3),
+            (KeyCode::End, KeyModifiers::ALT) => self.buffer_mut(self.active).scroll_to_bottom(),
             (KeyCode::Home, KeyModifiers::ALT) => {
                 self.buffer_mut(self.active).scroll_up(usize::MAX / 4);
-                return AppCommand::None;
             }
-            (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
-                if self.input.is_vi_command() {
-                    self.input.cancel_vi_command();
-                    return AppCommand::None;
-                }
-                let target = self.submit_target();
-                if self.buffer(target).is_active() {
-                    if let Some(queued) = self.take_active_pending_input()
-                        && self.input.is_empty()
-                    {
-                        self.input.load_text(&queued);
-                    }
-                    self.set_active_pending_interrupt(false);
-                    self.set_notice("Aborting current turn...");
-                    return AppCommand::Abort;
-                }
-                if !self.input.is_empty() {
-                    self.input.clear();
-                    self.set_notice("Input cleared");
-                    return AppCommand::None;
-                }
-                self.set_notice("Press Ctrl+D or type :exit to quit");
-                return AppCommand::None;
-            }
-            _ => {}
+            (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Some(self.handle_ctrl_c()),
+            _ => return None,
         }
+        Some(AppCommand::None)
+    }
 
-        // While a prompt is queued during an active reply, Enter on empty input interrupts
-        // the current turn so the queued prompt runs immediately; Esc restores it for editing.
-        // Never intercept while typing a Vi `:command`.
-        if self.active_pending_input().is_some()
-            && self.input.is_empty()
-            && self.input.completion.is_none()
-            && !self.input.is_vi_command()
+    fn open_prompt_cmd(&mut self, mention_plan: bool) -> AppCommand {
+        let prev_tab = self.active_chat_tab;
+        if !self.open_next_background_prompt() {
+            let msg = if mention_plan && self.status.is_dev {
+                "No pending plan or build prompt"
+            } else if mention_plan {
+                "No pending background prompt"
+            } else {
+                "No pending background prompt."
+            };
+            self.set_notice(msg);
+            return AppCommand::None;
+        }
+        if !self.status.is_dev && self.active_chat_tab != prev_tab {
+            return AppCommand::SelectChatTab(self.active_chat_tab);
+        }
+        AppCommand::None
+    }
+
+    fn handle_pending_input_key(&mut self, key: KeyEvent) -> Option<AppCommand> {
+        if self.active_pending_input().is_none()
+            || !self.input.is_empty()
+            || self.input.completion.is_some()
+            || self.input.is_vi_command()
         {
-            let target = self.submit_target();
-            if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::NONE {
-                if self.buffer(target).is_active() {
-                    self.set_active_pending_interrupt(true);
-                    self.set_notice("Interrupting reply to send queued prompt...");
-                    return AppCommand::Abort;
-                }
-                if let Some(line) = self.take_ready_pending_input() {
-                    return AppCommand::Submit(line);
-                }
+            return None;
+        }
+        let target = self.submit_target();
+        if key.code == KeyCode::Enter && key.modifiers == KeyModifiers::NONE {
+            if self.buffer(target).is_active() {
+                self.set_active_pending_interrupt(true);
+                self.set_notice("Interrupting reply to send queued prompt...");
+                return Some(AppCommand::Abort);
             }
-            if key.code == KeyCode::Esc
-                && (self.input.style == EditStyle::Emacs || self.input.vi_mode == ViMode::Normal)
-                && let Some(queued) = self.take_active_pending_input()
-            {
-                self.input.load_text(&queued);
-                if self.input.style == EditStyle::Vi {
-                    self.input.vi_mode = ViMode::Insert;
-                }
-                self.set_notice("Queued prompt moved back to input");
-                return AppCommand::None;
+            if let Some(line) = self.take_ready_pending_input() {
+                return Some(AppCommand::Submit(line));
             }
         }
+        if key.code == KeyCode::Esc
+            && (self.input.style == EditStyle::Emacs || self.input.vi_mode == ViMode::Normal)
+            && let Some(queued) = self.take_active_pending_input()
+        {
+            self.input.load_text(&queued);
+            if self.input.style == EditStyle::Vi {
+                self.input.vi_mode = ViMode::Insert;
+            }
+            self.set_notice("Queued prompt moved back to input");
+            return Some(AppCommand::None);
+        }
+        None
+    }
 
+    fn handle_submitted_line(&mut self, line: String) -> AppCommand {
+        if let Some(cmd) = self.try_handle_tab_command(&line) {
+            return cmd;
+        }
+        if line.trim() == ":answer" {
+            return self.open_prompt_cmd(false);
+        }
+        // `:commands` control the UI/session — never send or queue them as chat messages.
+        if crate::domain::commands::parse::parse_command(&line).is_some() {
+            return AppCommand::Command(line);
+        }
+        let target = self.submit_target();
+        if self.buffer(target).is_active() {
+            self.queue_active_pending_input(line);
+            return AppCommand::None;
+        }
+        self.record_submitted_entry(target, &line);
+        self.buffer_mut(target).busy = true;
+        AppCommand::Submit(line)
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> AppCommand {
+        self.note_activity(Instant::now());
+        self.selection = None;
+        if self.active_modal.is_some() {
+            self.handle_modal_key(key);
+            return AppCommand::None;
+        }
+        self.reopen_prompt_circuit = None;
+        if self.status.is_dev && self.plan_overlay_open {
+            self.handle_plan_overlay_key(key);
+            return AppCommand::None;
+        }
+        // Global navigation & view shortcuts
+        if self.input.completion.is_none()
+            && key.code == KeyCode::BackTab
+            && !key.modifiers.contains(KeyModifiers::ALT)
+            && !key.modifiers.contains(KeyModifiers::CONTROL)
+        {
+            let next = self.status.auto_mode.next_in(&self.status.auto_modes);
+            self.status.auto_mode = next;
+            self.set_notice(format!("{} — {}", next.badge(), next.short_description()));
+            self.trigger_mascot_speech(mascot::SpeechTrigger::ModeChange, Instant::now());
+            return AppCommand::SetAutoMode(next);
+        }
+        if let Some(cmd) = self
+            .handle_tab_shortcut(key)
+            .or_else(|| self.handle_view_shortcut(key))
+            .or_else(|| self.handle_pending_input_key(key))
+        {
+            return cmd;
+        }
         match self.input.handle_key(key, self.status.flags) {
             InputAction::None => AppCommand::None,
             InputAction::RequestCompletion => AppCommand::Complete,
             InputAction::LiveComplete => AppCommand::LiveComplete,
             InputAction::OpenEditor => AppCommand::OpenEditor,
+            InputAction::Quit if self.quit_requested => AppCommand::None,
             InputAction::Quit => {
-                if self.quit_requested {
-                    AppCommand::None
-                } else {
-                    self.quit_requested = true;
-                    AppCommand::Quit
-                }
+                self.quit_requested = true;
+                AppCommand::Quit
             }
-            InputAction::Submit(line) => {
-                if let Some(cmd) = self.try_handle_tab_command(&line) {
-                    return cmd;
-                }
-                if line.trim() == ":answer" {
-                    let prev_tab = self.active_chat_tab;
-                    if !self.open_next_background_prompt() {
-                        self.set_notice("No pending background prompt.");
-                        return AppCommand::None;
-                    }
-                    if !self.status.is_dev && self.active_chat_tab != prev_tab {
-                        return AppCommand::SelectChatTab(self.active_chat_tab);
-                    }
-                    return AppCommand::None;
-                }
-                // `:commands` control the UI/session — never send or queue them as chat messages.
-                if crate::domain::commands::parse::parse_command(&line).is_some() {
-                    return AppCommand::Command(line);
-                }
-                let target = self.submit_target();
-                if self.buffer(target).is_active() {
-                    self.queue_active_pending_input(line);
-                    return AppCommand::None;
-                }
-                self.record_submitted_entry(target, &line);
-                self.buffer_mut(target).busy = true;
-                AppCommand::Submit(line)
-            }
+            InputAction::Submit(line) => self.handle_submitted_line(line),
         }
     }
 
@@ -1955,50 +1882,40 @@ impl TuiApp {
         }
     }
 
-    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> AppCommand {
-        if !matches!(mouse.kind, MouseEventKind::Moved) {
-            self.note_activity(Instant::now());
-        }
+    fn handle_selection_mouse(&mut self, mouse: MouseEvent) -> Option<AppCommand> {
         let (col, row) = (mouse.column, mouse.row);
-
-        // Ongoing drag selection (including edge-drag auto-scroll and wheel-while-dragging)
-        // completes cleanly regardless of overlays.
         match mouse.kind {
             MouseEventKind::Drag(MouseButton::Left) => {
-                if let Some(sel) = self.selection
-                    && sel.dragging
-                {
-                    let b = sel.bounds;
-                    let cx = col.clamp(b.x, b.x + b.width.saturating_sub(1));
-                    let doc_col = (cx - b.x) as usize;
-                    let (edge_dir, scroll_delta, rel_row) = if row < b.y {
-                        let dist = (b.y - row).clamp(1, 3) as isize;
-                        (-1i8, -dist, 0usize)
-                    } else if row >= b.y + b.height {
-                        let dist = (row - (b.y + b.height) + 1).clamp(1, 3) as isize;
-                        (1i8, dist, (b.height as usize).saturating_sub(1))
-                    } else {
-                        (0i8, 0isize, (row - b.y) as usize)
-                    };
-                    if scroll_delta != 0 {
-                        self.scroll_selection_target(sel.target, scroll_delta);
-                        self.last_drag_scroll = Some(Instant::now());
-                    } else {
-                        self.last_drag_scroll = None;
-                    }
-                    let scroll_top = self.selection_scroll_top(sel.target);
-                    let max_doc_row = self.selection_line_count(sel.target).saturating_sub(1);
-                    let doc_row = (scroll_top + rel_row).min(max_doc_row);
-                    if let Some(sel) = &mut self.selection {
-                        sel.end = (doc_col, doc_row);
-                        sel.drag_edge_dir = edge_dir;
-                        sel.last_drag_col = doc_col;
-                        if sel.end != sel.start || scroll_delta != 0 {
-                            sel.active = true;
-                        }
-                    }
-                    return AppCommand::None;
+                let sel = self.selection.filter(|s| s.dragging)?;
+                let b = sel.bounds;
+                let cx = col.clamp(b.x, b.x + b.width.saturating_sub(1));
+                let doc_col = (cx - b.x) as usize;
+                let (edge_dir, scroll_delta, rel_row) = if row < b.y {
+                    (-1i8, -((b.y - row).clamp(1, 3) as isize), 0usize)
+                } else if row >= b.y + b.height {
+                    let dist = (row - (b.y + b.height) + 1).clamp(1, 3) as isize;
+                    (1i8, dist, (b.height as usize).saturating_sub(1))
+                } else {
+                    (0i8, 0isize, (row - b.y) as usize)
+                };
+                if scroll_delta != 0 {
+                    self.scroll_selection_target(sel.target, scroll_delta);
+                    self.last_drag_scroll = Some(Instant::now());
+                } else {
+                    self.last_drag_scroll = None;
                 }
+                let scroll_top = self.selection_scroll_top(sel.target);
+                let max_doc_row = self.selection_line_count(sel.target).saturating_sub(1);
+                let doc_row = (scroll_top + rel_row).min(max_doc_row);
+                if let Some(sel) = &mut self.selection {
+                    sel.end = (doc_col, doc_row);
+                    sel.drag_edge_dir = edge_dir;
+                    sel.last_drag_col = doc_col;
+                    if sel.end != sel.start || scroll_delta != 0 {
+                        sel.active = true;
+                    }
+                }
+                Some(AppCommand::None)
             }
             MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
                 if self.selection.is_some_and(|s| s.dragging) =>
@@ -2024,104 +1941,207 @@ impl TuiApp {
                         sel.active = true;
                     }
                 }
-                return AppCommand::None;
+                Some(AppCommand::None)
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if let Some(mut sel) = self.selection
-                    && sel.dragging
+                let mut sel = self.selection.filter(|s| s.dragging)?;
+                sel.dragging = false;
+                sel.drag_edge_dir = 0;
+                self.last_drag_scroll = None;
+                if sel.active {
+                    self.selection = Some(sel);
+                    return Some(self.copy_selection(&sel));
+                }
+                self.selection = None;
+                if self.try_toggle_fold_at(col, row) {
+                    self.last_click = None;
+                }
+                Some(AppCommand::None)
+            }
+            _ => None,
+        }
+    }
+
+    fn handle_modal_mouse(&mut self, mouse: MouseEvent) -> AppCommand {
+        let (col, row) = (mouse.column, mouse.row);
+        let Some(modal) = &mut self.active_modal else {
+            return AppCommand::None;
+        };
+        match mouse.kind {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let delta = if matches!(mouse.kind, MouseEventKind::ScrollUp) {
+                    -3isize
+                } else {
+                    3isize
+                };
+                self.selection = None;
+                if !modal.is_inline() || modal.contains_list_point(col, row) {
+                    modal.handle_scroll(delta);
+                } else if contains(self.regions.diff_window, col, row)
+                    && let Some(diff) = &mut self.diff_preview
                 {
-                    sel.dragging = false;
-                    sel.drag_edge_dir = 0;
-                    self.last_drag_scroll = None;
-                    if sel.active {
-                        self.selection = Some(sel);
-                        return self.copy_selection(&sel);
+                    diff.scroll_by(delta);
+                } else if contains(self.regions.sidebar, col, row) {
+                    self.progress_scroll = if delta < 0 {
+                        self.progress_scroll.saturating_sub(3)
+                    } else {
+                        (self.progress_scroll + 3).min(self.progress_max_scroll)
+                    };
+                } else if let Some(target) = self.circuit_at(col, row) {
+                    if delta < 0 {
+                        self.buffer_mut(target).scroll_up(3);
+                    } else {
+                        self.buffer_mut(target).scroll_down(3);
+                    }
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                if modal.is_diff() {
+                    if let Some(bounds) = modal.diff_inner_rect()
+                        && contains(bounds, col, row)
+                    {
+                        return self.begin_selection(SelectionTarget::DiffModal, bounds, col, row);
                     }
                     self.selection = None;
-                    if self.try_toggle_fold_at(col, row) {
-                        self.last_click = None;
+                    if !modal.contains_list_point(col, row) {
+                        let finished_viewer = Some(modal.circuit);
+                        if let Some(m) = self.active_modal.take() {
+                            m.cancel();
+                        }
+                        self.reopen_prompt_circuit = finished_viewer;
+                        self.promote_waiting_modal();
                     }
                     return AppCommand::None;
+                }
+                if modal.contains_list_point(col, row) {
+                    self.selection = None;
+                    if modal.handle_click(col, row) == ModalOutcome::Finished {
+                        let finished_viewer = modal.is_diff().then_some(modal.circuit);
+                        self.active_modal = None;
+                        self.reopen_prompt_circuit = finished_viewer;
+                        self.promote_waiting_modal();
+                    }
+                } else if modal.is_inline()
+                    && let Some((target, bounds)) = self.selectable_target_at(col, row)
+                {
+                    return self.begin_selection(target, bounds, col, row);
+                } else {
+                    self.selection = None;
                 }
             }
             _ => {}
         }
+        AppCommand::None
+    }
 
-        if let Some(modal) = &mut self.active_modal {
-            match mouse.kind {
-                MouseEventKind::ScrollUp => {
-                    self.selection = None;
-                    if !modal.is_inline() || modal.contains_list_point(col, row) {
-                        modal.handle_scroll(-3);
-                    } else if contains(self.regions.diff_window, col, row)
-                        && let Some(diff) = &mut self.diff_preview
-                    {
-                        diff.scroll_by(-3);
-                    } else if contains(self.regions.sidebar, col, row) {
-                        self.progress_scroll = self.progress_scroll.saturating_sub(3);
-                    } else if let Some(target) = self.circuit_at(col, row) {
-                        self.buffer_mut(target).scroll_up(3);
-                    }
-                }
-                MouseEventKind::ScrollDown => {
-                    self.selection = None;
-                    if !modal.is_inline() || modal.contains_list_point(col, row) {
-                        modal.handle_scroll(3);
-                    } else if contains(self.regions.diff_window, col, row)
-                        && let Some(diff) = &mut self.diff_preview
-                    {
-                        diff.scroll_by(3);
-                    } else if contains(self.regions.sidebar, col, row) {
-                        self.progress_scroll =
-                            (self.progress_scroll + 3).min(self.progress_max_scroll);
-                    } else if let Some(target) = self.circuit_at(col, row) {
-                        self.buffer_mut(target).scroll_down(3);
-                    }
-                }
-                MouseEventKind::Down(MouseButton::Left) => {
-                    if modal.is_diff() {
-                        if let Some(bounds) = modal.diff_inner_rect()
-                            && contains(bounds, col, row)
-                        {
-                            return self.begin_selection(
-                                SelectionTarget::DiffModal,
-                                bounds,
-                                col,
-                                row,
-                            );
-                        }
-                        self.selection = None;
-                        if !modal.contains_list_point(col, row) {
-                            let finished_viewer = Some(modal.circuit);
-                            if let Some(m) = self.active_modal.take() {
-                                m.cancel();
-                            }
-                            self.reopen_prompt_circuit = finished_viewer;
-                            self.promote_waiting_modal();
-                        }
-                        return AppCommand::None;
-                    }
-                    if modal.contains_list_point(col, row) {
-                        self.selection = None;
-                        if modal.handle_click(col, row) == ModalOutcome::Finished {
-                            let finished_viewer = modal.is_diff().then_some(modal.circuit);
-                            self.active_modal = None;
-                            self.reopen_prompt_circuit = finished_viewer;
-                            self.promote_waiting_modal();
-                        }
-                    } else if modal.is_inline()
-                        && let Some((target, bounds)) = self.selectable_target_at(col, row)
-                    {
-                        return self.begin_selection(target, bounds, col, row);
-                    } else {
-                        self.selection = None;
-                    }
-                }
-                _ => {}
-            }
+    fn handle_left_click(&mut self, col: u16, row: u16) -> AppCommand {
+        if !self.status.is_dev
+            && let Some(&(id, _)) = self
+                .regions
+                .chat_tabs
+                .iter()
+                .find(|(_, rect)| contains(*rect, col, row))
+        {
+            self.selection = None;
+            return if self.select_chat_tab(id) {
+                AppCommand::SelectChatTab(id)
+            } else {
+                AppCommand::None
+            };
+        }
+        if !self.status.is_dev && contains(self.regions.btn_new_tab, col, row) {
+            self.selection = None;
+            return AppCommand::NewChatTab(None);
+        }
+        if let Some(circuit) = self
+            .visible_code_tabs()
+            .into_iter()
+            .find(|c| contains(self.regions.code_tabs[c.index()], col, row))
+        {
+            self.selection = None;
+            self.select_circuit(circuit);
             return AppCommand::None;
         }
+        if contains(self.regions.btn_split, col, row) {
+            self.selection = None;
+            self.toggle_split();
+        } else if contains(self.regions.btn_think, col, row) {
+            self.selection = None;
+            self.show_thinking = !self.show_thinking;
+            for buf in &mut self.buffers {
+                buf.clear_thinking_fold_overrides();
+            }
+            for tab in &mut self.chat_tabs {
+                tab.buffer.clear_thinking_fold_overrides();
+            }
+        } else if contains(self.regions.btn_tools, col, row) {
+            self.selection = None;
+            self.fold_tools = !self.fold_tools;
+            let fold = self.fold_tools;
+            for buf in &mut self.buffers {
+                buf.set_all_tools_folded(fold);
+            }
+            for tab in &mut self.chat_tabs {
+                tab.buffer.set_all_tools_folded(fold);
+            }
+        } else if contains(self.regions.btn_mouse, col, row) {
+            self.selection = None;
+            self.mouse_enabled = !self.mouse_enabled;
+            return AppCommand::ToggleMouse(self.mouse_enabled);
+        } else if contains(self.regions.prompt_banner, col, row) {
+            self.selection = None;
+            let prev_tab = self.active_chat_tab;
+            if self.open_next_background_prompt()
+                && !self.status.is_dev
+                && self.active_chat_tab != prev_tab
+            {
+                return AppCommand::SelectChatTab(self.active_chat_tab);
+            }
+        } else if self.status.is_dev && contains(self.regions.sidebar, col, row) {
+            self.selection = None;
+            self.open_plan_overlay();
+        } else if self.active_pending_input().is_some()
+            && contains(self.regions.pending_bar, col, row)
+        {
+            self.selection = None;
+            let target = self.submit_target();
+            if self.buffer(target).is_active() {
+                self.set_active_pending_interrupt(true);
+                self.set_notice("Interrupting reply to send queued prompt...");
+                return AppCommand::Abort;
+            }
+            if let Some(line) = self.take_ready_pending_input() {
+                return AppCommand::Submit(line);
+            }
+        } else if let Some((sel_target, bounds)) = self.selectable_target_at(col, row) {
+            if let SelectionTarget::Circuit(target) = sel_target {
+                self.active = target;
+                self.buffer_mut(target).mark_read();
+            }
+            return self.begin_selection(sel_target, bounds, col, row);
+        } else {
+            self.selection = None;
+            if let Some(target) = self.circuit_at(col, row) {
+                self.active = target;
+                self.buffer_mut(target).mark_read();
+            }
+        }
+        AppCommand::None
+    }
 
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> AppCommand {
+        if !matches!(mouse.kind, MouseEventKind::Moved) {
+            self.note_activity(Instant::now());
+        }
+        // Ongoing drag selection (including edge-drag auto-scroll and wheel-while-dragging)
+        // completes cleanly regardless of overlays.
+        if let Some(cmd) = self.handle_selection_mouse(mouse) {
+            return cmd;
+        }
+        if self.active_modal.is_some() {
+            return self.handle_modal_mouse(mouse);
+        }
+        let (col, row) = (mouse.column, mouse.row);
         if self.status.is_dev && self.plan_overlay_open {
             match mouse.kind {
                 MouseEventKind::ScrollUp => {
@@ -2143,32 +2163,27 @@ impl TuiApp {
             }
             return AppCommand::None;
         }
-
         match mouse.kind {
-            MouseEventKind::ScrollUp => {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+                let up = matches!(mouse.kind, MouseEventKind::ScrollUp);
                 self.selection = None;
                 if contains(self.regions.diff_window, col, row)
                     && let Some(diff) = &mut self.diff_preview
                 {
-                    diff.scroll_by(-3);
+                    diff.scroll_by(if up { -3 } else { 3 });
                 } else if contains(self.regions.sidebar, col, row) {
-                    self.progress_scroll = self.progress_scroll.saturating_sub(3);
+                    self.progress_scroll = if up {
+                        self.progress_scroll.saturating_sub(3)
+                    } else {
+                        (self.progress_scroll + 3).min(self.progress_max_scroll)
+                    };
                 } else {
                     let target = self.circuit_at(col, row).unwrap_or(self.active);
-                    self.buffer_mut(target).scroll_up(3);
-                }
-            }
-            MouseEventKind::ScrollDown => {
-                self.selection = None;
-                if contains(self.regions.diff_window, col, row)
-                    && let Some(diff) = &mut self.diff_preview
-                {
-                    diff.scroll_by(3);
-                } else if contains(self.regions.sidebar, col, row) {
-                    self.progress_scroll = (self.progress_scroll + 3).min(self.progress_max_scroll);
-                } else {
-                    let target = self.circuit_at(col, row).unwrap_or(self.active);
-                    self.buffer_mut(target).scroll_down(3);
+                    if up {
+                        self.buffer_mut(target).scroll_up(3);
+                    } else {
+                        self.buffer_mut(target).scroll_down(3);
+                    }
                 }
             }
             MouseEventKind::Down(MouseButton::Middle) => {
@@ -2187,93 +2202,7 @@ impl TuiApp {
                     return AppCommand::CloseChatTab(id);
                 }
             }
-            MouseEventKind::Down(MouseButton::Left) => {
-                if !self.status.is_dev
-                    && let Some(&(id, _)) = self
-                        .regions
-                        .chat_tabs
-                        .iter()
-                        .find(|(_, rect)| contains(*rect, col, row))
-                {
-                    self.selection = None;
-                    if self.select_chat_tab(id) {
-                        return AppCommand::SelectChatTab(id);
-                    }
-                } else if !self.status.is_dev && contains(self.regions.btn_new_tab, col, row) {
-                    self.selection = None;
-                    return AppCommand::NewChatTab(None);
-                } else if let Some(circuit) = self
-                    .visible_code_tabs()
-                    .into_iter()
-                    .find(|c| contains(self.regions.code_tabs[c.index()], col, row))
-                {
-                    self.selection = None;
-                    self.select_circuit(circuit);
-                } else if contains(self.regions.btn_split, col, row) {
-                    self.selection = None;
-                    self.toggle_split();
-                } else if contains(self.regions.btn_think, col, row) {
-                    self.selection = None;
-                    self.show_thinking = !self.show_thinking;
-                    for buf in &mut self.buffers {
-                        buf.clear_thinking_fold_overrides();
-                    }
-                    for tab in &mut self.chat_tabs {
-                        tab.buffer.clear_thinking_fold_overrides();
-                    }
-                } else if contains(self.regions.btn_tools, col, row) {
-                    self.selection = None;
-                    self.fold_tools = !self.fold_tools;
-                    let fold = self.fold_tools;
-                    for buf in &mut self.buffers {
-                        buf.set_all_tools_folded(fold);
-                    }
-                    for tab in &mut self.chat_tabs {
-                        tab.buffer.set_all_tools_folded(fold);
-                    }
-                } else if contains(self.regions.btn_mouse, col, row) {
-                    self.selection = None;
-                    self.mouse_enabled = !self.mouse_enabled;
-                    return AppCommand::ToggleMouse(self.mouse_enabled);
-                } else if contains(self.regions.prompt_banner, col, row) {
-                    self.selection = None;
-                    let prev_tab = self.active_chat_tab;
-                    if self.open_next_background_prompt()
-                        && !self.status.is_dev
-                        && self.active_chat_tab != prev_tab
-                    {
-                        return AppCommand::SelectChatTab(self.active_chat_tab);
-                    }
-                } else if self.status.is_dev && contains(self.regions.sidebar, col, row) {
-                    self.selection = None;
-                    self.open_plan_overlay();
-                } else if self.active_pending_input().is_some()
-                    && contains(self.regions.pending_bar, col, row)
-                {
-                    self.selection = None;
-                    let target = self.submit_target();
-                    if self.buffer(target).is_active() {
-                        self.set_active_pending_interrupt(true);
-                        self.set_notice("Interrupting reply to send queued prompt...");
-                        return AppCommand::Abort;
-                    }
-                    if let Some(line) = self.take_ready_pending_input() {
-                        return AppCommand::Submit(line);
-                    }
-                } else if let Some((sel_target, bounds)) = self.selectable_target_at(col, row) {
-                    if let SelectionTarget::Circuit(target) = sel_target {
-                        self.active = target;
-                        self.buffer_mut(target).mark_read();
-                    }
-                    return self.begin_selection(sel_target, bounds, col, row);
-                } else {
-                    self.selection = None;
-                    if let Some(target) = self.circuit_at(col, row) {
-                        self.active = target;
-                        self.buffer_mut(target).mark_read();
-                    }
-                }
-            }
+            MouseEventKind::Down(MouseButton::Left) => return self.handle_left_click(col, row),
             _ => {}
         }
         AppCommand::None

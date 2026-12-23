@@ -93,6 +93,43 @@ pub struct ActiveModal {
     last_row_options: Vec<usize>,
 }
 
+fn build_diff_modal_state(
+    title: String,
+    lines: Vec<String>,
+    reply: SyncSender<Option<()>>,
+) -> ModalState {
+    let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
+    ModalState::Diff {
+        title,
+        lines,
+        copy_lines,
+        scroll: 0,
+        last_page_h: 20,
+        reply: Some(reply),
+    }
+}
+
+fn build_viewer_modal_state(
+    title: String,
+    lines: Vec<String>,
+    reply: SyncSender<Option<()>>,
+) -> ModalState {
+    let wrapped_copy: Vec<CopyLine> = lines
+        .iter()
+        .map(|l| CopyLine::plain(strip_ansi(l)))
+        .collect();
+    ModalState::Viewer {
+        title,
+        raw_lines: lines.clone(),
+        wrapped_lines: lines,
+        wrapped_copy,
+        wrapped_width: 0,
+        scroll: 0,
+        last_page_h: 20,
+        reply: Some(reply),
+    }
+}
+
 impl ActiveModal {
     pub fn from_request(circuit: CircuitId, request: PromptRequest) -> Self {
         let state = match request {
@@ -173,37 +210,12 @@ impl ActiveModal {
                 title,
                 lines,
                 reply,
-            } => {
-                let copy_lines = lines.iter().cloned().map(CopyLine::plain).collect();
-                ModalState::Diff {
-                    title,
-                    lines,
-                    copy_lines,
-                    scroll: 0,
-                    last_page_h: 20,
-                    reply: Some(reply),
-                }
-            }
+            } => build_diff_modal_state(title, lines, reply),
             PromptRequest::Viewer {
                 title,
                 lines,
                 reply,
-            } => {
-                let wrapped_copy: Vec<CopyLine> = lines
-                    .iter()
-                    .map(|l| CopyLine::plain(strip_ansi(l)))
-                    .collect();
-                ModalState::Viewer {
-                    title,
-                    raw_lines: lines.clone(),
-                    wrapped_lines: lines,
-                    wrapped_copy,
-                    wrapped_width: 0,
-                    scroll: 0,
-                    last_page_h: 20,
-                    reply: Some(reply),
-                }
-            }
+            } => build_viewer_modal_state(title, lines, reply),
         };
         Self {
             circuit,
@@ -360,6 +372,207 @@ impl ActiveModal {
         }
     }
 
+    fn handle_pick_key(
+        key: KeyEvent,
+        pick: &Pick,
+        filter: &mut String,
+        filtered: &mut Vec<usize>,
+        selected: &mut usize,
+        reply: &mut Option<SyncSender<Option<usize>>>,
+    ) -> ModalOutcome {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, _) | (KeyCode::Char('p'), KeyModifiers::CONTROL) => {
+                *selected = selected.saturating_sub(1);
+            }
+            (KeyCode::Down, _) | (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
+                if *selected + 1 < filtered.len() {
+                    *selected += 1;
+                }
+            }
+            (KeyCode::Enter, _) => {
+                let answer = filtered.get(*selected).copied();
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(answer);
+                }
+                return ModalOutcome::Finished;
+            }
+            (KeyCode::Char('w'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('h'), KeyModifiers::CONTROL) => {
+                pop_word(filter);
+                refilter_pick(pick, filter, filtered, selected);
+            }
+            (KeyCode::Backspace, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                pop_word(filter);
+                refilter_pick(pick, filter, filtered, selected);
+            }
+            (KeyCode::Backspace, _) => {
+                filter.pop();
+                refilter_pick(pick, filter, filtered, selected);
+            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                filter.clear();
+                refilter_pick(pick, filter, filtered, selected);
+            }
+            (KeyCode::Char(c), m)
+                if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
+                filter.push(c);
+                refilter_pick(pick, filter, filtered, selected);
+            }
+            _ => {}
+        }
+        ModalOutcome::Continue
+    }
+
+    fn handle_text_key(
+        key: KeyEvent,
+        value: &mut String,
+        reply: &mut Option<SyncSender<Option<String>>>,
+    ) -> ModalOutcome {
+        match (key.code, key.modifiers) {
+            (KeyCode::Enter, _) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(Some(value.clone()));
+                }
+                return ModalOutcome::Finished;
+            }
+            (KeyCode::Char('w'), KeyModifiers::CONTROL)
+            | (KeyCode::Char('h'), KeyModifiers::CONTROL) => pop_word(value),
+            (KeyCode::Backspace, m)
+                if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
+            {
+                pop_word(value);
+            }
+            (KeyCode::Backspace, _) => {
+                value.pop();
+            }
+            (KeyCode::Char('u'), KeyModifiers::CONTROL) => value.clear(),
+            (KeyCode::Char(c), m)
+                if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
+                value.push(c);
+            }
+            _ => {}
+        }
+        ModalOutcome::Continue
+    }
+
+    fn handle_scroll_key(
+        key: KeyEvent,
+        lines_len: usize,
+        scroll: &mut usize,
+        last_page_h: usize,
+        reply: &mut Option<SyncSender<Option<()>>>,
+    ) -> ModalOutcome {
+        let page = last_page_h.saturating_sub(2).max(5);
+        let max_scroll = lines_len.saturating_sub(last_page_h);
+        match (key.code, key.modifiers) {
+            (KeyCode::Char('q'), KeyModifiers::NONE) | (KeyCode::Enter, KeyModifiers::NONE) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(Some(()));
+                }
+                return ModalOutcome::Finished;
+            }
+            (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
+                *scroll = scroll.saturating_sub(1);
+            }
+            (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
+                *scroll = (*scroll + 1).min(max_scroll);
+            }
+            (KeyCode::PageUp, _)
+            | (KeyCode::Char('b'), KeyModifiers::NONE)
+            | (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
+                *scroll = scroll.saturating_sub(page);
+            }
+            (KeyCode::PageDown, _)
+            | (KeyCode::Char(' '), KeyModifiers::NONE)
+            | (KeyCode::Char('f'), KeyModifiers::NONE)
+            | (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
+                *scroll = (*scroll + page).min(max_scroll);
+            }
+            (KeyCode::Home, _) | (KeyCode::Char('g'), KeyModifiers::NONE) => *scroll = 0,
+            (KeyCode::End, _) | (KeyCode::Char('G'), _) => *scroll = max_scroll,
+            _ => {}
+        }
+        ModalOutcome::Continue
+    }
+
+    fn handle_choose_key(
+        key: KeyEvent,
+        options_len: usize,
+        selected: &mut usize,
+        reply: &mut Option<SyncSender<Option<usize>>>,
+    ) -> ModalOutcome {
+        match (key.code, key.modifiers) {
+            (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
+                *selected = selected.saturating_sub(1);
+            }
+            (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
+                if *selected + 1 < options_len {
+                    *selected += 1;
+                }
+            }
+            (KeyCode::Char(c), KeyModifiers::NONE) if ('1'..='9').contains(&c) => {
+                let idx = (c as usize) - ('1' as usize);
+                if idx < options_len {
+                    if let Some(tx) = reply.take() {
+                        let _ = tx.send(Some(idx));
+                    }
+                    return ModalOutcome::Finished;
+                }
+            }
+            (KeyCode::Enter, _) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send((options_len > 0).then_some(*selected));
+                }
+                return ModalOutcome::Finished;
+            }
+            _ => {}
+        }
+        ModalOutcome::Continue
+    }
+
+    fn handle_confirm_key(
+        key: KeyEvent,
+        selected_yes: &mut bool,
+        reply: &mut Option<SyncSender<Option<bool>>>,
+    ) -> ModalOutcome {
+        match (key.code, key.modifiers) {
+            (KeyCode::Char('y') | KeyCode::Char('Y'), _) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(Some(true));
+                }
+                return ModalOutcome::Finished;
+            }
+            (KeyCode::Char('n') | KeyCode::Char('N'), _) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(Some(false));
+                }
+                return ModalOutcome::Finished;
+            }
+            (
+                KeyCode::Left
+                | KeyCode::Right
+                | KeyCode::Tab
+                | KeyCode::Char('h')
+                | KeyCode::Char('l'),
+                _,
+            ) => {
+                *selected_yes = !*selected_yes;
+            }
+            (KeyCode::Enter, _) => {
+                if let Some(tx) = reply.take() {
+                    let _ = tx.send(Some(*selected_yes));
+                }
+                return ModalOutcome::Finished;
+            }
+            _ => {}
+        }
+        ModalOutcome::Continue
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> ModalOutcome {
         if key.code == KeyCode::Esc
             || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c'))
@@ -373,32 +586,7 @@ impl ActiveModal {
                 selected,
                 reply,
                 ..
-            } => match (key.code, key.modifiers) {
-                (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
-                    *selected = selected.saturating_sub(1);
-                }
-                (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
-                    if *selected + 1 < options.len() {
-                        *selected += 1;
-                    }
-                }
-                (KeyCode::Char(c), KeyModifiers::NONE) if ('1'..='9').contains(&c) => {
-                    let idx = (c as usize) - ('1' as usize);
-                    if idx < options.len() {
-                        if let Some(tx) = reply.take() {
-                            let _ = tx.send(Some(idx));
-                        }
-                        return ModalOutcome::Finished;
-                    }
-                }
-                (KeyCode::Enter, _) => {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send((!options.is_empty()).then_some(*selected));
-                    }
-                    return ModalOutcome::Finished;
-                }
-                _ => {}
-            },
+            } => return Self::handle_choose_key(key, options.len(), selected, reply),
             ModalState::ChooseMany {
                 options,
                 selected,
@@ -431,115 +619,17 @@ impl ActiveModal {
                 selected_yes,
                 reply,
                 ..
-            } => match (key.code, key.modifiers) {
-                (KeyCode::Char('y') | KeyCode::Char('Y'), _) => {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(true));
-                    }
-                    return ModalOutcome::Finished;
-                }
-                (KeyCode::Char('n') | KeyCode::Char('N'), _) => {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(false));
-                    }
-                    return ModalOutcome::Finished;
-                }
-                (
-                    KeyCode::Left
-                    | KeyCode::Right
-                    | KeyCode::Tab
-                    | KeyCode::Char('h')
-                    | KeyCode::Char('l'),
-                    _,
-                ) => {
-                    *selected_yes = !*selected_yes;
-                }
-                (KeyCode::Enter, _) => {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(*selected_yes));
-                    }
-                    return ModalOutcome::Finished;
-                }
-                _ => {}
-            },
+            } => return Self::handle_confirm_key(key, selected_yes, reply),
             ModalState::Pick {
                 pick,
                 filter,
                 filtered,
                 selected,
                 reply,
-            } => match (key.code, key.modifiers) {
-                (KeyCode::Up, _) | (KeyCode::Char('p'), KeyModifiers::CONTROL) => {
-                    *selected = selected.saturating_sub(1);
-                }
-                (KeyCode::Down, _) | (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
-                    if *selected + 1 < filtered.len() {
-                        *selected += 1;
-                    }
-                }
-                (KeyCode::Enter, _) => {
-                    let answer = filtered.get(*selected).copied();
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(answer);
-                    }
-                    return ModalOutcome::Finished;
-                }
-                (KeyCode::Char('w'), KeyModifiers::CONTROL)
-                | (KeyCode::Char('h'), KeyModifiers::CONTROL) => {
-                    pop_word(filter);
-                    refilter_pick(pick, filter, filtered, selected);
-                }
-                (KeyCode::Backspace, m)
-                    if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
-                {
-                    pop_word(filter);
-                    refilter_pick(pick, filter, filtered, selected);
-                }
-                (KeyCode::Backspace, _) => {
-                    filter.pop();
-                    refilter_pick(pick, filter, filtered, selected);
-                }
-                (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
-                    filter.clear();
-                    refilter_pick(pick, filter, filtered, selected);
-                }
-                (KeyCode::Char(c), m)
-                    if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
-                {
-                    filter.push(c);
-                    refilter_pick(pick, filter, filtered, selected);
-                }
-                _ => {}
-            },
-            ModalState::Text { value, reply, .. } => match (key.code, key.modifiers) {
-                (KeyCode::Enter, _) => {
-                    if let Some(tx) = reply.take() {
-                        let _ = tx.send(Some(value.clone()));
-                    }
-                    return ModalOutcome::Finished;
-                }
-                (KeyCode::Char('w'), KeyModifiers::CONTROL)
-                | (KeyCode::Char('h'), KeyModifiers::CONTROL) => {
-                    pop_word(value);
-                }
-                (KeyCode::Backspace, m)
-                    if m.contains(KeyModifiers::CONTROL) || m.contains(KeyModifiers::ALT) =>
-                {
-                    pop_word(value);
-                }
-                (KeyCode::Backspace, _) => {
-                    value.pop();
-                }
-                (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
-                    value.clear();
-                }
-                (KeyCode::Char(c), m)
-                    if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
-                {
-                    value.push(c);
-                }
-                _ => {}
-            },
+            } => return Self::handle_pick_key(key, pick, filter, filtered, selected, reply),
+            ModalState::Text { value, reply, .. } => {
+                return Self::handle_text_key(key, value, reply);
+            }
             ModalState::Diff {
                 lines,
                 scroll,
@@ -553,43 +643,7 @@ impl ActiveModal {
                 last_page_h,
                 reply,
                 ..
-            } => {
-                let page = (*last_page_h).saturating_sub(2).max(5);
-                let max_scroll = lines.len().saturating_sub(*last_page_h);
-                match (key.code, key.modifiers) {
-                    (KeyCode::Char('q'), KeyModifiers::NONE)
-                    | (KeyCode::Enter, KeyModifiers::NONE) => {
-                        if let Some(tx) = reply.take() {
-                            let _ = tx.send(Some(()));
-                        }
-                        return ModalOutcome::Finished;
-                    }
-                    (KeyCode::Up, _) | (KeyCode::Char('k'), KeyModifiers::NONE) => {
-                        *scroll = scroll.saturating_sub(1);
-                    }
-                    (KeyCode::Down, _) | (KeyCode::Char('j'), KeyModifiers::NONE) => {
-                        *scroll = (*scroll + 1).min(max_scroll);
-                    }
-                    (KeyCode::PageUp, _)
-                    | (KeyCode::Char('b'), KeyModifiers::NONE)
-                    | (KeyCode::Char('u'), KeyModifiers::CONTROL) => {
-                        *scroll = scroll.saturating_sub(page);
-                    }
-                    (KeyCode::PageDown, _)
-                    | (KeyCode::Char(' '), KeyModifiers::NONE)
-                    | (KeyCode::Char('f'), KeyModifiers::NONE)
-                    | (KeyCode::Char('d'), KeyModifiers::CONTROL) => {
-                        *scroll = (*scroll + page).min(max_scroll);
-                    }
-                    (KeyCode::Home, _) | (KeyCode::Char('g'), KeyModifiers::NONE) => {
-                        *scroll = 0;
-                    }
-                    (KeyCode::End, _) | (KeyCode::Char('G'), _) => {
-                        *scroll = max_scroll;
-                    }
-                    _ => {}
-                }
-            }
+            } => return Self::handle_scroll_key(key, lines.len(), scroll, *last_page_h, reply),
         }
         ModalOutcome::Continue
     }
@@ -742,6 +796,157 @@ impl ActiveModal {
     }
 
     /// Renders inline prompts (`Choose`, `ChooseMany`, `Confirm`, `Text`) inside the bottom input area.
+    fn render_inline_options(
+        frame: &mut Frame,
+        inner: Rect,
+        title: &str,
+        options: &[String],
+        selected: usize,
+        chosen: Option<&std::collections::BTreeSet<usize>>,
+        accent: RatStyle,
+    ) -> (Rect, Vec<usize>) {
+        let highlight = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let title_h = wrapped_line_count(title, inner.width as usize).clamp(1, 6) as u16;
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(title_h), Constraint::Min(1)])
+            .split(inner);
+        frame.render_widget(
+            Paragraph::new(title)
+                .style(accent)
+                .wrap(Wrap { trim: false }),
+            chunks[0],
+        );
+        let page_h = chunks[1].height as usize;
+        let list_w = chunks[1].width.saturating_sub(1).max(10) as usize;
+        let mut visual_rows: Vec<(usize, RatLine<'static>)> = Vec::new();
+        let (mut sel_start, mut sel_end) = (0usize, 0usize);
+        for (i, opt) in options.iter().enumerate() {
+            let is_sel = i == selected;
+            let prefix = match chosen {
+                Some(set) => {
+                    let box_s = if set.contains(&i) { "[x]" } else { "[ ]" };
+                    let marker = if is_sel { "▸" } else { " " };
+                    format!("{marker} {box_s} ")
+                }
+                None => choose_prefix(i, is_sel),
+            };
+            let style = if is_sel {
+                highlight
+            } else {
+                RatStyle::default()
+            };
+            let start_row = visual_rows.len();
+            for wrapped in wrap_option_text(&prefix, opt, list_w) {
+                visual_rows.push((i, RatLine::from(RatSpan::styled(wrapped, style))));
+            }
+            if is_sel {
+                sel_start = start_row;
+                sel_end = visual_rows.len();
+            }
+        }
+        let total_rows = visual_rows.len();
+        let offset = scroll_offset_for_range(sel_start, sel_end, page_h, total_rows);
+        let mut row_options = Vec::new();
+        let visible: Vec<RatLine<'static>> = visual_rows
+            .into_iter()
+            .skip(offset)
+            .take(page_h)
+            .map(|(opt_idx, line)| {
+                row_options.push(opt_idx);
+                line
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(visible), chunks[1]);
+        if total_rows > page_h && page_h > 0 {
+            let mut sb = ScrollbarState::new(total_rows.saturating_sub(page_h)).position(offset);
+            frame.render_stateful_widget(
+                Scrollbar::new(ScrollbarOrientation::VerticalRight)
+                    .begin_symbol(None)
+                    .end_symbol(None)
+                    .track_symbol(None),
+                chunks[1],
+                &mut sb,
+            );
+        }
+        (chunks[1], row_options)
+    }
+
+    fn render_inline_confirm(
+        frame: &mut Frame,
+        inner: Rect,
+        prompt: &str,
+        selected_yes: bool,
+        accent: RatStyle,
+    ) -> Rect {
+        let highlight = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(inner);
+        frame.render_widget(
+            Paragraph::new(prompt)
+                .style(accent)
+                .wrap(Wrap { trim: false }),
+            chunks[0],
+        );
+        let yes_style = if selected_yes {
+            highlight
+        } else {
+            RatStyle::default()
+        };
+        let no_style = if !selected_yes {
+            highlight
+        } else {
+            RatStyle::default()
+        };
+        let btns = RatLine::from(vec![
+            RatSpan::raw("  "),
+            RatSpan::styled(" [Y] Yes ", yes_style),
+            RatSpan::raw("    "),
+            RatSpan::styled(" [N] No ", no_style),
+        ]);
+        frame.render_widget(Paragraph::new(btns), chunks[1]);
+        chunks[1]
+    }
+
+    fn render_inline_text(
+        frame: &mut Frame,
+        inner: Rect,
+        prompt: &str,
+        value: &str,
+        masked: bool,
+        accent: RatStyle,
+    ) -> Rect {
+        let prompt_h = wrapped_line_count(prompt, inner.width as usize).clamp(1, 6) as u16;
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(prompt_h), Constraint::Min(1)])
+            .split(inner);
+        frame.render_widget(
+            Paragraph::new(prompt)
+                .style(accent)
+                .wrap(Wrap { trim: false }),
+            chunks[0],
+        );
+        let shown = if masked {
+            "•".repeat(value.chars().count())
+        } else {
+            value.to_string()
+        };
+        let line = RatLine::from(vec![
+            RatSpan::styled("❯ ", accent),
+            RatSpan::raw(shown.clone()),
+        ]);
+        frame.render_widget(Paragraph::new(line), chunks[1]);
+        if chunks[1].width > 2 && chunks[1].height > 0 {
+            let cur_x =
+                (chunks[1].x + 2 + shown.width() as u16).min(chunks[1].x + chunks[1].width - 1);
+            frame.set_cursor_position(Position::new(cur_x, chunks[1].y));
+        }
+        chunks[1]
+    }
+
     pub fn render_inline(&mut self, frame: &mut Frame, area: Rect, palette: &Palette, color: bool) {
         let border_style = to_ratatui_style(
             Style {
@@ -760,28 +965,16 @@ impl ActiveModal {
             color,
         );
         let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
-        let highlight = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
-
         let footer_text = match &self.state {
             ModalState::Choose { .. } => " 1-9: pick · ↑/↓: move · Enter: select · Esc: cancel ",
-            ModalState::ChooseMany { help, .. } => {
-                if help.is_empty() {
-                    " Space: toggle · ↑/↓: move · Enter: confirm · Esc: cancel "
-                } else {
-                    help.as_str()
-                }
+            ModalState::ChooseMany { help, .. } if help.is_empty() => {
+                " Space: toggle · ↑/↓: move · Enter: confirm · Esc: cancel "
             }
             ModalState::Confirm { .. } => " y/n or ←/→ · Enter: confirm · Esc: cancel ",
-            ModalState::Text { help, .. } => {
-                if help.is_empty() {
-                    " Enter: confirm · Esc: cancel "
-                } else {
-                    help.as_str()
-                }
-            }
+            ModalState::Text { help, .. } if help.is_empty() => " Enter: confirm · Esc: cancel ",
+            ModalState::ChooseMany { help, .. } | ModalState::Text { help, .. } => help.as_str(),
             ModalState::Pick { .. } | ModalState::Diff { .. } | ModalState::Viewer { .. } => "",
         };
-
         let title_tag = format!(" {} prompt ", self.circuit.label());
         let block = Block::default()
             .title_top(RatLine::from(RatSpan::styled(title_tag, border_style)))
@@ -800,65 +993,11 @@ impl ActiveModal {
                 selected,
                 ..
             } => {
-                let title_h = wrapped_line_count(title, inner.width as usize).clamp(1, 6) as u16;
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(title_h), Constraint::Min(1)])
-                    .split(inner);
-                frame.render_widget(
-                    Paragraph::new(title.as_str())
-                        .style(accent)
-                        .wrap(Wrap { trim: false }),
-                    chunks[0],
+                let (list_area, rows) = Self::render_inline_options(
+                    frame, inner, title, options, *selected, None, accent,
                 );
-                self.last_list_area = chunks[1];
-                let page_h = chunks[1].height as usize;
-                let list_w = chunks[1].width.saturating_sub(1).max(10) as usize;
-
-                let mut visual_rows: Vec<(usize, RatLine<'static>)> = Vec::new();
-                let mut sel_start = 0usize;
-                let mut sel_end = 0usize;
-                for (i, opt) in options.iter().enumerate() {
-                    let is_sel = i == *selected;
-                    let prefix = choose_prefix(i, is_sel);
-                    let style = if is_sel {
-                        highlight
-                    } else {
-                        RatStyle::default()
-                    };
-                    let start_row = visual_rows.len();
-                    for wrapped in wrap_option_text(&prefix, opt, list_w) {
-                        visual_rows.push((i, RatLine::from(RatSpan::styled(wrapped, style))));
-                    }
-                    if is_sel {
-                        sel_start = start_row;
-                        sel_end = visual_rows.len();
-                    }
-                }
-                let total_rows = visual_rows.len();
-                let offset = scroll_offset_for_range(sel_start, sel_end, page_h, total_rows);
-                let visible: Vec<RatLine<'static>> = visual_rows
-                    .into_iter()
-                    .skip(offset)
-                    .take(page_h)
-                    .map(|(opt_idx, line)| {
-                        self.last_row_options.push(opt_idx);
-                        line
-                    })
-                    .collect();
-                frame.render_widget(Paragraph::new(visible), chunks[1]);
-                if total_rows > page_h && page_h > 0 {
-                    let mut sb =
-                        ScrollbarState::new(total_rows.saturating_sub(page_h)).position(offset);
-                    frame.render_stateful_widget(
-                        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                            .begin_symbol(None)
-                            .end_symbol(None)
-                            .track_symbol(None),
-                        chunks[1],
-                        &mut sb,
-                    );
-                }
+                self.last_list_area = list_area;
+                self.last_row_options = rows;
             }
             ModalState::ChooseMany {
                 title,
@@ -867,101 +1006,25 @@ impl ActiveModal {
                 chosen,
                 ..
             } => {
-                let title_h = wrapped_line_count(title, inner.width as usize).clamp(1, 6) as u16;
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(title_h), Constraint::Min(1)])
-                    .split(inner);
-                frame.render_widget(
-                    Paragraph::new(title.as_str())
-                        .style(accent)
-                        .wrap(Wrap { trim: false }),
-                    chunks[0],
+                let (list_area, rows) = Self::render_inline_options(
+                    frame,
+                    inner,
+                    title,
+                    options,
+                    *selected,
+                    Some(chosen),
+                    accent,
                 );
-                self.last_list_area = chunks[1];
-                let page_h = chunks[1].height as usize;
-                let list_w = chunks[1].width.saturating_sub(1).max(10) as usize;
-
-                let mut visual_rows: Vec<(usize, RatLine<'static>)> = Vec::new();
-                let mut sel_start = 0usize;
-                let mut sel_end = 0usize;
-                for (i, opt) in options.iter().enumerate() {
-                    let is_sel = i == *selected;
-                    let box_s = if chosen.contains(&i) { "[x]" } else { "[ ]" };
-                    let marker = if is_sel { "▸" } else { " " };
-                    let prefix = format!("{marker} {box_s} ");
-                    let style = if is_sel {
-                        highlight
-                    } else {
-                        RatStyle::default()
-                    };
-                    let start_row = visual_rows.len();
-                    for wrapped in wrap_option_text(&prefix, opt, list_w) {
-                        visual_rows.push((i, RatLine::from(RatSpan::styled(wrapped, style))));
-                    }
-                    if is_sel {
-                        sel_start = start_row;
-                        sel_end = visual_rows.len();
-                    }
-                }
-                let total_rows = visual_rows.len();
-                let offset = scroll_offset_for_range(sel_start, sel_end, page_h, total_rows);
-                let visible: Vec<RatLine<'static>> = visual_rows
-                    .into_iter()
-                    .skip(offset)
-                    .take(page_h)
-                    .map(|(opt_idx, line)| {
-                        self.last_row_options.push(opt_idx);
-                        line
-                    })
-                    .collect();
-                frame.render_widget(Paragraph::new(visible), chunks[1]);
-                if total_rows > page_h && page_h > 0 {
-                    let mut sb =
-                        ScrollbarState::new(total_rows.saturating_sub(page_h)).position(offset);
-                    frame.render_stateful_widget(
-                        Scrollbar::new(ScrollbarOrientation::VerticalRight)
-                            .begin_symbol(None)
-                            .end_symbol(None)
-                            .track_symbol(None),
-                        chunks[1],
-                        &mut sb,
-                    );
-                }
+                self.last_list_area = list_area;
+                self.last_row_options = rows;
             }
             ModalState::Confirm {
                 prompt,
                 selected_yes,
                 ..
             } => {
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Min(1), Constraint::Length(1)])
-                    .split(inner);
-                frame.render_widget(
-                    Paragraph::new(prompt.as_str())
-                        .style(accent)
-                        .wrap(Wrap { trim: false }),
-                    chunks[0],
-                );
-                self.last_list_area = chunks[1];
-                let yes_style = if *selected_yes {
-                    highlight
-                } else {
-                    RatStyle::default()
-                };
-                let no_style = if !*selected_yes {
-                    highlight
-                } else {
-                    RatStyle::default()
-                };
-                let btns = RatLine::from(vec![
-                    RatSpan::raw("  "),
-                    RatSpan::styled(" [Y] Yes ", yes_style),
-                    RatSpan::raw("    "),
-                    RatSpan::styled(" [N] No ", no_style),
-                ]);
-                frame.render_widget(Paragraph::new(btns), chunks[1]);
+                self.last_list_area =
+                    Self::render_inline_confirm(frame, inner, prompt, *selected_yes, accent);
             }
             ModalState::Text {
                 prompt,
@@ -969,39 +1032,97 @@ impl ActiveModal {
                 masked,
                 ..
             } => {
-                let prompt_h = wrapped_line_count(prompt, inner.width as usize).clamp(1, 6) as u16;
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Length(prompt_h), Constraint::Min(1)])
-                    .split(inner);
-                frame.render_widget(
-                    Paragraph::new(prompt.as_str())
-                        .style(accent)
-                        .wrap(Wrap { trim: false }),
-                    chunks[0],
-                );
-                self.last_list_area = chunks[1];
-                let shown = if *masked {
-                    "•".repeat(value.chars().count())
-                } else {
-                    value.clone()
-                };
-                let line = RatLine::from(vec![
-                    RatSpan::styled("❯ ", accent),
-                    RatSpan::raw(shown.clone()),
-                ]);
-                frame.render_widget(Paragraph::new(line), chunks[1]);
-                if chunks[1].width > 2 && chunks[1].height > 0 {
-                    let cur_x = (chunks[1].x + 2 + shown.width() as u16)
-                        .min(chunks[1].x + chunks[1].width - 1);
-                    frame.set_cursor_position(Position::new(cur_x, chunks[1].y));
-                }
+                self.last_list_area =
+                    Self::render_inline_text(frame, inner, prompt, value, *masked, accent);
             }
             ModalState::Pick { .. } | ModalState::Diff { .. } | ModalState::Viewer { .. } => {}
         }
     }
 
     /// Renders floating window modals (`Pick`, `Diff`) centered over the terminal.
+    fn render_pick_overlay(
+        &mut self,
+        frame: &mut Frame,
+        full: Rect,
+        palette: &Palette,
+        color: bool,
+    ) {
+        let ModalState::Pick {
+            pick,
+            filter,
+            filtered,
+            selected,
+            ..
+        } = &self.state
+        else {
+            return;
+        };
+        let popup = centered_rect(full, 76, 65);
+        frame.render_widget(Clear, popup);
+        let accent = to_ratatui_style(
+            Style {
+                bold: true,
+                ..Style::role(Role::UiAccent)
+            },
+            palette,
+            color,
+        );
+        let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
+        let title_tag = format!(" {} prompt ", self.circuit.label());
+        let block = Block::default()
+            .title(RatSpan::styled(title_tag, accent))
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(accent);
+        let inner = block.inner(popup);
+        frame.render_widget(block, popup);
+
+        let highlight = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+        let has_header = pick.header.is_some();
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Length(if has_header { 1 } else { 0 }),
+                Constraint::Min(1),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+        frame.render_widget(Paragraph::new(pick.title.as_str()).style(accent), chunks[0]);
+        frame.render_widget(Paragraph::new(format!("Filter: {filter}_")), chunks[1]);
+        if let Some(header) = &pick.header {
+            frame.render_widget(Paragraph::new(header.as_str()).style(dim), chunks[2]);
+        }
+        self.last_list_area = chunks[3];
+        let page_h = chunks[3].height as usize;
+        let offset = selected.saturating_sub(page_h.saturating_sub(1));
+        let lines: Vec<RatLine> = filtered
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(page_h)
+            .map(|(vis_i, &orig_i)| {
+                let raw = &pick.items[orig_i];
+                let mut parsed = ansi_to_lines(raw);
+                let mut line = parsed.pop().unwrap_or_default();
+                let marker = if vis_i == *selected { "▸ " } else { "  " };
+                line.spans.insert(0, RatSpan::raw(marker));
+                if vis_i == *selected {
+                    line = line.patch_style(highlight);
+                }
+                line
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), chunks[3]);
+        let footer = if pick.help.is_empty() {
+            "Type to filter · ↑/↓ move · Enter pick · Esc cancel"
+        } else {
+            pick.help.as_str()
+        };
+        frame.render_widget(Paragraph::new(footer).style(dim), chunks[4]);
+    }
+
     pub fn render_overlay(
         &mut self,
         frame: &mut Frame,
@@ -1026,7 +1147,6 @@ impl ActiveModal {
             self.last_list_area = popup;
             return;
         }
-
         if let ModalState::Viewer {
             title,
             raw_lines,
@@ -1073,87 +1193,45 @@ impl ActiveModal {
             self.last_list_area = popup;
             return;
         }
-
-        let popup = centered_rect(full, 76, 65);
-        frame.render_widget(Clear, popup);
-
-        let accent = to_ratatui_style(
-            Style {
-                bold: true,
-                ..Style::role(Role::UiAccent)
-            },
-            palette,
-            color,
-        );
-        let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
-        let title_tag = format!(" {} prompt ", self.circuit.label());
-        let block = Block::default()
-            .title(RatSpan::styled(title_tag, accent))
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(accent);
-        let inner = block.inner(popup);
-        frame.render_widget(block, popup);
-
-        let highlight = RatStyle::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
-
-        if let ModalState::Pick {
-            pick,
-            filter,
-            filtered,
-            selected,
-            ..
-        } = &self.state
-        {
-            let has_header = pick.header.is_some();
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([
-                    Constraint::Length(1),
-                    Constraint::Length(1),
-                    Constraint::Length(if has_header { 1 } else { 0 }),
-                    Constraint::Min(1),
-                    Constraint::Length(1),
-                ])
-                .split(inner);
-            frame.render_widget(Paragraph::new(pick.title.as_str()).style(accent), chunks[0]);
-            frame.render_widget(Paragraph::new(format!("Filter: {filter}_")), chunks[1]);
-            if let Some(header) = &pick.header {
-                frame.render_widget(Paragraph::new(header.as_str()).style(dim), chunks[2]);
-            }
-            self.last_list_area = chunks[3];
-            let page_h = chunks[3].height as usize;
-            let offset = selected.saturating_sub(page_h.saturating_sub(1));
-            let lines: Vec<RatLine> = filtered
-                .iter()
-                .enumerate()
-                .skip(offset)
-                .take(page_h)
-                .map(|(vis_i, &orig_i)| {
-                    let raw = &pick.items[orig_i];
-                    let mut parsed = ansi_to_lines(raw);
-                    let mut line = parsed.pop().unwrap_or_default();
-                    let marker = if vis_i == *selected { "▸ " } else { "  " };
-                    line.spans.insert(0, RatSpan::raw(marker));
-                    if vis_i == *selected {
-                        line = line.patch_style(highlight);
-                    }
-                    line
-                })
-                .collect();
-            frame.render_widget(Paragraph::new(lines), chunks[3]);
-            let footer = if pick.help.is_empty() {
-                "Type to filter · ↑/↓ move · Enter pick · Esc cancel"
-            } else {
-                pick.help.as_str()
-            };
-            frame.render_widget(Paragraph::new(footer).style(dim), chunks[4]);
-        }
+        self.render_pick_overlay(frame, full, palette, color);
     }
 }
 
 /// Renders a clean, syntax-colored, scrollable unified diff inside `area`.
 /// Returns `(visible_height, max_scroll)`.
+fn style_diff_line(raw: &str, palette: &Palette, color: bool) -> RatLine<'static> {
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control() && c != '\t' {
+                '\u{fffd}'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let style =
+        if clean.starts_with("+++") || clean.starts_with("---") || clean.starts_with("diff ") {
+            to_ratatui_style(
+                Style {
+                    bold: true,
+                    ..Style::role(Role::Warning)
+                },
+                palette,
+                color,
+            )
+        } else if clean.starts_with('+') {
+            to_ratatui_style(Style::role(Role::Success), palette, color)
+        } else if clean.starts_with('-') {
+            to_ratatui_style(Style::role(Role::Error), palette, color)
+        } else if clean.starts_with("@@") {
+            to_ratatui_style(Style::role(Role::ListMarker), palette, color)
+        } else {
+            RatStyle::default()
+        };
+    RatLine::from(RatSpan::styled(clean, style))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "rendering helper takes layout and style parameters directly"
@@ -1179,17 +1257,6 @@ pub fn render_diff_window(
         color,
     );
     let dim = to_ratatui_style(Style::role(Role::Dim), palette, color);
-    let added_style = to_ratatui_style(Style::role(Role::Success), palette, color);
-    let removed_style = to_ratatui_style(Style::role(Role::Error), palette, color);
-    let header_style = to_ratatui_style(
-        Style {
-            bold: true,
-            ..Style::role(Role::Warning)
-        },
-        palette,
-        color,
-    );
-    let hunk_style = to_ratatui_style(Style::role(Role::ListMarker), palette, color);
     let code_bg = palette.color(Role::CodeBg);
     let bg_style = if color && code_bg != Color::Default {
         RatStyle::default().bg(super::style::to_ratatui_color(code_bg))
@@ -1233,33 +1300,7 @@ pub fn render_diff_window(
             .iter()
             .skip(*scroll)
             .take(page_h)
-            .map(|raw| {
-                let clean: String = raw
-                    .chars()
-                    .map(|c| {
-                        if c.is_control() && c != '\t' {
-                            '\u{fffd}'
-                        } else {
-                            c
-                        }
-                    })
-                    .collect();
-                let style = if clean.starts_with("+++")
-                    || clean.starts_with("---")
-                    || clean.starts_with("diff ")
-                {
-                    header_style
-                } else if clean.starts_with('+') {
-                    added_style
-                } else if clean.starts_with('-') {
-                    removed_style
-                } else if clean.starts_with("@@") {
-                    hunk_style
-                } else {
-                    RatStyle::default()
-                };
-                RatLine::from(RatSpan::styled(clean, style))
-            })
+            .map(|raw| style_diff_line(raw, palette, color))
             .collect()
     };
     frame.render_widget(Paragraph::new(visible).style(bg_style), inner);

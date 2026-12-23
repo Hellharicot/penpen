@@ -575,6 +575,54 @@ impl IdleSchedule {
         }
     }
 
+    fn idle_weights(prev: Option<IdleAction>, late_idle: bool) -> [u32; 8] {
+        // Weighted action table:
+        // 0 = SipCoffee, 1 = HeadTurnLeft, 2 = BodyTurnLeft, 3 = FlapWings,
+        // 4 = TapFeet, 5 = Rest, 6 = Pace, 7 = ShakeHead
+        match prev {
+            None => [24, 20, 8, 10, 8, 14, 8, 8],
+            Some(IdleAction::Rest) if late_idle => [16, 14, 10, 10, 20, 10, 10, 10],
+            Some(IdleAction::Rest) => [24, 18, 12, 12, 10, 6, 10, 8],
+            Some(IdleAction::HeadTurnLeft) => [15, 0, 26, 10, 10, 20, 10, 9],
+            Some(IdleAction::BodyTurnLeft { .. }) => [18, 12, 0, 12, 10, 30, 10, 8],
+            Some(IdleAction::SipCoffee { .. }) if late_idle => [6, 16, 10, 12, 18, 20, 10, 8],
+            Some(IdleAction::SipCoffee { .. }) => [6, 20, 10, 12, 10, 24, 10, 8],
+            Some(IdleAction::FlapWings { .. }) => [20, 16, 10, 0, 10, 24, 10, 10],
+            Some(IdleAction::ShakeHead { .. }) => [20, 14, 10, 14, 10, 22, 10, 0],
+            Some(IdleAction::TapFeet { .. }) => [16, 16, 10, 12, 0, 24, 12, 10],
+            Some(IdleAction::Pace { .. }) => [20, 16, 10, 12, 12, 20, 0, 10],
+            Some(IdleAction::Sleep) => [0, 0, 0, 0, 0, 100, 0, 0],
+        }
+    }
+
+    fn build_pace_action(&mut self) -> (IdleAction, Duration) {
+        let dir = if self.pos_offset <= -2 {
+            Direction::Right
+        } else if self.pos_offset >= 2 {
+            Direction::Left
+        } else if self.rng.chance(50) {
+            Direction::Right
+        } else {
+            Direction::Left
+        };
+        let max_steps = match dir {
+            Direction::Right => (2 - self.pos_offset).max(1) as u8,
+            Direction::Left => (self.pos_offset + 2).max(1) as u8,
+        };
+        let steps = self.rng.range_usize(1, usize::from(max_steps.min(3))) as u8;
+        let step_ms = self.rng.range_u64(300, 440);
+        let start_offset = self.pos_offset;
+        (
+            IdleAction::Pace {
+                dir,
+                step_ms,
+                start_offset,
+                steps,
+            },
+            Duration::from_millis(u64::from(steps) * step_ms),
+        )
+    }
+
     fn pick_next(
         &mut self,
         prev: Option<IdleAction>,
@@ -582,35 +630,7 @@ impl IdleSchedule {
     ) -> (IdleAction, Duration) {
         // As idle drags on toward sleep, PenPen gets a bit more restless (taps feet) or drowsy (longer rests).
         let late_idle = idle_elapsed >= IDLE_FIRST_DELAY + Duration::from_secs(35);
-
-        // Weighted action table:
-        // 0 = SipCoffee, 1 = HeadTurnLeft, 2 = BodyTurnLeft, 3 = FlapWings,
-        // 4 = TapFeet, 5 = Rest, 6 = Pace, 7 = ShakeHead
-        let weights: [u32; 8] = match prev {
-            None => [24, 20, 8, 10, 8, 14, 8, 8],
-            Some(IdleAction::Rest) => {
-                if late_idle {
-                    [16, 14, 10, 10, 20, 10, 10, 10]
-                } else {
-                    [24, 18, 12, 12, 10, 6, 10, 8]
-                }
-            }
-            Some(IdleAction::HeadTurnLeft) => [15, 0, 26, 10, 10, 20, 10, 9],
-            Some(IdleAction::BodyTurnLeft { .. }) => [18, 12, 0, 12, 10, 30, 10, 8],
-            Some(IdleAction::SipCoffee { .. }) => {
-                if late_idle {
-                    [6, 16, 10, 12, 18, 20, 10, 8]
-                } else {
-                    [6, 20, 10, 12, 10, 24, 10, 8]
-                }
-            }
-            Some(IdleAction::FlapWings { .. }) => [20, 16, 10, 0, 10, 24, 10, 10],
-            Some(IdleAction::ShakeHead { .. }) => [20, 14, 10, 14, 10, 22, 10, 0],
-            Some(IdleAction::TapFeet { .. }) => [16, 16, 10, 12, 0, 24, 12, 10],
-            Some(IdleAction::Pace { .. }) => [20, 16, 10, 12, 12, 20, 0, 10],
-            Some(IdleAction::Sleep) => [0, 0, 0, 0, 0, 100, 0, 0],
-        };
-
+        let weights = Self::idle_weights(prev, late_idle);
         let total: u32 = weights.iter().sum();
         let mut roll = (self.rng.next_u64() % u64::from(total)) as u32;
         let mut kind = 5usize;
@@ -621,7 +641,6 @@ impl IdleSchedule {
             }
             roll -= w;
         }
-
         match kind {
             0 => {
                 let dur = self.rng.range_u64(2100, 4900);
@@ -659,9 +678,11 @@ impl IdleSchedule {
                 } else {
                     Eye::Open
                 };
-                let step_ms = self.rng.range_u64(110, 185);
-                let burst_ms = self.rng.range_u64(450, 1050);
-                let pause_ms = self.rng.range_u64(260, 680);
+                let (step_ms, burst_ms, pause_ms) = (
+                    self.rng.range_u64(110, 185),
+                    self.rng.range_u64(450, 1050),
+                    self.rng.range_u64(260, 680),
+                );
                 (
                     IdleAction::FlapWings {
                         eye,
@@ -674,9 +695,11 @@ impl IdleSchedule {
             }
             4 => {
                 let with_mug = self.rng.chance(60);
-                let step_ms = self.rng.range_u64(115, 200);
-                let burst_ms = self.rng.range_u64(520, 1200);
-                let pause_ms = self.rng.range_u64(240, 620);
+                let (step_ms, burst_ms, pause_ms) = (
+                    self.rng.range_u64(115, 200),
+                    self.rng.range_u64(520, 1200),
+                    self.rng.range_u64(240, 620),
+                );
                 (
                     IdleAction::TapFeet {
                         eye: Eye::Annoyed,
@@ -688,42 +711,14 @@ impl IdleSchedule {
                     Duration::from_millis(self.rng.range_u64(1200, 3100)),
                 )
             }
-            6 => {
-                let dir = if self.pos_offset <= -2 {
-                    Direction::Right
-                } else if self.pos_offset >= 2 {
-                    Direction::Left
-                } else if self.rng.chance(50) {
-                    Direction::Right
-                } else {
-                    Direction::Left
-                };
-                let max_steps = match dir {
-                    Direction::Right => (2 - self.pos_offset).max(1) as u8,
-                    Direction::Left => (self.pos_offset + 2).max(1) as u8,
-                };
-                let steps = self.rng.range_usize(1, usize::from(max_steps.min(3))) as u8;
-                let step_ms = self.rng.range_u64(300, 440);
-                let start_offset = self.pos_offset;
-                (
-                    IdleAction::Pace {
-                        dir,
-                        step_ms,
-                        start_offset,
-                        steps,
-                    },
-                    Duration::from_millis(u64::from(steps) * step_ms),
-                )
-            }
-            7 => {
-                let step_ms = self.rng.range_u64(80, 115);
-                let with_mug = self.rng.chance(65);
-                let dur = self.rng.range_u64(700, 1250);
-                (
-                    IdleAction::ShakeHead { step_ms, with_mug },
-                    Duration::from_millis(dur),
-                )
-            }
+            6 => self.build_pace_action(),
+            7 => (
+                IdleAction::ShakeHead {
+                    step_ms: self.rng.range_u64(80, 115),
+                    with_mug: self.rng.chance(65),
+                },
+                Duration::from_millis(self.rng.range_u64(700, 1250)),
+            ),
             _ => (
                 IdleAction::Rest,
                 Duration::from_millis(self.rng.range_u64(1400, 5800)),
@@ -807,6 +802,103 @@ impl IdleSchedule {
 
 /// 4-line TUI scene for the current `IdleFrame` (sipping coffee, looking around, flapping wings,
 /// tapping feet annoyed, strolling, resting calmly, or sleeping with `,;;* zZz`).
+fn padded_scene(pad: usize, art: [String; 4]) -> [SceneRow; 4] {
+    std::array::from_fn(|i| {
+        let mut row = Vec::with_capacity(2);
+        if pad > 0 {
+            row.push((" ".repeat(pad), MascotPart::Space));
+        }
+        row.push((art[i].clone(), MascotPart::Body));
+        row
+    })
+}
+
+fn padded_scene_with_top_suffixes(
+    pad: usize,
+    art: [String; 4],
+    top_suffixes: Option<(&str, &str)>,
+) -> [SceneRow; 4] {
+    let mut rows = padded_scene(pad, art);
+    if let Some((r0_suf, r1_suf)) = top_suffixes {
+        rows[0].push((r0_suf.to_string(), MascotPart::BubbleDots));
+        rows[1].push((r1_suf.to_string(), MascotPart::BubbleEdge));
+    }
+    rows
+}
+
+fn idle_sip_coffee_scene(
+    canvas_w: usize,
+    frame: IdleFrame,
+    happy_ms: u64,
+    steam_ms: u64,
+    start_closed: bool,
+) -> [SceneRow; 4] {
+    let elapsed_ms = frame.action_elapsed.as_millis();
+    let puff = (elapsed_ms / u128::from(steam_ms.max(200))).is_multiple_of(2);
+    let eye = if (elapsed_ms < u128::from(happy_ms)) == start_closed {
+        Eye::Closed
+    } else {
+        Eye::Happy
+    };
+    let pad = scene_x(canvas_w, 7, frame.pos_offset);
+    let art = [
+        "*;;, ".to_string(),
+        head_facing(eye, Direction::Right),
+        "/u  )]".to_string(),
+        r"\ _/_".to_string(),
+    ];
+    let steam = if puff { (" ~", "~ ") } else { ("~ ", " ~") };
+    padded_scene_with_top_suffixes(pad, art, Some(steam))
+}
+
+fn idle_body_turn_left_scene(
+    canvas_w: usize,
+    frame: IdleFrame,
+    glance_right_at_ms: Option<u64>,
+) -> [SceneRow; 4] {
+    let left_pad = scene_x(canvas_w, 6, frame.pos_offset).saturating_sub(1);
+    let glancing_right = glance_right_at_ms.is_some_and(|t| {
+        let ms = frame.action_elapsed.as_millis();
+        ms >= u128::from(t) && ms < u128::from(t + 620)
+    });
+    let art = if glancing_right {
+        [
+            " *;;,".to_string(),
+            format!(" {}", head_facing(frame.blink_eye, Direction::Right)),
+            r"[]c  \".to_string(),
+            r" _\_ /".to_string(),
+        ]
+    } else {
+        still_facing_art(frame.blink_eye, Direction::Left)
+    };
+    padded_scene(left_pad, art)
+}
+
+fn idle_tap_feet_scene(
+    canvas_w: usize,
+    frame: IdleFrame,
+    eye: Eye,
+    with_mug: bool,
+    step_ms: u64,
+    burst_ms: u64,
+    pause_ms: u64,
+) -> [SceneRow; 4] {
+    let cycle = u128::from((burst_ms + pause_ms).max(1));
+    let in_cycle = frame.action_elapsed.as_millis() % cycle;
+    let art = if in_cycle < u128::from(burst_ms) {
+        let step = (in_cycle / u128::from(step_ms.max(60))) as usize;
+        tap_feet_art(step, eye, with_mug)
+    } else {
+        [
+            "*;;,".to_string(),
+            head_facing(eye, Direction::Right),
+            if with_mug { "/u  )]" } else { "/u  )" }.to_string(),
+            r"\ _/_".to_string(),
+        ]
+    };
+    art_scene_at(canvas_w, art, STILL_WIDTH, frame.pos_offset)
+}
+
 pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
     match frame.action {
         IdleAction::Sleep => {
@@ -817,88 +909,20 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
                 _ => "zZz",
             };
             let pad = scene_x(canvas_w, 9, frame.pos_offset);
-            let mut r0 = Vec::with_capacity(3);
-            if pad > 0 {
-                r0.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r0.push((" ,;;* ".to_string(), MascotPart::Body));
-            r0.push((zzz.to_string(), MascotPart::BubbleDots));
-
-            let mut r1 = Vec::with_capacity(3);
-            if pad > 0 {
-                r1.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r1.push(("( - >".to_string(), MascotPart::Body));
-            r1.push(("°".to_string(), MascotPart::BubbleEdge));
-
-            let mut r2 = Vec::with_capacity(2);
-            if pad > 0 {
-                r2.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r2.push(("/u  )".to_string(), MascotPart::Body));
-
-            let mut r3 = Vec::with_capacity(2);
-            if pad > 0 {
-                r3.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r3.push((r"\ _/_".to_string(), MascotPart::Body));
-
-            [r0, r1, r2, r3]
+            let art = [
+                " ,;;* ".to_string(),
+                "( - >".to_string(),
+                "/u  )".to_string(),
+                r"\ _/_".to_string(),
+            ];
+            padded_scene_with_top_suffixes(pad, art, Some((zzz, "°")))
         }
         IdleAction::Rest => still_scene_at(canvas_w, frame.blink_eye, frame.pos_offset),
         IdleAction::SipCoffee {
             happy_ms,
             steam_ms,
             start_closed,
-        } => {
-            let elapsed_ms = frame.action_elapsed.as_millis();
-            let puff = (elapsed_ms / u128::from(steam_ms.max(200))).is_multiple_of(2);
-            let eye = if elapsed_ms < u128::from(happy_ms) {
-                if start_closed {
-                    Eye::Closed
-                } else {
-                    Eye::Happy
-                }
-            } else if start_closed {
-                Eye::Happy
-            } else {
-                Eye::Closed
-            };
-            let pad = scene_x(canvas_w, 7, frame.pos_offset);
-            let mut r0 = Vec::with_capacity(3);
-            if pad > 0 {
-                r0.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r0.push(("*;;, ".to_string(), MascotPart::Body));
-            r0.push((
-                if puff { " ~" } else { "~ " }.to_string(),
-                MascotPart::BubbleDots,
-            ));
-
-            let mut r1 = Vec::with_capacity(3);
-            if pad > 0 {
-                r1.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r1.push((head_facing(eye, Direction::Right), MascotPart::Body));
-            r1.push((
-                if puff { "~ " } else { " ~" }.to_string(),
-                MascotPart::BubbleEdge,
-            ));
-
-            let mut r2 = Vec::with_capacity(2);
-            if pad > 0 {
-                r2.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r2.push(("/u  )]".to_string(), MascotPart::Body));
-
-            let mut r3 = Vec::with_capacity(2);
-            if pad > 0 {
-                r3.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r3.push((r"\ _/_".to_string(), MascotPart::Body));
-
-            [r0, r1, r2, r3]
-        }
+        } => idle_sip_coffee_scene(canvas_w, frame, happy_ms, steam_ms, start_closed),
         IdleAction::HeadTurnLeft => art_scene_at(
             canvas_w,
             head_turn_art(Direction::Left, frame.blink_eye, true),
@@ -906,30 +930,7 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
             frame.pos_offset,
         ),
         IdleAction::BodyTurnLeft { glance_right_at_ms } => {
-            let pad = scene_x(canvas_w, 6, frame.pos_offset);
-            let left_pad = pad.saturating_sub(1);
-            let glancing_right = glance_right_at_ms.is_some_and(|t| {
-                let ms = frame.action_elapsed.as_millis();
-                ms >= u128::from(t) && ms < u128::from(t + 620)
-            });
-            let art = if glancing_right {
-                [
-                    " *;;,".to_string(),
-                    format!(" {}", head_facing(frame.blink_eye, Direction::Right)),
-                    r"[]c  \".to_string(),
-                    r" _\_ /".to_string(),
-                ]
-            } else {
-                still_facing_art(frame.blink_eye, Direction::Left)
-            };
-            std::array::from_fn(|i| {
-                let mut row = Vec::with_capacity(2);
-                if left_pad > 0 {
-                    row.push((" ".repeat(left_pad), MascotPart::Space));
-                }
-                row.push((art[i].clone(), MascotPart::Body));
-                row
-            })
+            idle_body_turn_left_scene(canvas_w, frame, glance_right_at_ms)
         }
         IdleAction::FlapWings {
             eye,
@@ -939,11 +940,8 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
         } => {
             let cycle = u128::from((burst_ms + pause_ms).max(1));
             let in_cycle = frame.action_elapsed.as_millis() % cycle;
-            let wing_up = if in_cycle < u128::from(burst_ms) {
-                (in_cycle / u128::from(step_ms.max(60))).is_multiple_of(2)
-            } else {
-                false
-            };
+            let wing_up = in_cycle < u128::from(burst_ms)
+                && (in_cycle / u128::from(step_ms.max(60))).is_multiple_of(2);
             let shown_eye = if eye == Eye::Open {
                 frame.blink_eye
             } else {
@@ -963,38 +961,7 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
             let pad = scene_x(canvas_w, 8, frame.pos_offset);
             let can_spray =
                 pad + 5 + drop_top.chars().count().max(drop_head.chars().count()) <= canvas_w;
-
-            let mut r0 = Vec::with_capacity(3);
-            if pad > 0 {
-                r0.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r0.push((art[0].clone(), MascotPart::Body));
-            if can_spray {
-                r0.push((drop_top.to_string(), MascotPart::BubbleDots));
-            }
-
-            let mut r1 = Vec::with_capacity(3);
-            if pad > 0 {
-                r1.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r1.push((art[1].clone(), MascotPart::Body));
-            if can_spray {
-                r1.push((drop_head.to_string(), MascotPart::BubbleEdge));
-            }
-
-            let mut r2 = Vec::with_capacity(2);
-            if pad > 0 {
-                r2.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r2.push((art[2].clone(), MascotPart::Body));
-
-            let mut r3 = Vec::with_capacity(2);
-            if pad > 0 {
-                r3.push((" ".repeat(pad), MascotPart::Space));
-            }
-            r3.push((art[3].clone(), MascotPart::Body));
-
-            [r0, r1, r2, r3]
+            padded_scene_with_top_suffixes(pad, art, can_spray.then_some((drop_top, drop_head)))
         }
         IdleAction::TapFeet {
             eye,
@@ -1002,22 +969,7 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
             step_ms,
             burst_ms,
             pause_ms,
-        } => {
-            let cycle = u128::from((burst_ms + pause_ms).max(1));
-            let in_cycle = frame.action_elapsed.as_millis() % cycle;
-            let art = if in_cycle < u128::from(burst_ms) {
-                let step = (in_cycle / u128::from(step_ms.max(60))) as usize;
-                tap_feet_art(step, eye, with_mug)
-            } else {
-                [
-                    "*;;,".to_string(),
-                    head_facing(eye, Direction::Right),
-                    if with_mug { "/u  )]" } else { "/u  )" }.to_string(),
-                    r"\ _/_".to_string(),
-                ]
-            };
-            art_scene_at(canvas_w, art, STILL_WIDTH, frame.pos_offset)
-        }
+        } => idle_tap_feet_scene(canvas_w, frame, eye, with_mug, step_ms, burst_ms, pause_ms),
         IdleAction::Pace { dir, step_ms, .. } => {
             let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(120))) as usize;
             let foot = step % 2;
@@ -1026,21 +978,13 @@ pub fn idle_scene(canvas_w: usize, frame: IdleFrame) -> [SceneRow; 4] {
                 Direction::Right => WALK_RIGHT[foot],
                 Direction::Left => WALK_LEFT[foot],
             };
-            let head = head_facing(frame.blink_eye, dir);
             let lines = [
                 base[0].to_string(),
-                head,
+                head_facing(frame.blink_eye, dir),
                 base[2].to_string(),
                 base[3].to_string(),
             ];
-            std::array::from_fn(|i| {
-                let mut row = Vec::with_capacity(2);
-                if x > 0 {
-                    row.push((" ".repeat(x), MascotPart::Space));
-                }
-                row.push((lines[i].clone(), MascotPart::Body));
-                row
-            })
+            padded_scene(x, lines)
         }
     }
 }
@@ -1879,6 +1823,110 @@ pub fn celebrate_scene_with_at(
 
 /// Non-deterministic loading 4-line TUI scene driven by `WalkSchedule`: paces organically,
 /// pauses to think or glance around, sips coffee, or taps its feet annoyed on long waits.
+fn right_thought_scene(
+    x: usize,
+    canvas_w: usize,
+    dot_str: &str,
+    art: [String; 4],
+) -> [SceneRow; 4] {
+    let can_bubble = x + STILL_WIDTH + dot_str.len() + 2 <= canvas_w;
+    let first = format!("{:<5}", art[0]);
+    let mut rows = padded_scene(x, [first, art[1].clone(), art[2].clone(), art[3].clone()]);
+    if can_bubble {
+        rows[0].push(("(".to_string(), MascotPart::BubbleEdge));
+        rows[0].push((dot_str.to_string(), MascotPart::BubbleDots));
+        rows[0].push((")".to_string(), MascotPart::BubbleEdge));
+        rows[1].push(("°".to_string(), MascotPart::BubbleEdge));
+    }
+    rows
+}
+
+fn left_thought_scene(
+    x: usize,
+    canvas_w: usize,
+    allow_left_bubble: bool,
+    dot_str: &str,
+    art: [String; 4],
+) -> [SceneRow; 4] {
+    let bubble_w = dot_str.len() + 2;
+    if !allow_left_bubble || x < bubble_w {
+        return right_thought_scene(x, canvas_w, dot_str, art);
+    }
+    let bubble_pad = x.saturating_sub(bubble_w);
+    let mut r0 = Vec::with_capacity(5);
+    if bubble_pad > 0 {
+        r0.push((" ".repeat(bubble_pad), MascotPart::Space));
+    }
+    r0.push(("(".to_string(), MascotPart::BubbleEdge));
+    r0.push((dot_str.to_string(), MascotPart::BubbleDots));
+    r0.push((")".to_string(), MascotPart::BubbleEdge));
+    r0.push((art[0].clone(), MascotPart::Body));
+
+    let mut r1 = Vec::with_capacity(3);
+    let tail_pad = x.saturating_sub(1);
+    if tail_pad > 0 {
+        r1.push((" ".repeat(tail_pad), MascotPart::Space));
+    }
+    r1.push(("°".to_string(), MascotPart::BubbleEdge));
+    r1.push((art[1].clone(), MascotPart::Body));
+
+    let mut rows = padded_scene(
+        x,
+        [String::new(), String::new(), art[2].clone(), art[3].clone()],
+    );
+    rows[0] = r0;
+    rows[1] = r1;
+    rows
+}
+
+fn walking_pause_art(
+    dir: Direction,
+    look: Direction,
+    eye: Eye,
+    allow_left_bubble: bool,
+) -> (bool, [String; 4]) {
+    let effective_look = if allow_left_bubble {
+        look
+    } else {
+        Direction::Right
+    };
+    if dir == Direction::Left && allow_left_bubble {
+        if effective_look == Direction::Left {
+            (
+                false,
+                [
+                    " ,;;*".to_string(),
+                    head_facing(eye, Direction::Left),
+                    r"(  u\".to_string(),
+                    r"_\_ /".to_string(),
+                ],
+            )
+        } else {
+            (
+                true,
+                [
+                    "*;;, ".to_string(),
+                    head_facing(eye, Direction::Right),
+                    r"(  u\".to_string(),
+                    r"_\_ /".to_string(),
+                ],
+            )
+        }
+    } else if effective_look == Direction::Left {
+        (false, head_turn_art(Direction::Left, eye, false))
+    } else {
+        (
+            true,
+            [
+                "*;;, ".to_string(),
+                head_facing(eye, Direction::Right),
+                "/u  )".to_string(),
+                r"\ _/_".to_string(),
+            ],
+        )
+    }
+}
+
 pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
     let dot_str = ".".repeat(usize::from(frame.dots.clamp(1, 3)));
     let (min_x, max_x, allow_left_bubble) = if canvas_w >= 16 {
@@ -1891,143 +1939,30 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
         (min_x, max_x, false)
     };
     let x = (min_x + usize::from(frame.col_offset)).min(max_x);
-
-    let right_thought_scene = |art: [String; 4]| -> [SceneRow; 4] {
-        let can_bubble = x + STILL_WIDTH + dot_str.len() + 2 <= canvas_w;
-        let mut r0 = Vec::with_capacity(5);
-        if x > 0 {
-            r0.push((" ".repeat(x), MascotPart::Space));
-        }
-        r0.push((format!("{:<5}", art[0]), MascotPart::Body));
-        if can_bubble {
-            r0.push(("(".to_string(), MascotPart::BubbleEdge));
-            r0.push((dot_str.clone(), MascotPart::BubbleDots));
-            r0.push((")".to_string(), MascotPart::BubbleEdge));
-        }
-
-        let mut r1 = Vec::with_capacity(3);
-        if x > 0 {
-            r1.push((" ".repeat(x), MascotPart::Space));
-        }
-        r1.push((art[1].clone(), MascotPart::Body));
-        if can_bubble {
-            r1.push(("°".to_string(), MascotPart::BubbleEdge));
-        }
-
-        let mut r2 = Vec::with_capacity(2);
-        if x > 0 {
-            r2.push((" ".repeat(x), MascotPart::Space));
-        }
-        r2.push((art[2].clone(), MascotPart::Body));
-
-        let mut r3 = Vec::with_capacity(2);
-        if x > 0 {
-            r3.push((" ".repeat(x), MascotPart::Space));
-        }
-        r3.push((art[3].clone(), MascotPart::Body));
-
-        [r0, r1, r2, r3]
-    };
-
-    let left_thought_scene = |art: [String; 4]| -> [SceneRow; 4] {
-        let bubble_w = dot_str.len() + 2;
-        if !allow_left_bubble || x < bubble_w {
-            return right_thought_scene(art);
-        }
-        let bubble_pad = x.saturating_sub(bubble_w);
-        let mut r0 = Vec::with_capacity(5);
-        if bubble_pad > 0 {
-            r0.push((" ".repeat(bubble_pad), MascotPart::Space));
-        }
-        r0.push(("(".to_string(), MascotPart::BubbleEdge));
-        r0.push((dot_str.clone(), MascotPart::BubbleDots));
-        r0.push((")".to_string(), MascotPart::BubbleEdge));
-        r0.push((art[0].clone(), MascotPart::Body));
-
-        let mut r1 = Vec::with_capacity(3);
-        let tail_pad = x.saturating_sub(1);
-        if tail_pad > 0 {
-            r1.push((" ".repeat(tail_pad), MascotPart::Space));
-        }
-        r1.push(("°".to_string(), MascotPart::BubbleEdge));
-        r1.push((art[1].clone(), MascotPart::Body));
-
-        let mut r2 = Vec::with_capacity(2);
-        if x > 0 {
-            r2.push((" ".repeat(x), MascotPart::Space));
-        }
-        r2.push((art[2].clone(), MascotPart::Body));
-
-        let mut r3 = Vec::with_capacity(2);
-        if x > 0 {
-            r3.push((" ".repeat(x), MascotPart::Space));
-        }
-        r3.push((art[3].clone(), MascotPart::Body));
-
-        [r0, r1, r2, r3]
-    };
+    let right = |art: [String; 4]| right_thought_scene(x, canvas_w, &dot_str, art);
+    let left = |art: [String; 4]| left_thought_scene(x, canvas_w, allow_left_bubble, &dot_str, art);
 
     match frame.action {
         WalkAction::Pace { dir, step_ms, .. } => {
             let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(120))) as usize;
             let foot = step % 2;
             let facing_right = dir == Direction::Right || !allow_left_bubble;
-            if facing_right {
-                let base = WALK_RIGHT[foot];
-                let art = [
-                    base[0].to_string(),
-                    head_facing(frame.eye, Direction::Right),
-                    base[2].to_string(),
-                    base[3].to_string(),
-                ];
-                right_thought_scene(art)
+            let (base, face, use_right) = if facing_right {
+                (WALK_RIGHT[foot], Direction::Right, true)
             } else {
-                let base = WALK_LEFT[foot];
-                let art = [
-                    base[0].to_string(),
-                    head_facing(frame.eye, Direction::Left),
-                    base[2].to_string(),
-                    base[3].to_string(),
-                ];
-                left_thought_scene(art)
-            }
+                (WALK_LEFT[foot], Direction::Left, false)
+            };
+            let art = [
+                base[0].to_string(),
+                head_facing(frame.eye, face),
+                base[2].to_string(),
+                base[3].to_string(),
+            ];
+            if use_right { right(art) } else { left(art) }
         }
         WalkAction::Pause { dir, look } => {
-            let effective_look = if allow_left_bubble {
-                look
-            } else {
-                Direction::Right
-            };
-            if dir == Direction::Left && allow_left_bubble {
-                if effective_look == Direction::Left {
-                    let art = [
-                        " ,;;*".to_string(),
-                        head_facing(frame.eye, Direction::Left),
-                        r"(  u\".to_string(),
-                        r"_\_ /".to_string(),
-                    ];
-                    left_thought_scene(art)
-                } else {
-                    let art = [
-                        "*;;, ".to_string(),
-                        head_facing(frame.eye, Direction::Right),
-                        r"(  u\".to_string(),
-                        r"_\_ /".to_string(),
-                    ];
-                    right_thought_scene(art)
-                }
-            } else if effective_look == Direction::Left {
-                let art = head_turn_art(Direction::Left, frame.eye, false);
-                left_thought_scene(art)
-            } else {
-                let art = [
-                    "*;;, ".to_string(),
-                    head_facing(frame.eye, Direction::Right),
-                    "/u  )".to_string(),
-                    r"\ _/_".to_string(),
-                ];
-                right_thought_scene(art)
-            }
+            let (use_right, art) = walking_pause_art(dir, look, frame.eye, allow_left_bubble);
+            if use_right { right(art) } else { left(art) }
         }
         WalkAction::SipCoffee { happy_ms, steam_ms } => {
             let ms = frame.action_elapsed.as_millis();
@@ -2040,43 +1975,14 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
                 Eye::Closed
             };
             let can_steam = x + 7 <= canvas_w;
-            let mut r0 = Vec::with_capacity(3);
-            if x > 0 {
-                r0.push((" ".repeat(x), MascotPart::Space));
-            }
-            r0.push(("*;;, ".to_string(), MascotPart::Body));
-            if can_steam {
-                r0.push((
-                    if puff { " ~" } else { "~ " }.to_string(),
-                    MascotPart::BubbleDots,
-                ));
-            }
-
-            let mut r1 = Vec::with_capacity(3);
-            if x > 0 {
-                r1.push((" ".repeat(x), MascotPart::Space));
-            }
-            r1.push((head_facing(eye, Direction::Right), MascotPart::Body));
-            if can_steam {
-                r1.push((
-                    if puff { "~ " } else { " ~" }.to_string(),
-                    MascotPart::BubbleEdge,
-                ));
-            }
-
-            let mut r2 = Vec::with_capacity(2);
-            if x > 0 {
-                r2.push((" ".repeat(x), MascotPart::Space));
-            }
-            r2.push(("/u  )]".to_string(), MascotPart::Body));
-
-            let mut r3 = Vec::with_capacity(2);
-            if x > 0 {
-                r3.push((" ".repeat(x), MascotPart::Space));
-            }
-            r3.push((r"\ _/_".to_string(), MascotPart::Body));
-
-            [r0, r1, r2, r3]
+            let steam = can_steam.then_some(if puff { (" ~", "~ ") } else { ("~ ", " ~") });
+            let art = [
+                "*;;, ".to_string(),
+                head_facing(eye, Direction::Right),
+                "/u  )]".to_string(),
+                r"\ _/_".to_string(),
+            ];
+            padded_scene_with_top_suffixes(x, art, steam)
         }
         WalkAction::TapFeet { step_ms } => {
             let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))) as usize;
@@ -2085,12 +1991,12 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
             } else {
                 Eye::Annoyed
             };
-            right_thought_scene(tap_feet_art(step, eye, false))
+            right(tap_feet_art(step, eye, false))
         }
         WalkAction::FlapStretch { step_ms } => {
             let wing_up =
                 (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))).is_multiple_of(2);
-            right_thought_scene(flap_art(wing_up, frame.eye))
+            right(flap_art(wing_up, frame.eye))
         }
         WalkAction::ShakeHead { dir, step_ms } => {
             let step = (frame.action_elapsed.as_millis() / u128::from(step_ms.max(60))) as usize;
@@ -2109,38 +2015,7 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
             let can_spray_right =
                 x + STILL_WIDTH + drop_top.chars().count().max(drop_head.chars().count())
                     <= canvas_w;
-
-            let mut r0 = Vec::with_capacity(3);
-            if x > 0 {
-                r0.push((" ".repeat(x), MascotPart::Space));
-            }
-            r0.push((art[0].clone(), MascotPart::Body));
-            if can_spray_right {
-                r0.push((drop_top.to_string(), MascotPart::BubbleDots));
-            }
-
-            let mut r1 = Vec::with_capacity(3);
-            if x > 0 {
-                r1.push((" ".repeat(x), MascotPart::Space));
-            }
-            r1.push((art[1].clone(), MascotPart::Body));
-            if can_spray_right {
-                r1.push((drop_head.to_string(), MascotPart::BubbleEdge));
-            }
-
-            let mut r2 = Vec::with_capacity(2);
-            if x > 0 {
-                r2.push((" ".repeat(x), MascotPart::Space));
-            }
-            r2.push((art[2].clone(), MascotPart::Body));
-
-            let mut r3 = Vec::with_capacity(2);
-            if x > 0 {
-                r3.push((" ".repeat(x), MascotPart::Space));
-            }
-            r3.push((art[3].clone(), MascotPart::Body));
-
-            [r0, r1, r2, r3]
+            padded_scene_with_top_suffixes(x, art, can_spray_right.then_some((drop_top, drop_head)))
         }
     }
 }
