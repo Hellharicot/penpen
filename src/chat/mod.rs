@@ -23,9 +23,9 @@ pub use self::compress::{compress_session, maybe_compress_session};
 pub use self::context::drain_stream;
 pub use self::context::{AppContext, NativeToolkit, NativeTools, ReplyRenderer};
 pub(crate) use self::conversation::ConversationQuitPlan;
-#[cfg(test)]
-pub(crate) use self::conversation::with_test_sessions_dir;
 pub use self::conversation::{Conversation, Kind, LastMessage};
+#[cfg(test)]
+pub(crate) use self::conversation::{test_session_store, with_test_sessions_dir};
 pub use self::delete::delete_item;
 pub use self::input::Input;
 pub use self::role::{Role, RoleLike};

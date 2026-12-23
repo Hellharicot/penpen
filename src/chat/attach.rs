@@ -1,17 +1,20 @@
 //! Attaching files, directories, URLs, commands, or the last reply to a conversation.
 use super::context::AppContext;
 use crate::base::AbortSignal;
+use crate::domain::conversation::attachments::Attachments;
 use crate::domain::ui_port::say;
-use crate::infra::storage::attachments::Attachments;
 use crate::infra::sys::abortable_run_with_spinner;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 /// Loads sources from the conversation's configured loaders and last reply.
 pub async fn load_attachments(config: &AppContext, sources: Vec<String>) -> Result<Attachments> {
+    let Some(loader) = config.attachment_loader.as_ref() else {
+        bail!("No attachment loader configured");
+    };
     let loaders = config.settings.files.read().loaders.clone();
     let reply = last_reply(config);
-    Attachments::load_with(&loaders, reply, sources).await
+    loader.load(&loaders, reply, sources).await
 }
 
 /// Adds these sources to the conversation's next message.
@@ -47,22 +50,42 @@ fn last_reply(config: &AppContext) -> Option<String> {
 mod tests {
     use super::load_attachments;
     use crate::chat::{AppContext, Input};
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use crate::domain::conversation::attachments::{AttachmentLoader, Attachments};
 
-    fn project(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("penpen-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
-        dir
+    use anyhow::Result;
+
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct FakeAttachmentLoader;
+
+    #[async_trait::async_trait]
+    impl AttachmentLoader for FakeAttachmentLoader {
+        async fn load(
+            &self,
+            _loaders: &HashMap<String, String>,
+            last_reply: Option<String>,
+            sources: Vec<String>,
+        ) -> Result<Attachments> {
+            let mut loaded = Attachments::default();
+            let mut unique = Vec::new();
+            for source in sources {
+                if !unique.contains(&source) {
+                    loaded.add_document("FILE", &source, "[package]".to_string());
+                    unique.push(source);
+                }
+            }
+            loaded.set_last_reply(last_reply);
+            loaded.set_sources(unique);
+            Ok(loaded)
+        }
     }
 
     #[tokio::test]
     async fn the_text_comes_before_what_is_attached() {
-        let dir = project("attach-text");
-        let path = dir.join("Cargo.toml").display().to_string();
-        let config = AppContext::default();
+        let path = "/tmp/fake/Cargo.toml".to_string();
+        let config = AppContext::default().with_attachment_loader(Arc::new(FakeAttachmentLoader));
         let loaded = load_attachments(&config, vec![path.clone(), path.clone()])
             .await
             .unwrap();
@@ -73,6 +96,5 @@ mod tests {
         );
         assert_eq!(input.raw(), format!(":file {path} -- explain"));
         assert_eq!(loaded.message(""), "\n[package]");
-        fs::remove_dir_all(Path::new(&dir)).unwrap();
     }
 }

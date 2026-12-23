@@ -1,18 +1,80 @@
 //! Loading, saving and leaving a session, and exporting it for `:info`.
 use crate::base::{ensure_parent_exists, get_env_name, list_file_names};
 use crate::domain::client::Model;
-use crate::domain::conversation::role::{Role, RoleLike};
-use crate::domain::conversation::usage::format_cost;
+use crate::domain::conversation::role::Role;
 use crate::domain::session::state::{QuitKind, Session};
+use crate::domain::session::store::{
+    QuitAction, SessionQuitPlan, SessionStore, check_session_name,
+};
 use crate::domain::ui_port::{self as ui, say};
 use crate::infra::storage::paths;
 
-use anyhow::{Context, Result, bail};
-use serde_json::json;
+use anyhow::{Context, Result};
 
 use std::env;
 use std::fs::{read_to_string, write};
 use std::path::{Path, PathBuf};
+
+/// Default [`SessionStore`] backed by `default_sessions_dir()`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InfraSessionStore;
+
+impl SessionStore for InfraSessionStore {
+    fn sessions_dir(&self) -> PathBuf {
+        default_sessions_dir()
+    }
+
+    fn list_sessions(&self) -> Vec<String> {
+        list_sessions_in(&self.sessions_dir())
+    }
+
+    fn list_saved_temp_sessions(&self) -> Vec<String> {
+        list_file_names(self.sessions_dir().join("_"), ".yaml")
+    }
+
+    fn load_session(
+        &self,
+        name: &str,
+        path: &Path,
+        resolve_model: &mut dyn FnMut(&str) -> Result<Model>,
+        load_role: &mut dyn FnMut(&str) -> Option<Role>,
+    ) -> Result<Session> {
+        load_session(name, path, resolve_model, load_role)
+    }
+
+    fn plan_quit(
+        &self,
+        session: &Session,
+        is_repl: bool,
+        kind: QuitKind,
+    ) -> Result<SessionQuitPlan> {
+        plan_quit(session, &self.sessions_dir(), is_repl, kind)
+    }
+
+    fn commit_quit(&self, session: &mut Session, plan: SessionQuitPlan) -> Result<()> {
+        commit_quit(session, plan)
+    }
+
+    fn exit_session(&self, session: &mut Session, is_repl: bool) -> Result<()> {
+        exit_session(session, &self.sessions_dir(), is_repl)
+    }
+
+    fn save_session(
+        &self,
+        session: &mut Session,
+        session_name: &str,
+        session_path: &Path,
+        is_repl: bool,
+    ) -> Result<()> {
+        save_session(session, session_name, session_path, is_repl)
+    }
+
+    fn new_dated_temp_name(&self) -> Result<String> {
+        let dir = self.sessions_dir().join("_");
+        paths::ensure_parent_exists(&dir)?;
+        Ok(format!("_/{}", dated_name(&dir)))
+    }
+}
 
 #[cfg(test)]
 thread_local! {
@@ -61,48 +123,6 @@ pub fn list_sessions_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// The session-local action selected while preparing a quit.
-///
-/// The optional boolean is the original confirmation answer.  Keeping it on
-/// the action makes the Yes/No/Escape mapping explicit and lossless.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum QuitAction {
-    Keep,
-    Save(Option<bool>),
-    Discard(Option<bool>),
-    Cancel(Option<bool>),
-}
-
-/// A read-only description of what committing a session quit may do.
-///
-/// Planning does not save or otherwise change the session.  The destination
-/// fields are populated only for a Save action; `is_repl` is retained so the
-/// commit can use the same output mode as the original session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SessionQuitPlan {
-    pub action: QuitAction,
-    pub session_name: Option<String>,
-    pub session_path: Option<PathBuf>,
-    pub is_repl: bool,
-}
-
-/// `name`, or `folder/name`: a session stays in the folder of sessions.
-pub(crate) fn check_session_name(name: &str) -> Result<(), String> {
-    let is_plain = |part: &str| {
-        !matches!(part, "" | "." | "..")
-            && !part.contains('\\')
-            // `C:name` is on another drive.
-            && !(cfg!(windows) && part.contains(':'))
-    };
-    let parts: Vec<&str> = name.split('/').collect();
-    match parts.len() <= 2 && parts.into_iter().all(is_plain) {
-        true => Ok(()),
-        false => Err(format!(
-            "Invalid session name '{name}': use `name`, or `folder/name`"
-        )),
-    }
-}
-
 /// A name by the date for a temporary session, in `_/`, that no other has.
 pub(crate) fn dated_name(dir: &Path) -> String {
     let date = jiff::Zoned::now().strftime("%Y%m%dT%H%M%S").to_string();
@@ -115,265 +135,193 @@ pub(crate) fn dated_name(dir: &Path) -> String {
     name
 }
 
-impl Session {
-    pub fn load(
-        name: &str,
-        path: &Path,
-        resolve_model: impl FnOnce(&str) -> Result<Model>,
-        load_role: impl FnOnce(&str) -> Option<Role>,
-    ) -> Result<Self> {
-        let content = read_to_string(path)
-            .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
-        let mut session: Self =
-            serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
+pub fn load_session(
+    name: &str,
+    path: &Path,
+    resolve_model: impl FnOnce(&str) -> Result<Model>,
+    load_role: impl FnOnce(&str) -> Option<Role>,
+) -> Result<Session> {
+    let content = read_to_string(path)
+        .with_context(|| format!("Failed to load session {} at {}", name, path.display()))?;
+    let mut session: Session =
+        serde_yaml_ng::from_str(&content).with_context(|| format!("Invalid session {name}"))?;
 
-        session.model = resolve_model(&session.model_id)?;
+    session.model = resolve_model(&session.model_id)?;
 
-        // Archived unnamed sessions live in `_/`, named by date.
-        if name.starts_with("_/") {
-            session.name = None;
-            session.path = None;
-        } else {
-            session.name = Some(name.to_string());
-            session.path = Some(path.display().to_string());
-        }
-
-        if let Some(role_name) = &session.role_name
-            && let Some(role) = load_role(role_name)
-        {
-            session.role_prompt = role.prompt().to_string();
-            session.compress_threshold = role.compress_threshold();
-            session.compress_keep_last = role.compress_keep_last();
-            session.compress_merge = role.compress_merge();
-        }
-
-        session.put_summary_first();
-        session.update_tokens();
-        session.guess_missing_cost();
-
-        Ok(session)
+    // Archived unnamed sessions live in `_/`, named by date.
+    if name.starts_with("_/") {
+        session.name = None;
+        session.path = None;
+    } else {
+        session.name = Some(name.to_string());
+        session.path = Some(path.display().to_string());
     }
 
-    pub fn export(&self) -> Result<String> {
-        let mut data = json!({
-            "path": self.path,
-            "model": self.model().id(),
-        });
-        if let Some(temperature) = self.temperature() {
-            data["temperature"] = temperature.into();
-        }
-        if let Some(top_p) = self.top_p() {
-            data["top_p"] = top_p.into();
-        }
-        if let Some(use_tools) = self.use_tools() {
-            data["use_tools"] = use_tools.into();
-        }
-        if let Some(save_session) = self.save_session() {
-            data["save_session"] = save_session.into();
-        }
-        let context = self.context_size();
-        let percent = context.percent();
-        data["context_tokens"] = context.tokens.into();
-        if self.total_input_tokens > 0
-            || self.total_output_tokens > 0
-            || self.subagent_cost_usd > 0.0
-        {
-            data["billed_input_tokens"] = self.total_input_tokens.into();
-            data["billed_cached_tokens"] = self.total_cached_tokens.into();
-            data["billed_output_tokens"] = self.total_output_tokens.into();
-            if self.subagent_input_tokens > 0 || self.subagent_output_tokens > 0 {
-                data["subagent_input_tokens"] = self.subagent_input_tokens.into();
-                data["subagent_cached_tokens"] = self.subagent_cached_tokens.into();
-                data["subagent_output_tokens"] = self.subagent_output_tokens.into();
-                data["subagent_cost_usd"] = format_cost(self.subagent_cost_usd).into();
+    if let Some(role_name) = &session.role_name
+        && let Some(role) = load_role(role_name)
+    {
+        session.role_prompt = role.prompt().to_string();
+        session.compress_threshold = role.compress_threshold();
+        session.compress_keep_last = role.compress_keep_last();
+        session.compress_merge = role.compress_merge();
+    }
+
+    session.put_summary_first();
+    session.update_tokens();
+    session.guess_missing_cost();
+
+    Ok(session)
+}
+
+/// Prepare a quit without changing the session or writing a session file.
+///
+/// In particular, the non-quit `save_session` policy must not bypass the
+/// confirmation for a dirty REPL session.  An unnamed save destination is
+/// chosen here, using the same collision-safe archive name as the existing
+/// save path, so commit never needs to ask for another name.
+pub fn plan_quit(
+    session: &Session,
+    session_dir: &Path,
+    is_repl: bool,
+    kind: QuitKind,
+) -> Result<SessionQuitPlan> {
+    let keep = || SessionQuitPlan {
+        action: QuitAction::Keep,
+        session_name: None,
+        session_path: None,
+        is_repl,
+    };
+
+    // DEV/RAM-only sessions are not persisted.  Empty sessions are no-ops
+    // even when some other setting marked them dirty.
+    if session.is_empty() || !session.dirty || !is_repl {
+        return Ok(keep());
+    }
+
+    let action = match kind {
+        QuitKind::Ask => match ui::confirm("Save session?", false) {
+            Some(true) => QuitAction::Save(Some(true)),
+            Some(false) => QuitAction::Discard(Some(false)),
+            None => QuitAction::Cancel(None),
+        },
+        QuitKind::SaveAndQuit => QuitAction::Save(Some(true)),
+    };
+
+    let (session_name, session_path) = match action {
+        QuitAction::Save(_) => match session.name.clone() {
+            Some(name) => {
+                let path = session_dir.join(format!("{name}.yaml"));
+                (Some(name), Some(path))
             }
-            if let Some(cost) = self.total_cost() {
-                data["total_cost_usd"] = format_cost(cost).into();
+            None => {
+                let archive_dir = session_dir.join("_");
+                let dated = dated_name(&archive_dir);
+                let path = archive_dir.join(format!("{dated}.yaml"));
+                (Some(format!("_/{dated}")), Some(path))
             }
-            let notes = self.cost_notes();
-            if !notes.is_empty() {
-                data["cost_note"] = notes.join(", ").into();
-            }
-        }
-        if let Some(max_input_tokens) = self.model().max_input_tokens() {
-            data["max_input_tokens"] = max_input_tokens.into();
-        }
-        if percent != 0.0 {
-            data["context/max"] = format!("{percent}%").into();
-        }
-        data["messages"] = json!(self.messages);
+        },
+        QuitAction::Keep | QuitAction::Discard(_) | QuitAction::Cancel(_) => (None, None),
+    };
 
-        let output = serde_yaml_ng::to_string(&data).with_context(|| {
-            format!(
-                "Unable to show info about session '{}'",
-                self.display_name()
-            )
-        })?;
-        Ok(output)
+    Ok(SessionQuitPlan {
+        action,
+        session_name,
+        session_path,
+        is_repl,
+    })
+}
+
+/// Commit a plan prepared by `plan_quit`.
+///
+/// Only a planned Save writes.  Conversation removal and worker cleanup
+/// belong to the caller; this session-level operation deliberately does
+/// not call the old prompting `exit` path.  Keep, Discard, and Cancel leave
+/// messages and the dirty flag untouched.
+pub fn commit_quit(session: &mut Session, plan: SessionQuitPlan) -> Result<()> {
+    if let QuitAction::Save(_) = plan.action {
+        let session_name = plan
+            .session_name
+            .context("A planned session quit save has no session name")?;
+        let session_path = plan
+            .session_path
+            .context("A planned session quit save has no session path")?;
+        check_session_name(&session_name).map_err(anyhow::Error::msg)?;
+        save_session(session, &session_name, &session_path, plan.is_repl)?;
     }
+    Ok(())
+}
 
-    pub fn set_save_session(&mut self, value: Option<bool>) {
-        if self.save_session != value {
-            self.save_session = value;
-            self.dirty = true;
-        }
-    }
-
-    /// Prepare a quit without changing the session or writing a session file.
-    ///
-    /// In particular, the non-quit `save_session` policy must not bypass the
-    /// confirmation for a dirty REPL session.  An unnamed save destination is
-    /// chosen here, using the same collision-safe archive name as the existing
-    /// save path, so commit never needs to ask for another name.
-    pub fn plan_quit(
-        &self,
-        session_dir: &Path,
-        is_repl: bool,
-        kind: QuitKind,
-    ) -> Result<SessionQuitPlan> {
-        let keep = || SessionQuitPlan {
-            action: QuitAction::Keep,
-            session_name: None,
-            session_path: None,
-            is_repl,
-        };
-
-        // DEV/RAM-only sessions are not persisted.  Empty sessions are no-ops
-        // even when some other setting marked them dirty.
-        if self.is_empty() || !self.dirty || !is_repl {
-            return Ok(keep());
-        }
-
-        let action = match kind {
-            QuitKind::Ask => match ui::confirm("Save session?", false) {
-                Some(true) => QuitAction::Save(Some(true)),
-                Some(false) => QuitAction::Discard(Some(false)),
-                None => QuitAction::Cancel(None),
-            },
-            QuitKind::SaveAndQuit => QuitAction::Save(Some(true)),
-        };
-
-        let (session_name, session_path) = match action {
-            QuitAction::Save(_) => match self.name.clone() {
-                Some(name) => {
-                    let path = session_dir.join(format!("{name}.yaml"));
-                    (Some(name), Some(path))
+pub fn exit_session(session: &mut Session, session_dir: &Path, is_repl: bool) -> Result<()> {
+    let save_policy = session.save_session();
+    if session.dirty && !session.is_empty() && save_policy != Some(false) {
+        let mut session_dir = session_dir.to_path_buf();
+        let session_name = match save_policy {
+            None => {
+                if !is_repl {
+                    return Ok(());
                 }
-                None => {
-                    let archive_dir = session_dir.join("_");
-                    let dated = dated_name(&archive_dir);
-                    let path = archive_dir.join(format!("{dated}.yaml"));
-                    (Some(format!("_/{dated}")), Some(path))
+                if ui::confirm("Save session?", false) != Some(true) {
+                    return Ok(());
                 }
-            },
-            QuitAction::Keep | QuitAction::Discard(_) | QuitAction::Cancel(_) => (None, None),
-        };
-
-        Ok(SessionQuitPlan {
-            action,
-            session_name,
-            session_path,
-            is_repl,
-        })
-    }
-
-    /// Commit a plan prepared by `plan_quit`.
-    ///
-    /// Only a planned Save writes.  Conversation removal and worker cleanup
-    /// belong to the caller; this session-level operation deliberately does
-    /// not call the old prompting `exit` path.  Keep, Discard, and Cancel leave
-    /// messages and the dirty flag untouched.
-    pub fn commit_quit(&mut self, plan: SessionQuitPlan) -> Result<()> {
-        if let QuitAction::Save(_) = plan.action {
-            let session_name = plan
-                .session_name
-                .context("A planned session quit save has no session name")?;
-            let session_path = plan
-                .session_path
-                .context("A planned session quit save has no session path")?;
-            check_session_name(&session_name).map_err(anyhow::Error::msg)?;
-            self.save(&session_name, &session_path, plan.is_repl)?;
-        }
-        Ok(())
-    }
-
-    pub fn exit(&mut self, session_dir: &Path, is_repl: bool) -> Result<()> {
-        let save_session = self.save_session();
-        if self.dirty && !self.is_empty() && save_session != Some(false) {
-            let mut session_dir = session_dir.to_path_buf();
-            let session_name = match save_session {
-                None => {
-                    if !is_repl {
-                        return Ok(());
-                    }
-                    if ui::confirm("Save session?", false) != Some(true) {
-                        return Ok(());
-                    }
-                    match self.name.clone() {
-                        Some(name) => name,
-                        None => {
-                            let Some(name) = ui::ask_valid("Session name:", check_session_name)
-                            else {
-                                return Ok(());
-                            };
-                            name
-                        }
-                    }
-                }
-                Some(true) => match self.name.clone() {
+                match session.name.clone() {
                     Some(name) => name,
                     None => {
-                        session_dir = session_dir.join("_");
-                        ensure_parent_exists(&session_dir).with_context(|| {
-                            format!("Failed to create directory '{}'", session_dir.display())
-                        })?;
-                        dated_name(&session_dir)
+                        let Some(name) = ui::ask_valid("Session name:", check_session_name) else {
+                            return Ok(());
+                        };
+                        name
                     }
-                },
-                Some(false) => unreachable!(),
-            };
-            let session_path = session_dir.join(format!("{session_name}.yaml"));
-            self.save(&session_name, &session_path, is_repl)?;
-        }
-        Ok(())
+                }
+            }
+            Some(true) => match session.name.clone() {
+                Some(name) => name,
+                None => {
+                    session_dir = session_dir.join("_");
+                    ensure_parent_exists(&session_dir).with_context(|| {
+                        format!("Failed to create directory '{}'", session_dir.display())
+                    })?;
+                    dated_name(&session_dir)
+                }
+            },
+            Some(false) => unreachable!(),
+        };
+        let session_path = session_dir.join(format!("{session_name}.yaml"));
+        save_session(session, &session_name, &session_path, is_repl)?;
+    }
+    Ok(())
+}
+
+pub fn save_session(
+    session: &mut Session,
+    session_name: &str,
+    session_path: &Path,
+    is_repl: bool,
+) -> Result<()> {
+    ensure_parent_exists(session_path)?;
+
+    session.path = Some(session_path.display().to_string());
+
+    let content = serde_yaml_ng::to_string(&session)
+        .with_context(|| format!("Failed to serde session '{}'", session.display_name()))?;
+    write(session_path, content).with_context(|| {
+        format!(
+            "Failed to write session '{}' to '{}'",
+            session.display_name(),
+            session_path.display()
+        )
+    })?;
+
+    if is_repl {
+        say!(Done, "Saved the session to '{}'.", session_path.display());
     }
 
-    pub fn save(&mut self, session_name: &str, session_path: &Path, is_repl: bool) -> Result<()> {
-        ensure_parent_exists(session_path)?;
-
-        self.path = Some(session_path.display().to_string());
-
-        let content = serde_yaml_ng::to_string(&self)
-            .with_context(|| format!("Failed to serde session '{}'", self.display_name()))?;
-        write(session_path, content).with_context(|| {
-            format!(
-                "Failed to write session '{}' to '{}'",
-                self.display_name(),
-                session_path.display()
-            )
-        })?;
-
-        if is_repl {
-            say!(Done, "Saved the session to '{}'.", session_path.display());
-        }
-
-        if self.name.as_deref() != Some(session_name) {
-            self.name = Some(session_name.to_string());
-        }
-
-        self.dirty = false;
-
-        Ok(())
+    if session.name.as_deref() != Some(session_name) {
+        session.name = Some(session_name.to_string());
     }
 
-    pub fn guard_empty(&self) -> Result<()> {
-        if !self.is_empty() {
-            bail!(
-                "Cannot perform this operation because the session has messages, please `:clear` or `:new` first."
-            );
-        }
-        Ok(())
-    }
+    session.dirty = false;
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -423,11 +371,11 @@ mod tests {
             let mut session = quit_session(Some("planned"), None, dirty, empty);
             let mut plan = None;
             recorder::record(&[], || {
-                plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+                plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
             });
             let plan = plan.unwrap();
             assert_eq!(plan.action, QuitAction::Keep);
-            session.commit_quit(plan).unwrap();
+            commit_quit(&mut session, plan).unwrap();
             assert!(!dir.exists());
             assert_eq!(session.dirty, dirty);
             fs::remove_dir_all(dir).ok();
@@ -446,7 +394,7 @@ mod tests {
                 let session = quit_session(Some("planned"), save_session, true, false);
                 let mut plan = None;
                 recorder::record(&answers, || {
-                    plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+                    plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
                 });
                 let plan = plan.unwrap();
                 assert_eq!(plan.action, expected, "save_session={save_session:?}");
@@ -464,14 +412,14 @@ mod tests {
         let mut session = quit_session(Some("planned"), Some(false), true, false);
         let mut plan = None;
         recorder::record(&["yes"], || {
-            plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+            plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
         });
         let plan = plan.unwrap();
         let path = plan.session_path.clone().unwrap();
         assert_eq!(path, dir.join("planned.yaml"));
         assert!(!path.exists());
 
-        session.commit_quit(plan).unwrap();
+        commit_quit(&mut session, plan).unwrap();
         assert!(path.exists());
         assert!(!session.dirty);
         assert_eq!(session.messages().len(), 1);
@@ -488,11 +436,11 @@ mod tests {
             let mut session = quit_session(Some("planned"), Some(true), true, false);
             let mut plan = None;
             recorder::record(&answers, || {
-                plan = Some(session.plan_quit(&dir, true, QuitKind::Ask).unwrap());
+                plan = Some(plan_quit(&session, &dir, true, QuitKind::Ask).unwrap());
             });
             let plan = plan.unwrap();
             assert_eq!(plan.action, expected);
-            session.commit_quit(plan).unwrap();
+            commit_quit(&mut session, plan).unwrap();
             assert!(session.dirty);
             assert_eq!(session.messages().len(), 1);
             assert_eq!(session.messages()[0].content.to_text(), "unsaved question");
@@ -510,11 +458,7 @@ mod tests {
             let original_messages = session.messages().len();
             let mut plan = None;
             recorder::record(&[], || {
-                plan = Some(
-                    session
-                        .plan_quit(&dir, true, QuitKind::SaveAndQuit)
-                        .unwrap(),
-                );
+                plan = Some(plan_quit(&session, &dir, true, QuitKind::SaveAndQuit).unwrap());
             });
             let plan = plan.unwrap();
             assert_eq!(plan.action, QuitAction::Keep);
@@ -523,7 +467,7 @@ mod tests {
             assert_eq!(session.dirty, dirty);
             assert!(!dir.exists(), "planning must not write");
 
-            recorder::record(&[], || session.commit_quit(plan).unwrap());
+            recorder::record(&[], || commit_quit(&mut session, plan).unwrap());
             assert!(!dir.exists(), "Keep must not write");
             assert_eq!(session.dirty, dirty);
             fs::remove_dir_all(dir).ok();
@@ -537,11 +481,7 @@ mod tests {
             let mut session = quit_session(Some("planned"), save_session, true, false);
             let mut plan = None;
             recorder::record(&[], || {
-                plan = Some(
-                    session
-                        .plan_quit(&dir, true, QuitKind::SaveAndQuit)
-                        .unwrap(),
-                );
+                plan = Some(plan_quit(&session, &dir, true, QuitKind::SaveAndQuit).unwrap());
             });
             let plan = plan.unwrap();
             assert_eq!(plan.action, QuitAction::Save(Some(true)));
@@ -552,7 +492,7 @@ mod tests {
             assert_eq!(session.messages().len(), 1);
             assert!(!dir.exists(), "planning must not write");
 
-            recorder::record(&[], || session.commit_quit(plan).unwrap());
+            recorder::record(&[], || commit_quit(&mut session, plan).unwrap());
             assert!(path.is_file());
             assert!(!session.dirty);
             assert_eq!(session.messages().len(), 1);
@@ -566,11 +506,7 @@ mod tests {
         let mut session = quit_session(Some("planned"), None, true, false);
         let mut plan = None;
         recorder::record(&[], || {
-            plan = Some(
-                session
-                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
-                    .unwrap(),
-            );
+            plan = Some(plan_quit(&session, &dir, true, QuitKind::SaveAndQuit).unwrap());
         });
         let plan = plan.unwrap();
         let path = plan.session_path.clone().unwrap();
@@ -578,7 +514,7 @@ mod tests {
 
         let mut result = None;
         recorder::record(&[], || {
-            result = Some(session.commit_quit(plan));
+            result = Some(commit_quit(&mut session, plan));
         });
         assert!(result.unwrap().is_err());
         assert!(session.dirty);
@@ -593,15 +529,11 @@ mod tests {
         let mut session = quit_session(Some("../escape"), None, true, false);
         let mut plan = None;
         recorder::record(&[], || {
-            plan = Some(
-                session
-                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
-                    .unwrap(),
-            );
+            plan = Some(plan_quit(&session, &dir, true, QuitKind::SaveAndQuit).unwrap());
         });
         let mut result = None;
         recorder::record(&[], || {
-            result = Some(session.commit_quit(plan.unwrap()));
+            result = Some(commit_quit(&mut session, plan.unwrap()));
         });
         assert!(result.unwrap().is_err());
         assert!(session.dirty);
@@ -615,11 +547,7 @@ mod tests {
         let mut session = quit_session(None, Some(false), true, false);
         let mut plan = None;
         recorder::record(&[], || {
-            plan = Some(
-                session
-                    .plan_quit(&dir, true, QuitKind::SaveAndQuit)
-                    .unwrap(),
-            );
+            plan = Some(plan_quit(&session, &dir, true, QuitKind::SaveAndQuit).unwrap());
         });
         let plan = plan.unwrap();
         assert_eq!(plan.action, QuitAction::Save(Some(true)));
@@ -630,7 +558,7 @@ mod tests {
         assert_eq!(session.messages().len(), 1);
         assert!(!dir.exists(), "planning must not create directories");
 
-        recorder::record(&[], || session.commit_quit(plan).unwrap());
+        recorder::record(&[], || commit_quit(&mut session, plan).unwrap());
         assert!(path.is_file());
         assert!(!session.dirty);
         assert!(session.name().is_some_and(|name| name.starts_with("_/")));

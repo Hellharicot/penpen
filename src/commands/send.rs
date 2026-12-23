@@ -4,8 +4,8 @@ use super::{dev, reply};
 use crate::base::AbortSignal;
 use crate::chat::{AppContext, Input, attach, load_attachments};
 use crate::domain::commands::parse::split_args_text;
+use crate::domain::conversation::attachments::Attachments;
 use crate::domain::ui_port::{confirm, show};
-use crate::infra::storage::attachments::Attachments;
 use crate::infra::sys::files::extract_at_mention_paths;
 
 use anyhow::Result;

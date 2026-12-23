@@ -7,7 +7,9 @@ use crate::chat::{AppContext, Conversation, NativeTools, run_turn};
 use crate::domain::config::WorkingMode;
 use crate::infra::client::{InfraClientRuntime, list_models};
 use crate::infra::storage::activity::ChatActivityLog;
-use crate::infra::storage::agents::{agent_description, list_agents};
+use crate::infra::storage::agents::{InfraAgentStore, agent_description, list_agents};
+use crate::infra::storage::attachments::InfraAttachmentLoader;
+use crate::infra::storage::session::InfraSessionStore;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -41,9 +43,14 @@ impl Session {
         root: PathBuf,
     ) -> Result<Self> {
         // Read again for each session, so a new chat has the changes of the configuration.
-        let mut conversation =
-            Conversation::init(WorkingMode::Repl, false, Arc::new(InfraClientRuntime))
-                .context("PenPen is not set up: run `penpen` once in a terminal")?;
+        let mut conversation = Conversation::init(
+            WorkingMode::Repl,
+            false,
+            Arc::new(InfraClientRuntime),
+            Arc::new(InfraAgentStore),
+            Arc::new(InfraSessionStore),
+        )
+        .context("PenPen is not set up: run `penpen` once in a terminal")?;
         conversation.workdir = Some(root.clone());
         conversation
             .use_tools
@@ -61,7 +68,8 @@ impl Session {
         let context = AppContext::new(conversation)
             .with_native_tools(native_tools)
             .with_editor(updates.clone())
-            .with_activity_log(Arc::new(ChatActivityLog::new(id.clone())));
+            .with_activity_log(Arc::new(ChatActivityLog::new(id.clone())))
+            .with_attachment_loader(Arc::new(InfraAttachmentLoader));
         Ok(Self {
             id,
             context,

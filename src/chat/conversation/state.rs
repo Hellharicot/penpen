@@ -3,12 +3,14 @@ use crate::chat::conversation::ContextSize;
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
+use crate::domain::conversation::agents::AgentStore;
+use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::dev_mode::DevMode;
 use crate::domain::conversation::state_flags::StateFlags;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
+use crate::domain::session::store::SessionStore;
 use crate::domain::tools::ToolRegistry;
-use crate::infra::storage::attachments::Attachments;
 
 use anyhow::Result;
 
@@ -43,6 +45,10 @@ pub struct Conversation {
     pub dev: Option<Box<dyn DevMode>>,
     /// Plugged in by the entry point for model lookup, client construction, and debug state.
     pub client_runtime: Arc<dyn ClientRuntime>,
+    /// Plugged in by the entry point for listing, reading, and locating agent files.
+    pub agent_store: Arc<dyn AgentStore>,
+    /// Plugged in by the entry point for loading, saving, exiting, and planning session quits.
+    pub session_store: Arc<dyn SessionStore>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
     /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
@@ -97,6 +103,97 @@ impl ClientRuntime for UnconfiguredClientRuntime {
 }
 
 #[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredAgentStore;
+
+#[cfg(test)]
+impl AgentStore for UnconfiguredAgentStore {
+    fn list_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn list_user_agents(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn agent_text(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn agent_file(&self, name: &str) -> PathBuf {
+        PathBuf::from(format!("{name}.md"))
+    }
+
+    fn seed_user_agent_if_built_in(&self, _name: &str) -> Result<PathBuf> {
+        Err(anyhow::anyhow!("No agent store configured"))
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredSessionStore;
+
+#[cfg(test)]
+impl SessionStore for UnconfiguredSessionStore {
+    fn sessions_dir(&self) -> PathBuf {
+        PathBuf::new()
+    }
+
+    fn list_sessions(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn list_saved_temp_sessions(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn load_session(
+        &self,
+        _name: &str,
+        _path: &std::path::Path,
+        _resolve_model: &mut dyn FnMut(&str) -> Result<Model>,
+        _load_role: &mut dyn FnMut(&str) -> Option<crate::domain::conversation::role::Role>,
+    ) -> Result<Session> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+
+    fn plan_quit(
+        &self,
+        _session: &Session,
+        _is_repl: bool,
+        _kind: crate::domain::session::state::QuitKind,
+    ) -> Result<crate::domain::session::store::SessionQuitPlan> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+
+    fn commit_quit(
+        &self,
+        _session: &mut Session,
+        _plan: crate::domain::session::store::SessionQuitPlan,
+    ) -> Result<()> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+
+    fn exit_session(&self, _session: &mut Session, _is_repl: bool) -> Result<()> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+
+    fn save_session(
+        &self,
+        _session: &mut Session,
+        _session_name: &str,
+        _session_path: &std::path::Path,
+        _is_repl: bool,
+    ) -> Result<()> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+
+    fn new_dated_temp_name(&self) -> Result<String> {
+        Err(anyhow::anyhow!("No session store configured"))
+    }
+}
+
+#[cfg(test)]
 impl Default for Conversation {
     fn default() -> Self {
         Self {
@@ -118,6 +215,8 @@ impl Default for Conversation {
             delegate_subject: None,
             dev: Default::default(),
             client_runtime: Arc::new(UnconfiguredClientRuntime),
+            agent_store: Arc::new(UnconfiguredAgentStore),
+            session_store: Arc::new(UnconfiguredSessionStore),
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -148,6 +247,8 @@ impl Clone for Conversation {
             delegate_subject: self.delegate_subject.clone(),
             dev: self.dev.as_ref().map(|v| v.clone_box()),
             client_runtime: self.client_runtime.clone(),
+            agent_store: self.agent_store.clone(),
+            session_store: self.session_store.clone(),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,
             last_context: self.last_context,
@@ -160,6 +261,18 @@ impl Conversation {
     #[cfg(test)]
     pub fn with_client_runtime(mut self, runtime: Arc<dyn ClientRuntime>) -> Self {
         self.client_runtime = runtime;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_agent_store(mut self, agent_store: Arc<dyn AgentStore>) -> Self {
+        self.agent_store = agent_store;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_session_store(mut self, session_store: Arc<dyn SessionStore>) -> Self {
+        self.session_store = session_store;
         self
     }
 
@@ -209,12 +322,10 @@ impl Conversation {
     }
 
     pub(crate) fn load_session(&self, name: &str, path: &std::path::Path) -> Result<Session> {
-        Session::load(
-            name,
-            path,
-            |model_id| self.retrieve_model(model_id),
-            |role_name| self.retrieve_agent(role_name).ok(),
-        )
+        let mut resolve_model = |model_id: &str| self.retrieve_model(model_id);
+        let mut load_role = |role_name: &str| self.retrieve_agent(role_name).ok();
+        self.session_store
+            .load_session(name, path, &mut resolve_model, &mut load_role)
     }
 
     /// Short display title for this conversation's chat tab:

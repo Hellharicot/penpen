@@ -9,7 +9,6 @@ use crate::chat::{
 use crate::domain::conversation::editor::{Delegated, Editor};
 use crate::domain::tools::truncate_tool_output;
 use crate::domain::ui_port::say;
-use crate::infra::storage::agents::has_agent;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
@@ -24,7 +23,7 @@ fn callable_agents(conversation: &Conversation) -> Vec<String> {
         return vec![];
     }
     let listed = conversation.agent_delegates().into_iter();
-    listed.filter(|v| has_agent(v)).collect()
+    listed.filter(|v| conversation.has_agent(v)).collect()
 }
 
 /// Boxed, as the agent that is called uses tools too.
@@ -147,6 +146,8 @@ fn fresh_context(context: &AppContext) -> AppContext {
         delegate_subject: None,
         dev: None,
         client_runtime: caller.client_runtime.clone(),
+        agent_store: caller.agent_store.clone(),
+        session_store: caller.session_store.clone(),
         last_turn_usage: None,
         is_turn_over: false,
         last_context: None,
@@ -158,6 +159,7 @@ fn fresh_context(context: &AppContext) -> AppContext {
         renderer: context.renderer.clone(),
         editor: editor.map(|v| Arc::new(Delegated(v)) as Arc<dyn Editor>),
         activity_log: context.activity_log.clone(),
+        attachment_loader: context.attachment_loader.clone(),
         ..AppContext::new(conversation)
     }
 }
@@ -201,40 +203,75 @@ async fn run(
 mod tests {
     use super::super::delegate_spec::{DELEGATE, declare, delegate_declaration};
     use super::{delegate, fresh_context};
-    use crate::chat::AppContext;
+    use crate::chat::{AppContext, Conversation};
+    use crate::domain::conversation::agents::AgentStore;
 
     use serde_json::json;
 
-    /// Runs with the agents `boss`, which may call `worker` and `gone`, and `worker`.
-    #[expect(unsafe_code, reason = "sets test-only PENPEN_AGENTS_DIR env var")]
-    async fn with_agents(test: impl AsyncFnOnce(AppContext)) {
-        let dir = std::env::temp_dir().join(format!("penpen-delegate-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for (name, text) in [
-            ("boss", "---\ndelegates: [worker, gone]\n---\nLead."),
-            (
-                "worker",
-                "---\ndescription: Works\ndelegates: [boss]\n---\nWork.",
-            ),
-        ] {
-            std::fs::write(dir.join(format!("{name}.md")), text).unwrap();
+    use std::collections::BTreeMap;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct FakeAgentStore {
+        agents: BTreeMap<String, String>,
+    }
+
+    impl AgentStore for FakeAgentStore {
+        fn list_agents(&self) -> Vec<String> {
+            self.agents.keys().cloned().collect()
         }
-        // SAFETY: tests run on a single thread.
-        unsafe { std::env::set_var("PENPEN_AGENTS_DIR", &dir) };
-        let context = AppContext::default();
+
+        fn list_user_agents(&self) -> Vec<String> {
+            self.list_agents()
+        }
+
+        fn agent_text(&self, name: &str) -> Option<String> {
+            self.agents.get(name).cloned()
+        }
+
+        fn agent_file(&self, name: &str) -> PathBuf {
+            PathBuf::from(format!("{name}.md"))
+        }
+
+        fn seed_user_agent_if_built_in(&self, name: &str) -> anyhow::Result<PathBuf> {
+            Ok(self.agent_file(name))
+        }
+    }
+
+    fn fake_agents() -> Arc<dyn AgentStore> {
+        Arc::new(FakeAgentStore {
+            agents: BTreeMap::from([
+                (
+                    "boss".to_string(),
+                    "---\ndelegates: [worker, gone]\n---\nLead.".to_string(),
+                ),
+                (
+                    "worker".to_string(),
+                    "---\ndescription: Works\ndelegates: [boss]\n---\nWork.".to_string(),
+                ),
+            ]),
+        })
+    }
+
+    /// Runs with the agents `boss`, which may call `worker` and `gone`, and `worker`.
+    async fn with_agents(test: impl AsyncFnOnce(AppContext)) {
+        let conv = Conversation::default().with_agent_store(fake_agents());
+        let context = AppContext::new(conv);
         context.conversation.write().use_agent("boss").unwrap();
         test(context).await;
-        // SAFETY: as above.
-        unsafe { std::env::remove_var("PENPEN_AGENTS_DIR") };
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]
     async fn an_agent_is_told_whom_it_may_call() {
         with_agents(async |context| {
             let conv = context.conversation.read();
-            let declaration =
-                delegate_declaration(conv.is_delegate, conv.agent_delegates()).unwrap();
+            let declaration = delegate_declaration(
+                conv.agent_store.as_ref(),
+                conv.is_delegate,
+                conv.agent_delegates(),
+            )
+            .unwrap();
             assert_eq!(declaration.name, DELEGATE);
             let agent = &declaration.parameters.properties.unwrap()["agent"];
             assert_eq!(agent.enum_value, Some(vec!["worker".to_string()]));
@@ -242,7 +279,7 @@ mod tests {
             assert!(description.ends_with("- worker: Works"), "{description}");
         })
         .await;
-        assert!(declare(&[]).is_none());
+        assert!(declare(fake_agents().as_ref(), &[]).is_none());
     }
 
     #[tokio::test]
@@ -296,11 +333,15 @@ mod tests {
             assert!(callee.renderer.is_some());
             assert!(callee.tool_registry.read().active_toolkits.is_empty());
             callee.conversation.write().use_agent("worker").unwrap();
-            let (is_delegate, delegates) = {
+            let (agent_store, is_delegate, delegates) = {
                 let conv = callee.conversation.read();
-                (conv.is_delegate, conv.agent_delegates())
+                (
+                    conv.agent_store.clone(),
+                    conv.is_delegate,
+                    conv.agent_delegates(),
+                )
             };
-            assert!(delegate_declaration(is_delegate, delegates).is_none());
+            assert!(delegate_declaration(agent_store.as_ref(), is_delegate, delegates).is_none());
             let arguments = json!({"agent": "boss", "task": "x"});
             assert!(delegate(&callee, &arguments, None).await.is_err());
         })

@@ -1,9 +1,8 @@
-//! What goes with a message besides its text: files, directories, URLs, the output of
-//! commands, and the last reply.
+//! Filesystem, URL, command, and loader-protocol adapter for [`Attachments`].
 use crate::base::{
-    InputFile, base64_encode, estimate_token_length, get_patch_extension, is_url, list_input_files,
-    resolve_home_dir, sha256,
+    InputFile, base64_encode, get_patch_extension, is_url, list_input_files, resolve_home_dir,
 };
+use crate::domain::conversation::attachments::{AttachmentLoader, Attachments};
 use crate::infra::sys::{
     MEDIA_URL_EXTENSION, SHELL, fetch_with_loaders, is_loader_protocol, load_file,
     load_protocol_path,
@@ -18,302 +17,138 @@ use std::path::Path;
 
 const IMAGE_EXTS: [&str; 5] = ["png", "jpeg", "jpg", "webp", "gif"];
 
-#[derive(Debug, Clone, Default)]
-pub struct Attachments {
-    /// As the user gave them, with absolute paths.
-    pub(crate) sources: Vec<String>,
-    documents: Vec<Document>,
-    pub(crate) last_reply: Option<String>,
-    /// Images, as data URLs or plain URLs.
-    pub(crate) medias: Vec<String>,
-    /// Where each data URL comes from, by hash.
-    pub(crate) data_urls: HashMap<String, String>,
-    /// Files of directories that are not text.
-    skipped: usize,
-}
+/// Default [`AttachmentLoader`] backed by the filesystem, shell, HTTP loaders, and protocols.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InfraAttachmentLoader;
 
-#[derive(Debug, Clone)]
-struct Document {
-    kind: &'static str,
-    path: String,
-    contents: String,
-    /// What an editor shares keeps its name, even alone: it says where it comes from.
-    keeps_name: bool,
-}
-
-impl Attachments {
-    pub fn extend(&mut self, added: Self) {
-        let is_new = |v: &Document| !self.documents.iter().any(|old| old.path == v.path);
-        let documents: Vec<_> = added.documents.into_iter().filter(is_new).collect();
-        self.documents.extend(documents);
-        for src in added.sources {
-            if !self.sources.contains(&src) {
-                self.sources.push(src);
-            }
-        }
-        self.medias.extend(added.medias);
-        self.data_urls.extend(added.data_urls);
-        self.last_reply = added.last_reply.or(self.last_reply.take());
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.sources.is_empty()
-            && self.documents.is_empty()
-            && self.medias.is_empty()
-            && self.last_reply.is_none()
-    }
-
-    /// Removes a previously attached source by exact or relative path match.
-    pub fn detach(&mut self, target: &str) -> bool {
-        let before = self.sources.len();
-        let target_abs = std::path::absolute(target)
-            .ok()
-            .map(|p| p.display().to_string());
-        self.sources
-            .retain(|s| s != target && target_abs.as_deref() != Some(s.as_str()));
-        if self.sources.len() == before {
-            return false;
-        }
-        if target == "%%" {
-            self.last_reply = None;
-        }
-        let target_norm = target.strip_prefix("./").unwrap_or(target);
-        self.documents.retain(|d| {
-            d.path != target
-                && d.path != target_norm
-                && target_abs.as_deref() != Some(d.path.as_str())
-        });
-        let removed_hashes: Vec<String> = self
-            .data_urls
-            .iter()
-            .filter(|(_, src)| {
-                src.as_str() == target
-                    || src.as_str() == target_norm
-                    || target_abs.as_deref() == Some(src.as_str())
-            })
-            .map(|(h, _)| h.clone())
-            .collect();
-        for h in &removed_hashes {
-            self.data_urls.remove(h);
-        }
-        if !removed_hashes.is_empty() {
-            self.medias
-                .retain(|url| self.data_urls.contains_key(&sha256(url)));
-        }
-        true
-    }
-
-    /// One file, by its path alone: never a pattern, a command or an address.
-    /// With `lines`, only these, from 1.
-    pub async fn attach_file(
-        &mut self,
-        loaders: &HashMap<String, String>,
-        path: &Path,
-        lines: Option<(usize, usize)>,
-    ) -> Result<()> {
-        let name = path.display().to_string();
-        if is_image(&name) {
-            self.add_media(&name, read_image(&name)?);
-            self.sources.push(name);
-            return Ok(());
-        }
-        let mut contents = load_file(loaders, &name)
-            .await
-            .with_context(|| format!("Unable to read file '{name}'"))?;
-        if let Some((start, end)) = lines {
-            let all = contents.split_inclusive('\n');
-            let chosen: String = all.skip(start - 1).take(end - start + 1).collect();
-            if chosen.is_empty() {
-                bail!("'{name}' has no line {start}");
-            }
-            contents = chosen;
-        }
-        self.attach_text(&name, contents, lines);
-        Ok(())
-    }
-
-    /// A text that has a name, such as a selection in an editor, with the lines it was in.
-    pub fn attach_text(&mut self, name: &str, text: String, lines: Option<(usize, usize)>) {
-        let name = match lines {
-            Some((start, end)) if start == end => format!("{name}, line {start}"),
-            Some((start, end)) => format!("{name}, lines {start}-{end}"),
-            None => name.to_string(),
-        };
-        self.documents.push(Document {
-            kind: "FILE",
-            path: name.clone(),
-            contents: text,
-            keeps_name: true,
-        });
-        self.sources.push(name);
-    }
-
-    pub fn sources(&self) -> &[String] {
-        &self.sources
-    }
-
-    /// The agents of CODE mode only take text.
-    pub fn text_message(&self, text: &str) -> Result<String> {
-        self.check_text_only()?;
-        Ok(self.message(text))
-    }
-
-    pub(crate) fn check_text_only(&self) -> Result<()> {
-        if !self.medias.is_empty() {
-            bail!("The agents of CODE mode cannot take images");
-        }
-        Ok(())
-    }
-
-    pub async fn load_with(
+#[async_trait::async_trait]
+impl AttachmentLoader for InfraAttachmentLoader {
+    async fn load(
+        &self,
         loaders: &HashMap<String, String>,
         last_reply: Option<String>,
         sources: Vec<String>,
-    ) -> Result<Self> {
-        let mut loaded = Self::default();
-        let mut seen = IndexSet::new();
-        for source in sources {
-            let mut source = source;
-            let mut full_source = source.clone();
-            if is_path(loaders, &source) {
-                source = resolve_home_dir(&source);
-                let full_path = std::path::absolute(&source)
-                    .with_context(|| format!("Invalid path '{source}'"))?;
-                full_source = full_path.display().to_string();
-            }
-            if seen.insert(full_source) {
-                loaded
-                    .add(loaders, &last_reply, &source)
-                    .await
-                    .with_context(|| format!("Failed to load '{source}'"))?;
-            }
-        }
-        loaded.sources = seen.into_iter().collect();
-        Ok(loaded)
+    ) -> Result<Attachments> {
+        load_with(loaders, last_reply, sources).await
     }
+}
 
-    async fn add(
-        &mut self,
-        loaders: &HashMap<String, String>,
-        last_reply: &Option<String>,
-        source: &str,
-    ) -> Result<()> {
-        if source == "%%" {
-            self.last_reply = last_reply.clone();
-            if self.last_reply.is_none() {
-                bail!("No last reply found");
-            }
-        } else if let Some(command) = as_command(source) {
-            self.add_document("CMD", command, run_shell_command(command));
-        } else if is_url(source) {
-            if source.ends_with("**") {
-                bail!("Invalid website");
-            }
-            let (contents, extension) = fetch_with_loaders(loaders, source, true).await?;
-            if extension == MEDIA_URL_EXTENSION {
-                self.add_media(source, contents);
-            } else {
-                self.add_document("URL", source, contents);
-            }
-        } else if is_loader_protocol(loaders, source) {
-            for document in load_protocol_path(loaders, source)? {
-                self.add_document("FROM", &document.path, document.contents);
-            }
+/// One file, by its path alone: never a pattern, a command or an address.
+/// With `lines`, only these, from 1.
+pub async fn attach_file(
+    attachments: &mut Attachments,
+    loaders: &HashMap<String, String>,
+    path: &Path,
+    lines: Option<(usize, usize)>,
+) -> Result<()> {
+    let name = path.display().to_string();
+    if is_image(&name) {
+        attachments.add_media(&name, read_image(&name)?);
+        attachments.sources.push(name);
+        return Ok(());
+    }
+    let mut contents = load_file(loaders, &name)
+        .await
+        .with_context(|| format!("Unable to read file '{name}'"))?;
+    if let Some((start, end)) = lines {
+        let all = contents.split_inclusive('\n');
+        let chosen: String = all.skip(start - 1).take(end - start + 1).collect();
+        if chosen.is_empty() {
+            bail!("'{name}' has no line {start}");
+        }
+        contents = chosen;
+    }
+    attachments.attach_text(&name, contents, lines);
+    Ok(())
+}
+
+pub async fn load_with(
+    loaders: &HashMap<String, String>,
+    last_reply: Option<String>,
+    sources: Vec<String>,
+) -> Result<Attachments> {
+    let mut loaded = Attachments::default();
+    let mut seen = IndexSet::new();
+    for source in sources {
+        let mut source = source;
+        let mut full_source = source.clone();
+        if is_path(loaders, &source) {
+            source = resolve_home_dir(&source);
+            let full_path =
+                std::path::absolute(&source).with_context(|| format!("Invalid path '{source}'"))?;
+            full_source = full_path.display().to_string();
+        }
+        if seen.insert(full_source) {
+            add(&mut loaded, loaders, &last_reply, &source)
+                .await
+                .with_context(|| format!("Failed to load '{source}'"))?;
+        }
+    }
+    loaded.set_sources(seen.into_iter().collect());
+    Ok(loaded)
+}
+
+async fn add(
+    loaded: &mut Attachments,
+    loaders: &HashMap<String, String>,
+    last_reply: &Option<String>,
+    source: &str,
+) -> Result<()> {
+    if source == "%%" {
+        loaded.set_last_reply(last_reply.clone());
+        if loaded.last_reply.is_none() {
+            bail!("No last reply found");
+        }
+    } else if let Some(command) = as_command(source) {
+        loaded.add_document("CMD", command, run_shell_command(command));
+    } else if is_url(source) {
+        if source.ends_with("**") {
+            bail!("Invalid website");
+        }
+        let (contents, extension) = fetch_with_loaders(loaders, source, true).await?;
+        if extension == MEDIA_URL_EXTENSION {
+            loaded.add_media(source, contents);
         } else {
-            self.add_files(loaders, source).await?;
+            loaded.add_document("URL", source, contents);
         }
-        Ok(())
+    } else if is_loader_protocol(loaders, source) {
+        for document in load_protocol_path(loaders, source)? {
+            loaded.add_document("FROM", &document.path, document.contents);
+        }
+    } else {
+        add_files(loaded, loaders, source).await?;
     }
+    Ok(())
+}
 
-    async fn add_files(&mut self, loaders: &HashMap<String, String>, path: &str) -> Result<()> {
-        for InputFile { path, is_chosen } in list_input_files(path)? {
-            let path = path.strip_prefix("./").unwrap_or(&path).to_string();
-            if self.documents.iter().any(|v| v.path == path) {
-                continue;
+async fn add_files(
+    loaded: &mut Attachments,
+    loaders: &HashMap<String, String>,
+    path: &str,
+) -> Result<()> {
+    for InputFile { path, is_chosen } in list_input_files(path)? {
+        let path = path.strip_prefix("./").unwrap_or(&path).to_string();
+        if loaded.has_document(&path) {
+            continue;
+        }
+        // A directory is there for its text: only what was asked for by name or
+        // extension can be an image, or an error.
+        if is_image(&path) {
+            match is_chosen {
+                true => loaded.add_media(&path, read_image(&path)?),
+                false => loaded.inc_skipped(),
             }
-            // A directory is there for its text: only what was asked for by name or
-            // extension can be an image, or an error.
-            if is_image(&path) {
-                match is_chosen {
-                    true => self.add_media(&path, read_image(&path)?),
-                    false => self.skipped += 1,
-                }
-                continue;
+            continue;
+        }
+        match load_file(loaders, &path).await {
+            Ok(contents) => loaded.add_document("FILE", &path, contents),
+            Err(err) if is_chosen => {
+                return Err(err).with_context(|| format!("Unable to read file '{path}'"));
             }
-            match load_file(loaders, &path).await {
-                Ok(contents) => self.add_document("FILE", &path, contents),
-                Err(err) if is_chosen => {
-                    return Err(err).with_context(|| format!("Unable to read file '{path}'"));
-                }
-                Err(_) => self.skipped += 1,
-            }
+            Err(_) => loaded.inc_skipped(),
         }
-        Ok(())
     }
-
-    fn add_document(&mut self, kind: &'static str, path: &str, contents: String) {
-        self.documents.push(Document {
-            kind,
-            path: path.to_string(),
-            contents,
-            keeps_name: false,
-        });
-    }
-
-    fn add_media(&mut self, source: &str, url: String) {
-        self.data_urls.insert(sha256(&url), source.to_string());
-        self.medias.push(url);
-    }
-
-    /// The message to send: the text of the user, then what is attached.
-    pub(crate) fn message(&self, text: &str) -> String {
-        let mut parts = vec![];
-        if !text.is_empty() {
-            parts.push(text.to_string());
-        }
-        if let Some(last_reply) = &self.last_reply {
-            parts.push(format!("\n{last_reply}"));
-        }
-        let is_alone = self.documents.len() == 1 && text.is_empty();
-        for Document {
-            kind,
-            path,
-            contents,
-            keeps_name,
-        } in &self.documents
-        {
-            parts.push(match is_alone && !keeps_name {
-                true => format!("\n{contents}"),
-                false => format!("\n============ {kind}: {path} ============\n{contents}"),
-            });
-        }
-        parts.join("\n")
-    }
-
-    pub(crate) fn summary(&self) -> String {
-        let count = |n: usize, name: &str| match n {
-            0 => None,
-            1 => Some(format!("1 {name}")),
-            n => Some(format!("{n} {name}s")),
-        };
-        let parts = [
-            count(self.documents.len(), "document"),
-            count(self.medias.len(), "image"),
-            self.last_reply.as_ref().map(|_| "the last reply".into()),
-        ];
-        let parts: Vec<_> = parts.into_iter().flatten().collect();
-        let mut summary = match parts.is_empty() {
-            true => "Nothing attached".to_string(),
-            false => {
-                let tokens = estimate_token_length(&self.message(""));
-                format!("Attached {}, about {tokens} tokens", parts.join(", "))
-            }
-        };
-        if let Some(skipped) = count(self.skipped, "file") {
-            summary.push_str(&format!(" ({skipped} skipped: not text)"));
-        }
-        summary
-    }
+    Ok(())
 }
 
 fn is_path(loaders: &HashMap<String, String>, source: &str) -> bool {
@@ -366,7 +201,8 @@ fn read_image(path: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Attachments;
+    use super::load_with;
+    use crate::domain::conversation::attachments::Attachments;
 
     use std::collections::HashMap;
     use std::fs;
@@ -394,11 +230,11 @@ mod tests {
 
     async fn load(dir: &Path, sources: &[&str]) -> anyhow::Result<Attachments> {
         let sources = sources.iter().map(|v| dir.join(v).display().to_string());
-        Attachments::load_with(&HashMap::new(), None, sources.collect()).await
+        load_with(&HashMap::new(), None, sources.collect()).await
     }
 
     fn names(dir: &Path, loaded: &Attachments) -> Vec<String> {
-        let names = loaded.documents.iter().map(|v| {
+        let names = loaded.documents().iter().map(|v| {
             let path = Path::new(&v.path).strip_prefix(dir).unwrap();
             path.display().to_string().replace('\\', "/")
         });
@@ -411,7 +247,7 @@ mod tests {
         let loaded = load(&dir, &[""]).await.unwrap();
         assert_eq!(names(&dir, &loaded), ["Cargo.toml", "src/main.rs"]);
         assert!(loaded.medias.is_empty());
-        assert_eq!(loaded.skipped, 2);
+        assert_eq!(loaded.skipped(), 2);
         let summary = loaded.summary();
         assert!(
             summary.starts_with("Attached 2 documents, about "),
@@ -441,6 +277,22 @@ mod tests {
             let err = load(&dir, &[missing]).await.unwrap_err();
             assert!(format!("{err:#}").contains(missing), "{err:#}");
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn duplicate_sources_are_deduplicated_and_formatted() {
+        let dir = project("attach-dedup");
+        let path = dir.join("Cargo.toml").display().to_string();
+        let loaded = load_with(&HashMap::new(), None, vec![path.clone(), path.clone()])
+            .await
+            .unwrap();
+        assert_eq!(loaded.sources(), std::slice::from_ref(&path));
+        assert_eq!(
+            loaded.message("explain"),
+            format!("explain\n\n============ FILE: {path} ============\n[package]")
+        );
+        assert_eq!(loaded.message(""), "\n[package]");
         fs::remove_dir_all(dir).unwrap();
     }
 }

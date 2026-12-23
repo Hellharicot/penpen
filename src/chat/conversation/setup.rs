@@ -2,6 +2,8 @@ use crate::chat::Conversation;
 use crate::domain::client::ClientRuntime;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{ModelDefaults, Settings};
+use crate::domain::conversation::agents::AgentStore;
+use crate::domain::session::store::SessionStore;
 use crate::domain::tools::Toolkit;
 use crate::infra::storage::file::load_settings;
 use crate::infra::storage::paths;
@@ -18,6 +20,8 @@ impl Conversation {
     pub(in crate::chat) fn from_parts(
         (settings, defaults): (Settings, ModelDefaults),
         client_runtime: Arc<dyn ClientRuntime>,
+        agent_store: Arc<dyn AgentStore>,
+        session_store: Arc<dyn SessionStore>,
     ) -> Self {
         let use_tools = settings.tools.read().use_tools.clone();
         Self {
@@ -39,6 +43,8 @@ impl Conversation {
             delegate_subject: None,
             dev: Default::default(),
             client_runtime,
+            agent_store,
+            session_store,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -50,8 +56,11 @@ impl Conversation {
         working_mode: WorkingMode,
         info_flag: bool,
         client_runtime: Arc<dyn ClientRuntime>,
+        agent_store: Arc<dyn AgentStore>,
+        session_store: Arc<dyn SessionStore>,
     ) -> Result<Self> {
-        let mut config = Self::from_parts(load_settings()?, client_runtime);
+        let mut config =
+            Self::from_parts(load_settings()?, client_runtime, agent_store, session_store);
         UiState::load(&paths::ui_state_file()).apply_to_settings(&config.settings);
         config
             .client_runtime

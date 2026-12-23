@@ -5,6 +5,7 @@ use crate::chat::Conversation;
 use crate::domain::client::{Client, FunctionDeclaration, Model, SseEvent, ToolCall, ToolResult};
 use crate::domain::config::settings::{DisplaySettings, Settings, Shared};
 use crate::domain::conversation::activity::ActivityLog;
+use crate::domain::conversation::attachments::AttachmentLoader;
 use crate::domain::conversation::editor::Editor;
 use crate::domain::tools::{ToolRegistry, Toolkit};
 
@@ -81,6 +82,8 @@ pub struct AppContext {
     pub editor: Option<Arc<dyn Editor>>,
     /// Optional activity log target (used by ACP and the CLI/TUI runtime).
     pub activity_log: Option<Arc<dyn ActivityLog>>,
+    /// Optional loader for files, directories, URLs, commands, and loader protocols.
+    pub attachment_loader: Option<Arc<dyn AttachmentLoader>>,
 }
 
 impl AppContext {
@@ -92,6 +95,7 @@ impl AppContext {
             renderer: None,
             editor: None,
             activity_log: None,
+            attachment_loader: None,
             conversation: Arc::new(RwLock::new(conversation)),
         }
     }
@@ -149,6 +153,11 @@ impl AppContext {
         self
     }
 
+    pub fn with_attachment_loader(mut self, attachment_loader: Arc<dyn AttachmentLoader>) -> Self {
+        self.attachment_loader = Some(attachment_loader);
+        self
+    }
+
     pub fn take_activity_log_dir_if_enabled(&self) -> Option<PathBuf> {
         let dir = self.activity_log.as_ref()?.take_dir()?;
         self.settings.chat.read().activity_log.then_some(dir)
@@ -189,6 +198,8 @@ impl AppContext {
             fallback_model,
             workdir,
             client_runtime,
+            agent_store,
+            session_store,
         ) = {
             let base = self.conversation.read();
             (
@@ -201,6 +212,8 @@ impl AppContext {
                 base.model.clone(),
                 base.workdir.clone(),
                 base.client_runtime.clone(),
+                base.agent_store.clone(),
+                base.session_store.clone(),
             )
         };
         let model = if !chat_model.is_empty() {
@@ -229,6 +242,8 @@ impl AppContext {
             delegate_subject: None,
             dev: None,
             client_runtime,
+            agent_store,
+            session_store,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -242,6 +257,7 @@ impl AppContext {
             renderer: self.renderer.clone(),
             editor: self.editor.clone(),
             activity_log: self.activity_log.clone(),
+            attachment_loader: self.attachment_loader.clone(),
             conversation: Arc::new(RwLock::new(conv)),
         }
     }

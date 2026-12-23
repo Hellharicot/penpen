@@ -1,7 +1,7 @@
 //! Summarizing and compressing long CHAT and CODE sessions.
 use crate::base::icons::WORKING;
 use crate::base::strip_think_tag;
-use crate::chat::{AppContext, Conversation, Input, Role, RoleLike, chat_completions};
+use crate::chat::{AppContext, Input, Role, RoleLike, chat_completions};
 use crate::domain::client::{MessageContent, MessageRole, Model};
 use crate::domain::conversation::usage::Request;
 use crate::domain::session::compress::{
@@ -91,9 +91,18 @@ pub(in crate::chat) fn wrap_session_state(summary: &str) -> String {
     format!("{SESSION_STATE_OPEN_TAG}\n{trimmed}\n{SESSION_STATE_CLOSE_TAG}")
 }
 
-fn prompt_of(role: Option<&str>, default: &str) -> Result<String> {
+fn prompt_of(
+    agent_store: &dyn crate::domain::conversation::agents::AgentStore,
+    role: Option<&str>,
+    default: &str,
+) -> Result<String> {
     match role {
-        Some(agent) => Conversation::agent_prompt(agent),
+        Some(agent) => {
+            let Some(text) = agent_store.agent_text(agent) else {
+                bail!("Unknown agent `{agent}`");
+            };
+            Ok(Role::new(agent, &text).prompt().to_string())
+        }
         None => Ok(default.to_string()),
     }
 }
@@ -249,7 +258,12 @@ pub(crate) async fn summarize_for_compression(
     compress_merge: bool,
 ) -> Result<String> {
     let summarize_role = config.settings.sessions.read().summarize_agent.clone();
-    let prompt = prompt_of(summarize_role.as_deref(), SUMMARIZE_PROMPT)?;
+    let agent_store = config.conversation.read().agent_store.clone();
+    let prompt = prompt_of(
+        agent_store.as_ref(),
+        summarize_role.as_deref(),
+        SUMMARIZE_PROMPT,
+    )?;
     let transcript = format_compress_transcript(messages);
     let previous_block = compressed_messages
         .iter()
@@ -297,7 +311,8 @@ pub(crate) async fn summarize_for_compression(
     match previous_block.filter(|_| compress_merge) {
         Some(block_a) => {
             let merge_role = config.settings.sessions.read().merge_agent.clone();
-            let merge_prompt = prompt_of(merge_role.as_deref(), MERGE_PROMPT)?;
+            let merge_prompt =
+                prompt_of(agent_store.as_ref(), merge_role.as_deref(), MERGE_PROMPT)?;
             let merge_input = alone(&format!(
                 "{merge_prompt}\n<block_a>\n{block_a}\n</block_a>\n<block_b>\n{new_block}\n</block_b>"
             ));
@@ -360,4 +375,73 @@ pub(crate) async fn compress_code_session(
     mask_old_tool_outputs(&mut masked_after, mask_keep);
     let tokens_after = model.total_tokens(&masked_after);
     Ok(Some((tokens, tokens_after)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summarize_for_compression;
+    use crate::chat::{AppContext, Conversation};
+    use crate::domain::client::{Message, MessageContent, MessageRole, Model};
+    use crate::domain::conversation::agents::AgentStore;
+
+    use anyhow::Result;
+
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    #[derive(Debug)]
+    struct ReentrantAgentStore {
+        conversation: crate::domain::config::settings::Shared<Conversation>,
+    }
+
+    impl AgentStore for ReentrantAgentStore {
+        fn list_agents(&self) -> Vec<String> {
+            vec!["summarizer".into()]
+        }
+
+        fn list_user_agents(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn agent_text(&self, name: &str) -> Option<String> {
+            // Proves no read guard is held on `conversation` during AgentStore I/O.
+            let guard = self
+                .conversation
+                .try_write()
+                .expect("conversation lock must not be held during AgentStore call");
+            drop(guard);
+            (name == "summarizer").then(|| "Summarize briefly.".to_string())
+        }
+
+        fn agent_file(&self, name: &str) -> PathBuf {
+            PathBuf::from(format!("{name}.md"))
+        }
+
+        fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf> {
+            Ok(self.agent_file(name))
+        }
+    }
+
+    #[tokio::test]
+    async fn summarize_calls_agent_store_without_holding_conversation_lock() {
+        let context = AppContext::default();
+        let store = Arc::new(ReentrantAgentStore {
+            conversation: context.conversation.clone(),
+        });
+        context.conversation.write().agent_store = store;
+        context.settings.sessions.write().summarize_agent = Some("summarizer".into());
+
+        let messages = [Message::new(
+            MessageRole::User,
+            MessageContent::Text("hi".into()),
+        )];
+        let err = summarize_for_compression(&context, &messages, &[], &Model::default(), false)
+            .await
+            .unwrap_err();
+        // Fails later when trying to call the unconfigured LLM runtime, not on the lock or agent lookup.
+        assert!(
+            format!("{err:#}").contains("No client runtime configured"),
+            "{err:#}"
+        );
+    }
 }

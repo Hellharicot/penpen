@@ -2,7 +2,6 @@ use super::set_command::SETTABLE;
 use crate::base::fuzzy_filter;
 use crate::chat::Conversation;
 use crate::domain::config::settings::AutoMode;
-use crate::infra::storage::agents::{list_agents, list_user_agents};
 
 use std::collections::HashSet;
 
@@ -36,7 +35,7 @@ impl Conversation {
                         map_completion_values(self.list_sessions())
                     }
                 }
-                ":agent" | ":a" => map_completion_values(list_agents()),
+                ":agent" | ":a" => map_completion_values(self.agent_store.list_agents()),
                 ":auto" => {
                     let mut opts: Vec<_> = AutoMode::ALL
                         .iter()
@@ -147,7 +146,7 @@ impl Conversation {
             // The only action that takes the name of what is there.
             values = match cmd {
                 ":session" => map_completion_values(self.list_sessions()),
-                ":agent" => map_completion_values(list_user_agents()),
+                ":agent" => map_completion_values(self.agent_store.list_user_agents()),
                 _ => vec![],
             };
         }

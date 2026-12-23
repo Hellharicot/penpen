@@ -5,11 +5,11 @@ use crate::domain::client::{
     ChatCompletionsData, Client, FunctionDeclaration, Message, MessageContent,
     MessageContentToolCalls, MessageRole, Model, ToolResult,
 };
+use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::input_data::InputData;
 use crate::domain::conversation::system_prompt::{patch_messages, patch_messages_with_date};
 use crate::domain::session::messages::{Exchange, mask_old_tool_outputs};
 use crate::domain::session::state::Session;
-use crate::infra::storage::attachments::Attachments;
 
 use anyhow::Result;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -210,6 +210,7 @@ impl Input {
         }
         if self.data.with_agent {
             functions.extend(delegate_declaration(
+                conversation.agent_store.as_ref(),
                 conversation.is_delegate,
                 conversation.agent_delegates(),
             ));

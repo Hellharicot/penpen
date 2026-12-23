@@ -1,9 +1,7 @@
 //! The agent the current session talks with.
-use crate::base::ensure_parent_exists;
 use crate::chat::{Conversation, Role, RoleLike};
+use crate::domain::conversation::agents::check_agent_name;
 use crate::domain::ui_port::{self as ui, say};
-use crate::infra::storage::agents::{agent_text, check_agent_name, has_agent, is_built_in};
-use crate::infra::storage::paths;
 use crate::infra::sys::edit_file;
 
 use anyhow::{Error, Result, anyhow, bail};
@@ -45,7 +43,7 @@ impl Conversation {
         let Some(name) = self.agent_name() else {
             return vec![];
         };
-        let text = agent_text(name).unwrap_or_default();
+        let text = self.agent_store.agent_text(name).unwrap_or_default();
         Role::new(name, &text).delegates().to_vec()
     }
 
@@ -70,7 +68,7 @@ impl Conversation {
 
     /// With its model and reasoning, or else the current ones.
     pub fn retrieve_agent(&self, name: &str) -> Result<Role> {
-        let Some(mut text) = agent_text(name) else {
+        let Some(mut text) = self.agent_store.agent_text(name) else {
             bail!("Unknown agent `{name}`");
         };
         if let Some(workdir) = &self.workdir {
@@ -127,14 +125,7 @@ impl Conversation {
     pub fn upsert_agent(&mut self, name: &str) -> Result<()> {
         // It can come from the file of a session.
         check_agent_name(name).map_err(Error::msg)?;
-        let path = paths::agent_file(name);
-        ensure_parent_exists(&path)?;
-        if !path.exists()
-            && is_built_in(name)
-            && let Some(text) = agent_text(name)
-        {
-            std::fs::write(&path, text)?;
-        }
+        let path = self.agent_store.seed_user_agent_if_built_in(name)?;
         let editor = crate::infra::sys::editor::editor(&self.settings.tui.read())?;
         edit_file(&editor, &path)?;
         if self.working_mode.is_repl() {
@@ -164,7 +155,7 @@ impl Conversation {
             name = answer.ok_or_else(|| anyhow!("The agent was not saved"))?;
         }
         check_agent_name(&name).map_err(Error::msg)?;
-        let path = paths::agent_file(&name);
+        let path = self.agent_store.agent_file(&name);
         let is_repl = self.working_mode.is_repl();
         agent.save(&name, &path, is_repl)?;
         if let Some(session) = self.session.as_mut()
@@ -175,15 +166,7 @@ impl Conversation {
         Ok(())
     }
 
-    /// The system prompt of an agent, without the rest of it.
-    pub fn agent_prompt(name: &str) -> Result<String> {
-        let Some(text) = agent_text(name) else {
-            bail!("Unknown agent `{name}`");
-        };
-        Ok(Role::new(name, &text).prompt().to_string())
-    }
-
-    pub fn has_agent(name: &str) -> bool {
-        has_agent(name)
+    pub fn has_agent(&self, name: &str) -> bool {
+        self.agent_store.has_agent(name)
     }
 }

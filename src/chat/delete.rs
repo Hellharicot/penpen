@@ -62,7 +62,10 @@ mod tests {
     fn what_is_unknown_or_in_use_is_not_deleted() {
         std::fs::create_dir_all(paths::agents_dir()).unwrap();
         std::fs::write(paths::agent_file("in-use"), "prompt").unwrap();
-        let config = AppContext::default();
+        let conv = crate::chat::Conversation::default().with_agent_store(std::sync::Arc::new(
+            crate::infra::storage::agents::InfraAgentStore,
+        ));
+        let config = AppContext::new(conv);
         config
             .conversation
             .write()

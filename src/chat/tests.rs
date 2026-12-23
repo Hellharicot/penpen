@@ -243,7 +243,9 @@ fn an_agent_goes_into_the_session_which_remembers_it() {
 
 #[test]
 fn test_dev_mode_sessions_are_ram_only() {
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     config.working_mode = WorkingMode::Dev;
     {
         let mut cfg = config.clone();
@@ -278,7 +280,9 @@ fn test_dev_mode_sessions_are_ram_only() {
 
 #[tokio::test]
 async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() {
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     config.working_mode = WorkingMode::Dev;
     // A threshold of 1 guarantees need_compress() is true for any non-empty message.
     config.settings.sessions.write().compress_threshold = 1;
@@ -311,7 +315,9 @@ async fn maybe_compress_session_runs_in_dev_mode_and_respects_agent_threshold() 
     );
 
     // An agent with `compress_threshold: 0` disables compression even when global is non-zero.
-    let mut conv = Conversation::default();
+    let mut conv = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     conv.settings.sessions.write().compress_threshold = 1;
     let role = crate::chat::Role::new("coder", "---\ncompress_threshold: 0\n---\nCode.");
     conv.use_agent_obj(role).unwrap();
@@ -424,7 +430,9 @@ fn entering_code_with_the_same_model_restores_client_reasoning() {
 
 #[test]
 fn test_use_session_switches_without_saving() {
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     config.working_mode = WorkingMode::Repl;
     config.use_session(None).unwrap();
     assert_eq!(config.session.as_ref().and_then(|s| s.name()), None);
@@ -474,7 +482,12 @@ fn with_sessions(tag: &str, test: impl FnOnce(&std::path::Path, &mut Conversatio
     std::fs::create_dir_all(&dir).unwrap();
     // SAFETY: tests run on a single thread.
     unsafe { std::env::set_var("PENPEN_SESSIONS_DIR", &dir) };
-    test(&dir, &mut Conversation::default());
+    test(
+        &dir,
+        &mut Conversation::default().with_session_store(std::sync::Arc::new(
+            crate::infra::storage::session::InfraSessionStore,
+        )),
+    );
     // SAFETY: as above.
     unsafe { std::env::remove_var("PENPEN_SESSIONS_DIR") };
     std::fs::remove_dir_all(&base).unwrap();
@@ -522,7 +535,9 @@ fn an_agent_stays_in_the_folder_of_agents() {
     if cfg!(windows) {
         names.extend(["C:out", "C:\\out"]);
     }
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_agent_store(std::sync::Arc::new(
+        crate::infra::storage::agents::InfraAgentStore,
+    ));
     config
         .use_agent_obj(Role::new("mine", "Be brief."))
         .unwrap();
@@ -572,7 +587,9 @@ fn unnamed_sessions_auto_archive_when_save_session_is_true() {
 
 #[test]
 fn test_dev_to_chat_exits_session_as_repl() {
-    let mut config = Conversation::default();
+    let mut config = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     config.working_mode = WorkingMode::Dev;
     config.use_session(None).unwrap();
     assert!(config.session.is_some());
@@ -589,7 +606,13 @@ fn test_dev_to_chat_exits_session_as_repl() {
 fn test_chat_command_applies_the_start_after_dev() {
     std::fs::create_dir_all(paths::agents_dir()).unwrap();
     std::fs::write(paths::agent_file("default"), "test agent").unwrap();
-    let mut config = Conversation::default();
+    let mut config = Conversation::default()
+        .with_agent_store(std::sync::Arc::new(
+            crate::infra::storage::agents::InfraAgentStore,
+        ))
+        .with_session_store(std::sync::Arc::new(
+            crate::infra::storage::session::InfraSessionStore,
+        ));
     config.settings.start.write().session = Some("temp".to_string());
     config.settings.start.write().agent = Some("default".to_string());
     config.working_mode = WorkingMode::Dev;
@@ -662,9 +685,13 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
     let session_path = dir.join("long.yaml");
     let _ = fs::remove_file(&session_path);
 
-    let mut config = Conversation::default().with_client_runtime(std::sync::Arc::new(
-        crate::infra::client::InfraClientRuntime,
-    ));
+    let mut config = Conversation::default()
+        .with_client_runtime(std::sync::Arc::new(
+            crate::infra::client::InfraClientRuntime,
+        ))
+        .with_session_store(std::sync::Arc::new(
+            crate::infra::storage::session::InfraSessionStore,
+        ));
     config.chat_model = "openai:gpt-4o".to_string();
     config.model = Model::new("openai", "gpt-4o");
     {
@@ -717,7 +744,8 @@ fn long_chat_session_has_no_duplicate_date_line_across_turns() {
         session
             .add_message(input.exchange(), &format!("answer {turn}"))
             .unwrap();
-        session.save("long", &session_path, false).unwrap();
+        crate::infra::storage::session::save_session(session, "long", &session_path, false)
+            .unwrap();
     }
 
     let persisted = fs::read_to_string(&session_path).unwrap();
@@ -1075,6 +1103,8 @@ fn model_default_conversation_pins_mistral_models() {
     let config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
     );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
@@ -1100,6 +1130,8 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
             },
         ),
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1131,6 +1163,8 @@ fn code_model_default_uses_the_client_model_reasoning() {
     let mut config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1157,6 +1191,8 @@ fn obj_2_code_mode_default_model_reasoning() {
     let mut config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1189,7 +1225,9 @@ fn obj_5_sessions_dir_is_local() {
 fn new_sessions_and_mode_switches_apply_per_mode_default_auto_mode() {
     use crate::domain::config::settings::{AutoMode, DefaultAutoMode};
 
-    let mut conv = Conversation::default();
+    let mut conv = Conversation::default().with_session_store(std::sync::Arc::new(
+        crate::infra::storage::session::InfraSessionStore,
+    ));
     conv.settings.tui.write().default_auto_mode = DefaultAutoMode {
         chat: AutoMode::Normal,
         code: AutoMode::Test,
@@ -1257,7 +1295,9 @@ fn load_session_resolves_model_through_client_runtime() {
     let path = dir.join("saved.yaml");
     std::fs::write(&path, "model: custom:virtual\nmessages: []\n").unwrap();
 
-    let conv = Conversation::default().with_client_runtime(Arc::new(StubRuntime));
+    let conv = Conversation::default()
+        .with_client_runtime(Arc::new(StubRuntime))
+        .with_session_store(Arc::new(crate::infra::storage::session::InfraSessionStore));
     let session = conv.load_session("saved", &path).unwrap();
     assert_eq!(session.model().id(), "custom:virtual");
 

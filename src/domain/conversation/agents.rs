@@ -1,0 +1,59 @@
+//! Pure agent name rules and port for listing, reading, and locating agent files.
+use crate::domain::conversation::role::Role;
+
+use anyhow::Result;
+
+use std::fmt::Debug;
+use std::path::PathBuf;
+
+/// An agent is a file right in the folder of agents.
+pub fn check_agent_name(name: &str) -> Result<(), String> {
+    let is_plain = !name.is_empty()
+        && !name.contains(['/', '\\'])
+        // `C:name` is on another drive.
+        && !(cfg!(windows) && name.contains(':'));
+    match is_plain {
+        true => Ok(()),
+        false => Err(format!(
+            "Invalid agent name '{name}': it is the name of a file, without its folder"
+        )),
+    }
+}
+
+pub fn is_internal_agent_name(name: &str) -> bool {
+    internal_agent_role(name).is_some()
+}
+
+/// The role of an agent of CODE mode: `dev` for `_dev`. `None` for any other name.
+pub fn internal_agent_role(name: &str) -> Option<&str> {
+    name.strip_prefix('_').filter(|role| !role.is_empty())
+}
+
+/// Port for discovering and accessing built-in and user-defined agents.
+pub trait AgentStore: Debug + Send + Sync {
+    /// Sorted list of available non-internal agents (user + built-in).
+    fn list_agents(&self) -> Vec<String>;
+
+    /// Non-internal agents backed by a user file (deletable).
+    fn list_user_agents(&self) -> Vec<String>;
+
+    /// Whether an agent exists (user file or built-in).
+    fn has_agent(&self, name: &str) -> bool {
+        self.agent_text(name).is_some()
+    }
+
+    /// Raw markdown content of the agent (user override or built-in).
+    fn agent_text(&self, name: &str) -> Option<String>;
+
+    /// Description from the agent's front matter, or empty if absent.
+    fn agent_description(&self, name: &str) -> String {
+        let text = self.agent_text(name).unwrap_or_default();
+        Role::parse(name, &text).description().to_string()
+    }
+
+    /// Path to the user's file for this agent (used for editing, saving, deleting).
+    fn agent_file(&self, name: &str) -> PathBuf;
+
+    /// Ensures the user's agent file parent exists, copying a built-in agent first when absent.
+    fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf>;
+}

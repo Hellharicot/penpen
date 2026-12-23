@@ -95,7 +95,10 @@ pub async fn manage_attachments(config: &AppContext, abort_signal: AbortSignal) 
         Action::Detach(src) => {
             let mut conv = config.conversation.write();
             if let Some(att) = conv.attachments.as_mut() {
-                att.detach(src);
+                let target_abs = std::path::absolute(src)
+                    .ok()
+                    .map(|p| p.display().to_string());
+                att.detach(src, target_abs.as_deref());
                 if att.is_empty() {
                     conv.attachments = None;
                 }

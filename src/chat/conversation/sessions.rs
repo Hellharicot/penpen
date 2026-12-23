@@ -1,13 +1,8 @@
-use crate::base::list_file_names;
 use crate::chat::Conversation;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::QuitKind;
+use crate::domain::session::store::{QuitAction, SessionQuitPlan, check_session_name};
 use crate::domain::session::usage::SOME_WITHOUT_PRICE;
-use crate::infra::storage::paths;
-use crate::infra::storage::session::{
-    QuitAction, SessionQuitPlan, check_session_name, dated_name, default_sessions_dir,
-    list_sessions_in,
-};
 
 use anyhow::{Error, Result, bail};
 
@@ -25,6 +20,12 @@ pub(crate) struct ConversationQuitPlan {
 #[cfg(test)]
 pub(crate) use crate::infra::storage::session::with_test_sessions_dir;
 
+#[cfg(test)]
+pub(crate) fn test_session_store() -> std::sync::Arc<dyn crate::domain::session::store::SessionStore>
+{
+    std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore)
+}
+
 impl ConversationQuitPlan {
     pub(crate) fn is_cancelled(&self) -> bool {
         self.session_plan
@@ -35,7 +36,7 @@ impl ConversationQuitPlan {
 
 impl Conversation {
     pub fn sessions_dir(&self) -> PathBuf {
-        default_sessions_dir()
+        self.session_store.sessions_dir()
     }
 
     pub fn session_file(&self, name: &str) -> PathBuf {
@@ -175,7 +176,8 @@ impl Conversation {
             });
         }
         let session_plan =
-            session.plan_quit(&self.sessions_dir(), self.working_mode.is_repl(), kind)?;
+            self.session_store
+                .plan_quit(session, self.working_mode.is_repl(), kind)?;
         Ok(ConversationQuitPlan {
             session_plan: Some(session_plan),
         })
@@ -192,7 +194,7 @@ impl Conversation {
             return Ok(());
         }
         if let Some(session) = self.session.as_mut() {
-            session.commit_quit(session_plan)?;
+            self.session_store.commit_quit(session, session_plan)?;
         }
         if self.session.take().is_some() {
             self.discontinuous_last_message();
@@ -208,8 +210,8 @@ impl Conversation {
             if self.working_mode.is_dev() {
                 session.set_save_session(Some(false));
             }
-            let sessions_dir = self.sessions_dir();
-            session.exit(&sessions_dir, self.working_mode.is_repl())?;
+            self.session_store
+                .exit_session(&mut session, self.working_mode.is_repl())?;
             self.discontinuous_last_message();
             self.tool_registry.write().active_toolkits.clear();
             self.forget_turn();
@@ -236,11 +238,7 @@ impl Conversation {
                         };
                         chosen
                     }
-                    None => {
-                        let dir = self.sessions_dir().join("_");
-                        paths::ensure_parent_exists(&dir)?;
-                        format!("_/{}", dated_name(&dir))
-                    }
+                    None => self.session_store.new_dated_temp_name()?,
                 },
             },
             None => bail!("No session"),
@@ -248,7 +246,12 @@ impl Conversation {
         check_session_name(&session_name).map_err(Error::msg)?;
         let session_path = self.session_file(&session_name);
         if let Some(session) = self.session.as_mut() {
-            session.save(&session_name, &session_path, self.working_mode.is_repl())?;
+            self.session_store.save_session(
+                session,
+                &session_name,
+                &session_path,
+                self.working_mode.is_repl(),
+            )?;
         }
         Ok(())
     }
@@ -267,11 +270,11 @@ impl Conversation {
 
     /// Those in folders are named `folder/session`.
     pub fn list_sessions(&self) -> Vec<String> {
-        list_sessions_in(&self.sessions_dir())
+        self.session_store.list_sessions()
     }
 
     pub fn list_saved_temp_sessions(&self) -> Vec<String> {
-        list_file_names(self.sessions_dir().join("_"), ".yaml")
+        self.session_store.list_saved_temp_sessions()
     }
 
     pub fn is_compressing_session(&self) -> bool {
@@ -284,7 +287,7 @@ impl Conversation {
 
 #[cfg(test)]
 mod tests {
-    use super::{Conversation, list_sessions_in};
+    use super::Conversation;
     use crate::chat::compress::{
         MERGE_PROMPT, SUMMARIZE_PROMPT, compress_code_session, compress_session,
         format_compress_transcript, wrap_session_state,
@@ -297,8 +300,9 @@ mod tests {
         SESSION_STATE_CLOSE_TAG, SESSION_STATE_OPEN_TAG, extract_session_state_block,
     };
     use crate::domain::session::state::{QuitKind, Session};
+    use crate::domain::session::store::QuitAction;
     use crate::domain::ui_port::recorder;
-    use crate::infra::storage::session::QuitAction;
+    use crate::infra::storage::session::{InfraSessionStore, list_sessions_in};
 
     use std::fs;
     use std::path::PathBuf;
@@ -321,7 +325,8 @@ mod tests {
         save_session: Option<bool>,
         dirty: bool,
     ) -> Conversation {
-        let mut config = Conversation::default();
+        let mut config =
+            Conversation::default().with_session_store(std::sync::Arc::new(InfraSessionStore));
         let mut session = config.new_session(name);
         if dirty {
             // Change the policy once to mark a newly created session dirty,

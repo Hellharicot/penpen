@@ -1590,7 +1590,7 @@ mod tests {
         trim_trailing_editor_newline,
     };
     use crate::base::create_abort_signal;
-    use crate::chat::{AppContext, with_test_sessions_dir};
+    use crate::chat::{AppContext, Conversation, test_session_store, with_test_sessions_dir};
     use crate::commands::run_plain_command;
     use crate::domain::client::{Message, MessageContent, MessageRole};
     use crate::domain::session::state::QuitKind;
@@ -1648,7 +1648,8 @@ mod tests {
         save_session: Option<bool>,
         dirty: bool,
     ) -> AppContext {
-        let context = AppContext::default();
+        let context =
+            AppContext::new(Conversation::default().with_session_store(test_session_store()));
         set_quit_runner_session(&context, name, text, save_session, dirty);
         context
     }
@@ -1789,7 +1790,8 @@ mod tests {
 
     #[test]
     fn tab_registry_isolates_chat_tabs_tracks_titles_and_finds_open_sessions() {
-        let tab1 = AppContext::default();
+        let tab1 =
+            AppContext::new(Conversation::default().with_session_store(test_session_store()));
         tab1.conversation.write().ensure_session();
         tab1.conversation
             .write()
@@ -1839,7 +1841,39 @@ mod tests {
 
     #[test]
     fn new_chat_tab_applies_start_agent_and_preserves_existing_roles() {
-        let base = AppContext::default();
+        #[derive(Debug)]
+        struct FakeAgentStore;
+
+        impl crate::domain::conversation::agents::AgentStore for FakeAgentStore {
+            fn list_agents(&self) -> Vec<String> {
+                vec!["coder".into(), "reviewer".into()]
+            }
+
+            fn list_user_agents(&self) -> Vec<String> {
+                Vec::new()
+            }
+
+            fn agent_text(&self, name: &str) -> Option<String> {
+                match name {
+                    "reviewer" | "coder" => Some(format!("Prompt for {name}")),
+                    _ => None,
+                }
+            }
+
+            fn agent_file(&self, name: &str) -> PathBuf {
+                PathBuf::from(format!("{name}.md"))
+            }
+
+            fn seed_user_agent_if_built_in(&self, name: &str) -> anyhow::Result<PathBuf> {
+                Ok(self.agent_file(name))
+            }
+        }
+
+        let base = AppContext::new(
+            crate::chat::Conversation::default()
+                .with_agent_store(std::sync::Arc::new(FakeAgentStore))
+                .with_session_store(test_session_store()),
+        );
         base.settings.start.write().agent = Some("reviewer".into());
 
         // Fresh unnamed tab inherits `start.agent`.
@@ -2079,7 +2113,8 @@ mod tests {
             let second = quit_runner_tab("second", Some("second unsaved"), None, true);
             let clean = quit_runner_tab("clean", Some("already saved"), None, false);
             let empty = quit_runner_tab("empty", None, None, true);
-            let unnamed = AppContext::default();
+            let unnamed =
+                AppContext::new(Conversation::default().with_session_store(test_session_store()));
             {
                 let mut conversation = unnamed.conversation.write();
                 conversation.ensure_session();

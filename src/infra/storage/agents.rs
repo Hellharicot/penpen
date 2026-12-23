@@ -4,12 +4,16 @@
 //!
 //! Names such as `_dev` belong to the agents of CODE mode, which users can neither list nor
 //! select.
+use crate::base::ensure_parent_exists;
+use crate::domain::conversation::agents::{AgentStore, check_agent_name, is_internal_agent_name};
 use crate::domain::conversation::role::Role;
 use crate::infra::storage::paths;
 
+use anyhow::Result;
+
 use std::collections::BTreeSet;
 use std::fs::{read_dir, read_to_string};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const BUILT_IN: [(&str, &str); 3] = [
     ("coder", include_str!("../../../assets/agents/coder.md")),
@@ -22,6 +26,40 @@ const BUILT_IN: [(&str, &str); 3] = [
         include_str!("../../../assets/agents/reviewer.md"),
     ),
 ];
+
+/// Default [`AgentStore`] backed by built-in agents and `paths::agents_dir()`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InfraAgentStore;
+
+impl AgentStore for InfraAgentStore {
+    fn list_agents(&self) -> Vec<String> {
+        list_agents()
+    }
+
+    fn list_user_agents(&self) -> Vec<String> {
+        list_user_agents()
+    }
+
+    fn agent_text(&self, name: &str) -> Option<String> {
+        agent_text(name)
+    }
+
+    fn agent_file(&self, name: &str) -> PathBuf {
+        paths::agent_file(name)
+    }
+
+    fn seed_user_agent_if_built_in(&self, name: &str) -> Result<PathBuf> {
+        let path = paths::agent_file(name);
+        ensure_parent_exists(&path)?;
+        if !path.exists()
+            && is_built_in(name)
+            && let Some(text) = agent_text(name)
+        {
+            std::fs::write(&path, text)?;
+        }
+        Ok(path)
+    }
+}
 
 /// Sorted by name.
 pub fn list_agents() -> Vec<String> {
@@ -51,27 +89,9 @@ pub fn list_user_agents() -> Vec<String> {
         .collect()
 }
 
-pub fn has_agent(name: &str) -> bool {
-    agent_text(name).is_some()
-}
-
 /// The file of the user, or else the built-in one.
 pub fn agent_text(name: &str) -> Option<String> {
     agent_text_in(&paths::agents_dir(), name)
-}
-
-/// An agent is a file right in the folder of agents.
-pub(crate) fn check_agent_name(name: &str) -> Result<(), String> {
-    let is_plain = !name.is_empty()
-        && !name.contains(['/', '\\'])
-        // `C:name` is on another drive.
-        && !(cfg!(windows) && name.contains(':'));
-    match is_plain {
-        true => Ok(()),
-        false => Err(format!(
-            "Invalid agent name '{name}': it is the name of a file, without its folder"
-        )),
-    }
 }
 
 fn agent_text_in(dir: &Path, name: &str) -> Option<String> {
@@ -93,18 +113,10 @@ pub fn agent_description(name: &str) -> String {
     Role::parse(name, &text).description().to_string()
 }
 
-pub fn is_internal_agent_name(name: &str) -> bool {
-    internal_agent_role(name).is_some()
-}
-
-/// The role of an agent of CODE mode: `dev` for `_dev`. `None` for any other name.
-pub fn internal_agent_role(name: &str) -> Option<&str> {
-    name.strip_prefix('_').filter(|role| !role.is_empty())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{BUILT_IN, agent_text_in, internal_agent_role, list_agents_in};
+    use super::{BUILT_IN, agent_text_in, list_agents_in};
+    use crate::domain::conversation::agents::internal_agent_role;
     use crate::domain::conversation::role::Role;
 
     #[test]

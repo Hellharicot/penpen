@@ -1,7 +1,10 @@
 use crate::domain::client::{Message, Model};
 use crate::domain::conversation::role::{Role, RoleLike};
+use crate::domain::conversation::usage::format_cost;
 
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use std::collections::HashMap;
 
@@ -205,5 +208,79 @@ impl Session {
 
     pub fn update_tokens(&mut self) {
         self.tokens = self.model().total_tokens(&self.messages);
+    }
+
+    pub fn set_save_session(&mut self, value: Option<bool>) {
+        if self.save_session != value {
+            self.save_session = value;
+            self.dirty = true;
+        }
+    }
+
+    pub fn guard_empty(&self) -> Result<()> {
+        if !self.is_empty() {
+            bail!(
+                "Cannot perform this operation because the session has messages, please `:clear` or `:new` first."
+            );
+        }
+        Ok(())
+    }
+
+    pub fn export(&self) -> Result<String> {
+        let mut data = json!({
+            "path": self.path,
+            "model": self.model().id(),
+        });
+        if let Some(temperature) = self.temperature() {
+            data["temperature"] = temperature.into();
+        }
+        if let Some(top_p) = self.top_p() {
+            data["top_p"] = top_p.into();
+        }
+        if let Some(use_tools) = self.use_tools() {
+            data["use_tools"] = use_tools.into();
+        }
+        if let Some(save_session) = self.save_session() {
+            data["save_session"] = save_session.into();
+        }
+        let context = self.context_size();
+        let percent = context.percent();
+        data["context_tokens"] = context.tokens.into();
+        if self.total_input_tokens > 0
+            || self.total_output_tokens > 0
+            || self.subagent_cost_usd > 0.0
+        {
+            data["billed_input_tokens"] = self.total_input_tokens.into();
+            data["billed_cached_tokens"] = self.total_cached_tokens.into();
+            data["billed_output_tokens"] = self.total_output_tokens.into();
+            if self.subagent_input_tokens > 0 || self.subagent_output_tokens > 0 {
+                data["subagent_input_tokens"] = self.subagent_input_tokens.into();
+                data["subagent_cached_tokens"] = self.subagent_cached_tokens.into();
+                data["subagent_output_tokens"] = self.subagent_output_tokens.into();
+                data["subagent_cost_usd"] = format_cost(self.subagent_cost_usd).into();
+            }
+            if let Some(cost) = self.total_cost() {
+                data["total_cost_usd"] = format_cost(cost).into();
+            }
+            let notes = self.cost_notes();
+            if !notes.is_empty() {
+                data["cost_note"] = notes.join(", ").into();
+            }
+        }
+        if let Some(max_input_tokens) = self.model().max_input_tokens() {
+            data["max_input_tokens"] = max_input_tokens.into();
+        }
+        if percent != 0.0 {
+            data["context/max"] = format!("{percent}%").into();
+        }
+        data["messages"] = json!(self.messages);
+
+        let output = serde_yaml_ng::to_string(&data).with_context(|| {
+            format!(
+                "Unable to show info about session '{}'",
+                self.display_name()
+            )
+        })?;
+        Ok(output)
     }
 }
