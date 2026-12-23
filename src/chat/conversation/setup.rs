@@ -2,13 +2,11 @@ use crate::chat::Conversation;
 use crate::domain::client::ClientRuntime;
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{ModelDefaults, Settings};
+use crate::domain::config::store::ConfigStore;
 use crate::domain::conversation::agents::AgentStore;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::Toolkit;
-use crate::infra::storage::file::load_settings;
-use crate::infra::storage::paths;
-use crate::infra::storage::tools::{load_functions, load_toolkits};
-use crate::infra::storage::ui_state::UiState;
+use crate::domain::tools::store::ToolStore;
 use crate::infra::tools::web_fetch::{WEB_FETCH, web_fetch_declaration};
 use crate::infra::tools::web_search::{WEB_SEARCH, search_provider, web_search_declaration};
 
@@ -22,6 +20,8 @@ impl Conversation {
         client_runtime: Arc<dyn ClientRuntime>,
         agent_store: Arc<dyn AgentStore>,
         session_store: Arc<dyn SessionStore>,
+        config_store: Arc<dyn ConfigStore>,
+        tool_store: Arc<dyn ToolStore>,
     ) -> Self {
         let use_tools = settings.tools.read().use_tools.clone();
         Self {
@@ -45,6 +45,8 @@ impl Conversation {
             client_runtime,
             agent_store,
             session_store,
+            config_store,
+            tool_store,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -58,10 +60,19 @@ impl Conversation {
         client_runtime: Arc<dyn ClientRuntime>,
         agent_store: Arc<dyn AgentStore>,
         session_store: Arc<dyn SessionStore>,
+        config_store: Arc<dyn ConfigStore>,
+        tool_store: Arc<dyn ToolStore>,
     ) -> Result<Self> {
-        let mut config =
-            Self::from_parts(load_settings()?, client_runtime, agent_store, session_store);
-        UiState::load(&paths::ui_state_file()).apply_to_settings(&config.settings);
+        let loaded = config_store.load_settings()?;
+        let mut config = Self::from_parts(
+            loaded,
+            client_runtime,
+            agent_store,
+            session_store,
+            config_store,
+            tool_store,
+        );
+        config.config_store.apply_ui_state(&config.settings);
         config
             .client_runtime
             .check_clients(&config.settings.providers.read())?;
@@ -91,8 +102,8 @@ impl Conversation {
     }
 
     pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
-        let mut functions = load_functions(&paths::tools_dir())?;
-        let mut toolkits = load_toolkits(&paths::toolkits_file())?;
+        let mut functions = self.tool_store.load_functions()?;
+        let mut toolkits = self.tool_store.load_toolkits()?;
         functions.add_built_in(web_fetch_declaration());
         let mut web = vec![WEB_FETCH.to_string()];
         // Without a key, it would only give errors to the model.

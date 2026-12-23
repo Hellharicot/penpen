@@ -28,9 +28,10 @@ use crate::infra::storage::activity::GlobalChatActivityLog;
 use crate::infra::storage::agents::{InfraAgentStore, list_agents};
 use crate::infra::storage::attachments::InfraAttachmentLoader;
 use crate::infra::storage::session::InfraSessionStore;
+use crate::infra::storage::tools::InfraToolStore;
 use crate::infra::storage::ui_state::UiState;
 use crate::infra::storage::watcher::{ConfigFiles, ConfigWatcher};
-use crate::infra::storage::{load_env_file, log_config, paths};
+use crate::infra::storage::{InfraConfigStore, load_env_file, log_config, paths};
 use crate::infra::sys::{completion, first_run, model_picker};
 use crate::ui::cli::{Cli, Command, Completers, set_completers};
 use crate::ui::render::TerminalRenderer;
@@ -99,6 +100,8 @@ async fn main() -> Result<()> {
         Arc::new(InfraClientRuntime),
         Arc::new(InfraAgentStore),
         Arc::new(InfraSessionStore),
+        Arc::new(InfraConfigStore),
+        Arc::new(InfraToolStore),
     )?)
     .with_native_tools(Arc::new(HarnessTools))
     .with_renderer(Arc::new(TerminalRenderer))

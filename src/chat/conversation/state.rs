@@ -3,6 +3,7 @@ use crate::chat::conversation::ContextSize;
 use crate::domain::client::{ClientRuntime, Model};
 use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{Settings, Shared};
+use crate::domain::config::store::ConfigStore;
 use crate::domain::conversation::agents::AgentStore;
 use crate::domain::conversation::attachments::Attachments;
 use crate::domain::conversation::dev_mode::DevMode;
@@ -11,6 +12,7 @@ use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::ToolRegistry;
+use crate::domain::tools::store::ToolStore;
 
 use anyhow::Result;
 
@@ -49,6 +51,10 @@ pub struct Conversation {
     pub agent_store: Arc<dyn AgentStore>,
     /// Plugged in by the entry point for loading, saving, exiting, and planning session quits.
     pub session_store: Arc<dyn SessionStore>,
+    /// Plugged in by the entry point for loading config, applying UI state, and locating files.
+    pub config_store: Arc<dyn ConfigStore>,
+    /// Plugged in by the entry point for loading tool declarations and toolkits.
+    pub tool_store: Arc<dyn ToolStore>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
     /// Not persisted: it belongs to the current process.
     pub last_turn_usage: Option<TokenUsage>,
@@ -194,6 +200,38 @@ impl SessionStore for UnconfiguredSessionStore {
 }
 
 #[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredConfigStore;
+
+#[cfg(test)]
+impl ConfigStore for UnconfiguredConfigStore {
+    fn load_settings(&self) -> Result<(Settings, crate::domain::config::settings::ModelDefaults)> {
+        Err(anyhow::anyhow!("No config store configured"))
+    }
+
+    fn apply_ui_state(&self, _settings: &Settings) {}
+
+    fn paths(&self) -> crate::domain::config::store::StoragePaths {
+        crate::domain::config::store::StoragePaths::default()
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
+struct UnconfiguredToolStore;
+
+#[cfg(test)]
+impl ToolStore for UnconfiguredToolStore {
+    fn load_functions(&self) -> Result<crate::domain::tools::registry::Functions> {
+        Ok(crate::domain::tools::registry::Functions::default())
+    }
+
+    fn load_toolkits(&self) -> Result<crate::domain::tools::registry::Toolkits> {
+        Ok(crate::domain::tools::registry::Toolkits::default())
+    }
+}
+
+#[cfg(test)]
 impl Default for Conversation {
     fn default() -> Self {
         Self {
@@ -217,6 +255,8 @@ impl Default for Conversation {
             client_runtime: Arc::new(UnconfiguredClientRuntime),
             agent_store: Arc::new(UnconfiguredAgentStore),
             session_store: Arc::new(UnconfiguredSessionStore),
+            config_store: Arc::new(UnconfiguredConfigStore),
+            tool_store: Arc::new(UnconfiguredToolStore),
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -249,6 +289,8 @@ impl Clone for Conversation {
             client_runtime: self.client_runtime.clone(),
             agent_store: self.agent_store.clone(),
             session_store: self.session_store.clone(),
+            config_store: self.config_store.clone(),
+            tool_store: self.tool_store.clone(),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,
             last_context: self.last_context,
@@ -273,6 +315,18 @@ impl Conversation {
     #[cfg(test)]
     pub fn with_session_store(mut self, session_store: Arc<dyn SessionStore>) -> Self {
         self.session_store = session_store;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_config_store(mut self, config_store: Arc<dyn ConfigStore>) -> Self {
+        self.config_store = config_store;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_tool_store(mut self, tool_store: Arc<dyn ToolStore>) -> Self {
+        self.tool_store = tool_store;
         self
     }
 

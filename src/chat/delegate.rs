@@ -148,6 +148,8 @@ fn fresh_context(context: &AppContext) -> AppContext {
         client_runtime: caller.client_runtime.clone(),
         agent_store: caller.agent_store.clone(),
         session_store: caller.session_store.clone(),
+        config_store: caller.config_store.clone(),
+        tool_store: caller.tool_store.clone(),
         last_turn_usage: None,
         is_turn_over: false,
         last_context: None,

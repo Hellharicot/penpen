@@ -6,10 +6,12 @@ use crate::base::{AbortSignal, new_uuid_v4};
 use crate::chat::{AppContext, Conversation, NativeTools, run_turn};
 use crate::domain::config::WorkingMode;
 use crate::infra::client::{InfraClientRuntime, list_models};
+use crate::infra::storage::InfraConfigStore;
 use crate::infra::storage::activity::ChatActivityLog;
 use crate::infra::storage::agents::{InfraAgentStore, agent_description, list_agents};
 use crate::infra::storage::attachments::InfraAttachmentLoader;
 use crate::infra::storage::session::InfraSessionStore;
+use crate::infra::storage::tools::InfraToolStore;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -49,6 +51,8 @@ impl Session {
             Arc::new(InfraClientRuntime),
             Arc::new(InfraAgentStore),
             Arc::new(InfraSessionStore),
+            Arc::new(InfraConfigStore),
+            Arc::new(InfraToolStore),
         )
         .context("PenPen is not set up: run `penpen` once in a terminal")?;
         conversation.workdir = Some(root.clone());

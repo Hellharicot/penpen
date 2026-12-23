@@ -15,4 +15,5 @@ pub mod watcher;
 mod tests;
 
 pub use self::env::{load_env_file, private_variables};
+pub use self::file::InfraConfigStore;
 pub use self::logging::log_config;

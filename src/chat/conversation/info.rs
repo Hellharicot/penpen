@@ -1,6 +1,5 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
-use crate::infra::storage::{log_config, paths};
 use crate::infra::tools::web_search::search_provider;
 
 use anyhow::Result;
@@ -70,6 +69,7 @@ impl Conversation {
                 sessions.compress_model.clone(),
             )
         };
+        let paths = self.config_store.paths();
         let mut items = vec![
             ("model", role.model().id()),
             (
@@ -135,19 +135,19 @@ impl Conversation {
                 let d = self.settings.tui.read().default_auto_mode;
                 format!("chat={}, code={}", d.chat.name(), d.code.name())
             }),
-            ("config_file", display_path(&paths::config_file())),
-            ("clients_file", display_path(&paths::clients_file())),
+            ("config_file", display_path(&paths.config_file)),
+            ("clients_file", display_path(&paths.clients_file)),
             (
                 "available_models",
-                display_path(&paths::available_models_file()),
+                display_path(&paths.available_models_file),
             ),
-            ("env_file", display_path(&paths::env_file())),
+            ("env_file", display_path(&paths.env_file)),
             ("sessions_dir", display_path(&self.sessions_dir())),
-            ("tools_dir", display_path(&paths::tools_dir())),
-            ("agents_dir", display_path(&paths::agents_dir())),
+            ("tools_dir", display_path(&paths.tools_dir)),
+            ("agents_dir", display_path(&paths.agents_dir)),
         ];
-        if let Some((_, log_path)) = log_config() {
-            items.push(("log_path", display_path(&log_path)));
+        if let Some(log_path) = &paths.log_path {
+            items.push(("log_path", display_path(log_path)));
         }
         items
     }

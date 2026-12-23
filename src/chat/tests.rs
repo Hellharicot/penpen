@@ -1105,6 +1105,8 @@ fn model_default_conversation_pins_mistral_models() {
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
         std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
+        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
+        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
     );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
@@ -1132,6 +1134,8 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
         std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
+        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
+        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1165,6 +1169,8 @@ fn code_model_default_uses_the_client_model_reasoning() {
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
         std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
+        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
+        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1193,6 +1199,8 @@ fn obj_2_code_mode_default_model_reasoning() {
         std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
         std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
+        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
+        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1376,4 +1384,103 @@ fn app_context_dispatches_and_forks_with_client_runtime() {
     );
     assert_eq!(*runtime.initialized.lock().unwrap(), vec!["custom:direct"]);
     assert!(forked.conversation.read().is_debug());
+}
+
+#[test]
+fn config_store_paths_and_tool_store_reload_are_used() {
+    use crate::domain::client::FunctionDeclaration;
+    use crate::domain::config::settings::{ModelDefaults, Settings};
+    use crate::domain::config::store::{ConfigStore, StoragePaths};
+    use crate::domain::tools::registry::{Functions, Toolkit, Toolkits};
+    use crate::domain::tools::store::ToolStore;
+    use indexmap::IndexMap;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct StubConfigStore;
+
+    impl ConfigStore for StubConfigStore {
+        fn load_settings(&self) -> anyhow::Result<(Settings, ModelDefaults)> {
+            Ok((Settings::default(), ModelDefaults::default()))
+        }
+
+        fn apply_ui_state(&self, _settings: &Settings) {}
+
+        fn paths(&self) -> StoragePaths {
+            StoragePaths {
+                config_file: PathBuf::from("/stub/config.yaml"),
+                clients_file: PathBuf::from("/stub/clients.yaml"),
+                available_models_file: PathBuf::from("/stub/available_models.yaml"),
+                env_file: PathBuf::from("/stub/.env"),
+                tools_dir: PathBuf::from("/stub/tools"),
+                agents_dir: PathBuf::from("/stub/agents"),
+                log_path: Some(PathBuf::from("/stub/penpen.log")),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct StubToolStore {
+        tool_name: Mutex<String>,
+    }
+
+    impl ToolStore for StubToolStore {
+        fn load_functions(&self) -> anyhow::Result<Functions> {
+            let name = self.tool_name.lock().unwrap().clone();
+            Ok(Functions::from_declarations(vec![FunctionDeclaration {
+                name,
+                description: "stub tool".into(),
+                parameters: Default::default(),
+            }]))
+        }
+
+        fn load_toolkits(&self) -> anyhow::Result<Toolkits> {
+            let name = self.tool_name.lock().unwrap().clone();
+            let mut map = IndexMap::new();
+            map.insert(
+                "custom".into(),
+                Toolkit {
+                    description: "custom tools".into(),
+                    tools: vec![name],
+                },
+            );
+            Ok(Toolkits::from_map(map))
+        }
+    }
+
+    let tool_store = Arc::new(StubToolStore {
+        tool_name: Mutex::new("alpha".into()),
+    });
+    let mut conv = Conversation::default()
+        .with_config_store(Arc::new(StubConfigStore))
+        .with_tool_store(tool_store.clone());
+
+    let info = conv.sysinfo().unwrap();
+    for expected in [
+        "/stub/config.yaml",
+        "/stub/clients.yaml",
+        "/stub/available_models.yaml",
+        "/stub/.env",
+        "/stub/tools",
+        "/stub/agents",
+        "/stub/penpen.log",
+    ] {
+        assert!(info.contains(expected), "missing {expected} in:\n{info}");
+    }
+
+    conv.load_functions().unwrap();
+    {
+        let registry = conv.tool_registry.read();
+        assert!(registry.functions.contains("alpha"));
+        assert!(registry.toolkits.contains_user("custom"));
+        assert!(registry.toolkits.get("web").is_some());
+    }
+
+    *tool_store.tool_name.lock().unwrap() = "beta".into();
+    conv.load_functions().unwrap();
+    let registry = conv.tool_registry.read();
+    assert!(!registry.functions.contains("alpha"));
+    assert!(registry.functions.contains("beta"));
+    assert!(registry.toolkits.contains_tool("beta"));
 }

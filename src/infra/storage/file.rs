@@ -1,7 +1,9 @@
 //! `config.yaml`: how PenPen behaves. Each group is a part of `Settings`, or goes to
 //! several.
 use super::clients::{ClientsFile, nullable, parse_yaml};
+use super::logging::log_config;
 use super::paths;
+use super::ui_state::UiState;
 use crate::base::style::{ColorsConfig, Palette};
 use crate::base::{NO_COLOR, get_env_name};
 use crate::domain::config::settings::{
@@ -9,6 +11,7 @@ use crate::domain::config::settings::{
     FileSettings, HarnessSettings, ModelDefaults, ProviderSettings, RunFlags, SessionSettings,
     Settings, StartSettings, StatusSegment, ToolSettings, TuiSettings,
 };
+use crate::domain::config::store::{ConfigStore, StoragePaths};
 
 use anyhow::{Context, Result, bail};
 use parking_lot::RwLock;
@@ -114,6 +117,32 @@ impl Default for RequestsGroup {
 
 fn shared<T>(part: T) -> Arc<RwLock<T>> {
     Arc::new(RwLock::new(part))
+}
+
+/// Default [`ConfigStore`] backed by `config.yaml`, `clients.yaml`, `ui_state.yaml`, and log paths.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InfraConfigStore;
+
+impl ConfigStore for InfraConfigStore {
+    fn load_settings(&self) -> Result<(Settings, ModelDefaults)> {
+        load_settings()
+    }
+
+    fn apply_ui_state(&self, settings: &Settings) {
+        UiState::load(&paths::ui_state_file()).apply_to_settings(settings);
+    }
+
+    fn paths(&self) -> StoragePaths {
+        StoragePaths {
+            config_file: paths::config_file(),
+            clients_file: paths::clients_file(),
+            available_models_file: paths::available_models_file(),
+            env_file: paths::env_file(),
+            tools_dir: paths::tools_dir(),
+            agents_dir: paths::agents_dir(),
+            log_path: log_config().map(|(_, path)| path),
+        }
+    }
 }
 
 /// The settings of `config.yaml` and `clients.yaml`. Both can be missing.

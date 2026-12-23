@@ -1,12 +1,28 @@
 //! Filesystem loading of tool declarations and toolkit definitions.
+use super::paths;
 use crate::domain::client::FunctionDeclaration;
 use crate::domain::tools::registry::{Functions, Toolkit, Toolkits};
+use crate::domain::tools::store::ToolStore;
 
 use anyhow::{Context, Result, bail};
 use indexmap::IndexMap;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Default [`ToolStore`] backed by `paths::tools_dir()` and `paths::toolkits_file()`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct InfraToolStore;
+
+impl ToolStore for InfraToolStore {
+    fn load_functions(&self) -> Result<Functions> {
+        load_functions(&paths::tools_dir())
+    }
+
+    fn load_toolkits(&self) -> Result<Toolkits> {
+        load_toolkits(&paths::toolkits_file())
+    }
+}
 
 pub fn load_functions(tools_dir: &Path) -> Result<Functions> {
     let mut declarations: Vec<FunctionDeclaration> = vec![];

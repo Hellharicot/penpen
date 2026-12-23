@@ -200,6 +200,8 @@ impl AppContext {
             client_runtime,
             agent_store,
             session_store,
+            config_store,
+            tool_store,
         ) = {
             let base = self.conversation.read();
             (
@@ -214,6 +216,8 @@ impl AppContext {
                 base.client_runtime.clone(),
                 base.agent_store.clone(),
                 base.session_store.clone(),
+                base.config_store.clone(),
+                base.tool_store.clone(),
             )
         };
         let model = if !chat_model.is_empty() {
@@ -244,6 +248,8 @@ impl AppContext {
             client_runtime,
             agent_store,
             session_store,
+            config_store,
+            tool_store,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
