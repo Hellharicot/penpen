@@ -189,6 +189,10 @@ pub struct ProviderSettings {
 }
 
 /// How output is rendered in the terminal.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent user display preference toggles"
+)]
 #[derive(Debug, Clone)]
 pub struct DisplaySettings {
     pub highlight: bool,
@@ -848,6 +852,10 @@ pub struct AgentSettings {
 }
 
 /// Limits and pipeline options of the DEV orchestration harness.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde CODE-mode configuration switches"
+)]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct HarnessSettings {
@@ -990,6 +998,13 @@ impl Default for HarnessSettings {
 }
 
 /// Flags that affect every request of the current process.
+#[cfg_attr(
+    test,
+    expect(
+        clippy::struct_excessive_bools,
+        reason = "independent CLI/runtime request switches (echo is test-only)"
+    )
+)]
 #[derive(Debug, Clone)]
 pub struct RunFlags {
     pub stream: bool,

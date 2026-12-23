@@ -217,17 +217,19 @@ impl AppContext {
     /// Switches working mode without holding the conversation lock during base-model lookup.
     pub fn set_working_mode(&self, mode: crate::domain::config::WorkingMode) -> Result<()> {
         let pending = self.conversation.write().begin_working_mode(mode)?;
-        let Some((runtime, model_id, old_model)) = pending else {
+        let Some(plan) = pending else {
             return Ok(());
         };
-        let model = runtime.retrieve_model(&self.settings.providers.read(), &model_id)?;
+        let model = plan
+            .runtime
+            .retrieve_model(&self.settings.providers.read(), &plan.id)?;
         let mut conv = self.conversation.write();
         if conv.working_mode == mode
             && conv.role_like_mut().is_none()
-            && conv.base_model_id() == model_id
-            && conv.model == old_model
+            && conv.base_model_id() == plan.id
+            && conv.model == plan.fallback
         {
-            conv.apply_model(&model_id, model);
+            conv.apply_model(&plan.id, model);
         }
         Ok(())
     }
@@ -246,12 +248,13 @@ impl AppContext {
             };
             let (expected_id, model, cacheable) = match plan {
                 Ok(model) => (None, model, false),
-                Err((runtime, id, fallback)) => {
-                    match runtime.retrieve_model(&self.settings.providers.read(), &id) {
-                        Ok(model) if model.id() == id => (Some(id), model, true),
-                        _ => (Some(id), fallback, false),
-                    }
-                }
+                Err(plan) => match plan
+                    .runtime
+                    .retrieve_model(&self.settings.providers.read(), &plan.id)
+                {
+                    Ok(model) if model.id() == plan.id => (Some(plan.id), model, true),
+                    _ => (Some(plan.id), plan.fallback, false),
+                },
             };
             let mut conv = self.conversation.write();
             if conv.session.is_some() || conv.working_mode.is_dev() {
@@ -317,12 +320,13 @@ impl AppContext {
             Err(base_plan) => {
                 let (expected_id, model, cacheable) = match base_plan {
                     Ok(model) => (None, model, false),
-                    Err((runtime, id, fallback)) => {
-                        match runtime.retrieve_model(&self.settings.providers.read(), &id) {
-                            Ok(model) if model.id() == id => (Some(id), model, true),
-                            _ => (Some(id), fallback, false),
-                        }
-                    }
+                    Err(plan) => match plan
+                        .runtime
+                        .retrieve_model(&self.settings.providers.read(), &plan.id)
+                    {
+                        Ok(model) if model.id() == plan.id => (Some(plan.id), model, true),
+                        _ => (Some(plan.id), plan.fallback, false),
+                    },
                 };
                 let mut conv = self.conversation.write();
                 if let Some(ref id) = expected_id

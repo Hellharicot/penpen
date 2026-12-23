@@ -15,6 +15,10 @@ fn load(config: &str) -> (Settings, ModelDefaults) {
 
 /// Every setting must reach its part.
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test scenario kept intact for readability"
+)]
 fn groups_are_distributed_to_their_parts() {
     let (settings, models) = load(
         r#"

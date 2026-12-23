@@ -23,6 +23,10 @@ struct Item {
 
 #[derive(Deserialize)]
 #[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent Mistral API model capability flags"
+)]
 #[derive(Default)]
 struct Capabilities {
     completion_chat: bool,

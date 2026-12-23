@@ -123,6 +123,10 @@ impl Drop for Client {
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "test scenario kept intact for readability"
+)]
 fn an_editor_chats_is_asked_and_cancels() {
     let base = std::env::temp_dir().join(format!("penpen-acp-{}", std::process::id()));
     let _ = fs::remove_dir_all(&base);

@@ -1,11 +1,10 @@
-use crate::domain::client::{ClientRuntime, Model};
+use super::state::BaseModelPlan;
+use crate::domain::client::Model;
 use crate::domain::conversation::model_choice::{ModelChoice, ModelStatus};
 use crate::domain::conversation::role::{Role, RoleLike};
 use crate::infra::chat::Conversation;
 
 use anyhow::Result;
-
-use std::sync::Arc;
 
 impl Conversation {
     /// The active models, then the others.
@@ -53,9 +52,7 @@ impl Conversation {
 
     /// Returns either the already-resolved base model or the handles needed to resolve it
     /// outside any conversation lock.
-    pub(in crate::infra::chat) fn base_model_plan(
-        &self,
-    ) -> Result<Model, (Arc<dyn ClientRuntime>, String, Model)> {
+    pub(in crate::infra::chat) fn base_model_plan(&self) -> Result<Model, Box<BaseModelPlan>> {
         let id = self.base_model_id();
         if id == self.model.id() {
             return Ok(self.model.clone());
@@ -66,11 +63,11 @@ impl Conversation {
         {
             return Ok(model.clone());
         }
-        Err((
-            self.client_runtime.clone(),
-            id.to_string(),
-            self.model.clone(),
-        ))
+        Err(Box::new(BaseModelPlan {
+            runtime: self.client_runtime.clone(),
+            id: id.to_string(),
+            fallback: self.model.clone(),
+        }))
     }
 
     /// Base `Model` for the current working mode (no role/session/agent override).
@@ -78,15 +75,16 @@ impl Conversation {
     pub(in crate::infra::chat) fn base_model(&self) -> Model {
         match self.base_model_plan() {
             Ok(model) => model,
-            Err((runtime, id, fallback)) => {
-                match runtime.retrieve_model(&self.settings.providers.read(), &id) {
-                    Ok(model) if model.id() == id => {
-                        *self.base_model_cache.write().unwrap() = Some(model.clone());
-                        model
-                    }
-                    _ => fallback,
+            Err(plan) => match plan
+                .runtime
+                .retrieve_model(&self.settings.providers.read(), &plan.id)
+            {
+                Ok(model) if model.id() == plan.id => {
+                    *self.base_model_cache.write().unwrap() = Some(model.clone());
+                    model
                 }
-            }
+                _ => plan.fallback,
+            },
         }
     }
 

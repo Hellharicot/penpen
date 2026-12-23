@@ -586,6 +586,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn a_new_increment_plans_again_what_it_changed_and_never_the_past() {
         use crate::infra::harness::board::backlog::{
             Deliverable, DeliverableChange, PlannedTask, add_deliverable, add_task,

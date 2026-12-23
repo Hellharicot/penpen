@@ -4,7 +4,7 @@ use super::prompt;
 use super::updates::Updates;
 use crate::base::{AbortSignal, new_uuid_v4};
 use crate::domain::config::WorkingMode;
-use crate::infra::chat::{AppContext, Conversation, NativeTools, run_turn};
+use crate::infra::chat::{AppContext, Conversation, ConversationPorts, NativeTools, run_turn};
 use crate::infra::client::{InfraClientRuntime, list_models};
 use crate::infra::storage::InfraConfigStore;
 use crate::infra::storage::activity::ChatActivityLog;
@@ -48,13 +48,15 @@ impl Session {
         let mut conversation = Conversation::init(
             WorkingMode::Repl,
             false,
-            Arc::new(InfraClientRuntime),
-            Arc::new(InfraAgentStore),
-            Arc::new(InfraSessionStore),
-            Arc::new(InfraConfigStore),
-            Arc::new(InfraToolStore),
-            Arc::new(crate::infra::tools::InfraToolRuntime),
-            Arc::new(crate::infra::sys::InfraSystemEnv),
+            ConversationPorts {
+                client_runtime: Arc::new(InfraClientRuntime),
+                agent_store: Arc::new(InfraAgentStore),
+                session_store: Arc::new(InfraSessionStore),
+                config_store: Arc::new(InfraConfigStore),
+                tool_store: Arc::new(InfraToolStore),
+                tool_runtime: Arc::new(crate::infra::tools::InfraToolRuntime),
+                system_env: Arc::new(crate::infra::sys::InfraSystemEnv),
+            },
         )
         .context("PenPen is not set up: run `penpen` once in a terminal")?;
         conversation.workdir = Some(root.clone());

@@ -20,7 +20,7 @@ use crate::domain::config::WorkingMode;
 use crate::domain::config::settings::{DisplaySettings, Shared};
 use crate::domain::conversation::agents::is_internal_agent_name;
 use crate::domain::ui_port::{self, Kind, render_error};
-use crate::infra::chat::{AppContext, Conversation, Input, ReplyRenderer};
+use crate::infra::chat::{AppContext, Conversation, ConversationPorts, Input, ReplyRenderer};
 use crate::infra::client::{InfraClientRuntime, list_models, set_debug};
 use crate::infra::harness::agents::tools::HarnessTools;
 use crate::infra::storage::activity::GlobalChatActivityLog;
@@ -120,13 +120,15 @@ async fn main() -> Result<()> {
     let config = AppContext::new(Conversation::init(
         working_mode,
         is_query,
-        Arc::new(InfraClientRuntime),
-        Arc::new(InfraAgentStore),
-        Arc::new(InfraSessionStore),
-        Arc::new(InfraConfigStore),
-        Arc::new(InfraToolStore),
-        Arc::new(crate::infra::tools::InfraToolRuntime),
-        Arc::new(crate::infra::sys::InfraSystemEnv),
+        ConversationPorts {
+            client_runtime: Arc::new(InfraClientRuntime),
+            agent_store: Arc::new(InfraAgentStore),
+            session_store: Arc::new(InfraSessionStore),
+            config_store: Arc::new(InfraConfigStore),
+            tool_store: Arc::new(InfraToolStore),
+            tool_runtime: Arc::new(crate::infra::tools::InfraToolRuntime),
+            system_env: Arc::new(crate::infra::sys::InfraSystemEnv),
+        },
     )?)
     .with_native_tools(Arc::new(HarnessTools::with_release_hook(
         crate::infra::harness::flow::pipeline::wake_build_on_release,

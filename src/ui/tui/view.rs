@@ -3212,6 +3212,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn code_mode_renders_macro_progress_sidebar_for_plan_and_build() {
         use crate::domain::harness::progress::{
             DeliverableProgress, DeliverableStage, FinalReviewStage, HarnessProgress,
@@ -3447,6 +3451,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn default_status_bar_omits_penpen_inverts_mode_and_colors_separators_with_auto_mode() {
         use super::strip_inline_mascot_head;
         use crate::domain::config::settings::{AutoMode, StatusSegment, TuiSettings};

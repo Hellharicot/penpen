@@ -54,6 +54,10 @@ const GROUPS: [&str; 9] = [
     "models", "start", "tui", "tools", "history", "files", "chat", "code", "requests",
 ];
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde TUI config switches"
+)]
 #[derive(Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct TuiGroup {

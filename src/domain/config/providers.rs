@@ -70,6 +70,10 @@ pub struct NetworkOptions {
     pub read_timeout: Option<u64>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde model capability flags"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelData {
     pub name: String,

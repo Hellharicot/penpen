@@ -559,6 +559,10 @@ pub enum Event {
     Other,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent SSE stream parser state flags"
+)]
 #[derive(Default)]
 pub struct StreamState {
     output: Vec<Value>,

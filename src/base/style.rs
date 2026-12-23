@@ -471,6 +471,10 @@ impl Palette {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "orthogonal terminal SGR text attributes"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Style {
     pub role: Option<Role>,

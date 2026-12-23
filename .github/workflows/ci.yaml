@@ -129,3 +129,59 @@ jobs:
 
         print(f"OK: no AI co-author trailer found in {' '.join(rev_args)}.")
         PY
+
+  file-size-warn:
+    name: File Size Warnings
+
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Warn on production files over 500 lines (excluding tests)
+      run: |
+        python3 - <<'PY'
+        import re
+        from pathlib import Path
+
+        LIMIT = 500
+
+        def is_test_file(p: Path) -> bool:
+            name = p.name
+            return name == "tests.rs" or name.endswith("_tests.rs")
+
+        def prod_lines(path: Path) -> int:
+            lines = path.read_text().splitlines()
+            count, i = 0, 0
+            while i < len(lines):
+                if re.match(r"^\s*#\[cfg\((?:all\()?test\b", lines[i]):
+                    j = i + 1
+                    while j < len(lines) and (not lines[j].strip() or lines[j].strip().startswith("#[")):
+                        j += 1
+                    if j < len(lines) and re.search(r"\bmod\s+\w+", lines[j]):
+                        depth, started, k = 0, False, j
+                        while k < len(lines):
+                            depth += lines[k].count("{") - lines[k].count("}")
+                            started = started or ("{" in lines[k])
+                            k += 1
+                            if (started and depth == 0) or (not started and ";" in lines[k - 1]):
+                                break
+                        i = k
+                        continue
+                count += 1
+                i += 1
+            return count
+
+        over = []
+        for path in sorted(Path("src").rglob("*.rs")):
+            if is_test_file(path):
+                continue
+            n = prod_lines(path)
+            if n > LIMIT:
+                over.append((n, path.as_posix()))
+
+        for n, p in sorted(over, reverse=True):
+            print(f"::warning file={p},title=Large production file::{p} has {n} production lines (soft limit: {LIMIT})")
+
+        print(f"{len(over)} production file(s) over {LIMIT} lines.")
+        PY

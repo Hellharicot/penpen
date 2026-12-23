@@ -1106,18 +1106,24 @@ fn a_failed_turn_keeps_what_its_tools_did() {
     }
 }
 
+fn test_ports() -> crate::infra::chat::ConversationPorts {
+    crate::infra::chat::ConversationPorts {
+        client_runtime: std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
+        agent_store: std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
+        session_store: std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
+        config_store: std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
+        tool_store: std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        tool_runtime: std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
+        system_env: std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
+    }
+}
+
 #[test]
 fn model_default_conversation_pins_mistral_models() {
     use crate::domain::config::settings::{ModelDefaults, Settings};
     let config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
-        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
-        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
-        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
-        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
-        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
-        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
-        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
+        test_ports(),
     );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
     assert_eq!(
@@ -1142,13 +1148,7 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
                 sync_on_startup: false,
             },
         ),
-        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
-        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
-        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
-        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
-        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
-        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
-        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
+        test_ports(),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1179,13 +1179,7 @@ fn code_model_default_uses_the_client_model_reasoning() {
     large.reasoning = Some(json!("low"));
     let mut config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
-        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
-        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
-        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
-        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
-        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
-        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
-        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
+        test_ports(),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",
@@ -1211,13 +1205,7 @@ fn obj_2_code_mode_default_model_reasoning() {
 
     let mut config = Conversation::from_parts(
         (Settings::default(), ModelDefaults::default()),
-        std::sync::Arc::new(crate::infra::client::InfraClientRuntime),
-        std::sync::Arc::new(crate::infra::storage::agents::InfraAgentStore),
-        std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
-        std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
-        std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
-        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
-        std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
+        test_ports(),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
         "mistral",

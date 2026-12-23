@@ -1606,6 +1606,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn plan_cannot_mutate_active_exec_work_and_supersession_retains_ids() {
         struct ResetLane;
         impl Drop for ResetLane {
@@ -2405,6 +2409,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn update_task_freezes_closed_and_started_task_fields() {
         let dir = tmp_dir("update-task-frozen");
         add_deliverable(

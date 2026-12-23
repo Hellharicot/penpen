@@ -12,16 +12,21 @@ use anyhow::{Result, bail};
 
 use std::sync::Arc;
 
+/// Domain ports wired into a [`Conversation`] at construction time.
+pub struct ConversationPorts {
+    pub client_runtime: Arc<dyn ClientRuntime>,
+    pub agent_store: Arc<dyn AgentStore>,
+    pub session_store: Arc<dyn SessionStore>,
+    pub config_store: Arc<dyn ConfigStore>,
+    pub tool_store: Arc<dyn ToolStore>,
+    pub tool_runtime: Arc<dyn ToolRuntime>,
+    pub system_env: Arc<dyn SystemEnv>,
+}
+
 impl Conversation {
     pub(in crate::infra::chat) fn from_parts(
         (settings, defaults): (Settings, ModelDefaults),
-        client_runtime: Arc<dyn ClientRuntime>,
-        agent_store: Arc<dyn AgentStore>,
-        session_store: Arc<dyn SessionStore>,
-        config_store: Arc<dyn ConfigStore>,
-        tool_store: Arc<dyn ToolStore>,
-        tool_runtime: Arc<dyn ToolRuntime>,
-        system_env: Arc<dyn SystemEnv>,
+        ports: ConversationPorts,
     ) -> Self {
         let use_tools = settings.tools.read().use_tools.clone();
         Self {
@@ -42,13 +47,13 @@ impl Conversation {
             is_delegate: false,
             delegate_subject: None,
             dev: Default::default(),
-            client_runtime,
-            agent_store,
-            session_store,
-            config_store,
-            tool_store,
-            tool_runtime,
-            system_env,
+            client_runtime: ports.client_runtime,
+            agent_store: ports.agent_store,
+            session_store: ports.session_store,
+            config_store: ports.config_store,
+            tool_store: ports.tool_store,
+            tool_runtime: ports.tool_runtime,
+            system_env: ports.system_env,
             last_turn_usage: None,
             is_turn_over: false,
             last_context: None,
@@ -59,25 +64,10 @@ impl Conversation {
     pub fn init(
         working_mode: WorkingMode,
         info_flag: bool,
-        client_runtime: Arc<dyn ClientRuntime>,
-        agent_store: Arc<dyn AgentStore>,
-        session_store: Arc<dyn SessionStore>,
-        config_store: Arc<dyn ConfigStore>,
-        tool_store: Arc<dyn ToolStore>,
-        tool_runtime: Arc<dyn ToolRuntime>,
-        system_env: Arc<dyn SystemEnv>,
+        ports: ConversationPorts,
     ) -> Result<Self> {
-        let loaded = config_store.load_settings()?;
-        let mut config = Self::from_parts(
-            loaded,
-            client_runtime,
-            agent_store,
-            session_store,
-            config_store,
-            tool_store,
-            tool_runtime,
-            system_env,
-        );
+        let loaded = ports.config_store.load_settings()?;
+        let mut config = Self::from_parts(loaded, ports);
         config.config_store.apply_ui_state(&config.settings);
         config
             .client_runtime

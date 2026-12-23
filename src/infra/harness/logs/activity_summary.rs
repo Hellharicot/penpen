@@ -1477,6 +1477,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn summarize_rotated_and_current_with_multiline_rows() {
         let dir = temp_dir("multiline");
         let rotated = dir.join("logs.csv.1");
@@ -1941,6 +1945,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn compress_deltas_not_created_yet_and_cache_misses_by_role() {
         let dir = temp_dir("compress-and-triage");
         let log = dir.join("logs.csv");
@@ -2075,6 +2083,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn compress_ambiguity_notice_false_positive_unknown_price_and_table_limits() {
         let dir = temp_dir("reviewer-edge-cases");
         let log = dir.join("logs.csv");

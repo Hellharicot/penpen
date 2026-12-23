@@ -19,6 +19,10 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// User-toggled display preferences persisted across sessions and restarts.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent TUI display preference toggles"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DisplayPrefs {
     pub show_thinking: bool,
@@ -323,6 +327,10 @@ impl ScreenGrid {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent live status bar indicators"
+)]
 #[derive(Debug, Clone)]
 pub struct StatusSnapshot {
     pub segments: Vec<(String, StatusSegment)>,
@@ -430,6 +438,10 @@ pub struct QueuedPrompt {
 
 pub type AtMentionExtractor = std::sync::Arc<dyn Fn(&str) -> Vec<String> + Send + Sync>;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent interactive TUI view toggles"
+)]
 pub struct TuiApp {
     pub buffers: [CircuitBuffer; CircuitId::COUNT],
     pub chat_tabs: Vec<ChatTab>,
@@ -3408,6 +3420,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn chat_tabs_open_switch_cycle_preserve_drafts_and_close() {
         let mut app = TuiApp::new(EditStyle::Emacs, true, true);
         assert_eq!(app.active, CircuitId::Chat(1));

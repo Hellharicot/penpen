@@ -238,6 +238,10 @@ struct Token {
 
 /// Scans Rust source into tokens, skipping comments and folding string/char literals so
 /// structural checks never trip on comments, strings, or lifetimes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "test helper scanner kept intact for clarity"
+)]
 fn rust_tokens(source: &str) -> Vec<Token> {
     let bytes = source.as_bytes();
     let mut tokens = Vec::new();

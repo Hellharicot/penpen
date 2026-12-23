@@ -468,6 +468,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn isp_matrix_exhaustive_11_roles_x_53_tools() {
         let expected: &[(&str, &[&str])] = &[
             (

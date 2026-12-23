@@ -45,6 +45,10 @@ struct LlmClient {
     models: Option<IndexMap<String, Option<ModelOptions>>>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde model capability flags"
+)]
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct ModelOptions {

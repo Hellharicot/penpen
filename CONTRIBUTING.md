@@ -19,7 +19,7 @@ With `rust-analyzer` and `rust-src` installed, run the semantic coupling checks 
 cargo test --test coupling -- --ignored
 ```
 
-CI runs build, tests, clippy, and format checks on Linux, macOS, and Windows (with warnings denied), `coupling` on Linux (pinned to Rust 1.100.1), and `no-ai-coauthor` on Linux. All checks must pass before a change is merged.
+CI runs build, tests, clippy, and format checks on Linux, macOS, and Windows (with warnings denied), `coupling` on Linux (pinned to Rust 1.100.1), `no-ai-coauthor`, and `file-size-warn` on Linux. All required checks must pass before a change is merged.
 
 Tests never touch your own configuration or CODE session: in tests, the configuration folder is a temporary one, and so is the project of CODE mode.
 
@@ -30,7 +30,7 @@ Tests never touch your own configuration or CODE session: in tests, the configur
 - **European by default, open to all.** European services come first, and every provider and model stays supported as well as the others.
 - **The logic never prints nor prompts.** It goes through `domain::ui_port`: `say!`, `show!`, `ui_port::confirm`, `ui_port::choose`… An architecture test refuses anything else.
 - **Strict hexagonal boundaries and no cycles.** `src/` holds only `base/`, `domain/`, `infra/`, `ui/`, and `main.rs` (the composition root). `base/` knows only itself; `domain/` has no I/O, runtime, logging, or adapter imports and depends only on `base/` and `domain/`; `infra/` never imports `ui/`; `ui/` never imports `infra/`. `tests/coupling.rs` enforces with `rust-analyzer` that no file uses a file above it, no files depend on each other in a cycle, and no sibling folders depend on each other at any level of `src/` (with no exceptions). `tests/architecture.rs` enforces that every `mod.rs` holds only `mod` and `use` lines, `infra/commands/` imports neither `harness` nor `storage`, `infra/chat/` never names `harness`, and leaf modules do not take the whole `AppContext`.
-- **Compiler and Cargo lints stay strict.** `Cargo.toml` denies `unsafe_code`, `unused_dependencies`, `wildcard_imports`, `enum_glob_use`, `allow_attributes`, `allow_attributes_without_reason`, and `unfulfilled_lint_expectations`. Do not use `#[allow(...)]`; when an exception is truly needed, use `#[expect(..., reason = "...")]`. Keep functions and types focused: `too_many_lines`, `too_many_arguments`, `type_complexity`, `struct_excessive_bools`, and `fn_params_excessive_bools` are enabled as warnings.
+- **Compiler and Cargo lints stay strict.** `Cargo.toml` denies `unsafe_code`, `unused_dependencies`, `wildcard_imports`, `enum_glob_use`, `allow_attributes`, `allow_attributes_without_reason`, and `unfulfilled_lint_expectations`. Do not use `#[allow(...)]`; when an exception is truly needed (such as independent config booleans or large test scenarios), use `#[expect(..., reason = "...")]`. Keep functions and types focused: `too_many_lines`, `too_many_arguments`, `type_complexity`, `struct_excessive_bools`, `fn_params_excessive_bools`, `excessive_nesting` (threshold `4` in `clippy.toml`), `unused_self`, `unused_async`, `match_same_arms`, and `missing_fields_in_debug` are enabled as warnings (while existing debt is cleaned up in batches). The CI job `file-size-warn` also warns on production files over 500 lines (excluding tests).
 - **Narrow agents in CODE mode.** Each agent has its mission and only the tools it needs. Its prompt says what to do, in positive statements, without human traits.
 
 ## Commits

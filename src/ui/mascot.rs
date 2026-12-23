@@ -2661,6 +2661,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn idle_scene_sips_coffee_looks_around_flaps_taps_and_sleeps() {
         use super::{IdleAction, IdleFrame};
 
@@ -3117,6 +3121,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn torso_and_feet_always_face_the_same_direction_and_shake_head_sprays_droplets() {
         use super::{
             IdleAction, IdleFrame, WalkAction, WalkFrame, idle_scene, walking_frame_scene,

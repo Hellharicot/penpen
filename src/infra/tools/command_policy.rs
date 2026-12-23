@@ -1228,6 +1228,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn anything_else_is_refused() {
         let project = Project::new("refused");
         for line in [

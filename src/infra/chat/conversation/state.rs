@@ -21,6 +21,13 @@ use anyhow::Result;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Handles needed to resolve the base model outside any conversation lock.
+pub(in crate::infra::chat) struct BaseModelPlan {
+    pub runtime: Arc<dyn ClientRuntime>,
+    pub id: String,
+    pub fallback: Model,
+}
+
 #[derive(Debug)]
 pub struct Conversation {
     pub settings: Settings,
@@ -535,7 +542,7 @@ impl Conversation {
     pub(in crate::infra::chat) fn begin_working_mode(
         &mut self,
         mode: WorkingMode,
-    ) -> Result<Option<(Arc<dyn ClientRuntime>, String, Model)>> {
+    ) -> Result<Option<Box<BaseModelPlan>>> {
         if self.working_mode == mode {
             return Ok(None);
         }
@@ -556,11 +563,11 @@ impl Conversation {
         if self.role_like_mut().is_none() {
             let model_id = self.base_model_id().to_string();
             if !model_id.is_empty() && (mode.is_dev() || self.model.id() != model_id) {
-                return Ok(Some((
-                    self.client_runtime.clone(),
-                    model_id,
-                    self.model.clone(),
-                )));
+                return Ok(Some(Box::new(BaseModelPlan {
+                    runtime: self.client_runtime.clone(),
+                    id: model_id,
+                    fallback: self.model.clone(),
+                })));
             }
             *self.base_model_cache.write().unwrap() = None;
         }
@@ -571,8 +578,8 @@ impl Conversation {
     /// Leaving DEV mode also exits any active session cleanly.
     #[cfg(test)]
     pub fn set_working_mode(&mut self, mode: WorkingMode) -> Result<()> {
-        if let Some((_, model_id, _)) = self.begin_working_mode(mode)? {
-            self.set_model(&model_id)?;
+        if let Some(plan) = self.begin_working_mode(mode)? {
+            self.set_model(&plan.id)?;
         }
         Ok(())
     }

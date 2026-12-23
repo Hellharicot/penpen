@@ -215,6 +215,10 @@ mod tests {
     static SEQ: AtomicU64 = AtomicU64::new(0);
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn reads_macro_progress_across_increments_deliverables_and_final_review() {
         let dir = std::env::temp_dir().join(format!(
             "penpen-progress-test-{}-{}",

@@ -18,6 +18,10 @@ pub enum QuitKind {
     SaveAndQuit,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent YAML/serde session flags preserved on disk"
+)]
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Session {
     #[serde(rename(serialize = "model", deserialize = "model"))]

@@ -43,6 +43,10 @@ fn complete_agents(typed: &OsStr) -> Vec<CompletionCandidate> {
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 // Without `help`, which starts many questions: `penpen help me with...`
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent clap CLI boolean flags"
+)]
 #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
 pub struct Cli {
     #[command(subcommand)]

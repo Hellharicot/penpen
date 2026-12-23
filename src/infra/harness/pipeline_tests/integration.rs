@@ -111,6 +111,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn full_pipeline_phase1_to_phase5_merge_and_archive() {
         let repo = temp_git_repo("full");
         let bb = temp_dir("full-bb");

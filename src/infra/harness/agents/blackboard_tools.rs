@@ -1281,6 +1281,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn durable_explorations_survive_clear_and_respect_include_durable() {
         let dir = temp_harness_dir("durable-explorations");
         let w_eph = eval_blackboard_tool_in(
@@ -1400,6 +1404,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn deliverable_explorations_inject_pinned_notes() {
         let dir = temp_harness_dir("deliv-explorations");
         eval_blackboard_tool_in(
@@ -1780,6 +1788,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "test scenario kept intact for readability"
+    )]
     fn lead_reads_only_current_deliverable_not_full_backlog() {
         use crate::infra::harness::board::backlog::{
             Deliverable, PlannedTask, add_deliverable, add_task,
