@@ -211,7 +211,7 @@ impl Session {
     }
 
     pub fn update_tokens(&mut self) {
-        self.tokens = self.model().total_tokens(&self.messages);
+        self.tokens = Model::total_tokens(&self.messages);
     }
 
     pub fn set_save_session(&mut self, value: Option<bool>) {

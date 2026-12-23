@@ -168,7 +168,7 @@ impl Input {
             .unwrap_or(false);
         if let Err(err) = model.guard_max_input_tokens(&messages) {
             if is_compressed {
-                let total_tokens = model.total_tokens(&messages);
+                let total_tokens = Model::total_tokens(&messages);
                 let max_input_tokens = model.data().max_input_tokens.unwrap_or(0);
                 log::warn!(
                     "session context ({total_tokens} tokens) exceeds model max_input_tokens ({max_input_tokens}) \

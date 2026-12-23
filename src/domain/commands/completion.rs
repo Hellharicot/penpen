@@ -30,7 +30,6 @@ pub fn active_at_token(line: &str, pos: usize) -> Option<(usize, &str)> {
     for (i, c) in prefix.char_indices() {
         match quote {
             Some(q) if q == c => quote = None,
-            Some(_) => {}
             None if c.is_whitespace() => {
                 token_start = i + c.len_utf8();
             }
@@ -40,7 +39,7 @@ pub fn active_at_token(line: &str, pos: usize) -> Option<(usize, &str)> {
             {
                 quote = Some(c);
             }
-            None => {}
+            _ => {}
         }
     }
     let token = &prefix[token_start..];

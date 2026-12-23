@@ -513,6 +513,10 @@ mod tests {
             project
         }
 
+        #[expect(
+            clippy::unused_self,
+            reason = "ties commit to a live Project whose Drop restores cwd"
+        )]
         fn commit(&self) {
             git(&["add", "-A"]).unwrap();
             assert!(git(&["commit", "-m", "x"]).unwrap().0);

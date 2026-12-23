@@ -33,11 +33,10 @@ impl CircuitId {
 
     pub fn index(self) -> usize {
         match self {
-            Self::Design => 0,
+            Self::Design | Self::Chat(_) => 0,
             Self::Plan => 1,
             Self::Build => 2,
             Self::Review => 3,
-            Self::Chat(_) => 0,
         }
     }
 
@@ -152,13 +151,15 @@ impl PromptRequest {
 
     pub fn title(&self) -> &str {
         match self {
-            Self::Choose { title, .. } | Self::ChooseMany { title, .. } => title,
+            Self::Choose { title, .. }
+            | Self::ChooseMany { title, .. }
+            | Self::Diff { title, .. }
+            | Self::Viewer { title, .. } => title,
             Self::Secret { prompt, .. }
             | Self::Confirm { prompt, .. }
             | Self::EditText { prompt, .. }
             | Self::Answer { prompt, .. } => prompt,
             Self::Pick { pick, .. } => &pick.title,
-            Self::Diff { title, .. } | Self::Viewer { title, .. } => title,
         }
     }
 

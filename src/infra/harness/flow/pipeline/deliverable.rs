@@ -115,8 +115,9 @@ pub async fn run_deliverables(
                     }
                     break;
                 }
-                DeliverableStatus::Reviewed | DeliverableStatus::Done => break,
-                DeliverableStatus::Superseded => break,
+                DeliverableStatus::Reviewed
+                | DeliverableStatus::Done
+                | DeliverableStatus::Superseded => break,
             };
             if !goes_on {
                 return Ok(false);

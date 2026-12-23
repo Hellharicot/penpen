@@ -189,11 +189,10 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         );
     }
     let phase_files: &[&str] = match phase {
-        "specs" => &[],
+        // Each deliverable in `exec` has its own, made as it is built.
+        "specs" | "exec" => &[],
         "audit" => &["audit.md"],
         "plan" => &["backlog.yaml", "architecture.md"],
-        // Each deliverable has its own, made as it is built.
-        "exec" => &[],
         "review" => &["review.md"],
         other => bail!("Unknown phase command `:{other}`"),
     };
@@ -346,10 +345,9 @@ mod tests {
             );
         }
         let phase_files: &[&str] = match phase {
-            "specs" => &[],
+            "specs" | "exec" => &[],
             "audit" => &["audit.md"],
             "plan" => &["backlog.yaml", "architecture.md"],
-            "exec" => &[],
             "review" => &["review.md"],
             other => bail!("Unknown phase command `:{other}`"),
         };

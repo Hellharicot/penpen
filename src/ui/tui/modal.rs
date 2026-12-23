@@ -317,11 +317,7 @@ impl ActiveModal {
                     .sum();
                 2 + title_h + (opts_h.max(1) as u16)
             }
-            ModalState::Confirm { prompt, .. } => {
-                let prompt_h = wrapped_line_count(prompt, inner_w).clamp(1, 6) as u16;
-                2 + prompt_h + 2
-            }
-            ModalState::Text { prompt, .. } => {
+            ModalState::Confirm { prompt, .. } | ModalState::Text { prompt, .. } => {
                 let prompt_h = wrapped_line_count(prompt, inner_w).clamp(1, 6) as u16;
                 2 + prompt_h + 2
             }

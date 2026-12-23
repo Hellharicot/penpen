@@ -168,7 +168,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::conversation::role::RoleLike;
 
     fn session_with_system_and_turns(turns: usize) -> Session {
         let mut session = Session::default();
@@ -225,7 +224,10 @@ mod tests {
         session.compress("summary".into(), 0);
         assert!(!session.compressed_messages.is_empty());
         let sent = session.tokens();
-        assert_eq!(sent, session.model().total_tokens(&session.messages));
+        assert_eq!(
+            sent,
+            crate::domain::client::Model::total_tokens(&session.messages)
+        );
         assert!(session.need_compress(sent - 1));
         assert!(!session.need_compress(sent));
         assert!(!session.need_compress(usize::MAX));

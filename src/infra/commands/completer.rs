@@ -374,7 +374,6 @@ fn extract_inline_token(text: &str) -> (usize, String) {
     for (i, c) in text.char_indices() {
         match quote {
             Some(open) if open == c => quote = None,
-            Some(_) => word.push(c),
             None if c.is_whitespace() && !is_escaped => {
                 word.clear();
                 start = i + c.len_utf8();
@@ -384,7 +383,7 @@ fn extract_inline_token(text: &str) -> (usize, String) {
                 is_escaped = true;
                 continue;
             }
-            None => word.push(c),
+            _ => word.push(c),
         }
         is_escaped = false;
     }

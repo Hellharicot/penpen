@@ -220,8 +220,7 @@ pub fn default_state(file: &str) -> Option<&'static str> {
     match file {
         "audit.md" => Some("verdict: PENDING\ngate: PENDING"),
         "review.md" => Some("verdict: PENDING"),
-        "architecture.md" => Some("status: DRAFT"),
-        "backlog.yaml" => Some("status: DRAFT"),
+        "architecture.md" | "backlog.yaml" => Some("status: DRAFT"),
         _ => None,
     }
 }
@@ -230,8 +229,7 @@ pub fn blackboard_file_phase(file: &str) -> Option<&'static str> {
     match file {
         "specs.yaml" => Some("Phase 1 (Spec)"),
         "audit.md" => Some("Phase 2 (Audit)"),
-        "backlog.yaml" => Some("Phase 3 (Plan)"),
-        "architecture.md" => Some("Phase 3 (Plan)"),
+        "backlog.yaml" | "architecture.md" => Some("Phase 3 (Plan)"),
         "review.md" => Some("Phase 5 (Review)"),
         _ => None,
     }
@@ -516,20 +514,18 @@ pub fn deduce_phase(
         return Phase::EndOfPipeline;
     }
     match spec.status {
-        Status::Draft => Phase::Phase1Spec,
+        Status::Draft | Status::Approved => Phase::Phase1Spec,
         Status::Locked => match audit.gate {
             Gate::Pending => Phase::Phase2Audit,
             Gate::Approved | Gate::Skipped => match plan.status {
-                Status::Draft => Phase::Phase3Plan,
+                Status::Draft | Status::Locked => Phase::Phase3Plan,
                 Status::Approved => match review.verdict {
                     Verdict::Pending => Phase::Phase4Exec,
                     // Also when it asks for changes: the user decides what to do with it.
                     _ => Phase::Phase5Review,
                 },
-                Status::Locked => Phase::Phase3Plan,
             },
         },
-        Status::Approved => Phase::Phase1Spec,
     }
 }
 

@@ -36,7 +36,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     if !*IS_STDIN_TERMINAL {
         bail!("{CODE_NEEDS_TERMINAL}");
     }
-    let outcome = bootstrap_dev().await?;
+    let outcome = bootstrap_dev()?;
     if !matches!(outcome, BootstrapOutcome::BackToChat) {
         // Before the mode changes, as the user may cancel.
         check_blackboard(&project_harness_dir()?)?;
@@ -78,7 +78,7 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
 
 /// Resumes the project's session if there is one. Cancelling any question goes back to
 /// CHAT, with nothing changed.
-pub async fn bootstrap_dev() -> Result<BootstrapOutcome> {
+pub fn bootstrap_dev() -> Result<BootstrapOutcome> {
     project::check_at_root()?;
     let root = project::project_root()?;
     if root.join(project::PRIVATE_FOLDER).exists() {

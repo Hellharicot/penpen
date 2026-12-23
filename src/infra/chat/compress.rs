@@ -219,7 +219,7 @@ pub async fn compress_session(config: &AppContext) -> Result<()> {
     let keep_last = session_keep_last.unwrap_or(default_keep_last);
     let compress_merge = session_merge.unwrap_or(default_merge);
     let fallback_model = config.conversation.read().extract_role().model().clone();
-    let before = fallback_model.total_tokens(&messages);
+    let before = Model::total_tokens(&messages);
 
     let merged_block = summarize_for_compression(
         config,
@@ -232,7 +232,7 @@ pub async fn compress_session(config: &AppContext) -> Result<()> {
 
     let after = if let Some(session) = config.conversation.write().session.as_mut() {
         session.compress(merged_block, keep_last);
-        Some(fallback_model.total_tokens(session.messages()))
+        Some(Model::total_tokens(session.messages()))
     } else {
         None
     };
@@ -364,7 +364,7 @@ pub(crate) async fn compress_code_session(
     let mut masked = session.messages().to_vec();
     let mask_keep = config.settings.tools.read().tool_output_mask_keep_last;
     mask_old_tool_outputs(&mut masked, mask_keep);
-    let tokens = model.total_tokens(&masked);
+    let tokens = Model::total_tokens(&masked);
     if tokens <= settings.threshold {
         return Ok(None);
     }
@@ -387,7 +387,7 @@ pub(crate) async fn compress_code_session(
     }
     let mut masked_after = session.messages().to_vec();
     mask_old_tool_outputs(&mut masked_after, mask_keep);
-    let tokens_after = model.total_tokens(&masked_after);
+    let tokens_after = Model::total_tokens(&masked_after);
     Ok(Some((tokens, tokens_after)))
 }
 

@@ -796,17 +796,13 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
                     (pinned_path, format!("explorations/pinned/{n}.md"), true)
                 }
                 Some(true) => bail!("`explorations/pinned/{n}.md` does not exist yet."),
-                Some(false) if ephemeral_path.exists() => {
-                    (ephemeral_path, format!("explorations/{n}.md"), false)
-                }
-                Some(false) => bail!("`explorations/{n}.md` does not exist yet."),
-                None if ephemeral_path.exists() => {
+                Some(false) | None if ephemeral_path.exists() => {
                     (ephemeral_path, format!("explorations/{n}.md"), false)
                 }
                 None if pinned_path.exists() => {
                     (pinned_path, format!("explorations/pinned/{n}.md"), true)
                 }
-                None => bail!("`explorations/{n}.md` does not exist yet."),
+                Some(false) | None => bail!("`explorations/{n}.md` does not exist yet."),
             };
             let content = read_to_string(&path)
                 .with_context(|| format!("Unable to read `{}`", path.display()))?;
@@ -1143,7 +1139,7 @@ pub fn version_read_by(
     // Extraire le rôle après le préfixe `_` si présent
     let role = role.strip_prefix('_').unwrap_or(role);
     match role {
-        "specifier" => Ok(None),
+        // `_specifier` reads live specs directly (covered by `_ => Ok(None)`).
         "explorer" if lane == crate::infra::harness::lane::Lane::Design => Ok(None),
         "explorer" if lane == crate::infra::harness::lane::Lane::Plan => {
             Ok(crate::infra::harness::runtime::plan::active_increment()

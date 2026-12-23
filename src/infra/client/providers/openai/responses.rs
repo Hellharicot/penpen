@@ -145,7 +145,7 @@ impl WireFormat for ResponsesFormat {
             Event::SummaryPart if std::mem::replace(&mut state.has_summary, true) => {
                 state.needs_blank_line = true;
             }
-            Event::SummaryPart => {}
+            Event::SummaryPart | Event::Other => {}
             Event::Summary { delta } => {
                 if !delta.is_empty() && std::mem::take(&mut state.needs_blank_line) {
                     out.thinking("\n\n")?;
@@ -168,7 +168,6 @@ impl WireFormat for ResponsesFormat {
                 }
             }
             Event::Error(error) => return Err(error.describe()),
-            Event::Other => {}
         }
         Ok(())
     }

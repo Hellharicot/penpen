@@ -213,7 +213,7 @@ async fn eval_tool(
     if is_question(call) {
         print_intervention_banner(context, "has a question for you.");
     }
-    match check_review(context, call).await {
+    match check_review(context, call) {
         Ok(None) => {}
         Ok(Some(refusal)) => return Some(refusal),
         Err(err) => return Some(error_output(&err)),
@@ -667,7 +667,7 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
 
 /// The tests of the developer have the same blind spots as the code, and those that an agent
 /// chooses to run may not be all of them. Returns why the review cannot approve it yet, if so.
-async fn check_review(context: &AppContext, call: &ToolCall) -> Result<Option<Value>> {
+fn check_review(context: &AppContext, call: &ToolCall) -> Result<Option<Value>> {
     if call.name != "finish_review" || str_argument(call, "verdict") != "APPROVED" {
         return Ok(None);
     }

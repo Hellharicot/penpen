@@ -114,7 +114,6 @@ pub fn last_word(args: &str) -> Option<(usize, String)> {
     for (i, c) in args.char_indices() {
         match quote {
             Some(open) if open == c => quote = None,
-            Some(_) => word.push(c),
             None if c.is_whitespace() && !is_escaped => {
                 if word == "--" {
                     return None;
@@ -127,7 +126,7 @@ pub fn last_word(args: &str) -> Option<(usize, String)> {
                 is_escaped = true;
                 continue;
             }
-            None => word.push(c),
+            _ => word.push(c),
         }
         is_escaped = false;
     }

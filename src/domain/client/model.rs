@@ -194,7 +194,7 @@ impl Model {
         self
     }
 
-    pub fn messages_tokens(&self, messages: &[Message]) -> usize {
+    pub fn messages_tokens(messages: &[Message]) -> usize {
         let last = messages.len().saturating_sub(1);
         messages
             .iter()
@@ -203,12 +203,12 @@ impl Model {
             .sum()
     }
 
-    pub fn total_tokens(&self, messages: &[Message]) -> usize {
+    pub fn total_tokens(messages: &[Message]) -> usize {
         if messages.is_empty() {
             return 0;
         }
         let num_messages = messages.len();
-        let message_tokens = self.messages_tokens(messages);
+        let message_tokens = Self::messages_tokens(messages);
         if messages[num_messages - 1].role.is_user() {
             num_messages * PER_MESSAGES_TOKENS + message_tokens
         } else {
@@ -220,7 +220,7 @@ impl Model {
         let Some(limit) = self.data.max_input_tokens else {
             return Ok(());
         };
-        let total_tokens = self.total_tokens(messages) + BASIS_TOKENS;
+        let total_tokens = Self::total_tokens(messages) + BASIS_TOKENS;
         // What is asked for the answer is taken from a shared context.
         let answer_tokens = match self.data.shares_context {
             true => self.max_tokens_param().unwrap_or_default().max(0) as usize,
@@ -327,9 +327,8 @@ mod tests {
             + estimate_token_length("let me look")
             + estimate_token_length(&json!(result).to_string())
             + estimate_token_length(thought);
-        let model = Model::new("c", "m");
-        assert_eq!(model.messages_tokens(&messages), expected);
-        assert_eq!(model.messages_tokens(&[]), 0);
+        assert_eq!(Model::messages_tokens(&messages), expected);
+        assert_eq!(Model::messages_tokens(&[]), 0);
     }
 
     #[test]
@@ -337,7 +336,7 @@ mod tests {
         let text = "word ".repeat(80);
         let messages = [Message::new(MessageRole::User, MessageContent::Text(text))];
         let mut model = Model::new("c", "m");
-        let tokens = model.total_tokens(&messages);
+        let tokens = Model::total_tokens(&messages);
         model.data_mut().max_input_tokens = Some(tokens + 50);
         model.set_max_tokens(Some(100), true);
         model.guard_max_input_tokens(&messages).unwrap();

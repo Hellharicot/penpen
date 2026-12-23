@@ -1431,7 +1431,6 @@ fn run_ui_thread(
                         _ => {}
                     }
                 }
-                Event::Resize(_, _) => {}
                 _ => {}
             }
         }
