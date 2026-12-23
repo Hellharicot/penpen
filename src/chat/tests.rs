@@ -1114,6 +1114,7 @@ fn model_default_conversation_pins_mistral_models() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
         std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     assert_eq!(config.chat_model, "mistral:mistral-small-latest");
@@ -1144,6 +1145,7 @@ fn model_default_setup_picks_pinned_model_over_first_available() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
         std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
@@ -1180,6 +1182,7 @@ fn code_model_default_uses_the_client_model_reasoning() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
         std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
@@ -1211,6 +1214,7 @@ fn obj_2_code_mode_default_model_reasoning() {
         std::sync::Arc::new(crate::infra::storage::session::InfraSessionStore),
         std::sync::Arc::new(crate::infra::storage::InfraConfigStore),
         std::sync::Arc::new(crate::infra::storage::tools::InfraToolStore),
+        std::sync::Arc::new(crate::infra::tools::InfraToolRuntime),
         std::sync::Arc::new(crate::infra::sys::InfraSystemEnv),
     );
     config.settings.providers.write().clients = vec![ProviderEntry::new(
@@ -1466,6 +1470,7 @@ fn config_store_paths_and_tool_store_reload_are_used() {
     let mut conv = Conversation::default()
         .with_config_store(Arc::new(StubConfigStore))
         .with_tool_store(tool_store.clone());
+    conv.tool_runtime = Arc::new(crate::infra::tools::InfraToolRuntime);
 
     let info = conv.sysinfo().unwrap();
     for expected in [

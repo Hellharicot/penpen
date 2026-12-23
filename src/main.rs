@@ -102,6 +102,7 @@ async fn main() -> Result<()> {
         Arc::new(InfraSessionStore),
         Arc::new(InfraConfigStore),
         Arc::new(InfraToolStore),
+        Arc::new(crate::infra::tools::InfraToolRuntime),
         Arc::new(crate::infra::sys::InfraSystemEnv),
     )?)
     .with_native_tools(Arc::new(HarnessTools))

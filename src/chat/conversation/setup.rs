@@ -6,10 +6,7 @@ use crate::domain::config::store::ConfigStore;
 use crate::domain::conversation::agents::AgentStore;
 use crate::domain::conversation::system_prompt::SystemEnv;
 use crate::domain::session::store::SessionStore;
-use crate::domain::tools::Toolkit;
-use crate::domain::tools::store::ToolStore;
-use crate::infra::tools::web_fetch::{WEB_FETCH, web_fetch_declaration};
-use crate::infra::tools::web_search::{WEB_SEARCH, search_provider, web_search_declaration};
+use crate::domain::tools::store::{ToolRuntime, ToolStore};
 
 use anyhow::{Result, bail};
 
@@ -23,6 +20,7 @@ impl Conversation {
         session_store: Arc<dyn SessionStore>,
         config_store: Arc<dyn ConfigStore>,
         tool_store: Arc<dyn ToolStore>,
+        tool_runtime: Arc<dyn ToolRuntime>,
         system_env: Arc<dyn SystemEnv>,
     ) -> Self {
         let use_tools = settings.tools.read().use_tools.clone();
@@ -49,6 +47,7 @@ impl Conversation {
             session_store,
             config_store,
             tool_store,
+            tool_runtime,
             system_env,
             last_turn_usage: None,
             is_turn_over: false,
@@ -65,6 +64,7 @@ impl Conversation {
         session_store: Arc<dyn SessionStore>,
         config_store: Arc<dyn ConfigStore>,
         tool_store: Arc<dyn ToolStore>,
+        tool_runtime: Arc<dyn ToolRuntime>,
         system_env: Arc<dyn SystemEnv>,
     ) -> Result<Self> {
         let loaded = config_store.load_settings()?;
@@ -75,6 +75,7 @@ impl Conversation {
             session_store,
             config_store,
             tool_store,
+            tool_runtime,
             system_env,
         );
         config.config_store.apply_ui_state(&config.settings);
@@ -109,18 +110,11 @@ impl Conversation {
     pub(in crate::chat) fn load_functions(&mut self) -> Result<()> {
         let mut functions = self.tool_store.load_functions()?;
         let mut toolkits = self.tool_store.load_toolkits()?;
-        functions.add_built_in(web_fetch_declaration());
-        let mut web = vec![WEB_FETCH.to_string()];
-        // Without a key, it would only give errors to the model.
-        if search_provider(&self.settings.search.read()).is_some() {
-            functions.add_built_in(web_search_declaration());
-            web.push(WEB_SEARCH.to_string());
-        }
-        let web = Toolkit {
-            description: "Search the web and read its pages.".into(),
-            tools: web,
-        };
-        toolkits.add_built_in("web", web);
+        self.tool_runtime.register_builtin_tools(
+            &mut functions,
+            &mut toolkits,
+            &self.settings.search.read(),
+        );
         let mut tools = self.tool_registry.write();
         tools.functions = functions;
         tools.toolkits = toolkits;

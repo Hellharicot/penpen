@@ -490,6 +490,7 @@ impl AppContext {
             session_store,
             config_store,
             tool_store,
+            tool_runtime,
             system_env,
         ) = {
             let base = self.conversation.read();
@@ -507,6 +508,7 @@ impl AppContext {
                 base.session_store.clone(),
                 base.config_store.clone(),
                 base.tool_store.clone(),
+                base.tool_runtime.clone(),
                 base.system_env.clone(),
             )
         };
@@ -540,6 +542,7 @@ impl AppContext {
             session_store,
             config_store,
             tool_store,
+            tool_runtime,
             system_env,
             last_turn_usage: None,
             is_turn_over: false,

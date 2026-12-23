@@ -13,7 +13,7 @@ use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::domain::session::store::SessionStore;
 use crate::domain::tools::ToolRegistry;
-use crate::domain::tools::store::ToolStore;
+use crate::domain::tools::store::{ToolRuntime, ToolStore};
 
 use anyhow::Result;
 
@@ -56,6 +56,8 @@ pub struct Conversation {
     pub config_store: Arc<dyn ConfigStore>,
     /// Plugged in by the entry point for loading tool declarations and toolkits.
     pub tool_store: Arc<dyn ToolStore>,
+    /// Plugged in by the entry point for built-in web tools and external tool execution.
+    pub tool_runtime: Arc<dyn ToolRuntime>,
     /// Plugged in by the entry point for host environment, git branch, editor, and interrupts.
     pub system_env: Arc<dyn SystemEnv>,
     /// What the last turn added, with all its requests, for the `:stats` delta.
@@ -236,6 +238,65 @@ impl ToolStore for UnconfiguredToolStore {
 
 #[cfg(test)]
 #[derive(Debug)]
+struct UnconfiguredToolRuntime;
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl ToolRuntime for UnconfiguredToolRuntime {
+    fn register_builtin_tools(
+        &self,
+        _functions: &mut crate::domain::tools::registry::Functions,
+        _toolkits: &mut crate::domain::tools::registry::Toolkits,
+        _search: &crate::domain::config::settings::SearchSettings,
+    ) {
+    }
+
+    fn describe_builtin_tools(
+        &self,
+        _functions: &mut [crate::domain::client::FunctionDeclaration],
+        _has_own: &dyn Fn(&str) -> bool,
+        _search: &crate::domain::config::settings::SearchSettings,
+    ) {
+    }
+
+    fn search_provider_name(
+        &self,
+        _search: &crate::domain::config::settings::SearchSettings,
+    ) -> Option<String> {
+        None
+    }
+
+    fn builtin_call_title(
+        &self,
+        _name: &str,
+        _search: &crate::domain::config::settings::SearchSettings,
+    ) -> Option<String> {
+        None
+    }
+
+    fn is_builtin(&self, _name: &str) -> bool {
+        false
+    }
+
+    async fn try_eval_builtin(
+        &self,
+        _name: &str,
+        _arguments: &serde_json::Value,
+        _settings: &Settings,
+    ) -> Option<Result<serde_json::Value>> {
+        None
+    }
+
+    fn run_external(
+        &self,
+        _command: crate::domain::tools::store::ToolCommand,
+    ) -> Result<crate::domain::tools::store::ToolRun> {
+        Err(anyhow::anyhow!("No tool runtime configured"))
+    }
+}
+
+#[cfg(test)]
+#[derive(Debug)]
 struct UnconfiguredSystemEnv;
 
 #[cfg(test)]
@@ -287,6 +348,7 @@ impl Default for Conversation {
             session_store: Arc::new(UnconfiguredSessionStore),
             config_store: Arc::new(UnconfiguredConfigStore),
             tool_store: Arc::new(UnconfiguredToolStore),
+            tool_runtime: Arc::new(UnconfiguredToolRuntime),
             system_env: Arc::new(UnconfiguredSystemEnv),
             last_turn_usage: None,
             is_turn_over: false,
@@ -322,6 +384,7 @@ impl Clone for Conversation {
             session_store: self.session_store.clone(),
             config_store: self.config_store.clone(),
             tool_store: self.tool_store.clone(),
+            tool_runtime: self.tool_runtime.clone(),
             system_env: self.system_env.clone(),
             last_turn_usage: self.last_turn_usage.clone(),
             is_turn_over: self.is_turn_over,

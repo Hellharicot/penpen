@@ -3,11 +3,9 @@ use crate::base::{AbortSignal, wait_abort_signal};
 use crate::chat::{AppContext, Input};
 use crate::domain::client::{ToolCall, ToolResult};
 use crate::domain::conversation::editor::{Proposal, Shown, ask_editor};
+use crate::domain::tools::store::ToolCommand;
 use crate::domain::tools::{DELEGATE, format_tool_detail, truncate_tool_output};
 use crate::domain::ui_port;
-use crate::infra::tools::external::{ToolCommand, run_tool_command};
-use crate::infra::tools::web_fetch::{WEB_FETCH, eval_web_fetch};
-use crate::infra::tools::web_search::{WEB_SEARCH, eval_web_search, web_search_title};
 
 use anyhow::{Result, anyhow, bail};
 use futures_util::future::BoxFuture;
@@ -88,10 +86,12 @@ async fn eval_calls(
     let mut results = vec![];
     let mut is_all_null = true;
     for mut call in calls {
-        let title = match call.name.as_str() {
-            WEB_SEARCH => web_search_title(&context.settings.search.read()),
-            name => name.to_string(),
-        };
+        let title = context
+            .conversation
+            .read()
+            .tool_runtime
+            .builtin_call_title(&call.name, &context.settings.search.read())
+            .unwrap_or_else(|| call.name.clone());
         crate::chat::activity_log::log_event(
             context,
             "tool_call",
@@ -228,17 +228,17 @@ async fn eval_tool_call(
     {
         return output;
     }
+    let tool_runtime = context.conversation.read().tool_runtime.clone();
+    if tool_runtime.is_builtin(&call.name)
+        && let Some(output) = unless_aborted_opt(
+            tool_runtime.try_eval_builtin(&call.name, &call.arguments, &context.settings),
+            abort_signal.clone(),
+        )
+        .await
+    {
+        return to_output(output);
+    }
     let result = match call.name.as_str() {
-        WEB_SEARCH => {
-            let settings = &context.settings;
-            let search = eval_web_search(&settings.tools, &settings.search, &call.arguments);
-            unless_aborted(search, abort_signal).await
-        }
-        WEB_FETCH => {
-            let settings = &context.settings;
-            let fetch = eval_web_fetch(&settings.tools, &settings.files, &call.arguments);
-            unless_aborted(fetch, abort_signal).await
-        }
         LOAD_TOOLKIT => Ok(load_toolkit(context, call)),
         DELEGATE => match delegate_fn {
             Some(run) => run(context, &call.arguments, abort_signal).await,
@@ -249,16 +249,16 @@ async fn eval_tool_call(
     to_output(result)
 }
 
-async fn unless_aborted(
-    work: impl Future<Output = Result<Value>>,
+async fn unless_aborted_opt(
+    work: impl Future<Output = Option<Result<Value>>>,
     abort_signal: Option<AbortSignal>,
-) -> Result<Value> {
+) -> Option<Result<Value>> {
     let Some(signal) = abort_signal else {
         return work.await;
     };
     tokio::select! {
         result = work => result,
-        _ = wait_abort_signal(&signal) => bail!("The user interrupted"),
+        _ = wait_abort_signal(&signal) => Some(Err(anyhow!("The user interrupted"))),
     }
 }
 
@@ -301,8 +301,9 @@ async fn eval_external_tool(
     let mut command = ToolCommand::new(call_name);
     command.args.push(arguments.to_string());
 
+    let tool_runtime = context.conversation.read().tool_runtime.clone();
     let run = match &context.editor {
-        None => run_tool_command(command)?,
+        None => tool_runtime.run_external(command)?,
         Some(editor) => {
             let proposal = Proposal::Tool {
                 name: call_name.clone(),
@@ -314,7 +315,7 @@ async fn eval_external_tool(
             // Where no one can type: it runs apart, and the turn can stop it.
             let signal = abort_signal.unwrap_or_else(crate::base::create_abort_signal);
             command.unattended = Some((context.project()?, signal));
-            tokio::task::spawn_blocking(move || run_tool_command(command)).await??
+            tokio::task::spawn_blocking(move || tool_runtime.run_external(command)).await??
         }
     };
     let output = run
@@ -476,10 +477,11 @@ mod tests {
 
     #[tokio::test]
     async fn web_search_without_api_key_is_explicit_error() {
+        let context = AppContext::default();
+        context.conversation.write().tool_runtime =
+            std::sync::Arc::new(crate::infra::tools::InfraToolRuntime);
         let calls = vec![call("web_search", json!({"query": "rust async"}))];
-        let results = eval_tool_calls(&AppContext::default(), calls, None)
-            .await
-            .unwrap();
+        let results = eval_tool_calls(&context, calls, None).await.unwrap();
         let err = results[0].output["error"].as_str().unwrap();
         assert!(err.contains("TAVILY_API_KEY"), "err: {err}");
     }
@@ -499,5 +501,23 @@ mod tests {
         assert_eq!(results[0].output["status"], "loaded");
         assert!(context.tool_registry.read().active_toolkits.contains("web"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn non_builtin_call_does_not_race_builtin_abort_wrapper() {
+        let context = AppContext::default();
+        let abort = create_abort_signal();
+        abort.set_ctrlc();
+        let output = super::eval_tool_call(
+            &context,
+            &call("load_toolkit", json!({"name": "missing"})),
+            Some(abort),
+            None,
+        )
+        .await;
+        assert_ne!(
+            output.get("error").and_then(|v| v.as_str()),
+            Some("The user interrupted")
+        );
     }
 }

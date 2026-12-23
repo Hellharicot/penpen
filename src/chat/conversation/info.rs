@@ -1,6 +1,5 @@
 use super::set_command::SETTABLE;
 use crate::chat::{Conversation, RoleLike};
-use crate::infra::tools::web_search::search_provider;
 
 use anyhow::Result;
 
@@ -83,8 +82,9 @@ impl Conversation {
             ("use_tools", format_option_value(&role.use_tools())),
             (
                 "search",
-                search_provider(&self.settings.search.read())
-                    .map_or("null".into(), |v| format!("{v:?}").to_lowercase()),
+                self.tool_runtime
+                    .search_provider_name(&self.settings.search.read())
+                    .unwrap_or_else(|| "null".into()),
             ),
             (
                 "max_output_tokens",

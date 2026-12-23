@@ -1,11 +1,11 @@
 //! Runs a tool as an external process.
-use crate::base::{AbortSignal, IS_STDOUT_TERMINAL, temp_file};
+use crate::base::{IS_STDOUT_TERMINAL, temp_file};
+pub use crate::domain::tools::store::{ToolCommand, ToolRun};
 use crate::infra::storage::paths;
 use crate::infra::sys::{run_command, run_unattended};
 
 use anyhow::{Context, Result, anyhow};
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -13,30 +13,6 @@ use std::path::{Path, PathBuf};
 const PATH_SEP: &str = ";";
 #[cfg(not(windows))]
 const PATH_SEP: &str = ":";
-
-pub struct ToolCommand {
-    pub name: String,
-    pub args: Vec<String>,
-    pub envs: HashMap<String, String>,
-    /// Without a terminal: the folder it runs in, and what stops it.
-    pub unattended: Option<(PathBuf, AbortSignal)>,
-}
-
-impl ToolCommand {
-    pub fn new(name: &str) -> Self {
-        Self {
-            name: name.to_string(),
-            args: vec![],
-            envs: Default::default(),
-            unattended: None,
-        }
-    }
-}
-
-pub struct ToolRun {
-    pub exit_code: i32,
-    pub output: Option<String>,
-}
 
 pub fn run_tool_command(command: ToolCommand) -> Result<ToolRun> {
     let ToolCommand {

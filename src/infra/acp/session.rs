@@ -53,6 +53,7 @@ impl Session {
             Arc::new(InfraSessionStore),
             Arc::new(InfraConfigStore),
             Arc::new(InfraToolStore),
+            Arc::new(crate::infra::tools::InfraToolRuntime),
             Arc::new(crate::infra::sys::InfraSystemEnv),
         )
         .context("PenPen is not set up: run `penpen` once in a terminal")?;
