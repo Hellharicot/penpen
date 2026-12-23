@@ -75,22 +75,22 @@ pub(super) async fn final_review(
     struct ClearFinalReviewInc;
     impl Drop for ClearFinalReviewInc {
         fn drop(&mut self) {
-            crate::infra::harness::flow::build::set_final_review_increment(None);
+            crate::infra::harness::runtime::build::set_final_review_increment(None);
         }
     }
     let pinned = crate::infra::harness::board::increments::last_planned(dir)?.map(|v| v.id);
-    crate::infra::harness::flow::build::set_final_review_increment(pinned);
+    crate::infra::harness::runtime::build::set_final_review_increment(pinned);
     let _clear_pinned = ClearFinalReviewInc;
 
     crate::infra::harness::board::setup::ensure_blackboard_file(dir, "review.md")?;
     crate::infra::harness::board::transitions::update_state_typed(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         "review.md",
         &[("verdict", "PENDING")],
     )?;
     crate::infra::harness::board::state::set_tester_ran_tests(dir, false)?;
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
     about("");
     note(config, "final_review_start", "");
     say!(Next, "_reviewer reviews the whole branch");
@@ -99,7 +99,7 @@ pub(super) async fn final_review(
         message += " A newer increment is being designed meanwhile: review what was built.";
     }
     loop {
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
         let reply = run_pilot_turn(config, signal, "_reviewer", None, &message, false).await?;
         let Some(reply) = reply else {
@@ -131,6 +131,6 @@ pub(super) fn finish_deliverables(config: &AppContext) -> Result<()> {
         };
         note(config, "feature_merged", detail);
     }
-    crate::infra::harness::flow::routing::set_next_prompted(false);
+    crate::infra::harness::runtime::routing::set_next_prompted(false);
     Ok(())
 }

@@ -139,8 +139,8 @@ pub(crate) fn check_document(dir: &Path, file: &str) -> Result<()> {
 mod tests {
     use super::{Phase, check_document, existing_documents, open_document};
     use crate::domain::config::settings::Settings;
-    use crate::infra::harness::board::setup::init_blackboard;
     use crate::infra::harness::board::state::changed_files;
+    use crate::infra::harness::workspace::setup::init_blackboard;
 
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -239,8 +239,8 @@ pub(in crate::infra::harness) fn check_blackboard_with(
 
 #[cfg(test)]
 mod blackboard_tests {
-    use crate::infra::harness::board::setup::init_blackboard;
     use crate::infra::harness::board::transitions::update_state_typed;
+    use crate::infra::harness::workspace::setup::init_blackboard;
     use std::env;
     use std::fs::write;
 
@@ -257,7 +257,7 @@ mod blackboard_tests {
             let _ = std::fs::remove_dir_all(&dir);
             init_blackboard(&dir, "main").unwrap();
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],

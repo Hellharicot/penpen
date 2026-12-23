@@ -10,12 +10,12 @@
 use crate::domain::session::state::Session;
 use crate::domain::tools::truncate_tool_output_with;
 use crate::domain::ui_port::say;
-use crate::infra::harness::agents::pilot_session::{
-    load_subagent_session, save_subagent_session, subagent_session_path,
-};
 use crate::infra::harness::board::backlog::{
     BacklogTask, Deliverable, build_task_context, describe_deliverable, load_backlog,
     load_deliverables, next_pending_task, next_task_in,
+};
+use crate::infra::harness::runtime::pilot_session::{
+    load_subagent_session, save_subagent_session, subagent_session_path,
 };
 
 use anyhow::{Context, Result, bail};

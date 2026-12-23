@@ -3,11 +3,10 @@
 //! state to forget between phases.
 use crate::base::AbortSignal;
 use crate::infra::chat::AppContext;
-use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::state::{Phase, current_phase};
-use crate::infra::harness::flow::dev_state::dev_state_mut;
 use crate::infra::harness::lane;
 use crate::infra::harness::lane::Lane;
+use crate::infra::harness::runtime::dev_state::dev_state_mut;
 
 use anyhow::{Result, bail};
 
@@ -136,8 +135,8 @@ pub fn purge_phase_ram(config: &AppContext, phase_name: &str) -> Result<()> {
         && !phase_name.is_empty()
     {
         let _ =
-            crate::infra::harness::agents::pilot_session::delete_pilot_session(&dir, phase_name);
-        let _ = crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+            crate::infra::harness::runtime::pilot_session::delete_pilot_session(&dir, phase_name);
+        let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
             &dir, phase_name,
         );
     }
@@ -148,36 +147,10 @@ pub fn purge_phase_ram(config: &AppContext, phase_name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Forgets everything but the blackboard, from which the work then resumes. Called on
-/// feature reset or full phase reset.
-pub fn purge_ram(config: &AppContext) -> Result<()> {
-    config.conversation.write().exit_session()?;
-    if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir()
-        && let Ok(phase) = current_phase(&dir)
-        && let Some(name) = crate::infra::harness::agents::pilot_session::phase_session_name(phase)
-    {
-        let _ = crate::infra::harness::agents::pilot_session::delete_pilot_session(&dir, name);
-        let _ = crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
-            &dir, name,
-        );
-    }
-    dev_state_mut(&mut config.conversation.write()).pilot_session = None;
-    dev_state_mut(&mut config.conversation.write())
-        .subagent_sessions
-        .clear();
-    attempts::forget_all();
-    crate::infra::harness::agents::tester_turn::forget_waiting();
-    set_specs_finished(false);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        Caller, Phase, ask_caller, attempts, is_caller_asked, purge_ram, route_target_pilot,
-    };
+    use super::{Caller, Phase, ask_caller, is_caller_asked, route_target_pilot};
     use crate::infra::chat::AppContext;
-    use crate::infra::harness::flow::dev_state::dev_state;
 
     #[test]
     fn end_of_pipeline_routes_to_specs_phase1() {
@@ -193,7 +166,7 @@ mod tests {
         assert!(is_caller_asked());
 
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::infra::harness::flow::lanes::spawn_plan(
+        let handle = crate::infra::harness::runtime::lanes::spawn_plan(
             &AppContext::default(),
             move |_| async move {
                 assert!(!is_caller_asked(), "plan lane has no caller yet");
@@ -208,23 +181,6 @@ mod tests {
         assert_eq!(
             design_caller.take_question().as_deref(),
             Some("design question")
-        );
-    }
-
-    #[test]
-    fn purge_ram_forgets_the_session_and_the_attempts() {
-        attempts::record_failure("T-purge", "reason");
-        assert!(attempts::failure_count("T-purge") > 0);
-
-        let config: crate::infra::chat::AppContext = AppContext::default();
-        purge_ram(&config).unwrap();
-
-        assert_eq!(attempts::failure_count("T-purge"), 0);
-        assert!(config.conversation.read().session.is_none());
-        assert!(
-            dev_state(&config.conversation.read())
-                .pilot_session
-                .is_none()
         );
     }
 }

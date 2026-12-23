@@ -582,11 +582,11 @@ mod tests {
         }
 
         fn build_in_review(&self) -> bool {
-            crate::infra::harness::flow::lanes::build_in_review()
+            crate::infra::harness::runtime::lanes::build_in_review()
         }
 
         fn global_prompts(&self) -> bool {
-            crate::infra::harness::flow::lanes::global_prompts()
+            crate::infra::harness::runtime::lanes::global_prompts()
         }
     }
 
@@ -637,7 +637,7 @@ mod tests {
     fn tui_ui_tags_build_lane_events_as_build_circuit() {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
-        let thread = crate::infra::harness::flow::lanes::spawn_build(
+        let thread = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |_| async move {
                 assert!(ui.shows_streams());
@@ -724,7 +724,7 @@ mod tests {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
-        let thread = crate::infra::harness::flow::lanes::spawn_plan(
+        let thread = crate::infra::harness::runtime::lanes::spawn_plan(
             &AppContext::default(),
             move |_| async move {
                 ui_clone.show(Message::Text("from plan".into()));
@@ -795,7 +795,7 @@ mod tests {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
         let ui_clone = ui.clone();
-        let thread = crate::infra::harness::flow::lanes::spawn_build(
+        let thread = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |ctx| async move {
                 crate::infra::harness::set_dev_pilot(&ctx, "_lead");
@@ -850,10 +850,10 @@ mod tests {
     fn tui_ui_tags_global_prompts_across_spawn_blocking() {
         let (handle, mut rx) = harness_channel();
         let ui = TuiUi::new(handle);
-        let thread = crate::infra::harness::flow::lanes::spawn_build(
+        let thread = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |_| async move {
-                let _global = crate::infra::harness::flow::lanes::global_prompts_guard();
+                let _global = crate::infra::harness::runtime::lanes::global_prompts_guard();
                 let picked = tokio::task::spawn_blocking(move || {
                     ui.choose(
                         "Work finished",

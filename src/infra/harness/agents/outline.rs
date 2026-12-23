@@ -2,6 +2,7 @@
 //! writes it just before the task starts, as the previous ones have changed the code.
 use crate::base::AbortSignal;
 use crate::domain::config::settings::Settings;
+use crate::domain::harness::scope::is_always_in_scope;
 use crate::infra::harness::board::attempts;
 use crate::infra::harness::board::backlog::{
     BacklogTask, build_task_context, mark_task_done, read_task,
@@ -39,21 +40,6 @@ struct CachedFileNote {
 }
 
 /// Agents are asked to keep `.gitignore` up to date, and tools write the others.
-const ALWAYS_IN_SCOPE: [&str; 12] = [
-    ".gitignore",
-    "Cargo.lock",
-    "Gemfile.lock",
-    "bun.lock",
-    "composer.lock",
-    "flake.lock",
-    "go.sum",
-    "package-lock.json",
-    "pnpm-lock.yaml",
-    "poetry.lock",
-    "uv.lock",
-    "yarn.lock",
-];
-
 /// Whether the task can start with the outline it has.
 pub fn is_outlined(task: &BacklogTask) -> bool {
     let is_current = |v: &Outline| v.commit == head_commit();
@@ -312,11 +298,6 @@ fn relative_name(file: &str) -> Result<String> {
 fn is_committed(name: &str) -> bool {
     let kind = git(&["cat-file", "-t", &format!("HEAD:./{name}")]);
     matches!(kind, Ok((true, kind, _)) if kind.trim() == "blob")
-}
-
-pub fn is_always_in_scope(file: &str) -> bool {
-    let name = file.rsplit('/').next().unwrap_or_default();
-    ALWAYS_IN_SCOPE.contains(&name)
 }
 
 /// The files changed from `from` to `to`, such as since a deliverable was planned. Empty

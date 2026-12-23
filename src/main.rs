@@ -88,7 +88,8 @@ async fn main() -> Result<()> {
                 log::warn!("Could not write chat activity summary: {err:#}");
             }
         });
-        let served = crate::infra::acp::serve(Arc::new(HarnessTools), write_summary).await;
+        let served =
+            crate::infra::acp::serve(Arc::new(HarnessTools::default()), write_summary).await;
         // They would outlive PenPen.
         drop(crate::infra::tools::lsp::ServersGuard);
         return served;
@@ -127,7 +128,9 @@ async fn main() -> Result<()> {
         Arc::new(crate::infra::tools::InfraToolRuntime),
         Arc::new(crate::infra::sys::InfraSystemEnv),
     )?)
-    .with_native_tools(Arc::new(HarnessTools))
+    .with_native_tools(Arc::new(HarnessTools::with_release_hook(
+        crate::infra::harness::flow::pipeline::wake_build_on_release,
+    )))
     .with_renderer(Arc::new(TerminalRenderer))
     .with_activity_log(Arc::new(GlobalChatActivityLog))
     .with_attachment_loader(Arc::new(InfraAttachmentLoader));
@@ -232,7 +235,7 @@ impl TuiContext for MainTuiContext {
     }
 
     fn dev_usage_snapshot(&self) -> crate::domain::conversation::usage::TokenUsage {
-        crate::infra::harness::flow::dev_state::dev_state(&self.0.conversation.read())
+        crate::infra::harness::runtime::dev_state::dev_state(&self.0.conversation.read())
             .usage_snapshot()
     }
 
@@ -442,11 +445,11 @@ impl crate::infra::commands::CommandHarness for MainCommandHarness {
     }
 
     fn build_is_running(&self) -> bool {
-        crate::infra::harness::flow::build::is_running()
+        crate::infra::harness::runtime::build::is_running()
     }
 
     fn plan_is_running(&self) -> bool {
-        crate::infra::harness::flow::plan::is_running()
+        crate::infra::harness::runtime::plan::is_running()
     }
 
     fn phase_kickoff(&self, phase: &str) -> String {
@@ -475,7 +478,7 @@ impl crate::infra::commands::CommandHarness for MainCommandHarness {
         &self,
         config: &AppContext,
     ) -> crate::domain::conversation::usage::TokenUsage {
-        crate::infra::harness::flow::dev_state::dev_state(&config.conversation.read())
+        crate::infra::harness::runtime::dev_state::dev_state(&config.conversation.read())
             .usage_snapshot()
     }
 
@@ -552,11 +555,11 @@ impl crate::infra::commands::CommandHarness for MainCommandHarness {
     }
 
     fn waiting_count(&self) -> usize {
-        crate::infra::harness::flow::turns::waiting().len()
+        crate::infra::harness::runtime::turns::waiting().len()
     }
 
     fn answer_waiting(&self) {
-        crate::infra::harness::flow::turns::answer();
+        crate::infra::harness::runtime::turns::answer();
     }
 
     fn sync_new_feature(&self, config: &AppContext) -> Result<()> {
@@ -564,11 +567,11 @@ impl crate::infra::commands::CommandHarness for MainCommandHarness {
     }
 
     fn stop_plan(&self) -> bool {
-        crate::infra::harness::flow::plan::stop()
+        crate::infra::harness::runtime::plan::stop()
     }
 
     fn stop_build(&self) -> bool {
-        crate::infra::harness::flow::build::stop()
+        crate::infra::harness::runtime::build::stop()
     }
 
     fn has_last_planned(&self, dir: &std::path::Path) -> Result<bool> {
@@ -588,17 +591,17 @@ impl LaneProbe for MainTuiHarness {
     }
 
     fn build_in_review(&self) -> bool {
-        crate::infra::harness::flow::lanes::build_in_review()
+        crate::infra::harness::runtime::lanes::build_in_review()
     }
 
     fn global_prompts(&self) -> bool {
-        crate::infra::harness::flow::lanes::global_prompts()
+        crate::infra::harness::runtime::lanes::global_prompts()
     }
 }
 
 impl TuiHarness for MainTuiHarness {
     fn build_is_running(&self) -> bool {
-        crate::infra::harness::flow::build::is_running()
+        crate::infra::harness::runtime::build::is_running()
     }
 
     fn phase_kickoff(&self, phase: &str) -> &'static str {
@@ -610,19 +613,19 @@ impl TuiHarness for MainTuiHarness {
     }
 
     fn stop_lanes(&self) {
-        crate::infra::harness::flow::plan::stop();
-        crate::infra::harness::flow::build::stop();
+        crate::infra::harness::runtime::plan::stop();
+        crate::infra::harness::runtime::build::stop();
     }
 
     fn trigger_global_abort(&self, abort: &crate::base::AbortSignal) {
-        crate::infra::harness::flow::routing::trigger_global_abort(abort);
+        crate::infra::harness::runtime::routing::trigger_global_abort(abort);
     }
 
     fn status_snapshot(&self, include_progress: bool) -> HarnessStatus {
-        let build_active = crate::infra::harness::flow::build::is_running();
-        let in_review = build_active && crate::infra::harness::flow::lanes::build_in_review();
+        let build_active = crate::infra::harness::runtime::build::is_running();
+        let in_review = build_active && crate::infra::harness::runtime::lanes::build_in_review();
         HarnessStatus {
-            plan_running: crate::infra::harness::flow::plan::is_running(),
+            plan_running: crate::infra::harness::runtime::plan::is_running(),
             build_running: build_active && !in_review,
             review_running: in_review,
             progress: include_progress

@@ -218,7 +218,7 @@ pub(super) async fn ask_plan_gate(
     exec_busy: bool,
 ) -> Result<(Answer, Option<WaitFor>)> {
     let audit = settings.harness.read().audit;
-    let plan_inc = crate::infra::harness::flow::plan::active_increment().unwrap_or_default();
+    let plan_inc = crate::infra::harness::runtime::plan::active_increment().unwrap_or_default();
     loop {
         let choices = plan_gate_choices(plan_busy, exec_busy, audit);
         let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
@@ -372,7 +372,7 @@ mod tests {
             ..Default::default()
         };
         let d_id = crate::infra::harness::board::backlog::add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             d,
         )

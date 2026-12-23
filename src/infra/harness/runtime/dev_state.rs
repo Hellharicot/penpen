@@ -4,7 +4,7 @@ use crate::domain::conversation::dev_mode::DevMode;
 use crate::domain::conversation::usage::TokenUsage;
 use crate::domain::session::state::Session;
 use crate::infra::chat::Conversation;
-use crate::infra::harness::agents::pilot_session::phase_session_name;
+use crate::infra::harness::board::state::phase_session_name;
 use crate::infra::harness::board::state::pilot_phase;
 use crate::infra::harness::sandbox::tester::TesterCopy;
 

@@ -30,7 +30,7 @@ impl Drop for DiffPreviewGuard {
 /// Returns the refusal, if any. Only an explicit yes allows it: without a terminal, or if the
 /// menu is cancelled, the answer is no.
 pub async fn ask_edit(diff: &[String]) -> Option<Value> {
-    let Some(_turn) = crate::infra::harness::flow::turns::turn_async("A change to files").await
+    let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("A change to files").await
     else {
         return Some(json!({"error": REFUSED}));
     };
@@ -92,7 +92,7 @@ pub fn tell_refused(what: &str) {
 }
 
 pub async fn ask_comment() -> Value {
-    let _global = crate::infra::harness::flow::lanes::global_prompts_guard();
+    let _global = crate::infra::harness::runtime::lanes::global_prompts_guard();
     match prompt("Your comment for the agent:").await {
         Some(text) => json!({"error": "denied by the user", "user_feedback": text}),
         None => json!({"error": REFUSED}),
@@ -132,7 +132,7 @@ pub async fn ask_commit(
         return Ok(Decision::Stop);
     }
     let Some(_turn) =
-        crate::infra::harness::flow::turns::turn_async(&format!("Commit {message}?")).await
+        crate::infra::harness::runtime::turns::turn_async(&format!("Commit {message}?")).await
     else {
         return Ok(Decision::Stop);
     };
@@ -187,7 +187,7 @@ pub async fn ask_commit(
                 });
             }
             Some(Choice::SendBack) => {
-                let _global = crate::infra::harness::flow::lanes::global_prompts_guard();
+                let _global = crate::infra::harness::runtime::lanes::global_prompts_guard();
                 if let Some(text) = prompt("What should be different?").await {
                     return Ok(Decision::SendBack(text));
                 }

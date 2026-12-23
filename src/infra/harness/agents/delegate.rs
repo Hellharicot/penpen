@@ -24,8 +24,8 @@ use crate::infra::harness::agents::outline::{
 };
 use crate::infra::harness::agents::tester_turn::TesterTurn;
 use crate::infra::harness::board::backlog::{BacklogTask, validate_dispatch_task};
-use crate::infra::harness::flow::dev_state::{dev_state, dev_state_mut};
-use crate::infra::harness::flow::routing::{is_aborted, is_caller_asked};
+use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
+use crate::infra::harness::runtime::routing::{is_aborted, is_caller_asked};
 use crate::infra::tools::lsp::{ServersGuard, describe_code_tools, is_code_tool};
 use crate::infra::tools::shell::{describe_listed_commands, is_oracle_tool};
 use crate::infra::tools::web_search::describe_web_search;
@@ -256,7 +256,7 @@ pub fn run_subagent_session_with_abort<'a>(
                     .as_ref()
                     .and_then(|dir| crate::infra::harness::board::state::current_phase(dir).ok())
             })
-            .and_then(crate::infra::harness::agents::pilot_session::phase_session_name)
+            .and_then(crate::infra::harness::board::state::phase_session_name)
             .map(|s| s.to_string());
         let mut session = if persistent {
             let cfg = config.conversation.read();
@@ -269,7 +269,7 @@ pub fn run_subagent_session_with_abort<'a>(
                 .as_ref()
                 .zip(phase_name.as_ref())
                 .and_then(|(dir, phase)| {
-                    crate::infra::harness::agents::pilot_session::load_subagent_session(
+                    crate::infra::harness::runtime::pilot_session::load_subagent_session(
                         dir,
                         phase,
                         session_name,
@@ -362,7 +362,7 @@ async fn finish_subagent_session(
     if persistent && let (Some(dir), Some(phase)) = (harness_dir, phase_name) {
         let cfg = config.conversation.read();
         if let Some(session) = dev_state(&cfg).subagent_sessions.get(session_name) {
-            let _ = crate::infra::harness::agents::pilot_session::save_subagent_session(
+            let _ = crate::infra::harness::runtime::pilot_session::save_subagent_session(
                 dir,
                 phase,
                 session_name,
@@ -584,7 +584,7 @@ impl SavedPilot {
             dev_state_mut(&mut config.conversation.write()).clear_pilot();
             return;
         };
-        crate::infra::harness::flow::pilot::restore_dev_pilot(config, pilot);
+        crate::infra::harness::runtime::pilot::restore_dev_pilot(config, pilot);
         let mut cfg = config.conversation.write();
         let state = dev_state_mut(&mut cfg);
         state.pilot_model = self.model.clone();
@@ -604,7 +604,7 @@ struct SubagentPilotGuard {
 impl SubagentPilotGuard {
     fn new(config: &AppContext, role: &str) -> Self {
         let saved_pilot = SavedPilot::capture(config);
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, &format!("_{role}"));
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, &format!("_{role}"));
         Self {
             config: config.clone(),
             saved_pilot,
@@ -1041,7 +1041,7 @@ pub async fn eval_delegate_tool(
     let Some(turn) = tester else {
         return output.map(Some);
     };
-    if output.is_ok() && crate::infra::harness::flow::routing::is_caller_asked() {
+    if output.is_ok() && crate::infra::harness::runtime::routing::is_caller_asked() {
         crate::infra::harness::agents::tester_turn::wait(&session_name, turn);
         return output.map(Some);
     }
@@ -1051,9 +1051,9 @@ pub async fn eval_delegate_tool(
         .remove(&session_name);
     if let Ok(dir) = crate::infra::harness::workspace::project::project_harness_dir()
         && let Ok(phase) = crate::infra::harness::board::state::current_phase(&dir)
-        && let Some(phase) = crate::infra::harness::agents::pilot_session::phase_session_name(phase)
+        && let Some(phase) = crate::infra::harness::board::state::phase_session_name(phase)
     {
-        let path = crate::infra::harness::agents::pilot_session::subagent_session_path(
+        let path = crate::infra::harness::runtime::pilot_session::subagent_session_path(
             &dir,
             phase,
             &session_name,
@@ -1218,7 +1218,7 @@ async fn run_delegate(
                 .ok()
                 .and_then(|dir| crate::infra::harness::board::state::current_phase(&dir).ok())
         })
-        .and_then(crate::infra::harness::agents::pilot_session::phase_session_name)
+        .and_then(crate::infra::harness::board::state::phase_session_name)
         .map(|s| s.to_string())
         .unwrap_or_else(|| "unknown".to_string());
     Ok(json!({
@@ -1334,7 +1334,7 @@ mod tests {
     #[tokio::test]
     async fn llm_call_retries_twice_on_transient_then_success() {
         let config = AppContext::default().with_native_tools(std::sync::Arc::new(
-            crate::infra::harness::agents::tools::HarnessTools,
+            crate::infra::harness::agents::tools::HarnessTools::default(),
         ));
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1367,7 +1367,7 @@ mod tests {
     #[tokio::test]
     async fn llm_call_does_not_retry_on_4xx() {
         let config = AppContext::default().with_native_tools(std::sync::Arc::new(
-            crate::infra::harness::agents::tools::HarnessTools,
+            crate::infra::harness::agents::tools::HarnessTools::default(),
         ));
         config.settings.run.write().stream = false;
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1528,7 +1528,7 @@ mod tests {
     #[tokio::test]
     async fn max_rounds_before_nudge_sends_single_nudge_without_truncating() {
         let config = AppContext::default().with_native_tools(std::sync::Arc::new(
-            crate::infra::harness::agents::tools::HarnessTools,
+            crate::infra::harness::agents::tools::HarnessTools::default(),
         ));
         config.settings.run.write().stream = false;
         config.conversation.write().chat_model = "mock:mock-model".to_string();
@@ -1765,7 +1765,7 @@ mod tests {
             .agents
             .insert("specifier".to_string(), AgentSettings::default());
 
-        crate::infra::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
         let model = resolve_subagent_model(&config).unwrap();
         assert_eq!(model.id(), "mock:other");
         assert_eq!(model.reasoning(), Some(&reasoning));
@@ -1773,7 +1773,7 @@ mod tests {
         assert_eq!(data.temperature, Some(0.2));
         assert_eq!(data.top_p, Some(0.8));
 
-        crate::infra::harness::flow::pilot::set_dev_pilot(&config, "_specifier");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_specifier");
         let inherited = resolve_subagent_model(&config).unwrap();
         assert_eq!(inherited.id(), "mock:base");
         assert_eq!(inherited.reasoning(), Some(&json!("low")));
@@ -1810,7 +1810,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            crate::infra::harness::flow::pilot::set_dev_pilot(&config, "_specifier");
+            crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_specifier");
             let model = resolve_subagent_model(&config).unwrap();
             assert_eq!(model.id(), "mock:base");
             assert_eq!(model.reasoning(), Some(&json!("low")));
@@ -1820,7 +1820,7 @@ mod tests {
     #[test]
     fn subagent_pilot_guard_restores_current_turn_and_next_turn_reloads() {
         use crate::domain::config::settings::AgentSettings;
-        use crate::infra::harness::flow::dev_state::{dev_state, dev_state_mut};
+        use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 
         let config = agent_model_config();
         config.settings.harness.write().agents.insert(
@@ -1843,7 +1843,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        crate::infra::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
         {
             let guard = SubagentPilotGuard::new(&config, "dev");
             assert_eq!(
@@ -1874,7 +1874,7 @@ mod tests {
         }
 
         // The next complete parent turn loads the reloaded YAML.
-        crate::infra::harness::flow::pilot::set_dev_pilot(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(&config, "_reviewer");
         let next_turn = resolve_subagent_model(&config).unwrap();
         assert_eq!(next_turn.id(), "mock:other");
         assert_eq!(next_turn.reasoning(), Some(&json!("low")));
@@ -2101,7 +2101,7 @@ mod tests {
         );
         assert!(texts.iter().any(|t| t.contains("interrupted")), "{texts:?}");
         assert!(
-            crate::infra::harness::agents::pilot_session::load_subagent_session(
+            crate::infra::harness::runtime::pilot_session::load_subagent_session(
                 &dir, "exec", "dev-T-1"
             )
             .is_some()
@@ -2122,7 +2122,7 @@ mod tests {
         let bb = root.join(".penpen/harness");
         std::fs::create_dir_all(&bb).unwrap();
         let d1 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             Deliverable {
                 title: "D1".into(),
@@ -2133,7 +2133,7 @@ mod tests {
         )
         .unwrap();
         let d2 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             Deliverable {
                 title: "D2".into(),

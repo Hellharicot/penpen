@@ -28,3 +28,11 @@ pub fn current_branch() -> Result<String> {
         String::new()
     })
 }
+
+/// Returns the current `HEAD` commit hash, or an empty string when there is no commit.
+pub fn head_commit() -> String {
+    match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
+        Ok((true, commit, _)) => commit.trim().to_string(),
+        _ => String::new(),
+    }
+}

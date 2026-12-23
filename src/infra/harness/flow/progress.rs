@@ -20,9 +20,9 @@ pub fn current_snapshot() -> Option<HarnessProgress> {
     if !dir.is_dir() {
         return None;
     }
-    let plan_running = crate::infra::harness::flow::plan::is_running();
-    let active_inc = crate::infra::harness::flow::plan::active_increment();
-    let build_running = crate::infra::harness::flow::build::is_running();
+    let plan_running = crate::infra::harness::runtime::plan::is_running();
+    let active_inc = crate::infra::harness::runtime::plan::active_increment();
+    let build_running = crate::infra::harness::runtime::build::is_running();
     Some(snapshot_from(
         &dir,
         plan_running,

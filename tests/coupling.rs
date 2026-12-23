@@ -172,6 +172,42 @@ fn no_files_depend_on_each_other() {
     assert!(report.is_empty(), "{report}");
 }
 
+#[test]
+#[ignore = "needs rust-analyzer: cargo test --test coupling -- --ignored"]
+fn no_harness_folders_depend_on_each_other() {
+    let Analysis { file_links, .. } = analysis();
+    let folder_of = |path: &str| -> Option<String> {
+        let rest = path.strip_prefix("infra/harness/")?;
+        let (folder, _) = rest.split_once('/')?;
+        Some(folder.to_string())
+    };
+    let mut graph = Graph::new();
+    let mut why = HashMap::new();
+    for (from, to, name) in file_links {
+        let (Some(from_f), Some(to_f)) = (folder_of(from), folder_of(to)) else {
+            continue;
+        };
+        if from_f != to_f {
+            why.entry((from_f.clone(), to_f.clone()))
+                .or_insert_with(|| format!("{from} -> {to} ({name})"));
+            graph.entry(from_f).or_default().insert(to_f);
+        }
+    }
+    let mut report = String::new();
+    for cycle in cycles(&graph) {
+        report += &format!("\n{} harness folders depend on each other:\n", cycle.len());
+        for from in &cycle {
+            for to in graph[from].iter().filter(|v| cycle.contains(*v)) {
+                report += &format!(
+                    "  {from} -> {to}    ({})\n",
+                    why[&(from.clone(), to.clone())]
+                );
+            }
+        }
+    }
+    assert!(report.is_empty(), "{report}");
+}
+
 /// Without them, `rust-analyzer` follows no call through a type of the standard library,
 /// such as `Arc`, and the check would pass for lack of links.
 fn require_std_sources(root: &Path) {

@@ -20,7 +20,7 @@ pub(super) fn set_exec_finished(finished: bool) {
     EXEC_FINISHED.store(finished, Ordering::SeqCst);
     EXEC_FINISHED_GENERATION.store(
         if finished {
-            crate::infra::harness::flow::build::generation()
+            crate::infra::harness::runtime::build::generation()
         } else {
             0
         },
@@ -127,15 +127,15 @@ fn exec_readiness_at(
 fn exec_readiness(generation: u64) -> Readiness {
     exec_readiness_at(
         generation,
-        crate::infra::harness::flow::build::generation(),
+        crate::infra::harness::runtime::build::generation(),
         EXEC_FINISHED_GENERATION.load(Ordering::SeqCst),
         EXEC_FINISHED.load(Ordering::SeqCst),
     )
 }
 
 fn plan_slot_ready(plan: &DeferredPlan) -> bool {
-    !crate::infra::harness::flow::plan::is_running()
-        && crate::infra::harness::flow::plan::generation() > plan.plan_generation
+    !crate::infra::harness::runtime::plan::is_running()
+        && crate::infra::harness::runtime::plan::generation() > plan.plan_generation
 }
 
 pub(super) fn deferred_readiness(plan: &DeferredPlan) -> Readiness {

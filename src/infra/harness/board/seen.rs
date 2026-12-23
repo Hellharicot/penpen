@@ -2,9 +2,8 @@
 //!
 //! A copy of each document is kept with its conversation, and goes away with it: an agent that
 //! starts afresh reads the documents, so there is nothing to tell it.
-use crate::infra::harness::agents::pilot_session::phase_session_name;
 use crate::infra::harness::board::copies::DELIVERABLE_COPY;
-use crate::infra::harness::board::state::pilot_phase;
+use crate::infra::harness::board::state::{phase_session_name, pilot_phase};
 use crate::infra::tools::edit::diff;
 
 use anyhow::{Context, Result};
@@ -217,9 +216,9 @@ impl<'a> Seen<'a> {
 #[cfg(test)]
 mod tests {
     use super::Seen;
-    use crate::infra::harness::board::setup::init_blackboard;
     use crate::infra::harness::board::specs::{add_spec, read_specs};
     use crate::infra::harness::board::state::write_body;
+    use crate::infra::harness::workspace::setup::init_blackboard;
 
     use std::fs;
     use std::path::PathBuf;
@@ -343,7 +342,7 @@ mod tests {
 
         let dir = blackboard("lead-deliverable-seen");
         let d1 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             Deliverable {
                 title: "First".into(),
@@ -354,7 +353,7 @@ mod tests {
         )
         .unwrap();
         let _d2 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             Deliverable {
                 title: "Second".into(),
@@ -397,7 +396,7 @@ mod tests {
 
         let dir = blackboard("lead-deliverable-writes");
         let d1 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             Deliverable {
                 title: "First".into(),
@@ -408,7 +407,7 @@ mod tests {
         )
         .unwrap();
         let d2 = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             Deliverable {
                 title: "Second".into(),
@@ -430,7 +429,7 @@ mod tests {
         // Agent-originated `save_deliverables` updates `current_deliverable.yaml` rather than
         // looking like a user edit.
         update_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             &d1,
             DeliverableChange {

@@ -9,10 +9,10 @@ use crate::infra::harness::agents::delegate::{
     compress_after_code_turn, eval_delegate_tool, note_interruption, run_subagent_session_inner,
 };
 use crate::infra::harness::agents::lead;
-use crate::infra::harness::agents::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::infra::harness::board::seen::Seen;
 use crate::infra::harness::board::state::Phase;
-use crate::infra::harness::flow::dev_state::{dev_state, dev_state_mut};
+use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
+use crate::infra::harness::runtime::pilot_session::{load_pilot_session, save_pilot_session};
 use crate::infra::harness::workspace::project::project_harness_dir;
 
 use anyhow::Result;
@@ -24,7 +24,7 @@ use serde_json::Value;
 pub fn pilot_after_phase_sync(phase: Phase) -> Option<&'static str> {
     match phase {
         Phase::EndOfPipeline => None,
-        other => Some(crate::infra::harness::flow::routing::route_target_pilot(
+        other => Some(crate::infra::harness::runtime::routing::route_target_pilot(
             other,
         )),
     }
@@ -41,10 +41,10 @@ pub(super) async fn run_pilot_turn(
     is_kickoff: bool,
 ) -> Result<Option<String>> {
     // In CODE mode, only the agents of the harness talk.
-    crate::infra::harness::flow::pilot::clear_role_for_dev(config);
+    crate::infra::harness::runtime::pilot::clear_role_for_dev(config);
     let role = internal_agent_role(pilot)
         .ok_or_else(|| anyhow::anyhow!("Invalid harness pilot name `{pilot}`"))?;
-    crate::infra::harness::flow::pilot::load_pilot_agent_override(config, pilot);
+    crate::infra::harness::runtime::pilot::load_pilot_agent_override(config, pilot);
     say!(Dim, "{NEXT} pilot {pilot}");
     // Even if the cursor is not reported at column 0, the next block must not stick
     // to this line.
@@ -247,7 +247,7 @@ pub(super) async fn run_pilot_turn(
         && let Ok(phase) = crate::infra::harness::board::state::current_phase(&dir)
         && let Some(pilot) = pilot_after_phase_sync(phase)
     {
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, pilot);
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, pilot);
     }
     // Streamed text has already been displayed.
     if !text.is_empty() && !config.settings.run.read().stream {

@@ -147,8 +147,8 @@ where
 mod tests {
     use super::{build_context, spawn_build, spawn_plan};
     use crate::infra::chat::AppContext;
-    use crate::infra::harness::flow::dev_state::{dev_state, dev_state_mut};
     use crate::infra::harness::lane::{Lane, current};
+    use crate::infra::harness::runtime::dev_state::{dev_state, dev_state_mut};
 
     #[test]
     fn global_prompts_guard_is_per_lane_visible_across_blocking_and_resets_on_drop() {
@@ -262,7 +262,7 @@ mod tests {
             (1_500, 250, 1)
         );
 
-        crate::infra::harness::flow::build::request_new_feature();
+        crate::infra::harness::runtime::build::request_new_feature();
         assert!(crate::infra::harness::flow::pipeline::sync_new_feature(&config).unwrap());
         let after = dev_state(&config.conversation.read()).usage_snapshot();
         assert_eq!(

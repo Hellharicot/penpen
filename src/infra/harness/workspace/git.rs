@@ -26,13 +26,7 @@ pub(in crate::infra::harness) fn git_ok(args: &[&str]) -> Result<bool> {
     Ok(git(args)?.0)
 }
 
-/// Empty when there is no commit.
-pub fn head_commit() -> String {
-    match git(&["rev-parse", "-q", "--verify", "HEAD"]) {
-        Ok((true, commit, _)) => commit.trim().to_string(),
-        _ => String::new(),
-    }
-}
+pub use crate::infra::sys::git::head_commit;
 
 pub fn is_git_repo() -> bool {
     git_ok(&["rev-parse", "--is-inside-work-tree"]).unwrap_or(false)
@@ -73,46 +67,7 @@ pub fn workbench_exists(parent: &str) -> Result<bool> {
     git_ok(&["show-ref", "--verify", "--quiet", &name])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CommitType {
-    Feat,
-    Fix,
-    Refactor,
-    Perf,
-    Test,
-    Docs,
-    Chore,
-}
-
-impl CommitType {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            CommitType::Feat => "feat",
-            CommitType::Fix => "fix",
-            CommitType::Refactor => "refactor",
-            CommitType::Perf => "perf",
-            CommitType::Test => "test",
-            CommitType::Docs => "docs",
-            CommitType::Chore => "chore",
-        }
-    }
-
-    pub fn parse(value: &str) -> Result<Self> {
-        let types = [
-            Self::Feat,
-            Self::Fix,
-            Self::Refactor,
-            Self::Perf,
-            Self::Test,
-            Self::Docs,
-            Self::Chore,
-        ];
-        match types.into_iter().find(|v| v.as_str() == value) {
-            Some(commit_type) => Ok(commit_type),
-            None => bail!("`type` must be {}", types.map(|v| v.as_str()).join(", ")),
-        }
-    }
-}
+pub use crate::domain::harness::commit::CommitType;
 
 /// At most 72 characters, without splitting a word.
 pub fn sanitize_commit_subject(summary: &str) -> String {

@@ -9,8 +9,8 @@ use crate::infra::harness::board::backlog::{
 };
 use crate::infra::harness::board::state::Verdict;
 use crate::infra::harness::flow::close::current_review_verdict;
-use crate::infra::harness::flow::dev_state::dev_state_mut;
 use crate::infra::harness::flow::pipeline::run_deliverables;
+use crate::infra::harness::runtime::dev_state::dev_state_mut;
 use crate::infra::harness::workspace::project::project_harness_dir;
 use crate::infra::sys::git;
 
@@ -212,7 +212,7 @@ async fn in_its_own_process() {
         ..Default::default()
     };
     update_deliverable(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
         "D-1",
         acceptance,
@@ -229,7 +229,10 @@ async fn in_its_own_process() {
     let problems = Arc::new(Mutex::new(vec![]));
     let steps_left = Arc::new(Mutex::new(script()));
     let url = serve(steps_left.clone(), problems.clone());
-    let config = AppContext::default().with_native_tools(Arc::new(HarnessTools));
+    let config =
+        AppContext::default().with_native_tools(Arc::new(HarnessTools::with_release_hook(
+            crate::infra::harness::flow::pipeline::wake_build_on_release,
+        )));
     config.conversation.write().client_runtime = Arc::new(crate::infra::client::InfraClientRuntime);
     config.settings.harness.write().test_commands = vec!["git grep".into()];
     // There is no one to ask; disable global review for `run_deliverables` so the single

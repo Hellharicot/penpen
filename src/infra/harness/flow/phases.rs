@@ -67,33 +67,34 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
     match phase {
         "audit" => {
             let _ =
-                crate::infra::harness::agents::pilot_session::delete_pilot_session(dir, "audit");
+                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "audit");
             let _ =
-                crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
                     dir, "audit",
                 );
-            let _ = crate::infra::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
             let _ =
-                crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
+            let _ =
+                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
                     dir, "plan",
                 );
             ensure_blackboard_file(dir, "audit.md")?;
             crate::infra::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
             )?;
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "audit.md",
                 &[("verdict", "PENDING"), ("gate", "PENDING")],
             )?;
             if dir.join("architecture.md").exists() {
                 update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     "architecture.md",
                     &[("status", "DRAFT")],
@@ -101,7 +102,7 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             }
             if dir.join("backlog.yaml").exists() {
                 update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     "backlog.yaml",
                     &[("status", "DRAFT")],
@@ -109,16 +110,17 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             }
         }
         "plan" => {
-            let _ = crate::infra::harness::agents::pilot_session::delete_pilot_session(dir, "plan");
             let _ =
-                crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
+            let _ =
+                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
                     dir, "plan",
                 );
             crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
             ensure_blackboard_file(dir, "architecture.md")?;
             crate::infra::harness::board::folders::clear_plan_explorations(dir);
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
@@ -132,27 +134,29 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
             };
             if let Some(gate) = gate {
                 update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     "audit.md",
                     &[("gate", gate)],
                 )?;
             }
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "backlog.yaml",
                 &[("status", "DRAFT")],
             )?;
             if let Some(id) = crate::infra::harness::board::increments::planning_id(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
             )? {
                 crate::infra::harness::board::increments::ensure_increment_architecture(dir, &id)?;
             }
-            if dir.join("review.md").exists() && !crate::infra::harness::flow::build::is_running() {
+            if dir.join("review.md").exists()
+                && !crate::infra::harness::runtime::build::is_running()
+            {
                 update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     "review.md",
                     &[("verdict", "PENDING")],
@@ -177,11 +181,10 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
     }
     // Coming back to the old phase later must start from a fresh session.
     if let Ok(old_phase) = crate::infra::harness::board::state::current_phase(&dir)
-        && let Some(name) =
-            crate::infra::harness::agents::pilot_session::phase_session_name(old_phase)
+        && let Some(name) = crate::infra::harness::board::state::phase_session_name(old_phase)
     {
-        let _ = crate::infra::harness::agents::pilot_session::delete_pilot_session(&dir, name);
-        let _ = crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+        let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(&dir, name);
+        let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
             &dir, name,
         );
     }
@@ -202,12 +205,12 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
         }
     }
     crate::infra::harness::board::folders::clear_explorations(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
     );
     let update = |path: &Path, updates: &[(&str, &str)]| -> Result<()> {
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             path.parent().unwrap_or(Path::new(".")),
             &path.file_name().unwrap_or_default().to_string_lossy(),
             updates,
@@ -273,26 +276,26 @@ pub fn apply_phase_command(phase: &str) -> Result<()> {
 /// the specs, for the next increment. Its locks belong to the next one.
 pub fn open_next_increment(dir: &Path) -> Result<()> {
     update_state_typed(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         "specs.yaml",
         &[("status", "DRAFT")],
     )?;
     let audit = [("verdict", "PENDING"), ("gate", "PENDING")];
     update_state_typed(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         "audit.md",
         &audit,
     )?;
     update_state_typed(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         "architecture.md",
         &[("status", "DRAFT")],
     )?;
     update_state_typed(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         "backlog.yaml",
         &[("status", "DRAFT")],
@@ -324,9 +327,10 @@ pub fn phase_kickoff(phase: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use crate::base::timestamp;
-    use crate::infra::harness::board::setup::{ensure_blackboard_file, init_blackboard};
+    use crate::infra::harness::board::setup::ensure_blackboard_file;
     use crate::infra::harness::board::state::read_state_file;
     use crate::infra::harness::board::transitions::update_state_typed;
+    use crate::infra::harness::workspace::setup::init_blackboard;
     use anyhow::{Result, bail};
     use std::env;
     use std::path::Path;
@@ -357,12 +361,12 @@ mod tests {
             }
         }
         crate::infra::harness::board::folders::clear_explorations(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
         );
         let update = |file: &str, updates: &[(&str, &str)]| -> Result<()> {
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 file,
                 updates,

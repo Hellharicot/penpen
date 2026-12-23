@@ -9,9 +9,9 @@
 //! sessions of its agents.
 use crate::base::{AbortSignal, create_abort_signal};
 use crate::infra::chat::AppContext;
-use crate::infra::harness::flow::lanes;
-use crate::infra::harness::flow::turns;
 use crate::infra::harness::lane::Lane;
+use crate::infra::harness::runtime::lanes;
+use crate::infra::harness::runtime::turns;
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -106,8 +106,8 @@ pub fn take_stopped_on() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use crate::infra::chat::AppContext;
-    use crate::infra::harness::flow::turns::{set_signal, turn_async, waiting};
     use crate::infra::harness::lane::Lane;
+    use crate::infra::harness::runtime::turns::{set_signal, turn_async, waiting};
 
     #[tokio::test]
     async fn a_reply_is_drained_until_done_while_its_sender_lives() {
@@ -127,7 +127,7 @@ mod tests {
         let signal = crate::base::create_abort_signal();
         set_signal(Lane::Build, signal.clone());
         super::RUNNING.store(true, std::sync::atomic::Ordering::SeqCst);
-        let handle = crate::infra::harness::flow::lanes::spawn_build(
+        let handle = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |_| async move {
                 let got = turn_async("Run `cargo run`?").await;

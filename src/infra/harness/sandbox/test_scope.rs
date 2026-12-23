@@ -1,6 +1,6 @@
 //! `_tester` only adds tests: no line of the branch changes, even in its copy, or what it
 //! reports would be about other code, or weaker tests, than those of the branch.
-use crate::infra::harness::agents::outline::is_always_in_scope;
+use crate::domain::harness::scope::is_always_in_scope;
 use crate::infra::tools::edit::Edit;
 use crate::infra::tools::snapshot::Snapshot;
 

@@ -12,8 +12,8 @@ use crate::infra::harness::board::backlog::{
     BacklogTask, accept_task, load_backlog, next_task_in, read_task, waiting_tasks,
 };
 use crate::infra::harness::board::run::TaskStatus;
-use crate::infra::harness::flow::approval::ask_commit;
-use crate::infra::harness::flow::routing::is_aborted;
+use crate::infra::harness::runtime::approval::ask_commit;
+use crate::infra::harness::runtime::routing::is_aborted;
 use crate::infra::harness::workspace::commit::git_commit_task;
 use crate::infra::harness::workspace::git::{
     CommitType, conventional_subject, is_git_dirty, repo_root,
@@ -40,7 +40,7 @@ pub async fn run_tasks(
     route: &mut Option<Route>,
     deliverable: Option<&str>,
 ) -> Result<bool> {
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_lead");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     let mut current_task: Option<String> = None;
     while let Some(task) = next_task_in(&dir, deliverable)? {
@@ -53,7 +53,7 @@ pub async fn run_tasks(
         crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         if current_task.as_deref() != Some(task.id.as_str()) {
             crate::infra::harness::board::folders::clear_explorations(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
             );
             current_task = Some(task.id.clone());
@@ -156,7 +156,7 @@ async fn settle(
         }
         Next::Stop => {
             note(config, "user_decision", "stop");
-            crate::infra::harness::flow::build::stopped_on(&task.id);
+            crate::infra::harness::runtime::build::stopped_on(&task.id);
             let event = format!("The user stopped the work on {} for now.", task.id);
             lead::tell(dir, &task.id, &event);
             // `:resume` starts again from the first attempt.

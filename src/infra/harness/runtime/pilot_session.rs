@@ -30,20 +30,6 @@ pub fn save_pilot_session(project_dir: &Path, phase: &str, session: &Session) ->
     write(&path, content).with_context(|| format!("Unable to write {}", path.display()))
 }
 
-pub fn phase_session_name(
-    phase: crate::infra::harness::board::state::Phase,
-) -> Option<&'static str> {
-    use crate::infra::harness::board::state::Phase;
-    match phase {
-        Phase::Phase1Spec => Some("specs"),
-        Phase::Phase2Audit => Some("audit"),
-        Phase::Phase3Plan => Some("plan"),
-        Phase::Phase4Exec => Some("exec"),
-        Phase::Phase5Review => Some("review"),
-        Phase::EndOfPipeline => None,
-    }
-}
-
 pub fn delete_pilot_session(project_dir: &Path, phase: &str) -> Result<()> {
     let path = pilot_session_path(project_dir, phase);
     match remove_file(&path) {

@@ -9,13 +9,13 @@ mod tests {
         eval_control_tool_in, finish_architecture, finish_audit, finish_execution, finish_review,
         report_task,
     };
-    use crate::infra::harness::board::setup::init_blackboard;
     use crate::infra::harness::board::state::{
         Phase, current_phase, read_state_file, state_path, write_body,
     };
     use crate::infra::harness::board::transitions::update_state_typed;
-    use crate::infra::harness::flow::approval::UserPrompter;
     use crate::infra::harness::flow::close::{CloseAction, CloseOutcome, apply_close_action};
+    use crate::infra::harness::runtime::approval::UserPrompter;
+    use crate::infra::harness::workspace::setup::init_blackboard;
     const PENPEN_BRANCH: &str = "penpen/main";
 
     use std::fs;
@@ -125,7 +125,7 @@ mod tests {
 
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -138,7 +138,7 @@ mod tests {
         let transitions = finish_audit(&bb, "GO").unwrap();
         assert!(transitions.is_empty());
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "audit.md",
             &[("gate", "APPROVED")],
@@ -181,7 +181,7 @@ mod tests {
         )
         .unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "backlog.yaml",
             &[("status", "APPROVED")],
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(fm_val(&bb, "backlog.yaml", "status"), "APPROVED");
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase3Plan);
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "backlog.yaml",
             &[("status", "APPROVED")],
@@ -502,7 +502,7 @@ mod tests {
         assert_eq!(current_phase(&bb).unwrap(), Phase::Phase1Spec);
         write_body(&bb, "specs.yaml", "objectives: []\n").unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -512,7 +512,7 @@ mod tests {
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "audit.md",
             &[("gate", "APPROVED")],
@@ -530,7 +530,7 @@ mod tests {
         )
         .unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "backlog.yaml",
             &[("status", "APPROVED")],
@@ -570,7 +570,7 @@ mod tests {
                 .any(|o| o.id == "OBJ-2" && o.title == "objective two")
         );
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -581,7 +581,7 @@ mod tests {
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "audit.md",
             &[("gate", "APPROVED")],
@@ -602,7 +602,7 @@ mod tests {
             ..Default::default()
         };
         crate::infra::harness::board::backlog::add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             deliverable,
         )
@@ -635,7 +635,7 @@ mod tests {
         add_spec(&bb, "covered", "g", "w", "t", &[], &[]).unwrap();
         add_spec(&bb, "not covered", "g", "w", "t", &[], &[]).unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -644,7 +644,7 @@ mod tests {
         crate::infra::harness::board::setup::ensure_blackboard_file(&bb, "audit.md").unwrap();
         finish_audit(&bb, "GO").unwrap();
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             "audit.md",
             &[("gate", "APPROVED")],
@@ -663,7 +663,7 @@ mod tests {
             ..Default::default()
         };
         crate::infra::harness::board::backlog::add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &bb,
             deliverable,
         )

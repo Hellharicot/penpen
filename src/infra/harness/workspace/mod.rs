@@ -4,4 +4,5 @@ pub mod archive;
 pub mod commit;
 pub mod git;
 pub mod project;
+pub mod setup;
 pub mod stamp;

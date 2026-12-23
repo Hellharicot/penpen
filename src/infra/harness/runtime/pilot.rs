@@ -1,6 +1,6 @@
 //! Which agent of CODE mode is in charge, and what entering its turn changes.
 use crate::infra::chat::AppContext;
-use crate::infra::harness::flow::dev_state::dev_state_mut;
+use crate::infra::harness::runtime::dev_state::dev_state_mut;
 
 pub fn set_dev_pilot(config: &AppContext, pilot: &str) {
     select_dev_pilot(config, pilot);
@@ -15,7 +15,7 @@ pub(crate) fn restore_dev_pilot(config: &AppContext, pilot: &str) {
 fn select_dev_pilot(config: &AppContext, pilot: &str) {
     dev_state_mut(&mut config.conversation.write()).pilot = Some(pilot.to_string());
     if crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Build {
-        crate::infra::harness::flow::lanes::set_build_in_review(matches!(
+        crate::infra::harness::runtime::lanes::set_build_in_review(matches!(
             pilot,
             "_reviewer" | "_tester"
         ));
@@ -82,10 +82,10 @@ mod tests {
                 ..Default::default()
             },
         );
-        crate::infra::harness::flow::pilot::load_pilot_agent_override(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "_reviewer");
         {
             let conversation = config.conversation.read();
-            let state = crate::infra::harness::flow::dev_state::dev_state(&conversation);
+            let state = crate::infra::harness::runtime::dev_state::dev_state(&conversation);
             assert_eq!(state.pilot_model.as_deref(), Some("mock:review"));
             assert_eq!(state.pilot_reasoning, Some(serde_json::json!("high")));
             assert_eq!(state.pilot_temperature, Some(0.2));
@@ -99,9 +99,9 @@ mod tests {
             .write()
             .agents
             .insert("reviewer".to_string(), AgentSettings::default());
-        crate::infra::harness::flow::pilot::load_pilot_agent_override(&config, "_reviewer");
+        crate::infra::harness::runtime::pilot::load_pilot_agent_override(&config, "_reviewer");
         let conversation = config.conversation.read();
-        let state = crate::infra::harness::flow::dev_state::dev_state(&conversation);
+        let state = crate::infra::harness::runtime::dev_state::dev_state(&conversation);
         assert_eq!(state.pilot_model, None);
         assert_eq!(state.pilot_reasoning, None);
         assert_eq!(state.pilot_temperature, None);
@@ -117,7 +117,7 @@ mod tests {
                 input_tokens: 5,
                 ..Default::default()
             };
-            *crate::infra::harness::flow::dev_state::dev_state_mut(&mut conversation)
+            *crate::infra::harness::runtime::dev_state::dev_state_mut(&mut conversation)
                 .usage
                 .lock() = usage.clone();
             conversation.last_turn_usage = Some(usage);
@@ -125,14 +125,14 @@ mod tests {
         let (done, is_done) = std::sync::mpsc::channel();
         let shared = config.clone();
         std::thread::spawn(move || {
-            crate::infra::harness::flow::pilot::start_afresh(&shared);
+            crate::infra::harness::runtime::pilot::start_afresh(&shared);
             let _ = done.send(());
         });
         let result = is_done.recv_timeout(std::time::Duration::from_secs(5));
         assert!(result.is_ok(), "it waits for a lock that it holds");
         let conversation = config.conversation.read();
         assert_eq!(
-            crate::infra::harness::flow::dev_state::dev_state(&conversation)
+            crate::infra::harness::runtime::dev_state::dev_state(&conversation)
                 .usage_snapshot()
                 .input_tokens,
             0

@@ -22,13 +22,13 @@ use crate::infra::harness::board::seen::Seen;
 use crate::infra::harness::board::state::{
     Status, load_state, set_tester_ran_tests, simple_state, spec_state,
 };
-use crate::infra::harness::flow::approval::{
+use crate::infra::harness::logs::activity::log_event;
+use crate::infra::harness::runtime::approval::{
     MAX_DIFF_LINES, REFUSED, ask_comment, ask_commit, ask_edit, print_diff, printable, tell_refused,
 };
-use crate::infra::harness::flow::approval::{ReplPrompter, UserPrompter};
-use crate::infra::harness::flow::dev_state::dev_state;
-use crate::infra::harness::flow::routing::{Caller, ask_caller};
-use crate::infra::harness::logs::activity::log_event;
+use crate::infra::harness::runtime::approval::{ReplPrompter, UserPrompter};
+use crate::infra::harness::runtime::dev_state::dev_state;
+use crate::infra::harness::runtime::routing::{Caller, ask_caller};
 use crate::infra::harness::sandbox::oracle::{eval_git_diff, verify_task};
 use crate::infra::harness::sandbox::test_scope::{edit_adds_tests, undo_changes};
 use crate::infra::harness::sandbox::tester::TesterCopy;
@@ -86,8 +86,18 @@ const SHARED_TOOLKITS: [(&str, &str, &[&str]); 4] = [
     ),
 ];
 
-#[derive(Debug, Clone, Copy)]
-pub struct HarnessTools;
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HarnessTools {
+    on_release: Option<fn(&AppContext)>,
+}
+
+impl HarnessTools {
+    pub fn with_release_hook(on_release: fn(&AppContext)) -> Self {
+        Self {
+            on_release: Some(on_release),
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl NativeTools for HarnessTools {
@@ -134,6 +144,12 @@ impl NativeTools for HarnessTools {
             Some(crate::infra::harness::board::lock::WORKTREE.lock().await)
         };
         let output = eval_tool(context, call, abort_signal).await?;
+        if call.name == "release_deliverable"
+            && output.get("error").is_none()
+            && let Some(on_release) = self.on_release
+        {
+            on_release(context);
+        }
         // Now, as the user may change the documents while the next tools run.
         // The backlogger may have written before it failed.
         let has_written = output.get("error").is_none() || call.name == "dispatch_backlogger";
@@ -210,9 +226,6 @@ async fn eval_tool(
             Ok(Some(refusal)) => refusal,
             Err(err) => error_output(&err),
         };
-        if call.name == "release_deliverable" && output.get("error").is_none() {
-            crate::infra::harness::flow::pipeline::wake_build_on_release(context);
-        }
         return Some(output);
     }
     if is_blackboard_tool(&call.name) {
@@ -640,7 +653,7 @@ async fn ask_backlog_change(context: &AppContext, change: &str) -> bool {
         tell_refused(&format!("not done: {}", printable(change)));
         return false;
     }
-    let Some(_turn) = crate::infra::harness::flow::turns::turn_async(&format!(
+    let Some(_turn) = crate::infra::harness::runtime::turns::turn_async(&format!(
         "A change to the backlog: {change}"
     ))
     .await
@@ -840,7 +853,7 @@ async fn ask_change(
     }
     let danger = danger.map(|v| format!("\n{WARNING} {}.", printable(&v)));
     let message = format!("wants to change files.{}", danger.unwrap_or_default());
-    let Some(_turn) = crate::infra::harness::flow::turns::turn_async("A change to files").await
+    let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("A change to files").await
     else {
         return Some(json!({"error": REFUSED}));
     };
@@ -1133,7 +1146,7 @@ async fn ask_authorization(
         return Some(json!({"error": REFUSED, "reason": reason}));
     }
     let Some(_turn) =
-        crate::infra::harness::flow::turns::turn_async(&format!("Run `{line}`?")).await
+        crate::infra::harness::runtime::turns::turn_async(&format!("Run `{line}`?")).await
     else {
         return Some(json!({"error": REFUSED}));
     };
@@ -1181,8 +1194,8 @@ mod tests {
     use crate::domain::client::ToolCall;
     use crate::domain::config::settings::{AskBefore, Settings};
     use crate::infra::chat::{AppContext, Input, NativeTools, eval_input_calls, eval_tool_calls};
-    use crate::infra::harness::flow::dev_state::dev_state_mut;
-    use crate::infra::harness::flow::routing::is_caller_asked;
+    use crate::infra::harness::runtime::dev_state::dev_state_mut;
+    use crate::infra::harness::runtime::routing::is_caller_asked;
     use crate::infra::harness::test_support::CWD_TEST_LOCK;
     use crate::infra::sys::git;
 
@@ -1192,7 +1205,7 @@ mod tests {
     use std::sync::Arc;
 
     fn test_config() -> AppContext {
-        AppContext::default().with_native_tools(Arc::new(HarnessTools))
+        AppContext::default().with_native_tools(Arc::new(HarnessTools::default()))
     }
 
     fn call(name: &str, args: Value) -> ToolCall {
@@ -1206,7 +1219,7 @@ mod tests {
         let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             started_tx.send(()).unwrap();
-            let output = HarnessTools
+            let output = HarnessTools::default()
                 .try_eval(&AppContext::default(), &call("read_specs", json!({})), None)
                 .await;
             done_tx.send(output.is_some()).unwrap();
@@ -1248,7 +1261,7 @@ mod tests {
     fn an_agent_is_refused_over_what_the_user_changed() {
         in_repository("seen", |_| {
             let dir = crate::infra::harness::workspace::project::project_harness_dir().unwrap();
-            crate::infra::harness::board::setup::init_blackboard(&dir, "main").unwrap();
+            crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
             let config = test_config();
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let run = |pilot: &str, tool: &str, arguments: Value| {
@@ -1374,18 +1387,18 @@ mod tests {
         use crate::infra::harness::board::transitions::update_state_typed;
         in_repository("skipped-audit", |_| {
             let dir = crate::infra::harness::workspace::project::project_harness_dir().unwrap();
-            crate::infra::harness::board::setup::init_blackboard(&dir, "main").unwrap();
+            crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
             // Left by the round before.
             crate::infra::harness::board::setup::ensure_blackboard_file(&dir, "audit.md").unwrap();
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "specs.yaml",
                 &[("status", "LOCKED")],
             )
             .unwrap();
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1411,7 +1424,7 @@ mod tests {
             assert!(read["skipped"].is_string(), "{read}");
 
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "architecture.md",
                 &[("status", "APPROVED")],
@@ -1444,7 +1457,7 @@ mod tests {
         use crate::infra::harness::flow::phases::apply_phase_command;
         in_repository("plan-without-audit", |_| {
             let dir = crate::infra::harness::workspace::project::project_harness_dir().unwrap();
-            crate::infra::harness::board::setup::init_blackboard(&dir, "main").unwrap();
+            crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
             let gate = || {
                 let state = read_state_file(&dir, "audit.md").unwrap();
                 state.into_iter().find(|v| v.0 == "gate").map(|v| v.1)
@@ -1456,7 +1469,7 @@ mod tests {
             apply_phase_command("specs").unwrap();
             apply_phase_command("audit").unwrap();
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "audit.md",
                 &[("verdict", "GO")],
@@ -1480,7 +1493,7 @@ mod tests {
         use crate::infra::harness::board::backlog::{PlannedTask, mark_task_done, save_tasks};
         in_repository("lead-route", |_| {
             let dir = crate::infra::harness::workspace::project::project_harness_dir().unwrap();
-            crate::infra::harness::board::setup::init_blackboard(&dir, "main").unwrap();
+            crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
             let task = json!({"id": "T-1", "title": "t", "oracle": "true"});
             let task: PlannedTask = serde_json::from_value(task).unwrap();
             save_tasks(&dir, &[task]).unwrap();
@@ -1556,7 +1569,7 @@ mod tests {
     fn the_planner_reads_the_backlog_and_knows_who_wrote_it() {
         in_repository("planner-backlog", |_| {
             let dir = crate::infra::harness::workspace::project::project_harness_dir().unwrap();
-            crate::infra::harness::board::setup::init_blackboard(&dir, "main").unwrap();
+            crate::infra::harness::workspace::setup::init_blackboard(&dir, "main").unwrap();
             crate::infra::harness::board::backlog::ensure_backlog_file(&dir).unwrap();
             let config = test_config();
             dev_state_mut(&mut config.conversation.write()).pilot = Some("_planner".to_string());
@@ -1879,7 +1892,9 @@ mod tests {
     fn roles_and_agents_can_use_the_shared_toolkits() {
         let root = std::env::current_dir().unwrap();
         let names = |settings: &Settings| {
-            let toolkits = HarnessTools.toolkits(settings, &root).into_iter();
+            let toolkits = HarnessTools::default()
+                .toolkits(settings, &root)
+                .into_iter();
             let names = toolkits.map(|(name, toolkit, declarations)| {
                 let declared: Vec<_> = declarations.into_iter().map(|v| v.name).collect();
                 assert_eq!(declared, toolkit.tools, "{name}");
@@ -1894,7 +1909,8 @@ mod tests {
         assert_eq!(names(&settings), ["read", "edit", "shell", "code"]);
 
         // Runtime reload of `language_servers` adds and removes the `code` toolkit and declarations.
-        let ctx = AppContext::default().with_native_tools(std::sync::Arc::new(HarnessTools));
+        let ctx =
+            AppContext::default().with_native_tools(std::sync::Arc::new(HarnessTools::default()));
         ctx.conversation.write().use_tools = Some("code".into());
         let input = Input::from_str(&ctx, "hello", None);
         assert!(

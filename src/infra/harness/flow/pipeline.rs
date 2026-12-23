@@ -7,19 +7,19 @@ use crate::domain::ui_port::{Eye, choose, confirm, edit_text, say, show};
 use crate::infra::chat::AppContext;
 use crate::infra::harness::agents::lead;
 use crate::infra::harness::agents::lead::Route;
-use crate::infra::harness::agents::pilot_session::load_pilot_session;
 use crate::infra::harness::board::backlog::{
     all_deliverables_finished, has_pending_plan_deliverables, next_deliverable,
 };
 use crate::infra::harness::board::run;
 use crate::infra::harness::board::specs::{load_specs_yaml, read_specs};
 use crate::infra::harness::board::state::{Phase, Verdict};
-use crate::infra::harness::flow::approval::{print_diff, print_files, printable};
 use crate::infra::harness::flow::close::{
     CloseAction, CloseOutcome, Feature, apply_close_action, current_review_verdict,
 };
 use crate::infra::harness::flow::gate::{Answer, ask_gate};
-use crate::infra::harness::flow::routing::{is_aborted, route_free_message};
+use crate::infra::harness::runtime::approval::{print_diff, print_files, printable};
+use crate::infra::harness::runtime::pilot_session::load_pilot_session;
+use crate::infra::harness::runtime::routing::{is_aborted, route_free_message};
 use crate::infra::harness::workspace::git::{is_git_dirty, workbench_branch};
 use crate::infra::harness::workspace::project::project_harness_dir;
 
@@ -84,11 +84,11 @@ fn defer_plan(
     let dir = project_harness_dir()?;
     let specs = load_specs_yaml(&dir)?;
     let already_idle = match wait {
-        WaitFor::Plan => !crate::infra::harness::flow::plan::is_running(),
-        WaitFor::Exec => !crate::infra::harness::flow::build::is_running(),
+        WaitFor::Plan => !crate::infra::harness::runtime::plan::is_running(),
+        WaitFor::Exec => !crate::infra::harness::runtime::build::is_running(),
         WaitFor::Both => {
-            !crate::infra::harness::flow::plan::is_running()
-                && !crate::infra::harness::flow::build::is_running()
+            !crate::infra::harness::runtime::plan::is_running()
+                && !crate::infra::harness::runtime::build::is_running()
         }
     };
     if already_idle {
@@ -109,7 +109,7 @@ fn defer_plan(
         plan_generation,
         exec_generation,
     });
-    crate::infra::harness::flow::routing::set_next_prompted(false);
+    crate::infra::harness::runtime::routing::set_next_prompted(false);
     match wait {
         WaitFor::Plan => say!(Next, "The current specs are queued for the next Plan slot."),
         WaitFor::Exec => say!(
@@ -156,7 +156,7 @@ fn start_deferred_plan() {
         let current_dir = project_harness_dir()?;
         let current_specs = load_specs_yaml(&plan.dir)?;
         validate_deferred_plan(&plan, &current_dir, &current_specs)?;
-        if crate::infra::harness::flow::plan::is_running() {
+        if crate::infra::harness::runtime::plan::is_running() {
             bail!("the Plan lane is already running");
         }
         crate::infra::harness::flow::gate::check_blackboard(&plan.dir)?;
@@ -184,13 +184,13 @@ pub fn wake_build_on_release(config: &AppContext) {
     if !has_ready {
         return;
     }
-    if crate::infra::harness::flow::build::is_running() {
+    if crate::infra::harness::runtime::build::is_running() {
         *pending_build_wake_lock() = Some(config.clone());
         return;
     }
     clear_pending_build_wake();
     if let Err(err) = start_build(config, None) {
-        crate::infra::harness::flow::plan::step(&format!("could not wake build: {err:#}"));
+        crate::infra::harness::runtime::plan::step(&format!("could not wake build: {err:#}"));
     }
 }
 
@@ -199,7 +199,7 @@ fn maybe_wake_build_on_exit() {
     let Some(config) = pending_build_wake_lock().take() else {
         return;
     };
-    if crate::infra::harness::flow::build::is_running() {
+    if crate::infra::harness::runtime::build::is_running() {
         *pending_build_wake_lock() = Some(config);
         return;
     }
@@ -207,7 +207,7 @@ fn maybe_wake_build_on_exit() {
         return;
     };
     let ready = next_deliverable(&dir).ok().flatten().is_some()
-        || (!crate::infra::harness::flow::plan::is_running()
+        || (!crate::infra::harness::runtime::plan::is_running()
             && !has_pending_plan_deliverables(&dir).unwrap_or(true)
             && all_deliverables_finished(&dir).unwrap_or(false));
     if ready && let Err(err) = start_build(&config, None) {
@@ -306,7 +306,8 @@ async fn run_pilot_message(
         );
     }
     // The build asks through `:answer`, while the user talks to the design.
-    if crate::infra::harness::flow::build::is_running() && matches!(pilot, "_lead" | "_reviewer") {
+    if crate::infra::harness::runtime::build::is_running() && matches!(pilot, "_lead" | "_reviewer")
+    {
         say!(
             Next,
             "The build runs in the background: `:answer` answers its questions, and `:stop` \
@@ -321,7 +322,7 @@ async fn run_pilot_message(
             let subject = review_subject(&dir, &id)?;
             let reviewed = run_reviewer_turn(config, &dir, &subject, message, &abort_signal);
             let reviewed = reviewed.await;
-            crate::infra::harness::board::setup::record_repo_state();
+            crate::infra::harness::workspace::setup::record_repo_state();
             return match reviewed {
                 Ok(true) => start_build(config, None),
                 Ok(false) => Ok(()),
@@ -339,7 +340,7 @@ async fn run_pilot_message(
     };
     let signal = abort_signal.clone();
     let reply = run_pilot_turn(config, signal, pilot, subject.as_ref(), message, is_kickoff).await;
-    crate::infra::harness::board::setup::record_repo_state();
+    crate::infra::harness::workspace::setup::record_repo_state();
     let reply = reply?;
     if reply.is_none() {
         say!(Paused, "{pilot} interrupted — type a message to go on.");
@@ -364,7 +365,7 @@ async fn run_pilot_message(
 /// the task, or the acceptance, in progress: it goes there first.
 pub fn start_build(config: &AppContext, route: Option<Route>) -> Result<()> {
     let _handoff = handoff_lock();
-    let started = crate::infra::harness::flow::build::start(
+    let started = crate::infra::harness::runtime::build::start(
         config,
         move |build, signal| async move {
             build_lane(&build, signal, route).await;
@@ -398,10 +399,10 @@ enum FinishOutcome {
 /// The build, until each deliverable is reviewed, the user stops it, or it fails. When the
 /// user stops a task, they say how the lead goes on, and it goes on from there.
 async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: Option<Route>) {
-    use crate::infra::harness::flow::build::{step, take_stopped_on};
+    use crate::infra::harness::runtime::build::{step, take_stopped_on};
     loop {
         let result = run_deliverables(config, abort_signal.clone(), route.take()).await;
-        crate::infra::harness::board::setup::record_repo_state();
+        crate::infra::harness::workspace::setup::record_repo_state();
         match result {
             Ok(true) => {
                 // Recheck atomically under `handoff_lock` so a concurrent Plan start cannot
@@ -411,7 +412,7 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                     if let Ok(dir) = project_harness_dir() {
                         if next_deliverable(&dir).ok().flatten().is_some() {
                             None
-                        } else if crate::infra::harness::flow::plan::is_running()
+                        } else if crate::infra::harness::runtime::plan::is_running()
                             || has_pending_plan_deliverables(&dir).unwrap_or(false)
                         {
                             *pending_build_wake_lock() = Some(config.clone());
@@ -475,7 +476,7 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
                     if ready_now {
                         continue;
                     }
-                    let waiting_for_plan = crate::infra::harness::flow::plan::is_running()
+                    let waiting_for_plan = crate::infra::harness::runtime::plan::is_running()
                         || dir
                             .as_deref()
                             .and_then(|d| has_pending_plan_deliverables(d).ok())
@@ -508,8 +509,8 @@ async fn build_lane(config: &AppContext, abort_signal: AbortSignal, mut route: O
 /// existing unplanned increment from `start_phase` without wiping its pilot session.
 pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result<bool> {
     let _handoff = handoff_lock();
-    if crate::infra::harness::flow::plan::is_running() {
-        let inc = crate::infra::harness::flow::plan::active_increment().unwrap_or_default();
+    if crate::infra::harness::runtime::plan::is_running() {
+        let inc = crate::infra::harness::runtime::plan::active_increment().unwrap_or_default();
         let on = match inc.is_empty() {
             true => String::new(),
             false => format!(" on {inc}"),
@@ -531,7 +532,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
     }
     if fresh {
         crate::infra::harness::board::transitions::update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "specs.yaml",
             &[("status", "LOCKED")],
@@ -540,7 +541,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
             && increment.planned
         {
             crate::infra::harness::board::transitions::update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "specs.yaml",
                 &[("status", "DRAFT")],
@@ -558,10 +559,10 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
     if let Some(increment) = increment_id.as_deref() {
         crate::infra::harness::board::increments::ensure_increment_architecture(&dir, increment)?;
     }
-    crate::infra::harness::flow::routing::reset_design_prompt_state();
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_specifier");
+    crate::infra::harness::runtime::routing::reset_design_prompt_state();
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
     let phase_owned = start_phase.to_string();
-    let started = crate::infra::harness::flow::plan::start(
+    let started = crate::infra::harness::runtime::plan::start(
         config,
         increment_id.clone(),
         move |plan, signal| async move {
@@ -584,7 +585,7 @@ pub fn start_plan(config: &AppContext, start_phase: &str, fresh: bool) -> Result
 /// Resumes an interrupted Plan lane (`Phase2Audit` or `Phase3Plan`) in the background,
 /// such as after restarting PenPen.
 pub fn resume_plan_if_needed(config: &AppContext) -> Result<bool> {
-    if crate::infra::harness::flow::plan::is_running() {
+    if crate::infra::harness::runtime::plan::is_running() {
         return Ok(false);
     }
     let dir = project_harness_dir()?;
@@ -605,7 +606,7 @@ pub fn resume_plan_if_needed(config: &AppContext) -> Result<bool> {
 /// Runs Phase 2 (Audit) and/or Phase 3 (Plan) in the background `Lane::Plan` thread.
 async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: String, fresh: bool) {
     use crate::infra::harness::board::state::{Gate, Status, audit_state, simple_state};
-    use crate::infra::harness::flow::plan::step;
+    use crate::infra::harness::runtime::plan::step;
 
     let dir = match project_harness_dir() {
         Ok(dir) => dir,
@@ -644,7 +645,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
                     "Audit verdict ({increment_id}): BLOCKED. Move to Phase 3 (Plan) anyway?"
                 ),
             };
-            let Some(_turn) = crate::infra::harness::flow::turns::turn_async(&question).await
+            let Some(_turn) = crate::infra::harness::runtime::turns::turn_async(&question).await
             else {
                 about("");
                 return step("stopped — `:resume plan` goes on");
@@ -652,7 +653,7 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
             match ask_gate(&config.settings, &dir, Phase::Phase2Audit, &question).await {
                 Ok(Answer::GoOn | Answer::SkipAudit) => {
                     if let Err(err) = crate::infra::harness::board::transitions::update_state_typed(
-                        &crate::infra::harness::flow::actor::capture(),
+                        &crate::infra::harness::runtime::actor::capture(),
                         &dir,
                         "audit.md",
                         &[("gate", "APPROVED")],
@@ -660,7 +661,8 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
                         about("");
                         return step(&format!("failed: {err:#}"));
                     }
-                    let _ = crate::infra::harness::flow::routing::purge_phase_ram(config, "audit");
+                    let _ =
+                        crate::infra::harness::runtime::routing::purge_phase_ram(config, "audit");
                     if let Err(err) =
                         crate::infra::harness::flow::phases::prepare_plan_phase(&dir, "plan")
                     {
@@ -716,7 +718,7 @@ async fn run_plan_audit(
     fresh: bool,
 ) -> bool {
     use crate::infra::harness::board::state::audit_state;
-    use crate::infra::harness::flow::plan::step;
+    use crate::infra::harness::runtime::plan::step;
 
     if audit_state(dir)
         .ok()
@@ -726,14 +728,14 @@ async fn run_plan_audit(
         return true;
     }
     step(&format!("{increment_id}: auditing specs (_auditor)"));
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_auditor");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_auditor");
     let has_session = !fresh && load_pilot_session(dir, "audit").is_some();
     let mut message = match has_session {
         true => "Continue the audit from where you were.".to_string(),
         false => crate::infra::harness::flow::phases::phase_kickoff("audit").to_string(),
     };
     loop {
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_auditor");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_auditor");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
@@ -743,7 +745,7 @@ async fn run_plan_audit(
             false,
         )
         .await;
-        crate::infra::harness::board::setup::record_repo_state();
+        crate::infra::harness::workspace::setup::record_repo_state();
         let reply = match reply {
             Ok(Some(text)) => text,
             Ok(None) => {
@@ -768,7 +770,7 @@ async fn run_plan_audit(
         {
             return true;
         }
-        let Some(_turn) = crate::infra::harness::flow::turns::turn_async("_auditor asks").await
+        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("_auditor asks").await
         else {
             step("stopped — `:resume plan` goes on");
             return false;
@@ -801,14 +803,14 @@ async fn run_plan_planner(
     fresh: bool,
 ) -> bool {
     use crate::infra::harness::board::state::{Status, simple_state};
-    use crate::infra::harness::flow::plan::step;
+    use crate::infra::harness::runtime::plan::step;
 
     step(&format!("{increment_id}: planning deliverables (_planner)"));
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_planner");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_planner");
     let has_session = !fresh && load_pilot_session(dir, "plan").is_some();
     let mut message = plan_kickoff_message(dir, has_session);
     loop {
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_planner");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_planner");
         let reply = run_pilot_turn(
             config,
             abort_signal.clone(),
@@ -818,7 +820,7 @@ async fn run_plan_planner(
             false,
         )
         .await;
-        crate::infra::harness::board::setup::record_repo_state();
+        crate::infra::harness::workspace::setup::record_repo_state();
         let reply = match reply {
             Ok(Some(text)) => text,
             Ok(None) => {
@@ -843,7 +845,7 @@ async fn run_plan_planner(
         {
             return true;
         }
-        let Some(_turn) = crate::infra::harness::flow::turns::turn_async("_planner asks").await
+        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async("_planner asks").await
         else {
             step("stopped — `:resume plan` goes on");
             return false;
@@ -877,18 +879,18 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
         .map(|v| v.id)
         .unwrap_or_default();
     // Only clear the planner's session — never wipe Build's attempts/tester or Design's specifier.
-    crate::infra::harness::flow::routing::purge_phase_ram(config, "plan")?;
+    crate::infra::harness::runtime::routing::purge_phase_ram(config, "plan")?;
     crate::infra::harness::flow::phases::open_next_increment(&dir)?;
     if crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Design {
-        crate::infra::harness::flow::routing::reset_design_prompt_state();
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_specifier");
+        crate::infra::harness::runtime::routing::reset_design_prompt_state();
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
         say!(
             Done,
             "The plan of {increment} is approved, and the build starts on it. The specs are yours \
              again, for the next increment."
         );
     } else {
-        crate::infra::harness::flow::plan::step(&format!("{increment} planned — build ready"));
+        crate::infra::harness::runtime::plan::step(&format!("{increment} planned — build ready"));
     }
     let has_work = next_deliverable(&dir)?.is_some()
         || (!has_pending_plan_deliverables(&dir)? && all_deliverables_finished(&dir)?);
@@ -896,7 +898,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
         return Ok(());
     }
     let _handoff = handoff_lock();
-    if crate::infra::harness::flow::build::is_running() {
+    if crate::infra::harness::runtime::build::is_running() {
         *pending_build_wake_lock() = Some(config.clone());
         return Ok(());
     }
@@ -906,7 +908,7 @@ pub fn begin_build(config: &AppContext) -> Result<()> {
 /// What an approved plan left to build goes on in the background, such as after a restart.
 pub fn resume_build_if_needed(config: &AppContext) -> Result<()> {
     let dir = project_harness_dir()?;
-    if crate::infra::harness::flow::build::is_running() || next_deliverable(&dir)?.is_none() {
+    if crate::infra::harness::runtime::build::is_running() || next_deliverable(&dir)?.is_none() {
         return Ok(());
     }
     start_build(config, None)
@@ -922,7 +924,9 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
         && current_review_verdict(&dir)? == Verdict::Pending
     {
         if !final_review(config, &dir, abort_signal).await? {
-            crate::infra::harness::flow::build::step("the final review waits — `:resume` goes on");
+            crate::infra::harness::runtime::build::step(
+                "the final review waits — `:resume` goes on",
+            );
             clear_pending_build_wake();
             return Ok(FinishOutcome::Waiting);
         }
@@ -936,18 +940,18 @@ async fn finish_feature(config: &AppContext, abort_signal: &AbortSignal) -> Resu
         if next_deliverable(&dir)?.is_some() {
             if dir.join("review.md").exists() {
                 let _ = crate::infra::harness::board::transitions::update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     &dir,
                     "review.md",
                     &[("verdict", "PENDING")],
                 );
             }
             Some(FinishOutcome::MoreWork)
-        } else if crate::infra::harness::flow::plan::is_running()
+        } else if crate::infra::harness::runtime::plan::is_running()
             || has_pending_plan_deliverables(&dir)?
         {
             *pending_build_wake_lock() = Some(config.clone());
-            crate::infra::harness::flow::build::step(
+            crate::infra::harness::runtime::build::step(
                 "waiting for Plan to finish or release the next deliverable",
             );
             Some(FinishOutcome::Waiting)
@@ -1002,11 +1006,11 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
     }
     let history = config.settings.harness.read().history;
     let Some(_turn) =
-        crate::infra::harness::flow::turns::turn_async("What to do with the feature").await
+        crate::infra::harness::runtime::turns::turn_async("What to do with the feature").await
     else {
         bail!("interrupted (CTRL+C)");
     };
-    let _global_prompts = crate::infra::harness::flow::lanes::global_prompts_guard();
+    let _global_prompts = crate::infra::harness::runtime::lanes::global_prompts_guard();
     loop {
         // Again each time, as the user may have committed something meanwhile.
         let feature = Feature::read(&dir)?;
@@ -1037,7 +1041,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             say!(Warning, "Some changes are not committed.");
         }
         let merge_and_continue =
-            crate::infra::harness::flow::plan::is_running() && !feature.commits.is_empty();
+            crate::infra::harness::runtime::plan::is_running() && !feature.commits.is_empty();
         let choices = match merges_each {
             true => closing_choices_merged(
                 has_review,
@@ -1090,7 +1094,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             };
             match integrated {
                 Ok(merged) => {
-                    crate::infra::harness::board::setup::record_repo_state();
+                    crate::infra::harness::workspace::setup::record_repo_state();
                     let merged = if merged.is_empty() {
                         "finished work".to_string()
                     } else {
@@ -1159,7 +1163,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
             Closing::Continue => {
                 let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
                 let handoff = handoff_lock();
-                crate::infra::harness::flow::plan::stop();
+                crate::infra::harness::runtime::plan::stop();
                 let outcome = apply_close_action(&dir, CloseAction::BackToSpecs, history, None);
                 if outcome.is_ok() {
                     reset_deferred_work();
@@ -1198,7 +1202,7 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         };
         let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
         let handoff = handoff_lock();
-        crate::infra::harness::flow::plan::stop();
+        crate::infra::harness::runtime::plan::stop();
         crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         // Only record a global review verdict on commits when a global review actually ran.
         let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
@@ -1252,17 +1256,41 @@ async fn is_sure(question: String) -> bool {
     matches!(answer, Ok(Some(true)))
 }
 
+/// Forgets everything but the blackboard, from which the work then resumes. Called on
+/// feature reset or full phase reset.
+fn purge_ram(config: &AppContext) -> Result<()> {
+    config.conversation.write().exit_session()?;
+    if let Ok(dir) = project_harness_dir()
+        && let Ok(phase) = crate::infra::harness::board::state::current_phase(&dir)
+        && let Some(name) = crate::infra::harness::board::state::phase_session_name(phase)
+    {
+        let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(&dir, name);
+        let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
+            &dir, name,
+        );
+    }
+    crate::infra::harness::runtime::dev_state::dev_state_mut(&mut config.conversation.write())
+        .pilot_session = None;
+    crate::infra::harness::runtime::dev_state::dev_state_mut(&mut config.conversation.write())
+        .subagent_sessions
+        .clear();
+    crate::infra::harness::board::attempts::forget_all();
+    crate::infra::harness::agents::tester_turn::forget_waiting();
+    crate::infra::harness::runtime::routing::set_specs_finished(false);
+    Ok(())
+}
+
 /// Applies a pending feature close signaled by the build lane so the design lane and REPL
 /// status bar reset immediately (pilot, sessions, usage) instead of waiting for the next message.
 pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
-    if !crate::infra::harness::flow::build::take_new_feature() {
+    if !crate::infra::harness::runtime::build::take_new_feature() {
         return Ok(false);
     }
     reset_deferred_work();
-    crate::infra::harness::flow::routing::purge_ram(config)?;
-    crate::infra::harness::flow::routing::set_next_prompted(false);
-    crate::infra::harness::flow::pilot::start_afresh(config);
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_specifier");
+    purge_ram(config)?;
+    crate::infra::harness::runtime::routing::set_next_prompted(false);
+    crate::infra::harness::runtime::pilot::start_afresh(config);
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_specifier");
     Ok(true)
 }
 
@@ -1270,18 +1298,18 @@ pub fn sync_new_feature(config: &AppContext) -> Result<bool> {
 async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     crate::domain::ui_port::select_design();
     if crate::infra::harness::lane::current() == crate::infra::harness::lane::Lane::Build {
-        crate::infra::harness::flow::build::request_new_feature();
+        crate::infra::harness::runtime::build::request_new_feature();
         say!(
             Next,
             "The feature is closed: a new one starts with your next message."
         );
         return Ok(());
     }
-    crate::infra::harness::flow::routing::purge_ram(config)?;
-    crate::infra::harness::flow::routing::set_next_prompted(false);
-    crate::infra::harness::flow::pilot::start_afresh(config);
+    purge_ram(config)?;
+    crate::infra::harness::runtime::routing::set_next_prompted(false);
+    crate::infra::harness::runtime::pilot::start_afresh(config);
     let start = crate::infra::harness::flow::phases::start_phase_pilot("specs")?;
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, start.pilot);
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, start.pilot);
     say!(Next, "A new feature — `:chat` to leave CODE mode.");
     start_pilot_session(config, abort_signal, start.pilot, start.kickoff).await
 }
@@ -1290,15 +1318,15 @@ async fn start_new_feature(config: &AppContext, abort_signal: AbortSignal) -> Re
 /// the user's next message goes straight to `_specifier`.
 fn back_to_specs(config: &AppContext, dir: &Path) -> Result<()> {
     // The next review must not resume this one.
-    let _ = crate::infra::harness::agents::pilot_session::delete_pilot_session(dir, "review");
-    let _ = crate::infra::harness::agents::pilot_session::delete_subagent_sessions_for_phase(
+    let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "review");
+    let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
         dir, "review",
     );
     crate::infra::harness::flow::phases::apply_phase_command("specs")?;
-    crate::infra::harness::flow::routing::purge_ram(config)?;
-    crate::infra::harness::flow::routing::set_next_prompted(false);
+    purge_ram(config)?;
+    crate::infra::harness::runtime::routing::set_next_prompted(false);
     let start = crate::infra::harness::flow::phases::start_phase_pilot("specs")?;
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, start.pilot);
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, start.pilot);
     Ok(())
 }
 
@@ -1307,7 +1335,7 @@ fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<
     match answer {
         Answer::SkipAudit => {
             crate::infra::harness::board::transitions::update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1317,7 +1345,7 @@ fn fresh_start_phase(config: &AppContext, dir: &Path, answer: Answer) -> Result<
         }
         _ if config.settings.harness.read().audit == AuditMode::Never => {
             crate::infra::harness::board::transitions::update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1369,7 +1397,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
     if same_unplanned {
         if answer == Answer::SkipAudit {
             crate::infra::harness::board::transitions::update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "audit.md",
                 &[("gate", "SKIPPED")],
@@ -1384,7 +1412,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         let has_verdict = audit.verdict.is_some_and(|v| v != Verdict::Pending);
         if !gate_passed && has_verdict {
             crate::infra::harness::board::transitions::update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 "audit.md",
                 &[("gate", "APPROVED")],
@@ -1396,7 +1424,7 @@ fn launch_plan_from_specs(config: &AppContext, dir: &Path, answer: Answer) -> Re
         let target = if gate_passed || config.settings.harness.read().audit == AuditMode::Never {
             if !gate_passed {
                 crate::infra::harness::board::transitions::update_state_typed(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     "audit.md",
                     &[("gate", "SKIPPED")],
@@ -1422,8 +1450,8 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     use crate::infra::harness::board::state::current_phase;
     let dir = project_harness_dir()?;
     crate::infra::harness::flow::gate::check_blackboard(&dir)?;
-    if crate::infra::harness::flow::plan::is_running() {
-        let inc = crate::infra::harness::flow::plan::active_increment().unwrap_or_default();
+    if crate::infra::harness::runtime::plan::is_running() {
+        let inc = crate::infra::harness::runtime::plan::active_increment().unwrap_or_default();
         let on = match inc.is_empty() {
             true => String::new(),
             false => format!(" on {inc}"),
@@ -1437,7 +1465,7 @@ async fn go_on(config: &AppContext, abort_signal: AbortSignal, answer: Answer) -
     }
     let deduced = current_phase(&dir)?;
     if matches!(deduced, Phase::Phase5Review | Phase::EndOfPipeline)
-        && !crate::infra::harness::flow::build::is_running()
+        && !crate::infra::harness::runtime::build::is_running()
     {
         close_pipeline_menu(config, abort_signal).await?;
         return Ok(());
@@ -1458,10 +1486,10 @@ async fn request_plan(
     abort_signal: AbortSignal,
     answer: Answer,
 ) -> Result<()> {
-    let plan_busy = crate::infra::harness::flow::plan::is_running();
-    let exec_busy = crate::infra::harness::flow::build::is_running();
-    let plan_gen = crate::infra::harness::flow::plan::generation();
-    let exec_gen = crate::infra::harness::flow::build::generation();
+    let plan_busy = crate::infra::harness::runtime::plan::is_running();
+    let exec_busy = crate::infra::harness::runtime::build::is_running();
+    let plan_gen = crate::infra::harness::runtime::plan::generation();
+    let exec_gen = crate::infra::harness::runtime::build::generation();
     if !plan_busy && !exec_busy {
         clear_deferred_plan();
         return go_on(config, abort_signal, answer).await;
@@ -1505,7 +1533,7 @@ async fn request_plan(
 /// Asks only once in the Design lane when `_specifier` signals `finish_specs`.
 #[async_recursion::async_recursion]
 pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
-    use crate::infra::harness::flow::routing::{
+    use crate::infra::harness::runtime::routing::{
         next_prompted, set_next_prompted, set_specs_finished, specs_finished,
     };
     if crate::infra::harness::lane::current() != crate::infra::harness::lane::Lane::Design {
@@ -1518,7 +1546,7 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     if !specs_finished() {
         let phase = crate::infra::harness::board::state::current_phase(&dir)?;
         if matches!(phase, Phase::Phase5Review | Phase::EndOfPipeline)
-            && !crate::infra::harness::flow::build::is_running()
+            && !crate::infra::harness::runtime::build::is_running()
         {
             set_next_prompted(true);
             return next_phase(config, abort_signal).await;
@@ -1527,10 +1555,10 @@ pub async fn maybe_prompt_next_phase(config: &AppContext, abort_signal: AbortSig
     }
     set_next_prompted(true);
     set_specs_finished(false);
-    let plan_busy = crate::infra::harness::flow::plan::is_running();
-    let exec_busy = crate::infra::harness::flow::build::is_running();
-    let plan_gen = crate::infra::harness::flow::plan::generation();
-    let exec_gen = crate::infra::harness::flow::build::generation();
+    let plan_busy = crate::infra::harness::runtime::plan::is_running();
+    let exec_busy = crate::infra::harness::runtime::build::is_running();
+    let plan_gen = crate::infra::harness::runtime::plan::generation();
+    let exec_gen = crate::infra::harness::runtime::build::generation();
     let (answer, wait) = ask_plan_gate(&config.settings, &dir, plan_busy, exec_busy).await?;
     match (answer, wait) {
         (Answer::NotYet, _) => {
@@ -1578,7 +1606,7 @@ mod tests {
             Phase::Phase2Audit
         );
         crate::infra::harness::board::transitions::update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "audit.md",
             &[("gate", "APPROVED")],
@@ -1617,7 +1645,7 @@ mod tests {
             Phase::Phase3Plan
         );
         crate::infra::harness::board::transitions::write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "architecture.md",
             "status: APPROVED",
@@ -1649,5 +1677,25 @@ mod tests {
             Phase::Phase4Exec
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_ram_forgets_the_session_and_the_attempts() {
+        crate::infra::harness::board::attempts::record_failure("T-purge", "reason");
+        assert!(crate::infra::harness::board::attempts::failure_count("T-purge") > 0);
+
+        let config = AppContext::default();
+        super::purge_ram(&config).unwrap();
+
+        assert_eq!(
+            crate::infra::harness::board::attempts::failure_count("T-purge"),
+            0
+        );
+        assert!(config.conversation.read().session.is_none());
+        assert!(
+            crate::infra::harness::runtime::dev_state::dev_state(&config.conversation.read())
+                .pilot_session
+                .is_none()
+        );
     }
 }

@@ -8,9 +8,9 @@
 //! - `:stop plan` stops it, and `:resume plan` starts it again from where it was.
 use crate::base::{AbortSignal, create_abort_signal};
 use crate::infra::chat::AppContext;
-use crate::infra::harness::flow::lanes;
-use crate::infra::harness::flow::turns;
 use crate::infra::harness::lane::Lane;
+use crate::infra::harness::runtime::lanes;
+use crate::infra::harness::runtime::turns;
 
 use anyhow::Result;
 use parking_lot::Mutex;
@@ -92,7 +92,7 @@ pub fn stop() -> bool {
 mod tests {
     use super::{active_increment, is_running, start, stop};
     use crate::infra::chat::AppContext;
-    use crate::infra::harness::flow::turns::{turn_async, waiting};
+    use crate::infra::harness::runtime::turns::{turn_async, waiting};
 
     #[test]
     fn plan_lane_tracks_running_increment_and_stop_wakes_waiting_question() {

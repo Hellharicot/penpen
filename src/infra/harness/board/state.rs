@@ -361,7 +361,11 @@ pub fn read_state_file(dir: &Path, file: &str) -> Result<Vec<(String, String)>> 
 
 /// Changes the states of `file` and nothing else. A change that locks or approves a document
 /// goes through `transitions::update_state_typed`, so that the increment follows.
-pub(super) fn set_state(dir: &Path, file: &str, updates: &[(&str, &str)]) -> Result<()> {
+pub(in crate::infra::harness) fn set_state(
+    dir: &Path,
+    file: &str,
+    updates: &[(&str, &str)],
+) -> Result<()> {
     let _lock =
         crate::infra::harness::board::lock::hold(&crate::infra::harness::board::lock::STATE);
     let mut state = load_state(dir)?;
@@ -580,6 +584,18 @@ pub fn pilot_phase(pilot: &str) -> Option<Phase> {
     }
 }
 
+/// Session key stored under `pilot_sessions/` for a pipeline phase.
+pub fn phase_session_name(phase: Phase) -> Option<&'static str> {
+    match phase {
+        Phase::Phase1Spec => Some("specs"),
+        Phase::Phase2Audit => Some("audit"),
+        Phase::Phase3Plan => Some("plan"),
+        Phase::Phase4Exec => Some("exec"),
+        Phase::Phase5Review => Some("review"),
+        Phase::EndOfPipeline => None,
+    }
+}
+
 /// A pilot of an earlier phase holds the phase back to its own.
 #[cfg(test)]
 pub fn current_phase_with_pilot(dir: &Path, dev_pilot: Option<&str>) -> Result<Phase> {
@@ -767,7 +783,7 @@ mod tests {
     fn write_body_records_checksum_and_verify_detects_tampering() {
         let dir = tmp_dir("cksum");
         write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "specs.yaml",
             "status: LOCKED\nbase_branch: main",

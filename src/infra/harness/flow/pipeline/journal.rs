@@ -9,7 +9,7 @@ use anyhow::Result;
 pub(super) fn log_new_increment(config: &AppContext) -> Result<()> {
     let dir = project_harness_dir()?;
     let Some(increment) = crate::infra::harness::board::increments::take_unlogged(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         &dir,
     )?
     else {

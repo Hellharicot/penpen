@@ -22,7 +22,7 @@ use std::path::Path;
 /// Starts the review of a built deliverable. Returns whether to go on.
 pub(super) async fn start_review(config: &AppContext, dir: &Path, id: &str) -> Result<bool> {
     run::start_review(dir, id)?;
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
     let round = run::deliverable_run(dir, id)?.rejections + 1;
     note(config, "review_start", &format!("round {round}"));
     // Each review has its own tests, and its own conversation.
@@ -38,7 +38,7 @@ pub(super) fn review_subject(dir: &Path, id: &str) -> Result<lead::Subject> {
         bail!("Deliverable `{id}` is no longer in `backlog.yaml`");
     };
     let objectives = crate::infra::harness::board::increments::specs_for(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         &deliverable.increment,
     )?;
@@ -65,7 +65,7 @@ fn describe_removals(
             continue;
         };
         let specs = crate::infra::harness::board::increments::specs_for(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             &built.increment,
         )?;
@@ -118,11 +118,11 @@ pub(super) async fn run_reviewer_turn(
     let id = &subject.id;
     let mut message = message.to_string();
     loop {
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_reviewer");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_reviewer");
         let signal = abort_signal.clone();
         let reply =
             run_pilot_turn(config, signal, "_reviewer", Some(subject), &message, false).await;
-        crate::infra::harness::flow::pilot::set_dev_pilot(config, "_lead");
+        crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
         let Some(reply) = reply? else {
             bail!("interrupted (CTRL+C)");
         };
@@ -198,7 +198,7 @@ pub(super) async fn correct_defects(
         .join("\n");
     let review_rounds = config.settings.harness_limits().review_rounds;
     if run.rejections >= review_rounds {
-        let Some(_turn) = crate::infra::harness::flow::turns::turn_async(&format!(
+        let Some(_turn) = crate::infra::harness::runtime::turns::turn_async(&format!(
             "{id}: the reviews ask for changes"
         ))
         .await
@@ -247,7 +247,7 @@ pub(super) async fn correct_defects(
                 return Ok(true);
             }
             _ => {
-                crate::infra::harness::flow::build::stopped_on(id);
+                crate::infra::harness::runtime::build::stopped_on(id);
                 say!(Paused, "stopped on {id} — `:resume` goes on.");
                 return Ok(false);
             }

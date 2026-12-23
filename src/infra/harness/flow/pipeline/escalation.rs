@@ -14,7 +14,7 @@ use crate::infra::harness::board::backlog::{
 };
 use crate::infra::harness::board::folders::fix_file;
 use crate::infra::harness::flow::gate::{open_document, read_label};
-use crate::infra::harness::flow::routing::Caller;
+use crate::infra::harness::runtime::routing::Caller;
 use crate::infra::harness::sandbox::oracle::run_success_command;
 
 use anyhow::{Result, bail};
@@ -207,7 +207,7 @@ pub(super) async fn ask_user_acceptance(
 ) -> Result<Next> {
     let id = &subject.id;
     let Some(_turn) =
-        crate::infra::harness::flow::turns::turn_async(&format!("{id} failed its acceptance"))
+        crate::infra::harness::runtime::turns::turn_async(&format!("{id} failed its acceptance"))
             .await
     else {
         return Ok(Next::Stop);
@@ -263,7 +263,7 @@ pub(super) async fn ask_user_acceptance(
                 ..Default::default()
             };
             update_deliverable(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 dir,
                 id,
                 change,
@@ -277,7 +277,7 @@ pub(super) async fn ask_user_acceptance(
             let event = format!("The user stopped the work on {id} for now.");
             lead::tell(dir, id, &event);
             attempts::forget_task(id);
-            crate::infra::harness::flow::build::stopped_on(id);
+            crate::infra::harness::runtime::build::stopped_on(id);
             say!(
                 Paused,
                 "stopped on {id} — `:answer` tells _lead how to go on, or `:resume` tries \
@@ -296,7 +296,7 @@ pub(super) async fn ask_user(
     abort_signal: &AbortSignal,
 ) -> Result<Next> {
     let Some(_turn) =
-        crate::infra::harness::flow::turns::turn_async(&format!("{} failed", task.id)).await
+        crate::infra::harness::runtime::turns::turn_async(&format!("{} failed", task.id)).await
     else {
         return Ok(Next::Stop);
     };
@@ -349,7 +349,7 @@ pub(super) async fn ask_user(
             let command = command.trim();
             if command.is_empty()
                 || !change_success_command(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     dir,
                     &task.id,
                     command,

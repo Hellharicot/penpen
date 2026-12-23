@@ -424,7 +424,7 @@ mod tests {
         drop(turn("not queued"));
         assert!(waiting().is_empty());
         let (sender, receiver) = std::sync::mpsc::channel();
-        let handle = crate::infra::harness::flow::lanes::spawn_build(
+        let handle = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |_| async move {
                 let turn = turn("Commit T-3?\nwith its diff").unwrap();
@@ -513,7 +513,7 @@ mod tests {
             inner: Arc::clone(&inner) as Arc<dyn Ui + Send + Sync>,
         };
         let (tx, rx) = std::sync::mpsc::channel();
-        let handle = crate::infra::harness::flow::lanes::spawn_build(
+        let handle = crate::infra::harness::runtime::lanes::spawn_build(
             &AppContext::default(),
             move |_| async move {
                 tx.send(lane_ui_bg.error("boom")).unwrap();

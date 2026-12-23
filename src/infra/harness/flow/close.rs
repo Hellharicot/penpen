@@ -3,13 +3,13 @@
 
 use crate::base::timestamp;
 use crate::domain::config::settings::History;
-use crate::infra::harness::board::setup::{init_blackboard, remember_repo};
 use crate::infra::harness::board::state::{Verdict, simple_state, spec_state};
 use crate::infra::harness::board::transitions::update_state_typed;
 use crate::infra::harness::workspace::archive::archive_session;
 use crate::infra::harness::workspace::git::{
     checkout_workbench, create_workbench, is_git_dirty, repo_root, workbench_branch,
 };
+use crate::infra::harness::workspace::setup::{init_blackboard, remember_repo};
 use crate::infra::harness::workspace::stamp::{Stamp, deliverable_stamp};
 use crate::infra::sys::git;
 use crate::infra::tools::snapshot::Snapshot;
@@ -86,26 +86,26 @@ pub fn apply_close_action(
 ) -> Result<CloseOutcome> {
     if action == CloseAction::BackToSpecs {
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "specs.yaml",
             &[("status", "DRAFT")],
         )?;
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "audit.md",
             &[("verdict", "PENDING"), ("gate", "PENDING")],
         )?;
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "backlog.yaml",
             &[("status", "DRAFT")],
         )?;
         // An approved review would still mean the end of the pipeline.
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "review.md",
             &[("verdict", "PENDING")],
@@ -411,7 +411,7 @@ fn deliverable_message(
         &deliverable.title,
     );
     let specs = crate::infra::harness::board::increments::specs_for(
-        &crate::infra::harness::flow::actor::capture(),
+        &crate::infra::harness::runtime::actor::capture(),
         dir,
         &deliverable.increment,
     )?;
@@ -493,7 +493,7 @@ mod tests {
 
     fn init_bb(dir: &Path, base_branch: &str) {
         write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "specs.yaml",
             &format!("status: LOCKED\nbase_branch: {base_branch}"),
@@ -501,7 +501,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "audit.md",
             "verdict: GO\ngate: APPROVED",
@@ -509,7 +509,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "backlog.yaml",
             "status: APPROVED",
@@ -517,7 +517,7 @@ mod tests {
         )
         .unwrap();
         write_blackboard_file(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             dir,
             "review.md",
             "verdict: PENDING",
@@ -556,7 +556,7 @@ mod tests {
             let dir = temp_dir(&format!("back-to-specs-{verdict}"));
             init_bb(&dir, "main");
             update_state_typed(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "review.md",
                 &[("verdict", verdict)],
@@ -603,7 +603,7 @@ mod tests {
         commit(&repo, "f.txt", "penpen\n");
         init_bb(&dir, parent);
         update_state_typed(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "review.md",
             &[("verdict", "APPROVED")],

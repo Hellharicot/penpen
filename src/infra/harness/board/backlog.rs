@@ -564,7 +564,7 @@ fn add_deliverable_inner(
     }
     let commit_type = match deliverable.commit_type.trim() {
         "" => default_commit_type(),
-        value => crate::infra::harness::workspace::git::CommitType::parse(value)?
+        value => crate::domain::harness::commit::CommitType::parse(value)?
             .as_str()
             .to_string(),
     };
@@ -583,7 +583,7 @@ fn add_deliverable_inner(
         scope: deliverable.scope.trim().to_string(),
         explorations: clean_exploration_names(deliverable.explorations)?,
         increment,
-        planned_at: crate::infra::harness::workspace::git::head_commit(),
+        planned_at: crate::infra::sys::git::head_commit(),
         ..deliverable
     };
     let mut deliverables = load_deliverables(dir)?;
@@ -647,10 +647,9 @@ pub fn update_deliverable(
         deliverable.explorations = clean_exploration_names(explorations)?;
     }
     if let Some(value) = change.commit_type.filter(|v| !v.trim().is_empty()) {
-        deliverable.commit_type =
-            crate::infra::harness::workspace::git::CommitType::parse(value.trim())?
-                .as_str()
-                .to_string();
+        deliverable.commit_type = crate::domain::harness::commit::CommitType::parse(value.trim())?
+            .as_str()
+            .to_string();
     }
     if let Some(scope) = change.scope {
         deliverable.scope = scope.trim().to_string();
@@ -666,7 +665,7 @@ pub fn update_deliverable(
     {
         let increment = crate::infra::harness::board::increments::planning_id(actor, dir)?;
         deliverable.increment = increment.unwrap_or_default();
-        deliverable.planned_at = crate::infra::harness::workspace::git::head_commit();
+        deliverable.planned_at = crate::infra::sys::git::head_commit();
         if actor.lane == crate::infra::harness::lane::Lane::Plan {
             run::set_deliverable_drafting(dir, id)?;
         } else {
@@ -721,7 +720,7 @@ pub fn release_deliverable(dir: &Path, id: &str, build_running: &dyn Fn() -> boo
         );
     }
     let deliverable = deliverable_mut(&mut deliverables, id)?;
-    deliverable.planned_at = crate::infra::harness::workspace::git::head_commit();
+    deliverable.planned_at = crate::infra::sys::git::head_commit();
     save_deliverables(dir, &deliverables)?;
     run::release_deliverable(dir, id)?;
     if !build_running()
@@ -1583,8 +1582,20 @@ mod tests {
         assert!(!plan.contains("status"), "{plan}");
         let run = fs::read_to_string(dir.join("run.yaml")).unwrap();
         assert!(run.contains("T-1") && !run.contains("T-2"), "{run}");
-        assert!(remove_task(&crate::infra::harness::flow::actor::capture(), &dir, "T-1").is_err());
-        remove_task(&crate::infra::harness::flow::actor::capture(), &dir, "T-2").unwrap();
+        assert!(
+            remove_task(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                "T-1"
+            )
+            .is_err()
+        );
+        remove_task(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "T-2",
+        )
+        .unwrap();
         let tasks = load_backlog(&dir).unwrap();
         assert_eq!(tasks.len(), 2, "supersession retains the plan entry");
         assert_eq!(tasks[0].status(), TaskStatus::Done);
@@ -1607,26 +1618,26 @@ mod tests {
 
         let dir = tmp_dir("active-mutation");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("active", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("pending", &["OBJ-2"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("active task", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-2",
             covering("pending task", &["OBJ-2"], &[]),
@@ -1642,7 +1653,7 @@ mod tests {
         };
         assert!(
             update_deliverable(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 change
@@ -1651,7 +1662,7 @@ mod tests {
         );
         assert!(
             update_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "T-1",
                 super::TaskChange {
@@ -1663,23 +1674,49 @@ mod tests {
         );
         assert!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 covering("late", &["OBJ-1"], &[])
             )
             .is_err()
         );
-        assert!(remove_task(&crate::infra::harness::flow::actor::capture(), &dir, "T-1").is_err());
         assert!(
-            remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-1")
-                .is_err()
+            remove_task(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                "T-1"
+            )
+            .is_err()
+        );
+        assert!(
+            remove_deliverable(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                "D-1"
+            )
+            .is_err()
         );
         assert_eq!(load_deliverables(&dir).unwrap()[0].title, "active");
 
-        remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-2").unwrap();
-        remove_task(&crate::infra::harness::flow::actor::capture(), &dir, "T-2").unwrap();
-        remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-2").unwrap();
+        remove_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "D-2",
+        )
+        .unwrap();
+        remove_task(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "T-2",
+        )
+        .unwrap();
+        remove_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "D-2",
+        )
+        .unwrap();
         assert_eq!(
             run::deliverable_run(&dir, "D-2").unwrap().status,
             run::DeliverableStatus::Superseded
@@ -1715,14 +1752,14 @@ mod tests {
         );
 
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("replacement", &["OBJ-2"], &[]),
         )
         .unwrap();
         assert_eq!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-3",
                 covering("replacement task", &["OBJ-2"], &[])
@@ -1735,7 +1772,12 @@ mod tests {
         run::start_review(&dir, "D-1").unwrap();
         run::approve_deliverable(&dir, "D-1").unwrap();
         assert!(next_deliverable(&dir).unwrap().is_none(), "D-3 is drafting");
-        release_deliverable(&dir, "D-3", &crate::infra::harness::flow::build::is_running).unwrap();
+        release_deliverable(
+            &dir,
+            "D-3",
+            &crate::infra::harness::runtime::build::is_running,
+        )
+        .unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-3");
 
         let deliverable_runs = run::load_deliverable_runs(&dir).unwrap();
@@ -1758,7 +1800,7 @@ mod tests {
                 crate::infra::harness::lane::set_current_for_test(
                     crate::infra::harness::lane::Lane::Design,
                 );
-                crate::infra::harness::flow::plan::set_active_increment_for_test(None);
+                crate::infra::harness::runtime::plan::set_active_increment_for_test(None);
             }
         }
 
@@ -1769,12 +1811,12 @@ mod tests {
             .unwrap();
         crate::infra::harness::board::increments::lock(&dir).unwrap();
         crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
-        crate::infra::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
+        crate::infra::harness::runtime::plan::set_active_increment_for_test(Some("I-1".into()));
         let _reset = ResetLanes;
 
         // D-1 starts in Drafting and cannot be released until it has a covering task.
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
@@ -1786,23 +1828,32 @@ mod tests {
         assert!(next_deliverable(&dir).unwrap().is_none());
         assert!(has_pending_plan_deliverables(&dir).unwrap());
         assert!(
-            release_deliverable(&dir, "D-1", &crate::infra::harness::flow::build::is_running)
-                .is_err()
+            release_deliverable(
+                &dir,
+                "D-1",
+                &crate::infra::harness::runtime::build::is_running
+            )
+            .is_err()
         );
 
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("task one", &["OBJ-1"], &[]),
         )
         .unwrap();
-        release_deliverable(&dir, "D-1", &crate::infra::harness::flow::build::is_running).unwrap();
+        release_deliverable(
+            &dir,
+            "D-1",
+            &crate::infra::harness::runtime::build::is_running,
+        )
+        .unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
 
         // D-2 is still drafting while Exec starts D-1.
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("second", &["OBJ-2"], &[]),
         )
@@ -1811,7 +1862,7 @@ mod tests {
         run::start_deliverable(&dir, "D-1", "base").unwrap();
         assert!(
             update_deliverable(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 super::DeliverableChange {
@@ -1829,13 +1880,18 @@ mod tests {
         assert!(has_pending_plan_deliverables(&dir).unwrap());
 
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-2",
             covering("task two", &["OBJ-2"], &[]),
         )
         .unwrap();
-        release_deliverable(&dir, "D-2", &crate::infra::harness::flow::build::is_running).unwrap();
+        release_deliverable(
+            &dir,
+            "D-2",
+            &crate::infra::harness::runtime::build::is_running,
+        )
+        .unwrap();
         assert!(!has_pending_plan_deliverables(&dir).unwrap());
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-2");
         let _ = fs::remove_dir_all(&dir);
@@ -1849,19 +1905,19 @@ mod tests {
                 crate::infra::harness::lane::set_current_for_test(
                     crate::infra::harness::lane::Lane::Design,
                 );
-                crate::infra::harness::flow::plan::set_active_increment_for_test(None);
+                crate::infra::harness::runtime::plan::set_active_increment_for_test(None);
             }
         }
 
         let dir = tmp_dir("replan-drafting");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("original", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("t1", &["OBJ-1"], &[]),
@@ -1872,7 +1928,7 @@ mod tests {
         crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
         let _reset = ResetLanes;
         update_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             super::DeliverableChange {
@@ -1887,7 +1943,12 @@ mod tests {
         );
         assert!(next_deliverable(&dir).unwrap().is_none());
 
-        release_deliverable(&dir, "D-1", &crate::infra::harness::flow::build::is_running).unwrap();
+        release_deliverable(
+            &dir,
+            "D-1",
+            &crate::infra::harness::runtime::build::is_running,
+        )
+        .unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1896,31 +1957,36 @@ mod tests {
     fn superseded_dependencies_never_satisfy_dependents() {
         let dir = tmp_dir("superseded-dependency");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("first task", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("dependent", &["OBJ-1"], &["T-1"]),
         )
         .unwrap();
-        remove_task(&crate::infra::harness::flow::actor::capture(), &dir, "T-1").unwrap();
+        remove_task(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "T-1",
+        )
+        .unwrap();
 
         assert!(next_pending_task(&dir).unwrap().is_none());
         assert!(validate_dispatch_task(&dir, "T-2").is_err());
         let err = add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("another dependent", &["OBJ-1"], &["T-1"]),
@@ -1951,20 +2017,20 @@ mod tests {
     fn a_deliverable_is_built_after_those_it_depends_on() {
         let dir = tmp_dir("order");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("second", &["OBJ-2"], &["D-1"]),
         )
         .unwrap();
         assert_eq!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-2",
                 covering("b", &["OBJ-2"], &[])
@@ -1974,7 +2040,7 @@ mod tests {
         );
         assert_eq!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 covering("a", &["OBJ-1"], &[])
@@ -1983,7 +2049,7 @@ mod tests {
             "T-2"
         );
         let crossing = add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-2",
             covering("c", &["OBJ-2"], &["T-2"]),
@@ -1999,15 +2065,19 @@ mod tests {
         assert!(next_pending_task(&dir).unwrap().is_none());
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
         assert!(
-            remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-1")
-                .is_err()
+            remove_deliverable(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                "D-1"
+            )
+            .is_err()
         );
         run::finish_deliverable(&dir, "D-1", false, "head").unwrap();
         assert_eq!(next_deliverable(&dir).unwrap().unwrap().id, "D-1");
         run::start_review(&dir, "D-1").unwrap();
         assert!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 covering("late", &["OBJ-1"], &[])
@@ -2020,7 +2090,7 @@ mod tests {
         );
         assert_eq!(
             add_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "D-1",
                 covering("fix", &["OBJ-1"], &[])
@@ -2044,31 +2114,40 @@ mod tests {
     fn a_deliverable_goes_only_while_nothing_of_it_is_done_or_needed() {
         let dir = tmp_dir("remove");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("second", &["OBJ-2"], &["D-1"]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("a", &["OBJ-1"], &[]),
         )
         .unwrap();
         mark_task_done(&dir, "T-1").unwrap();
-        remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-2").unwrap();
+        remove_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            "D-2",
+        )
+        .unwrap();
         assert!(
-            remove_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, "D-1")
-                .unwrap_err()
-                .to_string()
-                .contains("done")
+            remove_deliverable(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                "D-1"
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("done")
         );
         let retained = load_deliverables(&dir).unwrap();
         assert_eq!(retained.len(), 2, "supersession retains the deliverable");
@@ -2082,7 +2161,7 @@ mod tests {
         };
         assert!(
             add_deliverable(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 missing
             )
@@ -2141,7 +2220,7 @@ mod tests {
         use super::{DeliverableChange, update_deliverable};
         let dir = tmp_dir("commit-type");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
@@ -2151,20 +2230,30 @@ mod tests {
             scope: " cart ".into(),
             ..deliverable("second", &["OBJ-2"], &[])
         };
-        add_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, typed).unwrap();
+        add_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
+            &dir,
+            typed,
+        )
+        .unwrap();
         let wrong = Deliverable {
             commit_type: "feature".into(),
             ..deliverable("third", &["OBJ-3"], &[])
         };
         assert!(
-            add_deliverable(&crate::infra::harness::flow::actor::capture(), &dir, wrong).is_err()
+            add_deliverable(
+                &crate::infra::harness::runtime::actor::capture(),
+                &dir,
+                wrong
+            )
+            .is_err()
         );
         let change = DeliverableChange {
             commit_type: Some("fix".into()),
             ..Default::default()
         };
         update_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             change,
@@ -2186,26 +2275,26 @@ mod tests {
     fn the_backlog_reads_well_in_an_editor() {
         let dir = tmp_dir("spaced");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("second", &["OBJ-2"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("a", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("b", &["OBJ-1"], &[]),
@@ -2222,7 +2311,7 @@ mod tests {
     fn release_deliverable_rejects_unknown_id_and_try_start_skips_reclaimed_work() {
         let dir = tmp_dir("unknown-release");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
@@ -2230,7 +2319,7 @@ mod tests {
         let err = release_deliverable(
             &dir,
             "D-999",
-            &crate::infra::harness::flow::build::is_running,
+            &crate::infra::harness::runtime::build::is_running,
         )
         .unwrap_err();
         assert!(err.to_string().contains("D-999"), "{err}");
@@ -2255,13 +2344,13 @@ mod tests {
 
         let dir = tmp_dir("update-task-noop");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("initial title", &["OBJ-1"], &[]),
@@ -2277,7 +2366,7 @@ mod tests {
 
         // No-op update must not return a planned deliverable to drafting.
         let changed = update_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "T-1",
             super::TaskChange {
@@ -2294,7 +2383,7 @@ mod tests {
 
         // Effective title + description change updates only those fields and moves to drafting.
         let changed = update_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "T-1",
             super::TaskChange {
@@ -2319,27 +2408,27 @@ mod tests {
     fn update_task_freezes_closed_and_started_task_fields() {
         let dir = tmp_dir("update-task-frozen");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("task one", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("task two", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("task three", &["OBJ-1"], &[]),
@@ -2385,7 +2474,7 @@ mod tests {
             },
         ] {
             let err = update_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "T-1",
                 change,
@@ -2396,7 +2485,7 @@ mod tests {
         // Explicit user oracle recovery still works on a pending started task.
         assert!(
             super::change_success_command(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "T-1",
                 "   "
@@ -2405,7 +2494,7 @@ mod tests {
         );
         assert!(
             super::change_success_command(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "T-1",
                 "cargo test fixed"
@@ -2414,7 +2503,7 @@ mod tests {
         );
         assert!(
             !super::change_success_command(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 "T-1",
                 "cargo test fixed"
@@ -2432,7 +2521,7 @@ mod tests {
         run::supersede_task(&dir, "T-3").unwrap();
         for id in ["T-1", "T-2", "T-3"] {
             let err = update_task(
-                &crate::infra::harness::flow::actor::capture(),
+                &crate::infra::harness::runtime::actor::capture(),
                 &dir,
                 id,
                 super::TaskChange {
@@ -2447,7 +2536,7 @@ mod tests {
             );
             assert!(
                 super::change_success_command(
-                    &crate::infra::harness::flow::actor::capture(),
+                    &crate::infra::harness::runtime::actor::capture(),
                     &dir,
                     id,
                     "true"
@@ -2462,20 +2551,20 @@ mod tests {
     fn update_task_rejects_empty_title_and_keeps_unchanged_superseded_dep_noop() {
         let dir = tmp_dir("update-task-edge");
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("prereq", &["OBJ-1"], &[]),
         )
         .unwrap();
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-1",
             covering("dependent", &["OBJ-1"], &["T-1"]),
@@ -2483,7 +2572,7 @@ mod tests {
         .unwrap();
 
         let err = update_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "T-2",
             super::TaskChange {
@@ -2496,7 +2585,7 @@ mod tests {
 
         run::supersede_task(&dir, "T-1").unwrap();
         let changed = update_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "T-2",
             super::TaskChange {

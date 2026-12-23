@@ -366,17 +366,17 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock_specs(&dir).unwrap();
-        mark_planned(&crate::infra::harness::flow::actor::capture(), &dir).unwrap();
+        mark_planned(&crate::infra::harness::runtime::actor::capture(), &dir).unwrap();
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         lock_specs(&dir).unwrap();
 
         let err =
-            create_followup(&crate::infra::harness::flow::actor::capture(), &dir).unwrap_err();
+            create_followup(&crate::infra::harness::runtime::actor::capture(), &dir).unwrap_err();
         assert!(err.to_string().contains("unplanned draft"), "{err}");
         assert_eq!(current(&dir).unwrap().unwrap().id, "I-2");
 
-        mark_planned(&crate::infra::harness::flow::actor::capture(), &dir).unwrap();
-        let id = create_followup(&crate::infra::harness::flow::actor::capture(), &dir).unwrap();
+        mark_planned(&crate::infra::harness::runtime::actor::capture(), &dir).unwrap();
+        let id = create_followup(&crate::infra::harness::runtime::actor::capture(), &dir).unwrap();
         assert_eq!(id, "I-3");
         let followup = get(&dir, &id).unwrap();
         assert_eq!(followup.previous, "I-2");
@@ -392,7 +392,7 @@ mod tests {
                 crate::infra::harness::lane::set_current_for_test(
                     crate::infra::harness::lane::Lane::Design,
                 );
-                crate::infra::harness::flow::plan::set_active_increment_for_test(None);
+                crate::infra::harness::runtime::plan::set_active_increment_for_test(None);
             }
         }
         let dir =
@@ -401,14 +401,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock_specs(&dir).unwrap();
-        crate::infra::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
+        crate::infra::harness::runtime::plan::set_active_increment_for_test(Some("I-1".into()));
         crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
         let _reset = Reset;
 
         // Design keeps drafting I-2 on the live specs.yaml while Plan runs on I-1.
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
         assert_eq!(
-            current_specs(&crate::infra::harness::flow::actor::capture(), &dir)
+            current_specs(&crate::infra::harness::runtime::actor::capture(), &dir)
                 .unwrap()
                 .objectives
                 .len(),
@@ -446,7 +446,7 @@ mod tests {
         remove_spec(&dir, "OBJ-3").unwrap();
         add_spec(&dir, "four", "g", "w", "t", &[], &[]).unwrap();
         on_lock(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "specs.yaml",
             "status",
@@ -471,7 +471,7 @@ mod tests {
 
         std::fs::write(dir.join("architecture.md"), "# design").unwrap();
         on_lock(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "architecture.md",
             "status",
@@ -480,7 +480,7 @@ mod tests {
         .unwrap();
         assert!(dir.join("increments/I-2/architecture.md").exists());
         on_lock(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -496,7 +496,7 @@ mod tests {
             ..Default::default()
         };
         crate::infra::harness::board::backlog::add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable,
         )
@@ -517,7 +517,7 @@ mod tests {
                 crate::infra::harness::lane::set_current_for_test(
                     crate::infra::harness::lane::Lane::Design,
                 );
-                crate::infra::harness::flow::plan::set_active_increment_for_test(None);
+                crate::infra::harness::runtime::plan::set_active_increment_for_test(None);
             }
         }
         let dir = std::env::temp_dir().join(format!("penpen-planned-{}", std::process::id()));
@@ -531,12 +531,12 @@ mod tests {
         };
         add_spec(&dir, "one", "g", "w", "t", &[], &[]).unwrap();
         lock_specs(&dir).unwrap();
-        crate::infra::harness::flow::plan::set_active_increment_for_test(Some("I-1".into()));
+        crate::infra::harness::runtime::plan::set_active_increment_for_test(Some("I-1".into()));
         crate::infra::harness::lane::set_current_for_test(crate::infra::harness::lane::Lane::Plan);
         let _reset = Reset;
 
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("first"),
         )
@@ -558,7 +558,7 @@ mod tests {
         crate::infra::harness::board::run::start_review(&dir, "D-1").unwrap();
         crate::infra::harness::board::run::approve_deliverable(&dir, "D-1").unwrap();
         on_lock(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "backlog.yaml",
             "status",
@@ -567,11 +567,11 @@ mod tests {
         .unwrap();
 
         add_spec(&dir, "two", "g", "w", "t", &[], &[]).unwrap();
-        crate::infra::harness::flow::plan::set_active_increment_for_test(None);
+        crate::infra::harness::runtime::plan::set_active_increment_for_test(None);
         lock_specs(&dir).unwrap();
-        crate::infra::harness::flow::plan::set_active_increment_for_test(Some("I-2".into()));
+        crate::infra::harness::runtime::plan::set_active_increment_for_test(Some("I-2".into()));
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable("second"),
         )
@@ -607,19 +607,19 @@ mod tests {
             ..Default::default()
         };
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable(&["OBJ-1"]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable(&["OBJ-2"]),
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable(&["OBJ-3"]),
         )
@@ -683,20 +683,20 @@ mod tests {
         );
 
         update_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-2",
             DeliverableChange::default(),
         )
         .unwrap();
         crate::infra::harness::board::backlog::remove_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             "D-3",
         )
         .unwrap();
         add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             deliverable(&["OBJ-1"]),
         )
@@ -725,7 +725,7 @@ mod tests {
             ..deliverable(&[])
         };
         let id = add_deliverable(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             removal,
         )
@@ -735,7 +735,7 @@ mod tests {
             ..crate::infra::harness::board::backlog::planned("", "take it out", &[])
         };
         add_task(
-            &crate::infra::harness::flow::actor::capture(),
+            &crate::infra::harness::runtime::actor::capture(),
             &dir,
             &id,
             task,

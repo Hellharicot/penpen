@@ -42,7 +42,7 @@ pub async fn run_deliverables(
     abort_signal: AbortSignal,
     mut route: Option<Route>,
 ) -> Result<bool> {
-    crate::infra::harness::flow::pilot::set_dev_pilot(config, "_lead");
+    crate::infra::harness::runtime::pilot::set_dev_pilot(config, "_lead");
     let dir = project_harness_dir()?;
     while let Some(deliverable) = next_deliverable(&dir)? {
         let id = &deliverable.id;
@@ -124,14 +124,14 @@ pub async fn run_deliverables(
         }
     }
     about("");
-    let plan_active = crate::infra::harness::flow::plan::is_running();
+    let plan_active = crate::infra::harness::runtime::plan::is_running();
     let plan_pending = has_pending_plan_deliverables(&dir)?;
     if !plan_active && !plan_pending && all_deliverables_finished(&dir)? {
         note(config, "deliverables_finished", "");
         return Ok(true);
     }
     if plan_active || plan_pending {
-        crate::infra::harness::flow::build::step(
+        crate::infra::harness::runtime::build::step(
             "waiting for Plan to finish or release the next deliverable",
         );
         return Ok(false);
@@ -151,7 +151,7 @@ fn should_review_deliverable(config: &AppContext, dir: &Path) -> Result<bool> {
     if !harness.review_deliverables {
         return Ok(false);
     }
-    let planning_more = crate::infra::harness::flow::plan::is_running()
+    let planning_more = crate::infra::harness::runtime::plan::is_running()
         || has_pending_plan_deliverables(dir)?
         || crate::infra::harness::board::increments::current(dir)?.is_some_and(|inc| !inc.planned);
     Ok(
