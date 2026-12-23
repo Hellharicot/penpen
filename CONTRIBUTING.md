@@ -22,8 +22,8 @@ Tests never touch your own configuration or CODE session: in tests, the configur
 - **Your data stays yours.** No telemetry, no server, nothing contacted that the user did not configure. Nothing is saved unless the user asks, and what is saved is readable by its owner only.
 - **Calls are stateless.** Each request carries what the model needs. Never turn on storage on the provider's side, such as `store: true`.
 - **European by default, open to all.** European services come first, and every provider and model stays supported as well as the others.
-- **The logic never prints nor prompts.** It goes through `utils::ui`: `say!`, `show!`, `ui::confirm`, `ui::choose`… An architecture test refuses anything else.
-- **Coupling does not grow by accident.** `tests/architecture.rs` records which top-level module uses which: a new link fails the suite. No two files may depend on each other in a cycle either: `cargo test --test coupling -- --ignored` checks it, with `rust-analyzer` and `rust-src` installed, and CI runs it on Linux.
+- **The logic never prints nor prompts.** It goes through `domain::ui_port`: `say!`, `show!`, `ui_port::confirm`, `ui_port::choose`… An architecture test refuses anything else.
+- **Coupling does not grow by accident.** `cargo test --test coupling -- --ignored` checks with `rust-analyzer` and `rust-src` installed that no file uses a file above it, no two files depend on each other in a cycle, and `base`/`domain`/`infra`/`ui` respect strict hexagonal boundaries (with no exceptions), and CI runs it on Linux. `tests/architecture.rs` checks that every `mod.rs` holds only `mod` and `use` lines.
 - **Narrow agents in CODE mode.** Each agent has its mission and only the tools it needs. Its prompt says what to do, in positive statements, without human traits.
 
 ## Commits
@@ -43,19 +43,19 @@ The subject says what changes for the user, in plain words. The body lists the c
 
 ### A Provider
 
-A provider is anything that answers PenPen's requests. Read the top of `src/client/providers/mod.rs`, then:
+A provider is anything that answers PenPen's requests. Read the top of `src/infra/client/providers/mod.rs`, then:
 
-1. Create its folder in `src/client/providers/`, with its `mod.rs` and a `chat.rs` for its own requests and replies. Never share them with another provider, even when they look the same.
+1. Create its folder in `src/infra/client/providers/`, with its `mod.rs` and a `chat.rs` for its own requests and replies. Never share them with another provider, even when they look the same.
 2. List its endpoints. When it has a European one that takes ordinary keys, make it the default; otherwise, offer it as an option and say what it requires.
 3. Send nothing that stores data on its side.
-4. Write its `privacy_note` in `src/client/providers/mod.rs`, and its row in [docs/privacy.md](docs/privacy.md): where it processes requests, what it keeps, and what the user can do. Link the sources.
+4. Write its `privacy_note` in `src/infra/client/providers/list.rs`, and its row in [docs/privacy.md](docs/privacy.md): where it processes requests, what it keeps, and what the user can do. Link the sources.
 5. Add its models to `models.yaml`, with their limits and prices when known.
-6. Add a test in `src/client/provider_traffic_tests.rs`, and run it with `UPDATE_SNAPSHOTS=1` to write its snapshot. Read the snapshot: it is what the provider is sent.
+6. Add a test in `src/infra/client/provider_traffic_tests.rs`, and run it with `UPDATE_SNAPSHOTS=1` to write its snapshot. Read the snapshot: it is what the provider is sent.
 7. Add it to [docs/configuration.md](docs/configuration.md).
 
 ### A Search API
 
-Read the top of `src/function/web_search/mod.rs`, then:
+Read the top of `src/infra/tools/web_search/mod.rs`, then:
 
 1. Add its file there, with its `Api`, and what the model is told in `assets/search/`.
 2. Add it to `SearchProvider`, and to `SearchProvider::ALL` after the more European ones.
@@ -63,17 +63,17 @@ Read the top of `src/function/web_search/mod.rs`, then:
 
 ### A Setting
 
-1. Add it to its part in `src/config/settings.rs`, and to its group in `src/config/file.rs`.
+1. Add it to its part in `src/domain/config/settings.rs`, and to its group in `src/infra/storage/file.rs`.
 2. Show it in `config.example.yaml`, with its default and a comment that says what it changes. `examples_are_valid` checks that the example is right.
 3. Mention it in the docs, where the user would look for it.
 
 ### A Color
 
-Add its role to `ROLES` in `src/utils/style.rs`, in the group of where it shows (`reply`, `code`, `notes`), with one of the 16 colors of the terminal as its default and what it colors. Then add it to the `colors` section of `config.example.yaml`.
+Add its role to `ROLES` in `src/base/style.rs`, in the group of where it shows (`reply`, `code`, `notes`), with one of the 16 colors of the terminal as its default and what it colors. Then add it to the `colors` section of `config.example.yaml`.
 
 ### A Command
 
-Add a line to `REPL_COMMANDS` in `src/commands/mod.rs`, and its function to the file of its thing. Add it to [docs/chat.md](docs/chat.md).
+Add a line to `REPL_COMMANDS` in `src/commands/dispatch.rs`, and its function to the file of its thing. Add it to [docs/chat.md](docs/chat.md).
 
 ### A Built-in Agent
 

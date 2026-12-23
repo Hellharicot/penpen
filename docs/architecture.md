@@ -6,29 +6,26 @@ PenPen is a single Rust binary. This page says how its code is organized, how a 
 
 | Module | What it does |
 | --- | --- |
-| `main.rs`, `cli.rs` | The command line: it sets up a conversation, then opens the TUI (or runs piped input plain), or answers `--info` and `--list-*` |
-| `first_run.rs`, `model_picker.rs` | The first start, and `--sync-models` / `:sync` / `models.sync_on_startup`: providers, keys, endpoints, active models, and the cache of what the APIs list |
-| `acp/` | `penpen acp`: CHAT for editors, with the Agent Client Protocol on stdio |
-| `tui/` | The Ratatui terminal UI: Design/Build buffers, input box, inline & overlay modals, diff viewer, mascot, mouse selection |
+| `main.rs` | The composition root: wires `base`, `domain`, `infra`, and `ui`, starts ACP, runs piped queries, or opens the TUI |
+| `base/` | Generic utilities and shared primitives (`abort_signal`, `activity`, `common`, `crypto`, `html_to_md`, `icons`, `path`, `style`): knows no other top-level folder |
+| `domain/` | Pure business types and ports (`client/`, `config/`, `function/`, `ui_port.rs`), with no I/O: depends only on `base/` |
+| `infra/` | Infrastructure adapters (`acp/`, `client/`, `storage/`, `sys/`, `tools/`): implements domain ports, talks to providers, OS, filesystem, and network; never depends on `ui/` |
+| `ui/` | User interface adapters (`cli.rs`, `mascot.rs`, `render/`, `spinner.rs`, `terminal.rs`, `tui/`): never depends on `infra/` |
+| `first_run.rs`, `model_picker.rs`, `completion.rs` | Composition-root wizards and shell completion callbacks wired in `main.rs` |
 | `commands/` | Interactive commands (`:agent`, `:session`, `:auto`…) and completion |
 | `chat/` | A conversation: agents, sessions, the input of a turn, the tools a model calls, `delegate` |
-| `client/` | Talking to the providers: one folder per provider in `providers/`, and `transport/`, which moves the bytes |
-| `function/` | The tools that are not CODE mode's: `web_search`, `web_fetch`, the tools of the user |
 | `harness/` | CODE mode: its agents and their tools, the blackboard, the phases, the tasks, the review |
-| `render/` | How the terminal shows a reply: Markdown rendered, streamed line by line |
-| `config/` | `config.yaml`, `clients.yaml`, paths, environment variables, reloading |
-| `utils/` | What everything else shares: the UI layer, colors, the mascot, files, commands, git |
 
 ## How a Message Goes
 
-1. **The TUI** reads a line. A command (`:agent coder`) runs in `commands/`; anything else is a message.
+1. **The TUI** (`ui/tui/`) reads a line. A command (`:agent coder`) runs in `commands/`; anything else is a message.
 2. **The input** (`chat/input.rs`) gathers the message, its attachments, and the role: the system prompt and settings of the agent or session in use (`chat/role.rs`).
 3. **The turn** (`chat/turn.rs`) asks the client for a reply, streamed when it can.
-4. **The client** finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.
-5. **Tool calls** in the reply run in `chat/tools.rs`: those of `function/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
-6. **The reply** is rendered by `render/` as it arrives, then kept in the session, if there is one.
+4. **The client** (`infra/client/`) finds the provider of the model. Its `WireFormat` writes the request in the provider's own API and reads its reply; `transport/` sends it.
+5. **Tool calls** in the reply run in `chat/tools.rs`: those of `infra/tools/`, those of CODE mode through `chat::NativeTools`, and `delegate` to another agent. Their results go back to the model, until it answers without a call.
+6. **The reply** is rendered by `ui/render/` as it arrives, then kept in the session, if there is one.
 
-With `penpen acp`, the client takes the place of the TUI and of `render/`. The conversation then has an `Editor` (`chat/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
+With `penpen acp` (`infra/acp/`), the client takes the place of the TUI and of `ui/render/`. The conversation then has an `Editor` (`chat/editor.rs`): the turn shows it what happens, and the tools ask it what they would ask the terminal. Tools work in the folder of their conversation, from `AppContext::project`.
 
 In CODE mode, the TUI sends messages to the pilot of the current phase (`harness/flow/pipeline.rs`). The harness runs its agents with their own system prompts and a fixed set of tools each (`harness/agents/assets.rs`), and the exec loop runs the tasks one at a time (`harness/flow/pipeline.rs`, `run_tasks`). Agents share their work through the documents of the blackboard, in `.penpen/harness/` at the root of the project.
 
@@ -45,35 +42,36 @@ In CODE mode, the TUI sends messages to the pilot of the current phase (`harness
 
 ## The UI Layer
 
-The logic never prints nor prompts. It says what happens and asks its questions through `utils::ui`:
+The logic never prints nor prompts. It says what happens and asks its questions through `domain::ui_port`:
 
 - **What it shows:** notes (`say!(Done, "task {} done.", id)`), text as it is (`show!`), headings, and the moods of the mascot.
 - **What it asks:** a choice, several, a pick in a long list, a confirmation, a text, a secret, an answer that is checked.
 
-The Ratatui TUI (`tui/bridge.rs`) implements the `Ui` trait for interactive sessions, routing output and prompts to the Design, Plan, and Build circuits without touching business logic. The plain terminal backend remains for piped non-interactive runs and standalone CLI wizards (`--sync-models`, first-run). Only the terminal's own output prints: the UI itself, the drawings of the mascot, `render/`, and the answers of `--info` and `--list-*`, which are meant to be piped.
+The Ratatui TUI (`ui/tui/bridge.rs`) implements the `Ui` trait for interactive sessions, routing output and prompts to the Design, Plan, and Build circuits without touching business logic. The plain terminal backend (`ui/terminal.rs`) remains for piped non-interactive runs and standalone CLI wizards (`--sync-models`, first-run). `infra/acp/server.rs` installs `NoTerminal`, which logs notes instead of writing to stdio. Only the terminal's own output prints: `ui/terminal.rs`, `ui/mascot.rs`, `ui/render/`, and `main.rs` (for `--info` and `--list-*`).
 
-In tests, `utils::ui::recorder::record` captures what code shows and gives it scripted answers.
+In tests, `domain::ui_port::recorder::record` captures what code shows and gives it scripted answers.
 
 ## Colors
 
-Everything is drawn as lines of styled spans (`utils/style.rs`), colored by role: a heading, a keyword, a warning. By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of its theme; `colors` in `config.yaml` changes any of them. Code blocks are highlighted by syntect, with a theme whose colors are roles. The same lines map to the `Line` and `Span` of Ratatui later.
+Everything is drawn as lines of styled spans (`base/style.rs`), colored by role: a heading, a keyword, a warning. By default, each role is one of the 16 colors of the terminal, so PenPen takes the look of its theme; `colors` in `config.yaml` changes any of them. Code blocks are highlighted by syntect, with a theme whose colors are roles. The same lines map to the `Line` and `Span` of Ratatui later.
 
 ## Rules, and What Guards Them
 
 | Rule | Guarded by |
 | --- | --- |
-| A module depends only on those it is allowed to, and there is no cycle | `module_dependencies_match_the_allowed_list` and `module_graph_has_no_cycle` in `tests/architecture.rs` |
-| No two files depend on each other in a cycle, apart from the exceptions still to remove | `tests/coupling.rs`, run by developers and CI: `cargo test --test coupling -- --ignored` |
-| `config` depends only on `utils` | `config_only_depends_on_utils` |
+| `src/domain/` stays pure: no I/O, runtime, logging, or adapter imports | `domain_has_no_io_or_adapter_imports` in `tests/architecture.rs` |
+| `chat/`, `commands/`, `harness/`, and `infra/` never import `crate::ui::*` | `logic_does_not_import_ui` in `tests/architecture.rs` |
+| Every `mod.rs` holds only `mod` and `use` lines, with no logic or constants | `mod_rs_only_declares_modules_and_imports` in `tests/architecture.rs` |
+| No file uses a file above it, no two files depend on each other in a cycle, and `base`/`domain`/`infra`/`ui` respect strict hexagonal boundaries (with no exceptions) | `tests/coupling.rs`, run by developers and CI: `cargo test --test coupling -- --ignored` |
 | Only the terminal prints or prompts | `only_the_terminal_prints_or_prompts` |
 | Each provider is one folder, uses no other provider, and leaves the bytes to `transport` | `every_folder_is_one_provider`, `providers_use_no_other_provider`, `providers_do_not_use_transport`, `shared_provider_code_names_no_provider` |
 | `chat` does not name the harness | `chat_does_not_name_the_harness` |
-| What each provider is sent does not change by accident, such as storing data on its side | The snapshots of `tests/provider_traffic/`, written by `client/provider_traffic_tests.rs` |
+| What each provider is sent does not change by accident, such as storing data on its side | The snapshots of `tests/provider_traffic/`, written by `infra/client/provider_traffic_tests.rs` |
 | Each agent of CODE mode has exactly its tools | The tool matrix in `harness/agents/assets.rs` (`isp_matrix_exhaustive_*`) |
-| Each provider tells the user what to do for their data, and Mistral comes first | `the_user_is_told_about_the_data_of_each_provider_and_mistral_is_first` in `client/providers/mod.rs` |
-| Search tries the most European provider first | `search_providers_are_tried_from_the_most_european` in `config/tests.rs` |
-| What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `config/tests.rs` |
-| The example configuration shows every default, and is valid | `examples_are_valid` in `config/tests.rs` |
+| Each provider tells the user what to do for their data, and Mistral comes first | `the_user_is_told_about_the_data_of_each_provider_and_mistral_is_first` in `infra/client/providers/list.rs` |
+| Search tries the most European provider first | `search_providers_are_tried_from_the_most_european` in `infra/storage/tests.rs` |
+| What PenPen keeps is readable by its owner only | `what_penpen_keeps_is_for_its_owner_only` in `infra/storage/tests.rs` |
+| The example configuration shows every default, and is valid | `examples_are_valid` in `infra/storage/tests.rs` |
 | The built-in agents are written like those of CODE mode | `the_built_in_agents_are_written_like_those_of_code_mode` in `chat/agents.rs` |
 
 Some rules have no test, and depend on review: PenPen has no telemetry and contacts nothing the user did not configure; nothing is saved without the user asking; a provider's EU endpoint is the default when it takes ordinary keys.
