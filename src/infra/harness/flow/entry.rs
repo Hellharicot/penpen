@@ -76,6 +76,132 @@ pub async fn enter_dev_mode(config: &AppContext) -> Result<()> {
     Ok(())
 }
 
+fn handle_existing_session(harness_dir: &Path, project: &str) -> Result<Option<BootstrapOutcome>> {
+    if !Path::new(".git").exists() {
+        let options = vec![
+            "Archive the orphan session and start from scratch".to_string(),
+            "Delete the orphan session and start from scratch".to_string(),
+            "Cancel".to_string(),
+        ];
+        return match apply_orphan_session_choice(
+            harness_dir,
+            choose(
+                "The project's `.git` directory is gone: the harness session is orphan. What do you want to do?",
+                &options,
+            ),
+        )? {
+            Some(()) => Ok(None),
+            None => {
+                show!("Back to CHAT mode.");
+                Ok(Some(BootstrapOutcome::BackToChat))
+            }
+        };
+    }
+    let saved = crate::infra::harness::board::state::repo_fingerprint(harness_dir);
+    let current = repo_fingerprint()?;
+    if !crate::infra::harness::board::state::repo_changed(saved.as_deref(), &current) {
+        ensure_git_integrity(harness_dir)?;
+        say!(
+            Done,
+            "Resuming the harness for project `{project}` (specs.yaml already exists)."
+        );
+        return Ok(Some(BootstrapOutcome::Resumed));
+    }
+    let options = vec![
+        "Resume it anyway, on its work branch".to_string(),
+        "Archive it and start from scratch".to_string(),
+        "Delete it and start from scratch".to_string(),
+        "Cancel".to_string(),
+    ];
+    let choice = choose(
+        "The repository has changed since the harness session was left. What do you want to do?",
+        &options,
+    );
+    if choice == Some(0) {
+        resume_changed_repo(harness_dir)?;
+        say!(Done, "Resuming the harness for project `{project}`.");
+        return Ok(Some(BootstrapOutcome::Resumed));
+    }
+    let choice = choice.map(|v| v - 1);
+    if apply_orphan_session_choice(harness_dir, choice)?.is_none() {
+        show!("Back to CHAT mode.");
+        return Ok(Some(BootstrapOutcome::BackToChat));
+    }
+    Ok(None)
+}
+
+fn ensure_clean_git_repo() -> Result<bool> {
+    if !is_git_repo() {
+        let confirmed = confirm(
+            "The current directory is not a Git repository. Run `git init` + an initial empty commit?",
+            true,
+        );
+        if confirmed != Some(true) {
+            show!("Back to CHAT mode.");
+            return Ok(false);
+        }
+        git(&["init"])?;
+        git(&[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "chore: init PenPen baseline",
+        ])?;
+        return Ok(true);
+    }
+    if !is_git_dirty()? {
+        return Ok(true);
+    }
+    let confirmed = confirm(
+        "The Git repository is dirty. Create a WIP commit `chore: wip before penpen`?",
+        true,
+    );
+    if confirmed != Some(true) {
+        show!("Back to CHAT mode.");
+        return Ok(false);
+    }
+    git(&["add", "-A"])?;
+    git(&["commit", "-m", "chore: wip before penpen"])?;
+    Ok(true)
+}
+
+fn prepare_workbench_branch(base_branch: &str) -> Result<bool> {
+    let workbench = workbench_branch(base_branch);
+    if !workbench_exists(base_branch)? {
+        create_workbench(base_branch)?;
+        return Ok(true);
+    }
+    let options = vec![
+        format!("Resume on `{workbench}`"),
+        format!("Delete `{workbench}` and start clean from {base_branch}"),
+        "Cancel and go back to :chat mode".to_string(),
+    ];
+    match choose(&format!("`{workbench}` already exists:"), &options) {
+        Some(0) => {
+            checkout_workbench(base_branch)?;
+            Ok(true)
+        }
+        Some(1) => {
+            let confirmed = confirm(
+                &format!("Delete `{workbench}` and recreate it from `{base_branch}`?"),
+                false,
+            );
+            if confirmed != Some(true) {
+                show!("Back to CHAT mode.");
+                return Ok(false);
+            }
+            git(&["checkout", base_branch])?;
+            git(&["branch", "-D", &workbench])?;
+            create_workbench(base_branch)?;
+            Ok(true)
+        }
+        _ => {
+            show!("Back to CHAT mode.");
+            Ok(false)
+        }
+    }
+}
+
 /// Resumes the project's session if there is one. Cancelling any question goes back to
 /// CHAT, with nothing changed.
 pub fn bootstrap_dev() -> Result<BootstrapOutcome> {
@@ -91,61 +217,10 @@ pub fn bootstrap_dev() -> Result<BootstrapOutcome> {
         .to_string_lossy()
         .into_owned();
     let harness_dir = project_harness_dir()?;
-    let specs_path = harness_dir.join("specs.yaml");
-
-    if specs_path.exists() {
-        if !Path::new(".git").exists() {
-            let options = vec![
-                "Archive the orphan session and start from scratch".to_string(),
-                "Delete the orphan session and start from scratch".to_string(),
-                "Cancel".to_string(),
-            ];
-            match apply_orphan_session_choice(
-                &harness_dir,
-                choose(
-                    "The project's `.git` directory is gone: the harness session is orphan. What do you want to do?",
-                    &options,
-                ),
-            )? {
-                Some(()) => {}
-                None => {
-                    show!("Back to CHAT mode.");
-                    return Ok(BootstrapOutcome::BackToChat);
-                }
-            }
-        } else {
-            let saved = crate::infra::harness::board::state::repo_fingerprint(&harness_dir);
-            let current = repo_fingerprint()?;
-            if crate::infra::harness::board::state::repo_changed(saved.as_deref(), &current) {
-                let options = vec![
-                    "Resume it anyway, on its work branch".to_string(),
-                    "Archive it and start from scratch".to_string(),
-                    "Delete it and start from scratch".to_string(),
-                    "Cancel".to_string(),
-                ];
-                let choice = choose(
-                    "The repository has changed since the harness session was left. What do you want to do?",
-                    &options,
-                );
-                if choice == Some(0) {
-                    resume_changed_repo(&harness_dir)?;
-                    say!(Done, "Resuming the harness for project `{project}`.");
-                    return Ok(BootstrapOutcome::Resumed);
-                }
-                let choice = choice.map(|v| v - 1);
-                if apply_orphan_session_choice(&harness_dir, choice)?.is_none() {
-                    show!("Back to CHAT mode.");
-                    return Ok(BootstrapOutcome::BackToChat);
-                }
-            } else {
-                ensure_git_integrity(&harness_dir)?;
-                say!(
-                    Done,
-                    "Resuming the harness for project `{project}` (specs.yaml already exists)."
-                );
-                return Ok(BootstrapOutcome::Resumed);
-            }
-        }
+    if harness_dir.join("specs.yaml").exists()
+        && let Some(outcome) = handle_existing_session(&harness_dir, &project)?
+    {
+        return Ok(outcome);
     }
 
     match confirm(
@@ -162,77 +237,16 @@ pub fn bootstrap_dev() -> Result<BootstrapOutcome> {
         }
     }
 
-    if !is_git_repo() {
-        match confirm(
-            "The current directory is not a Git repository. Run `git init` + an initial empty commit?",
-            true,
-        ) {
-            Some(true) => {
-                git(&["init"])?;
-                git(&[
-                    "commit",
-                    "--allow-empty",
-                    "-m",
-                    "chore: init PenPen baseline",
-                ])?;
-            }
-            _ => {
-                show!("Back to CHAT mode.");
-                return Ok(BootstrapOutcome::BackToChat);
-            }
-        }
-    } else if is_git_dirty()? {
-        match confirm(
-            "The Git repository is dirty. Create a WIP commit `chore: wip before penpen`?",
-            true,
-        ) {
-            Some(true) => {
-                git(&["add", "-A"])?;
-                git(&["commit", "-m", "chore: wip before penpen"])?;
-            }
-            _ => {
-                show!("Back to CHAT mode.");
-                return Ok(BootstrapOutcome::BackToChat);
-            }
-        }
+    if !ensure_clean_git_repo()? {
+        return Ok(BootstrapOutcome::BackToChat);
     }
 
     // Only now: a new project had no `.git` before the steps above.
     ensure_git_integrity(&harness_dir)?;
 
     let base_branch = determine_base_branch()?;
-    let workbench = workbench_branch(&base_branch);
-    if workbench_exists(&base_branch)? {
-        let options = vec![
-            format!("Resume on `{workbench}`"),
-            format!("Delete `{workbench}` and start clean from {base_branch}"),
-            "Cancel and go back to :chat mode".to_string(),
-        ];
-        match choose(&format!("`{workbench}` already exists:"), &options) {
-            Some(0) => checkout_workbench(&base_branch)?,
-            Some(1) => {
-                match confirm(
-                    &format!("Delete `{workbench}` and recreate it from `{base_branch}`?"),
-                    false,
-                ) {
-                    Some(true) => {
-                        git(&["checkout", &base_branch])?;
-                        git(&["branch", "-D", &workbench])?;
-                        create_workbench(&base_branch)?;
-                    }
-                    _ => {
-                        show!("Back to CHAT mode.");
-                        return Ok(BootstrapOutcome::BackToChat);
-                    }
-                }
-            }
-            _ => {
-                show!("Back to CHAT mode.");
-                return Ok(BootstrapOutcome::BackToChat);
-            }
-        }
-    } else {
-        create_workbench(&base_branch)?;
+    if !prepare_workbench_branch(&base_branch)? {
+        return Ok(BootstrapOutcome::BackToChat);
     }
 
     let ask = |question: &str| confirm(question, true) == Some(true);

@@ -246,45 +246,266 @@ struct Summary {
     rss: Option<RssStats>,
 }
 
-fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
-    let mut total_rows = 0u64;
-    let mut malformed_rows = 0u64;
-    let mut first_dt: Option<DateTime> = None;
-    let mut last_dt: Option<DateTime> = None;
-    let mut first_ts_raw = String::new();
-    let mut last_ts_raw = String::new();
+struct SummaryAccumulator {
+    files: Vec<String>,
+    total_rows: u64,
+    malformed_rows: u64,
+    first_dt: Option<DateTime>,
+    last_dt: Option<DateTime>,
+    first_ts_raw: String,
+    last_ts_raw: String,
+    lanes: IndexMap<String, u64>,
+    phases: IndexMap<String, u64>,
+    llm_total: UsageBucket,
+    by_role: HashMap<String, UsageBucket>,
+    by_model: HashMap<String, UsageBucket>,
+    by_lane: HashMap<String, UsageBucket>,
+    tool_calls: HashMap<String, u64>,
+    tool_results: HashMap<String, u64>,
+    tool_errors: HashMap<String, u64>,
+    error_messages: IndexMap<String, u64>,
+    not_created_yet: u64,
+    not_created_yet_messages: IndexMap<String, u64>,
+    compress_deltas: CompressDeltaStats,
+    auto_by_tool: IndexMap<String, u64>,
+    auto_by_mode: IndexMap<String, u64>,
+    user_decisions: IndexMap<String, u64>,
+    anomalies: BTreeMap<&'static str, Vec<AnomalyEntry>>,
+    subjects: HashMap<String, SubjectStats>,
+    rss: Option<RssStats>,
+}
 
-    let mut lanes: IndexMap<String, u64> = IndexMap::new();
-    let mut phases: IndexMap<String, u64> = IndexMap::new();
+impl Default for SummaryAccumulator {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            total_rows: 0,
+            malformed_rows: 0,
+            first_dt: None,
+            last_dt: None,
+            first_ts_raw: String::new(),
+            last_ts_raw: String::new(),
+            lanes: IndexMap::new(),
+            phases: IndexMap::new(),
+            llm_total: UsageBucket::default(),
+            by_role: HashMap::new(),
+            by_model: HashMap::new(),
+            by_lane: HashMap::new(),
+            tool_calls: HashMap::new(),
+            tool_results: HashMap::new(),
+            tool_errors: HashMap::new(),
+            error_messages: IndexMap::new(),
+            not_created_yet: 0,
+            not_created_yet_messages: IndexMap::new(),
+            compress_deltas: CompressDeltaStats {
+                measured_count: 0,
+                measured_delta: 0,
+            },
+            auto_by_tool: IndexMap::new(),
+            auto_by_mode: IndexMap::new(),
+            user_decisions: IndexMap::new(),
+            anomalies: BTreeMap::new(),
+            subjects: HashMap::new(),
+            rss: None,
+        }
+    }
+}
 
-    let mut llm_total = UsageBucket::default();
-    let mut by_role: HashMap<String, UsageBucket> = HashMap::new();
-    let mut by_model: HashMap<String, UsageBucket> = HashMap::new();
-    let mut by_lane: HashMap<String, UsageBucket> = HashMap::new();
+impl SummaryAccumulator {
+    fn record_timestamp(&mut self, ts_raw: &str) {
+        if ts_raw.is_empty() {
+            return;
+        }
+        if let Some(dt) = parse_timestamp(ts_raw) {
+            if self.first_dt.is_none_or(|cur| dt < cur) {
+                self.first_dt = Some(dt);
+                self.first_ts_raw = ts_raw.to_string();
+            }
+            if self.last_dt.is_none_or(|cur| dt > cur) {
+                self.last_dt = Some(dt);
+                self.last_ts_raw = ts_raw.to_string();
+            }
+            return;
+        }
+        if self.first_ts_raw.is_empty() {
+            self.first_ts_raw = ts_raw.to_string();
+        }
+        self.last_ts_raw = ts_raw.to_string();
+    }
 
-    let mut tool_calls: HashMap<String, u64> = HashMap::new();
-    let mut tool_results: HashMap<String, u64> = HashMap::new();
-    let mut tool_errors: HashMap<String, u64> = HashMap::new();
-    let mut error_messages: IndexMap<String, u64> = IndexMap::new();
-    let mut not_created_yet: u64 = 0;
-    let mut not_created_yet_messages: IndexMap<String, u64> = IndexMap::new();
+    fn record_rss(&mut self, detail: &str) {
+        let Some((label, kb)) = parse_rss(detail) else {
+            return;
+        };
+        match &mut self.rss {
+            None => {
+                self.rss = Some(RssStats {
+                    samples: 1,
+                    min_kb: kb,
+                    max_kb: kb,
+                    last_kb: kb,
+                    max_event: label,
+                });
+            }
+            Some(stats) => {
+                stats.samples += 1;
+                stats.last_kb = kb;
+                if kb < stats.min_kb {
+                    stats.min_kb = kb;
+                }
+                if kb > stats.max_kb {
+                    stats.max_kb = kb;
+                    stats.max_event = label;
+                }
+            }
+        }
+    }
 
-    let mut compress_deltas = CompressDeltaStats {
-        measured_count: 0,
-        measured_delta: 0,
-    };
+    fn record_anomaly(
+        &mut self,
+        event: &str,
+        ts_raw: &str,
+        subject: &str,
+        role: &str,
+        detail: &str,
+    ) {
+        let Some(&anomaly_key) = ANOMALY_EVENTS.iter().find(|&&k| k == event) else {
+            return;
+        };
+        self.anomalies
+            .entry(anomaly_key)
+            .or_default()
+            .push(AnomalyEntry {
+                timestamp: ts_raw.to_string(),
+                subject: subject.to_string(),
+                role: role.to_string(),
+                detail: flatten(detail, 120),
+            });
+        if anomaly_key == "compress"
+            && let Some((before, after)) = parse_compress_detail(detail)
+        {
+            let delta = after as i128 - before as i128;
+            let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
+            self.compress_deltas.measured_count += 1;
+            self.compress_deltas.measured_delta = self
+                .compress_deltas
+                .measured_delta
+                .saturating_add(delta_i64);
+        }
+    }
 
-    let mut auto_by_tool: IndexMap<String, u64> = IndexMap::new();
-    let mut auto_by_mode: IndexMap<String, u64> = IndexMap::new();
-    let mut user_decisions: IndexMap<String, u64> = IndexMap::new();
+    fn record_llm_round(&mut self, row: &[String], idx: &ColumnIndices) {
+        let lane = non_empty_or(row[idx.lane].as_str(), "(none)");
+        let subject = non_empty_or(row[idx.subject].as_str(), "(none)");
+        let role = non_empty_or(row[idx.role].as_str(), "(none)");
+        let model = non_empty_or(row[idx.model].as_str(), "(none)");
+        let detail = row[idx.detail].as_str();
+        let inp = safe_int(row[idx.input_tokens].as_str());
+        let cached = safe_int(row[idx.cached_tokens].as_str());
+        let out = safe_int(row[idx.output_tokens].as_str());
+        let parsed_total = safe_int(row[idx.total_tokens].as_str());
+        let total = if parsed_total != 0 {
+            parsed_total
+        } else {
+            inp.saturating_add(out)
+        };
+        let usage = UsageRecord {
+            inp,
+            cached,
+            out,
+            total,
+            cost: safe_float(row[idx.cost_usd].as_str()),
+            no_price: detail.contains(WITHOUT_PRICE),
+            round_number: parse_round_number(detail),
+        };
+        self.llm_total.add(usage);
+        self.by_role.entry(role.to_string()).or_default().add(usage);
+        self.by_model
+            .entry(model.to_string())
+            .or_default()
+            .add(usage);
+        self.by_lane.entry(lane.to_string()).or_default().add(usage);
+        self.subjects
+            .entry(subject.to_string())
+            .or_default()
+            .usage
+            .add(usage);
+    }
 
-    let mut anomalies: BTreeMap<&'static str, Vec<AnomalyEntry>> = BTreeMap::new();
-    let mut subjects: HashMap<String, SubjectStats> = HashMap::new();
-    let mut rss: Option<RssStats> = None;
+    fn record_tool_result(&mut self, tool: &str, subject: &str, detail: &str) {
+        let name = non_empty_or(tool, "(unknown)");
+        *self.tool_results.entry(name.to_string()).or_insert(0) += 1;
+        let Some(err) = extract_tool_error(detail) else {
+            return;
+        };
+        if is_not_created_yet(&err) {
+            self.not_created_yet += 1;
+            *self
+                .not_created_yet_messages
+                .entry(flatten(&err, 110))
+                .or_insert(0) += 1;
+        } else {
+            *self.tool_errors.entry(name.to_string()).or_insert(0) += 1;
+            self.subjects
+                .entry(subject.to_string())
+                .or_default()
+                .tool_errors += 1;
+            *self.error_messages.entry(flatten(&err, 110)).or_insert(0) += 1;
+        }
+    }
 
-    let mut files = Vec::with_capacity(paths.len());
-    for path in paths {
-        files.push(path.display().to_string());
+    fn ingest_row(&mut self, row: &[String], idx: &ColumnIndices) {
+        self.total_rows += 1;
+        let ts_raw = row[idx.timestamp].trim();
+        self.record_timestamp(ts_raw);
+        let lane = non_empty_or(row[idx.lane].as_str(), "(none)");
+        let phase = non_empty_or(row[idx.phase].as_str(), "(none)");
+        let subject = non_empty_or(row[idx.subject].as_str(), "(none)");
+        let role = non_empty_or(row[idx.role].as_str(), "(none)");
+        let event = non_empty_or(row[idx.event].as_str(), "(none)");
+        let tool = row[idx.tool].as_str();
+        let detail = row[idx.detail].as_str();
+
+        *self.lanes.entry(lane.to_string()).or_insert(0) += 1;
+        *self.phases.entry(phase.to_string()).or_insert(0) += 1;
+
+        match event {
+            "llm_round" => self.record_llm_round(row, idx),
+            "tool_call" => {
+                let name = non_empty_or(tool, "(unknown)");
+                *self.tool_calls.entry(name.to_string()).or_insert(0) += 1;
+                self.subjects
+                    .entry(subject.to_string())
+                    .or_default()
+                    .tool_calls += 1;
+            }
+            "tool_result" => self.record_tool_result(tool, subject, detail),
+            "auto_approved" => {
+                let name = non_empty_or(tool, "(harness)");
+                *self.auto_by_tool.entry(name.to_string()).or_insert(0) += 1;
+                let mode = detail
+                    .split_once(':')
+                    .map(|(prefix, _)| prefix.trim())
+                    .unwrap_or("(unknown)");
+                *self.auto_by_mode.entry(mode.to_string()).or_insert(0) += 1;
+            }
+            "user_decision" => {
+                let key = flatten(detail, 80);
+                let label = if key.is_empty() {
+                    "(empty)".to_string()
+                } else {
+                    key
+                };
+                *self.user_decisions.entry(label).or_insert(0) += 1;
+            }
+            "rss_kb" => self.record_rss(detail),
+            _ => {}
+        }
+        self.record_anomaly(event, ts_raw, subject, role, detail);
+    }
+
+    fn ingest_file(&mut self, path: &Path) -> Result<()> {
+        self.files.push(path.display().to_string());
         let file = File::open(path)
             .with_context(|| format!("Unable to read log file `{}`", path.display()))?;
         let mut records = CsvRecords::new(BufReader::new(file));
@@ -300,12 +521,12 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
             }
         };
         let Some(header_res) = header_row else {
-            continue;
+            return Ok(());
         };
         let header_opt = match header_res {
             Ok(header) => Some(header),
             Err(()) => {
-                malformed_rows += 1;
+                self.malformed_rows += 1;
                 None
             }
         };
@@ -320,13 +541,12 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                 (header.len(), ColumnIndices::from_map(&col_map))
             }
         };
-
         while let Some(row_result) = records
             .next_record()
             .with_context(|| format!("Unable to read log file `{}`", path.display()))?
         {
             let Ok(row) = row_result else {
-                malformed_rows += 1;
+                self.malformed_rows += 1;
                 continue;
             };
             // Skip completely blank lines just like Python's csv.DictReader.
@@ -334,255 +554,111 @@ fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
                 continue;
             }
             let Some(idx) = &indices else {
-                malformed_rows += 1;
+                self.malformed_rows += 1;
                 continue;
             };
             if row.len() > header_len || row.len() <= idx.max_index {
-                malformed_rows += 1;
+                self.malformed_rows += 1;
                 continue;
             }
-            total_rows += 1;
-
-            let get = |i: usize| row[i].as_str();
-            let ts_raw = get(idx.timestamp).trim();
-            if !ts_raw.is_empty() {
-                if let Some(dt) = parse_timestamp(ts_raw) {
-                    if first_dt.is_none_or(|cur| dt < cur) {
-                        first_dt = Some(dt);
-                        first_ts_raw = ts_raw.to_string();
-                    }
-                    if last_dt.is_none_or(|cur| dt > cur) {
-                        last_dt = Some(dt);
-                        last_ts_raw = ts_raw.to_string();
-                    }
-                } else {
-                    if first_ts_raw.is_empty() {
-                        first_ts_raw = ts_raw.to_string();
-                    }
-                    last_ts_raw = ts_raw.to_string();
-                }
-            }
-
-            let lane = non_empty_or(get(idx.lane), "(none)");
-            let phase = non_empty_or(get(idx.phase), "(none)");
-            let subject = non_empty_or(get(idx.subject), "(none)");
-            let role = non_empty_or(get(idx.role), "(none)");
-            let event = non_empty_or(get(idx.event), "(none)");
-            let tool = get(idx.tool);
-            let detail = get(idx.detail);
-            let model = non_empty_or(get(idx.model), "(none)");
-
-            *lanes.entry(lane.to_string()).or_insert(0) += 1;
-            *phases.entry(phase.to_string()).or_insert(0) += 1;
-
-            match event {
-                "llm_round" => {
-                    let inp = safe_int(get(idx.input_tokens));
-                    let cached = safe_int(get(idx.cached_tokens));
-                    let out = safe_int(get(idx.output_tokens));
-                    let parsed_total = safe_int(get(idx.total_tokens));
-                    let total = if parsed_total != 0 {
-                        parsed_total
-                    } else {
-                        inp.saturating_add(out)
-                    };
-                    let cost = safe_float(get(idx.cost_usd));
-                    let no_price = detail.contains(WITHOUT_PRICE);
-                    let round_number = parse_round_number(detail);
-
-                    let usage = UsageRecord {
-                        inp,
-                        cached,
-                        out,
-                        total,
-                        cost,
-                        no_price,
-                        round_number,
-                    };
-                    llm_total.add(usage);
-                    by_role.entry(role.to_string()).or_default().add(usage);
-                    by_model.entry(model.to_string()).or_default().add(usage);
-                    by_lane.entry(lane.to_string()).or_default().add(usage);
-                    subjects
-                        .entry(subject.to_string())
-                        .or_default()
-                        .usage
-                        .add(usage);
-                }
-                "tool_call" => {
-                    let name = non_empty_or(tool, "(unknown)");
-                    *tool_calls.entry(name.to_string()).or_insert(0) += 1;
-                    subjects.entry(subject.to_string()).or_default().tool_calls += 1;
-                }
-                "tool_result" => {
-                    let name = non_empty_or(tool, "(unknown)");
-                    *tool_results.entry(name.to_string()).or_insert(0) += 1;
-                    if let Some(err) = extract_tool_error(detail) {
-                        if is_not_created_yet(&err) {
-                            not_created_yet += 1;
-                            *not_created_yet_messages
-                                .entry(flatten(&err, 110))
-                                .or_insert(0) += 1;
-                        } else {
-                            *tool_errors.entry(name.to_string()).or_insert(0) += 1;
-                            subjects.entry(subject.to_string()).or_default().tool_errors += 1;
-                            *error_messages.entry(flatten(&err, 110)).or_insert(0) += 1;
-                        }
-                    }
-                }
-                "auto_approved" => {
-                    let name = non_empty_or(tool, "(harness)");
-                    *auto_by_tool.entry(name.to_string()).or_insert(0) += 1;
-                    let mode = detail
-                        .split_once(':')
-                        .map(|(prefix, _)| prefix.trim())
-                        .unwrap_or("(unknown)");
-                    *auto_by_mode.entry(mode.to_string()).or_insert(0) += 1;
-                }
-                "user_decision" => {
-                    let key = flatten(detail, 80);
-                    let label = if key.is_empty() {
-                        "(empty)".to_string()
-                    } else {
-                        key
-                    };
-                    *user_decisions.entry(label).or_insert(0) += 1;
-                }
-                "rss_kb" => {
-                    if let Some((label, kb)) = parse_rss(detail) {
-                        match &mut rss {
-                            None => {
-                                rss = Some(RssStats {
-                                    samples: 1,
-                                    min_kb: kb,
-                                    max_kb: kb,
-                                    last_kb: kb,
-                                    max_event: label,
-                                });
-                            }
-                            Some(stats) => {
-                                stats.samples += 1;
-                                stats.last_kb = kb;
-                                if kb < stats.min_kb {
-                                    stats.min_kb = kb;
-                                }
-                                if kb > stats.max_kb {
-                                    stats.max_kb = kb;
-                                    stats.max_event = label;
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
-
-            if let Some(&anomaly_key) = ANOMALY_EVENTS.iter().find(|&&k| k == event) {
-                anomalies
-                    .entry(anomaly_key)
-                    .or_default()
-                    .push(AnomalyEntry {
-                        timestamp: ts_raw.to_string(),
-                        subject: subject.to_string(),
-                        role: role.to_string(),
-                        detail: flatten(detail, 120),
-                    });
-                if anomaly_key == "compress"
-                    && let Some((before, after)) = parse_compress_detail(detail)
-                {
-                    let delta = after as i128 - before as i128;
-                    let delta_i64 = delta.clamp(i64::MIN as i128, i64::MAX as i128) as i64;
-                    compress_deltas.measured_count += 1;
-                    compress_deltas.measured_delta =
-                        compress_deltas.measured_delta.saturating_add(delta_i64);
-                }
-            }
+            self.ingest_row(&row, idx);
         }
+        Ok(())
     }
 
-    let duration_seconds = match (first_dt, last_dt) {
-        (Some(start), Some(end)) => Some(start.duration_until(end).as_secs()),
-        _ => None,
-    };
+    fn into_summary(self) -> Summary {
+        let duration_seconds = match (self.first_dt, self.last_dt) {
+            (Some(start), Some(end)) => Some(start.duration_until(end).as_secs()),
+            _ => None,
+        };
+        let all_tool_names: BTreeSet<String> = self
+            .tool_calls
+            .keys()
+            .chain(self.tool_results.keys())
+            .chain(self.tool_errors.keys())
+            .cloned()
+            .collect();
+        let mut by_tool: Vec<ToolRow> = all_tool_names
+            .into_iter()
+            .map(|name| {
+                let calls = *self.tool_calls.get(&name).unwrap_or(&0);
+                let results = *self.tool_results.get(&name).unwrap_or(&0);
+                let errs = *self.tool_errors.get(&name).unwrap_or(&0);
+                let denom = if results > 0 { results } else { calls };
+                ToolRow {
+                    tool: name,
+                    calls,
+                    errors: errs,
+                    error_pct: round1(pct(errs, denom)),
+                }
+            })
+            .collect();
+        by_tool.sort_by(|a, b| {
+            b.calls
+                .cmp(&a.calls)
+                .then_with(|| b.errors.cmp(&a.errors))
+                .then_with(|| a.tool.cmp(&b.tool))
+        });
+        let mut subject_rows: Vec<SubjectRow> = self
+            .subjects
+            .into_iter()
+            .filter(|(_, s)| s.usage.rounds > 0 || s.tool_calls > 0 || s.tool_errors > 0)
+            .map(|(subject, s)| SubjectRow {
+                subject,
+                rounds: s.usage.rounds,
+                cache_pct: s.usage.cache_pct(),
+                tool_calls: s.tool_calls,
+                tool_errors: s.tool_errors,
+                total_tokens: s.usage.total_tokens,
+                cost_usd: s.usage.cost_rounded(),
+            })
+            .collect();
+        subject_rows.sort_by(|a, b| {
+            b.cost_usd
+                .total_cmp(&a.cost_usd)
+                .then_with(|| b.total_tokens.cmp(&a.total_tokens))
+                .then_with(|| b.tool_calls.cmp(&a.tool_calls))
+                .then_with(|| a.subject.cmp(&b.subject))
+        });
+        Summary {
+            files: self.files,
+            total_rows: self.total_rows,
+            malformed_rows: self.malformed_rows,
+            start_ts: (!self.first_ts_raw.is_empty()).then_some(self.first_ts_raw),
+            end_ts: (!self.last_ts_raw.is_empty()).then_some(self.last_ts_raw),
+            duration_seconds,
+            lanes: sort_counts(self.lanes),
+            phases: sort_counts(self.phases),
+            llm_total: self.llm_total,
+            by_role: sort_buckets(self.by_role),
+            by_model: sort_buckets(self.by_model),
+            by_lane: sort_buckets(self.by_lane),
+            total_calls: self.tool_calls.values().sum(),
+            total_results: self.tool_results.values().sum(),
+            total_errors: self.tool_errors.values().sum(),
+            not_created_yet: self.not_created_yet,
+            by_tool,
+            top_errors: sort_counts(self.error_messages),
+            top_not_created_yet: sort_counts(self.not_created_yet_messages),
+            auto_total: self.auto_by_tool.values().sum(),
+            auto_by_mode: sort_counts(self.auto_by_mode),
+            auto_by_tool: sort_counts(self.auto_by_tool),
+            user_decisions: sort_counts(self.user_decisions),
+            anomalies: self.anomalies,
+            compress_deltas: self.compress_deltas,
+            subjects: subject_rows,
+            rss: self.rss,
+        }
+    }
+}
 
-    let all_tool_names: BTreeSet<String> = tool_calls
-        .keys()
-        .chain(tool_results.keys())
-        .chain(tool_errors.keys())
-        .cloned()
-        .collect();
-    let mut by_tool: Vec<ToolRow> = all_tool_names
-        .into_iter()
-        .map(|name| {
-            let calls = *tool_calls.get(&name).unwrap_or(&0);
-            let results = *tool_results.get(&name).unwrap_or(&0);
-            let errs = *tool_errors.get(&name).unwrap_or(&0);
-            let denom = if results > 0 { results } else { calls };
-            ToolRow {
-                tool: name,
-                calls,
-                errors: errs,
-                error_pct: round1(pct(errs, denom)),
-            }
-        })
-        .collect();
-    by_tool.sort_by(|a, b| {
-        b.calls
-            .cmp(&a.calls)
-            .then_with(|| b.errors.cmp(&a.errors))
-            .then_with(|| a.tool.cmp(&b.tool))
-    });
-
-    let mut subject_rows: Vec<SubjectRow> = subjects
-        .into_iter()
-        .filter(|(_, s)| s.usage.rounds > 0 || s.tool_calls > 0 || s.tool_errors > 0)
-        .map(|(subject, s)| SubjectRow {
-            subject,
-            rounds: s.usage.rounds,
-            cache_pct: s.usage.cache_pct(),
-            tool_calls: s.tool_calls,
-            tool_errors: s.tool_errors,
-            total_tokens: s.usage.total_tokens,
-            cost_usd: s.usage.cost_rounded(),
-        })
-        .collect();
-    subject_rows.sort_by(|a, b| {
-        b.cost_usd
-            .total_cmp(&a.cost_usd)
-            .then_with(|| b.total_tokens.cmp(&a.total_tokens))
-            .then_with(|| b.tool_calls.cmp(&a.tool_calls))
-            .then_with(|| a.subject.cmp(&b.subject))
-    });
-
-    Ok(Summary {
-        files,
-        total_rows,
-        malformed_rows,
-        start_ts: (!first_ts_raw.is_empty()).then_some(first_ts_raw),
-        end_ts: (!last_ts_raw.is_empty()).then_some(last_ts_raw),
-        duration_seconds,
-        lanes: sort_counts(lanes),
-        phases: sort_counts(phases),
-        llm_total,
-        by_role: sort_buckets(by_role),
-        by_model: sort_buckets(by_model),
-        by_lane: sort_buckets(by_lane),
-        total_calls: tool_calls.values().sum(),
-        total_results: tool_results.values().sum(),
-        total_errors: tool_errors.values().sum(),
-        not_created_yet,
-        by_tool,
-        top_errors: sort_counts(error_messages),
-        top_not_created_yet: sort_counts(not_created_yet_messages),
-        auto_total: auto_by_tool.values().sum(),
-        auto_by_mode: sort_counts(auto_by_mode),
-        auto_by_tool: sort_counts(auto_by_tool),
-        user_decisions: sort_counts(user_decisions),
-        anomalies,
-        compress_deltas,
-        subjects: subject_rows,
-        rss,
-    })
+fn summarize_files(paths: &[PathBuf]) -> Result<Summary> {
+    let mut acc = SummaryAccumulator::default();
+    acc.files.reserve(paths.len());
+    for path in paths {
+        acc.ingest_file(path)?;
+    }
+    Ok(acc.into_summary())
 }
 
 struct ColumnIndices {
@@ -705,6 +781,117 @@ impl<R: BufRead> CsvRecords<R> {
         }
     }
 
+    fn read_quoted_field(&mut self) -> std::io::Result<(String, bool, bool)> {
+        self.next_byte()?;
+        let mut field = Vec::new();
+        let mut closed = false;
+        let mut malformed = false;
+        while let Some(b) = self.next_byte()? {
+            if b == b'"' {
+                if self.peek_byte()? == Some(b'"') {
+                    self.next_byte()?;
+                    if field.len() < MAX_FIELD_BYTES {
+                        field.push(b'"');
+                    } else {
+                        malformed = true;
+                    }
+                } else {
+                    closed = true;
+                    break;
+                }
+            } else if field.len() < MAX_FIELD_BYTES {
+                field.push(b);
+            } else {
+                malformed = true;
+            }
+        }
+        if !closed {
+            malformed = true;
+        }
+        let value = String::from_utf8_lossy(&field).into_owned();
+        let ended_row = match self.peek_byte()? {
+            None => true,
+            Some(b',') => {
+                self.next_byte()?;
+                false
+            }
+            Some(b'\r') => {
+                self.next_byte()?;
+                if self.peek_byte()? == Some(b'\n') {
+                    self.next_byte()?;
+                }
+                true
+            }
+            Some(b'\n') => {
+                self.next_byte()?;
+                true
+            }
+            Some(_) => {
+                malformed = true;
+                self.skip_bad_trailing()?
+            }
+        };
+        Ok((value, malformed, ended_row))
+    }
+
+    fn skip_bad_trailing(&mut self) -> std::io::Result<bool> {
+        while let Some(b) = self.next_byte()? {
+            match b {
+                b',' => return Ok(false),
+                b'\r' => {
+                    if self.peek_byte()? == Some(b'\n') {
+                        self.next_byte()?;
+                    }
+                    return Ok(true);
+                }
+                b'\n' => return Ok(true),
+                _ => {}
+            }
+        }
+        Ok(true)
+    }
+
+    fn read_unquoted_field(&mut self) -> std::io::Result<(String, bool, bool)> {
+        let mut field = Vec::new();
+        let mut ended_row = false;
+        let mut malformed = false;
+        while let Some(b) = self.peek_byte()? {
+            match b {
+                b',' => {
+                    self.next_byte()?;
+                    break;
+                }
+                b'\r' => {
+                    self.next_byte()?;
+                    if self.peek_byte()? == Some(b'\n') {
+                        self.next_byte()?;
+                    }
+                    ended_row = true;
+                    break;
+                }
+                b'\n' => {
+                    self.next_byte()?;
+                    ended_row = true;
+                    break;
+                }
+                _ => {
+                    self.next_byte()?;
+                    if field.len() < MAX_FIELD_BYTES {
+                        field.push(b);
+                    } else {
+                        malformed = true;
+                    }
+                }
+            }
+        }
+        let ended = ended_row || self.peek_byte()?.is_none();
+        Ok((
+            String::from_utf8_lossy(&field).into_owned(),
+            malformed,
+            ended,
+        ))
+    }
+
     fn next_record(&mut self) -> std::io::Result<Option<std::result::Result<Vec<String>, ()>>> {
         if self.peek_byte()?.is_none() {
             return Ok(None);
@@ -720,105 +907,16 @@ impl<R: BufRead> CsvRecords<R> {
                 break;
             }
             first_field = false;
-
-            if self.peek_byte()? == Some(b'"') {
+            let (value, field_malformed, ended_row) = if self.peek_byte()? == Some(b'"') {
                 any_quoted = true;
-                self.next_byte()?;
-                let mut field = Vec::new();
-                let mut closed = false;
-                while let Some(b) = self.next_byte()? {
-                    if b == b'"' {
-                        if self.peek_byte()? == Some(b'"') {
-                            self.next_byte()?;
-                            if field.len() < MAX_FIELD_BYTES {
-                                field.push(b'"');
-                            } else {
-                                malformed = true;
-                            }
-                        } else {
-                            closed = true;
-                            break;
-                        }
-                    } else if field.len() < MAX_FIELD_BYTES {
-                        field.push(b);
-                    } else {
-                        malformed = true;
-                    }
-                }
-                if !closed {
-                    malformed = true;
-                }
-                fields.push(String::from_utf8_lossy(&field).into_owned());
-
-                match self.peek_byte()? {
-                    None => break,
-                    Some(b',') => {
-                        self.next_byte()?;
-                    }
-                    Some(b'\r') => {
-                        self.next_byte()?;
-                        if self.peek_byte()? == Some(b'\n') {
-                            self.next_byte()?;
-                        }
-                        break;
-                    }
-                    Some(b'\n') => {
-                        self.next_byte()?;
-                        break;
-                    }
-                    Some(_) => {
-                        malformed = true;
-                        while let Some(b) = self.next_byte()? {
-                            match b {
-                                b',' => break,
-                                b'\r' => {
-                                    if self.peek_byte()? == Some(b'\n') {
-                                        self.next_byte()?;
-                                    }
-                                    return Ok(Some(Err(())));
-                                }
-                                b'\n' => return Ok(Some(Err(()))),
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+                self.read_quoted_field()?
             } else {
-                let mut field = Vec::new();
-                let mut ended_row = false;
-                while let Some(b) = self.peek_byte()? {
-                    match b {
-                        b',' => {
-                            self.next_byte()?;
-                            break;
-                        }
-                        b'\r' => {
-                            self.next_byte()?;
-                            if self.peek_byte()? == Some(b'\n') {
-                                self.next_byte()?;
-                            }
-                            ended_row = true;
-                            break;
-                        }
-                        b'\n' => {
-                            self.next_byte()?;
-                            ended_row = true;
-                            break;
-                        }
-                        _ => {
-                            self.next_byte()?;
-                            if field.len() < MAX_FIELD_BYTES {
-                                field.push(b);
-                            } else {
-                                malformed = true;
-                            }
-                        }
-                    }
-                }
-                fields.push(String::from_utf8_lossy(&field).into_owned());
-                if ended_row || self.peek_byte()?.is_none() {
-                    break;
-                }
+                self.read_unquoted_field()?
+            };
+            fields.push(value);
+            malformed |= field_malformed;
+            if ended_row {
+                break;
             }
         }
 
@@ -1174,9 +1272,7 @@ fn format_usage_table(title: &str, rows: &[(String, UsageBucket)], limit: usize)
     lines
 }
 
-fn format_text(summary: &Summary, top: usize) -> String {
-    let top = top.max(1);
-    let mut lines = Vec::new();
+fn push_summary_header(lines: &mut Vec<String>, summary: &Summary) {
     lines.push("PenPen Activity Summary".to_string());
     lines.push("=======================".to_string());
     lines.push(format!("Files: {}", summary.files.join(", ")));
@@ -1215,35 +1311,39 @@ fn format_text(summary: &Summary, top: usize) -> String {
             .join(", ");
         lines.push(format!("Phases: {phases_str}"));
     }
+}
 
+fn push_llm_usage_section(lines: &mut Vec<String>, summary: &Summary, top: usize) {
     lines.push(String::new());
     lines.push("LLM Usage".to_string());
     lines.push("---------".to_string());
     let tot = &summary.llm_total;
     if tot.rounds == 0 {
         lines.push("  No llm_round rows.".to_string());
-    } else {
-        let cost_note = if tot.unknown_cost_rounds > 0 {
-            format!(" ({} round(s) without price)", tot.unknown_cost_rounds)
-        } else {
-            String::new()
-        };
-        lines.push(format!(
-            "  Rounds: {} | Input: {} | Cached: {} ({:.1}%) | Output: {} | Cost: ${:.4}{cost_note}",
-            fmt_int(tot.rounds),
-            fmt_int(tot.input_tokens),
-            fmt_int(tot.cached_tokens),
-            tot.cache_pct(),
-            fmt_int(tot.output_tokens),
-            tot.cost_rounded(),
-        ));
-        lines.extend(format_usage_table("  By role:", &summary.by_role, top));
-        lines.extend(format_usage_table("  By model:", &summary.by_model, top));
-        if summary.by_lane.len() > 1 {
-            lines.extend(format_usage_table("  By lane:", &summary.by_lane, top));
-        }
+        return;
     }
+    let cost_note = if tot.unknown_cost_rounds > 0 {
+        format!(" ({} round(s) without price)", tot.unknown_cost_rounds)
+    } else {
+        String::new()
+    };
+    lines.push(format!(
+        "  Rounds: {} | Input: {} | Cached: {} ({:.1}%) | Output: {} | Cost: ${:.4}{cost_note}",
+        fmt_int(tot.rounds),
+        fmt_int(tot.input_tokens),
+        fmt_int(tot.cached_tokens),
+        tot.cache_pct(),
+        fmt_int(tot.output_tokens),
+        tot.cost_rounded(),
+    ));
+    lines.extend(format_usage_table("  By role:", &summary.by_role, top));
+    lines.extend(format_usage_table("  By model:", &summary.by_model, top));
+    if summary.by_lane.len() > 1 {
+        lines.extend(format_usage_table("  By lane:", &summary.by_lane, top));
+    }
+}
 
+fn push_tools_section(lines: &mut Vec<String>, summary: &Summary, top: usize) {
     lines.push(String::new());
     lines.push("Tools".to_string());
     lines.push("-----".to_string());
@@ -1295,72 +1395,80 @@ fn format_text(summary: &Summary, top: usize) -> String {
         }
     }
     lines.extend(format_cache_miss_table(&summary.by_role, top));
+}
 
-    if !summary.subjects.is_empty() {
-        lines.push(String::new());
+fn push_subjects_section(lines: &mut Vec<String>, summary: &Summary, top: usize) {
+    if summary.subjects.is_empty() {
+        return;
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "Top Subjects (by cost/tokens, top {})",
+        top.min(summary.subjects.len())
+    ));
+    lines.push("-------------------------------------".to_string());
+    lines.push(format!(
+        "  {:<18} {:>6} {:>7} {:>6} {:>5} {:>11} {:>9}",
+        "Subject", "Rounds", "Cache%", "Calls", "Errs", "TotalTok", "Cost $"
+    ));
+    for item in summary.subjects.iter().take(top) {
         lines.push(format!(
-            "Top Subjects (by cost/tokens, top {})",
-            top.min(summary.subjects.len())
+            "  {:<18} {:>6} {:>6.1}% {:>6} {:>5} {:>11} {:>9.4}",
+            truncate_chars(&item.subject, 18),
+            item.rounds,
+            item.cache_pct,
+            item.tool_calls,
+            item.tool_errors,
+            fmt_int(item.total_tokens),
+            item.cost_usd,
         ));
-        lines.push("-------------------------------------".to_string());
-        lines.push(format!(
-            "  {:<18} {:>6} {:>7} {:>6} {:>5} {:>11} {:>9}",
-            "Subject", "Rounds", "Cache%", "Calls", "Errs", "TotalTok", "Cost $"
-        ));
-        for item in summary.subjects.iter().take(top) {
+    }
+}
+
+fn push_anomalies_section(lines: &mut Vec<String>, summary: &Summary, top: usize) {
+    if summary.anomalies.is_empty() {
+        return;
+    }
+    lines.push(String::new());
+    lines.push("Anomalies & Signals".to_string());
+    lines.push("-------------------".to_string());
+    let sample_limit = top.min(3);
+    for event in ANOMALY_EVENTS {
+        let Some(entries) = summary.anomalies.get(event) else {
+            continue;
+        };
+        if *event == "compress" {
+            let suffix = if summary.compress_deltas.measured_count > 0 {
+                format!(
+                    " (delta {} tokens across {})",
+                    fmt_signed_int(summary.compress_deltas.measured_delta),
+                    summary.compress_deltas.measured_count,
+                )
+            } else {
+                String::new()
+            };
+            lines.push(format!("  {event}: {}{suffix}", entries.len()));
+        } else {
+            lines.push(format!("  {event}: {}", entries.len()));
+        }
+        for sample in entries.iter().take(sample_limit) {
+            let extra = if sample.detail.is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", sample.detail)
+            };
             lines.push(format!(
-                "  {:<18} {:>6} {:>6.1}% {:>6} {:>5} {:>11} {:>9.4}",
-                truncate_chars(&item.subject, 18),
-                item.rounds,
-                item.cache_pct,
-                item.tool_calls,
-                item.tool_errors,
-                fmt_int(item.total_tokens),
-                item.cost_usd,
+                "    - [{}] {} ({}){extra}",
+                sample.timestamp, sample.subject, sample.role
             ));
         }
-    }
-
-    if !summary.anomalies.is_empty() {
-        lines.push(String::new());
-        lines.push("Anomalies & Signals".to_string());
-        lines.push("-------------------".to_string());
-        let sample_limit = top.min(3);
-        for event in ANOMALY_EVENTS {
-            let Some(entries) = summary.anomalies.get(event) else {
-                continue;
-            };
-            if *event == "compress" {
-                let suffix = if summary.compress_deltas.measured_count > 0 {
-                    format!(
-                        " (delta {} tokens across {})",
-                        fmt_signed_int(summary.compress_deltas.measured_delta),
-                        summary.compress_deltas.measured_count,
-                    )
-                } else {
-                    String::new()
-                };
-                lines.push(format!("  {event}: {}{suffix}", entries.len()));
-            } else {
-                lines.push(format!("  {event}: {}", entries.len()));
-            }
-            for sample in entries.iter().take(sample_limit) {
-                let extra = if sample.detail.is_empty() {
-                    String::new()
-                } else {
-                    format!(" — {}", sample.detail)
-                };
-                lines.push(format!(
-                    "    - [{}] {} ({}){extra}",
-                    sample.timestamp, sample.subject, sample.role
-                ));
-            }
-            if entries.len() > sample_limit {
-                lines.push(format!("    … ({} more)", entries.len() - sample_limit));
-            }
+        if entries.len() > sample_limit {
+            lines.push(format!("    … ({} more)", entries.len() - sample_limit));
         }
     }
+}
 
+fn push_summary_footer(lines: &mut Vec<String>, summary: &Summary, top: usize) {
     if summary.auto_total > 0 {
         lines.push(String::new());
         let modes = summary
@@ -1407,6 +1515,17 @@ fn format_text(summary: &Summary, top: usize) -> String {
             rss.samples,
         ));
     }
+}
+
+fn format_text(summary: &Summary, top: usize) -> String {
+    let top = top.max(1);
+    let mut lines = Vec::new();
+    push_summary_header(&mut lines, summary);
+    push_llm_usage_section(&mut lines, summary, top);
+    push_tools_section(&mut lines, summary, top);
+    push_subjects_section(&mut lines, summary, top);
+    push_anomalies_section(&mut lines, summary, top);
+    push_summary_footer(&mut lines, summary, top);
 
     lines
         .into_iter()

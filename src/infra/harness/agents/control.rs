@@ -30,6 +30,138 @@ pub fn is_control_tool(name: &str) -> bool {
     CONTROL_TOOLS.contains(&name)
 }
 
+fn log_phase_transition(phase: &str, tool: &str, detail: &str) {
+    if let Ok(dir_h) = crate::infra::harness::workspace::project::project_harness_dir() {
+        let _ = crate::infra::harness::logs::activity::append_activity(
+            &dir_h,
+            crate::infra::harness::logs::activity::DEFAULT_ACTIVITY_LOG_MAX_LINES,
+            phase,
+            "",
+            "phase_transition",
+            tool,
+            detail,
+            "",
+            0,
+            0,
+            0,
+            0,
+            0.0,
+        );
+    }
+}
+
+fn req_control_str<'a>(arguments: &'a serde_json::Value, tool: &str, key: &str) -> Result<&'a str> {
+    arguments
+        .get(key)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `{key}` for {tool}"))
+}
+
+fn eval_finish_review(
+    dir: &Path,
+    phase_before: &str,
+    arguments: &serde_json::Value,
+) -> Result<Value> {
+    let verdict = req_control_str(arguments, "finish_review", "verdict")?;
+    let defects = defects_argument(arguments);
+    let gaps = list_argument(arguments, "spec_gaps");
+    if let Some(id) = crate::infra::harness::board::run::reviewing_deliverable(dir)? {
+        let outcome = finish_deliverable_review(dir, &id, verdict, &defects, &gaps)?;
+        let found: Vec<String> = defects
+            .iter()
+            .map(|v| format!("{}: {}", v.objective, v.finding))
+            .collect();
+        let detail = format!(
+            "{id} verdict={verdict}, defects [{}], spec gaps {}",
+            found.join(" | "),
+            outcome["spec_gaps"]
+        );
+        log_phase_transition(phase_before, "finish_review", &detail);
+        return Ok(outcome);
+    }
+    let rounds = crate::infra::harness::board::attempts::limits().review_rounds;
+    let outcome = finish_final_review(dir, verdict, &defects, &gaps, rounds)?;
+    let detail = format!(
+        "final verdict={verdict}, {} defect(s), spec gaps {}, corrections {}",
+        defects.len(),
+        outcome["spec_gaps"],
+        outcome["corrections"].as_str().unwrap_or("none")
+    );
+    log_phase_transition(phase_before, "finish_review", &detail);
+    Ok(outcome)
+}
+
+fn eval_report_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
+    use serde_json::json;
+    let task_id = req_control_str(arguments, "report_task", "task_id")?;
+    let status = req_control_str(arguments, "report_task", "status")?;
+    let summary = req_control_str(arguments, "report_task", "summary")?;
+    let commit_type = arguments["type"].as_str().unwrap_or_default();
+    let title = arguments["title"].as_str().unwrap_or_default();
+    let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
+    let mut summary = summary.to_string();
+    let misses_scope = status == "blocked" && !missing_scope.trim().is_empty();
+    if misses_scope {
+        summary = format!(
+            "Missing in the outline: {}\n\n{summary}",
+            missing_scope.trim()
+        );
+    }
+    if misses_scope
+        && is_valid_task_id(task_id)
+        && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
+    {
+        let event = format!("_dev stopped, and _outliner completes the outline. {summary}");
+        crate::infra::harness::agents::lead::tell(dir, task_id, &event);
+        return Ok(json!({
+            "tool": "report_task",
+            "task_id": task_id,
+            "status": "blocked",
+            "next": "End your turn: the outline is completed, then you go on with it.",
+        }));
+    }
+    let report = report_task(dir, task_id, status, commit_type, title, &summary)?;
+    Ok(json!({
+        "tool": "report_task",
+        "task_id": report.task_id,
+        "status": match report.status { TaskStatus::Done => "done", TaskStatus::Blocked => "blocked" },
+        "committed": report.committed,
+        "commit_message": report.commit_message,
+        "failures": report.failures,
+    }))
+}
+
+fn eval_add_task(dir: &Path, arguments: &serde_json::Value) -> Result<Value> {
+    use serde_json::json;
+    let text = |key: &str| arguments[key].as_str().unwrap_or_default().to_string();
+    let list = |key: &str| -> Vec<String> {
+        let items = arguments[key].as_array().into_iter().flatten();
+        items.filter_map(|v| v.as_str().map(String::from)).collect()
+    };
+    let deliverable = text("deliverable");
+    if deliverable.trim().is_empty() {
+        bail!("Missing required parameter `deliverable` for add_task");
+    }
+    let validation_only = match arguments.get("validation_only") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => bail!("Parameter `validation_only` for `add_task` must be a boolean"),
+    };
+    let task = crate::infra::harness::board::backlog::PlannedTask {
+        title: text("title"),
+        description: text("description"),
+        oracle: text("oracle"),
+        depends_on: list("depends_on"),
+        covers: list("covers"),
+        notes: text("notes"),
+        validation_only,
+        ..Default::default()
+    };
+    let covers = task.covers.clone();
+    let id = add_task(dir, &deliverable, task)?;
+    Ok(json!({"tool": "add_task", "task_id": id, "deliverable": deliverable, "covers": covers}))
+}
+
 /// `escalate_user` and `request_info` block until `prompter` returns the user's answer.
 pub fn eval_control_tool_in(
     dir: &Path,
@@ -42,77 +174,19 @@ pub fn eval_control_tool_in(
     let phase_before = crate::infra::harness::workspace::project::project_harness_dir()
         .map(|dir_h| crate::infra::harness::logs::activity::current_phase_str(&dir_h))
         .unwrap_or_default();
-    let log_phase_transition = |tool: &str, detail: &str| {
-        if let Ok(dir_h) = crate::infra::harness::workspace::project::project_harness_dir() {
-            let phase = phase_before.clone();
-            let _ = crate::infra::harness::logs::activity::append_activity(
-                &dir_h,
-                crate::infra::harness::logs::activity::DEFAULT_ACTIVITY_LOG_MAX_LINES,
-                &phase,
-                "",
-                "phase_transition",
-                tool,
-                detail,
-                "",
-                0,
-                0,
-                0,
-                0,
-                0.0,
-            );
-        }
-    };
     match tool {
         "finish_audit" => {
-            let verdict = arguments
-                .get("verdict")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `verdict` for finish_audit")
-                })?;
+            let verdict = req_control_str(arguments, tool, "verdict")?;
             let transitions = finish_audit(dir, verdict)?;
-            log_phase_transition(tool, &format!("verdict={verdict}"));
+            log_phase_transition(&phase_before, tool, &format!("verdict={verdict}"));
             Ok(
                 json!({"tool": tool, "verdict": verdict, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
             )
         }
-        "finish_review" => {
-            let verdict = arguments
-                .get("verdict")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `verdict` for finish_review")
-                })?;
-            let defects = defects_argument(arguments);
-            let gaps = list_argument(arguments, "spec_gaps");
-            if let Some(id) = crate::infra::harness::board::run::reviewing_deliverable(dir)? {
-                let outcome = finish_deliverable_review(dir, &id, verdict, &defects, &gaps)?;
-                let found: Vec<String> = defects
-                    .iter()
-                    .map(|v| format!("{}: {}", v.objective, v.finding))
-                    .collect();
-                let detail = format!(
-                    "{id} verdict={verdict}, defects [{}], spec gaps {}",
-                    found.join(" | "),
-                    outcome["spec_gaps"]
-                );
-                log_phase_transition(tool, &detail);
-                return Ok(outcome);
-            }
-            let rounds = crate::infra::harness::board::attempts::limits().review_rounds;
-            let outcome = finish_final_review(dir, verdict, &defects, &gaps, rounds)?;
-            let detail = format!(
-                "final verdict={verdict}, {} defect(s), spec gaps {}, corrections {}",
-                defects.len(),
-                outcome["spec_gaps"],
-                outcome["corrections"].as_str().unwrap_or("none")
-            );
-            log_phase_transition(tool, &detail);
-            Ok(outcome)
-        }
+        "finish_review" => eval_finish_review(dir, &phase_before, arguments),
         "finish_specs" => {
             finish_specs(dir)?;
-            log_phase_transition(tool, "specs finished");
+            log_phase_transition(&phase_before, tool, "specs finished");
             Ok(json!({
                 "tool": tool,
                 "next": "End your turn with a short summary: the user is then asked to go on.",
@@ -121,7 +195,7 @@ pub fn eval_control_tool_in(
         "finish_execution" => {
             let summary = arguments["summary"].as_str().unwrap_or_default();
             let file = finish_execution(dir, summary)?;
-            log_phase_transition(tool, &format!("{file} written"));
+            log_phase_transition(&phase_before, tool, &format!("{file} written"));
             Ok(json!({
                 "tool": tool,
                 "file": file,
@@ -138,121 +212,26 @@ pub fn eval_control_tool_in(
                 "then": "End your turn now, in one sentence: the harness goes on with your choice.",
             }))
         }
-        "report_task" => {
-            let task_id = arguments
-                .get("task_id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `task_id` for report_task")
-                })?;
-            let status = arguments
-                .get("status")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `status` for report_task")
-                })?;
-            let summary = arguments
-                .get("summary")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `summary` for report_task")
-                })?;
-            let commit_type = arguments["type"].as_str().unwrap_or_default();
-            let title = arguments["title"].as_str().unwrap_or_default();
-            let missing_scope = arguments["missing_scope"].as_str().unwrap_or_default();
-            let mut summary = summary.to_string();
-            let misses_scope = status == "blocked" && !missing_scope.trim().is_empty();
-            if misses_scope {
-                summary = format!(
-                    "Missing in the outline: {}\n\n{summary}",
-                    missing_scope.trim()
-                );
-            }
-            if misses_scope
-                && is_valid_task_id(task_id)
-                && report_scope_gap(task_id, &format!("The developer stopped. {summary}"))
-            {
-                let event = format!("_dev stopped, and _outliner completes the outline. {summary}");
-                crate::infra::harness::agents::lead::tell(dir, task_id, &event);
-                return Ok(json!({
-                    "tool": tool,
-                    "task_id": task_id,
-                    "status": "blocked",
-                    "next": "End your turn: the outline is completed, then you go on with it.",
-                }));
-            }
-            let report = report_task(dir, task_id, status, commit_type, title, &summary)?;
-            Ok(json!({
-                "tool": tool,
-                "task_id": report.task_id,
-                "status": match report.status { TaskStatus::Done => "done", TaskStatus::Blocked => "blocked" },
-                "committed": report.committed,
-                "commit_message": report.commit_message,
-                "failures": report.failures,
-            }))
-        }
+        "report_task" => eval_report_task(dir, arguments),
         "escalate_user" => {
-            let message = arguments
-                .get("message")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `message` for escalate_user")
-                })?;
-            let question = arguments
-                .get("question")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `question` for escalate_user")
-                })?;
+            let message = req_control_str(arguments, tool, "message")?;
+            let question = req_control_str(arguments, tool, "question")?;
             let result = escalate_user(prompter, message, question)?;
             Ok(json!({"tool": tool, "message": result.message, "answer": result.answer}))
         }
         "request_info" => {
-            let question = arguments
-                .get("question")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Missing required parameter `question` for request_info")
-                })?;
+            let question = req_control_str(arguments, tool, "question")?;
             let result = request_info(prompter, question)?;
             Ok(json!({"tool": tool, "message": result.message, "answer": result.answer}))
         }
         "finish_architecture" => {
             let transitions = finish_architecture(dir)?;
-            log_phase_transition(tool, "architecture APPROVED");
+            log_phase_transition(&phase_before, tool, "architecture APPROVED");
             Ok(
                 json!({"tool": tool, "transitions": transitions.iter().map(|p| p.as_str()).collect::<Vec<_>>()}),
             )
         }
-        "add_task" => {
-            let text = |key: &str| arguments[key].as_str().unwrap_or_default().to_string();
-            let list = |key: &str| -> Vec<String> {
-                let items = arguments[key].as_array().into_iter().flatten();
-                items.filter_map(|v| v.as_str().map(String::from)).collect()
-            };
-            let deliverable = text("deliverable");
-            if deliverable.trim().is_empty() {
-                bail!("Missing required parameter `deliverable` for add_task");
-            }
-            let validation_only = match arguments.get("validation_only") {
-                None | Some(Value::Null) => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => bail!("Parameter `validation_only` for `add_task` must be a boolean"),
-            };
-            let task = crate::infra::harness::board::backlog::PlannedTask {
-                title: text("title"),
-                description: text("description"),
-                oracle: text("oracle"),
-                depends_on: list("depends_on"),
-                covers: list("covers"),
-                notes: text("notes"),
-                validation_only,
-                ..Default::default()
-            };
-            let covers = task.covers.clone();
-            let id = add_task(dir, &deliverable, task)?;
-            Ok(json!({"tool": tool, "task_id": id, "deliverable": deliverable, "covers": covers}))
-        }
+        "add_task" => eval_add_task(dir, arguments),
         "release_deliverable" => {
             let deliverable = arguments
                 .get("deliverable")
@@ -276,6 +255,7 @@ pub fn eval_control_tool_in(
                 .unwrap_or("");
             let transitions = finish_backlog(dir)?;
             log_phase_transition(
+                &phase_before,
                 tool,
                 if notes.is_empty() {
                     "backlog APPROVED"

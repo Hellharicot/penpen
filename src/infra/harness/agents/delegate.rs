@@ -783,19 +783,10 @@ impl RoundNudge {
     }
 }
 
-/// Returns the final text, the usage, and the messages to add to the session.
-pub(crate) async fn run_subagent_session_inner(
+fn prepare_subagent_functions(
     config: &AppContext,
     role: &str,
-    session: &mut Session,
-    max_rounds_before_nudge: i64,
-    abort_signal: Option<AbortSignal>,
-) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
-    let _pilot_guard = SubagentPilotGuard::new(config, role);
-    let model = resolve_subagent_model(config)?;
-    let client = config.init_client(model.clone())?;
-    session.set_model(model.clone());
-
+) -> Vec<crate::domain::client::FunctionDeclaration> {
     let requested: Vec<&str> = harness_role_tool_cap(role).to_vec();
     let mut functions = {
         let cfg = config.conversation.read();
@@ -809,14 +800,143 @@ pub(crate) async fn run_subagent_session_inner(
     let root = config.project().unwrap_or_default();
     describe_code_tools(&mut functions, &config.settings.harness.read(), &root);
     describe_web_search(&mut functions, &config.settings.search.read());
+    functions
+}
+
+fn record_subagent_round(
+    config: &AppContext,
+    role: &str,
+    model: &Model,
+    output: &crate::domain::client::ChatCompletionsOutput,
+    round: i64,
+) -> Option<(u64, u64, u64, f64)> {
+    let spent = {
+        let mut conversation = config.conversation.write();
+        // Its totals are kept there.
+        dev_state_mut(&mut conversation);
+        conversation.record_request(Request::CodeAgent, model, output)
+    }?;
+    let (in_tok, cached, out_tok) = (spent.input_tokens, spent.cached_tokens, spent.output_tokens);
+    let cache_pct = if in_tok == 0 {
+        0.0
+    } else {
+        cached as f64 / in_tok as f64 * 100.0
+    };
+    let mut detail = format!("round {round}, cache {cache_pct:.0}%");
+    if spent.has_unknown_cost {
+        detail.push_str(crate::base::activity::WITHOUT_PRICE);
+    }
+    crate::infra::harness::logs::activity::log_event(
+        &config.settings.harness,
+        role,
+        "llm_round",
+        "",
+        &detail,
+        &model.id(),
+        in_tok,
+        cached,
+        out_tok,
+        spent.cost_usd,
+    );
+    Some((in_tok, cached, out_tok, spent.cost_usd))
+}
+
+async fn eval_subagent_tool_calls(
+    config: &AppContext,
+    role: &str,
+    tool_calls: &[crate::domain::client::ToolCall],
+    is_design: bool,
+    abort_signal: &Option<AbortSignal>,
+) -> Result<Vec<crate::domain::client::ToolResult>> {
+    // Commands and sub-agents handle CTRL+C themselves: it must only stop them.
+    let handles_ctrl_c = tool_calls
+        .iter()
+        .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name) || is_code_tool(&v.name));
+    tokio::select! {
+        biased;
+        _ = wait_optional_abort(abort_signal), if !handles_ctrl_c => {
+            bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
+        }
+        _ = tokio::signal::ctrl_c(), if is_design && !handles_ctrl_c => {
+            if let Some(signal) = abort_signal {
+                signal.set_ctrlc();
+            }
+            bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
+        }
+        ret = eval_tool_calls(config, tool_calls.to_vec(), abort_signal.clone()) => {
+            ret.context("Sub-agent tool call evaluation failed")
+        }
+    }
+}
+
+fn record_subagent_tool_round(
+    role: &str,
+    session: &mut Session,
+    tool_calls: &[crate::domain::client::ToolCall],
+    results: Vec<crate::domain::client::ToolResult>,
+    text: &str,
+    new_messages: &mut Vec<Message>,
+) -> Result<Option<String>> {
+    let earlier = session
+        .messages()
+        .iter()
+        .rev()
+        .map_while(|v| match &v.content {
+            MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
+            _ => None,
+        });
+    crate::infra::chat::check_invalid_streak(earlier, &results)?;
+    // One assistant message holds the calls and their results: each client
+    // splits it as its API expects. `eval_tool_calls` returns nothing when
+    // every result is null, so results are then synthesized.
+    let results = if results.is_empty() {
+        tool_calls
+            .iter()
+            .map(|call| crate::domain::client::ToolResult::new(call.clone(), json!("DONE")))
+            .collect()
+    } else {
+        results
+    };
+    let outline_written = role == "outliner"
+        && results.iter().any(|r| {
+            r.call.name == "write_outline" && r.output["status"].as_str() == Some("written")
+        });
+    let assistant_msg = Message::new(
+        MessageRole::Assistant,
+        MessageContent::ToolCalls(crate::domain::client::MessageContentToolCalls::new(
+            results,
+            text.to_string(),
+        )),
+    );
+    session.push_message(assistant_msg.clone());
+    new_messages.push(assistant_msg);
+    if is_caller_asked() {
+        return Ok(Some("(waiting for the answer to my question)".to_string()));
+    }
+    if outline_written {
+        return Ok(Some("Outline recorded.".to_string()));
+    }
+    Ok(None)
+}
+
+/// Returns the final text, the usage, and the messages to add to the session.
+pub(crate) async fn run_subagent_session_inner(
+    config: &AppContext,
+    role: &str,
+    session: &mut Session,
+    max_rounds_before_nudge: i64,
+    abort_signal: Option<AbortSignal>,
+) -> Result<(String, u64, u64, u64, f64, Vec<Message>)> {
+    let _pilot_guard = SubagentPilotGuard::new(config, role);
+    let model = resolve_subagent_model(config)?;
+    let client = config.init_client(model.clone())?;
+    session.set_model(model.clone());
+    let functions = prepare_subagent_functions(config, role);
 
     let mut new_messages: Vec<Message> = Vec::new();
-    let mut total_in = 0u64;
-    let mut total_cached = 0u64;
-    let mut total_out = 0u64;
-    let mut total_cost = 0.0f64;
+    let (mut total_in, mut total_cached, mut total_out, mut total_cost) =
+        (0u64, 0u64, 0u64, 0.0f64);
     let mut final_text;
-
     let mut round: i64 = 0;
     let mut nudge = RoundNudge::new(max_rounds_before_nudge);
     loop {
@@ -837,7 +957,7 @@ pub(crate) async fn run_subagent_session_inner(
         ) {
             new_messages.push(nudge_msg);
         }
-        let _round = round;
+        let current_round = round;
         round += 1;
         let data = build_subagent_completion_data_for_round_with_date(
             config,
@@ -863,40 +983,13 @@ pub(crate) async fn run_subagent_session_inner(
                 ret.context("Sub-agent chat-completions call failed")?
             }
         };
-        let spent = {
-            let mut conversation = config.conversation.write();
-            // Its totals are kept there.
-            dev_state_mut(&mut conversation);
-            conversation.record_request(Request::CodeAgent, &model, &output)
-        };
-        if let Some(spent) = spent {
-            let (in_tok, cached) = (spent.input_tokens, spent.cached_tokens);
-            let out_tok = spent.output_tokens;
+        if let Some((in_tok, cached, out_tok, cost)) =
+            record_subagent_round(config, role, &model, &output, current_round)
+        {
             total_in += in_tok;
-            total_out += out_tok;
             total_cached += cached;
-            total_cost += spent.cost_usd;
-            let cache_pct = if in_tok == 0 {
-                0.0
-            } else {
-                cached as f64 / in_tok as f64 * 100.0
-            };
-            let mut detail = format!("round {_round}, cache {cache_pct:.0}%");
-            if spent.has_unknown_cost {
-                detail.push_str(crate::base::activity::WITHOUT_PRICE);
-            }
-            crate::infra::harness::logs::activity::log_event(
-                &config.settings.harness,
-                role,
-                "llm_round",
-                "",
-                &detail,
-                &model.id(),
-                in_tok,
-                cached,
-                out_tok,
-                spent.cost_usd,
-            );
+            total_out += out_tok;
+            total_cost += cost;
         }
         if output.is_cut {
             say!(Warning, "{ANSWER_CUT}");
@@ -909,68 +1002,18 @@ pub(crate) async fn run_subagent_session_inner(
             }
             break;
         }
-        // Commands and sub-agents handle CTRL+C themselves: it must only stop them.
-        let handles_ctrl_c = output
-            .tool_calls
-            .iter()
-            .any(|v| is_delegate_tool(&v.name) || is_oracle_tool(&v.name) || is_code_tool(&v.name));
-        let results = tokio::select! {
-            biased;
-            _ = wait_optional_abort(&abort_signal), if !handles_ctrl_c => {
-                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
-            }
-            _ = tokio::signal::ctrl_c(), if is_design && !handles_ctrl_c => {
-                if let Some(ref signal) = abort_signal {
-                    signal.set_ctrlc();
-                }
-                bail!("Sub-agent `_{role}_` interrupted (CTRL+C)")
-            }
-            ret = eval_tool_calls(config, output.tool_calls.clone(), abort_signal.clone()) => {
-                ret.context("Sub-agent tool call evaluation failed")?
-            }
-        };
-        let earlier = session
-            .messages()
-            .iter()
-            .rev()
-            .map_while(|v| match &v.content {
-                MessageContent::ToolCalls(round) => Some(round.tool_results.as_slice()),
-                _ => None,
-            });
-        crate::infra::chat::check_invalid_streak(earlier, &results)?;
-        // One assistant message holds the calls and their results: each client
-        // splits it as its API expects. A separate `Tool` message would be sent
-        // as a user message by the Mistral client and break the sequence.
-        // `eval_tool_calls` returns nothing when every result is null: results are
-        // then made up, as the calls must not go without them.
-        let results = if results.is_empty() {
-            output
-                .tool_calls
-                .iter()
-                .map(|call| crate::domain::client::ToolResult::new(call.clone(), json!("DONE")))
-                .collect()
-        } else {
-            results
-        };
-        let outline_written = role == "outliner"
-            && results.iter().any(|r| {
-                r.call.name == "write_outline" && r.output["status"].as_str() == Some("written")
-            });
-        let assistant_msg = Message::new(
-            MessageRole::Assistant,
-            MessageContent::ToolCalls(crate::domain::client::MessageContentToolCalls::new(
-                results,
-                output.text.clone(),
-            )),
-        );
-        session.push_message(assistant_msg.clone());
-        new_messages.push(assistant_msg);
-        if is_caller_asked() {
-            final_text = "(waiting for the answer to my question)".to_string();
-            break;
-        }
-        if outline_written {
-            final_text = "Outline recorded.".to_string();
+        let results =
+            eval_subagent_tool_calls(config, role, &output.tool_calls, is_design, &abort_signal)
+                .await?;
+        if let Some(stop_text) = record_subagent_tool_round(
+            role,
+            session,
+            &output.tool_calls,
+            results,
+            &output.text,
+            &mut new_messages,
+        )? {
+            final_text = stop_text;
             break;
         }
     }

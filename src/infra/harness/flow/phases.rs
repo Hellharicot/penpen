@@ -53,6 +53,64 @@ pub fn start_phase_pilot(phase: &str) -> Result<PhaseStart> {
     })
 }
 
+fn prepare_audit_phase(dir: &Path) -> Result<()> {
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "audit");
+    let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
+        dir, "audit",
+    );
+    let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
+    let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
+        dir, "plan",
+    );
+    ensure_blackboard_file(dir, "audit.md")?;
+    crate::infra::harness::board::folders::clear_plan_explorations(dir);
+    update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
+    update_state_typed(
+        &actor,
+        dir,
+        "audit.md",
+        &[("verdict", "PENDING"), ("gate", "PENDING")],
+    )?;
+    if dir.join("architecture.md").exists() {
+        update_state_typed(&actor, dir, "architecture.md", &[("status", "DRAFT")])?;
+    }
+    if dir.join("backlog.yaml").exists() {
+        update_state_typed(&actor, dir, "backlog.yaml", &[("status", "DRAFT")])?;
+    }
+    Ok(())
+}
+
+fn prepare_planning_phase(dir: &Path) -> Result<()> {
+    let actor = crate::infra::harness::runtime::actor::capture();
+    let _ = crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
+    let _ = crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
+        dir, "plan",
+    );
+    crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
+    ensure_blackboard_file(dir, "architecture.md")?;
+    crate::infra::harness::board::folders::clear_plan_explorations(dir);
+    update_state_typed(&actor, dir, "specs.yaml", &[("status", "LOCKED")])?;
+    let audit = crate::infra::harness::board::state::audit_state(dir)?;
+    let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
+    let gate = match audit.gate {
+        Some(state::Gate::Approved | state::Gate::Skipped) => None,
+        _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
+        _ => Some("SKIPPED"),
+    };
+    if let Some(gate) = gate {
+        update_state_typed(&actor, dir, "audit.md", &[("gate", gate)])?;
+    }
+    update_state_typed(&actor, dir, "backlog.yaml", &[("status", "DRAFT")])?;
+    if let Some(id) = crate::infra::harness::board::increments::planning_id(&actor, dir)? {
+        crate::infra::harness::board::increments::ensure_increment_architecture(dir, &id)?;
+    }
+    if dir.join("review.md").exists() && !crate::infra::harness::runtime::build::is_running() {
+        update_state_typed(&actor, dir, "review.md", &[("verdict", "PENDING")])?;
+    }
+    Ok(())
+}
+
 /// Prepares the blackboard files, locks, and Plan-lane sessions/explorations for the
 /// background Plan lane (`"audit"` or `"plan"`) without touching Design or Build state.
 pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
@@ -65,104 +123,8 @@ pub fn prepare_plan_phase(dir: &Path, phase: &str) -> Result<()> {
         );
     }
     match phase {
-        "audit" => {
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "audit");
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
-                    dir, "audit",
-                );
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
-                    dir, "plan",
-                );
-            ensure_blackboard_file(dir, "audit.md")?;
-            crate::infra::harness::board::folders::clear_plan_explorations(dir);
-            update_state_typed(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-                "specs.yaml",
-                &[("status", "LOCKED")],
-            )?;
-            update_state_typed(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-                "audit.md",
-                &[("verdict", "PENDING"), ("gate", "PENDING")],
-            )?;
-            if dir.join("architecture.md").exists() {
-                update_state_typed(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    "architecture.md",
-                    &[("status", "DRAFT")],
-                )?;
-            }
-            if dir.join("backlog.yaml").exists() {
-                update_state_typed(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    "backlog.yaml",
-                    &[("status", "DRAFT")],
-                )?;
-            }
-        }
-        "plan" => {
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_pilot_session(dir, "plan");
-            let _ =
-                crate::infra::harness::runtime::pilot_session::delete_subagent_sessions_for_phase(
-                    dir, "plan",
-                );
-            crate::infra::harness::board::backlog::ensure_backlog_file(dir)?;
-            ensure_blackboard_file(dir, "architecture.md")?;
-            crate::infra::harness::board::folders::clear_plan_explorations(dir);
-            update_state_typed(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-                "specs.yaml",
-                &[("status", "LOCKED")],
-            )?;
-            let audit = crate::infra::harness::board::state::audit_state(dir)?;
-            let has_verdict = audit.verdict.is_some_and(|v| v != state::Verdict::Pending);
-            let gate = match audit.gate {
-                Some(state::Gate::Approved | state::Gate::Skipped) => None,
-                _ if has_verdict && dir.join("audit.md").exists() => Some("APPROVED"),
-                _ => Some("SKIPPED"),
-            };
-            if let Some(gate) = gate {
-                update_state_typed(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    "audit.md",
-                    &[("gate", gate)],
-                )?;
-            }
-            update_state_typed(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-                "backlog.yaml",
-                &[("status", "DRAFT")],
-            )?;
-            if let Some(id) = crate::infra::harness::board::increments::planning_id(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-            )? {
-                crate::infra::harness::board::increments::ensure_increment_architecture(dir, &id)?;
-            }
-            if dir.join("review.md").exists()
-                && !crate::infra::harness::runtime::build::is_running()
-            {
-                update_state_typed(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    "review.md",
-                    &[("verdict", "PENDING")],
-                )?;
-            }
-        }
+        "audit" => prepare_audit_phase(dir)?,
+        "plan" => prepare_planning_phase(dir)?,
         other => bail!("Plan lane only runs `audit` or `plan`, got `{other}`"),
     }
     crate::infra::harness::board::state::set_active_phase(dir, phase)?;

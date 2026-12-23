@@ -603,9 +603,76 @@ pub fn resume_plan_if_needed(config: &AppContext) -> Result<bool> {
     start_plan(config, target, false)
 }
 
+async fn await_plan_audit_gate(
+    config: &AppContext,
+    dir: &Path,
+    increment_id: &str,
+    abort_signal: &AbortSignal,
+) -> bool {
+    use crate::infra::harness::board::state::{Gate, audit_state};
+    use crate::infra::harness::runtime::plan::step;
+
+    let gate_passed = audit_state(dir)
+        .ok()
+        .and_then(|a| a.gate)
+        .is_some_and(Gate::is_passed);
+    if gate_passed {
+        return true;
+    }
+    let verdict = audit_state(dir)
+        .ok()
+        .and_then(|a| a.verdict)
+        .unwrap_or(Verdict::Pending);
+    let question = match verdict {
+        Verdict::Go => {
+            format!("Audit verdict ({increment_id}): GO. Approve it and move to Phase 3 (Plan)?")
+        }
+        _ => {
+            format!("Audit verdict ({increment_id}): BLOCKED. Move to Phase 3 (Plan) anyway?")
+        }
+    };
+    let Some(_turn) = crate::infra::harness::runtime::turns::turn_async(&question).await else {
+        step("stopped — `:resume plan` goes on");
+        return false;
+    };
+    match ask_gate(&config.settings, dir, Phase::Phase2Audit, &question).await {
+        Ok(Answer::GoOn | Answer::SkipAudit) => {
+            if let Err(err) = crate::infra::harness::board::transitions::update_state_typed(
+                &crate::infra::harness::runtime::actor::capture(),
+                dir,
+                "audit.md",
+                &[("gate", "APPROVED")],
+            ) {
+                step(&format!("failed: {err:#}"));
+                return false;
+            }
+            let _ = crate::infra::harness::runtime::routing::purge_phase_ram(config, "audit");
+            if let Err(err) = crate::infra::harness::flow::phases::prepare_plan_phase(dir, "plan") {
+                step(&format!("failed: {err:#}"));
+                return false;
+            }
+            true
+        }
+        Ok(Answer::NotYet) => {
+            if is_aborted(abort_signal) {
+                step("stopped — `:resume plan` goes on");
+            } else {
+                step("audit paused — `:resume plan` or `:plan skip-audit` to go on");
+            }
+            false
+        }
+        Err(err) => {
+            step(&format!(
+                "audit gate failed: {err:#} — `:resume plan` tries again"
+            ));
+            false
+        }
+    }
+}
+
 /// Runs Phase 2 (Audit) and/or Phase 3 (Plan) in the background `Lane::Plan` thread.
 async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: String, fresh: bool) {
-    use crate::infra::harness::board::state::{Gate, Status, audit_state, simple_state};
+    use crate::infra::harness::board::state::{Status, simple_state};
     use crate::infra::harness::runtime::plan::step;
 
     let dir = match project_harness_dir() {
@@ -623,71 +690,13 @@ async fn plan_lane(config: &AppContext, abort_signal: AbortSignal, mut phase: St
     }
 
     if phase == "audit" {
-        if !run_plan_audit(config, &dir, &increment_id, &abort_signal, fresh).await {
+        if !run_plan_audit(config, &dir, &increment_id, &abort_signal, fresh).await
+            || !await_plan_audit_gate(config, &dir, &increment_id, &abort_signal).await
+        {
             about("");
             return;
         }
-        // Audit finished with a verdict: check whether the gate is already passed or ask the user.
-        let gate_passed = audit_state(&dir)
-            .ok()
-            .and_then(|a| a.gate)
-            .is_some_and(Gate::is_passed);
-        if !gate_passed {
-            let verdict = audit_state(&dir)
-                .ok()
-                .and_then(|a| a.verdict)
-                .unwrap_or(Verdict::Pending);
-            let question = match verdict {
-                Verdict::Go => format!(
-                    "Audit verdict ({increment_id}): GO. Approve it and move to Phase 3 (Plan)?"
-                ),
-                _ => format!(
-                    "Audit verdict ({increment_id}): BLOCKED. Move to Phase 3 (Plan) anyway?"
-                ),
-            };
-            let Some(_turn) = crate::infra::harness::runtime::turns::turn_async(&question).await
-            else {
-                about("");
-                return step("stopped — `:resume plan` goes on");
-            };
-            match ask_gate(&config.settings, &dir, Phase::Phase2Audit, &question).await {
-                Ok(Answer::GoOn | Answer::SkipAudit) => {
-                    if let Err(err) = crate::infra::harness::board::transitions::update_state_typed(
-                        &crate::infra::harness::runtime::actor::capture(),
-                        &dir,
-                        "audit.md",
-                        &[("gate", "APPROVED")],
-                    ) {
-                        about("");
-                        return step(&format!("failed: {err:#}"));
-                    }
-                    let _ =
-                        crate::infra::harness::runtime::routing::purge_phase_ram(config, "audit");
-                    if let Err(err) =
-                        crate::infra::harness::flow::phases::prepare_plan_phase(&dir, "plan")
-                    {
-                        about("");
-                        return step(&format!("failed: {err:#}"));
-                    }
-                    phase = "plan".to_string();
-                }
-                Ok(Answer::NotYet) => {
-                    about("");
-                    if is_aborted(&abort_signal) {
-                        return step("stopped — `:resume plan` goes on");
-                    }
-                    return step("audit paused — `:resume plan` or `:plan skip-audit` to go on");
-                }
-                Err(err) => {
-                    about("");
-                    return step(&format!(
-                        "audit gate failed: {err:#} — `:resume plan` tries again"
-                    ));
-                }
-            }
-        } else {
-            phase = "plan".to_string();
-        }
+        phase = "plan".to_string();
     }
 
     if phase == "plan" {
@@ -992,18 +1001,240 @@ async fn ask_lead_how(
     Ok(lead::take_route())
 }
 
+fn prompt_closing_choice(
+    feature: &Feature,
+    merges_each: bool,
+    global_review_ran: bool,
+    global_verdict: Verdict,
+    has_review: bool,
+) -> Result<(Vec<(Closing, String)>, String)> {
+    let parent = feature.parent.as_str();
+    let heading = match (merges_each, global_review_ran, has_review) {
+        (true, _, true) => "Each deliverable is reviewed and merged".to_string(),
+        (true, _, false) => "Each deliverable is built and merged".to_string(),
+        (false, true, _) => format!("Review finished: {}", global_verdict.as_str()),
+        (false, false, true) => "Deliverables built and reviewed".to_string(),
+        (false, false, false) => "The work is finished — no review configured".to_string(),
+    };
+    crate::domain::ui_port::heading(&heading);
+    show!(
+        "{} {NEXT} {parent}: {}",
+        workbench_branch(parent),
+        count_commits(feature.commits.len())
+    );
+    for commit in &feature.commits {
+        show!("  {}", printable(commit));
+    }
+    show!();
+    print_files(&feature.before, &feature.after)?;
+    let dirty = is_git_dirty()?;
+    if dirty {
+        say!(Warning, "Some changes are not committed.");
+    }
+    let merge_and_continue =
+        crate::infra::harness::runtime::plan::is_running() && !feature.commits.is_empty();
+    let choices = match merges_each {
+        true => closing_choices_merged(
+            has_review,
+            parent,
+            !feature.commits.is_empty(),
+            merge_and_continue,
+        ),
+        false => closing_choices(
+            has_review,
+            global_review_ran.then_some(global_verdict),
+            parent,
+            merge_and_continue,
+        ),
+    };
+    let dirty_note = if dirty { " · uncommitted changes" } else { "" };
+    let title = if merges_each && feature.commits.is_empty() {
+        format!("{heading}{dirty_note} · Esc: decide later")
+    } else {
+        format!(
+            "{heading} ({} {NEXT} {parent}, {}{dirty_note}) · Esc: decide later",
+            workbench_branch(parent),
+            count_commits(feature.commits.len()),
+        )
+    };
+    Ok((choices, title))
+}
+
+async fn merge_and_keep_open(
+    config: &AppContext,
+    dir: &Path,
+    parent: &str,
+    history: crate::domain::config::settings::History,
+    global_review_ran: bool,
+    global_verdict: Verdict,
+) -> bool {
+    let question = format!(
+        "The review asks for changes. Merge the finished work into `{parent}` anyway and keep working?"
+    );
+    if global_review_ran && global_verdict != Verdict::Approved && !is_sure(question).await {
+        return false;
+    }
+    crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
+    let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
+    let integrated = {
+        let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+        crate::infra::harness::flow::close::integrate(dir, history, true, true, final_review)
+    };
+    match integrated {
+        Ok(merged) => {
+            crate::infra::harness::workspace::setup::record_repo_state();
+            let merged = if merged.is_empty() {
+                "finished work".to_string()
+            } else {
+                merged.join(", ")
+            };
+            note(
+                config,
+                "merged",
+                &format!("{merged} into {parent}; session kept open"),
+            );
+            crate::domain::ui_port::mascot_say(
+                Eye::Happy,
+                OK,
+                &format!("{merged} merged into `{parent}`. The session stays open."),
+            );
+            say!(
+                Next,
+                "Plan and Design were left running. Use `:finish` to close the feature later."
+            );
+            true
+        }
+        Err(err) => {
+            note(config, "merge_failed", &format!("{err:#}"));
+            say!(Warning, "{err:#}");
+            false
+        }
+    }
+}
+
+async fn show_review_doc(review_doc: Option<(String, String)>) {
+    let Some((doc_title, text)) = review_doc else {
+        return;
+    };
+    let lines: Vec<String> = text.trim_end().lines().map(|v| v.to_string()).collect();
+    let for_ui = lines.clone();
+    let handled = spawn_blocking(move || crate::domain::ui_port::show_window(&doc_title, &for_ui))
+        .await
+        .unwrap_or(false);
+    if !handled {
+        for line in &lines {
+            show!("{line}");
+        }
+    }
+}
+
+async fn show_feature_diff(feature: &Feature) -> Result<()> {
+    let diff = feature.before.diff(&feature.after)?;
+    let diff_for_ui = diff.clone();
+    let handled =
+        spawn_blocking(move || crate::domain::ui_port::show_diff("Feature diff", &diff_for_ui))
+            .await
+            .unwrap_or(false);
+    if !handled {
+        print_diff(&diff, usize::MAX);
+    }
+    Ok(())
+}
+
+fn summarize_and_announce_close(
+    config: &AppContext,
+    archive: &Path,
+    action: CloseAction,
+    merges_each: bool,
+    parent: &str,
+) {
+    if crate::infra::harness::logs::activity::activity_log_enabled(&config.settings.harness)
+        && crate::infra::harness::logs::activity::take_logged_this_run()
+    {
+        crate::infra::harness::logs::activity::set_last_log_dir(archive.to_path_buf());
+        if let Err(err) = crate::infra::harness::logs::activity::write_summary(archive) {
+            say!(Warning, "Could not summarize logs: {err:#}");
+        }
+    } else {
+        let _ = crate::infra::harness::logs::activity::take_last_log_dir();
+    }
+    match action {
+        CloseAction::Merge if merges_each => {
+            crate::domain::ui_port::mascot_say(Eye::Happy, OK, "The feature is closed.")
+        }
+        CloseAction::Merge => {
+            crate::domain::ui_port::mascot_say(Eye::Happy, OK, &format!("Merged into `{parent}`."))
+        }
+        _ => say!(Done, "Discarded. `{parent}` is as it was."),
+    }
+    say!(Done, "Its documents are in `{}`.", archive.display());
+}
+
+async fn run_close_action_locked(
+    dir: &Path,
+    action: CloseAction,
+    history: crate::domain::config::settings::History,
+    final_review: Option<bool>,
+    stamp_config: Option<&AppContext>,
+) -> Result<CloseOutcome> {
+    let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
+    let handoff = handoff_lock();
+    crate::infra::harness::runtime::plan::stop();
+    if let Some(config) = stamp_config {
+        crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
+    }
+    let outcome = apply_close_action(dir, action, history, final_review);
+    if outcome.is_ok() {
+        reset_deferred_work();
+    }
+    drop(handoff);
+    drop(worktree);
+    outcome
+}
+
+fn ensure_close_menu_ready(config: &AppContext, dir: &Path) -> Result<(Verdict, bool)> {
+    let global_verdict = current_review_verdict(dir).unwrap_or(Verdict::Pending);
+    let global_review_ran = global_verdict != Verdict::Pending;
+    let ready_without_global = !config.settings.harness.read().effective_review_global()
+        && all_deliverables_finished(dir)?;
+    if !global_review_ran && !ready_without_global {
+        bail!("The review has no verdict yet");
+    }
+    Ok((global_verdict, global_review_ran))
+}
+
+async fn confirm_merge_or_quit(
+    closing: Closing,
+    feature: &Feature,
+    parent: &str,
+    global_review_ran: bool,
+    global_verdict: Verdict,
+) -> Option<CloseAction> {
+    match closing {
+        Closing::Merge => {
+            let question = format!("The review asks for changes. Merge into `{parent}` anyway?");
+            if global_review_ran && global_verdict != Verdict::Approved && !is_sure(question).await
+            {
+                return None;
+            }
+            Some(CloseAction::Merge)
+        }
+        Closing::Quit => {
+            let count = count_commits(feature.commits.len());
+            let workbench = workbench_branch(parent);
+            let question = format!("Delete `{workbench}` and quit PenPen? You lose {count}.");
+            is_sure(question).await.then_some(CloseAction::Abandon)
+        }
+        _ => None,
+    }
+}
+
 /// The end-of-work menu, once the build (and any configured review) is done: read the review
 /// when there was one, merge into the user's branch, inspect the diff, continue working
 /// without merging, or discard everything and quit.
 pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal) -> Result<()> {
     let dir = project_harness_dir()?;
-    let global_verdict = current_review_verdict(&dir).unwrap_or(Verdict::Pending);
-    let global_review_ran = global_verdict != Verdict::Pending;
-    let ready_without_global = !config.settings.harness.read().effective_review_global()
-        && all_deliverables_finished(&dir)?;
-    if !global_review_ran && !ready_without_global {
-        bail!("The review has no verdict yet");
-    }
+    let (global_verdict, global_review_ran) = ensure_close_menu_ready(config, &dir)?;
     let history = config.settings.harness.read().history;
     let Some(_turn) =
         crate::infra::harness::runtime::turns::turn_async("What to do with the feature").await
@@ -1017,160 +1248,51 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
         let parent = feature.parent.as_str();
         let merges_each = config.settings.harness.read().merges_each();
         let review_doc = collect_review_text(&dir, global_review_ran);
-        let has_review = review_doc.is_some();
-        let heading = match (merges_each, global_review_ran, has_review) {
-            (true, _, true) => "Each deliverable is reviewed and merged".to_string(),
-            (true, _, false) => "Each deliverable is built and merged".to_string(),
-            (false, true, _) => format!("Review finished: {}", global_verdict.as_str()),
-            (false, false, true) => "Deliverables built and reviewed".to_string(),
-            (false, false, false) => "The work is finished — no review configured".to_string(),
-        };
-        crate::domain::ui_port::heading(&heading);
-        show!(
-            "{} {NEXT} {parent}: {}",
-            workbench_branch(parent),
-            count_commits(feature.commits.len())
-        );
-        for commit in &feature.commits {
-            show!("  {}", printable(commit));
-        }
-        show!();
-        print_files(&feature.before, &feature.after)?;
-        let dirty = is_git_dirty()?;
-        if dirty {
-            say!(Warning, "Some changes are not committed.");
-        }
-        let merge_and_continue =
-            crate::infra::harness::runtime::plan::is_running() && !feature.commits.is_empty();
-        let choices = match merges_each {
-            true => closing_choices_merged(
-                has_review,
-                parent,
-                !feature.commits.is_empty(),
-                merge_and_continue,
-            ),
-            false => closing_choices(
-                has_review,
-                global_review_ran.then_some(global_verdict),
-                parent,
-                merge_and_continue,
-            ),
-        };
+        let (choices, title) = prompt_closing_choice(
+            &feature,
+            merges_each,
+            global_review_ran,
+            global_verdict,
+            review_doc.is_some(),
+        )?;
         let labels: Vec<String> = choices.iter().map(|(_, label)| label.clone()).collect();
-        let dirty_note = if dirty { " · uncommitted changes" } else { "" };
-        let title = if merges_each && feature.commits.is_empty() {
-            format!("{heading}{dirty_note} · Esc: decide later")
-        } else {
-            format!(
-                "{heading} ({} {NEXT} {parent}, {}{dirty_note}) · Esc: decide later",
-                workbench_branch(parent),
-                count_commits(feature.commits.len()),
-            )
-        };
         let picked = spawn_blocking(move || choose(&title, &labels)).await?;
         let closing = picked.map_or(Closing::Later, |v| choices[v].0);
         if !matches!(closing, Closing::ShowDiff | Closing::ReadReview) {
             note(config, "user_decision", &format!("closing: {closing:?}"));
         }
-        if closing == Closing::MergeAndContinue {
-            let question = format!(
-                "The review asks for changes. Merge the finished work into `{parent}` anyway and keep working?"
-            );
-            if global_review_ran && global_verdict != Verdict::Approved && !is_sure(question).await
-            {
-                continue;
-            }
-            crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
-            let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
-            let integrated = {
-                let _worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
-                crate::infra::harness::flow::close::integrate(
-                    &dir,
-                    history,
-                    true,
-                    true,
-                    final_review,
-                )
-            };
-            match integrated {
-                Ok(merged) => {
-                    crate::infra::harness::workspace::setup::record_repo_state();
-                    let merged = if merged.is_empty() {
-                        "finished work".to_string()
-                    } else {
-                        merged.join(", ")
-                    };
-                    note(
-                        config,
-                        "merged",
-                        &format!("{merged} into {parent}; session kept open"),
-                    );
-                    crate::domain::ui_port::mascot_say(
-                        Eye::Happy,
-                        OK,
-                        &format!("{merged} merged into `{parent}`. The session stays open."),
-                    );
-                    say!(
-                        Next,
-                        "Plan and Design were left running. Use `:finish` to close the feature later."
-                    );
-                    return Ok(());
-                }
-                Err(err) => {
-                    note(config, "merge_failed", &format!("{err:#}"));
-                    say!(Warning, "{err:#}");
-                    continue;
-                }
-            }
-        }
         let quit = closing == Closing::Quit;
         let action = match closing {
             Closing::ReadReview => {
-                if let Some((doc_title, text)) = review_doc {
-                    let lines: Vec<String> =
-                        text.trim_end().lines().map(|v| v.to_string()).collect();
-                    let for_ui = lines.clone();
-                    let handled = spawn_blocking(move || {
-                        crate::domain::ui_port::show_window(&doc_title, &for_ui)
-                    })
-                    .await
-                    .unwrap_or(false);
-                    if !handled {
-                        for line in &lines {
-                            show!("{line}");
-                        }
-                    }
-                }
+                show_review_doc(review_doc).await;
                 continue;
             }
             Closing::ShowDiff => {
-                let diff = feature.before.diff(&feature.after)?;
-                let diff_for_ui = diff.clone();
-                let handled = spawn_blocking(move || {
-                    crate::domain::ui_port::show_diff("Feature diff", &diff_for_ui)
-                })
-                .await
-                .unwrap_or(false);
-                if !handled {
-                    print_diff(&diff, usize::MAX);
-                }
+                show_feature_diff(&feature).await?;
                 continue;
             }
             Closing::Later => {
                 say!(Paused, "Nothing was changed — `:finish` to decide.");
                 return Ok(());
             }
-            Closing::Continue => {
-                let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
-                let handoff = handoff_lock();
-                crate::infra::harness::runtime::plan::stop();
-                let outcome = apply_close_action(&dir, CloseAction::BackToSpecs, history, None);
-                if outcome.is_ok() {
-                    reset_deferred_work();
+            Closing::MergeAndContinue => {
+                if merge_and_keep_open(
+                    config,
+                    &dir,
+                    parent,
+                    history,
+                    global_review_ran,
+                    global_verdict,
+                )
+                .await
+                {
+                    return Ok(());
                 }
-                drop(handoff);
-                drop(worktree);
-                outcome?;
+                continue;
+            }
+            Closing::Continue => {
+                run_close_action_locked(&dir, CloseAction::BackToSpecs, history, None, None)
+                    .await?;
                 say!(
                     Done,
                     "Nothing was merged — back to the specs, no questions asked."
@@ -1178,66 +1300,26 @@ pub async fn close_pipeline_menu(config: &AppContext, abort_signal: AbortSignal)
                 crate::domain::ui_port::select_design();
                 return back_to_specs(config, &dir);
             }
-            Closing::Merge => {
-                let question =
-                    format!("The review asks for changes. Merge into `{parent}` anyway?");
-                if global_review_ran
-                    && global_verdict != Verdict::Approved
-                    && !is_sure(question).await
-                {
+            Closing::Merge | Closing::Quit => {
+                let Some(action) = confirm_merge_or_quit(
+                    closing,
+                    &feature,
+                    parent,
+                    global_review_ran,
+                    global_verdict,
+                )
+                .await
+                else {
                     continue;
-                }
-                CloseAction::Merge
-            }
-            Closing::MergeAndContinue => unreachable!("handled above"),
-            Closing::Quit => {
-                let count = count_commits(feature.commits.len());
-                let workbench = workbench_branch(parent);
-                let question = format!("Delete `{workbench}` and quit PenPen? You lose {count}.");
-                if !is_sure(question).await {
-                    continue;
-                }
-                CloseAction::Abandon
+                };
+                action
             }
         };
-        let worktree = crate::infra::harness::board::lock::WORKTREE.lock().await;
-        let handoff = handoff_lock();
-        crate::infra::harness::runtime::plan::stop();
-        crate::infra::harness::workspace::stamp::use_settings(&config.settings.harness.read());
         // Only record a global review verdict on commits when a global review actually ran.
         let final_review = global_review_ran.then_some(global_verdict == Verdict::Approved);
-        let outcome = apply_close_action(&dir, action, history, final_review);
-        if outcome.is_ok() {
-            reset_deferred_work();
-        }
-        drop(handoff);
-        drop(worktree);
-        match outcome {
+        match run_close_action_locked(&dir, action, history, final_review, Some(config)).await {
             Ok(CloseOutcome::NewFeature { archive }) => {
-                if crate::infra::harness::logs::activity::activity_log_enabled(
-                    &config.settings.harness,
-                ) && crate::infra::harness::logs::activity::take_logged_this_run()
-                {
-                    crate::infra::harness::logs::activity::set_last_log_dir(archive.clone());
-                    if let Err(err) = crate::infra::harness::logs::activity::write_summary(&archive)
-                    {
-                        say!(Warning, "Could not summarize logs: {err:#}");
-                    }
-                } else {
-                    let _ = crate::infra::harness::logs::activity::take_last_log_dir();
-                }
-                match action {
-                    CloseAction::Merge if merges_each => {
-                        crate::domain::ui_port::mascot_say(Eye::Happy, OK, "The feature is closed.")
-                    }
-                    CloseAction::Merge => crate::domain::ui_port::mascot_say(
-                        Eye::Happy,
-                        OK,
-                        &format!("Merged into `{parent}`."),
-                    ),
-                    _ => say!(Done, "Discarded. `{parent}` is as it was."),
-                }
-                say!(Done, "Its documents are in `{}`.", archive.display());
+                summarize_and_announce_close(config, &archive, action, merges_each, parent);
                 if quit {
                     say!(Done, "Quitting PenPen.");
                     crate::domain::ui_port::request_quit();

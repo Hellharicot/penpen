@@ -131,6 +131,122 @@ fn eval_blackboard_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value)
     eval_blackboard_tool_in_with_role(dir, tool, arguments, None)
 }
 
+fn eval_read_deliverable_in(dir: &std::path::Path) -> Result<Value> {
+    let id = crate::infra::harness::board::run::building_deliverable(dir)?
+        .ok_or_else(|| anyhow::anyhow!("No deliverable is currently building"))?;
+    let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
+    let deliverable = deliverables
+        .into_iter()
+        .find(|d| d.id == id)
+        .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
+    let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
+    let status: serde_json::Map<String, Value> = tasks
+        .iter()
+        .filter(|t| t.deliverable == id)
+        .map(|t| (t.id.clone(), t.status().as_str().into()))
+        .collect();
+    let content =
+        serde_yaml_ng::to_string(&deliverable).context("Unable to format current deliverable")?;
+    Ok(json!({
+        "file": crate::infra::harness::board::backlog::BACKLOG_FILE,
+        "deliverable": id,
+        "content": content,
+        "status": status,
+    }))
+}
+
+fn eval_read_increment_in(dir: &std::path::Path) -> Result<Value> {
+    let Some(id) = crate::infra::harness::board::increments::planning_id(
+        &crate::infra::harness::runtime::actor::capture(),
+        dir,
+    )?
+    else {
+        return Ok(json!({"missing": "No increment yet: the specs were never locked."}));
+    };
+    let increment = crate::infra::harness::board::increments::get(dir, &id)?;
+    Ok(json!({
+        "increment": increment.id,
+        "previous": increment.previous,
+        "added": increment.added,
+        "changed": increment.changed,
+        "removed": increment.removed,
+        "summary": increment.describe(),
+    }))
+}
+
+fn eval_read_document_in(
+    dir: &std::path::Path,
+    path: &std::path::Path,
+    file: &str,
+    tool: &str,
+) -> Result<Value> {
+    if !path.exists() {
+        let phase =
+            crate::infra::harness::board::state::blackboard_file_phase(file).unwrap_or("unknown");
+        bail!(
+            "`{file}` has not been created yet — it will be created automatically on entering {phase}. Do not block on it: continue with the available documents."
+        );
+    }
+    let content =
+        read_to_string(path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    if is_template_document(dir, file, &content) {
+        return Ok(template_document_response(file));
+    }
+    if tool != "read_tasks" {
+        return Ok(json!({"file": file, "content": content}));
+    }
+    // The plan does not say what happened to its tasks or deliverables.
+    let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
+    let status: serde_json::Map<String, Value> = tasks
+        .iter()
+        .map(|t| (t.id.clone(), t.status().as_str().into()))
+        .collect();
+    let all_deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
+    let runs = crate::infra::harness::board::run::load_deliverable_runs(dir)?;
+    let deliverables: serde_json::Map<String, Value> = all_deliverables
+        .iter()
+        .map(|d| {
+            let st = runs.get(&d.id).map(|r| r.status).unwrap_or_default();
+            (d.id.clone(), st.as_str().into())
+        })
+        .collect();
+    Ok(json!({
+        "file": file,
+        "content": content,
+        "status": status,
+        "deliverables": deliverables,
+    }))
+}
+
+fn eval_write_document_in(
+    dir: &std::path::Path,
+    path: &std::path::Path,
+    file: &str,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
+    if !path.exists() {
+        let phase =
+            crate::infra::harness::board::state::blackboard_file_phase(file).unwrap_or("unknown");
+        bail!(
+            "`{file}` has not been created yet — it is initialized automatically on entering {phase} (`:plan` command). Do not try to create it yourself."
+        );
+    }
+    let body = arguments
+        .get("body")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
+    let parent = path.parent().unwrap_or(dir);
+    let file_name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    write_body(parent, &file_name, body)
+        .with_context(|| format!("Unable to write body of `{}`", path.display()))?;
+    Ok(json!({"file": file, "status": "written", "state": "preserved"}))
+}
+
 fn eval_blackboard_tool_in_with_role(
     dir: &std::path::Path,
     tool: &str,
@@ -138,27 +254,7 @@ fn eval_blackboard_tool_in_with_role(
     role: Option<&str>,
 ) -> Result<Value> {
     if tool == "read_deliverable" {
-        let id = crate::infra::harness::board::run::building_deliverable(dir)?
-            .ok_or_else(|| anyhow::anyhow!("No deliverable is currently building"))?;
-        let deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
-        let deliverable = deliverables
-            .into_iter()
-            .find(|d| d.id == id)
-            .ok_or_else(|| anyhow::anyhow!("Deliverable `{id}` not found in `backlog.yaml`"))?;
-        let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
-        let status: serde_json::Map<String, Value> = tasks
-            .iter()
-            .filter(|t| t.deliverable == id)
-            .map(|t| (t.id.clone(), t.status().as_str().into()))
-            .collect();
-        let content = serde_yaml_ng::to_string(&deliverable)
-            .context("Unable to format current deliverable")?;
-        return Ok(json!({
-            "file": crate::infra::harness::board::backlog::BACKLOG_FILE,
-            "deliverable": id,
-            "content": content,
-            "status": status,
-        }));
+        return eval_read_deliverable_in(dir);
     }
     if matches!(
         tool,
@@ -188,22 +284,7 @@ fn eval_blackboard_tool_in_with_role(
         return eval_read_execution_in(dir, arguments);
     }
     if tool == "read_increment" {
-        let Some(id) = crate::infra::harness::board::increments::planning_id(
-            &crate::infra::harness::runtime::actor::capture(),
-            dir,
-        )?
-        else {
-            return Ok(json!({"missing": "No increment yet: the specs were never locked."}));
-        };
-        let increment = crate::infra::harness::board::increments::get(dir, &id)?;
-        return Ok(json!({
-            "increment": increment.id,
-            "previous": increment.previous,
-            "added": increment.added,
-            "changed": increment.changed,
-            "removed": increment.removed,
-            "summary": increment.describe(),
-        }));
+        return eval_read_increment_in(dir);
     }
     if matches!(tool, "read_inbox" | "resolve_gap") {
         return eval_inbox_tool_in(dir, tool, arguments);
@@ -237,63 +318,9 @@ fn eval_blackboard_tool_in_with_role(
         }));
     }
     if tool.starts_with("read_") {
-        if !path.exists() {
-            let phase = crate::infra::harness::board::state::blackboard_file_phase(file)
-                .unwrap_or("unknown");
-            bail!(
-                "`{file}` has not been created yet — it will be created automatically on entering {phase}. Do not block on it: continue with the available documents."
-            );
-        }
-        let content = read_to_string(&path)
-            .with_context(|| format!("Unable to read `{}`", path.display()))?;
-        if is_template_document(dir, file, &content) {
-            return Ok(template_document_response(file));
-        }
-        if tool == "read_tasks" {
-            // The plan does not say what happened to its tasks or deliverables.
-            let tasks = crate::infra::harness::board::backlog::load_backlog(dir)?;
-            let status: serde_json::Map<String, Value> = tasks
-                .iter()
-                .map(|t| (t.id.clone(), t.status().as_str().into()))
-                .collect();
-            let all_deliverables = crate::infra::harness::board::backlog::load_deliverables(dir)?;
-            let runs = crate::infra::harness::board::run::load_deliverable_runs(dir)?;
-            let deliverables: serde_json::Map<String, Value> = all_deliverables
-                .iter()
-                .map(|d| {
-                    let st = runs.get(&d.id).map(|r| r.status).unwrap_or_default();
-                    (d.id.clone(), st.as_str().into())
-                })
-                .collect();
-            return Ok(json!({
-                "file": file,
-                "content": content,
-                "status": status,
-                "deliverables": deliverables,
-            }));
-        }
-        Ok(json!({"file": file, "content": content}))
+        eval_read_document_in(dir, &path, file, tool)
     } else {
-        if !path.exists() {
-            let phase = crate::infra::harness::board::state::blackboard_file_phase(file)
-                .unwrap_or("unknown");
-            bail!(
-                "`{file}` has not been created yet — it is initialized automatically on entering {phase} (`:plan` command). Do not try to create it yourself."
-            );
-        }
-        let body = arguments
-            .get("body")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("Missing required parameter `body` for {tool}"))?;
-        let parent = path.parent().unwrap_or(dir);
-        let file_name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        write_body(parent, &file_name, body)
-            .with_context(|| format!("Unable to write body of `{}`", path.display()))?;
-        Ok(json!({"file": file, "status": "written", "state": "preserved"}))
+        eval_write_document_in(dir, &path, file, tool, arguments)
     }
 }
 
@@ -477,77 +504,145 @@ pub(crate) fn parse_update_task_args(
 }
 
 /// Every write requires `architecture: APPROVED`, set by `finish_architecture`.
+fn req_str_arg(arguments: &Value, tool: &str, name: &str) -> Result<String> {
+    arguments
+        .get(name)
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| anyhow::anyhow!("Missing required parameter `{name}` for {tool}"))
+}
+
+fn opt_str_arg(arguments: &Value, name: &str) -> Option<String> {
+    arguments
+        .get(name)
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+fn opt_vec_arg(arguments: &Value, name: &str) -> Option<Vec<String>> {
+    arguments.get(name).and_then(|v| v.as_array()).map(|a| {
+        a.iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect::<Vec<_>>()
+    })
+}
+
+fn opt_strict_str_vec_arg(
+    arguments: &Value,
+    tool: &str,
+    name: &str,
+) -> Result<Option<Vec<String>>> {
+    let Some(val) = arguments.get(name) else {
+        return Ok(None);
+    };
+    let Some(arr) = val.as_array() else {
+        bail!("Parameter `{name}` for {tool} must be an array of strings");
+    };
+    let mut out = Vec::with_capacity(arr.len());
+    for elem in arr {
+        let Some(s) = elem.as_str() else {
+            bail!("Parameter `{name}` for {tool} must contain only strings");
+        };
+        out.push(s.to_string());
+    }
+    Ok(Some(out))
+}
+
+fn task_to_json(t: &crate::infra::harness::board::backlog::BacklogTask) -> Value {
+    json!({
+        "id": t.id,
+        "title": t.title,
+        "description": t.description,
+        "oracle": t.oracle,
+        "deliverable": t.deliverable,
+        "status": t.status().as_str(),
+        "depends_on": t.depends_on,
+        "covers": t.covers,
+        "notes": t.notes,
+        "validation_only": t.validation_only,
+        "lead_notes": t.run.lead_notes,
+        "history": t.run.history,
+        "outline": t.run.outline,
+    })
+}
+
+fn eval_deliverable_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    use crate::infra::harness::agents::control::{
+        architecture_approved, architecture_approved_for_deliverable,
+    };
+    use crate::infra::harness::board::backlog as hb;
+    let file = hb::BACKLOG_FILE;
+    if tool == "add_deliverable" {
+        if !architecture_approved(dir)? {
+            bail!(
+                "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+            );
+        }
+        let deliverable = hb::Deliverable {
+            title: opt_str_arg(arguments, "title").unwrap_or_default(),
+            description: opt_str_arg(arguments, "description").unwrap_or_default(),
+            covers: opt_vec_arg(arguments, "covers").unwrap_or_default(),
+            depends_on: opt_vec_arg(arguments, "depends_on").unwrap_or_default(),
+            explorations: opt_strict_str_vec_arg(arguments, tool, "explorations")?
+                .unwrap_or_default(),
+            acceptance: opt_str_arg(arguments, "acceptance").unwrap_or_default(),
+            commit_type: opt_str_arg(arguments, "type").unwrap_or_default(),
+            scope: opt_str_arg(arguments, "scope").unwrap_or_default(),
+            removes: opt_vec_arg(arguments, "removes").unwrap_or_default(),
+            ..Default::default()
+        };
+        let id = hb::add_deliverable(
+            &crate::infra::harness::runtime::actor::capture(),
+            dir,
+            deliverable,
+        )?;
+        return Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "added"}));
+    }
+    let id = req_str_arg(arguments, tool, "deliverable")?;
+    if !architecture_approved_for_deliverable(dir, &id)? {
+        bail!(
+            "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
+        );
+    }
+    if tool == "remove_deliverable" {
+        hb::remove_deliverable(&crate::infra::harness::runtime::actor::capture(), dir, &id)?;
+        return Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "removed"}));
+    }
+    let change = hb::DeliverableChange {
+        title: opt_str_arg(arguments, "title"),
+        description: opt_str_arg(arguments, "description"),
+        covers: opt_vec_arg(arguments, "covers"),
+        depends_on: opt_vec_arg(arguments, "depends_on"),
+        explorations: opt_strict_str_vec_arg(arguments, tool, "explorations")?,
+        acceptance: opt_str_arg(arguments, "acceptance"),
+        commit_type: opt_str_arg(arguments, "type"),
+        scope: opt_str_arg(arguments, "scope"),
+        removes: opt_vec_arg(arguments, "removes"),
+    };
+    hb::update_deliverable(
+        &crate::infra::harness::runtime::actor::capture(),
+        dir,
+        &id,
+        change,
+    )?;
+    Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "updated"}))
+}
+
 fn eval_tasks_tool_in(
     dir: &std::path::Path,
     tool: &str,
     arguments: &Value,
     role: Option<&str>,
 ) -> Result<Value> {
-    use crate::infra::harness::agents::control::{
-        architecture_approved, architecture_approved_for_deliverable,
-        architecture_approved_for_task,
-    };
+    use crate::infra::harness::agents::control::architecture_approved_for_task;
     use crate::infra::harness::board::backlog as hb;
-    let str_arg = |name: &str| -> Result<String> {
-        arguments
-            .get(name)
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .ok_or_else(|| anyhow::anyhow!("Missing required parameter `{name}` for {tool}"))
-    };
-    let opt_str_arg = |name: &str| -> Option<String> {
-        arguments
-            .get(name)
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-    };
-    let opt_vec_arg = |name: &str| -> Option<Vec<String>> {
-        arguments.get(name).and_then(|v| v.as_array()).map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect::<Vec<_>>()
-        })
-    };
-    let opt_strict_str_vec_arg = |name: &str| -> Result<Option<Vec<String>>> {
-        let Some(val) = arguments.get(name) else {
-            return Ok(None);
-        };
-        let Some(arr) = val.as_array() else {
-            bail!("Parameter `{name}` for {tool} must be an array of strings");
-        };
-        let mut out = Vec::with_capacity(arr.len());
-        for elem in arr {
-            let Some(s) = elem.as_str() else {
-                bail!("Parameter `{name}` for {tool} must contain only strings");
-            };
-            out.push(s.to_string());
-        }
-        Ok(Some(out))
-    };
-    let task_json = |t: &hb::BacklogTask| {
-        json!({
-            "id": t.id,
-            "title": t.title,
-            "description": t.description,
-            "oracle": t.oracle,
-            "deliverable": t.deliverable,
-            "status": t.status().as_str(),
-            "depends_on": t.depends_on,
-            "covers": t.covers,
-            "notes": t.notes,
-            "validation_only": t.validation_only,
-            "lead_notes": t.run.lead_notes,
-            "history": t.run.history,
-            "outline": t.run.outline,
-        })
-    };
     match tool {
         "read_task" => {
-            let id = str_arg("task_id")?;
+            let id = req_str_arg(arguments, tool, "task_id")?;
             let task = hb::read_task(dir, &id)?;
             ensure_lead_deliverable_scope(dir, role, &task.deliverable)?;
-            Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task": task_json(&task)}))
+            Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task": task_to_json(&task)}))
         }
         "update_task" => {
             let (id, change) = parse_update_task_args(arguments)?;
@@ -576,7 +671,7 @@ fn eval_tasks_tool_in(
             }))
         }
         "remove_task" => {
-            let id = str_arg("task_id")?;
+            let id = req_str_arg(arguments, tool, "task_id")?;
             if !architecture_approved_for_task(dir, &id)? {
                 bail!(
                     "`remove_task` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
@@ -586,72 +681,11 @@ fn eval_tasks_tool_in(
             Ok(json!({"tool": tool, "file": hb::BACKLOG_FILE, "task_id": id, "status": "removed"}))
         }
         "add_deliverable" | "update_deliverable" | "remove_deliverable" => {
-            let file = hb::BACKLOG_FILE;
-            if tool == "add_deliverable" {
-                if !architecture_approved(dir)? {
-                    bail!(
-                        "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
-                    );
-                }
-                let deliverable = hb::Deliverable {
-                    title: opt_str_arg("title").unwrap_or_default(),
-                    description: opt_str_arg("description").unwrap_or_default(),
-                    covers: opt_vec_arg("covers").unwrap_or_default(),
-                    depends_on: opt_vec_arg("depends_on").unwrap_or_default(),
-                    explorations: opt_strict_str_vec_arg("explorations")?.unwrap_or_default(),
-                    acceptance: opt_str_arg("acceptance").unwrap_or_default(),
-                    commit_type: opt_str_arg("type").unwrap_or_default(),
-                    scope: opt_str_arg("scope").unwrap_or_default(),
-                    removes: opt_vec_arg("removes").unwrap_or_default(),
-                    ..Default::default()
-                };
-                let id = hb::add_deliverable(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    deliverable,
-                )?;
-                return Ok(
-                    json!({"tool": tool, "file": file, "deliverable": id, "status": "added"}),
-                );
-            }
-            let id = str_arg("deliverable")?;
-            if !architecture_approved_for_deliverable(dir, &id)? {
-                bail!(
-                    "`{tool}` locked: requires `architecture: APPROVED` in `state.yaml` (call `finish_architecture` after `write_architecture`)"
-                );
-            }
-            if tool == "remove_deliverable" {
-                hb::remove_deliverable(
-                    &crate::infra::harness::runtime::actor::capture(),
-                    dir,
-                    &id,
-                )?;
-                return Ok(
-                    json!({"tool": tool, "file": file, "deliverable": id, "status": "removed"}),
-                );
-            }
-            let change = hb::DeliverableChange {
-                title: opt_str_arg("title"),
-                description: opt_str_arg("description"),
-                covers: opt_vec_arg("covers"),
-                depends_on: opt_vec_arg("depends_on"),
-                explorations: opt_strict_str_vec_arg("explorations")?,
-                acceptance: opt_str_arg("acceptance"),
-                commit_type: opt_str_arg("type"),
-                scope: opt_str_arg("scope"),
-                removes: opt_vec_arg("removes"),
-            };
-            hb::update_deliverable(
-                &crate::infra::harness::runtime::actor::capture(),
-                dir,
-                &id,
-                change,
-            )?;
-            Ok(json!({"tool": tool, "file": file, "deliverable": id, "status": "updated"}))
+            eval_deliverable_tool_in(dir, tool, arguments)
         }
         "note_task" => {
-            let id = str_arg("task_id")?;
-            let notes = opt_str_arg("notes").unwrap_or_default();
+            let id = req_str_arg(arguments, tool, "task_id")?;
+            let notes = opt_str_arg(arguments, "notes").unwrap_or_default();
             let task = hb::read_task(dir, &id)?;
             ensure_lead_deliverable_scope(dir, role, &task.deliverable)?;
             crate::infra::harness::board::run::set_lead_notes(dir, &id, &notes)?;
@@ -769,106 +803,148 @@ fn eval_read_execution_in(dir: &std::path::Path, arguments: &Value) -> Result<Va
 /// files (or only a lightweight index when `list_only` is true). With `name`, both target
 /// that single file. When `durable` is true on write, the file goes into `explorations/pinned/`
 /// and survives phase and task transitions.
-fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
-    let explorations = crate::infra::harness::board::folders::explorations_dir(
-        &crate::infra::harness::runtime::actor::capture(),
-        dir,
-    );
-    let pinned = crate::infra::harness::board::folders::pinned_explorations_dir(dir);
-    let name = arguments
-        .get("name")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    if let Some(n) = &name
-        && (n.contains('/') || n.contains("..") || n.is_empty())
-    {
-        bail!("Invalid `name` for {tool}: must be a plain file name without `/` or `..`");
+fn read_single_exploration(
+    explorations: &std::path::Path,
+    pinned: &std::path::Path,
+    name: &str,
+    requested_durable: Option<bool>,
+) -> Result<Value> {
+    let ephemeral_path = explorations.join(format!("{name}.md"));
+    let pinned_path = pinned.join(format!("{name}.md"));
+    let (path, label, durable) = match requested_durable {
+        Some(true) if pinned_path.exists() => {
+            (pinned_path, format!("explorations/pinned/{name}.md"), true)
+        }
+        Some(true) => bail!("`explorations/pinned/{name}.md` does not exist yet."),
+        Some(false) | None if ephemeral_path.exists() => {
+            (ephemeral_path, format!("explorations/{name}.md"), false)
+        }
+        None if pinned_path.exists() => {
+            (pinned_path, format!("explorations/pinned/{name}.md"), true)
+        }
+        Some(false) | None => bail!("`explorations/{name}.md` does not exist yet."),
+    };
+    let content =
+        read_to_string(&path).with_context(|| format!("Unable to read `{}`", path.display()))?;
+    Ok(json!({"file": label, "name": name, "durable": durable, "content": content}))
+}
+
+fn collect_exploration_entries(
+    explorations: &std::path::Path,
+    pinned: &std::path::Path,
+    include_durable: bool,
+) -> Result<Vec<(std::path::PathBuf, String, bool)>> {
+    let mut entries: Vec<(std::path::PathBuf, String, bool)> = list_md_files(explorations)?
+        .into_iter()
+        .map(|p| {
+            let label = p.file_name().unwrap().to_string_lossy().to_string();
+            (p, label, false)
+        })
+        .collect();
+    if include_durable && pinned != explorations && pinned.is_dir() {
+        entries.extend(list_md_files(pinned)?.into_iter().map(|p| {
+            let label = format!("pinned/{}", p.file_name().unwrap().to_string_lossy());
+            (p, label, true)
+        }));
     }
-    if tool == "read_exploration" {
-        std::fs::create_dir_all(&explorations)
-            .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
-        if let Some(n) = &name {
-            let ephemeral_path = explorations.join(format!("{n}.md"));
-            let pinned_path = pinned.join(format!("{n}.md"));
-            let requested_durable = arguments.get("durable").and_then(|v| v.as_bool());
-            let (path, label, durable) = match requested_durable {
-                Some(true) if pinned_path.exists() => {
-                    (pinned_path, format!("explorations/pinned/{n}.md"), true)
-                }
-                Some(true) => bail!("`explorations/pinned/{n}.md` does not exist yet."),
-                Some(false) | None if ephemeral_path.exists() => {
-                    (ephemeral_path, format!("explorations/{n}.md"), false)
-                }
-                None if pinned_path.exists() => {
-                    (pinned_path, format!("explorations/pinned/{n}.md"), true)
-                }
-                Some(false) | None => bail!("`explorations/{n}.md` does not exist yet."),
-            };
-            let content = read_to_string(&path)
-                .with_context(|| format!("Unable to read `{}`", path.display()))?;
-            return Ok(json!({"file": label, "name": n, "durable": durable, "content": content}));
-        }
-        let include_durable = arguments
-            .get("include_durable")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-        let mut entries: Vec<(std::path::PathBuf, String, bool)> = list_md_files(&explorations)?
+    Ok(entries)
+}
+
+fn build_exploration_index(entries: &[(std::path::PathBuf, String, bool)]) -> Result<Vec<Value>> {
+    let mut index = Vec::with_capacity(entries.len());
+    for (p, label, durable) in entries {
+        let body =
+            read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
+        let heading = body
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(120)
+            .collect::<String>();
+        let stem = p
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        index.push(json!({
+            "name": stem,
+            "file": label,
+            "heading": heading,
+            "durable": durable,
+        }));
+    }
+    Ok(index)
+}
+
+fn next_exploration_filename(explorations: &std::path::Path, pinned: &std::path::Path) -> String {
+    let mut max_n = 0usize;
+    for dir_to_scan in [explorations, pinned] {
+        for entry in std::fs::read_dir(dir_to_scan)
             .into_iter()
-            .map(|p| {
-                let label = p.file_name().unwrap().to_string_lossy().to_string();
-                (p, label, false)
-            })
-            .collect();
-        if include_durable && pinned != explorations && pinned.is_dir() {
-            entries.extend(list_md_files(&pinned)?.into_iter().map(|p| {
-                let label = format!("pinned/{}", p.file_name().unwrap().to_string_lossy());
-                (p, label, true)
-            }));
-        }
-        let file_names: Vec<String> = entries.iter().map(|(_, label, _)| label.clone()).collect();
-        if arguments
-            .get("list_only")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
+            .flatten()
+            .flatten()
         {
-            let mut index = Vec::with_capacity(entries.len());
-            for (p, label, durable) in &entries {
-                let body = read_to_string(p)
-                    .with_context(|| format!("Unable to read `{}`", p.display()))?;
-                let heading = body
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-                    .unwrap_or("")
-                    .chars()
-                    .take(120)
-                    .collect::<String>();
-                let stem = p
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string();
-                index.push(json!({
-                    "name": stem,
-                    "file": label,
-                    "heading": heading,
-                    "durable": durable,
-                }));
+            if let Some(fname) = entry.file_name().to_str()
+                && let Some(rest) = fname
+                    .strip_prefix("explorations-")
+                    .and_then(|r| r.strip_suffix(".md"))
+                && let Ok(n) = rest.parse::<usize>()
+            {
+                max_n = max_n.max(n);
             }
-            return Ok(json!({"file": "explorations/", "files": file_names, "index": index}));
         }
-        let mut content = String::new();
-        for (p, label, _) in &entries {
-            let body =
-                read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
-            content.push_str(&format!("## {label}\n\n{body}"));
-            if !body.ends_with('\n') {
-                content.push('\n');
-            }
+    }
+    format!("explorations-{}.md", max_n + 1)
+}
+
+fn read_exploration_in(
+    explorations: &std::path::Path,
+    pinned: &std::path::Path,
+    name: Option<&str>,
+    arguments: &Value,
+) -> Result<Value> {
+    std::fs::create_dir_all(explorations)
+        .with_context(|| format!("Unable to create `{}`", explorations.display()))?;
+    if let Some(n) = name {
+        let requested_durable = arguments.get("durable").and_then(|v| v.as_bool());
+        return read_single_exploration(explorations, pinned, n, requested_durable);
+    }
+    let include_durable = arguments
+        .get("include_durable")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let entries = collect_exploration_entries(explorations, pinned, include_durable)?;
+    let file_names: Vec<String> = entries.iter().map(|(_, label, _)| label.clone()).collect();
+    if arguments
+        .get("list_only")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        let index = build_exploration_index(&entries)?;
+        return Ok(json!({"file": "explorations/", "files": file_names, "index": index}));
+    }
+    let mut content = String::new();
+    for (p, label, _) in &entries {
+        let body =
+            read_to_string(p).with_context(|| format!("Unable to read `{}`", p.display()))?;
+        content.push_str(&format!("## {label}\n\n{body}"));
+        if !body.ends_with('\n') {
             content.push('\n');
         }
-        return Ok(json!({"file": "explorations/", "files": file_names, "content": content}));
+        content.push('\n');
     }
+    Ok(json!({"file": "explorations/", "files": file_names, "content": content}))
+}
+
+fn write_exploration_in(
+    explorations: &std::path::Path,
+    pinned: &std::path::Path,
+    name: Option<&str>,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value> {
     let body = arguments
         .get("body")
         .and_then(|v| v.as_str())
@@ -877,31 +953,12 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         .get("durable")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let target_dir = if durable { &pinned } else { &explorations };
+    let target_dir = if durable { pinned } else { explorations };
     std::fs::create_dir_all(target_dir)
         .with_context(|| format!("Unable to create `{}`", target_dir.display()))?;
-    let file_name = match &name {
+    let file_name = match name {
         Some(n) => format!("{n}.md"),
-        None => {
-            let mut max_n = 0usize;
-            for dir_to_scan in [&explorations, &pinned] {
-                for entry in std::fs::read_dir(dir_to_scan)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                {
-                    if let Some(fname) = entry.file_name().to_str()
-                        && let Some(rest) = fname
-                            .strip_prefix("explorations-")
-                            .and_then(|r| r.strip_suffix(".md"))
-                        && let Ok(n) = rest.parse::<usize>()
-                    {
-                        max_n = max_n.max(n);
-                    }
-                }
-            }
-            format!("explorations-{}.md", max_n + 1)
-        }
+        None => next_exploration_filename(explorations, pinned),
     };
     let path = target_dir.join(&file_name);
     std::fs::write(&path, body.trim_start_matches('\n'))
@@ -912,6 +969,25 @@ fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value
         format!("explorations/{file_name}")
     };
     Ok(json!({"file": file_label, "durable": durable, "status": "written"}))
+}
+
+fn eval_exploration_tool_in(dir: &std::path::Path, tool: &str, arguments: &Value) -> Result<Value> {
+    let explorations = crate::infra::harness::board::folders::explorations_dir(
+        &crate::infra::harness::runtime::actor::capture(),
+        dir,
+    );
+    let pinned = crate::infra::harness::board::folders::pinned_explorations_dir(dir);
+    let name = arguments.get("name").and_then(|v| v.as_str());
+    if let Some(n) = name
+        && (n.contains('/') || n.contains("..") || n.is_empty())
+    {
+        bail!("Invalid `name` for {tool}: must be a plain file name without `/` or `..`");
+    }
+    if tool == "read_exploration" {
+        read_exploration_in(&explorations, &pinned, name, arguments)
+    } else {
+        write_exploration_in(&explorations, &pinned, name, tool, arguments)
+    }
 }
 
 fn list_md_files(dir: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {

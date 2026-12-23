@@ -971,6 +971,54 @@ async fn delegate(
     output
 }
 
+fn undo_tester_copy_changes(
+    context: &AppContext,
+    call: &ToolCall,
+    copy: Option<&TesterCopy>,
+) -> Result<Option<String>> {
+    let undone = match copy {
+        Some(copy) if call.name != "run_read" => Some(undo_changes(
+            copy.original(),
+            &Snapshot::take(copy.root())?,
+        )?),
+        _ => None,
+    };
+    let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
+    if let Some(files) = &undone {
+        say!(
+            Warning,
+            "_tester may only add tests. Put back in its copy: {files}"
+        );
+        log_tool_event(context, "outside_tests", call, files);
+    }
+    Ok(undone)
+}
+
+fn record_shell_copy_output(
+    call: &ToolCall,
+    line: &str,
+    copy: Option<&TesterCopy>,
+    undone: Option<String>,
+    output: &mut Value,
+) -> Result<()> {
+    if let Some(files) = undone {
+        output["undone"] = format!(
+            "{files}: put back as before, as you may only add tests. If the program is wrong \
+             or incomplete, do not fix it: report it, with a test that fails if possible."
+        )
+        .into();
+    }
+    if let Some(copy) = copy
+        && call.name == "run_oracle"
+    {
+        copy.record_run(line, output);
+        if is_test_run(&call.name, output) {
+            set_tester_ran_tests(&project_harness_dir()?, true)?;
+        }
+    }
+    Ok(())
+}
+
 async fn eval_shell_command(
     context: &AppContext,
     call: &ToolCall,
@@ -1047,38 +1095,9 @@ async fn eval_shell_command(
     if let Some(problem) = &problem {
         say!(Warning, "{problem}.");
     }
-    let undone = match &copy {
-        Some(copy) if call.name != "run_read" => Some(undo_changes(
-            copy.original(),
-            &Snapshot::take(copy.root())?,
-        )?),
-        _ => None,
-    };
-    let undone = undone.filter(|v| !v.is_empty()).map(|v| v.join(", "));
-    if let Some(files) = &undone {
-        say!(
-            Warning,
-            "_tester may only add tests. Put back in its copy: {files}"
-        );
-        log_tool_event(context, "outside_tests", call, files);
-    }
+    let undone = undo_tester_copy_changes(context, call, copy.as_deref())?;
     let mut output = result?;
-    if let Some(files) = undone {
-        output["undone"] = format!(
-            "{files}: put back as before, as you may only add tests. If the program is wrong \
-             or incomplete, do not fix it: report it, with a test that fails if possible."
-        )
-        .into();
-    }
-    if let Some(copy) = &copy
-        && call.name == "run_oracle"
-    {
-        copy.record_run(&line, &output);
-        let is_run = is_test_run(&call.name, &output);
-        if is_run {
-            set_tester_ran_tests(&project_harness_dir()?, true)?;
-        }
-    }
+    record_shell_copy_output(call, &line, copy.as_deref(), undone, &mut output)?;
     if let Some(problem) = problem {
         output["error"] = problem.into();
     }

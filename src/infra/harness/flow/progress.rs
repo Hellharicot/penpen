@@ -32,23 +32,13 @@ pub fn current_snapshot() -> Option<HarnessProgress> {
 }
 
 /// Pure filesystem reader for macro progress (used directly in unit tests).
-pub fn snapshot_from(
+fn build_increment_progress(
     dir: &Path,
     plan_running: bool,
     active_increment: Option<&str>,
-    build_running: bool,
-) -> HarnessProgress {
-    let specs = load_specs_yaml(dir).unwrap_or_default();
-    let specs_objectives = specs.objectives.len();
-    let state = load_state(dir).unwrap_or_default();
-    let specs_locked = state.specs.as_ref().and_then(|s| s.status) == Some(Status::Locked);
-    let audit_passed = state
-        .audit
-        .as_ref()
-        .and_then(|a| a.gate)
-        .is_some_and(Gate::is_passed);
-
-    let increments = load_increments(dir)
+    audit_passed: bool,
+) -> Vec<IncrementProgress> {
+    load_increments(dir)
         .unwrap_or_default()
         .into_iter()
         .map(|inc| {
@@ -76,29 +66,37 @@ pub fn snapshot_from(
                 objectives_count,
             }
         })
-        .collect();
+        .collect()
+}
 
+fn deliverable_stage(
+    run: Option<&crate::infra::harness::board::run::DeliverableRun>,
+) -> DeliverableStage {
+    match run {
+        Some(r) if r.merged => DeliverableStage::Merged,
+        Some(r) => match r.status {
+            DeliverableStatus::Drafting => DeliverableStage::Drafting,
+            DeliverableStatus::Planned => DeliverableStage::Planned,
+            DeliverableStatus::Stale => DeliverableStage::Stale,
+            DeliverableStatus::Superseded => DeliverableStage::Superseded,
+            DeliverableStatus::Building => DeliverableStage::Building,
+            DeliverableStatus::Built => DeliverableStage::Built,
+            DeliverableStatus::Done => DeliverableStage::Done,
+            DeliverableStatus::Reviewing => DeliverableStage::Reviewing,
+            DeliverableStatus::Reviewed => DeliverableStage::Reviewed,
+        },
+        None => DeliverableStage::Planned,
+    }
+}
+
+fn build_deliverable_progress(dir: &Path) -> Vec<DeliverableProgress> {
     let task_runs = load_runs(dir).unwrap_or_default();
     let deliv_runs = load_deliverable_runs(dir).unwrap_or_default();
-    let deliverables: Vec<DeliverableProgress> = load_deliverables(dir)
+    load_deliverables(dir)
         .unwrap_or_default()
         .into_iter()
         .map(|d| {
-            let stage = match deliv_runs.get(&d.id) {
-                Some(r) if r.merged => DeliverableStage::Merged,
-                Some(r) => match r.status {
-                    DeliverableStatus::Drafting => DeliverableStage::Drafting,
-                    DeliverableStatus::Planned => DeliverableStage::Planned,
-                    DeliverableStatus::Stale => DeliverableStage::Stale,
-                    DeliverableStatus::Superseded => DeliverableStage::Superseded,
-                    DeliverableStatus::Building => DeliverableStage::Building,
-                    DeliverableStatus::Built => DeliverableStage::Built,
-                    DeliverableStatus::Done => DeliverableStage::Done,
-                    DeliverableStatus::Reviewing => DeliverableStage::Reviewing,
-                    DeliverableStatus::Reviewed => DeliverableStage::Reviewed,
-                },
-                None => DeliverableStage::Planned,
-            };
+            let stage = deliverable_stage(deliv_runs.get(&d.id));
             let mut marked_active = false;
             let tasks: Vec<TaskProgress> = d
                 .tasks
@@ -148,10 +146,14 @@ pub fn snapshot_from(
                 tasks,
             }
         })
-        .collect();
+        .collect()
+}
 
-    let objectives: Vec<ObjectiveProgress> = specs
-        .objectives
+fn build_objective_progress(
+    specs_objectives: Vec<crate::infra::harness::board::specs::SpecObjective>,
+    deliverables: &[DeliverableProgress],
+) -> Vec<ObjectiveProgress> {
+    specs_objectives
         .into_iter()
         .map(|obj| {
             let covering: Vec<&DeliverableProgress> = deliverables
@@ -181,7 +183,28 @@ pub fn snapshot_from(
                 stage,
             }
         })
-        .collect();
+        .collect()
+}
+
+pub fn snapshot_from(
+    dir: &Path,
+    plan_running: bool,
+    active_increment: Option<&str>,
+    build_running: bool,
+) -> HarnessProgress {
+    let specs = load_specs_yaml(dir).unwrap_or_default();
+    let specs_objectives = specs.objectives.len();
+    let state = load_state(dir).unwrap_or_default();
+    let specs_locked = state.specs.as_ref().and_then(|s| s.status) == Some(Status::Locked);
+    let audit_passed = state
+        .audit
+        .as_ref()
+        .and_then(|a| a.gate)
+        .is_some_and(Gate::is_passed);
+
+    let increments = build_increment_progress(dir, plan_running, active_increment, audit_passed);
+    let deliverables = build_deliverable_progress(dir);
+    let objectives = build_objective_progress(specs.objectives, &deliverables);
 
     let review_verdict = state.review.as_ref().and_then(|r| r.verdict);
     let all_deliverables_done =
