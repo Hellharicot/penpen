@@ -7,7 +7,6 @@
 )]
 
 mod base;
-mod commands;
 mod domain;
 mod infra;
 mod ui;
@@ -160,11 +159,11 @@ impl TuiQuitPlan for MainTuiQuitPlan {
     }
 }
 
-fn to_tui_flow(flow: crate::commands::Flow) -> TuiFlow {
+fn to_tui_flow(flow: crate::infra::commands::Flow) -> TuiFlow {
     match flow {
-        crate::commands::Flow::Continue => TuiFlow::Continue,
-        crate::commands::Flow::Silent => TuiFlow::Silent,
-        crate::commands::Flow::Quit(kind) => TuiFlow::Quit(kind),
+        crate::infra::commands::Flow::Continue => TuiFlow::Continue,
+        crate::infra::commands::Flow::Silent => TuiFlow::Silent,
+        crate::infra::commands::Flow::Quit(kind) => TuiFlow::Quit(kind),
     }
 }
 
@@ -302,7 +301,9 @@ impl TuiContext for MainTuiContext {
         &self,
         abort_signal: crate::base::AbortSignal,
     ) -> TuiFuture<'_, Result<()>> {
-        Box::pin(async move { crate::commands::manage_attachments(&self.0, abort_signal).await })
+        Box::pin(
+            async move { crate::infra::commands::manage_attachments(&self.0, abort_signal).await },
+        )
     }
 
     fn run_repl_command_flow(
@@ -312,7 +313,7 @@ impl TuiContext for MainTuiContext {
     ) -> TuiFuture<'_, Result<TuiFlow>> {
         let line = line.to_string();
         Box::pin(async move {
-            crate::commands::run_repl_command_flow(&self.0, abort_signal, &line)
+            crate::infra::commands::run_repl_command_flow(&self.0, abort_signal, &line)
                 .await
                 .map(to_tui_flow)
         })
@@ -323,7 +324,7 @@ impl TuiContext for MainTuiContext {
         abort_signal: crate::base::AbortSignal,
         line: &str,
     ) -> Result<TuiFlow> {
-        crate::commands::run_plain_command(&self.0, abort_signal, line).map(to_tui_flow)
+        crate::infra::commands::run_plain_command(&self.0, abort_signal, line).map(to_tui_flow)
     }
 
     fn send_message(
@@ -332,7 +333,9 @@ impl TuiContext for MainTuiContext {
         text: &str,
     ) -> TuiFuture<'_, Result<()>> {
         let text = text.to_string();
-        Box::pin(async move { crate::commands::send_message(&self.0, abort_signal, &text).await })
+        Box::pin(
+            async move { crate::infra::commands::send_message(&self.0, abort_signal, &text).await },
+        )
     }
 
     fn complete_line(
@@ -341,7 +344,7 @@ impl TuiContext for MainTuiContext {
         byte_pos: usize,
     ) -> Option<Vec<crate::domain::commands::completion::CompletionCandidate>> {
         let conv = self.0.conversation.try_read()?;
-        Some(crate::commands::complete_line(&conv, line, byte_pos))
+        Some(crate::infra::commands::complete_line(&conv, line, byte_pos))
     }
 
     fn enter_dev_mode(&self) -> TuiFuture<'_, Result<()>> {
@@ -519,8 +522,8 @@ fn tui_services() -> TuiServices {
             Box::pin(async move { model_picker::sync_on_startup(&settings).await })
         }),
         extract_at_mentions: Arc::new(crate::infra::sys::files::extract_at_mention_paths),
-        complete_at_mention: Arc::new(crate::commands::complete_at_mention),
-        complete_inline_path: Arc::new(crate::commands::complete_inline_path),
+        complete_at_mention: Arc::new(crate::infra::commands::complete_at_mention),
+        complete_inline_path: Arc::new(crate::infra::commands::complete_inline_path),
         harness: Arc::new(MainTuiHarness),
     }
 }
@@ -601,7 +604,8 @@ async fn run(config: AppContext, cli: Cli, first_message: Option<String>) -> Res
     if let Some(text) = first_message {
         let input = Input::from_str(&config, &text, None);
         ui_port::say!(Dim, ">> {}", input.summary());
-        if let Err(err) = crate::commands::send_message(&config, create_abort_signal(), &text).await
+        if let Err(err) =
+            crate::infra::commands::send_message(&config, create_abort_signal(), &text).await
         {
             render_error(err);
         }

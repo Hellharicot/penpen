@@ -1389,8 +1389,10 @@ mod tests {
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
             InputAction::RequestCompletion
         );
-        let items =
-            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+        let items = input.fallback_completions(
+            StateFlags::empty(),
+            &crate::infra::commands::complete_inline_path,
+        );
         input.set_completions(items);
         assert_eq!(input.text(), ":stats ");
 
@@ -1572,8 +1574,10 @@ mod tests {
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
             InputAction::RequestCompletion
         );
-        let cands =
-            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+        let cands = input.fallback_completions(
+            StateFlags::empty(),
+            &crate::infra::commands::complete_inline_path,
+        );
         assert_eq!(cands.len(), 1);
         input.set_completions(cands);
         assert_eq!(input.text(), "First line\nCheck src/main.rs ");
@@ -1632,8 +1636,10 @@ mod tests {
         assert_eq!(input.text(), "Explain @m");
 
         // Live completion does not auto-replace a single match until Tab/Enter
-        let cands =
-            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+        let cands = input.fallback_completions(
+            StateFlags::empty(),
+            &crate::infra::commands::complete_inline_path,
+        );
         assert!(!cands.is_empty());
         input.set_completions_live(vec![cands[0].clone()]);
         assert!(input.completion.is_some());
@@ -1644,8 +1650,10 @@ mod tests {
     fn at_mention_tab_funnels_step_by_step_like_zsh() {
         let mut input = InputBox::new(EditStyle::Emacs);
         let refresh = |input: &mut InputBox| {
-            let cands = input
-                .fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+            let cands = input.fallback_completions(
+                StateFlags::empty(),
+                &crate::infra::commands::complete_inline_path,
+            );
             input.set_completions_live(cands);
         };
 
@@ -1719,16 +1727,20 @@ mod tests {
                 input.handle_key(key(KeyCode::Char(ch)), StateFlags::empty()),
                 InputAction::LiveComplete
             );
-            let cands = input
-                .fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+            let cands = input.fallback_completions(
+                StateFlags::empty(),
+                &crate::infra::commands::complete_inline_path,
+            );
             input.set_completions_live(cands);
         }
         // `Cargo.lock` and `Cargo.toml` share `@Cargo.` -> first Tab extends to `@Cargo.`
         let action = input.handle_key(key(KeyCode::Tab), StateFlags::empty());
         assert_eq!(action, InputAction::LiveComplete);
         assert_eq!(input.text(), "@Cargo.");
-        let cands =
-            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+        let cands = input.fallback_completions(
+            StateFlags::empty(),
+            &crate::infra::commands::complete_inline_path,
+        );
         input.set_completions_live(cands);
 
         // Typing `t` narrows to `Cargo.toml`, then Tab inserts `@Cargo.toml `
@@ -1736,8 +1748,10 @@ mod tests {
             input.handle_key(key(KeyCode::Char('t')), StateFlags::empty()),
             InputAction::LiveComplete
         );
-        let cands =
-            input.fallback_completions(StateFlags::empty(), &crate::commands::complete_inline_path);
+        let cands = input.fallback_completions(
+            StateFlags::empty(),
+            &crate::infra::commands::complete_inline_path,
+        );
         input.set_completions_live(cands);
         assert_eq!(
             input.handle_key(key(KeyCode::Tab), StateFlags::empty()),
