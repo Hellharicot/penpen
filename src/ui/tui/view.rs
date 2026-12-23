@@ -919,7 +919,10 @@ fn draw_progress_sidebar(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "view rendering helper takes layout rectangles and display flags directly"
+)]
 fn progress_header_line(
     title: &str,
     ratio: f32,
@@ -1455,7 +1458,10 @@ fn draw_plan_overlay(frame: &mut Frame, app: &mut TuiApp, area: Rect) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "view rendering helper takes layout rectangles and display flags directly"
+)]
 fn push_wrapped_item_header(
     out: &mut Vec<RatLine<'static>>,
     max_w: usize,
@@ -2449,7 +2455,10 @@ fn push_text_with_sep(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "view rendering helper takes layout rectangles and display flags directly"
+)]
 fn build_status_spans(
     segments: &[(String, StatusSegment)],
     style_name: &str,

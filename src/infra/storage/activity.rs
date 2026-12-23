@@ -128,7 +128,10 @@ pub fn preview(value: &Value, max_chars: usize) -> String {
 }
 
 /// Logs an event to an explicit directory with explicit `subject` and `role`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat CSV activity log columns"
+)]
 pub fn log_event_in(
     dir: &Path,
     subject: &str,

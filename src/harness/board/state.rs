@@ -434,7 +434,10 @@ pub fn write_body(dir: &Path, file: &str, body: &str) -> Result<()> {
     record_checksum(dir, file)
 }
 
-#[allow(clippy::enum_variant_names)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "variant names match persisted phase identifiers"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Phase1Spec,

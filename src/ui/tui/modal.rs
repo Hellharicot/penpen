@@ -1158,7 +1158,10 @@ impl ActiveModal {
 
 /// Renders a clean, syntax-colored, scrollable unified diff inside `area`.
 /// Returns `(visible_height, max_scroll)`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "rendering helper takes layout and style parameters directly"
+)]
 pub fn render_diff_window(
     frame: &mut Frame,
     area: Rect,
@@ -1282,7 +1285,10 @@ pub fn render_diff_window(
 
 /// Renders a clean, scrollable text/data viewer window (used for `:help`, `:info`, `:stats`,
 /// `:set`, `:auto`, `:agent show`, `:session show`).
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "rendering helper takes layout and style parameters directly"
+)]
 fn render_text_window(
     frame: &mut Frame,
     area: Rect,

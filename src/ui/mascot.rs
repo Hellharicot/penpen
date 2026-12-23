@@ -91,19 +91,40 @@ pub fn face(elapsed: Duration) -> String {
 }
 
 /// Step cadence for the TUI pacing animation.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub const PACE_STEP: Duration = Duration::from_millis(340);
 /// Wing flap cadence when PenPen flaps its wings.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub const FLAP_STEP: Duration = Duration::from_millis(140);
 /// Head-shake cadence when PenPen shakes off water droplets.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub const SHAKE_STEP: Duration = Duration::from_millis(95);
 /// Foot-tapping (trépignement) cadence when PenPen taps its feet in place.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub const TAP_STEP: Duration = Duration::from_millis(140);
 /// Dot cadence for the `. .. ...` thought bubble next to the penguin's head.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub const BUBBLE_STEP: Duration = Duration::from_millis(420);
 /// Total duration of the happy victory jump when a turn finishes.
 pub const CELEBRATE_DURATION: Duration = Duration::from_millis(820);
@@ -394,7 +415,10 @@ fn center_art_scene(canvas_w: usize, art: [String; 4], width: usize) -> [SceneRo
 }
 
 /// Idle 4-line TUI scene: the penguin centered inside `canvas_w` with its mug.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub fn still_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
     still_scene_at(canvas_w, eye, 0)
 }
@@ -405,14 +429,20 @@ pub fn still_scene_at(canvas_w: usize, eye: Eye, pos_offset: i8) -> [SceneRow; 4
 }
 
 /// Wing-flapping 4-line TUI scene (`u` <-> `^`).
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub fn flap_scene(canvas_w: usize, elapsed: Duration, eye: Eye) -> [SceneRow; 4] {
     let wing_up = (elapsed.as_millis() / FLAP_STEP.as_millis()).is_multiple_of(2);
     center_art_scene(canvas_w, flap_art(wing_up, eye), STILL_WIDTH)
 }
 
 /// Foot-tapping (`trépigner`) 4-line TUI scene in place.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub fn tapping_scene(
     canvas_w: usize,
     elapsed: Duration,
@@ -523,7 +553,13 @@ impl IdleSchedule {
         }
     }
 
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "kept as part of the mascot animation/drawing palette"
+        )
+    )]
     pub fn reset(&mut self) {
         self.current = None;
     }
@@ -1647,7 +1683,10 @@ pub fn comic_bubble_lines(
 
 /// 4-line TUI scene: the penguin with its mug and a `(text)` thought bubble beside its head.
 /// Falls back to a shorter form if `canvas_w` is too narrow to fit `text`.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept as part of the mascot animation/drawing palette"
+)]
 pub fn thought_scene(canvas_w: usize, text: &str, eye: Eye) -> [SceneRow; 4] {
     thought_scene_at(canvas_w, text, eye, 0)
 }
@@ -1708,7 +1747,13 @@ pub fn thought_scene_at(canvas_w: usize, text: &str, eye: Eye, pos_offset: i8) -
 }
 
 /// Question 4-line TUI scene: the penguin with its mug and a `(?)` thought bubble beside its head.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub fn asking_scene(canvas_w: usize, eye: Eye) -> [SceneRow; 4] {
     asking_scene_at(canvas_w, eye, 0)
 }
@@ -1720,7 +1765,13 @@ pub fn asking_scene_at(canvas_w: usize, eye: Eye, pos_offset: i8) -> [SceneRow; 
 
 /// Wake-up jump scene when PenPen is roused from idle/sleep: a quick startled hop
 /// (`airborne = true`, wing raised `/^  )`) followed by a calm landing back to its normal mug pose.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub fn wakeup_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
     wakeup_scene_at(canvas_w, elapsed, 0)
 }
@@ -1782,7 +1833,13 @@ pub fn wakeup_scene_at(
 
 /// Victory jump scene when PenPen finishes a turn: happy `( ^ >` face and flapping wings
 /// (`/u  )` <-> `/^  )`). Returns the 4-line scene and whether the penguin is currently airborne.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub fn celebrate_scene(canvas_w: usize, elapsed: Duration) -> ([SceneRow; 4], bool) {
     celebrate_scene_with(canvas_w, elapsed, CelebrateStyle::default())
 }
@@ -2090,7 +2147,13 @@ pub fn walking_frame_scene(canvas_w: usize, frame: WalkFrame) -> [SceneRow; 4] {
 
 /// Loading 4-line TUI scene: the penguin paces back and forth (turning around at each end)
 /// with a `. .. ...` thought bubble beside its head.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub fn walking_scene(canvas_w: usize, elapsed: Duration, eye: Eye) -> [SceneRow; 4] {
     let step = (elapsed.as_millis() / PACE_STEP.as_millis()) as usize;
     let foot = step % 2;
@@ -2204,7 +2267,13 @@ pub fn waiting(elapsed: Duration, text: &str) -> String {
 
 /// A step of the walk, with `text` next to its body. For the terminal UI, where the penguin
 /// has a place of its own.
-#[allow(dead_code)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "kept as part of the mascot animation/drawing palette"
+    )
+)]
 pub fn walking(step: usize, text: &str) -> Vec<String> {
     let frame = WALK[step % 2];
     let side = ["", "", text, ""];

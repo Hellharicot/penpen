@@ -438,6 +438,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(unsafe_code, reason = "clears TAVILY_API_KEY for isolated unit test")]
     async fn plain_call_evaluates_requested_tools() {
         unsafe { std::env::remove_var("TAVILY_API_KEY") };
         let reply = ChatCompletionsOutput {
@@ -454,6 +455,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(unsafe_code, reason = "clears TAVILY_API_KEY for isolated unit test")]
     async fn streaming_call_returns_text_records_usage_and_evaluates_tools() {
         unsafe { std::env::remove_var("TAVILY_API_KEY") };
         let reply = ChatCompletionsOutput {

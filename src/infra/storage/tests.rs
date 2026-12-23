@@ -243,6 +243,10 @@ code:
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "sets test-only env var for config precedence check"
+)]
 fn environment_variables_win_over_the_file() {
     let with = |name: &str, value: &str, config: &str| {
         unsafe { std::env::set_var(name, value) };
@@ -299,6 +303,10 @@ fn provider_entry_separates_shared_fields_from_settings() {
 }
 
 #[test]
+#[expect(
+    unsafe_code,
+    reason = "sets test-only env var for provider precedence check"
+)]
 fn environment_wins_over_the_provider_entry() {
     let entry = provider_entry("type: openai\nname: env-test\napi_key: file\n");
     unsafe { std::env::set_var("ENV_TEST_API_KEY", "env") };

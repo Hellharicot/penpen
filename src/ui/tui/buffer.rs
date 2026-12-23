@@ -1454,7 +1454,10 @@ fn render_code_box(
     out.push(RenderedLine::chrome(bottom_line));
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal buffer helper takes display parameters directly"
+)]
 fn render_tool_call(
     name: &str,
     detail: &str,

@@ -17,7 +17,10 @@ pub enum Eye {
     Happy,
     Surprised,
     KnockedOut,
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "reserved mascot eye expression")
+    )]
     Money,
     PokerFace,
     Annoyed,

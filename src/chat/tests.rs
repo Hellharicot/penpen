@@ -448,6 +448,7 @@ fn test_use_session_switches_without_saving() {
 }
 
 /// Runs with a folder of sessions of its own.
+#[expect(unsafe_code, reason = "sets test-only PENPEN_SESSIONS_DIR env var")]
 fn with_sessions(tag: &str, test: impl FnOnce(&std::path::Path, &mut Conversation)) {
     let base = std::env::temp_dir().join(format!("penpen-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
@@ -491,6 +492,7 @@ fn a_session_stays_in_the_folder_of_sessions() {
 }
 
 #[test]
+#[expect(unsafe_code, reason = "sets test-only PENPEN_AGENTS_DIR env var")]
 fn an_agent_stays_in_the_folder_of_agents() {
     let base = std::env::temp_dir().join(format!("penpen-agent-names-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);

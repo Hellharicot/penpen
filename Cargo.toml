@@ -77,6 +77,20 @@ lto = true
 strip = true
 opt-level = 3
 
+[lints.cargo]
+unused_dependencies = "deny"
+
 [lints.clippy]
 wildcard_imports = "deny"
 enum_glob_use = "deny"
+too_many_arguments = "warn"
+too_many_lines = "warn"
+type_complexity = "warn"
+struct_excessive_bools = "warn"
+fn_params_excessive_bools = "warn"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
+[lints.rust]
+unsafe_code = "deny"
+unfulfilled_lint_expectations = "deny"

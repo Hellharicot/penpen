@@ -371,6 +371,13 @@ impl Runner<'_> {
             .collect()
     }
 
+    #[cfg_attr(
+        unix,
+        expect(
+            unsafe_code,
+            reason = "kills detached child process group via libc::kill"
+        )
+    )]
     fn kill(&self, children: &mut [Option<Child>]) {
         #[cfg(unix)]
         if !self.is_approved {
@@ -406,6 +413,7 @@ pub use crate::infra::sys::detach;
 
 /// Leaves the child to be waited for, so that its id is not given to another process.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "checks child exit status via libc::waitid")]
 fn has_exited(child: &mut Child) -> Result<bool> {
     // SAFETY: `info` is a plain structure that `waitid` fills. Its pid stays 0 when the
     // child is still running.
@@ -575,6 +583,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        unsafe_code,
+        reason = "sets test-only env var for command runner check"
+    )]
     async fn only_approved_commands_get_the_keys() {
         // SAFETY: no other test reads this variable.
         unsafe { std::env::set_var("PENPEN_RUNNER_API_KEY", "secret") };

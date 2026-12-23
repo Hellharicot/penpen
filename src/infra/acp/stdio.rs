@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use std::fs::File;
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "redirects stdin/stdout via libc::dup2")]
 pub fn take() -> Result<(File, File)> {
     use std::os::fd::AsFd;
 
@@ -23,6 +24,10 @@ pub fn take() -> Result<(File, File)> {
 }
 
 #[cfg(windows)]
+#[expect(
+    unsafe_code,
+    reason = "redirects stdin/stdout via kernel32 SetStdHandle"
+)]
 pub fn take() -> Result<(File, File)> {
     use std::os::windows::io::{AsHandle, IntoRawHandle, RawHandle};
 

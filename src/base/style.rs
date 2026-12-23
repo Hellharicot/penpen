@@ -143,7 +143,10 @@ pub fn set_palette(palette: Palette) {
 }
 
 /// A copy of the active palette, for Ratatui widgets to resolve roles into colors.
-#[allow(dead_code)]
+#[expect(
+    dead_code,
+    reason = "kept for Ratatui widgets to snapshot the active palette"
+)]
 pub fn palette_snapshot() -> Palette {
     PALETTE.read().unwrap_or_else(|v| v.into_inner()).clone()
 }

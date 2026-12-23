@@ -47,7 +47,10 @@ pub fn role_for(conversation: &Conversation) -> String {
 
 /// Logs a CHAT-mode event with explicit `subject` and `role` (used for delegation boundaries).
 /// Errors are swallowed: a failed log must not break the conversation.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "forwards flat CSV activity log columns"
+)]
 pub fn log_event_with_role(
     context: &AppContext,
     subject: &str,
@@ -84,7 +87,10 @@ pub fn log_event_with_role(
 
 /// Logs a CHAT-mode event using the context's session name (`subject`) and agent name (`role`).
 /// Errors are swallowed: a failed log must not break the conversation.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "forwards flat CSV activity log columns"
+)]
 pub fn log_event(
     context: &AppContext,
     event: &str,

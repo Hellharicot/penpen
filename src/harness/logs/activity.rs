@@ -56,7 +56,10 @@ pub fn current_phase() -> Option<crate::harness::board::state::Phase> {
     PHASE.lock().unwrap_or_else(|v| v.into_inner())[lane]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat CSV activity log columns"
+)]
 pub fn append_activity(
     dir: &Path,
     max_lines: usize,
@@ -147,7 +150,10 @@ pub fn activity_log_max_lines(harness: &Shared<HarnessSettings>) -> usize {
 }
 
 /// Errors are swallowed: a failed log must not break the harness.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat CSV activity log columns"
+)]
 pub fn log_event(
     harness: &Shared<HarnessSettings>,
     role: &str,

@@ -11,7 +11,6 @@ use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub struct InputData {
     pub(crate) text: String,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) raw: (String, Vec<String>),
     pub(crate) last_reply: Option<String>,
     pub(crate) regenerate: bool,

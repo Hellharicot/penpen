@@ -301,6 +301,13 @@ impl Client {
 }
 
 impl Drop for Client {
+    #[cfg_attr(
+        unix,
+        expect(
+            unsafe_code,
+            reason = "kills detached language server process group via libc::kill"
+        )
+    )]
     fn drop(&mut self) {
         if self.is_running() {
             let limit = Limit {

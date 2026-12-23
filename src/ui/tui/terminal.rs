@@ -165,6 +165,7 @@ fn probe_terminal_bg_osc11() {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "queries terminal background via libc poll/read")]
 fn query_osc11_unix() -> Option<(u8, u8, u8)> {
     use std::time::{Duration, Instant};
 

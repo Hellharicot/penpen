@@ -1138,7 +1138,10 @@ fn persist_display_prefs_diff(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "worker runner helper forwards services and tab state"
+)]
 fn run_ui_thread(
     registry: Arc<RwLock<TabRegistry>>,
     code_abort: AbortSignal,
@@ -1589,7 +1592,7 @@ mod tests {
     use crate::chat::{AppContext, with_test_sessions_dir};
     use crate::commands::run_plain_command;
     use crate::domain::client::{Message, MessageContent, MessageRole};
-    use crate::domain::session::state::{QuitKind, Session};
+    use crate::domain::session::state::QuitKind;
     use crate::domain::ui_port::{self as ui, recorder};
     use crate::ui::tui::app::AppCommand;
     use crate::ui::tui::bridge::TuiHandle;

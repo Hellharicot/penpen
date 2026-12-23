@@ -123,7 +123,10 @@ pub fn add_spec(
 }
 
 /// Only the given fields are replaced.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "optional patch parameters mirror spec front-matter fields"
+)]
 pub fn update_spec(
     dir: &Path,
     id: &str,

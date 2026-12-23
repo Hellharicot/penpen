@@ -25,6 +25,10 @@ pub fn private_variables() -> Vec<String> {
 /// Loads the user's `.env` file at startup. Outside tests, this is the only place
 /// that changes the environment of the whole process: external tools get their
 /// variables through `ToolCommand::envs` instead.
+#[expect(
+    unsafe_code,
+    reason = "loads .env into process environment at startup before spawning threads"
+)]
 pub fn load_env_file() -> Result<()> {
     let env_file_path = paths::env_file();
     let contents = match read_to_string(&env_file_path) {
@@ -49,6 +53,10 @@ pub fn load_env_file() -> Result<()> {
 
 /// Adds a variable to the `.env` file of the user, only readable by them, and to this
 /// process.
+#[expect(
+    unsafe_code,
+    reason = "updates process environment at startup before other threads read it"
+)]
 pub fn save_env_variable(name: &str, value: &str) -> Result<()> {
     let path = paths::env_file();
     ensure_parent_exists(&path)?;

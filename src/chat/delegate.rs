@@ -194,6 +194,7 @@ mod tests {
     use serde_json::json;
 
     /// Runs with the agents `boss`, which may call `worker` and `gone`, and `worker`.
+    #[expect(unsafe_code, reason = "sets test-only PENPEN_AGENTS_DIR env var")]
     async fn with_agents(test: impl AsyncFnOnce(AppContext)) {
         let dir = std::env::temp_dir().join(format!("penpen-delegate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -209,6 +209,10 @@ mod tests {
     }
 
     /// Runs with these keys only, then puts back those of the user.
+    #[expect(
+        unsafe_code,
+        reason = "temporarily overrides web search API key env vars in tests"
+    )]
     async fn with_keys<T>(names: &[&str], run: impl Future<Output = T>) -> T {
         let saved = VARIABLES.map(|v| std::env::var(v).ok());
         for name in VARIABLES {

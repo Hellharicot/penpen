@@ -91,6 +91,7 @@ pub fn run_command<T: AsRef<OsStr>>(
 /// the system suspends a background group that touches the terminal, as some test suites
 /// do, and the command then hangs until its timeout.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "calls libc::setsid in pre_exec hook")]
 pub fn detach(command: &mut Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: `setsid` is safe to call between `fork` and `exec`.
@@ -103,6 +104,13 @@ pub fn detach(command: &mut Command) {
 }
 
 /// With no input, no output and no terminal. The signal stops it, with what it started.
+#[cfg_attr(
+    unix,
+    expect(
+        unsafe_code,
+        reason = "kills detached child process group via libc::kill"
+    )
+)]
 pub fn run_unattended<T: AsRef<OsStr>>(
     cmd: &str,
     args: &[T],

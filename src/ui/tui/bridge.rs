@@ -1,7 +1,7 @@
 //! Sync/async bridge between PenPen's `Ui` trait and the Ratatui event loop.
 use super::event::{ChatTabId, CircuitId, PromptRequest, StreamChunk, TuiEvent};
 use crate::base::style::Line;
-use crate::domain::ui_port::{self, Eye, Message, Pick, Ui};
+use crate::domain::ui_port::{Eye, Message, Pick, Ui};
 use crate::harness::flow::lanes;
 use crate::harness::lane;
 

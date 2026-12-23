@@ -32,7 +32,10 @@ pub fn csv_escape(field: &str) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat CSV activity log columns"
+)]
 pub fn activity_row(
     timestamp: &str,
     lane: &str,
@@ -75,7 +78,10 @@ fn count_lines(path: &Path) -> Result<usize> {
     Ok(BufReader::new(file).lines().count())
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches flat CSV activity log columns"
+)]
 pub fn append_activity_row(
     dir: &Path,
     max_lines: usize,
@@ -132,6 +138,10 @@ pub fn append_activity_row(
 }
 
 /// The resident memory of this process, in KiB, when the system says it.
+#[cfg_attr(
+    target_os = "macos",
+    expect(unsafe_code, reason = "queries process RSS via libc::getrusage")
+)]
 pub fn current_rss_kb() -> Option<u64> {
     #[cfg(target_os = "linux")]
     {

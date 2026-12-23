@@ -313,7 +313,10 @@ pub fn run_subagent_session_with_abort<'a>(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "passes sub-agent session completion context without an extra wrapper struct"
+)]
 async fn finish_subagent_session(
     config: &AppContext,
     role: &str,

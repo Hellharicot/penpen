@@ -1,4 +1,10 @@
-#![cfg_attr(test, allow(clippy::field_reassign_with_default))]
+#![cfg_attr(
+    test,
+    expect(
+        clippy::field_reassign_with_default,
+        reason = "test fixtures commonly mutate fields after Default::default()"
+    )
+)]
 
 mod base;
 mod chat;
